@@ -837,7 +837,7 @@ pub fn rollback(
     Ok(event_json(&event))
 }
 
-pub(super) fn authorize_operator(
+pub(super) fn authorize_person(
     actor: &AuthenticatedActor,
     store: &AlfonsoCoreStore,
     action: &'static str,
@@ -855,13 +855,7 @@ fn classify_actor(
     store: &AlfonsoCoreStore,
     action: &'static str,
 ) -> Result<PersonaActor, WireError> {
-    if crate::agent_registry_ops::require_primary_operator_for(
-        store,
-        Some(&actor.session_id),
-        action,
-    )
-    .is_ok()
-    {
+    if actor.person {
         return Ok(PersonaActor {
             subject: "operator",
             id: actor.session_id.clone(),
@@ -1293,6 +1287,7 @@ pub mod tests {
             flush_with_reconciler(
                 &AuthenticatedActor {
                     session_id: "operator".into(),
+                    person: true,
                 },
                 FlushRequest::parse(&json!({"selector": "global", "reason": "flow lifecycle"}))
                     .unwrap(),
@@ -1926,11 +1921,12 @@ pub mod tests {
     }
 
     #[test]
-    fn global_flush_with_no_registered_head_is_refused_without_activation() {
+    fn global_flush_with_no_registered_head_activates_nothing() {
         let store = fresh_store("empty-global");
         let result = flush(
             &AuthenticatedActor {
                 session_id: "operator".into(),
+                person: true,
             },
             FlushRequest::parse(&json!({
                 "selector": "global",
@@ -1940,9 +1936,9 @@ pub mod tests {
             &store,
             None,
         )
-        .unwrap_err();
+        .unwrap();
 
-        assert_eq!(result.code, codes::PERSONA_UNAUTHORIZED);
+        assert_eq!(result["activated"], 0);
         assert_eq!(
             store.persona_ledger_counts().unwrap()["persona_activation_event"],
             0
@@ -1985,6 +1981,7 @@ pub mod tests {
         let result = flush(
             &AuthenticatedActor {
                 session_id: "operator".into(),
+                person: true,
             },
             FlushRequest::parse(&json!({
                 "selector": "global",
@@ -2045,6 +2042,7 @@ pub mod tests {
             let result = flush(
                 &AuthenticatedActor {
                     session_id: "operator".into(),
+                    person: true,
                 },
                 FlushRequest::parse(&json!({"selector":"global", "reason":"refresh profile"}))
                     .unwrap(),

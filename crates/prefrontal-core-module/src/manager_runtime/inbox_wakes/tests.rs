@@ -253,7 +253,7 @@ async fn inbox_pass_schedules_the_next_catalog_check_without_reading_before_it()
                 .unwrap()
                 .epoch,
         };
-        runtime.inbox.activity_recovery().configure_account_gate(
+        runtime.inbox.scheduler_state().configure_account_gate(
             &store,
             Some(reads.clone()),
             Arc::new(move || now),

@@ -230,7 +230,7 @@ The same citation scan runs earlier, without a slice plan, so no directory carri
 
 Mint maps slice dependencies to earlier ordinals, serializes shared-path slices with predecessor edges, derives effective rigor, and commits graph creation with the campaign phase fence in one store operation. (`crates/prefrontal-campaign/src/spec/runtime.rs`)
 
-The work surface exposes `work.rearm_slice`; rearm is limited to campaign slices whose strike-cancelled attempt era can be superseded, preserves old intent rows for forensics, and resets the active ordinal to one. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-store/migrations/000_baseline.sql`, `work_rearm_saga`, `work_dispatch_intent`)
+Rearm is limited to campaign slices whose strike-cancelled attempt era can be superseded, preserves old intent rows for forensics, and resets the active ordinal to one. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-store/migrations/000_baseline.sql`, `work_rearm_saga`, `work_dispatch_intent`)
 
 `settle_dispatch_accept` requires a finalized completed task, rejects discarded or rejected evaluations and superseded dispatch eras, marks the implementation slice done, opens its verifier leaf, settles the dispatch intent, and returns the campaign ID for another drive. (`crates/prefrontal-core-store/src/work_graph.rs`, `crates/prefrontal-campaign/src/spec/runtime.rs`)
 
@@ -253,7 +253,7 @@ A draft's front matter may set `model` (`provider/model` or `provider/model:vari
 
 ## Tool and operation surface
 
-`athena.consult` starts a spec fire, and `athena.cancel` records cancellation through the spec publication path. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-campaign/src/spec/runtime.rs`)
+`athena.cancel` records cancellation through the spec publication path. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-campaign/src/spec/runtime.rs`)
 
 ### Agent-facing tools
 

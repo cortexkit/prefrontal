@@ -1,7 +1,7 @@
 # Board versions v2.1
 
 This additive revision leaves [v2](../board-versions-v2/) unchanged. The app
-reads `board.state`, `board.detail`, and `board.health` accept `agentId`
+read `board.state` accepts `agentId`
 instead of `session` (and `harness`, when supplied). `board.versions` accepts
 `agentIds` instead of `sessions`. Agent IDs select the current live head
 residence; the operations still read the room-backed board at that session.
@@ -24,7 +24,6 @@ samples are unchanged.
 - `versions-agent.request.json` and `versions-agent.reply.json`: the same two
   boards selected by `agentIds`, plus one unknown agent.
 - `state-rotten-wait.json`: state with a rotten and a non-rotten terminal-ref wait.
-- `detail.json` and `health.json`: reads by agent ID for the board with waits.
 - `SHA256SUMS`: SHA-256 hashes of the JSON requests and replies (UTF-8, trailing newline).
 
 The terminal wait is rotten only if its ref is terminal and more than 60

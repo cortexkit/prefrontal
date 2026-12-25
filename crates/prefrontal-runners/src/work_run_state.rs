@@ -188,19 +188,24 @@ pub fn task_workload(task: &ManagerTaskRecord) -> Option<String> {
         })
 }
 
-/// Tasks created before substrate was recorded default to OpenCode; an explicit
-/// runner placement takes precedence.
-pub fn worker_substrate(task: &ManagerTaskRecord) -> WorkerSubstrate {
+/// The runner that owns the task's session. `None` is a task that ended before
+/// runners existed; an explicit runner placement takes precedence.
+pub fn worker_substrate(task: &ManagerTaskRecord) -> Option<WorkerSubstrate> {
     stored_worker_substrate(task.substrate.as_deref(), task.model_json.as_deref())
 }
 
-pub fn stored_worker_substrate(raw: Option<&str>, model: Option<&str>) -> WorkerSubstrate {
-    let substrate = WorkerSubstrate::parse(raw).unwrap_or_default();
-    if !substrate.is_llm_runner()
+/// Whether an llm-runner owns the task's session.
+pub fn runs_on_llm_runner(task: &ManagerTaskRecord) -> bool {
+    worker_substrate(task).is_some_and(WorkerSubstrate::is_llm_runner)
+}
+
+pub fn stored_worker_substrate(raw: Option<&str>, model: Option<&str>) -> Option<WorkerSubstrate> {
+    let substrate = WorkerSubstrate::parse(raw);
+    if !substrate.is_some_and(WorkerSubstrate::is_llm_runner)
         && prefrontal_core::manager::substrate::WorkerPlacement::stored_for_task(model, raw)
             .is_some()
     {
-        WorkerSubstrate::Broca
+        Some(WorkerSubstrate::Broca)
     } else {
         substrate
     }
@@ -243,8 +248,7 @@ pub fn broca_context_overflow_stop_from(
     task: &ManagerTaskRecord,
     progress: Option<&Value>,
 ) -> Option<BrocaContextOverflowStop> {
-    let substrate = worker_substrate(task);
-    if !substrate.is_llm_runner() {
+    if !runs_on_llm_runner(task) {
         return None;
     }
     let record = overflow_stop_record(progress?, task.session_id.as_deref())?;

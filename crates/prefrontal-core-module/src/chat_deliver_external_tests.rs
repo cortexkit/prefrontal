@@ -36,6 +36,10 @@ fn rendered(store: &SharedStore, item_id: &str) -> String {
     render_item(&item, None, RenderMode::Idle, &EmptyTemplateCatalog).unwrap()
 }
 
+fn whole_inbox() -> prefrontal_core::peer_messages::types::ListInboxInput {
+    serde_json::from_value(json!({ "toSessionID": "", "limit": 100 })).unwrap()
+}
+
 #[tokio::test]
 async fn a_channel_mention_wakes_the_head_in_its_external_room() {
     let (mut rig, gateway, store) = rig().await;
@@ -92,7 +96,7 @@ async fn a_channel_mention_wakes_the_head_in_its_external_room() {
     );
     // A channel mention is not a direct message: no peer message.
     assert!(store
-        .list_peer_messages_for_agent(FONSO, None)
+        .list_peer_messages_for_agent(FONSO, &whole_inbox(), "all")
         .unwrap()
         .is_empty());
     let replay = rig.call(gateway, OP, &params).await.unwrap();
@@ -105,7 +109,9 @@ async fn a_direct_message_is_a_peer_message_from_an_external_sender() {
     let params = sample("direct_wake");
     let accepted = rig.call(gateway, OP, &params).await.unwrap();
     let item_id = accepted["item_id"].as_str().unwrap().to_owned();
-    let messages = store.list_peer_messages_for_agent(FONSO, None).unwrap();
+    let messages = store
+        .list_peer_messages_for_agent(FONSO, &whole_inbox(), "all")
+        .unwrap();
     assert_eq!(messages.len(), 1, "{messages:?}");
     let message = &messages[0];
     assert!(message.id.starts_with("pm_"), "{}", message.id);
@@ -140,7 +146,7 @@ async fn a_direct_message_is_a_peer_message_from_an_external_sender() {
     assert_eq!(replay, json!({"item_id": item_id, "duplicate": true}));
     assert_eq!(
         store
-            .list_peer_messages_for_agent(FONSO, None)
+            .list_peer_messages_for_agent(FONSO, &whole_inbox(), "all")
             .unwrap()
             .len(),
         1

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use icu_normalizer::ComposingNormalizer;
-use prefrontal_core::ask::types::{AskRecipientKind, AskRequest, RecordAskInput};
+use prefrontal_core::ask::types::AskRequest;
 use prefrontal_core::consult::types::ConsultPhase;
 use prefrontal_core::rooms::folds::{
     fold_board, fold_lease_generation, fold_open_poll, fold_raise_queue, fold_stage_holder,
@@ -38,6 +38,8 @@ pub(crate) mod flow_post;
 mod app_reads;
 pub(crate) mod board_agent_read;
 mod board_owner;
+#[cfg(any(test, feature = "test-support"))]
+mod create_fixture;
 pub mod fleet_waits;
 #[path = "rooms/leave_presence.rs"]
 mod leave_presence;
@@ -45,9 +47,7 @@ mod leave_presence;
 mod person_mentions;
 #[path = "room_post_fanout.rs"]
 pub(crate) mod post_fanout;
-pub use board_agent_read::{
-    AgentBoardHealth, AgentBoardState, AgentBoardStateReply, BoardNoticeWaiters,
-};
+pub use board_agent_read::{AgentBoardState, AgentBoardStateReply, BoardNoticeWaiters};
 pub(crate) use leave_presence::departed_room_agents;
 use leave_presence::{departed_agents, fold_latest_member_presence, require_leaving_member};
 pub(crate) mod board_receipts;
@@ -8160,16 +8160,6 @@ fn apply_ack_in_tx(
 }
 
 impl RoomStore for AlfonsoCoreStore {
-    fn create_room(
-        &self,
-        chair: &RoomIdentity,
-        input: &CreateRoomInput,
-    ) -> Result<RoomSnapshot, RoomStoreError> {
-        self.create_room_with_events(chair, input)
-            .map(|outcome| outcome.snapshot)
-            .map_err(|error| error.error)
-    }
-
     fn invite(
         &self,
         room_id: &str,

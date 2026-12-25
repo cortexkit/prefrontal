@@ -17,12 +17,10 @@ use crate::manager_runtime::tests::{
     runtime, runtime_with_cooldown_recorder, runtime_with_seated_panel,
     spawn_fake_aft_catalog_daemon, usage_attempt,
 };
-use crate::manager_runtime::work_delivery_items::HostStatusProbe;
 use crate::manager_runtime::work_prompt_items::CompletionFreshness;
 use crate::manager_runtime::{
     gather_wire_session, latest_assistant_reply, route_metadata_json, routing_select_input,
-    selected_model_json, WorkerLivenessObservation, COMMITTED_IDLE_FINALIZE_ESCALATION_MS,
-    SPEC_DRAFT_MAX_BYTES,
+    selected_model_json, SPEC_DRAFT_MAX_BYTES,
 };
 use crate::manager_runtime::{repository_session, ManagerRuntime};
 use crate::op_error::ManagerOpError;
@@ -113,7 +111,7 @@ use prefrontal_core_store::SPEC_RULING_APPLICATION_SUBJECT;
 use prefrontal_process::Command;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -12017,7 +12015,7 @@ impl RouteCooldownRecorder for FakeRouteCooldownRecorder {
     }
 
 #[tokio::test]
-    async fn detector_synthesized_delivery_settles_after_branch_reap() {
+    async fn synthesized_delivery_settles_after_branch_reap() {
         let rt = runtime();
         let task_id = "bg_synthesized_delivery_settlement";
         let repo = rt.core_ctx.project_root.join("synthesized-delivery-settlement-repo");
@@ -12100,42 +12098,22 @@ impl RouteCooldownRecorder for FakeRouteCooldownRecorder {
             Ok(TaskCasOutcome::Applied { .. })
         ));
         rt.store.link_execution(&item.id, task_id).unwrap();
-        let nudged_at = 10_000;
-        let now = nudged_at + COMMITTED_IDLE_FINALIZE_ESCALATION_MS;
         let task = rt.store.get_task(task_id).unwrap().unwrap();
-        assert!(matches!(
-            rt.store.update_task_state(
-                task_id,
-                &TaskStateUpdate {
-                    progress_json: Some(
-                        json!({
-                            "committedIdleFinalize": { "nudgedAt": nudged_at },
-                            "silentStall": {
-                                "suspectSince": nudged_at,
-                                "lastProbeAt": now,
-                                "consecutiveStaleProbes": 1,
-                                "lastGeneratedAt": nudged_at - 1,
-                            },
-                        })
-                        .to_string()
-                    ),
-                    ..Default::default()
-                },
-                task.row_version,
-                nudged_at,
-            ),
-            Ok(TaskCasOutcome::Applied { .. })
-        ));
-        let observations = HashMap::from([(
-            task_id.to_string(),
-            WorkerLivenessObservation { assistant_checkpoint: None,
-                host_status: HostStatusProbe::Unconfirmed,
-                newest_assistant: None,
-                pending_tool_busy: None,
-            },
-        )]);
-        rt.work.run_worker_failure_consumers_with_observations(rt.work_context().ports, now, Some(&observations))
-            .await;
+        assert!(
+            rt.work.claim_completion(rt.work_context().ports, &task, now_ms(), CompletionFreshness::ConfirmedGone)
+                .await
+        );
+        let claimed = rt.store.get_task(task_id).unwrap().unwrap();
+        assert!(rt.work
+            .finalize_completed_task(
+                rt.work_context().ports,
+                &claimed,
+                "ses_synthesized_settlement",
+                "prov",
+                None,
+            )
+            .await
+            .unwrap());
         let delivery = rt.store.get_result(task_id).unwrap().unwrap();
         let tip = crate::delivery::work_surface_delivery_header(delivery.result_text.as_deref())
             ["sha"]

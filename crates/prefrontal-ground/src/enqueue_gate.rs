@@ -7,46 +7,6 @@ use std::collections::HashSet;
 /// ask-photo samples and pickers were built against; raising it is an app contract change.
 pub const ASK_ANSWER_MAX_PHOTOS: usize = 4;
 
-/// Parse a stored model identity (`{"providerID","modelID"}` object, or `"provider/model"`
-/// string) into `(provider, model)`. Used for task/hire durable model rows.
-pub fn parse_model_identity(model_json: &str) -> Option<(String, String)> {
-    let trimmed = model_json.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
-        if let (Some(provider), Some(model)) = (
-            value
-                .get("providerID")
-                .or_else(|| value.get("providerId"))
-                .and_then(Value::as_str),
-            value
-                .get("modelID")
-                .or_else(|| value.get("modelId"))
-                .and_then(Value::as_str),
-        ) {
-            if !provider.is_empty() && !model.is_empty() {
-                return Some((provider.to_string(), model.to_string()));
-            }
-        }
-        if let Some(s) = value.as_str() {
-            return split_provider_model(s);
-        }
-    }
-    split_provider_model(trimmed)
-}
-
-fn split_provider_model(spec: &str) -> Option<(String, String)> {
-    let (provider, model) = spec.split_once('/')?;
-    let provider = provider.trim();
-    // Strip an optional variant segment (provider/model/variant → provider/model).
-    let model = model.split('/').next().unwrap_or(model).trim();
-    if provider.is_empty() || model.is_empty() {
-        return None;
-    }
-    Some((provider.to_string(), model.to_string()))
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EnqueueFilePartError {
     pub code: &'static str,

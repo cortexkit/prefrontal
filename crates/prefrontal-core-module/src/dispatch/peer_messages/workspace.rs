@@ -49,19 +49,14 @@ pub(in crate::dispatch) fn dispatch_workspace(
             fields.insert("callerHarness".into(), json!(harness));
             peer_list(store, &params, roster)
         }
-        "get_message" | "get_inbox_message" => {
+        "get_inbox_message" => {
             let id = string_param(&params, "id")?;
             to_value(
                 store
-                    .get_peer_message_for_agent(&id, agent_id, op == "get_message")
+                    .get_peer_message_for_agent(&id, agent_id, false)
                     .map_err(store_error)?,
             )
         }
-        "list_messages" => to_value(
-            store
-                .list_peer_messages_for_agent(agent_id, None)
-                .map_err(store_error)?,
-        ),
         "list_inbox" => {
             fields.insert("toSessionID".into(), json!(session));
             let diagnostics = params["withScopeDiagnostics"] == true;
@@ -69,7 +64,7 @@ pub(in crate::dispatch) fn dispatch_workspace(
             let input: ListInboxInput = decode(params, "peer.list_inbox")?;
             let mut messages = to_value(
                 store
-                    .list_peer_messages_for_agent(agent_id, Some((&input, state)))
+                    .list_peer_messages_for_agent(agent_id, &input, state)
                     .map_err(store_error)?,
             )?;
             attach_inbox_sender_names(store, &mut messages)?;

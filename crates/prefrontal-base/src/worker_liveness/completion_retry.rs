@@ -9,7 +9,7 @@ use prefrontal_core::manager::{ManagerTaskRecord, ManagerTaskStore};
 use crate::clock::now_ms;
 use crate::finalization_contract::mason_submission_report;
 use crate::task_lifecycle::{work_ports::WorkPorts, work_service::WorkService};
-use crate::work_run_state::{parse_llm_runner_run_state, worker_substrate};
+use crate::work_run_state::{parse_llm_runner_run_state, runs_on_llm_runner};
 use crate::worker_liveness::service_items::UnconditionalCompletionSweepGuard;
 
 // Bound both local hold checks per cadence and fresh status reads after a claim loses its
@@ -44,7 +44,7 @@ impl Target {
     }
 
     fn with_run(task: &ManagerTaskRecord, run: impl FnOnce() -> Option<String>) -> Option<Self> {
-        if !worker_substrate(task).is_llm_runner()
+        if !runs_on_llm_runner(task)
             || !matches!(task.task_state.as_deref(), Some("running" | "starting"))
             || task.finalized_at.is_some()
         {

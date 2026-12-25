@@ -12,7 +12,7 @@ The work plane gives a head one durable surface for graph planning, worker contr
 - Execution: a `work_item_executions` link from a work item to a manager background task `bg_...`. (`crates/prefrontal-core-store/migrations/000_baseline.sql`)
 - Research handle: a non-graph `wi_sk_...` spelling that wraps a sidekick request ID; raw `sk_...` IDs are also recognized. Research handles support show, cancel, and wait rather than graph mutation. (`crates/prefrontal-core-module/src/work_tool_runtime/mod.rs`)
 - Settlement: reviewed acceptance through `work.settle`, including a score and a `verify_only|provenance_merge` git policy. (`crates/prefrontal-core-module/src/manager_runtime.rs`)
-- Stamp: acceptance of a verify leaf without an execution through `work.stamp_merged`; restamp is an audited correction. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`)
+- Stamp: acceptance of a verify leaf without an execution; restamp is an audited correction. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`)
 - Worktree marker: the payload in `.cortexkit/prefrontal/worktree.json`, with a reclaimed sibling marker stored outside the removable checkout. (`crates/prefrontal-ground/src/worktree.rs`)
 
 ## Surfaces
@@ -46,7 +46,7 @@ The module owns the served schema and validates action-specific parameters befor
 | `pause` / `resume` | Holds an owned Broca worker or explicitly continues its retained session. Resume may queue for capacity. See [worker-lifecycle.md](worker-lifecycle.md#owner-pause-and-explicit-resume). |
 | `rescore` | Corrects an existing scored settlement with new score and required notes, preserving its review history. |
 | `integrate` | Sets or changes a campaign's integration branch after validating already-settled slices. |
-| `unblock` | Requires `id` and calls the module's `work.unblock` operation. |
+| `unblock` | Requires `id`. |
 
 The first page of `work(action="list")`, with or without `all`, also shows open spec campaigns owned by the Fonso making the call that are still in review or waiting for their owner before work items appear. This includes campaigns started from a previous session. The section shows up to 20 campaigns, newest first, tells you when older campaigns aren't shown, and is omitted for `waiting=true`, a campaign `id`, or a continuation page. Read a campaign with `work(action="show", id="ct_…")`.
 
@@ -148,45 +148,26 @@ is refused (`retry_previous_attempt_changed`) instead of launching.
 
 ### Subc operations
 
-`dispatch::manifest_operations` composes the work-domain list below, while the manager manifest adds the asynchronous settlement operations and launch-adoption query. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/main.rs`)
+`dispatch::manifest_operations` composes the work-domain list below, while the manager manifest adds the asynchronous settlement operations. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/main.rs`)
 
 The agent-facing tool supplies the route-bound head's identity before these calls. List, show, alias, and adoption operations retain their project or parent scope checks. (`crates/prefrontal-core-module/src/work_tool_runtime/mod.rs`, `crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `route_as_head`)
 
 | Operation | Kind | Parameters and reply |
 |---|---|---|
 | `work.create` | Mutate | Decodes `CreateWorkItemInput`, validates an optional parent, and returns the created item. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.add_dep` | Mutate | Requires `fromID`, `toID`, and dependency `type`; it refuses self-edges, missing endpoints, and cycles. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.deps` | Query | Requires `toID` and returns incoming dependencies. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.deps_from` | Query | Requires `fromID` and returns outgoing dependencies. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.child_rollup` | Query | Requires `parentID` and returns `total` plus `byStatus`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.is_ready` | Query | Requires `id` and returns a boolean. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.claim` | Mutate | Requires `id` and `worker`, accepts `leafClaimer`, and returns either the item or `not_found|not_leaf|conflict`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.set_status` | Mutate | Requires `id` and a valid status token and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.mint_graph` | Mutate | Decodes `MintGraphInput` and returns the minted campaign graph. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.close_epic` | Mutate | Requires `epicID`, accepts string `cancellationWaivers`, and returns `{ok:true}` after store validation. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.cancel_campaign_item` | Mutate | Requires `itemID` and returns canceled IDs or `noop_already_terminal`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.rearm_slice` | Mutate | Resolves an item or alias, requires `idempotencyKey`, and returns the durable rearm response or a typed rearm refusal. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.stamp_merged` | Mutate | Decodes `StampMergedInput`, stores the first merge stamp, and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.claim_dispatch` | Mutate | Decodes `ClaimDispatchInput` and returns the claimed dispatch result. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.mark_dispatch_launched` | Mutate | Requires `intentID`, marks it launched, and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.link_execution` | Mutate | Requires `workItemID` and `backgroundTaskID` and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.executions` | Query | Requires `workItemID` and returns linked background task IDs. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.resolve_alias` | Query | Accepts canonical IDs or campaign aliases and returns one resolved item, `not_found`, or `ambiguous_alias` with candidates. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.list_scoped` | Query | Accepts caller scope and `all|campaignID|readyOnly|blocked`; it returns active sections and waiting actions. (`crates/prefrontal-core-module/src/dispatch.rs`) |
-| `work.show_composite` | Query | Accepts item or alias plus delivery selectors and returns the composite review projection. (`crates/prefrontal-core-module/src/dispatch.rs`) |
 | `work.settle` | Mutate | Accepts ID, quality, refs, policy, optional CAS, and notes; the asynchronous manager returns saga state or typed refusal. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`) |
 | `work.restamp` | Mutate | Accepts ID, expected old stamp, new ref, integration head, reason, and CAS values; the asynchronous manager returns the correction result. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`) |
 | `work.rescore` | Mutate | Requires item ID, score (0-100), nonblank notes, caller session, and idempotency key. Only the session that evaluated the original settlement (or the campaign's owning session for a slice) may correct a scored settlement. Updates the single execution evaluation and appends an audit row; `work show` retains the original review notes and displays every correction. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-core-store/migrations/000_baseline.sql`, `work_score_correction`) |
-| `manager.adopt_operator_launch` | Query | Uses the transport-stamped parent session plus launch key and returns existing live launch ownership or `{adopted:false}`. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-store/src/manager.rs`) |
 
 - Missing fields, invalid enum tokens, not-found IDs, alias ambiguity, cycles, campaign policy failures, and unsafe settlement refs return typed refusals rather than partial success. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`)
 
 ### Operator projections
 
-- Default `work.list_scoped` returns active epics, standalone leaves with active executions, and actions waiting on the caller; `all=true` returns items updated in the last 24 hours. (`crates/prefrontal-core-module/src/dispatch.rs`)
+- By default, `work(action="list")` returns active epics, standalone leaves with active executions, and actions waiting on the caller; `all=true` returns items updated in the last 24 hours. (`crates/prefrontal-core-module/src/dispatch.rs`)
 - Waiting delivery rows derive `none|merged|unmerged|unknown` from current Git ancestry, include branch, commits ahead, integration ref, and error class, and sort unmerged deliveries before other states. (`crates/prefrontal-base/src/task_lifecycle/work_list.rs`)
 - Execution projections merge graph generations with manager task state and expose last activity, last tool call, failure detail, launch time, and Mason productivity facts. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
-- `work.show_composite` returns item, dependencies, executions, deliveries, latest valid delivery, settlement, operation, stamps, campaign context, readiness, invalidation, rejection, contamination, state version, and waiting predicate. (`crates/prefrontal-core-module/src/dispatch.rs`)
+- `work(action="show")` reads item, dependencies, executions, deliveries, latest valid delivery, settlement, operation, stamps, campaign context, readiness, invalidation, rejection, contamination, state version, and waiting predicate. (`crates/prefrontal-core-module/src/dispatch.rs`)
 - `show` is rendered by the module from the composite projection, delivery review, and requested transcript. (`crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `work`; `crates/prefrontal-base/src/render/work_view/mod.rs`)
 - A missing execution task row is projected as an explicit invariant violation instead of being omitted. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 
@@ -247,13 +228,13 @@ The agent-facing tool supplies the route-bound head's identity before these call
 7. The store transaction finalizes the linked manager task, records its evaluation, settles the dispatch intent, stamps candidate and verifier fields, marks the selected execution and item done, and writes the saved response. (`crates/prefrontal-core-store/src/work_graph.rs`)
 8. Settlement then attempts immediate reclaim of the clean merged worktree. (`crates/prefrontal-core-module/src/manager_runtime.rs`)
 9. `reject` is a scored negative evaluation for a bad initial delivery, while `discard` is quality-neutral removal of an unwanted finished delivery. (`crates/prefrontal-core-module/src/work_tool_runtime/review.rs`, `reject`, `discard`)
-10. The tool's `cancel` stops active workers and cascades campaign dependencies; module-level epic closure remains a separate internal operation. (`crates/prefrontal-core-module/src/work_tool_runtime/control.rs`, `cancel`)
+10. The tool's `cancel` stops active workers and cascades campaign dependencies. (`crates/prefrontal-core-module/src/work_tool_runtime/control.rs`, `cancel`)
 
 Accepting a captured delivery also copies its frozen ignored files from `.cortexkit/internal-docs/` and `.cortexkit/scripts/` into the primary checkout before cleanup. This applies to every accepting Git policy, including partial and unintegrated acceptance, and to an accepted outside-graph replacement delivery. Reject and discard copy nothing. The entire batch is checked before copying: unsafe paths refuse settlement by name, and identical existing files are left alone. An existing file in the primary checkout is replaced only when its bytes still match the copy the worker received at launch, meaning the worker edited a document it was given and nobody changed it since. Otherwise the delivered file is written beside it under a suffixed name, so a document edited in the primary checkout is never overwritten. A failed settlement rolls back files created by that attempt. Copies use no-follow directory-relative opens and exclusive creation; only regular files are carried. Scripts retain their owner's executable bit with owner-only permissions, never setuid or setgid. Files over 1 MiB, or beyond the shared 8 MiB per-delivery cap, aren't frozen at delivery. Settle carries them from the live worktree instead, up to 256 MiB per file, and lists anything larger as not carried. (`crates/prefrontal-ground/src/internal_docs.rs`, `PreparedDocs`; `crates/prefrontal-base/src/task_lifecycle/service.rs`, `prepare_accepted_delivery_internal_docs`)
 
 ### Stamp, restamp, rearm, and supersession
 
-1. `work.stamp_merged` accepts a verify leaf without an execution, stores the first verified ref, marks the item done, and returns `{ok:true}`. (`crates/prefrontal-core-module/src/dispatch.rs`)
+1. `work(action="stamp")` accepts a verify leaf without an execution, stores the first verified ref, and marks the item done. (`crates/prefrontal-core-module/src/dispatch.rs`)
 2. `work.restamp` checks the expected old stamp, verifies the replacement against the integration head, records an audit event, and invalidates affected downstream readiness. Downstream means the transitive `blocks` dependents reached from a corrected slice, or reached from the slice named by a corrected verifier's `validates` edge. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`)
 3. Rearm resolves a campaign slice, requires a strike-cancelled state and an eligible campaign, supersedes failed dispatch attempts, clears the epic failure latch when applicable, and returns the next ordinal. (`crates/prefrontal-core-module/src/dispatch.rs`)
 4. A launch can record a prior-to-relaunched execution edge; settlement follows that chain and marks prior executions `superseded_by_relaunch` in the same transaction. (`crates/prefrontal-core-store/migrations/000_baseline.sql`, `work_execution_relaunch`, `crates/prefrontal-core-store/src/work_graph.rs`)

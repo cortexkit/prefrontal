@@ -460,23 +460,6 @@ impl ManagerRuntime {
             _ => WatchedPass::Ran,
         }
     }
-
-    pub async fn dispatch_scope_register(
-        &self,
-        params: Value,
-        caller: Option<crate::host_scope::RegistrationCaller<'_>>,
-    ) -> Result<Value, ErrorBody> {
-        let registration = crate::host_scope::validate_register(&self.store, params, caller)?;
-        let owner = crate::scope_owner::current_scope_owner()
-            .ok_or_else(crate::scope_bind_proof::unavailable)?;
-        let reply = owner.register_head_scope(registration).await?;
-        if let Ok(Some(row)) = self.store.session_scope_for_ref(&reply.scope.scope_ref) {
-            if let Some(agent) = row.agent_id {
-                scope_parking::wake_if_ready(&self.store, &agent);
-            }
-        }
-        serde_json::to_value(reply).map_err(crate::scope_bind_proof::unavailable_error)
-    }
 }
 
 fn start_provider_spawn_follower(manager: &ManagerRuntime) {

@@ -69,9 +69,6 @@ struct Values {
     landed: HashMap<(String, String, String), Option<i64>>,
     /// Do-not-disturb layers by head; every pending item of a head reads the same rows.
     dnd_layers: HashMap<String, Vec<super::DndLayer>>,
-    /// Probe admission by (item, residence epoch, now). It reads refusal,
-    /// claim-block and release rows, so any committed change clears it.
-    probe_admission: HashMap<(String, i64, i64), super::scan::InboxProbeAdmission>,
 }
 
 struct PendingRead {
@@ -236,7 +233,6 @@ impl PassReads {
     fn access<T>(&self, f: impl FnOnce(&mut Values) -> T) -> T {
         let mut values = self.values.lock().expect("inbox pass reads poisoned");
         if let Some(changes) = self.changes.take() {
-            values.probe_admission.clear();
             if changes.tables.contains("inbox_dnd_layer")
                 || changes.tables.contains("inbox_move_hold_claim")
             {
@@ -601,39 +597,6 @@ pub(crate) fn remember_dnd_layers(
         cache.access(|values| {
             if store.change_feed().current_seq() == revision {
                 values.dnd_layers.insert(agent.to_owned(), layers.to_vec());
-            }
-        });
-    }
-}
-
-pub(crate) fn probe_admission(
-    store: &AlfonsoCoreStore,
-    item: &str,
-    epoch: i64,
-    now: i64,
-) -> Option<super::scan::InboxProbeAdmission> {
-    current_for(store)?.access(|values| {
-        values
-            .probe_admission
-            .get(&(item.to_owned(), epoch, now))
-            .copied()
-    })
-}
-
-pub(crate) fn remember_probe_admission(
-    store: &AlfonsoCoreStore,
-    item: &str,
-    epoch: i64,
-    now: i64,
-    admission: super::scan::InboxProbeAdmission,
-    revision: u64,
-) {
-    if let Some(cache) = current_for(store) {
-        cache.access(|values| {
-            if store.change_feed().current_seq() == revision {
-                values
-                    .probe_admission
-                    .insert((item.to_owned(), epoch, now), admission);
             }
         });
     }

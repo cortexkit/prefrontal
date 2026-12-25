@@ -708,7 +708,6 @@ mod tests {
             ("athena.classify", None),
             ("reviewer", None),
             ("athena.synthesizer", None),
-            ("wake.author", None),
             ("sidekick.reader", None),
             ("sidekick.explore", None),
             ("sidekick.gather", None),

@@ -558,7 +558,12 @@ fn claimed_peer_fires_the_legacy_path_finished_are_retired_not_adopted() {
     // A fire acknowledged without a delivery stamp is finished too.
     let f = Fixture::new();
     let fire = f.fire("acked", true);
-    f.store.ack_wake_fire(&fire, 1_000_001).unwrap();
+    f.conn
+        .execute(
+            "UPDATE wake_fire SET acked_at=1000001 WHERE fire_id=?1",
+            [&fire],
+        )
+        .unwrap();
     assert_eq!(f.store.inbox_adopt_group_c(1_000_002).unwrap().adopted, 0);
     assert!(f.items().is_empty());
     assert!(superseded(&f, &fire));

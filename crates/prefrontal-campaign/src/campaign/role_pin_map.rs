@@ -239,6 +239,7 @@ impl SpecCampaignRoleRequests {
         Ok(Self {
             actor: prefrontal_base::persona::wire::AuthenticatedActor {
                 session_id: caller_session.unwrap_or("operator").to_string(),
+                person: false,
             },
             provider,
             model_id,
@@ -558,7 +559,8 @@ mod tests {
         assert_eq!(
             persona::authz::classify_subject(
                 &AuthenticatedActor {
-                    session_id: caller.into()
+                    session_id: caller.into(),
+                    person: false,
                 },
                 &e.store
             )

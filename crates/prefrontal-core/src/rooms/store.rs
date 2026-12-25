@@ -1,11 +1,11 @@
 //! The rooms store trait (pure; SQLite implementation lives in prefrontal-core-store).
 
 use super::types::{
-    AckRoomInput, AdjournRoomInput, AgendaAdvanceInput, CreateRoomInput, EnterRoomInput,
-    GrantStageInput, InviteRoomInput, LeaveRoomInput, MarkRoomReadOutcome, PollCloseInput,
-    PollOpenInput, PollVoteInput, ReadRoomInput, ReleaseStageInput, RoomEventRecord,
-    RoomHealthCounts, RoomIdentity, RoomListRow, RoomPostInput, RoomRead, RoomSignalInput,
-    RoomSnapshot, RsvpRoomInput, UserRoomListRow,
+    AckRoomInput, AdjournRoomInput, AgendaAdvanceInput, EnterRoomInput, GrantStageInput,
+    InviteRoomInput, LeaveRoomInput, MarkRoomReadOutcome, PollCloseInput, PollOpenInput,
+    PollVoteInput, ReadRoomInput, ReleaseStageInput, RoomEventRecord, RoomHealthCounts,
+    RoomIdentity, RoomListRow, RoomPostInput, RoomRead, RoomSignalInput, RoomSnapshot,
+    RsvpRoomInput, UserRoomListRow,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,11 +160,6 @@ impl std::error::Error for RoomStoreError {}
 pub type RoomStoreResult<T> = Result<T, RoomStoreError>;
 
 pub trait RoomStore {
-    fn create_room(
-        &self,
-        chair: &RoomIdentity,
-        input: &CreateRoomInput,
-    ) -> RoomStoreResult<RoomSnapshot>;
     fn invite(
         &self,
         room_id: &str,

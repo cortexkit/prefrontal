@@ -11,17 +11,11 @@ use prefrontal_core::effects::{store::EffectStore, types::EffectStatus};
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::clock::age_since;
 
 pub const OP_RENDER_WAIT: &str = "work.render_wait";
 pub const OP_RENDER_PROMPT: &str = "work.render_prompt";
-
-/// The prompt view reads stored answers, so only a Fonso's own tools may ask
-/// for it. It isn't one of the module's served operations.
-pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
-    [(OP_RENDER_WAIT, ManagementOperationKind::Query)];
 
 const DEFAULT_WAIT_TIMEOUT_MS: i64 = 120_000;
 const MAX_WAIT_TIMEOUT_MS: i64 = 600_000;
@@ -29,17 +23,6 @@ const WAIT_POLL_INTERVAL_MS: i64 = 1_000;
 
 pub fn handles(method: &str) -> bool {
     matches!(method, OP_RENDER_WAIT | OP_RENDER_PROMPT)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

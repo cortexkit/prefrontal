@@ -1,5 +1,7 @@
 use super::*;
-use crate::knowhow::{prepare_search, AGENTS_SKILLS_DIR, LEGACY_SKILLS_DIR, TEST_ENV_LOCK};
+use crate::knowhow::{
+    load_catalog, SearchPlan, AGENTS_SKILLS_DIR, LEGACY_SKILLS_DIR, TEST_ENV_LOCK,
+};
 use prefrontal_test_support::{ScratchDir, NATIVE_USER_HOME_ENV};
 use std::fs;
 
@@ -370,7 +372,7 @@ fn words_only_search_leaves_vectors_untouched() {
     fs::remove_dir_all(project.directory.join("stale-foo")).unwrap();
     write_skill(&project.directory, "fresh-foo", "New skill");
 
-    let plan = prepare_search(Some(&root), "fresh-foo").unwrap();
+    let plan = SearchPlan::from_entries(load_catalog(Some(&root)), "fresh-foo");
     assert!(plan.lexical_text().starts_with("id=fresh-foo"));
     assert_eq!(fixture.stored_count(&project), 2);
     for piece in &initial.missing {

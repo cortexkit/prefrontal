@@ -15,14 +15,9 @@ pub fn operations() -> Vec<ManagementOperation> {
         op("board.post", Mutate),
         op("board.retire", Mutate),
         op("board.update", Mutate),
-        op("board.detail", Query),
-        op("board.ask", Mutate),
         op("board.state", Query),
         op("board.versions", Query),
-        op("board.health", Query),
-        op("board.ack", Mutate),
         op("board.register_primary", Mutate),
-        op("board.question_leak", Mutate),
     ]
 }
 
@@ -285,50 +280,16 @@ pub(crate) fn render_with_fleet_waits(
     }
 }
 
-pub fn dispatch(
-    op_name: &str,
-    params: Value,
-    store: &SharedStore,
-    route_project_root: Option<&Path>,
-) -> Result<Value, OpError> {
-    if matches!(op_name, "state" | "detail" | "health" | "versions" | "ack") {
-        return match op_name {
-            "state" => {
-                let agent = string_param(&params, "agentId")?;
-                let mut input: BoardStateInput = decode(params, "board.state")?;
-                input.now = None;
-                to_value(store.board_agent_state(&agent, &input).map_err(board_err)?)
-            }
-            "detail" => {
-                let agent = string_param(&params, "agentId")?;
-                let input = decode(params, "board.detail")?;
-                to_value(
-                    store
-                        .board_agent_detail(&agent, &input)
-                        .map_err(board_err)?,
-                )
-            }
-            "health" => to_value(
-                store
-                    .board_agent_health(&string_param(&params, "agentId")?)
-                    .map_err(board_err)?,
-            ),
-            "versions" => agent_versions(&params, store),
-            "ack" => {
-                let agent = string_param(&params, "agentId")?;
-                let seq = params["seq"]
-                    .as_i64()
-                    .ok_or_else(|| invalid("board.ack requires integer seq"))?;
-                let seen = store.board_agent_ack(&agent, seq).map_err(board_err)?;
-                Ok(json!({"agentId": agent, "seenSeq": seen}))
-            }
-            _ => unreachable!(),
-        };
-    }
-    if op_name == "update" {
-        return update(params, store, false);
-    }
+pub fn dispatch(op_name: &str, params: Value, store: &SharedStore) -> Result<Value, OpError> {
     match op_name {
+        "update" => update(params, store, false),
+        "state" => {
+            let agent = string_param(&params, "agentId")?;
+            let mut input: BoardStateInput = decode(params, "board.state")?;
+            input.now = None;
+            to_value(store.board_agent_state(&agent, &input).map_err(board_err)?)
+        }
+        "versions" => agent_versions(&params, store),
         "post" => {
             let owner = owner_for(store, &params)?;
             reject_retired_chat_lane(&params)?;
@@ -346,81 +307,12 @@ pub fn dispatch(
                     .map_err(board_err)?,
             )
         }
-        "ask" => {
-            let owner = owner_for(store, &params)?;
-            let send_id = string_param(&params, "sendId")?;
-            let caller_directory = resolve_caller_directory(&params, route_project_root, store);
-            let mut ask_params = params;
-            let object = ask_params
-                .as_object_mut()
-                .ok_or_else(|| invalid("board.ask params must be an object"))?;
-            object.insert("recipientKind".to_string(), json!("user"));
-            object.insert(
-                "askerSessionID".to_string(),
-                json!(owner.session_id.clone()),
-            );
-            let input: RecordAskInput = decode(ask_params, "board.ask")?;
-            let mut fingerprint_input = input.clone();
-            fingerprint_input.silence_policy = None;
-            let fingerprint = json!({
-                "operation": "board.ask",
-                "ask": to_value(fingerprint_input)?,
-            })
-            .to_string();
-            let now = now_ms();
-            super::ask::reject_collapsed_tool_call(&input)?;
-            // Read inherited settings outside the board transaction. The level
-            // lookup uses the same verified owner as the board write.
-            let inherited = super::autonomy_source::resolve_autonomy_source(
-                caller_directory.as_deref().map(Path::new),
-            );
-            let mut warning = None;
-            let outcome = store
-                .board_owner_ask_with_autonomy(
-                    &owner,
-                    &input,
-                    &send_id,
-                    &fingerprint,
-                    now,
-                    Some(|level| {
-                        let source =
-                            super::autonomy_source::resolve_filing_autonomy(level, || inherited);
-                        let prepared =
-                            super::ask::prepare_record_policy(input.clone(), now, source);
-                        warning = prepared.warning;
-                        prepared.input
-                    }),
-                )
-                .map_err(board_err)?;
-            let mut value = to_value(outcome)?;
-            if let Some(warning) = warning {
-                value["warning"] = Value::String(warning);
-            }
-            Ok(value)
-        }
         "register_primary" => {
             let owner = owner_for(store, &params)?;
             let applied = store
                 .register_board_owner(&owner, now_ms())
                 .map_err(board_err)?;
             Ok(json!({ "ok": true, "applied": applied }))
-        }
-        "question_leak" => {
-            let owner = owner_for(store, &params)?;
-            let input: BoardQuestionLeakInput = decode(params, "board.question_leak")?;
-            to_value(
-                store
-                    .board_owner_counters(
-                        &owner,
-                        &BoardEnforcementCountersInput {
-                            turn_final_questions_without_ask: 1,
-                            rung3_nudges: 0,
-                            send_id: input.send_id,
-                            now: None,
-                        },
-                    )
-                    .map_err(board_err)?,
-            )
         }
         other => Err(OpError {
             detail: None,
@@ -565,7 +457,7 @@ mod tests {
         store
             .seed_board_boot_agent_for_tests("ag_assistant", "assistant", AgentRole::Assistant)
             .unwrap();
-        let state = dispatch("state", json!({"agentId":"ag_head"}), &store, None).unwrap();
+        let state = dispatch("state", json!({"agentId":"ag_head"}), &store).unwrap();
         assert_eq!(state["agentId"], "ag_head");
         assert_eq!(state["servedSeq"], 0);
         assert!(state["blocks"].as_array().unwrap().is_empty());
@@ -573,31 +465,17 @@ mod tests {
         assert!(state.get("sessionId").is_none());
         assert!(state.get("lanes").is_none());
         assert!(state["health"]["props"].get("cleanup").is_none());
-        let health = dispatch("health", json!({"agentId":"ag_head"}), &store, None).unwrap();
-        assert_eq!(
-            health,
-            json!({"agentId":"ag_head","headSeq":0,"humanSeenSeq":0,"openAsks":[]})
-        );
         let version = &state["version"];
         assert_eq!(
             dispatch(
                 "state",
                 json!({"agentId":"ag_head","ifVersion":version}),
-                &store,
-                None
+                &store
             )
             .unwrap(),
             json!({"agentId":"ag_head","unchanged":true,"version":version})
         );
-        let detail = dispatch(
-            "detail",
-            json!({"agentId":"ag_head","blockIds":["absent"]}),
-            &store,
-            None,
-        )
-        .unwrap();
-        assert_eq!(detail, json!({"blocks":[],"missing":["absent"]}));
-        let hired = dispatch("state", json!({"agentId":"ag_hired"}), &store, None).unwrap();
+        let hired = dispatch("state", json!({"agentId":"ag_hired"}), &store).unwrap();
         assert_eq!(hired["agentId"], "ag_hired");
         assert_eq!(hired["servedSeq"], 0);
         let refused = json!({"code":"session_scope_mismatch","message":"not this agent"});
@@ -608,7 +486,6 @@ mod tests {
                 "boardVersionRefusals":[null,null,refused,null,null],
             }),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -633,18 +510,18 @@ mod tests {
             json!({"agentIds":vec!["ag_head";65]}),
         ] {
             assert_eq!(
-                dispatch("versions", bad, &store, None).unwrap_err().code,
+                dispatch("versions", bad, &store).unwrap_err().code,
                 "invalid_request"
             );
         }
         assert_eq!(
-            dispatch("state", json!({"session":"head"}), &store, None)
+            dispatch("state", json!({"session":"head"}), &store)
                 .unwrap_err()
                 .code,
             "invalid_request"
         );
         assert_eq!(
-            dispatch("state", json!({"agentId":"ag_assistant"}), &store, None)
+            dispatch("state", json!({"agentId":"ag_assistant"}), &store)
                 .unwrap_err()
                 .code,
             "not_found"
@@ -712,13 +589,12 @@ mod tests {
     #[test]
     fn board_versions_matches_state_refuses_per_entry_and_caps_batches() {
         let store = fresh_store();
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         let builds = store.board_state_read_call_count();
         let unchanged = dispatch(
             "state",
             params(json!({"ifVersion":state["version"]})),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -726,12 +602,11 @@ mod tests {
             json!({"agentId":"ses_dispatch","unchanged":true,"version":state["version"]})
         );
         assert_eq!(store.board_state_read_call_count(), builds);
-        let missing = dispatch("state", json!({"agentId":"unreadable"}), &store, None).unwrap_err();
+        let missing = dispatch("state", json!({"agentId":"unreadable"}), &store).unwrap_err();
         let batch = dispatch(
             "versions",
             json!({"agentIds":["ses_dispatch","unreadable","ses_dispatch"]}),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -744,25 +619,23 @@ mod tests {
         );
         assert_eq!(store.board_state_read_call_count(), builds);
         assert_eq!(
-            dispatch("versions", json!({"agentIds":[]}), &store, None).unwrap(),
+            dispatch("versions", json!({"agentIds":[]}), &store).unwrap(),
             json!({"boards":[]})
         );
         let full = dispatch(
             "versions",
             json!({"agentIds":vec!["ses_dispatch";64]}),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(full["boards"].as_array().unwrap().len(), 64);
         assert!(dispatch(
             "versions",
             json!({"agentIds":vec!["ses_dispatch";65]}),
-            &store,
-            None
+            &store
         )
         .is_err());
-        assert!(dispatch("versions", json!({"agentIds":[7]}), &store, None).is_err());
+        assert!(dispatch("versions", json!({"agentIds":[7]}), &store).is_err());
         assert!(super::super::manifest_operations()
             .iter()
             .any(|op| op.name == "board.versions"));
@@ -792,7 +665,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        dispatch("versions", json!({ "agentIds": sessions }), store, None).unwrap();
+        dispatch("versions", json!({ "agentIds": sessions }), store).unwrap();
         sessions
     }
 
@@ -802,7 +675,7 @@ mod tests {
         let store = fresh_store();
         let sessions = seed_boards(&store, 64);
         let versions = json!({ "agentIds": sessions });
-        let first = dispatch("versions", versions.clone(), &store, None).unwrap();
+        let first = dispatch("versions", versions.clone(), &store).unwrap();
         let version = first["boards"][0]["version"].clone();
         let builds = store.board_state_read_call_count();
         let reads_before = store.connection_access_call_count();
@@ -820,7 +693,7 @@ mod tests {
         };
         let versions_ms = median(&|| {
             assert_eq!(
-                dispatch("versions", versions.clone(), &store, None).unwrap(),
+                dispatch("versions", versions.clone(), &store).unwrap(),
                 first
             );
         });
@@ -831,7 +704,6 @@ mod tests {
                 "state",
                 json!({"agentId": sessions[0], "ifVersion": version}),
                 &store,
-                None,
             )
             .unwrap();
             assert_eq!(reply["unchanged"], true);
@@ -864,7 +736,7 @@ mod tests {
         let store = fresh_store();
         let sessions = seed_boards(&store, 8);
         let versions = json!({ "agentIds": sessions });
-        let before = dispatch("versions", versions.clone(), &store, None).unwrap();
+        let before = dispatch("versions", versions.clone(), &store).unwrap();
         let version = before["boards"][0]["version"].clone();
         // The writer holds the store's writer lock and an open SQLite write
         // transaction for 1.5 s. Its write puts new work on the first
@@ -887,14 +759,13 @@ mod tests {
         });
         held_rx.recv().unwrap();
         let start = Instant::now();
-        let during = dispatch("versions", versions.clone(), &store, None).unwrap();
+        let during = dispatch("versions", versions.clone(), &store).unwrap();
         let versions_ms = start.elapsed().as_millis();
         let start = Instant::now();
         let state = dispatch(
             "state",
             json!({"agentId": sessions[0], "ifVersion": version}),
             &store,
-            None,
         )
         .unwrap();
         let state_ms = start.elapsed().as_millis();
@@ -914,7 +785,7 @@ mod tests {
         // Once the write commits, its counter bump retires the cached
         // version: only the written board changes, and board.state no
         // longer answers "unchanged" to the old version.
-        let after = dispatch("versions", versions, &store, None).unwrap();
+        let after = dispatch("versions", versions, &store).unwrap();
         let (after_boards, before_boards) = (
             after["boards"].as_array().unwrap(),
             before["boards"].as_array().unwrap(),
@@ -925,7 +796,6 @@ mod tests {
             "state",
             json!({"agentId": sessions[0], "ifVersion": version}),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(state["version"], after["boards"][0]["version"]);
@@ -958,12 +828,11 @@ mod tests {
                 std::thread::spawn(move || {
                     barrier.wait();
                     if n % 2 == 0 {
-                        dispatch("state", json!({ "agentId": session }), &store, None).unwrap()
-                            ["version"]
+                        dispatch("state", json!({ "agentId": session }), &store).unwrap()["version"]
                             .clone()
                     } else {
-                        dispatch("versions", json!({ "agentIds": [session] }), &store, None)
-                            .unwrap()["boards"][0]["version"]
+                        dispatch("versions", json!({ "agentIds": [session] }), &store).unwrap()
+                            ["boards"][0]["version"]
                             .clone()
                     }
                 })
@@ -1010,7 +879,7 @@ mod tests {
     fn identity_write_to_one_agent_invalidates_only_its_own_board() {
         let (store, _path, sessions, conn) = board_fixture(6, 12, 12);
         let versions = json!({ "agentIds": sessions });
-        let before = dispatch("versions", versions.clone(), &store, None).unwrap();
+        let before = dispatch("versions", versions.clone(), &store).unwrap();
         for session in &sessions[..2] {
             let generations = board_generations(&conn);
             store
@@ -1029,10 +898,7 @@ mod tests {
         }
         // Only the two touched boards re-render; neither reply changed.
         let builds = store.board_state_read_call_count();
-        assert_eq!(
-            dispatch("versions", versions, &store, None).unwrap(),
-            before
-        );
+        assert_eq!(dispatch("versions", versions, &store).unwrap(), before);
         assert_eq!(store.board_state_read_call_count() - builds, 2);
     }
 
@@ -1040,7 +906,7 @@ mod tests {
     fn board_write_commit_flushes_native_generations_without_a_rebuild() {
         let (store, _path, sessions, conn) = board_fixture(6, 12, 12);
         let versions = json!({ "agentIds": sessions });
-        let before = dispatch("versions", versions.clone(), &store, None).unwrap();
+        let before = dispatch("versions", versions.clone(), &store).unwrap();
         let dirty = || {
             conn.query_row(
                 "SELECT count(*) FROM board_generation_dirty_owner",
@@ -1064,7 +930,7 @@ mod tests {
             boards_whose_counter_moved(&previous, &board_generations(&conn)),
             vec![sessions[0].clone()]
         );
-        let after = dispatch("versions", versions.clone(), &store, None).unwrap();
+        let after = dispatch("versions", versions.clone(), &store).unwrap();
         let (after, before) = (
             after["boards"].as_array().unwrap(),
             before["boards"].as_array().unwrap(),
@@ -1203,23 +1069,18 @@ mod tests {
             store
                 .register_inbox_test_head(&agent, harness, &session)
                 .unwrap();
-            let state = dispatch("state", json!({"agentId":agent}), &store, None).unwrap();
+            let state = dispatch("state", json!({"agentId":agent}), &store).unwrap();
             assert_eq!(state["servedSeq"], 0);
             assert_eq!(state["blocks"], json!([]));
             let version = state["version"].as_str().unwrap();
-            let versions = dispatch(
-                "versions",
-                json!({"agentIds":[agent,"unknown"]}),
-                &store,
-                None,
-            )
-            .unwrap();
+            let versions =
+                dispatch("versions", json!({"agentIds":[agent,"unknown"]}), &store).unwrap();
             assert_eq!(versions["boards"][0]["version"], version);
             assert_eq!(versions["boards"][1]["error"]["code"], "not_found");
             assert_eq!(board_count(&store, &agent), 0);
         }
         assert_eq!(
-            dispatch("state", json!({"agentId":"unknown"}), &store, None)
+            dispatch("state", json!({"agentId":"unknown"}), &store)
                 .unwrap_err()
                 .code,
             "not_found"
@@ -1229,29 +1090,22 @@ mod tests {
     #[test]
     fn board_versions_and_terminal_waits_have_native_wire_shape() {
         let store = fresh_store();
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         store
             .register_inbox_test_head("agent_vector_runner", "claude-code", "ses_runner")
             .unwrap();
-        let runner_state = dispatch(
-            "state",
-            json!({"agentId":"agent_vector_runner"}),
-            &store,
-            None,
-        )
-        .unwrap();
+        let runner_state =
+            dispatch("state", json!({"agentId":"agent_vector_runner"}), &store).unwrap();
         let unchanged = dispatch(
             "state",
             params(json!({"ifVersion":state["version"]})),
             &store,
-            None,
         )
         .unwrap();
         let versions = dispatch(
             "versions",
             json!({"agentIds":["ses_dispatch","agent_vector_runner","unreadable"]}),
             &store,
-            None,
         )
         .unwrap();
 
@@ -1302,8 +1156,7 @@ mod tests {
             )?;
             Ok(())
         }).unwrap();
-        let rotten_wait_state =
-            dispatch("state", params(json!({})), &rotten_wait_store, None).unwrap();
+        let rotten_wait_state = dispatch("state", params(json!({})), &rotten_wait_store).unwrap();
         let wait_items = rotten_wait_state["laneBlocks"][0]["items"]
             .as_array()
             .unwrap();
@@ -1394,7 +1247,6 @@ mod tests {
                 "update",
                 params(json!({"ops":[{"op":"lane","lane":lane}]})),
                 &store,
-                None,
             )
             .unwrap();
             assert_eq!(reply["refused_count"], 0, "{reply}");
@@ -1409,7 +1261,7 @@ mod tests {
         middle["id"] = second["items"][1]["id"].clone();
         let source = json!({"text":"Ship auth","state":"blocked","wait":{"ref":format!("item:ses_dispatch/{}",middle["id"].as_str().unwrap())}});
         let third = update(Some(lane), json!([root, middle, source]));
-        let reply = dispatch("state", params(json!({})), &store, None).unwrap();
+        let reply = dispatch("state", params(json!({})), &store).unwrap();
         assert_eq!(reply["laneBlocks"][0]["id"], *lane);
         let source = &reply["laneBlocks"][0]["items"][2];
         assert_eq!(source["id"], third["items"][2]["id"]);
@@ -1472,10 +1324,10 @@ mod tests {
                 ]),
             ),
         ] {
-            let result = dispatch("update", params(json!({"ops":[{"op":"lane","lane":{"title":title,"status":"Waiting","items":items}}]})), &store, None).unwrap();
+            let result = dispatch("update", params(json!({"ops":[{"op":"lane","lane":{"title":title,"status":"Waiting","items":items}}]})), &store).unwrap();
             assert_eq!(result["refused_count"], 0, "{result}");
         }
-        let reply = dispatch("state", params(json!({})), &store, None).unwrap();
+        let reply = dispatch("state", params(json!({})), &store).unwrap();
         let lanes = reply["laneBlocks"].as_array().unwrap();
         let items =
             |title: &str| &lanes.iter().find(|lane| lane["title"] == title).unwrap()["items"];
@@ -1589,7 +1441,6 @@ mod tests {
                 ]
             }}]})),
             &store,
-            None,
         )
         .unwrap();
         let lane_id = created["results"][0]["result"]["blockId"].as_str().unwrap();
@@ -1636,8 +1487,7 @@ mod tests {
         assert!(!rendered.contains(tag_id), "{rendered}");
 
         // The board.update management op keeps the plain replace.
-        let replaced =
-            dispatch("update", params(json!({"ops":[only_build]})), &store, None).unwrap();
+        let replaced = dispatch("update", params(json!({"ops":[only_build]})), &store).unwrap();
         assert_eq!(
             replaced["results"][0]["result"]["items"]
                 .as_array()
@@ -1659,7 +1509,6 @@ mod tests {
                 json!({"ops":[{"op":"lane","lane":{"title":"Release","status":"","items":items}}]}),
             ),
             &store,
-            None,
         )
         .unwrap();
         let evicted = created["results"][0]["result"]["items"][0]["id"]
@@ -1688,7 +1537,6 @@ mod tests {
                 "title":"Release","status":"shipping","items":[{"text":"build","state":"active"}]
             }}]})),
             &store,
-            None,
         )
         .unwrap();
         let lane_id = created["results"][0]["result"]["blockId"].as_str().unwrap();
@@ -1700,13 +1548,8 @@ mod tests {
         assert!(!rendered.contains("items:"), "{rendered}");
 
         let empty_op = json!({"op":"lane","lane":{"id":lane_id,"title":"Release","status":"should not change","items":[]}});
-        let error = dispatch(
-            "update",
-            params(json!({"ops":[empty_op.clone()]})),
-            &store,
-            None,
-        )
-        .unwrap_err();
+        let error =
+            dispatch("update", params(json!({"ops":[empty_op.clone()]})), &store).unwrap_err();
         assert_eq!(error.code, "lane_emptying_refused");
         let refused = super::super::dispatch(
             board_render::OP_RENDER,
@@ -1729,7 +1572,6 @@ mod tests {
                 {"op":"lane","lane":{"id":lane_id,"title":"Release","status":"still ready"}}
             ]})),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(
@@ -1757,7 +1599,6 @@ mod tests {
                 "title":"Release","status":"before","items":items
             }}]})),
             &store,
-            None,
         )
         .unwrap();
         let lane = created["results"][0]["result"]["blockId"].as_str().unwrap();
@@ -1790,7 +1631,7 @@ mod tests {
             rendered.contains("ok: add_item \"Fresh two\""),
             "{rendered}"
         );
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         let final_items = state["laneBlocks"][0]["items"].as_array().unwrap();
         assert_eq!(final_items.len(), 25);
         assert!(!final_items.iter().any(|item| item["id"] == evicted));
@@ -1814,7 +1655,7 @@ mod tests {
         }})), &store, None).unwrap();
         let rendered = reply["rendered_text"].as_str().unwrap();
         assert!(!rendered.contains("refused"), "{rendered}");
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         let final_items = state["laneBlocks"][0]["items"].as_array().unwrap();
         assert!(final_items.iter().any(|item| item["text"] == "Fresh three"));
         assert!(!final_items.iter().any(|item| item["text"] == "Fresh one"));
@@ -1870,7 +1711,6 @@ mod tests {
                 "sendId": "forge-work"
             })),
             &store,
-            None,
         )
         .unwrap_err();
         assert_eq!(error.code, "invalid_request");
@@ -1893,7 +1733,6 @@ mod tests {
                 }]
             })),
             &store,
-            None,
         )
         .unwrap();
         store.with_board_write_for_test(|conn| conn.execute_batch(
@@ -1923,29 +1762,12 @@ mod tests {
                 ]
             })),
             &store,
-            None,
         )
         .unwrap_err();
         assert_eq!(error.code, RoomStoreErrorCode::Storage.as_str());
 
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         assert_eq!(state["blocks"][0]["props"]["text"], "Working");
-        let detail = dispatch(
-            "detail",
-            params(json!({ "blockIds": ["status.main", "missing"] })),
-            &store,
-            None,
-        )
-        .unwrap();
-        assert_eq!(detail["blocks"][0]["blockId"], "status.main");
-        assert_eq!(detail["missing"], json!(["missing"]));
-        assert_eq!(
-            detail["blocks"][0]["revisionLineage"]
-                .as_array()
-                .unwrap()
-                .len(),
-            1
-        );
     }
 
     #[test]
@@ -1974,7 +1796,6 @@ mod tests {
                 ]
             })),
             &store,
-            None,
         )
         .unwrap();
 
@@ -2005,7 +1826,6 @@ mod tests {
                 }]
             })),
             &store,
-            None,
         )
         .unwrap();
         let lane = &seeded["results"][0]["result"];
@@ -2049,7 +1869,7 @@ mod tests {
             "{rendered}"
         );
 
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         let updated_lane = state["laneBlocks"]
             .as_array()
             .unwrap()
@@ -2075,7 +1895,6 @@ mod tests {
                 }]
             })),
             &store,
-            None,
         )
         .unwrap();
         let seeded = dispatch(
@@ -2091,7 +1910,6 @@ mod tests {
                 }]
             })),
             &store,
-            None,
         )
         .unwrap();
         let lane_id = seeded["results"][0]["result"]["blockId"].as_str().unwrap();
@@ -2101,7 +1919,6 @@ mod tests {
                 "ops": [{ "op": "retire_lane", "id": lane_id }]
             })),
             &store,
-            None,
         )
         .unwrap();
 
@@ -2146,7 +1963,7 @@ mod tests {
         assert!(lines[1].contains(lane_id), "{rendered}");
         assert_eq!(lines[2], "ok: post status.main", "{rendered}");
 
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         let status = state["blocks"]
             .as_array()
             .unwrap()
@@ -2191,7 +2008,7 @@ mod tests {
         assert!(rendered.contains("\nop 1 refused:"), "{rendered}");
         assert!(!rendered.contains("ok: "), "{rendered}");
 
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         assert!(state["blocks"].as_array().unwrap().is_empty());
     }
 
@@ -2214,7 +2031,6 @@ mod tests {
                 }]
             })),
             &store,
-            None,
         )
         .unwrap_err();
         assert_eq!(error.code, "invalid_request");
@@ -2304,7 +2120,6 @@ mod tests {
                 }]
             })),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(outcome["refused_count"], 0);
@@ -2344,7 +2159,7 @@ mod tests {
     }
 
     #[test]
-    fn state_and_question_leak_counters_use_the_board_wire_shape() {
+    fn state_uses_the_board_wire_shape() {
         let store = fresh_store();
         dispatch(
             "post",
@@ -2357,25 +2172,11 @@ mod tests {
                 "sendId": "post-1"
             })),
             &store,
-            None,
         )
         .unwrap();
-        let recorded = dispatch(
-            "question_leak",
-            params(json!({ "sendId": "question-leak-1" })),
-            &store,
-            None,
-        )
-        .unwrap();
-        assert_eq!(recorded["questionLeakRecorded"], true);
-
-        let state = dispatch("state", params(json!({})), &store, None).unwrap();
+        let state = dispatch("state", params(json!({})), &store).unwrap();
         assert_eq!(state["vocabulary"], "board-wire-v1");
         assert_eq!(state["blocks"][0]["kind"], "status");
-        assert_eq!(
-            state["health"]["props"]["rung2Counters"]["turnFinalQuestionsWithoutAsk"],
-            1
-        );
         assert!(state.get("headSeq").is_none());
     }
 
@@ -2438,14 +2239,13 @@ mod tests {
                 "sendId": "moved-post-1"
             }),
             &store,
-            None,
         )
         .unwrap();
 
-        let state = dispatch("state", json!({ "agentId": agent }), &store, None)
+        let state = dispatch("state", json!({ "agentId": agent }), &store)
             .expect("a read naming only the agent finds the moved head's board");
         assert_eq!(state["blocks"][0]["kind"], "status", "{state}");
-        let versions = dispatch("versions", json!({ "agentIds": [agent] }), &store, None).unwrap();
+        let versions = dispatch("versions", json!({ "agentIds": [agent] }), &store).unwrap();
         assert_eq!(
             versions["boards"][0]["version"], state["version"],
             "{versions}"
@@ -2465,7 +2265,6 @@ mod tests {
                 "callerIsPrimary": true,
             }),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(skipped, json!({ "ok": true, "applied": false }));
@@ -2480,7 +2279,6 @@ mod tests {
                 "displayName": "ALF",
             }),
             &store,
-            None,
         )
         .unwrap();
         assert_eq!(registered, json!({ "ok": true, "applied": true }));
@@ -2489,35 +2287,6 @@ mod tests {
         assert_eq!(
             store.get_agent_row("ses-residence").unwrap().unwrap().name,
             "ses-residence"
-        );
-    }
-
-    #[test]
-    fn question_leaks_require_positive_primary_evidence_before_creating_a_board() {
-        let store = fresh_store();
-        let foreign = json!({
-            "harness": "opencode",
-            "session": "ses_foreign",
-            "sendId": "foreign-question-leak",
-        });
-        let dropped = dispatch("question_leak", foreign, &store, None).unwrap();
-        assert_eq!(dropped["questionLeakRecorded"], false);
-        assert!(store.board_agent_watch_ids().unwrap().is_empty());
-
-        let primary = json!({
-            "harness": "opencode",
-            "session": "ses_primary",
-            "callerIsPrimary": true,
-            "sendId": "primary-question-leak",
-        });
-        register_live_agent(&store, "ses_primary");
-        let accepted = dispatch("question_leak", primary, &store, None).unwrap();
-        assert_eq!(accepted["questionLeakRecorded"], true);
-        assert_eq!(board_count(&store, "ses_primary"), 1);
-        let health = store.board_agent_health("ses_primary").unwrap();
-        assert_eq!(
-            health.health_block.unwrap()["rung2Counters"]["turnFinalQuestionsWithoutAsk"],
-            1
         );
     }
 
@@ -2532,7 +2301,6 @@ mod tests {
                 "sendId": "chat-write-refusal"
             })),
             &store,
-            None,
         )
         .unwrap_err();
 
@@ -2580,13 +2348,7 @@ pub(crate) fn stamp_board_version_reads(
 pub(crate) fn requires_caller_identity(method: &str) -> bool {
     matches!(
         method,
-        "board.post"
-            | "board.retire"
-            | "board.update"
-            | "board.ask"
-            | "board.register_primary"
-            | "board.question_leak"
-            | "board.render"
+        "board.post" | "board.retire" | "board.update" | "board.register_primary" | "board.render"
     )
 }
 
@@ -2596,10 +2358,7 @@ pub(crate) fn check_read_target(
     params: &Value,
     row: &prefrontal_core_store::session_scope::SessionScopeRow,
 ) -> Result<(), subc_protocol::ErrorBody> {
-    if matches!(
-        method,
-        "board.state" | "board.detail" | "board.health" | "board.ack"
-    ) {
+    if method == "board.state" {
         let agent = params
             .get("agentId")
             .and_then(Value::as_str)

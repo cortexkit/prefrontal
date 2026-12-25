@@ -178,7 +178,7 @@ async fn a_flow_scope_is_refused_every_early_return_surface() {
         // phone_watch::serve
         "ask.watch_pending_for_user",
         // harness_delivery_ops
-        "delivery.still_current",
+        "delivery.receipt",
         // catalog_consumer routing
         "catalog_consumer.check",
         // ordinary management

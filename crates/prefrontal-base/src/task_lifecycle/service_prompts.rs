@@ -61,7 +61,7 @@ use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_MAX_RESENDS;
 use crate::work_run_state::broca_context_overflow_stop;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::route_decision_id_for_task;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::BrocaContextOverflowStop;
 use crate::work_run_state::BROCA_CONTEXT_REVIVAL_KEY;
 use crate::worker_liveness::service_items::AssistantCheckpoint;
@@ -151,22 +151,13 @@ impl WorkService {
         ports: Arc<dyn WorkPorts>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
-        self.task_lifecycle_prompt(ports, params, false).await
-    }
-
-    pub async fn task_lifecycle_prompt_admitted(
-        self: &Arc<Self>,
-        ports: Arc<dyn WorkPorts>,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
-        self.task_lifecycle_prompt(ports, params, true).await
+        self.task_lifecycle_prompt(ports, params).await
     }
 
     async fn task_lifecycle_prompt(
         self: &Arc<Self>,
         ports: Arc<dyn WorkPorts>,
         params: Value,
-        admitted: bool,
     ) -> Result<Value, ManagerOpError> {
         let task_id = req_str(&params, "backgroundTaskId")?;
         if task_id.starts_with("acc_") {
@@ -191,13 +182,9 @@ impl WorkService {
             .or_else(|| opt_str(&params, "callId"))
             .or_else(|| opt_str(&params, "call_id"));
 
-        if let Some(reply) = self.queue_paused_prompt(
-            &task_id,
-            &params,
-            &prompt_text,
-            idempotency_key.as_deref(),
-            admitted,
-        )? {
+        if let Some(reply) =
+            self.queue_paused_prompt(&task_id, &params, &prompt_text, idempotency_key.as_deref())?
+        {
             return Ok(reply);
         }
 
@@ -362,7 +349,7 @@ impl WorkService {
                 "This task has no session; a requeue restarts it from its original launch brief and cannot carry new text. Call work(prompt) again with no text to requeue as-is, or cancel and relaunch with the new brief.",
             ));
         }
-        if worker_substrate(&task).is_llm_runner()
+        if runs_on_llm_runner(&task)
             && task.can_follow_up()
             && opt_str(&params, "agent")
                 .as_deref()
@@ -534,7 +521,7 @@ impl WorkService {
 
         // Keep new text separate from the paused run's original send: only that original
         // send can resume it. The held text is dispatched after a fresh unpaused status poll.
-        if state == "running" && has_session && worker_substrate(&task).is_llm_runner() {
+        if state == "running" && has_session && runs_on_llm_runner(&task) {
             // A previous pause may have ended or been replaced by another wait. Refresh it
             // before deciding whether to hold new text.
             if self.has_substrate_wait(&task) {
@@ -1184,8 +1171,7 @@ impl WorkService {
                 continue;
             };
             let outage_for_task = || {
-                worker_substrate(&task)
-                    .is_llm_runner()
+                runs_on_llm_runner(&task)
                     .then(|| self.runner_outage_for(&task.worker_placement().module))
                     .flatten()
             };
@@ -1376,9 +1362,7 @@ impl WorkService {
             .map_err(cancelled)?;
         let permission_wait = AskStore::get_active_for_task(self.ctx.store.as_ref(), task_id)
             .map_err(|error| ManagerOpError::store(error.to_string()))?
-            .filter(|ask| {
-                worker_substrate(task).is_llm_runner() && ask.purpose == AskPurpose::ToolPermission
-            });
+            .filter(|ask| runs_on_llm_runner(task) && ask.purpose == AskPurpose::ToolPermission);
         // An open permission card does not mean the run stopped. Request an
         // in-run instruction; the executor checks session status and starts a
         // new turn only when idle. Neither path answers the permission decision.

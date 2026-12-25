@@ -694,8 +694,8 @@ fn consult_retention_keeps_decision_bearing_campaigns_and_drains_the_rest() {
 }
 
 fn park_policy_ask(store: &AlfonsoCoreStore) -> String {
-    use prefrontal_core_store::policy_domain::{ParkPolicyAskInput, ParkPolicyAskResult};
-    let parked = store
+    use prefrontal_core_store::policy_domain::ParkPolicyAskInput;
+    store
         .park_policy_ask(&ParkPolicyAskInput {
             domain: "approval".into(),
             gate_id: "gate-deploy".into(),
@@ -705,11 +705,8 @@ fn park_policy_ask(store: &AlfonsoCoreStore) -> String {
             action_summary: "Run the deploy script".into(),
             asked_at_ms: 1,
         })
-        .unwrap();
-    let ParkPolicyAskResult::Open(ask) = parked else {
-        panic!("a first park opens an ask: {parked:?}");
-    };
-    ask.request_id
+        .unwrap()
+        .request_id
 }
 
 fn count(conn: &Connection, sql: &str) -> i64 {

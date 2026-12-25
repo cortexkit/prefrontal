@@ -202,20 +202,11 @@ fn peer_wake_ready_at(f: &Fixture) -> i64 {
 #[tokio::test]
 async fn inbox_scheduler_rearms_runner_coalescing_after_restart() {
     use super::{ManualAdapter, Observer};
-    use crate::inbox::activity::{ActivityRecovery, HeadActivityReader, HeadActivityReading};
-    use crate::inbox::scheduler::{InboxScheduler, TargetKind};
-    use crate::session_activity::{SessionActivity, SessionActivityTracker};
-    use prefrontal_core_store::inbox::{InboxResidence, RUNNER_HEAD_ADAPTER};
+    use crate::inbox::scheduler::{InboxScheduler, SchedulerState, TargetKind};
+    use crate::session_activity::SessionActivityTracker;
+    use prefrontal_core_store::inbox::RUNNER_HEAD_ADAPTER;
     use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests};
     use std::sync::Arc;
-
-    struct NoPluginProbe;
-    #[async_trait::async_trait]
-    impl HeadActivityReader for NoPluginProbe {
-        async fn read(&self, _: &InboxResidence) -> Result<HeadActivityReading, String> {
-            panic!("Runner delivery must not depend on a fresh plugin observation")
-        }
-    }
 
     let f = peer_fixture();
     let id = "pm_1234567890abcdef";
@@ -255,9 +246,11 @@ async fn inbox_scheduler_rearms_runner_coalescing_after_restart() {
     assert_eq!(old_observation.busy, Some(false));
     assert_eq!(old_observation.observed_at_ms, Some(idle_at));
     let tracker = Arc::new(SessionActivityTracker::default());
-    tracker
-        .begin_probe(&binding.native_session)
-        .restore_if_unknown(SessionActivity::Idle, idle_at);
+    let ended = serde_json::from_value(json!({
+        "type": "turn_ended", "sessionID": binding.native_session, "stop_reason": "stop"
+    }))
+    .unwrap();
+    tracker.observe(&ended, idle_at);
     let scheduler = InboxScheduler::new(
         store.clone(),
         Arc::new(Observer { idle: false }),
@@ -272,11 +265,11 @@ async fn inbox_scheduler_rearms_runner_coalescing_after_restart() {
         RUNNER_HEAD_ADAPTER,
         Arc::new(ManualAdapter(None)),
     );
-    let recovery = ActivityRecovery::default();
+    let state = SchedulerState::default();
     let due = item.created_at_ms + 60_000;
 
     let before = scheduler
-        .run_pass_restoring_activity(&recovery, &tracker, &NoPluginProbe, due - 1)
+        .run_shared_pass(&state, &tracker, due - 1)
         .await
         .unwrap();
     assert_eq!(before.sent, 0);
@@ -286,7 +279,7 @@ async fn inbox_scheduler_rearms_runner_coalescing_after_restart() {
         "the boot pass must arm the remaining coalescing window"
     );
     let at_due = scheduler
-        .run_pass_restoring_activity(&recovery, &tracker, &NoPluginProbe, due)
+        .run_shared_pass(&state, &tracker, due)
         .await
         .unwrap();
     assert_eq!(
@@ -735,7 +728,7 @@ async fn generated_delivery_peer_message_persists_and_writes_its_wake_record() {
 async fn an_hour_old_low_message_rides_the_running_turns_next_tool_result() {
     use super::{ManualAdapter, Observer};
     use crate::inbox::scheduler::{InboxAdapter, InboxScheduler, TargetKind};
-    use crate::session_activity::{SessionActivity, SessionActivityTracker};
+    use crate::session_activity::SessionActivityTracker;
     use prefrontal_core_store::inbox::runner_delivery::MAX_LOW_DEFER_MS;
     use prefrontal_core_store::inbox::RUNNER_HEAD_ADAPTER;
     use std::sync::Arc;
@@ -759,14 +752,12 @@ async fn an_hour_old_low_message_rides_the_running_turns_next_tool_result() {
         Arc::new(ManualAdapter(Some(f.adapter.clone()))),
     );
     let observe = |busy: bool, at: i64| {
-        let state = if busy {
-            SessionActivity::Busy
+        let event = if busy {
+            json!({"type": "session_activity", "sessionID": binding.native_session})
         } else {
-            SessionActivity::Idle
+            json!({"type": "turn_ended", "sessionID": binding.native_session, "stop_reason": "stop"})
         };
-        tracker
-            .begin_probe(&binding.native_session)
-            .refresh(Some(state), at);
+        tracker.observe(&serde_json::from_value(event).unwrap(), at);
         assert!(f
             .store
             .record_runner_head_observation(

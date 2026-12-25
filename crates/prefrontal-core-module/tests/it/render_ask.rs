@@ -47,13 +47,10 @@ fn answered_form_create_includes_answer_block_exactly_once() {
 }
 
 #[test]
-fn ask_renderer_owns_exactly_its_wire_operation() {
+fn ask_renderer_handles_only_its_own_operation() {
     assert!(ask_render::handles(ask_render::OP_RENDER));
     assert!(!ask_render::handles("ask.record"));
     assert!(!ask_render::handles("manager.ask_render"));
-    let operations = ask_render::operations();
-    assert_eq!(operations.len(), 1);
-    assert_eq!(operations[0].name, ask_render::OP_RENDER);
 }
 
 /// No recorded example dismisses an ask, so this is the check on that reply.

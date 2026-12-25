@@ -598,8 +598,7 @@ async fn cancellation_waits_for_a_send_that_lands_after_the_oneshot_waiter_drops
 async fn abandoned_oneshot_outer_deadline_cancels_exactly_its_run_once() {
     let transport = Arc::new(RecordingRoutes::waiting());
     let runtime = transport.runtime();
-    let mut params = crate::runtime_tests::runner::llm_runner_consumer::oneshot_params();
-    params.short_call_lane = Some("wake.author".into());
+    let params = crate::runtime_tests::runner::llm_runner_consumer::oneshot_params();
     let mut call = Box::pin(runtime.llm_oneshot(params, std::future::pending()));
     tokio::select! {
         _ = transport.reading.notified() => {},

@@ -47,17 +47,6 @@ async fn marked_board_versions_watch_wakes_on_native_post_and_matches_versions_r
     let read = rig.read(phone, "board.versions", targets).await.unwrap();
     assert_eq!(hint["boards"], json!([read["boards"][0]]));
     assert_ne!(hint["boards"][0]["version"], full["boards"][0]["version"]);
-    assert_eq!(
-        rig.read(phone, "board.ack", json!({"agentId":"ag_watch", "seq":99}))
-            .await
-            .unwrap(),
-        json!({"agentId":"ag_watch", "seenSeq":1})
-    );
-    assert_eq!(
-        rig.read(phone, "board.ack", json!({"agentId":"ag_watch", "seq":-1}))
-            .await,
-        Err("invalid_request".into())
-    );
     rig.module.shutdown().await;
 }
 
@@ -161,7 +150,6 @@ async fn marked_rooms_refuse_a_retained_board_and_end_an_open_posts_watch() {
     for method in [
         "rooms.read_for_user",
         "rooms.read",
-        "rooms.board",
         "rooms.ack",
         "rooms.mark_read",
         "rooms.post",

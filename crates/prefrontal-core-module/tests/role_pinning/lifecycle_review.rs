@@ -75,6 +75,7 @@ impl Env {
             params,
             Some(AuthenticatedActor {
                 session_id: actor.into(),
+                person: actor == "operator",
             }),
             &self.store,
             Some(&self.project),
@@ -458,7 +459,7 @@ fn last_good_skips_disallowed_newer_revision_and_uses_admissible_older_capture()
 }
 
 #[tokio::test]
-async fn finalized_session_releases_material_and_captured_context() {
+async fn discarded_session_releases_material_and_captured_context() {
     use prefrontal_core::manager::{store::ManagerTaskStore, task_record::RecordTaskInput};
     let e = Env::new("finalized-pin");
     let revisions = TestRoleRevisions::default();
@@ -492,7 +493,7 @@ async fn finalized_session_releases_material_and_captured_context() {
     assert_eq!(
         runtime
             .dispatch(
-                "manager.finalize",
+                "manager.discard",
                 json!({"backgroundTaskId":"retired-task"})
             )
             .await

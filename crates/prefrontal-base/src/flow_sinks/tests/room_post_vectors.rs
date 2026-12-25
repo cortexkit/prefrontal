@@ -1,6 +1,6 @@
 //! The published request and reply samples for a room on this computer only.
 use super::*;
-use prefrontal_core::rooms::{store::RoomStore, types::*};
+use prefrontal_core::rooms::types::*;
 
 const AUTHOR: &str = "agent_0123456789abcdef";
 const OTHER: &str = "agent_fedcba9876543210";

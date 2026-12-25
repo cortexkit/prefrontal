@@ -1262,11 +1262,7 @@ async fn tool_call_ask_parks_idempotently_and_blocks_gate() {
         json!(false),
         "active parent ask blocks completion"
     );
-    rig.op(
-        "ask.mark_canceled_by_request_id",
-        json!({"requestID": request_id, "canceledAt": 77}),
-    )
-    .await;
+    rig.cancel_ask(&request_id);
     let cancelled = held.await.unwrap();
     assert!(tool_text(&cancelled).contains("question was cancelled"));
 }
@@ -1467,11 +1463,7 @@ async fn replayed_ask_tool_call_respects_settled_lifecycle() {
         json!({ "question": "Should I use the risky fallback?" }),
     )
     .await;
-    rig.op(
-        "ask.mark_canceled_by_request_id",
-        json!({ "requestID": canceled_id, "canceledAt": 77 }),
-    )
-    .await;
+    rig.cancel_ask(&canceled_id);
     assert!(tool_text(&held.await.unwrap()).contains("question was cancelled"));
     let canceled_replay = tool_call(
         &mut rig.consumer,
@@ -1660,11 +1652,7 @@ async fn ask_attachments_from_a_broca_bound_session_belong_to_its_head_and_refus
     assert!(sealed);
     // A task holds one pending ask; settle this one so the next ask is refused
     // only for its artifact, never because the task already has an ask open.
-    rig.op(
-        "ask.mark_canceled_by_request_id",
-        json!({ "requestID": request_id, "canceledAt": 77 }),
-    )
-    .await;
+    rig.cancel_ask(&request_id);
     assert!(tool_text(&held.await.unwrap()).contains("question was cancelled"));
 
     let existing = tool_call(

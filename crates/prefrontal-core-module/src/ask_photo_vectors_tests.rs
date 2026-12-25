@@ -74,7 +74,7 @@ fn count(store: &prefrontal_core_store::AlfonsoCoreStore, table: &str) -> i64 {
 
 #[tokio::test]
 async fn ask_answer_photos_reads_match_the_answer_gate() {
-    use prefrontal_core_store::policy_domain::{ParkPolicyAskInput, ParkPolicyAskResult};
+    use prefrontal_core_store::policy_domain::ParkPolicyAskInput;
     use prefrontal_core_store::reviews::{CreateReviewInput, ReviewParty};
     use prefrontal_core_store::AskListScope;
 
@@ -114,7 +114,7 @@ async fn ask_answer_photos_reads_match_the_answer_gate() {
         })
         .unwrap()
         .unwrap();
-    let policy = match state
+    let policy = state
         .store
         .park_policy_ask(&ParkPolicyAskInput {
             domain: "approval".into(),
@@ -126,9 +126,7 @@ async fn ask_answer_photos_reads_match_the_answer_gate() {
             asked_at_ms: 1000,
         })
         .unwrap()
-    {
-        ParkPolicyAskResult::Open(ask) | ParkPolicyAskResult::Existing(ask) => ask.request_id,
-    };
+        .request_id;
 
     let expected = [(&plain, true), (&review, true), (&policy, false)];
     for (id, _) in expected {
@@ -263,11 +261,12 @@ async fn ask_answer_photos_reads_match_the_answer_gate() {
             .unwrap();
         let detail = state
             .store
-            .board_agent_detail(
-                &agent,
+            .board_agent_show_detail(
+                &owner,
                 &prefrontal_core::rooms::types::BoardDetailInput {
                     block_ids: expected.iter().map(|(id, _)| format!("ask-{id}")).collect(),
                 },
+                crate::now_ms() as i64,
             )
             .unwrap();
         for (id, supported) in expected {
@@ -542,7 +541,7 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
         prefrontal_core_store::agent_registry::ResolveSessionAgent::Live(agent) => agent,
         other => panic!("head did not resolve: {other:?}"),
     };
-    use prefrontal_core_store::policy_domain::{ParkPolicyAskInput, ParkPolicyAskResult};
+    use prefrontal_core_store::policy_domain::ParkPolicyAskInput;
     let parked = state
         .store
         .park_policy_ask(&ParkPolicyAskInput {
@@ -555,9 +554,7 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
             asked_at_ms: 1000,
         })
         .unwrap();
-    let policy = match parked {
-        ParkPolicyAskResult::Open(ask) | ParkPolicyAskResult::Existing(ask) => ask.request_id,
-    };
+    let policy = parked.request_id;
     replacements.push((policy.clone(), "<policy-ask>".into()));
     use prefrontal_core_store::reviews::{CreateReviewInput, ReviewParty};
     let review = "ask_rv_photo_vector";
@@ -1052,7 +1049,7 @@ async fn runner_samples(
 #[tokio::test]
 async fn ask_photos_form_and_specialized_branch_refusals() {
     use prefrontal_core::ask::form::{AskForm, FormQuestion, FormRound};
-    use prefrontal_core_store::policy_domain::{ParkPolicyAskInput, ParkPolicyAskResult};
+    use prefrontal_core_store::policy_domain::ParkPolicyAskInput;
     let (handler, route) =
         crate::bind_identity_tests::session_state_fixture("opencode", true).await;
     let state = handler.state().unwrap();
@@ -1118,9 +1115,7 @@ async fn ask_photos_form_and_specialized_branch_refusals() {
             asked_at_ms: 1000,
         })
         .unwrap();
-    let policy = match parked {
-        ParkPolicyAskResult::Open(ask) | ParkPolicyAskResult::Existing(ask) => ask.request_id,
-    };
+    let policy = parked.request_id;
     // Permission answers still refuse photos; review verdicts carry them.
     for params in [
         json!({"requestID":policy,"answer":"allow","attachments":[{"attachment_id":photo,"filename":"form.gif"}]}),

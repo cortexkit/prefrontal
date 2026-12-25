@@ -75,7 +75,6 @@ pub use prefrontal_ground::harness_display;
 pub use prefrontal_ground::head_workspace;
 pub use prefrontal_ground::heap_future;
 pub mod history_part_release;
-pub use prefrontal_ground::host_scope;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg_attr(not(test), allow(dead_code, unused_imports))]
 #[path = "llm_runner_consumer/host_text_tests.rs"]
@@ -157,7 +156,6 @@ pub use prefrontal_ground::tool_result_pages;
 pub use prefrontal_ground::upgrade_readiness;
 pub mod user_commands;
 pub mod user_profile;
-pub mod wake_author;
 pub use prefrontal_ground::wake_external_events;
 pub use prefrontal_ground::web_search_relay;
 pub use prefrontal_ground::work_allow_paths;

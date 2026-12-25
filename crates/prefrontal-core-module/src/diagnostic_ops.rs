@@ -6,7 +6,9 @@
 
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 8] = [
+pub const OPERATIONS: [(&str, ManagementOperationKind); 10] = [
+    ("manager.status", ManagementOperationKind::Query),
+    ("manager.task_state", ManagementOperationKind::Query),
     ("manager.gate_eval", ManagementOperationKind::Mutate),
     ("manager.run_sweep", ManagementOperationKind::Mutate),
     ("manager.run_inbox_pass", ManagementOperationKind::Mutate),

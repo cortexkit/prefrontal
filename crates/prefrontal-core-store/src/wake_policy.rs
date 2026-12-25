@@ -1023,6 +1023,7 @@ impl AlfonsoCoreStore {
     /// load-bearing value ("inherit from a broader scope"), so a field-merge
     /// upsert could never reset a field back to inheritance. The original
     /// author and creation time survive re-authoring.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn upsert_wake_policy(
         &self,
         input: &UpsertWakePolicyInput,
@@ -1038,6 +1039,7 @@ impl AlfonsoCoreStore {
         .map_err(storage_error)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get_wake_policy(
         &self,
         policy_id: &str,
@@ -1053,22 +1055,7 @@ impl AlfonsoCoreStore {
         .map_err(storage_error)
     }
 
-    pub fn delete_wake_policy(&self, policy_id: &str) -> Result<bool, WakePolicyStoreError> {
-        self.with_conn(|conn| {
-            let transaction = conn.unchecked_transaction()?;
-            let changed = transaction.execute(
-                "DELETE FROM wake_policy WHERE policy_id = ?1",
-                params![policy_id],
-            )?;
-            if changed == 1 {
-                bump_policy_revision_conn(&transaction)?;
-            }
-            transaction.commit()?;
-            Ok(changed == 1)
-        })
-        .map_err(storage_error)
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_wake_policies(
         &self,
         filter: &WakePolicyFilter,
@@ -1141,6 +1128,7 @@ impl AlfonsoCoreStore {
         Ok(rows)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn create_wake_schedule(
         &self,
         input: &CreateWakeScheduleInput,
@@ -1150,6 +1138,7 @@ impl AlfonsoCoreStore {
             .map_err(storage_error)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get_wake_schedule(
         &self,
         schedule_id: &str,
@@ -1165,17 +1154,7 @@ impl AlfonsoCoreStore {
         .map_err(storage_error)
     }
 
-    pub fn delete_wake_schedule(&self, schedule_id: &str) -> Result<bool, WakePolicyStoreError> {
-        self.with_conn(|conn| {
-            let changed = conn.execute(
-                "DELETE FROM wake_schedule WHERE schedule_id = ?1",
-                params![schedule_id],
-            )?;
-            Ok(changed == 1)
-        })
-        .map_err(storage_error)
-    }
-
+    #[cfg(any(test, feature = "test-support"))]
     pub fn list_wake_schedules(
         &self,
         filter: &WakeScheduleFilter,
@@ -2128,16 +2107,6 @@ mod tests {
             .unwrap();
         assert_eq!(schedules.len(), 1);
         assert_eq!(schedules[0].policy_id, global_row.policy_id);
-
-        assert!(store.delete_wake_policy(&global_row.policy_id).unwrap());
-        assert!(!store.delete_wake_policy(&global_row.policy_id).unwrap());
-        assert_eq!(
-            store
-                .list_wake_policies(&WakePolicyFilter::default())
-                .unwrap()
-                .len(),
-            2
-        );
     }
 
     fn schedule_input(
@@ -2407,9 +2376,9 @@ mod tests {
     }
 
     #[test]
-    fn schedule_delete_and_list_filters() {
+    fn schedule_list_filters() {
         let store = fresh_store();
-        let user_row = store
+        store
             .create_wake_schedule(&schedule_input(
                 WakeScopeKind::Global,
                 "",
@@ -2434,16 +2403,6 @@ mod tests {
             .unwrap();
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].schedule_id, agent_row.schedule_id);
-
-        assert!(store.delete_wake_schedule(&user_row.schedule_id).unwrap());
-        assert!(!store.delete_wake_schedule(&user_row.schedule_id).unwrap());
-        assert_eq!(
-            store
-                .list_wake_schedules(&WakeScheduleFilter::default())
-                .unwrap()
-                .len(),
-            1
-        );
     }
 
     #[test]

@@ -387,6 +387,7 @@ mod tests {
                 "env":{"os":"darwin","timezone":"UTC","locale":"en-US"}}}),
             Some(AuthenticatedActor {
                 session_id: "role-dispatch".into(),
+                person: false,
             }),
             store,
             Some(project),

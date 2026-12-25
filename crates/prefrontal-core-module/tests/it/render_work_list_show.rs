@@ -82,14 +82,4 @@ fn work_render_registration_holds() {
         );
     }
     assert!(manager.contains("work_view_render::dispatch(method, &params)"));
-
-    let manifest = fs::read_to_string(root.join("crates/prefrontal-core-module/src/main.rs"))
-        .expect("main.rs must be readable");
-    for operation in [
-        "work.render_scoped_list",
-        "work.render_show",
-        "work.render_value",
-    ] {
-        assert!(manifest.contains(operation), "manifest missing {operation}");
-    }
 }

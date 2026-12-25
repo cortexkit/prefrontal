@@ -87,20 +87,6 @@ impl ManagerRuntime {
         serde_json::to_value(correction).map_err(ManagerOpError::store)
     }
 
-    pub(crate) async fn finalize_op(&self, params: Value) -> Result<Value, ManagerOpError> {
-        self.finalize_as(params, None).await
-    }
-
-    pub(super) async fn finalize_as(
-        &self,
-        params: Value,
-        scorer_agent_id: Option<String>,
-    ) -> Result<Value, ManagerOpError> {
-        self.work
-            .task_lifecycle_finalize_as(self.work_context().ports, params, scorer_agent_id)
-            .await
-    }
-
     /// Discard a terminal task the owner does not want to keep. This removes its
     /// checkout and branch, including unmerged commits, and prevents new prompts.
     /// The evaluation and result snapshot remain available.

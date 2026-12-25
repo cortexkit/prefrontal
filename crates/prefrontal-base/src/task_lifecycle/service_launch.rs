@@ -37,6 +37,7 @@ use crate::task_lifecycle::work_session_items::policy_refusal_no_route_error;
 use crate::task_lifecycle::work_session_items::selection_found_no_route;
 use crate::task_lifecycle::worker_plan_admission::MasonPlanUnavailable;
 use crate::work_run_state::parse_llm_runner_run_state;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::task_workload;
 use crate::work_run_state::worker_substrate;
 use crate::worktree::is_mason_worktree_eligible;
@@ -431,7 +432,7 @@ impl WorkService {
             ));
         }
         let substrate = WorkerSubstrate::Broca;
-        let requested_owner = substrate.owner_provider_id(&provider_id);
+        let requested_owner = substrate.owner_provider_id();
         let substrate_token = Some(substrate.as_db_str().to_string());
         let session_permission = params.get("sessionPermission").cloned();
         // Store model_json as PROPER JSON (v.to_string(), matching parent_model_json): NOT the
@@ -555,13 +556,10 @@ impl WorkService {
                     .and_then(|task| task.owner_provider_id.clone())
                     .filter(|id| !id.is_empty())
             });
-        // With no managed parent task the parent is a host session served by the caller. An
-        // OpenCode child's owner already is that caller host; a Broca or Pi child's owner is its
-        // synthetic substrate id, which no host plugin claims, so resolve the caller's host the
-        // same way the OpenCode owner is resolved.
+        // With no managed parent task the parent is a session served by the caller. The child's
+        // owner is its synthetic substrate id, which no host claims, so resolve the caller's host.
         let parent_provider_id = match parent_provider_id {
             Some(parent) => Some(parent),
-            None if substrate.is_opencode() => Some(owner_provider_id.clone()),
             None => Some(self.resolve_launch_owner_provider(
                 &provider_id,
                 &directory,
@@ -2161,7 +2159,9 @@ impl WorkService {
             return Ok(Some(task.clone()));
         };
         input.project_root = Some(root.to_string_lossy().into_owned());
-        input.run_on(worker_substrate(task));
+        if let Some(substrate) = worker_substrate(task) {
+            input.run_on(substrate);
+        }
         let pin = routing
             .get("modelPin")
             .and_then(Value::as_str)
@@ -3196,7 +3196,7 @@ impl WorkService {
                 liveness.running_tool = Some(("ask".into(), started));
             }
         }
-        if worker_substrate(task).is_llm_runner() {
+        if runs_on_llm_runner(task) {
             let state = parse_llm_runner_run_state(task);
             let activity = self.runner_control_at(task, &state).unwrap_or(0).max(
                 self.ctx

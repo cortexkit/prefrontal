@@ -204,12 +204,11 @@ impl Fixture {
             .is_some());
     }
 
-    async fn request(&self, surface: Surface, operation: &str, params: Value) -> HandlerOutcome {
+    async fn request(&self, operation: &str, params: Value) -> HandlerOutcome {
         handle_knowhow(
-            surface,
             operation,
             params,
-            Some(&self.route),
+            &self.route,
             None,
             pending(),
             &self.state,
@@ -219,14 +218,11 @@ impl Fixture {
     }
 
     async fn get(&self, id: &str) -> HandlerOutcome {
-        self.request(Surface::Rpc, "get", json!({"id": id})).await
+        self.request("get", json!({"id": id})).await
     }
 
     async fn search(&self) -> Value {
-        response(
-            self.request(Surface::Tool, "search", json!({"query": QUERY}))
-                .await,
-        )
+        response(self.request("search", json!({"query": QUERY})).await)
     }
 
     fn turn_off_skill(&self, id: &str) {
@@ -400,10 +396,9 @@ async fn plugin_knowhow_search_and_fetch_follow_live_grants_without_a_plan_chang
     });
     let request = |route, operation, params| {
         handle_knowhow(
-            Surface::Tool,
             operation,
             params,
-            Some(route),
+            route,
             None,
             pending(),
             &fixture.state,
@@ -455,7 +450,7 @@ async fn plugin_knowhow_search_and_fetch_follow_live_grants_without_a_plan_chang
     assert!(!found.contains(&json!(ID)));
     assert!(found.contains(&json!(file_id)));
     skill_refusal(fixture.get(ID).await, "skill_source_unavailable");
-    assert!(response(fixture.get(file_id).await)["result"]
+    assert!(response(fixture.get(file_id).await)["content"][0]["text"]
         .as_str()
         .unwrap()
         .ends_with("The local bundle."));
@@ -713,10 +708,9 @@ async fn two_plugin_grants_reach_knowhow_search_and_fetch_on_head_and_program_ro
 
     let before = outcome_json(
         handle_knowhow(
-            Surface::Tool,
             "search",
             json!({"query": "Notion"}),
-            Some(&head_route),
+            &head_route,
             None,
             pending(),
             &fixture.state,
@@ -737,10 +731,9 @@ async fn two_plugin_grants_reach_knowhow_search_and_fetch_on_head_and_program_ro
         for (_, _, id, name) in PLUGINS {
             let request = |operation, params| {
                 handle_knowhow(
-                    Surface::Tool,
                     operation,
                     params,
-                    Some(route),
+                    route,
                     None,
                     pending(),
                     &fixture.state,
@@ -780,12 +773,11 @@ fn outcome_json(outcome: HandlerOutcome) -> Value {
 }
 
 fn skill_refusal(outcome: HandlerOutcome, expected: &str) {
-    let (HandlerOutcome::Error { code, .. } | HandlerOutcome::ErrorWithDetail { code, .. }) =
-        outcome
-    else {
+    let HandlerOutcome::Response(reply) = outcome else {
         panic!("expected knowhow refusal {expected}");
     };
-    assert_eq!(code, expected);
+    let reply: Value = serde_json::from_slice(&reply).unwrap();
+    assert_eq!(reply["errorCode"], expected, "{reply}");
 }
 
 #[tokio::test]
@@ -794,7 +786,7 @@ async fn off_catalog_skill_masks_all_package_aliases_but_not_the_colliding_row()
     skill_refusal(fixture.get(OVERLAP).await, "skill_source_unavailable");
     fixture.publish().await;
     for alias in ["cortexkit--fixture-extra", OVERLAP, "fixture-extra"] {
-        assert!(response(fixture.get(alias).await)["result"]
+        assert!(response(fixture.get(alias).await)["content"][0]["text"]
             .as_str()
             .unwrap()
             .contains("Catalog body for @cortexkit/fixture-extra"));
@@ -817,7 +809,7 @@ async fn off_catalog_skill_masks_all_package_aliases_but_not_the_colliding_row()
         .filter_map(Value::as_str)
         .find(|id| prefrontal_base::skill_inventory::is_row_id_key(id))
         .unwrap();
-    assert!(response(fixture.get(file_id).await)["result"]
+    assert!(response(fixture.get(file_id).await)["content"][0]["text"]
         .as_str()
         .unwrap()
         .ends_with("File skill body.\n"));
@@ -882,7 +874,7 @@ async fn off_file_skill_is_hidden_in_get_and_search_only_for_the_configured_alfo
     assert_ne!(other, fixture.agent_id);
     fixture.state.catalog = None;
 
-    assert!(response(fixture.get(ID).await)["result"]
+    assert!(response(fixture.get(ID).await)["content"][0]["text"]
         .as_str()
         .unwrap()
         .ends_with("File skill body.\n"));
@@ -899,7 +891,7 @@ async fn off_file_skill_is_hidden_in_get_and_search_only_for_the_configured_alfo
         .contains("id=fixture-extra\t"));
 
     fixture.route = other_route;
-    assert!(response(fixture.get(ID).await)["result"]
+    assert!(response(fixture.get(ID).await)["content"][0]["text"]
         .as_str()
         .unwrap()
         .ends_with("File skill body.\n"));
@@ -916,7 +908,7 @@ async fn a_fonso_that_runs_on_another_computer_gets_no_skill_from_this_one() {
 
     let mut fixture = Fixture::new();
     fixture.state.catalog = None;
-    assert!(response(fixture.get("fixture-extra").await)["result"].is_string());
+    assert!(response(fixture.get("fixture-extra").await)["content"][0]["text"].is_string());
     fixture
         .state
         .store
@@ -940,7 +932,7 @@ async fn withdrawn_installed_skill_keeps_its_notice_in_get_and_search() {
     let search = fixture.search().await;
     let search = search["content"][0]["text"].as_str().unwrap();
     let get = response(fixture.get(WITHDRAWN).await);
-    let get = get["result"].as_str().unwrap();
+    let get = get["content"][0]["text"].as_str().unwrap();
     for reply in [search, get] {
         let notice = reply.lines().next().unwrap();
         let notice: Value =
@@ -969,11 +961,7 @@ async fn ranked_search_leaves_out_a_package_whose_publisher_cannot_be_verified()
             .skill_description(OVERLAP)
             .unwrap()
             .contains(OVERLAP));
-        let reply = response(
-            fixture
-                .request(Surface::Tool, "search", query.clone())
-                .await,
-        );
+        let reply = response(fixture.request("search", query.clone()).await);
         let ids = reply["structuredContent"]["ids"].as_array().unwrap();
         if rejected {
             assert!(!ids.contains(&json!("cortexkit--fixture-extra")), "{reply}");
@@ -1025,7 +1013,7 @@ async fn degraded_projection_does_not_serve_removed_skill_from_blocked_candidate
     let get = response(fixture.get(WITHDRAWN).await);
     for reply in [
         search["content"][0]["text"].as_str().unwrap(),
-        get["result"].as_str().unwrap(),
+        get["content"][0]["text"].as_str().unwrap(),
     ] {
         assert!(reply
             .starts_with("catalog: degraded; serving the last active generation where safe.\n"));

@@ -106,7 +106,6 @@ pub trait AskStore {
         answer: &str,
         answered_at: i64,
     ) -> AskStoreResult<PersistAnswerResult>;
-    fn clear_answer(&self, id: &str) -> AskStoreResult<()>;
     fn mark_consumed(&self, id: &str, consumed_at: i64) -> AskStoreResult<bool>;
     /// Acquire a delivery claim for 120 seconds, or refresh the same claimant's claim.
     fn mark_consumed_by(
@@ -115,15 +114,8 @@ pub trait AskStore {
         consumed_at: i64,
         claimant: Option<&str>,
     ) -> AskStoreResult<bool>;
-    /// Release only this attempt's claim after delivery could not complete.
-    fn clear_consumed_by(&self, id: &str, claimant: &str) -> AskStoreResult<()>;
-    fn release_claim(&self, id: &str, claimant: &str) -> AskStoreResult<()> {
-        self.clear_consumed_by(id, claimant)
-    }
-    fn clear_consumed(&self, id: &str) -> AskStoreResult<()>;
     fn mark_auto_proceeded(&self, id: &str, at: i64) -> AskStoreResult<bool>;
     fn clear_auto_proceeded(&self, id: &str) -> AskStoreResult<()>;
-    fn reassign_owner(&self, id: &str, new_owner: &str) -> AskStoreResult<()>;
 
     fn resolve_user_ask(
         &self,
@@ -144,11 +136,6 @@ pub trait AskStore {
         task_id: &str,
         canceled_at: i64,
     ) -> AskStoreResult<Vec<AskRequest>>;
-    /// Cancel a SINGLE ask by its own `request_id` (always present, unlike `task_id` which may be
-    /// NULL). Used by the renudge backstop to bound a `task_id = None` ask whose task-keyed cancel
-    /// would be a no-op (else it renudges the parent forever + grows the intent log).
-    fn mark_canceled_by_request_id(&self, request_id: &str, canceled_at: i64)
-        -> AskStoreResult<()>;
     /// Cancel one ask only while it is still pending. Returns the row only when this caller won the
     /// pending-only cancel CAS.
     fn mark_pending_canceled_by_request_id(
@@ -156,7 +143,4 @@ pub trait AskStore {
         request_id: &str,
         canceled_at: i64,
     ) -> AskStoreResult<Option<AskRequest>>;
-    /// Mark asks renudged: always advances `last_renudged_at` (the debounce anchor); increments
-    /// `renudge_attempts` (the dead-parent cancel cap) only when `delivered`.
-    fn mark_renudged(&self, ids: &[String], nudged_at: i64, delivered: bool) -> AskStoreResult<()>;
 }

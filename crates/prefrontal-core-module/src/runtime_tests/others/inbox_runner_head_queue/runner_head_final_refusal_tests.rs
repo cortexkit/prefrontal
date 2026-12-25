@@ -12,7 +12,6 @@ use prefrontal_core_store::inbox::InboxAttempt;
 use prefrontal_core_store::inbox::InboxTarget;
 use prefrontal_core_store::inbox::{
     ActivityObservation, AttemptPhase, ClaimReply, ClaimTrigger, InboxClaim, InboxContext,
-    InboxProbeAdmission,
 };
 use prefrontal_core_store::open_migrated_for_tests;
 use prefrontal_core_store::user_notice::UserNotice;
@@ -555,13 +554,6 @@ async fn final_session_refusal_keeps_items_and_holds_new_arrivals_with_capped_ag
             .epoch;
         assert_eq!(
             f.store
-                .inbox_probe_admission(&later, epoch, now + delay - 1)
-                .unwrap(),
-            InboxProbeAdmission::NotReadyUntil(now + delay)
-        );
-        // Check the writer guard too, not only the scheduler's read-only preflight.
-        assert_eq!(
-            f.store
                 .inbox_claim(&InboxClaim {
                     target: InboxTarget::Head("head".into()),
                     candidate_ids: vec![later.clone()],
@@ -732,10 +724,15 @@ async fn retryable_refusals_stay_fast_except_for_provider_account_hints() {
         let item = f.sibling();
         send_at(&f, &clock, "head", 10).await.unwrap();
         assert_eq!(f.item(&item).state, ItemState::Pending);
-        assert_eq!(
-            f.store.inbox_probe_admission(&item, 0, 10).unwrap(),
-            InboxProbeAdmission::NotReadyUntil(99_999)
-        );
+        let account_retry_at: i64 = f
+            .conn
+            .query_row(
+                "SELECT account_retry_at_ms FROM runner_head_delivery_refusals WHERE agent_id='head'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(account_retry_at, 99_999);
         assert_eq!(notice_count(&f), 1);
     }
 }
@@ -781,10 +778,6 @@ async fn runner_release_honors_the_current_routes_account_delay() {
         assert_eq!(first.trigger, ClaimTrigger::Release);
         f.adapter.deliver(first).await;
         let due = 10 + ACCOUNT_WAIT_RECHECK_MS;
-        assert_eq!(
-            f.store.inbox_probe_admission(&item, 0, 11).unwrap(),
-            InboxProbeAdmission::NotReadyUntil(due)
-        );
         let is_stranded = |now: i64| {
             f.store
                 .diagnostics_stranded_inbox(

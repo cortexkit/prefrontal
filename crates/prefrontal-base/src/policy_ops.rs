@@ -12,8 +12,8 @@ use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use prefrontal_core_store::agent_registry::{ResolveAgent, ResolveSessionAgent};
 use prefrontal_core_store::policy_domain::{
-    ParkPolicyAskInput, ParkPolicyAskResult, PolicyDomainRule, PolicyDomainStoreError,
-    PolicyResolutionContext, PolicyScope, PolicyScopeKind, UpsertPolicyDomainRuleInput,
+    PolicyDomainRule, PolicyDomainStoreError, PolicyResolutionContext, PolicyScope,
+    PolicyScopeKind, UpsertPolicyDomainRuleInput,
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 
@@ -25,20 +25,16 @@ use crate::wake_ops::{
 
 pub const OP_RESOLVE: &str = "policy.resolve";
 pub const OP_SET: &str = "policy.set";
-pub const OP_DELETE: &str = "policy.delete";
 pub const OP_LIST: &str = "policy.list";
-pub const OP_PARK: &str = "policy.park";
 
 /// The shared client cache owns staleness behavior; this producer supplies its
 /// current fixed floor until module configuration exposes a different value.
 pub const POLICY_RESOLVE_TTL_MS: i64 = 30_000;
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 5] = [
+pub const OPERATIONS: [(&str, ManagementOperationKind); 3] = [
     (OP_RESOLVE, ManagementOperationKind::Query),
     (OP_SET, ManagementOperationKind::Mutate),
-    (OP_DELETE, ManagementOperationKind::Mutate),
     (OP_LIST, ManagementOperationKind::Query),
-    (OP_PARK, ManagementOperationKind::Mutate),
 ];
 
 pub fn handles(method: &str) -> bool {
@@ -234,27 +230,8 @@ struct SetRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct DeleteRequest {
-    domain: String,
-    gate_id: String,
-    scope_kind: WireScopeKind,
-    scope_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ListRequest {
     domain: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ParkRequest {
-    domain: String,
-    gate_id: String,
-    subject: WireSubject,
-    project_root: String,
-    action_summary: String,
 }
 
 fn resolve_subject(
@@ -305,52 +282,6 @@ fn resolve_subject(
             }
         }
     }
-}
-
-fn subject_user_session(
-    store: &AlfonsoCoreStore,
-    subject_agent_id: &str,
-) -> Result<String, PolicyOpError> {
-    let row = match store
-        .resolve_agent(subject_agent_id)
-        .map_err(|error| PolicyOpError::new("transient_storage_failure", error.to_string()))?
-    {
-        ResolveAgent::Live(row) => row,
-        ResolveAgent::Gone(_) => {
-            return Err(PolicyOpError::new(
-                "gone",
-                format!("agent '{subject_agent_id}' is gone"),
-            ))
-        }
-        ResolveAgent::NotFound => {
-            return Err(PolicyOpError::new(
-                "unknown_agent",
-                format!("unknown agent '{subject_agent_id}'"),
-            ))
-        }
-    };
-    let Some(residence) = row.residence else {
-        return Err(PolicyOpError::new(
-            "subject_unroutable",
-            format!("agent '{subject_agent_id}' has no live project user surface"),
-        ));
-    };
-    let session = serde_json::from_str::<Value>(&residence.address_json)
-        .ok()
-        .and_then(|address| {
-            address
-                .get("session")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|session| !session.is_empty())
-                .map(str::to_owned)
-        });
-    session.ok_or_else(|| {
-        PolicyOpError::new(
-            "subject_unroutable",
-            format!("agent '{subject_agent_id}' has no routable project user session"),
-        )
-    })
 }
 
 async fn resolve(
@@ -422,9 +353,9 @@ async fn resolve_project_ref(
     }
 }
 
-/// Ask the projects registry which project owns a non-empty root. Both
-/// `policy.resolve` (root form) and `policy.park` refuse with
-/// `project_unresolved` when the registry cannot name a project for the root.
+/// Ask the projects registry which project owns a non-empty root. The root form
+/// of `policy.resolve` refuses with `project_unresolved` when the registry
+/// cannot name a project for the root.
 async fn resolve_project_root(
     projects: &dyn ProjectsConsumer,
     root: &str,
@@ -443,39 +374,6 @@ async fn resolve_project_root(
         ));
     }
     Ok((project.project_id, project.workspace_id))
-}
-
-async fn park(
-    store: &AlfonsoCoreStore,
-    projects: &dyn ProjectsConsumer,
-    request: ParkRequest,
-) -> Result<Value, PolicyOpError> {
-    if request.project_root.is_empty() {
-        return Err(PolicyOpError::invalid(
-            "policy.park: project_root is required",
-        ));
-    }
-    let subject_agent_id = resolve_subject(store, request.subject)?;
-    let subject_session_id = subject_user_session(store, &subject_agent_id)?;
-    // The parked ask stores the root itself; the registry answer only proves
-    // the root belongs to a registered project before an ask is opened.
-    resolve_project_root(projects, &request.project_root, OP_PARK).await?;
-    let parked = store
-        .park_policy_ask(&ParkPolicyAskInput {
-            domain: request.domain,
-            gate_id: request.gate_id,
-            subject_agent_id,
-            subject_session_id,
-            project_root: request.project_root,
-            action_summary: request.action_summary,
-            asked_at_ms: now_ms(),
-        })
-        .map_err(store_error)?;
-    let (ask_id, state) = match parked {
-        ParkPolicyAskResult::Open(request) => (request.request_id, "open"),
-        ParkPolicyAskResult::Existing(request) => (request.request_id, "existing"),
-    };
-    Ok(json!({ "askId": ask_id, "state": state }))
 }
 
 fn set(
@@ -504,30 +402,6 @@ fn set(
     Ok(json!({ "rule": encode_rule(&rule), "revision": rule.revision_at_write }))
 }
 
-fn delete(
-    store: &AlfonsoCoreStore,
-    caller: &WakeCaller,
-    request: DeleteRequest,
-) -> Result<Value, PolicyOpError> {
-    let scope = decode_scope(OP_DELETE, request.scope_kind, request.scope_id)?;
-    authorize_rule_write(caller, &scope, OP_DELETE)?;
-    let revision = store
-        .delete_policy_domain_rule(&request.domain, &request.gate_id, &scope)
-        .map_err(store_error)?
-        .ok_or_else(|| {
-            PolicyOpError::new(
-                "unknown_policy",
-                format!(
-                    "unknown policy rule domain '{}' gate_id '{}' at {} scope",
-                    request.domain,
-                    request.gate_id,
-                    scope.kind.as_str()
-                ),
-            )
-        })?;
-    Ok(json!({ "deleted": true, "revision": revision }))
-}
-
 fn list(store: &AlfonsoCoreStore, request: ListRequest) -> Result<Value, PolicyOpError> {
     let rules = store
         .list_policy_domain_rules(&request.domain)
@@ -537,17 +411,19 @@ fn list(store: &AlfonsoCoreStore, request: ListRequest) -> Result<Value, PolicyO
 
 /// Route one `policy.*` request. `main.rs` replaces the caller stamp with the
 /// bound transport route's identity before this dispatcher sees params.
+/// `person` says whether that route is the person's own app.
 pub async fn dispatch(
     method: &str,
     params: Value,
     store: &AlfonsoCoreStore,
     projects: &dyn ProjectsConsumer,
+    person: bool,
 ) -> Result<Value, PolicyOpError> {
-    dispatch_with_classifier(method, params, store, projects, classify_caller).await
+    dispatch_with_classifier(method, params, store, projects, person, classify_caller).await
 }
 
-/// Caller classification costs store reads and only the rule writes
-/// (`policy.set`, `policy.delete`) use its answer, so it runs only for them.
+/// Caller classification costs store reads and only the rule write
+/// (`policy.set`) uses its answer, so it runs only for that.
 /// The stamp is still taken from every request so a caller-supplied copy never
 /// reaches the params decoder. Tests pass a counting classifier.
 async fn dispatch_with_classifier(
@@ -555,21 +431,17 @@ async fn dispatch_with_classifier(
     mut params: Value,
     store: &AlfonsoCoreStore,
     projects: &dyn ProjectsConsumer,
+    person: bool,
     classify: impl Fn(&AlfonsoCoreStore, &CallerStamp) -> WakeCaller,
 ) -> Result<Value, PolicyOpError> {
-    let stamp = take_caller_stamp(&mut params);
+    let stamp = take_caller_stamp(&mut params, person);
     match method {
         OP_RESOLVE => resolve(store, projects, decode(params, OP_RESOLVE)?).await,
         OP_SET => {
             let request = decode(params, OP_SET)?;
             set(store, &classify(store, &stamp), request)
         }
-        OP_DELETE => {
-            let request = decode(params, OP_DELETE)?;
-            delete(store, &classify(store, &stamp), request)
-        }
         OP_LIST => list(store, decode(params, OP_LIST)?),
-        OP_PARK => park(store, projects, decode(params, OP_PARK)?).await,
         _ => Err(PolicyOpError::new(
             "unknown_method",
             format!("unknown method '{method}'"),
@@ -709,6 +581,7 @@ mod tests {
             }),
             &store,
             &projects,
+            false,
         )
         .await
         .unwrap();
@@ -724,6 +597,7 @@ mod tests {
             }),
             &store,
             &projects,
+            false,
         )
         .await
         .unwrap();
@@ -741,6 +615,7 @@ mod tests {
             }),
             &store,
             &projects,
+            false,
         )
         .await
         .unwrap_err();
@@ -765,6 +640,7 @@ mod tests {
             }),
             &store,
             &projects,
+            false,
         )
         .await
         .unwrap();
@@ -778,6 +654,7 @@ mod tests {
             }),
             &store,
             &projects,
+            false,
         )
         .await
         .unwrap();
@@ -817,6 +694,7 @@ mod tests {
                 }),
                 &store,
                 &projects,
+                false,
             )
             .await
             .unwrap();
@@ -834,7 +712,7 @@ mod tests {
             if request["subject"]["agent_id"] == json!("{AGENT_ID}") {
                 request["subject"]["agent_id"] = json!(agent_id.clone());
             }
-            let outcome = dispatch(OP_RESOLVE, request, &store, &projects).await;
+            let outcome = dispatch(OP_RESOLVE, request, &store, &projects, false).await;
             match (outcome, vector.get("reply"), vector.get("error")) {
                 (Ok(reply), Some(expected), _) => {
                     assert_eq!(&reply, expected, "vector {name}");
@@ -851,43 +729,19 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn park_dedupes_one_open_ask_per_gate_subject() {
-        let store = fresh_store();
-        let agent_id = create_agent(&store, "ses_parked_subject");
-        let projects = FixedProjects;
-        let request = |summary: &str| {
-            json!({
-                "domain": "approval",
-                "gate_id": "plexus.github_write",
-                "subject": { "agent_id": agent_id },
-                "project_root": "/repo",
-                "action_summary": summary,
+    fn park(store: &AlfonsoCoreStore, agent_id: &str) -> String {
+        store
+            .park_policy_ask(&prefrontal_core_store::policy_domain::ParkPolicyAskInput {
+                domain: "approval".into(),
+                gate_id: "plexus.github_write".into(),
+                subject_agent_id: agent_id.into(),
+                subject_session_id: "ses_subject".into(),
+                project_root: "/repo".into(),
+                action_summary: "Publish the release?".into(),
+                asked_at_ms: 1,
             })
-        };
-        let first = dispatch(OP_PARK, request("Publish the release?"), &store, &projects)
-            .await
-            .unwrap();
-        let second = dispatch(
-            OP_PARK,
-            request("A duplicate action must not mint a sibling."),
-            &store,
-            &projects,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(first["state"], "open");
-        assert_eq!(second["state"], "existing");
-        assert_eq!(first["askId"], second["askId"]);
-        let ask_id = first["askId"].as_str().unwrap();
-        let ask = prefrontal_core::ask::store::AskStore::get(&store, ask_id)
             .unwrap()
-            .unwrap();
-        assert_eq!(ask.question, "Publish the release?");
-        assert_eq!(ask.asker_session_id, "ses_parked_subject");
-        assert_eq!(ask.default_decision, None);
-        assert!(ask.auto_proceeded_at.is_none());
+            .request_id
     }
 
     #[tokio::test]
@@ -895,21 +749,7 @@ mod tests {
         let store = fresh_store();
         let agent_id = create_agent(&store, "ses_answer_subject");
         let projects = FixedProjects;
-        let parked = dispatch(
-            OP_PARK,
-            json!({
-                "domain": "approval",
-                "gate_id": "plexus.github_write",
-                "subject": { "agent_id": agent_id },
-                "project_root": "/repo",
-                "action_summary": "Publish the release?",
-            }),
-            &store,
-            &projects,
-        )
-        .await
-        .unwrap();
-        let ask_id = parked["askId"].as_str().unwrap();
+        let ask_id = &park(&store, &agent_id);
         let outcome = store
             .answer_parked_policy_ask(ask_id, "Please ALLOW this.", 50, Some("ses_answerer"))
             .unwrap();
@@ -941,6 +781,7 @@ mod tests {
             }),
             &store,
             &projects,
+            false,
         )
         .await
         .unwrap();
@@ -952,22 +793,7 @@ mod tests {
     async fn unparseable_answer_renudges_never_authors() {
         let store = fresh_store();
         let agent_id = create_agent(&store, "ses_renudge_subject");
-        let projects = FixedProjects;
-        let parked = dispatch(
-            OP_PARK,
-            json!({
-                "domain": "approval",
-                "gate_id": "plexus.github_write",
-                "subject": { "agent_id": agent_id },
-                "project_root": "/repo",
-                "action_summary": "Publish the release?",
-            }),
-            &store,
-            &projects,
-        )
-        .await
-        .unwrap();
-        let ask_id = parked["askId"].as_str().unwrap();
+        let ask_id = &park(&store, &agent_id);
         let outcome = store
             .answer_parked_policy_ask(ask_id, "I am unsure.", 50, Some("ses_answerer"))
             .unwrap();
@@ -985,10 +811,10 @@ mod tests {
         assert_eq!(store.policy_revision().unwrap(), 0);
     }
 
-    /// Only the rule writes read the caller's identity, so only they may spend
-    /// the store reads that classify it; queries and park never do.
+    /// Only the rule write reads the caller's identity, so only it may spend
+    /// the store reads that classify it; queries never do.
     #[tokio::test]
-    async fn caller_is_classified_only_for_rule_writes() {
+    async fn caller_is_classified_only_for_the_rule_write() {
         use std::sync::atomic::AtomicUsize;
 
         let store = fresh_store();
@@ -1013,9 +839,16 @@ mod tests {
 
         let mut set_params = rule.clone();
         set_params["verdict"] = json!("allow");
-        dispatch_with_classifier(OP_SET, stamped(set_params), &store, &projects, &counting)
-            .await
-            .unwrap();
+        dispatch_with_classifier(
+            OP_SET,
+            stamped(set_params),
+            &store,
+            &projects,
+            false,
+            &counting,
+        )
+        .await
+        .unwrap();
         assert_eq!(classified.load(Ordering::SeqCst), 1, "policy.set");
 
         let queries = [
@@ -1038,81 +871,21 @@ mod tests {
                 }),
             ),
             (OP_LIST, json!({ "domain": "approval" })),
-            (
-                OP_PARK,
-                json!({
-                    "domain": "approval",
-                    "gate_id": "plexus.github_write",
-                    "subject": { "agent_id": agent_id },
-                    "project_root": "/repo",
-                    "action_summary": "Publish the release?",
-                }),
-            ),
         ];
         for (op, params) in queries {
-            dispatch_with_classifier(op, stamped(params), &store, &projects, &counting)
+            dispatch_with_classifier(op, stamped(params), &store, &projects, false, &counting)
                 .await
                 .unwrap_or_else(|error| panic!("{op}: {error:?}"));
             assert_eq!(classified.load(Ordering::SeqCst), 1, "{op}");
         }
-
-        let deleted =
-            dispatch_with_classifier(OP_DELETE, stamped(rule), &store, &projects, &counting)
-                .await
-                .unwrap();
-        assert_eq!(deleted["deleted"], true);
-        assert_eq!(classified.load(Ordering::SeqCst), 2, "policy.delete");
     }
 
-    /// `policy.park` and the root form of `policy.resolve` share one registry
-    /// lookup; each still names its own op in the refusal.
     #[tokio::test]
-    async fn park_and_resolve_refuse_an_unregistered_root_under_their_own_op() {
+    async fn resolve_refuses_an_unregistered_root() {
         let store = fresh_store();
         let agent_id = create_agent(&store, "ses_unregistered_root");
         let projects = FixedProjects;
         let subject = json!({ "agent_id": agent_id });
-
-        let park = dispatch(
-            OP_PARK,
-            json!({
-                "domain": "approval",
-                "gate_id": "plexus.github_write",
-                "subject": subject,
-                "project_root": "/elsewhere",
-                "action_summary": "Publish the release?",
-            }),
-            &store,
-            &projects,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(
-            park,
-            PolicyOpError::new(
-                "project_unresolved",
-                "policy.park: project_root could not be resolved by the projects registry",
-            )
-        );
-
-        let empty_park = dispatch(
-            OP_PARK,
-            json!({
-                "domain": "approval",
-                "gate_id": "plexus.github_write",
-                "subject": subject,
-                "project_root": "",
-                "action_summary": "Publish the release?",
-            }),
-            &store,
-            &projects,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(
-            empty_park,
-            PolicyOpError::invalid("policy.park: project_root is required")
-        );
 
         let resolve = dispatch(
             OP_RESOLVE,
@@ -1124,6 +897,7 @@ mod tests {
             }),
             &store,
             &projects,
+            false,
         )
         .await
         .unwrap_err();
@@ -1146,9 +920,7 @@ mod tests {
             [
                 (OP_RESOLVE, ManagementOperationKind::Query),
                 (OP_SET, ManagementOperationKind::Mutate),
-                (OP_DELETE, ManagementOperationKind::Mutate),
                 (OP_LIST, ManagementOperationKind::Query),
-                (OP_PARK, ManagementOperationKind::Mutate),
             ]
         );
     }

@@ -166,8 +166,6 @@ async fn retired_plugin_operations_are_unknown_on_the_management_wire() {
         "persona.active_revision",
         "persona.flush",
         "runner_head.attach",
-        "session.model_changed",
-        "session.scope_register",
         // Ask photos upload through these four, so they stay with the plugins gone.
         "attachment.begin",
         "attachment.append",

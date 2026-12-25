@@ -6,10 +6,7 @@ use cortexkit_role_agent_inbox::{
     read::ItemState,
 };
 use prefrontal_core::rooms::{
-    store::RoomStore, CreateRoomInput, RoomIdentity, RoomInviteeInput, RoomKind, RoomPostInput,
-};
-use prefrontal_core_module::inbox::activity::{
-    ActivityRecovery, HeadActivityReader, HeadActivityReading,
+    CreateRoomInput, RoomIdentity, RoomInviteeInput, RoomKind, RoomPostInput,
 };
 use prefrontal_core_module::inbox::family_a::CoreTemplates;
 use prefrontal_core_module::inbox::family_c::PeerReadiness;
@@ -19,7 +16,7 @@ use prefrontal_core_module::inbox::render::{
 };
 use prefrontal_core_module::inbox::scheduler::{
     DeliveryOutcome, FamilyReadiness, InboxAdapter, InboxObserver, InboxScheduler, NoClaim,
-    Readiness, TargetActivity, TargetKind,
+    Readiness, SchedulerState, TargetActivity, TargetKind,
 };
 use prefrontal_core_module::session_activity::SessionActivityTracker;
 use prefrontal_core_store::wake_policy::{UpsertWakePolicyInput, WakeScopeKind, WakeSourceKind};
@@ -1533,79 +1530,6 @@ fn pending_head_without_residence_waits_without_a_claim_block() {
     assert_eq!(f.item(&item).state, ItemState::Pending);
     assert_eq!(busy_notes(&f), 0);
     assert_eq!(f.attempts(), 0);
-}
-
-#[tokio::test]
-async fn runner_adoption_releases_a_stale_native_missing_session_block_at_same_epoch() {
-    struct NoNativeReader;
-    #[async_trait::async_trait]
-    impl HeadActivityReader for NoNativeReader {
-        async fn read(&self, _: &InboxResidence) -> Result<HeadActivityReading, String> {
-            panic!("a runner-backed head has no native activity probe");
-        }
-    }
-
-    let f = Fixture::new();
-    f.harness("opencode");
-    f.conn
-        .execute(
-            "UPDATE runner_head_binding SET adopted_at_ms=NULL WHERE agent_id=?1",
-            [HEAD],
-        )
-        .unwrap();
-    let item = f.post("wake-after-adoption", Attention::Wake);
-    let legacy = f.post("missing-without-address", Attention::Wake);
-    let native = f.store.inbox_target_residence(&head()).unwrap().unwrap();
-    assert_eq!(native.harness, "opencode");
-    assert_eq!(f.store.inbox_native_activity_targets().unwrap(), [head()]);
-    assert!(f
-        .store
-        .inbox_reconcile_head_session(&head(), &native, Some(true), 1)
-        .unwrap());
-    f.conn
-        .execute(
-            "UPDATE inbox_claim_block SET capabilities_json=NULL WHERE item_id=?1",
-            [&legacy],
-        )
-        .unwrap();
-    let identity = f
-        .store
-        .runner_head_binding(HEAD)
-        .unwrap()
-        .unwrap()
-        .plan_identity;
-    assert!(f
-        .store
-        .mark_runner_head_adopted(HEAD, &identity, 2)
-        .unwrap());
-    let runner = f.store.inbox_target_residence(&head()).unwrap().unwrap();
-    assert_eq!(runner.harness, RUNNER_HEAD_ADAPTER);
-    assert_eq!(runner.epoch, native.epoch);
-    assert_ne!(runner.address, native.address);
-
-    let tracker = SessionActivityTracker::default();
-    let recovery = ActivityRecovery::default();
-    let admit = |_: &InboxItem, _: i64| panic!("native activity must skip runner admission");
-    assert_eq!(
-        recovery
-            .refresh_admitted(&f.store, &tracker, &NoNativeReader, 60_010, &admit)
-            .await
-            .unwrap(),
-        0
-    );
-    assert_eq!(
-        recovery
-            .next_action_at(&f.store, &tracker, 60_010, &admit)
-            .unwrap(),
-        None
-    );
-
-    f.pass(60_010);
-    let sent = f.sent();
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].address, runner.address);
-    assert_ne!(f.item(&item).state, ItemState::Pending);
-    assert_eq!(f.item(&legacy).state, ItemState::Pending);
 }
 
 // ---------------------------------------------------------------------------

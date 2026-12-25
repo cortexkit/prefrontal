@@ -139,35 +139,6 @@ async fn native_board_wire_samples_match_live_replies() {
     );
     assert_eq!(versions["boards"][1]["agentId"], MISSING_SAMPLE_AGENT);
     assert_eq!(versions["boards"][1]["error"]["code"], "not_found");
-    let detail = rig
-        .read(
-            phone,
-            "board.detail",
-            json!({"agentId": SAMPLE_AGENT, "blockIds": ["status.main", "missing"]}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        detail["blocks"][0]["revisionLineage"][1]["supersedes"], 1,
-        "{detail}"
-    );
-    let ack = rig
-        .read(
-            phone,
-            "board.ack",
-            json!({"agentId": SAMPLE_AGENT, "seq": 100}),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        ack,
-        json!({"agentId": SAMPLE_AGENT, "seenSeq": board["servedSeq"]})
-    );
-    let health = rig
-        .read(phone, "board.health", board_params.clone())
-        .await
-        .unwrap();
-    assert_eq!(health["humanSeenSeq"], ack["seenSeq"]);
     assert_eq!(
         rig.read(phone, "board.state", board_params).await.unwrap(),
         board
@@ -178,9 +149,6 @@ async fn native_board_wire_samples_match_live_replies() {
         &[
             ("state.json", board.clone()),
             ("versions.json", versions),
-            ("detail.json", detail),
-            ("health.json", health),
-            ("ack.json", ack),
         ],
     );
     let first_read = wire_sample_board_read(store, &board);

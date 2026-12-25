@@ -16,7 +16,6 @@ const OPEN: &[(&str, &[&str])] = &[
         "names, ids, labels, avatars and folders of Fonsos and projects, no text",
         &[
             "agent.avatar_read",
-            "agent.for_host_session",
             "agent.github_identity",
             "agent.list",
             "agent.peer_roster",
@@ -29,22 +28,10 @@ const OPEN: &[(&str, &[&str])] = &[
     (
         "a state, a count or a list of ids for something the caller already has the id of",
         &[
-            "agent.flip_status",
             "attachment.status",
-            "gather.wait_status",
-            "manager.adopt_operator_launch",
-            "manager.task_state",
             "session.user_command_status",
-            "work.child_rollup",
-            "work.deps",
-            "work.deps_from",
             "work.executions",
-            "work.is_ready",
         ],
-    ),
-    (
-        "checks that a Fonso can be reached and changes nothing",
-        &["agent.wake"],
     ),
     (
         "for the terminal: the module's own health and what a restart would interrupt",
@@ -54,44 +41,23 @@ const OPEN: &[(&str, &[&str])] = &[
             "diagnostics.writes_census",
             "fleet.status",
             "fleet.status_watch",
-            "manager.status",
             "observe.recent_runs",
             "runner_head.pending_changes",
             "window.check",
         ],
     ),
     (
-        "rules for approvals and wakes, which other modules ask for; they hold no conversation text",
-        &[
-            "policy.list",
-            "policy.resolve",
-            "wake.effective",
-            "wake.policy_list",
-        ],
+        "rules for approvals, which other modules ask for; they hold no conversation text",
+        &["policy.list", "policy.resolve"],
     ),
     (
         "what the module or a harness can do, no data",
         &["harness.capabilities", "role.describe"],
     ),
     (
-        "the person's own skills, never a project's",
-        &["knowhow.get", "knowhow.search"],
-    ),
-    (
         "ids and names for a session whose random scope ref the caller names; only a module that \
          serves the session gets to know the ref",
         &["session.describe"],
-    ),
-    (
-        "turns what the caller sends into text and reads nothing stored",
-        &[
-            "ask.render",
-            "peer.render",
-            "work.render_scoped_list",
-            "work.render_show",
-            "work.render_value",
-            "work.render_wait",
-        ],
     ),
     (
         "test seams, which refuse every caller unless the module is started for a test",
@@ -104,6 +70,8 @@ const OPEN: &[(&str, &[&str])] = &[
             "manager.get_intent",
             "manager.run_inbox_pass",
             "manager.run_sweep",
+            "manager.status",
+            "manager.task_state",
         ],
     ),
 ];
@@ -122,7 +90,6 @@ const REFUSALS: &[&str] = &[
     "head_not_registered",
     "head_reader_board_principal_required",
     "legacy_scope_unstamped",
-    "model_change_scope_required",
     "not_permitted",
     "not_work_owner",
     "notice.module_principal_refused",
@@ -136,7 +103,6 @@ const REFUSALS: &[&str] = &[
     "persona_unauthorized",
     "plain_connection_refused",
     "residence_delivery_retired",
-    "scope_register_not_permitted",
     "session_scope_required",
     "sink_principal_refused",
     "unauthenticated",
@@ -147,7 +113,6 @@ const REFUSALS: &[&str] = &[
 /// Parameters for the operations that read them before they look at the caller.
 fn params_before_the_gate(operation: &str) -> Value {
     match operation {
-        "agent.materialize" => json!({"agent_id": "agent_aaaaaaaa"}),
         "artifact.read_range" => {
             json!({"artifactId": "art_0000000000000001", "offset": 0, "length": 16})
         }
@@ -155,11 +120,8 @@ fn params_before_the_gate(operation: &str) -> Value {
         "ask.attachment_content" => {
             json!({"requestID": "ask_private", "index": 0})
         }
-        "manager.cancel" | "manager.discard" | "manager.get_result" | "manager.get_task"
-        | "manager.pause" | "manager.prompt" => json!({"backgroundTaskId": "bg_broca"}),
+        "manager.cancel" | "manager.discard" => json!({"backgroundTaskId": "bg_broca"}),
         "peer.enqueue_message" => json!({"fromHarness": "opencode"}),
-        "session.scope_register" => json!({"harness": "opencode", "session": "ses_caller"}),
-        "wake.author" => json!({"prose": "every day at nine, say hello"}),
         _ => json!({}),
     }
 }
@@ -295,25 +257,45 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
         closed.join("\n")
     );
 
-    // What a Fonso's own tools use by name doesn't exist on the wire.
-    for operation in crate::dispatch::TOOL_OPERATIONS {
-        assert!(!served.contains(operation), "{operation} is served");
-        for (session, route) in &routes {
-            let reply = call(&mut module, *route, operation, &json!({})).await;
-            assert_eq!(
-                reply["code"], "unknown_method",
-                "{operation} as {session}: {reply}"
-            );
-        }
-    }
     module.shutdown().await;
 }
 
-/// Declaring an operation and routing it to its handler are two lists. An
-/// operation missing from the second one answers `unknown_method`, although the
-/// handler's own tests pass.
+/// Every quoted name with an operation's shape in the sources of the crates that
+/// dispatch operations. A dispatcher can only match a name that is written there.
+fn names_in_the_sources() -> std::collections::BTreeSet<String> {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap();
+    let mut folders: Vec<_> = [
+        "prefrontal-ground",
+        "prefrontal-runners",
+        "prefrontal-base",
+        "prefrontal-campaign",
+        "prefrontal-core-module",
+    ]
+    .map(|name| crates.join(name).join("src"))
+    .into();
+    let name = regex::Regex::new(r#""([a-z][a-z_]*(?:\.[a-z_]+)+)""#).unwrap();
+    let mut names = std::collections::BTreeSet::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let source = std::fs::read_to_string(path).unwrap();
+                names.extend(name.captures_iter(&source).map(|found| found[1].to_owned()));
+            }
+        }
+    }
+    names
+}
+
+/// The manifest and the dispatchers name the operations separately. An operation
+/// the dispatchers miss answers `unknown_method` although its handler's own tests
+/// pass, and one the manifest misses would be served without anyone knowing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn every_declared_operation_reaches_its_handler() {
+async fn the_wire_serves_exactly_the_declared_operations() {
     let (handler, _) = bind_identity_tests::session_state_fixture("opencode", true).await;
     let mut module = ModuleHarness::start(
         |handle| {
@@ -358,6 +340,25 @@ async fn every_declared_operation_reaches_its_handler() {
         lost.is_empty(),
         "declared, but the request never reaches a handler:\n{}",
         lost.join("\n")
+    );
+
+    let declared: std::collections::BTreeSet<_> =
+        served_operations().into_iter().map(|op| op.name).collect();
+    let mut undeclared = Vec::new();
+    for name in names_in_the_sources().difference(&declared) {
+        // Entorhinal reaches these over internal services with their own admission.
+        if name.starts_with("agent_data.") || name.starts_with("catalog_consumer.") {
+            continue;
+        }
+        let reply = call_within(&mut module, desktop, name, &json!({}), 1).await;
+        if refusal_code(&reply) != Some("unknown_method") {
+            undeclared.push(format!("{name}: {reply}"));
+        }
+    }
+    assert!(
+        undeclared.is_empty(),
+        "served, but the manifest doesn't declare them:\n{}",
+        undeclared.join("\n")
     );
     module.shutdown().await;
 }

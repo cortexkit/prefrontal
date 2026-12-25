@@ -2,7 +2,7 @@
 //!
 //! The daemon admits carriers to modules, not individual operations. This table
 //! narrows that admission before either core dispatch surface runs. It grants
-//! access to an operation, not authority over its data: text/model changes still
+//! access to an operation, not authority over its data: text reads still
 //! check the live scope, epoch and stamped agent in their existing scope gate.
 
 use serde_json::Value;
@@ -143,7 +143,6 @@ const ALLOWLIST: &[(Carrier, &[Grant])] = &[
         Carrier::Owner,
         &[
             Grant::CatalogText,
-            Grant::Exact(crate::session_model::OP),
             Grant::SessionState,
             Grant::SessionAuthority,
             // A head reading core's own diagnosis from its own session scope;
@@ -158,7 +157,6 @@ const ALLOWLIST: &[(Carrier, &[Grant])] = &[
         Carrier::Rendering,
         &[
             Grant::CatalogText,
-            Grant::Exact(crate::session_model::OP),
             Grant::SessionState,
             Grant::SessionAuthority,
         ],
@@ -168,8 +166,7 @@ const ALLOWLIST: &[(Carrier, &[Grant])] = &[
 /// Whether a request needs the scope's rendering-carrier list. A catalog with
 /// text must satisfy text admission even when it also requests tools.
 pub fn needs_rendering_carriers(operation: &str, params: &Value) -> bool {
-    operation == crate::session_model::OP
-        || is_session_state_operation(operation)
+    is_session_state_operation(operation)
         || is_session_authority_operation(operation)
         || (operation == "tool.catalog" && params.get("system_text").is_some_and(|v| !v.is_null()))
 }
@@ -188,7 +185,7 @@ pub fn is_session_state_operation(operation: &str) -> bool {
 
 /// Operations whose caller session is authority, rather than a query target.
 /// These still require a live session scope. Identity writes keep their checks
-/// for the primary operator or the agent's own session; ask changes keep their
+/// for the person or the agent's own session; ask changes keep their
 /// check that the caller is the session that filed the ask; worker launches
 /// keep their check that the parent they name is the calling session.
 pub fn is_session_authority_operation(operation: &str) -> bool {
@@ -200,17 +197,11 @@ pub fn is_session_authority_operation(operation: &str) -> bool {
                 | "agent.set_labels"
                 | "agent.set_avatar"
                 | "agent.set_github_identity"
-                | "agent.adopt_cutover"
-                | "agent.flip_residence"
                 | "ask.record"
                 | "ask.get"
-                | "ask.append_context"
                 | "ask.request_clarification"
-                | "ask.update_user_ask"
                 | "ask.resolve_user_ask"
                 | "ask.resolve_user_ask_checked"
-                | "ask.supervisor_answer"
-                | "ask.supervisor_escalate"
                 | "ask.persist_answer"
                 | "ask.list_pending_for_user"
         )
@@ -365,7 +356,7 @@ fn is_worker_runner(principal: Option<&Principal>, stamp: &ScopeStamp) -> bool {
 /// execution on a V2 worker instead uses its frozen composition, not the mason
 /// helper grants in the general carrier table.
 pub fn needs_session_plan(operation: &str) -> bool {
-    !matches!(operation, "role.describe" | "tool.catalog") && operation != crate::session_model::OP
+    !matches!(operation, "role.describe" | "tool.catalog")
 }
 
 pub fn check_session_plan(

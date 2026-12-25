@@ -288,7 +288,6 @@ impl<'a> Work<'a> {
                 | "work.settle"
                 | "work.restamp"
                 | "work.integrate"
-                | "manager.finalize"
         ) {
             prefrontal_core_module::call_keepalive::with_work_sender(
                 self.keepalive.clone(),

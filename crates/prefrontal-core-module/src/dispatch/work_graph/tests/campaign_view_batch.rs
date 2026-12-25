@@ -11,7 +11,9 @@ pub(super) fn legacy_campaign_rows(store: &SharedStore, campaign_id: &str) -> Va
             .deps(&item.id)
             .unwrap()
             .into_iter()
-            .filter(|dep| dep.dep_type == WorkItemDepType::Blocks)
+            .filter(|dep| {
+                dep.dep_type == prefrontal_core::work_graph::types::WorkItemDepType::Blocks
+            })
             .filter(|dep| {
                 !store
                     .get_item(&dep.from_id)

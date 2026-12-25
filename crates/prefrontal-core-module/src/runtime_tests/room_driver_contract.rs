@@ -290,17 +290,6 @@ fn last_event(read: &Value) -> &Value {
     read["events"].as_array().unwrap().last().unwrap()
 }
 
-fn board_cell<'a>(board: &'a Value, session: &str) -> &'a Value {
-    board["board"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["identity"]["sessionId"] == session)
-        .unwrap_or_else(|| panic!("missing board cell for {session}: {board}"))
-        .get("cell")
-        .unwrap()
-}
-
 async fn create_active_two_person_room(
     rig: &mut Rig,
     room_id: &str,
@@ -697,13 +686,6 @@ async fn full_meeting_lifecycle_uses_room_driver_transitions() {
         .unwrap()
         .iter()
         .any(|e| event_kind(e) == "signal"));
-    let board = room_op(&mut rig, chair, "rooms.board", json!({ "roomId": room_id })).await;
-    assert_eq!(
-        board_cell(&board, members[0])["floorRequest"],
-        true,
-        "REQUEST_STAGE should stick on the board"
-    );
-
     let grant = room_op(
         &mut rig,
         chair,
@@ -1241,23 +1223,23 @@ async fn board_flow_refuses_chat_and_is_atomic_folded_and_answered_through_the_a
     assert_eq!(unchanged["servedSeq"], second_status["seq"]);
     assert_eq!(unchanged["laneBlocks"], json!([]));
 
-    let asked = rig
-        .op_as(
-            "opencode",
-            session,
-            "board.ask",
-            board_params(json!({
-                "sendId": "board-ask-1",
-                "question": "May I proceed?",
-                "context": "The e2e flow needs a durable answer.",
-                "whyItMatters": "This proves the Board reads the ask row.",
-                "reversibility": 0.9,
-                "materialDamage": false,
-                "blocking": false,
-            })),
-        )
-        .await;
-    let request_id = asked["requestID"].as_str().unwrap().to_string();
+    let asked = dispatch::dispatch(
+        "ask.record",
+        json!({
+            "recipientKind": "user",
+            "askerSessionID": session,
+            "question": "May I proceed?",
+            "context": "The e2e flow needs a durable answer.",
+            "whyItMatters": "This proves the Board reads the ask row.",
+            "reversibility": 0.9,
+            "materialDamage": false,
+            "blocking": false,
+        }),
+        &rig.handler.state().unwrap().store,
+        None,
+    )
+    .unwrap();
+    let request_id = asked["request"]["requestID"].as_str().unwrap().to_string();
 
     let lane_created = rig.op_as("opencode", session, "board.update", board_params(json!({
         "ops": [{
@@ -1298,23 +1280,6 @@ async fn board_flow_refuses_chat_and_is_atomic_folded_and_answered_through_the_a
     assert_eq!(lane["items"][0]["wait"]["ref_state"], "pending");
     assert_ne!(lane["items"][0]["wait"]["since_ms"], 1);
 
-    let asked_replay = rig
-        .op_as(
-            "opencode",
-            session,
-            "board.ask",
-            board_params(json!({
-                "sendId": "board-ask-1",
-                "question": "May I proceed?",
-                "context": "The e2e flow needs a durable answer.",
-                "whyItMatters": "This proves the Board reads the ask row.",
-                "reversibility": 0.9,
-                "materialDamage": false,
-                "blocking": false,
-            })),
-        )
-        .await;
-    assert_eq!(asked_replay, asked);
     let before_answer = rig
         .op_as(
             "opencode",

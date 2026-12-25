@@ -145,6 +145,9 @@ impl WireError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthenticatedActor {
     pub session_id: String,
+    /// Whether the person is asking: through their own app, or with a request
+    /// the daemon had them confirm. Their access isn't tied to any Fonso.
+    pub person: bool,
 }
 
 impl AuthenticatedActor {
@@ -159,7 +162,22 @@ impl AuthenticatedActor {
         }
         Some(Self {
             session_id: session.to_string(),
+            person: false,
         })
+    }
+
+    /// The person. The route's session is kept for the ledger only; a terminal
+    /// may have none.
+    pub fn person(session: &str) -> Self {
+        let session = session.trim();
+        Self {
+            session_id: if session.is_empty() {
+                "person".to_string()
+            } else {
+                session.to_string()
+            },
+            person: true,
+        }
     }
 }
 
@@ -919,7 +937,8 @@ mod tests {
         assert_eq!(
             AuthenticatedActor::from_route_session(Some("ses_1")).unwrap(),
             AuthenticatedActor {
-                session_id: "ses_1".to_string()
+                session_id: "ses_1".to_string(),
+                person: false,
             }
         );
     }

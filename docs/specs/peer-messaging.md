@@ -19,8 +19,7 @@ Delivery urgency: `low`, `medium`, or `high`; unknown or absent values normalize
 - `peer_send` accepts an address or `reply_to_pmid`, message, urgency, and optional stable `send_id`. An explicit address alongside a reply must resolve to the same recipient. The tool supplies the route-bound sender session, harness, and project to enqueue. (`crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `crates/prefrontal-core-module/src/dispatch.rs`)
 - `peer_inbox` supports `list`, `read`, and `discard`; reading marks the message. All operations use the route-bound recipient session and project. (`crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `crates/prefrontal-core-module/src/runner_head_rooms.rs`)
 - The runner-head tools act as the authenticated head selected by the route, not an identity supplied in arguments. (`crates/prefrontal-core-module/src/codemode_head_runtime.rs`, `route_as_head`)
-- Wire mutations are `peer.enqueue_message`, `peer.mark_read`, and `peer.discard_message`. No operation claims a message or reports its delivery: the inbox does both inside core. (`crates/prefrontal-core-module/src/dispatch.rs`)
-- Wire queries are `peer.list_peers`, `peer.get_message`, `peer.list_messages`, `peer.list_inbox`, `peer.count_inbox`, and `peer.get_inbox_message`. (`crates/prefrontal-core-module/src/dispatch.rs`)
+- The only wire operation is `peer.enqueue_message`; an agent reads and clears its inbox with its own tools. No operation claims a message or reports its delivery: the inbox does both inside core. (`crates/prefrontal-core-module/src/dispatch.rs`)
 - The module manifest collects peer operations from `dispatch::manifest_operations` and deduplicates names. (`crates/prefrontal-core-module/src/dispatch.rs`)
 
 ## State

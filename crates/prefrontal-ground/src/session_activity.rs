@@ -1,14 +1,14 @@
 //! Busy or idle state of each harness session, as core last saw it in the
-//! session's own lifecycle events or an authoritative host status read.
+//! session's own lifecycle events.
 //!
 //! The fleet view uses this to tell whether a head is working right now. The
 //! state lives in memory: after a restart, sessions read as unknown until a
-//! lifecycle event, a host status read, or a persisted busy/idle reading from
-//! a runner-hosted head supplies their activity and observation time.
+//! lifecycle event or a persisted busy/idle reading from a runner-hosted head
+//! supplies their activity and observation time.
 
 use prefrontal_core::held_memory::HeldBytes;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use tokio::sync::watch;
 
@@ -91,7 +91,6 @@ impl SessionActivityTracker {
 struct SessionObservation {
     activity: Option<(SessionActivity, i64)>,
     observed_at_ms: Option<i64>,
-    probe: Option<Arc<()>>,
 }
 prefrontal_core::held_bytes!(none: SessionObservation);
 
@@ -118,7 +117,6 @@ impl SessionActivityTracker {
         };
         let mut sessions = self.sessions.lock().expect("session activity poisoned");
         let observation = sessions.entry(session_id.to_owned()).or_default();
-        observation.probe = None;
         observation.observed_at_ms = Some(now_ms);
         let changed = observation
             .activity
@@ -145,23 +143,6 @@ impl SessionActivityTracker {
         }
     }
 
-    /// Fence an asynchronous status read even when the session is currently
-    /// unknown. Only a live probe needs an entry for an unknown session.
-    pub fn begin_probe<'a>(&'a self, session_id: &'a str) -> ActivityProbe<'a> {
-        let mut sessions = self.sessions.lock().expect("session activity poisoned");
-        let observation = sessions.entry(session_id.to_owned()).or_default();
-        ActivityProbe {
-            tracker: self,
-            session_id,
-            token: Some(
-                observation
-                    .probe
-                    .get_or_insert_with(|| Arc::new(()))
-                    .clone(),
-            ),
-        }
-    }
-
     /// A receiver that wakes after any session's activity changes. The value is
     /// a change count with no meaning beyond "something changed".
     pub fn subscribe_changes(&self) -> watch::Receiver<u64> {
@@ -176,7 +157,7 @@ impl SessionActivityTracker {
     }
 
     /// The session's activity and the time it last changed, or `None` when
-    /// core has neither seen a lifecycle event nor read its current host status.
+    /// core has not seen a lifecycle event.
     pub fn get(&self, session_id: &str) -> Option<(SessionActivity, i64)> {
         self.sessions
             .lock()
@@ -185,7 +166,7 @@ impl SessionActivityTracker {
             .and_then(|observation| observation.activity)
     }
 
-    /// The latest lifecycle event or authoritative host reading, not the start
+    /// The latest lifecycle event, not the start
     /// of the current turn. Repeated busy observations advance this clock only.
     /// The time [`Self::get`] returns moves only when the session changes between
     /// busy and idle: the scheduler measures how long a session has been busy or
@@ -196,87 +177,6 @@ impl SessionActivityTracker {
             .expect("session activity poisoned")
             .get(session_id)
             .and_then(|observation| Some((observation.activity?.0, observation.observed_at_ms?)))
-    }
-}
-
-pub struct ActivityProbe<'a> {
-    tracker: &'a SessionActivityTracker,
-    session_id: &'a str,
-    token: Option<Arc<()>>,
-}
-
-impl ActivityProbe<'_> {
-    pub fn restore_if_unknown(&self, activity: SessionActivity, now_ms: i64) {
-        self.finish(Some(activity), now_ms, true);
-    }
-
-    /// Apply an authoritative status result only if no newer observation won.
-    pub fn refresh(&self, activity: Option<SessionActivity>, now_ms: i64) {
-        self.finish(activity, now_ms, false);
-    }
-
-    fn matches(&self, observation: &SessionObservation) -> bool {
-        observation
-            .probe
-            .as_ref()
-            .zip(self.token.as_ref())
-            .is_some_and(|(probe, token)| Arc::ptr_eq(probe, token))
-    }
-
-    fn finish(&self, activity: Option<SessionActivity>, now_ms: i64, only_unknown: bool) {
-        let mut sessions = self
-            .tracker
-            .sessions
-            .lock()
-            .expect("session activity poisoned");
-        let Some(observation) = sessions.get_mut(self.session_id) else {
-            return;
-        };
-        if !self.matches(observation) || (only_unknown && observation.activity.is_some()) {
-            return;
-        }
-        let changed = observation.activity.map(|(value, _)| value) != activity;
-        if let Some(activity) = activity {
-            if changed {
-                observation.activity = Some((activity, now_ms));
-            }
-            observation.observed_at_ms = Some(now_ms);
-            observation.probe = None;
-        } else {
-            sessions.remove(self.session_id);
-        }
-        drop(sessions);
-        if changed {
-            self.tracker.signal_changed();
-        }
-    }
-}
-
-impl Drop for ActivityProbe<'_> {
-    fn drop(&mut self) {
-        let mut sessions = self
-            .tracker
-            .sessions
-            .lock()
-            .expect("session activity poisoned");
-        let token = self.token.take().expect("live probe has a token");
-        if let Some(observation) = sessions.get_mut(self.session_id) {
-            if observation
-                .probe
-                .as_ref()
-                .is_some_and(|probe| Arc::ptr_eq(probe, &token))
-                && Arc::strong_count(&token) == 2
-            {
-                if observation.activity.is_none() {
-                    sessions.remove(self.session_id);
-                } else {
-                    observation.probe = None;
-                }
-            }
-        }
-        // Release the probe reference before unlocking so simultaneous drops
-        // cannot both mistake the other probe for a remaining owner.
-        drop(token);
     }
 }
 
@@ -336,62 +236,6 @@ mod tests {
 
     fn event(value: serde_json::Value) -> CanonicalEvent {
         serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    fn a_status_read_cannot_restore_idle_after_the_event_stream_was_lost() {
-        let tracker = SessionActivityTracker::default();
-        let probe = tracker.begin_probe("s");
-        tracker.forget("s");
-        probe.restore_if_unknown(SessionActivity::Idle, 10);
-        assert_eq!(tracker.get("s"), None);
-        assert_eq!(tracker.latest_reading("s"), None);
-        tracker
-            .begin_probe("s")
-            .restore_if_unknown(SessionActivity::Idle, 20);
-        assert_eq!(tracker.get("s"), Some((SessionActivity::Idle, 20)));
-        assert_eq!(
-            tracker.latest_reading("s"),
-            Some((SessionActivity::Idle, 20))
-        );
-    }
-
-    #[test]
-    fn retired_sessions_and_canceled_probes_leave_no_activity_entries() {
-        let tracker = SessionActivityTracker::default();
-        tracker.observe(
-            &event(json!({"type":"session_activity","sessionID":"live"})),
-            1,
-        );
-        let baseline = tracker.sessions.lock().unwrap().len();
-        for generation in 0..64 {
-            let session_id = format!("session-{generation}");
-            let first = tracker.begin_probe(&session_id);
-            let second = tracker.begin_probe(&session_id);
-            drop(first);
-            assert_eq!(tracker.sessions.lock().unwrap().len(), baseline + 1);
-            drop(second);
-            assert_eq!(tracker.sessions.lock().unwrap().len(), baseline);
-
-            let stale = tracker.begin_probe(&session_id);
-            tracker.observe(
-                &event(json!({"type":"session_activity","sessionID":session_id})),
-                2,
-            );
-            tracker.observe(
-                &event(json!({"type":"session_deleted","sessionID":session_id})),
-                3,
-            );
-            let fresh = tracker.begin_probe(&session_id);
-            stale.refresh(Some(SessionActivity::Idle), 4);
-            assert_eq!(
-                tracker.get(&session_id),
-                None,
-                "a late probe cannot revive a deleted session"
-            );
-            drop(fresh);
-            assert_eq!(tracker.sessions.lock().unwrap().len(), baseline);
-        }
     }
 
     #[test]
@@ -471,34 +315,6 @@ mod tests {
         );
         tracker.forget("s");
         assert_eq!(tracker.get("s"), None);
-        assert_eq!(tracker.latest_reading("s"), None);
-    }
-
-    #[test]
-    fn an_authoritative_read_refreshes_observation_but_never_overwrites_a_newer_event() {
-        let tracker = SessionActivityTracker::default();
-        tracker
-            .begin_probe("s")
-            .refresh(Some(SessionActivity::Busy), 100);
-        let probe = tracker.begin_probe("s");
-        tracker.observe(
-            &event(json!({"type":"session_activity","sessionID":"s"})),
-            150,
-        );
-        probe.refresh(Some(SessionActivity::Idle), 160);
-        assert_eq!(
-            tracker.latest_reading("s"),
-            Some((SessionActivity::Busy, 150))
-        );
-        tracker
-            .begin_probe("s")
-            .refresh(Some(SessionActivity::Busy), 200);
-        assert_eq!(tracker.get("s"), Some((SessionActivity::Busy, 100)));
-        assert_eq!(
-            tracker.latest_reading("s"),
-            Some((SessionActivity::Busy, 200))
-        );
-        tracker.begin_probe("s").refresh(None, 210);
         assert_eq!(tracker.latest_reading("s"), None);
     }
 

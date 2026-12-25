@@ -143,7 +143,7 @@ impl BrocaLanesBackend {
                 workspace_id: None,
                 iq: kind.slot.lane.iq(),
                 eq: 0,
-                harness_override: Some(prefrontal_core::manager::substrate::WorkerSubstrate::Broca),
+                harness_override: Some("broca"),
                 substrate_project_id: project_id,
             },
         );

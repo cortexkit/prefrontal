@@ -15,6 +15,7 @@ use crate::task_lifecycle::work_recovery_items::route_switch_lines;
 use crate::task_lifecycle::work_recovery_items::session_error_auto_resume_state;
 use crate::task_lifecycle::work_session_items::sanitize_broca_text;
 use crate::work_run_state::parse_llm_runner_run_state;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::worker_substrate;
 use crate::work_run_state::BROCA_CONTEXT_REVIVAL_KEY;
 #[cfg(any(test, feature = "test-support"))]
@@ -910,21 +911,29 @@ impl PromptSessionStatus {
     }
 }
 
+/// The refusal for a worker that ended before runners existed: its row is only read.
+pub fn ended_before_runners() -> ManagerOpError {
+    ManagerOpError {
+        code: "substrate_unsupported",
+        message: "This worker ended before the current runners existed, so it can't be prompted or resumed; nothing was sent. Read it with work(action=\"show\"), and start a new worker for what is left.".into(),
+    }
+}
+
 pub fn prompt_status_unconfirmed(task: &ManagerTaskRecord) -> Value {
     let (substrate, remedy) = match worker_substrate(task) {
-        WorkerSubstrate::Opencode => (
-            "OpenCode",
-            "Reconnect the owning host/provider and confirm it can report this session",
-        ),
-        WorkerSubstrate::ThalamusOpencode => (
+        None => {
+            let error = ended_before_runners();
+            return prompt_err(error.code, &error.message);
+        }
+        Some(WorkerSubstrate::ThalamusOpencode) => (
             "Thalamus OpenCode",
             "Check that thalamus-harness is available and can report this session",
         ),
-        WorkerSubstrate::Broca => (
+        Some(WorkerSubstrate::Broca) => (
             "Broca",
             "Check that the Broca runner is available and can report this session",
         ),
-        WorkerSubstrate::Pi => {
+        Some(WorkerSubstrate::Pi) => {
             return prompt_err(
                 "substrate_unsupported",
                 "Pi worker hosts are retired; routing picks each worker's runner.",
@@ -1504,7 +1513,7 @@ pub fn build_worker_steer_payload(
     text: &str,
 ) -> Result<Value, crate::worker_prompt::WorkerPromptError> {
     let mut payload = build_worker_prompt_payload(task, session_id, text)?;
-    if worker_substrate(task).is_llm_runner() {
+    if runs_on_llm_runner(task) {
         crate::llm_runner_consumer::request_steer(&mut payload);
     }
     Ok(payload)

@@ -8,7 +8,7 @@
 pub mod store;
 pub mod types;
 
-pub use store::{ChildRollup, WorkGraphStore, WorkGraphStoreError, WorkGraphStoreResult};
+pub use store::{WorkGraphStore, WorkGraphStoreError, WorkGraphStoreResult};
 pub use types::{
     ClaimResult, CreateWorkItemInput, WorkItemDepRecord, WorkItemDepType, WorkItemRecord,
     WorkItemStatus, WorkItemType,

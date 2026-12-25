@@ -54,6 +54,10 @@ fn runtime(name: &str) -> (Arc<ManagerRuntime>, Arc<AlfonsoCoreStore>) {
     (runtime, store)
 }
 
+fn session(id: &str) -> Option<AuthenticatedActor> {
+    AuthenticatedActor::from_route_session(Some(id))
+}
+
 fn error_code(envelope: &Value) -> &str {
     envelope["error"]["code"]
         .as_str()
@@ -98,14 +102,17 @@ fn persona_active_revision_returns_pointers_and_refuses_invalid_requests() {
             prefrontal_core_store::agent_registry::AgentRole::Head,
         )
         .unwrap();
-    assert_eq!(
-        error_code(&runtime.dispatch_persona(
-            OP_ACTIVE_REVISION,
-            json!({"targets":["agent:one"]}),
-            Some("untrusted")
-        )),
-        codes::PERSONA_UNAUTHORIZED
-    );
+    // A Fonso's session isn't the person, whatever board it owns.
+    for caller in ["untrusted", "ses_chair"] {
+        assert_eq!(
+            error_code(&runtime.dispatch_persona(
+                OP_ACTIVE_REVISION,
+                json!({"targets":["agent:one"]}),
+                session(caller)
+            )),
+            codes::PERSONA_UNAUTHORIZED
+        );
+    }
     let hash = "a".repeat(64);
     let event = store
         .commit_persona_activation(&PersonaActivationInput {
@@ -144,7 +151,7 @@ fn persona_active_revision_returns_pointers_and_refuses_invalid_requests() {
     let result = runtime.dispatch_persona(
         OP_ACTIVE_REVISION,
         json!({"targets":["agent:missing", "agent:one"]}),
-        Some("ses_chair"),
+        Some(AuthenticatedActor::person("ses_app")),
     );
     assert_eq!(
         result,
@@ -163,7 +170,11 @@ fn persona_active_revision_returns_pointers_and_refuses_invalid_requests() {
         json!({"targets":["agent:one"], "extra":true}),
     ] {
         assert_eq!(
-            error_code(&runtime.dispatch_persona(OP_ACTIVE_REVISION, params, Some("ses_chair"))),
+            error_code(&runtime.dispatch_persona(
+                OP_ACTIVE_REVISION,
+                params,
+                Some(AuthenticatedActor::person("ses_app"))
+            )),
             "invalid_params"
         );
     }
@@ -203,11 +214,14 @@ fn persona_ops_are_accepted_by_runtime_handling() {
 #[test]
 fn persona_ops_reach_their_dispatch_arms() {
     let (runtime, _store) = runtime("dispatch_arms");
-    let envelope =
-        runtime.dispatch_persona(OP_CHECK, json!({ "scope": "invalid" }), Some("ses_chair"));
+    let envelope = runtime.dispatch_persona(
+        OP_CHECK,
+        json!({ "scope": "invalid" }),
+        session("ses_chair"),
+    );
     assert_eq!(error_code(&envelope), codes::INVALID_REQUEST);
     // A non-persona method is not silently absorbed by the persona arm.
-    let unknown = runtime.dispatch_persona("persona.unknown", json!({}), Some("ses_chair"));
+    let unknown = runtime.dispatch_persona("persona.unknown", json!({}), session("ses_chair"));
     assert_eq!(error_code(&unknown), codes::INVALID_REQUEST);
     assert!(unknown["error"]["message"]
         .as_str()
@@ -234,7 +248,11 @@ async fn direct_generic_dispatch_preserves_each_operation_family_error_namespace
 fn an_empty_route_session_is_unauthenticated() {
     let (runtime, _store) = runtime("empty_session");
     for session in [None, Some(""), Some("   ")] {
-        let envelope = runtime.dispatch_persona(OP_CHECK, json!({ "selector": "global" }), session);
+        let envelope = runtime.dispatch_persona(
+            OP_CHECK,
+            json!({ "selector": "global" }),
+            AuthenticatedActor::from_route_session(session),
+        );
         assert_eq!(error_code(&envelope), codes::UNAUTHENTICATED, "{session:?}");
     }
 }
@@ -254,6 +272,7 @@ fn global_flush_target_report_wire_fixture() {
         json!({"selector":"global", "reason":"wire fixture"}),
         Some(AuthenticatedActor {
             session_id: "operator".into(),
+            person: true,
         }),
         &store,
         None,

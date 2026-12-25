@@ -1582,7 +1582,7 @@ mod tests {
                 .unwrap()
         };
         let create = |room_id: &str| {
-            use prefrontal_core::rooms::{store::RoomStore, CreateRoomInput, RoomKind};
+            use prefrontal_core::rooms::{CreateRoomInput, RoomKind};
             let mut input = CreateRoomInput::meeting("announced room", Vec::new());
             input.room_id = Some(room_id.to_string());
             input.mode = RoomKind::Channel;

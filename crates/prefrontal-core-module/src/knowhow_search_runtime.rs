@@ -46,10 +46,9 @@ pub(super) async fn handle_knowhow_tool_call(
     let page_args = (operation == "get").then(|| params.clone());
     let outcome = prefrontal_base::heap_future::heap_future(|| {
         handle_knowhow(
-            Surface::Tool,
             operation,
             params,
-            Some(route),
+            route,
             keepalive,
             caller_cancelled,
             state,
@@ -119,107 +118,53 @@ fn knowhow_fetch_model_budget_preserves_the_next_fetch_arguments() {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Surface {
-    Tool,
-    Rpc,
+fn skill_text(text: String) -> HandlerOutcome {
+    json_response(json!({"content":[{"type":"text", "text":text}], "isError":false}))
 }
 
-impl Surface {
-    fn text(self, operation: &str, text: String, params: &Value) -> HandlerOutcome {
-        match self {
-            Self::Tool if operation == "search" => knowhow_search_tool_result(text, params),
-            Self::Tool => {
-                json_response(json!({"content":[{"type":"text", "text":text}], "isError":false}))
-            }
-            Self::Rpc => result_outcome(Value::String(text)),
-        }
-    }
-
-    fn catalog_refusal(self, refusal: CatalogRefusal) -> HandlerOutcome {
-        match self {
-            Self::Tool => tool_error_json(
-                &refusal.code,
-                format!("{}: {}", refusal.code, refusal.detail),
-                serde_json::to_value(&refusal).unwrap(),
-            ),
-            Self::Rpc => catalog_refusal_outcome(refusal),
-        }
-    }
-
-    fn failure(self, message: String) -> HandlerOutcome {
-        match self {
-            Self::Tool => tool_error_result("knowhow_failed", message),
-            Self::Rpc => error_outcome("invalid_request", message),
-        }
-    }
-
-    fn refused(self, error: ErrorBody) -> HandlerOutcome {
-        match self {
-            Self::Tool => tool_error_json(
-                &error.code,
-                &error.message,
-                serde_json::to_value(&error).unwrap(),
-            ),
-            Self::Rpc => error_body_outcome(error),
-        }
-    }
+fn catalog_refusal(refusal: CatalogRefusal) -> HandlerOutcome {
+    tool_error_json(
+        &refusal.code,
+        format!("{}: {}", refusal.code, refusal.detail),
+        serde_json::to_value(&refusal).unwrap(),
+    )
 }
 
-pub(super) async fn handle_knowhow_rpc(
-    operation: &str,
-    params: Value,
-    route: Option<&RouteContext>,
-    keepalive: Option<Arc<dyn prefrontal_core_module::call_keepalive::Keepalive>>,
-    caller_cancelled: impl Future<Output = ()>,
-    state: &CoreState,
-    connection_file: &Path,
-) -> HandlerOutcome {
-    prefrontal_base::heap_future::heap_future(|| {
-        handle_knowhow(
-            Surface::Rpc,
-            operation,
-            params,
-            route,
-            keepalive,
-            caller_cancelled,
-            state,
-            connection_file,
-        )
-    })
-    .await
+fn failure(message: impl Into<String>) -> HandlerOutcome {
+    tool_error_result("knowhow_failed", message)
+}
+
+fn refused(error: ErrorBody) -> HandlerOutcome {
+    tool_error_json(
+        &error.code,
+        &error.message,
+        serde_json::to_value(&error).unwrap(),
+    )
 }
 
 async fn handle_knowhow(
-    surface: Surface,
     operation: &str,
     params: Value,
-    route: Option<&RouteContext>,
+    route: &RouteContext,
     keepalive: Option<Arc<dyn prefrontal_core_module::call_keepalive::Keepalive>>,
     caller_cancelled: impl Future<Output = ()>,
     state: &CoreState,
     connection_file: &Path,
 ) -> HandlerOutcome {
-    if let Some(route) = route {
-        knowhow::recording::record_admitted(&state.store, &route.session, operation, &params);
-    }
-    let root = route.and_then(|route| knowhow_route_root(route, &state.store));
-    if root.is_none() && matches!(surface, Surface::Tool) {
+    knowhow::recording::record_admitted(&state.store, &route.session, operation, &params);
+    let Some(root) = knowhow_route_root(route, &state.store) else {
         return error_body_outcome(project_required());
-    }
-    let agent = match route
-        .map(|route| catalog_route_agent(state, route))
-        .transpose()
-    {
-        Ok(agent) => agent.flatten(),
-        Err(refusal) => return surface.catalog_refusal(refusal),
+    };
+    let agent = match catalog_route_agent(state, route) {
+        Ok(agent) => agent,
+        Err(refusal) => return catalog_refusal(refusal),
     };
     let projection = state
         .catalog
         .as_ref()
         .map(|catalog| catalog.installed_packages())
         .unwrap_or_default();
-    let project_root = knowhow::catalog_root(&params, root.as_deref());
+    let project_root = knowhow::catalog_root(&params, Some(&root));
     let mut caller_cancelled = std::pin::pin!(caller_cancelled);
     let mut checkpoints =
         prefrontal_core_module::call_keepalive::Checkpoints::new(keepalive.as_deref());
@@ -231,7 +176,7 @@ async fn handle_knowhow(
                 &state.manager, agent, project_root.as_deref(), &projection,
             )) => match result {
                 Ok(Ok(resolved)) => Some(resolved),
-                Ok(Err(error)) => return surface.refused(error),
+                Ok(Err(error)) => return refused(error),
                 Err(_) => return HandlerOutcome::Streamed,
             },
         }
@@ -243,7 +188,6 @@ async fn handle_knowhow(
         let fetch = async {
             let id = params["id"].as_str().unwrap_or_default().trim();
             if let Some(outcome) = inventory::get(
-                surface,
                 id,
                 &params,
                 project_root.as_deref(),
@@ -256,7 +200,6 @@ async fn handle_knowhow(
                 return outcome;
             }
             get_skill(
-                surface,
                 id,
                 project_root.as_deref(),
                 agent.as_deref(),
@@ -275,22 +218,22 @@ async fn handle_knowhow(
                 Err(_) => return HandlerOutcome::Streamed,
             },
         };
-        return inventory::publish(surface, resolved.as_ref(), state, outcome);
+        return inventory::publish(resolved.as_ref(), state, outcome);
     }
     let configured = match configured_tool_skills(state, agent.as_deref()) {
         Ok(configured) => configured,
-        Err(error) => return surface.refused(error),
+        Err(error) => return refused(error),
     };
     let local_personas = match local_persona::search(&state.store, agent.as_deref(), &params) {
         Ok(text) => text,
-        Err(error) => return surface.refused(error),
+        Err(error) => return refused(error),
     };
     if configured.as_ref().is_some_and(|(plan, _)| plan.is_some()) {
         if let Err(error) = knowhow::SearchRequest::parse(&params) {
-            return surface.failure(error);
+            return failure(error);
         }
     }
-    let stamped_project = route.and_then(|route| stamped_project_id(route.scope.as_ref()));
+    let stamped_project = stamped_project_id(route.scope.as_ref());
     let entries = async {
         let mut entries = if let Some((Some(plan), provider_root)) = &configured {
             let preflighter = tool_skill_preflighter(state, connection_file)?;
@@ -313,7 +256,7 @@ async fn handle_knowhow(
         () = &mut caller_cancelled => return HandlerOutcome::Streamed,
         entries = checkpoints.supervise(entries) => match entries {
             Ok(Ok(entries)) => entries,
-            Ok(Err(error)) => return surface.refused(error),
+            Ok(Err(error)) => return refused(error),
             Err(_) => return HandlerOutcome::Streamed,
         },
     };
@@ -337,7 +280,7 @@ async fn handle_knowhow(
     };
     let resolution = resolve_local_search(
         &params,
-        root.as_deref(),
+        Some(&root),
         stamped_project,
         keepalive,
         caller_cancelled,
@@ -363,20 +306,11 @@ async fn handle_knowhow(
         }
         other => other,
     });
-    let outcome = if matches!(surface, Surface::Rpc) {
-        rpc_search_outcome(resolution)
-    } else {
-        match resolution {
-            Ok(SearchResolution::Respond(text)) => surface.text(operation, text, &params),
-            Ok(SearchResolution::CallerCancelled) => HandlerOutcome::Streamed,
-            Err(error) => surface.failure(error),
-        }
-    };
-    inventory::publish(surface, resolved.as_ref(), state, outcome)
+    let outcome = search_outcome(resolution, &params);
+    inventory::publish(resolved.as_ref(), state, outcome)
 }
 
 async fn get_skill(
-    surface: Surface,
     id: &str,
     root: Option<&Path>,
     agent: Option<&str>,
@@ -395,13 +329,13 @@ async fn get_skill(
         )
     } else {
         match knowhow::get(root, id) {
-            Ok(text) => return surface.text("get", text, &Value::Null),
+            Ok(text) => return skill_text(text),
             Err(error) => error,
         }
     };
     let configured = match configured_tool_skills(state, agent) {
         Ok(configured) => configured,
-        Err(error) => return surface.refused(error),
+        Err(error) => return refused(error),
     };
     let known = configured
         .as_ref()
@@ -422,7 +356,7 @@ async fn get_skill(
                     })
                 })
                 .map(|item| item.item_id),
-            Err(error) => return surface.refused(tool_skill_store_error(error)),
+            Err(error) => return refused(tool_skill_store_error(error)),
         }
     } else {
         None
@@ -431,7 +365,7 @@ async fn get_skill(
     if let Some(agent) = agent.filter(|_| id.starts_with("ability.")) {
         let guides = ability_skills(state, agent, projection).await;
         if let Some(guide) = guides.iter().find(|guide| guide.id == id) {
-            return surface.text("get", guide.body.clone(), &Value::Null);
+            return skill_text(guide.body.clone());
         }
     }
     if let Some((Some(plan), provider_root)) = configured.as_ref() {
@@ -450,17 +384,17 @@ async fn get_skill(
                 .fetch(tag, preflighter.as_deref(), provider_root, live_definitions)
                 .await
             {
-                return surface.text("get", skill.body, &Value::Null);
+                return skill_text(skill.body);
             }
         }
     }
     if let Some(tag) = known {
-        return surface.refused(ErrorBody::new(
+        return refused(ErrorBody::new(
             "tool_skill_not_configured",
             "This capability isn't turned on for this Fonso. The person can turn it on in the Fonso's settings; you can't.",
         ).with_detail(json!({"capability": tag})));
     }
-    surface.failure(local_error)
+    failure(local_error)
 }
 
 async fn ability_skills(
@@ -513,6 +447,14 @@ fn tool_skill_store_error(error: impl std::fmt::Display) -> ErrorBody {
     ErrorBody::new("knowhow_failed", format!("Couldn't read this Fonso's tool configuration, so its tool skills aren't available right now: {error}"))
 }
 
+fn search_outcome(resolution: Result<SearchResolution, String>, params: &Value) -> HandlerOutcome {
+    match resolution {
+        Ok(SearchResolution::Respond(text)) => knowhow_search_tool_result(text, params),
+        Ok(SearchResolution::CallerCancelled) => HandlerOutcome::Streamed,
+        Err(error) => failure(error),
+    }
+}
+
 fn knowhow_search_tool_result(text: String, params: &Value) -> HandlerOutcome {
     let mut structured = json!({"ids": knowhow_search_ids(&text)});
     if !params["query"].is_null() {
@@ -531,14 +473,6 @@ fn knowhow_search_ids(text: &str) -> Vec<Value> {
         .filter(|id| !id.is_empty())
         .map(|id| Value::String(id.to_owned()))
         .collect()
-}
-
-fn rpc_search_outcome(resolution: Result<SearchResolution, String>) -> HandlerOutcome {
-    match resolution {
-        Ok(SearchResolution::Respond(text)) => result_outcome(Value::String(text)),
-        Ok(SearchResolution::CallerCancelled) => HandlerOutcome::Streamed,
-        Err(message) => error_outcome("invalid_request", message),
-    }
 }
 
 async fn resolve_local_search(
@@ -635,7 +569,7 @@ mod recording_tests {
         future::pending,
         sync::atomic::{AtomicUsize, Ordering},
     };
-    use subc_client_rs::test_support::{FrameType, ModuleHarness};
+    use subc_client_rs::test_support::ModuleHarness;
 
     const PRIVATE_QUERY: &str = "  private-evaluation-sentinel-342ad7  ";
     const SESSION: &str = "ses_knowhow_recording";
@@ -662,7 +596,6 @@ mod recording_tests {
         let state = handler.state().unwrap();
         let id = "tool-browser-use-v1";
         let result = get_skill(
-            Surface::Rpc,
             id,
             Some(&root),
             None,
@@ -672,17 +605,19 @@ mod recording_tests {
             &handler.inner.connection_file_path,
         )
         .await;
-        let HandlerOutcome::ErrorWithDetail {
-            code,
-            message,
-            detail,
-        } = result
-        else {
+        let HandlerOutcome::Response(refusal) = result else {
             panic!("expected a refusal")
         };
-        assert_eq!(code, "tool_skill_not_configured");
-        assert!(message.starts_with("This capability isn't turned on for this Fonso."));
-        assert_eq!(detail["capability"], "browser.use/v1");
+        let refusal: Value = serde_json::from_slice(&refusal).unwrap();
+        assert_eq!(refusal["errorCode"], "tool_skill_not_configured");
+        assert!(refusal["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("This capability isn't turned on for this Fonso."));
+        assert_eq!(
+            refusal["structuredContent"]["detail"]["capability"],
+            "browser.use/v1"
+        );
 
         let bundle = root.join(".cortexkit/skills").join(id);
         std::fs::create_dir_all(&bundle).unwrap();
@@ -692,7 +627,6 @@ mod recording_tests {
         )
         .unwrap();
         let result = get_skill(
-            Surface::Rpc,
             id,
             Some(&root),
             None,
@@ -706,7 +640,7 @@ mod recording_tests {
             panic!("expected the file skill")
         };
         let reply: Value = serde_json::from_slice(&reply).unwrap();
-        assert!(reply["result"]
+        assert!(reply["content"][0]["text"]
             .as_str()
             .unwrap()
             .ends_with("This bundle owns the id.\n"));
@@ -847,30 +781,22 @@ mod recording_tests {
         assert_eq!(result["isError"], false);
         assert_eq!(result["structuredContent"]["query"], PRIVATE_QUERY);
 
-        for (method, params, frame_type) in [
-            (
-                "knowhow.search",
-                json!({"query":PRIVATE_QUERY,"session":"not-the-route-session"}),
-                FrameType::Response,
-            ),
-            ("knowhow.get", json!({"id":"first-skill"}), FrameType::Error),
-            (
-                "knowhow.search",
-                json!({"query":"second query","provider":"removed"}),
-                FrameType::Error,
-            ),
-            ("knowhow.search", json!({"query":" \t "}), FrameType::Error),
-            (
-                "knowhow.get",
-                json!({"id":"second-skill"}),
-                FrameType::Error,
-            ),
-        ] {
-            let body = serde_json::to_vec(&json!({"method":method,"params":params})).unwrap();
-            let corr = module.send_request(handle, body).await;
-            let reply = module.read_reply(handle, corr).await;
-            assert_eq!(reply.header.ty, frame_type, "{method}");
-            assert!(!String::from_utf8_lossy(&reply.body).contains(PRIVATE_QUERY.trim()));
+        route.session = SESSION.into();
+        for id in ["first-skill", "second-skill"] {
+            let HandlerOutcome::Response(reply) = handle_knowhow_tool_call(
+                &state,
+                &route,
+                json!({"id": id}),
+                connection_file,
+                None,
+                pending(),
+            )
+            .await
+            else {
+                panic!("expected worker fetch response");
+            };
+            let reply: Value = serde_json::from_slice(&reply).unwrap();
+            assert_eq!(reply["isError"], true, "{id}: {reply}");
         }
 
         let received = rows(&open_test_reader(&root));
@@ -884,9 +810,7 @@ mod recording_tests {
                 .collect::<Vec<_>>(),
             [
                 ("search", PRIVATE_QUERY),
-                ("search", PRIVATE_QUERY),
                 ("get", "first-skill"),
-                ("search", "second query"),
                 ("get", "second-skill"),
             ]
         );
@@ -1026,8 +950,8 @@ mod tests {
             params: Value,
             settings: ProviderSettings,
             caller_cancelled: impl Future<Output = ()>,
-        ) -> HandlerOutcome {
-            let resolution = resolve_search(
+        ) -> Result<SearchResolution, String> {
+            resolve_search(
                 &params,
                 Some(&self.root()),
                 None,
@@ -1039,8 +963,7 @@ mod tests {
                     || None,
                 ),
             )
-            .await;
-            rpc_search_outcome(resolution)
+            .await
         }
     }
 
@@ -1054,7 +977,7 @@ mod tests {
             .knowhow_list_pieces(&directory)
             .unwrap()
             .is_empty());
-        let HandlerOutcome::Response(bytes) = fixture
+        let Ok(SearchResolution::Respond(text)) = fixture
             .search(
                 json!({"query": QUERY}),
                 ProviderSettings::for_search(None, None),
@@ -1064,8 +987,7 @@ mod tests {
         else {
             panic!("expected a search response");
         };
-        let body: Value = serde_json::from_slice(&bytes).unwrap();
-        let text = body["result"].as_str().unwrap();
+        let text = text.as_str();
         let notice = text.lines().last().unwrap();
         assert!(!notice.is_empty() && !notice.starts_with("id="), "{text}");
         let ids = knowhow_search_ids(text);
@@ -1109,10 +1031,9 @@ mod tests {
                 let outcome = fixture
                     .search(params, ProviderSettings::Synapse, pending())
                     .await;
-                let HandlerOutcome::Error { code, message } = outcome else {
+                let Err(message) = outcome else {
                     panic!("expected a parser refusal for {key}");
                 };
-                assert_eq!(code, "invalid_request");
                 assert!(message.contains(key), "{message}");
                 // A removed field is rejected for its presence, regardless of its value.
                 if let Some(previous) = previous.replace(message.clone()) {
@@ -1136,14 +1057,13 @@ mod tests {
         fixture.skill("board-manual", "Board manual");
         fixture.skill("exact-name", QUERY);
 
-        let HandlerOutcome::Response(bytes) = fixture
+        let Ok(SearchResolution::Respond(text)) = fixture
             .search(json!({"query": QUERY}), ProviderSettings::Off, pending())
             .await
         else {
             panic!("expected a words response");
         };
-        let body: Value = serde_json::from_slice(&bytes).unwrap();
-        let words = body["result"].as_str().unwrap();
+        let words = text.as_str();
         assert!(words.starts_with("id=exact-name\t"), "{words}");
         assert!(words.contains("id=board-manual\t"), "{words}");
         assert!(fixture.synapse.calls.lock().unwrap().is_empty());
@@ -1168,7 +1088,7 @@ mod tests {
                 fixture.synapse.embedding_started.notified(),
             )
             .await;
-        assert!(matches!(outcome, HandlerOutcome::Streamed));
+        assert!(matches!(outcome, Ok(SearchResolution::CallerCancelled)));
         assert_eq!(
             &fixture.synapse.calls.lock().unwrap()[..2],
             ["models.list", "embed.query"]

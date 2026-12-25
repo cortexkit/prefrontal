@@ -1273,12 +1273,6 @@ pub fn account_scoped_limit(error: &Value) -> Option<AccountScopedLimit> {
     names_account.then_some(limit)
 }
 
-mod oneshot_failure;
-pub use oneshot_failure::{
-    is_runner_resource_limit, oneshot_contract_error, oneshot_failure_route_outcome,
-    oneshot_request_invalid,
-};
-
 /// Whether a step finish reason is a provider refusal. Broca normalizes every provider's
 /// safety stop (Anthropic `stop_reason: "refusal"`, OpenAI `content_filter`, Gemini `SAFETY`)
 /// to `content_filter`.

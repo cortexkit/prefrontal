@@ -16,7 +16,7 @@ use crate::task_lifecycle::work_prompt_items::task_session_directory;
 use crate::task_lifecycle::work_prompt_items::SessionGoneConfirm;
 use crate::task_lifecycle::work_prompt_items::TransitionResult;
 use crate::task_lifecycle::work_service::WorkService;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::worker_run_limits::WORKTREE_PREPARATION_STUCK;
 use prefrontal_core::manager::candidacy::is_completion_candidate;
 use prefrontal_core::manager::candidacy::CandidateReason;
@@ -251,7 +251,7 @@ impl WorkService {
         }
         // Completing workers have left the status sweep, so recovery owns their runner
         // probe and outage notice as well as the final transcript snapshot.
-        if worker_substrate(task).is_llm_runner() {
+        if runs_on_llm_runner(task) {
             let _ = Box::pin(self.llm_runner_status_snapshot_for_task_as(
                 ports,
                 task,
@@ -301,7 +301,7 @@ impl WorkService {
         // counted as saw_turn_end. A `completing` row should always have started_at, but this closes
         // the legacy/crashed-before-stamp footgun.
         let snapshot_since = task.started_at.unwrap_or(task.time_created);
-        let (fresh, read_failed) = if worker_substrate(task).is_llm_runner() {
+        let (fresh, read_failed) = if runs_on_llm_runner(task) {
             match heap_future(|| {
                 Box::pin(self.llm_runner_transcript_for_task(
                     task,

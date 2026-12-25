@@ -711,14 +711,14 @@ fn cancelling_an_epic_cancels_the_slices_it_parents() {
 }
 
 #[test]
-fn campaign_owned_status_close_and_cancel_use_guarded_verbs() {
+fn campaign_owned_status_and_cancel_use_guarded_verbs() {
     let (dir, store) = fresh_store();
     let campaign = "ct_12345678-1234-1234-1234-123456789abc";
     seed_dispatch_authority(&dir, campaign);
     assert_eq!(store.backfill_terminal_consult_usage(128).unwrap(), 0);
     let mut input = mint_input(RigorLevel::R3);
     input.slices.truncate(1);
-    let minted = store.mint_graph(&input).unwrap();
+    store.mint_graph(&input).unwrap();
     let slice = "wi:ct_12345678-1234-1234-1234-123456789abc:2:s1";
     let verifier = "wi:ct_12345678-1234-1234-1234-123456789abc:2:s1v";
     let epic_close = "wi:ct_12345678-1234-1234-1234-123456789abc:2:ec";
@@ -730,35 +730,11 @@ fn campaign_owned_status_close_and_cancel_use_guarded_verbs() {
     assert!(status_error.contains("inspect readiness with work(action=\"list\", id=\"ct_12345678-1234-1234-1234-123456789abc\")"));
     let claim_error = store.claim(slice, "bypass", true).unwrap_err().to_string();
     assert!(claim_error.contains("inspect readiness with work(action=\"list\", id=\"ct_12345678-1234-1234-1234-123456789abc\")"));
-    let close_error = store
-        .close_epic(&minted.epic_id, &[])
-        .unwrap_err()
-        .to_string();
-    assert!(close_error.contains(slice));
 
     let cancelled = store.cancel_campaign_item(slice).unwrap();
     assert!(cancelled.iter().any(|id| id == slice));
     assert!(cancelled.iter().any(|id| id == verifier));
     assert!(cancelled.iter().any(|id| id == epic_close));
-    let close_error = store
-        .close_epic(&minted.epic_id, &[])
-        .unwrap_err()
-        .to_string();
-    assert!(close_error.contains(verifier));
-    assert_eq!(store.backfill_terminal_consult_usage(128).unwrap(), 0);
-    store
-        .close_epic(
-            &minted.epic_id,
-            &[slice.into(), verifier.into(), epic_close.into()],
-        )
-        .unwrap();
-    assert_eq!(
-        store.get_item(&minted.epic_id).unwrap().unwrap().status,
-        WorkItemStatus::Done
-    );
-    assert!(store.get_consult_usage_summary(campaign).unwrap().is_none());
-    assert_eq!(store.backfill_terminal_consult_usage(128).unwrap(), 1);
-    assert!(store.validate_consult_usage_summary(campaign).unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1890,21 +1866,6 @@ fn completed_second_dispatch_advances_delivery_execution_cursor() {
         Some(second.bg_task_id.clone()),
         "the completion transaction must move review to generation two"
     );
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn premature_close_names_every_blocking_leaf() {
-    let (dir, store) = fresh_store();
-    let minted = store.mint_graph(&mint_input(RigorLevel::R2)).unwrap();
-    let error = store
-        .close_epic(&minted.epic_id, &[])
-        .unwrap_err()
-        .to_string();
-    for role in ["s1", "s2", "s1v", "s2v"] {
-        let blocker = format!("wi:ct_12345678-1234-1234-1234-123456789abc:2:{role}");
-        assert!(error.contains(&blocker), "missing {blocker} in {error}");
-    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -3265,15 +3226,15 @@ fn open_succeeds_and_deferred_full_check_names_untouched_orphans() {
 
 /// Exhaustion cancels the slice AND its paired verifier; a rearm that revives only
 /// the slice left the verifier cancelled, so the replacement could be accepted and
-/// stamped and the epic still refused to close without a waiver.
+/// stamped and the epic still never closed.
 #[test]
-fn rearmed_rejected_slice_can_verify_and_close_without_waiver() {
+fn rearmed_rejected_slice_restores_its_verifier() {
     let (dir, store) = fresh_store();
     let campaign = "ct_12345678-1234-1234-1234-123456789abc";
     seed_dispatch_authority(&dir, campaign);
     let mut mint = mint_input(RigorLevel::R2);
     mint.slices.truncate(1);
-    let graph = store.mint_graph(&mint).unwrap();
+    store.mint_graph(&mint).unwrap();
     let slice = format!("wi:{campaign}:2:s1");
     let verifier = format!("wi:{campaign}:2:s1v");
     for ordinal in 1..=MAX_DISPATCH_ATTEMPTS {
@@ -3387,11 +3348,7 @@ fn rearmed_rejected_slice_can_verify_and_close_without_waiver() {
         })
         .unwrap();
     let status = store.get_item(&verifier).unwrap().unwrap().status;
-    let close = store.close_epic(&graph.epic_id, &[]);
-    assert!(
-        status == WorkItemStatus::Done && close.is_ok(),
-        "rearmed verifier must complete without a waiver: status={status:?}, close={close:?}"
-    );
+    assert_eq!(status, WorkItemStatus::Done);
     drop(store);
     let _ = std::fs::remove_dir_all(dir);
 }

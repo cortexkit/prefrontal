@@ -62,33 +62,14 @@ impl ManagerRuntime {
     }
 
     /// The caller has already checked the live route and the worker's owner.
-    pub async fn dispatch_admitted_worker_control(
+    pub async fn resume_admitted_worker(
         self: &Arc<Self>,
-        method: &str,
-        mut params: Value,
+        params: Value,
     ) -> Result<Value, ManagerOpError> {
-        match method {
-            "manager.pause" => {
-                heap_future(|| self.work.pause_worker_admitted(self.work_context(), params)).await
-            }
-            "manager.resume" => {
-                heap_future(|| {
-                    self.work
-                        .resume_worker_admitted(self.owned_work_context(), params)
-                })
-                .await
-            }
-            "manager.prompt" => {
-                if let Some(object) = params.as_object_mut() {
-                    object.remove("permissionNotice");
-                }
-                heap_future(|| {
-                    self.work
-                        .task_lifecycle_prompt_admitted(self.owned_work_ports(), params)
-                })
-                .await
-            }
-            _ => unreachable!("only pause, resume and prompt use the admitted worker control path"),
-        }
+        heap_future(|| {
+            self.work
+                .resume_worker_admitted(self.owned_work_context(), params)
+        })
+        .await
     }
 }

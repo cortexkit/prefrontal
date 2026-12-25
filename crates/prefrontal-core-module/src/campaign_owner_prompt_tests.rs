@@ -1113,7 +1113,7 @@ mod campaign_owner_prompt {
 
     #[tokio::test]
     async fn work_prompt_pending_slice_stores_only_the_campaign_owners_addenda() {
-        use prefrontal_core::work_graph::{store::WorkGraphStore, types::{MintGraphInput, MintSliceInput, RigorLevel}};
+        use prefrontal_core::work_graph::types::{MintGraphInput, MintSliceInput, RigorLevel};
         let store = fresh_store("pending-slice-owner-addenda");
         let _ = owner_ask_input(&store, "unused", CAMPAIGN);
         store.mint_graph(&MintGraphInput {
@@ -1135,7 +1135,7 @@ mod campaign_owner_prompt {
 
     #[test]
     fn work_prompt_pending_slice_demand_amendment_is_owner_only_and_validated() {
-        use prefrontal_core::work_graph::{store::WorkGraphStore, types::{MintGraphInput, MintSliceInput, RigorLevel}};
+        use prefrontal_core::work_graph::types::{MintGraphInput, MintSliceInput, RigorLevel};
         let store = fresh_store("pending-slice-owner-demand");
         let _ = owner_ask_input(&store, "unused", CAMPAIGN);
         store.mint_graph(&MintGraphInput {
@@ -1208,7 +1208,6 @@ mod campaign_owner_prompt {
     // owner-ask producer added anywhere in the scanned crates cannot go
     // unnoticed. Keys are `<workspace-relative file>::<function>`.
     const OTHER_ASK_WRITERS: &[(&str, &str)] = &[
-        ("dispatch/board.rs::dispatch", "board.ask: a user ask raised by the board owner's session"),
         ("dispatch/ask.rs::dispatch_with_evidence_root", "ask.update_user_ask: rewrites an open user ask in place"),
         ("main.rs::handle_ask_tool_call_with_fallback_id", "a worker's ask tool call, asked by the worker's session"),
         ("runner_head_tool_runtime/hire_tool.rs::execute", "a hire or retire decision addressed to the person, not a campaign owner ask"),
@@ -1231,7 +1230,7 @@ mod campaign_owner_prompt {
         ("crates/prefrontal-core-store/src/work_graph_fixtures.rs::seed_capped_campaign", "test-support fixture of a round-capped campaign's answered asks for the work.graph read"),
         ("crates/prefrontal-core-store/src/rooms_board_read_tests/ask_eta.rs::record_open_ask", "a unit test's open user ask that a board item waits on"),
         ("crates/prefrontal-core-store/src/work_status.rs::work_status_test_seed_states", "test-support fixture of a worker's open ask for the work.status read"),
-        ("crates/prefrontal-core-store/src/policy_domain.rs::park_policy_ask", "a policy gate decision, addressed to the user"),
+        ("crates/prefrontal-core-store/src/policy_domain/parked_fixture.rs::park_policy_ask", "test-support fixture of a policy gate decision, addressed to the user"),
     ];
 
     /// Expand a key that starts with a short crate-local path into its

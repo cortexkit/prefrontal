@@ -20,7 +20,7 @@ use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_session_items::broca_recovery_history_from;
 use crate::work_run_state::broca_context_overflow_stop_from;
 use crate::work_run_state::parse_llm_runner_run_state;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_view_render;
 use crate::worktree::{task_checkout::parse_worktree, TaskWorktree};
 use crate::worktree_runtime::service_items::uncarried_files_reclaim_hold;
@@ -212,7 +212,7 @@ impl WorkService {
         };
         if task.task_state.as_deref().unwrap_or(&task.status_snapshot) != "running"
             || task.finalized_at.is_some()
-            || !worker_substrate(&task).is_llm_runner()
+            || !runs_on_llm_runner(&task)
         {
             return;
         }
@@ -1639,10 +1639,7 @@ impl WorkService {
                 {
                     execution["modelPin"] = pin;
                 }
-                if state == "running"
-                    && task.finalized_at.is_none()
-                    && worker_substrate(task).is_llm_runner()
-                {
+                if state == "running" && task.finalized_at.is_none() && runs_on_llm_runner(task) {
                     let run_state = parse_llm_runner_run_state(task);
                     if let Some(ended) = run_state.current_ended_run() {
                         execution["brocaRunEnded"] = json!(ended);

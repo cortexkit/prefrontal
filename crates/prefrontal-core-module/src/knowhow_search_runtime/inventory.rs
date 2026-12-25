@@ -19,28 +19,26 @@ fn packages(resolved: &KnowhowInventory) -> BTreeSet<String> {
         .collect()
 }
 
-fn unavailable(surface: Surface) -> HandlerOutcome {
-    surface.refused(
+fn unavailable() -> HandlerOutcome {
+    refused(
         prefrontal_core_module::agent_configuration::knowhow_refusal("skill_source_unavailable"),
     )
 }
 
 pub(super) fn publish(
-    surface: Surface,
     resolved: Option<&KnowhowInventory>,
     state: &CoreState,
     outcome: HandlerOutcome,
 ) -> HandlerOutcome {
     if !matches!(outcome, HandlerOutcome::Streamed) {
         if let Some(Err(error)) = resolved.map(|resolved| resolved.ensure_current(&state.manager)) {
-            return surface.refused(error);
+            return refused(error);
         }
     }
     outcome
 }
 
 pub(super) async fn get(
-    surface: Surface,
     id: &str,
     params: &Value,
     root: Option<&Path>,
@@ -49,35 +47,35 @@ pub(super) async fn get(
     state: &CoreState,
 ) -> Option<HandlerOutcome> {
     if id.is_empty() {
-        return Some(surface.failure("knowhow.get requires a non-empty string id".into()));
+        return Some(failure("knowhow.get requires a non-empty string id"));
     }
     let reserved = is_row_id_key(id) || is_plugin_guide_key(id);
     let Some(resolved) = resolved else {
-        return reserved.then(|| unavailable(surface));
+        return reserved.then(|| unavailable());
     };
     let row = match resolved.inventory().lookup(id) {
         Lookup::Visible(row) => row,
         Lookup::Off => {
-            return Some(surface.refused(
+            return Some(refused(
                 prefrontal_core_module::agent_configuration::knowhow_refusal("skill_not_available"),
             ));
         }
-        Lookup::SourceUnavailable => return Some(unavailable(surface)),
-        Lookup::NotFound => return reserved.then(|| unavailable(surface)),
+        Lookup::SourceUnavailable => return Some(unavailable()),
+        Lookup::NotFound => return reserved.then(|| unavailable()),
     };
     Some(match row.location.as_ref() {
         Some(Location::File { .. }) => match knowhow::read_resolved_file(row) {
             Some(text) if knowhow::placed_package(row).is_some() => {
                 let notices =
                     CatalogConsumer::installed_skill_notices(installed, &packages(resolved));
-                surface.text("get", format!("{notices}{text}"), params)
+                skill_text(format!("{notices}{text}"))
             }
-            Some(text) => surface.text("get", text, params),
-            None => unavailable(surface),
+            Some(text) => skill_text(text),
+            None => unavailable(),
         },
         Some(Location::Package(member)) => {
             let Some(catalog) = &state.catalog else {
-                return Some(unavailable(surface));
+                return Some(unavailable());
             };
             match catalog
                 .installed_knowhow(
@@ -88,9 +86,9 @@ pub(super) async fn get(
                 )
                 .await
             {
-                Ok(Some((text, _))) => surface.text("get", text, params),
-                Ok(None) => unavailable(surface),
-                Err(refusal) => surface.catalog_refusal(refusal),
+                Ok(Some((text, _))) => skill_text(text),
+                Ok(None) => unavailable(),
+                Err(refusal) => catalog_refusal(refusal),
             }
         }
         Some(Location::Plugin { .. }) => match resolved
@@ -103,9 +101,9 @@ pub(super) async fn get(
             )
             .await
         {
-            Ok(text) => surface.text("get", text, params),
-            Err(error) => surface.refused(error),
+            Ok(text) => skill_text(text),
+            Err(error) => refused(error),
         },
-        None => unavailable(surface),
+        None => unavailable(),
     })
 }

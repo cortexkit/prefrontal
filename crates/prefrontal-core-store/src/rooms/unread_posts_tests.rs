@@ -1,4 +1,4 @@
-use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind, RoomStore};
+use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind};
 
 use super::*;
 

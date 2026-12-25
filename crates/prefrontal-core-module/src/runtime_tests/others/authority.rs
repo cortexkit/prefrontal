@@ -271,54 +271,6 @@ async fn authority_delivery_takes_its_sender_from_the_route() {
     );
 }
 
-#[tokio::test]
-async fn authority_flip_checks_stamped_agent_before_attempting_the_transition() {
-    let (handler, head) = bind_identity_tests::session_state_fixture("opencode", true).await;
-    let state = handler.state().unwrap();
-    let other = other_head(&state, &head);
-    let operator = operator(&head);
-    let agent = head
-        .scope
-        .as_ref()
-        .unwrap()
-        .attributes
-        .agent_id
-        .as_deref()
-        .unwrap();
-    let residence = state
-        .store
-        .get_agent_row(agent)
-        .unwrap()
-        .unwrap()
-        .residence
-        .unwrap();
-    let params = json!({"agent_id":agent,"expected_residence_epoch":residence.epoch,
-        "destination":{"machine_id":residence.machine_id,"harness":"opencode","address_json":{"version":1,"server":"fixture","session":"destination"}},
-        "mode":"forced","flip_id":"flip-other-head"});
-    for (route, allowed) in [(&other, false), (&head, true), (&operator, true)] {
-        admit(&state, route, "agent.flip_residence", params.clone()).unwrap();
-        let reply = dispatch_agent_registry_for_route(
-            &state.manager,
-            &state.store,
-            "agent.flip_residence",
-            params.clone(),
-            Some(route),
-        )
-        .await;
-        if allowed {
-            assert!(
-                reply
-                    .as_ref()
-                    .err()
-                    .is_none_or(|error| error.code != "identity_conflict"),
-                "{reply:?}"
-            );
-        } else {
-            assert_eq!(reply.unwrap_err().code, "identity_conflict");
-        }
-    }
-}
-
 fn record_work(state: &CoreState, head: &RouteContext) -> (String, &'static str) {
     let task = "bg_authority";
     let directory = head.route_origin_path.to_str().unwrap().to_owned();
@@ -357,16 +309,7 @@ async fn authority_manager_bg_ops_require_owner_or_operator() {
     unscoped.carrier = Some(Principal::Reserved {
         module_id: "fixture-module".into(),
     });
-    for method in [
-        "manager.cancel",
-        "manager.discard",
-        "manager.finalize",
-        "manager.prompt",
-        "manager.pause",
-        "manager.resume",
-        "manager.get_task",
-        "manager.get_result",
-    ] {
+    for method in ["manager.cancel", "manager.discard", "manager.resume"] {
         let params = json!({"backgroundTaskId":task,"callerSession":head.session});
         for denied in [&other, &unscoped] {
             assert_eq!(
@@ -379,45 +322,6 @@ async fn authority_manager_bg_ops_require_owner_or_operator() {
             admit(&state, allowed, method, params.clone()).unwrap();
         }
     }
-
-    let task = "bg_already_paused";
-    state
-        .store
-        .record_task(
-            &RecordTaskInput {
-                background_task_id: task.into(),
-                parent_session_id: Some(head.session.clone()),
-                status_snapshot: "running".into(),
-                task_state: Some("running".into()),
-                ..Default::default()
-            },
-            1,
-        )
-        .unwrap();
-    assert!(state
-        .store
-        .record_task_pause(task, &head.session, "review hold", None, 2)
-        .unwrap());
-    let method = "manager.prompt";
-    let params = json!({"backgroundTaskId":task,"prompt":"Continue after review"});
-    let mut envelope = serde_json::from_value(json!({"method":method,"params":params})).unwrap();
-    let actor = admit_read_request(
-        &state,
-        prefrontal_core::MODULE_ID,
-        Some(&operator),
-        &mut envelope,
-        SessionStateStamp::Run,
-    )
-    .unwrap();
-    let reply =
-        authority::dispatch_manager(&state, Some(&operator), method, envelope.params, actor)
-            .await
-            .unwrap();
-    assert_eq!(reply["action"], "queued");
-    assert_eq!(
-        state.store.get_task_pause(task).unwrap().unwrap().paused_by,
-        head.session
-    );
 }
 
 #[tokio::test]

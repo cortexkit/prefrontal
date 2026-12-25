@@ -19,7 +19,6 @@ fn inventory_names_every_migrated_role() {
         "spec.aggregator",
         "spec.gather",
         "spec.member",
-        "wake.author",
     ];
     expected.sort_unstable();
     assert_eq!(roles, expected);

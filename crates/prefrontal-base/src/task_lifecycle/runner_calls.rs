@@ -16,7 +16,6 @@ use crate::llm_runner_consumer::service_items::llm_oneshot_scope_owner_mismatch_
 use crate::llm_runner_consumer::service_items::llm_oneshot_status_outcome;
 use crate::llm_runner_consumer::service_items::llm_send_outcome_unknown;
 use crate::llm_runner_consumer::service_items::mint_oneshot_session_id;
-use crate::llm_runner_consumer::service_items::oneshot_structured_output_report;
 use crate::llm_runner_consumer::service_items::record_mason_submission;
 use crate::llm_runner_consumer::service_items::runner_wire_session;
 use crate::llm_runner_consumer::service_items::transcript_lookup_session;
@@ -38,7 +37,6 @@ use crate::llm_runner_consumer::LlmRunnerStatusSnapshot;
 use crate::llm_runner_consumer::WorkerFitError;
 use crate::llm_runner_consumer::BROCA_MASON_WORKLOAD;
 use crate::op_error::ManagerOpError;
-use crate::routing_wire::RouteOutcome;
 use crate::task_lifecycle::runner_wait::RunnerRecovery;
 use crate::task_lifecycle::work_delivery_items::HostStatusProbe;
 use crate::task_lifecycle::work_params::req_str;
@@ -49,8 +47,8 @@ use crate::task_lifecycle::work_recovery_items::ProgressEdit;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_session_items::write_progress_key;
 use crate::work_run_state::parse_llm_runner_run_state;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::task_workload;
-use crate::work_run_state::worker_substrate;
 use prefrontal_core::consult::ConsultStore;
 use prefrontal_core::effects::dispatch::DispatchOutcome;
 use prefrontal_core::manager::candidacy::SessionCandidacy;
@@ -487,12 +485,11 @@ impl WorkService {
                     session: runner_wire_session(session),
                 })));
             }
-            return Ok(Some(
-                match WorkerSubstrate::parse(task.substrate.as_deref()) {
-                    Some(WorkerSubstrate::Opencode) => TranscriptRoute::Opencode,
-                    _ => TranscriptRoute::IdentityUnsupported,
-                },
-            ));
+            // Nothing serves the transcript of a worker that ended before runners existed.
+            return Ok(match task.substrate.as_deref().map(str::trim) {
+                None | Some("" | "opencode") => None,
+                Some(_) => Some(TranscriptRoute::IdentityUnsupported),
+            });
         }
 
         let attempt = match self
@@ -570,9 +567,7 @@ impl WorkService {
             })));
         }
 
-        let has_opencode_route = self.session_directory_for_session(session_id).is_some()
-            || self.resolve_enqueue_target_directory(session_id).is_some();
-        Ok(has_opencode_route.then_some(TranscriptRoute::Opencode))
+        Ok(None)
     }
 
     pub async fn lazy_fill_transcript_activity_state(
@@ -617,9 +612,7 @@ impl WorkService {
                         Err(_) => Some(HostStatusProbe::Unconfirmed),
                     }
                 }
-                Some(TranscriptRoute::Opencode | TranscriptRoute::IdentityUnsupported) | None => {
-                    None
-                }
+                Some(TranscriptRoute::IdentityUnsupported) | None => None,
             }
         })
         .await
@@ -780,9 +773,7 @@ impl WorkService {
             Some(TranscriptRoute::IdentityUnsupported) => {
                 Err("unsupported stored substrate".into())
             }
-            Some(TranscriptRoute::Opencode) | None => {
-                Err("no available transcript provider".into())
-            }
+            None => Err("no available transcript provider".into()),
         }
     }
 
@@ -918,7 +909,7 @@ impl WorkService {
     }
 
     pub fn runner_reports_admissions_for_task(&self, task: &ManagerTaskRecord) -> bool {
-        if !worker_substrate(task).is_llm_runner() {
+        if !runs_on_llm_runner(task) {
             return false;
         }
         let state = parse_llm_runner_run_state(task);
@@ -1272,7 +1263,6 @@ impl WorkService {
         &self,
         params: LlmOneshotParams,
         cancelled: F,
-        decision: Option<&str>,
         caller_project_id: Option<&str>,
     ) -> LlmOneshotOutcome
     where
@@ -1290,7 +1280,6 @@ impl WorkService {
         let project_root = self.ctx.project_root.clone();
         let model = format!("{}/{}", params.provider, params.model);
         let wire_session = gather_wire_session(&session_id);
-        let placement = params.runner.as_ref().map(|runner| runner.placement());
         if self
             .ctx
             .store
@@ -1303,7 +1292,7 @@ impl WorkService {
                 now_ms(),
                 caller_project_id,
                 None,
-                placement.as_ref(),
+                None,
             )
             .is_err()
         {
@@ -1316,59 +1305,9 @@ impl WorkService {
             &wire_session,
         );
         let mut observed_usage = None;
-        let mut observed_run = None;
-        let mut structured_report = None;
-        let contract = params.contract;
         let mut outcome = self
-            .llm_oneshot_inner(
-                params,
-                cancelled,
-                session_id.clone(),
-                &mut observed_usage,
-                &mut structured_report,
-                decision,
-                &mut observed_run,
-            )
+            .llm_oneshot_inner(params, cancelled, session_id.clone(), &mut observed_usage)
             .await;
-        if let Some(decision) = decision {
-            let route_outcome = match &outcome {
-                LlmOneshotOutcome::Cancelled => RouteOutcome::Cancelled,
-                LlmOneshotOutcome::Emit(value) if value.get("text").is_some() => {
-                    RouteOutcome::Completed
-                }
-                LlmOneshotOutcome::Emit(value) => {
-                    crate::llm_runner_consumer::oneshot_failure_route_outcome(
-                        &value["error"].to_string(),
-                    )
-                }
-            };
-            let local_run = observed_run
-                .as_deref()
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("unstarted:{session_id}"));
-            if let Err(error) = crate::routing_report::enqueue_outcome(
-                &self.ctx.store,
-                decision,
-                &local_run,
-                &session_id,
-                route_outcome,
-                None,
-                observed_run.as_ref().and(observed_usage.as_ref()),
-                now_ms(),
-                observed_run.is_some(),
-            ) {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: could not persist oneshot route.report: {error}");
-            }
-            let work = self.clone();
-            tokio::spawn(async move {
-                let _ = crate::routing_report::sweep(
-                    &work.ctx.store,
-                    &work.ctx.route_cooldown_recorder,
-                    now_ms(),
-                )
-                .await;
-            });
-        }
         if let (LlmOneshotOutcome::Emit(value), Some(usage)) =
             (&mut outcome, observed_usage.as_ref())
         {
@@ -1376,33 +1315,13 @@ impl WorkService {
                 object.insert("usage".to_string(), usage.as_json_value());
             }
         }
-        // A contract call records Broca's enforcement and whether the caller's decoder
-        // accepted the reply, so enforcement and retry rates can be counted per contract.
-        let structured_detail = |reply: Option<&str>| {
-            contract.as_ref().map(|contract| {
-                crate::structured_output::observation_detail(
-                    contract,
-                    structured_report.as_ref(),
-                    reply,
-                )
-            })
-        };
-        let with_structured = |mut detail: Value, structured: Option<Value>| {
-            if let (Some(object), Some(structured)) = (detail.as_object_mut(), structured) {
-                object.insert("structuredOutput".to_string(), structured);
-            }
-            detail
-        };
         match &outcome {
             LlmOneshotOutcome::Emit(value) => {
                 if let Some(text) = value.get("text").and_then(Value::as_str) {
                     observation.finish(
                         "ok",
                         detail_with_usage(
-                            with_structured(
-                                json!({ "preview": truncate_wire_preview(text, 500) }),
-                                structured_detail(Some(text)),
-                            ),
+                            json!({ "preview": truncate_wire_preview(text, 500) }),
                             observed_usage.as_ref(),
                         ),
                     );
@@ -1419,18 +1338,12 @@ impl WorkService {
                     };
                     observation.finish(
                         state,
-                        detail_with_usage(
-                            with_structured(json!({ "errorCode": code }), structured_detail(None)),
-                            observed_usage.as_ref(),
-                        ),
+                        detail_with_usage(json!({ "errorCode": code }), observed_usage.as_ref()),
                     );
                 }
             }
             LlmOneshotOutcome::Cancelled => {
-                observation.finish(
-                    "failed",
-                    with_structured(json!({ "errorCode": "cancelled" }), structured_detail(None)),
-                );
+                observation.finish("failed", json!({ "errorCode": "cancelled" }));
             }
         }
         outcome
@@ -1442,26 +1355,11 @@ impl WorkService {
         cancelled: F,
         session_id: String,
         observed_usage: &mut Option<BrocaUsage>,
-        structured_report: &mut Option<crate::structured_output::RunReport>,
-        decision: Option<&str>,
-        observed_run: &mut Option<String>,
     ) -> LlmOneshotOutcome
     where
         F: std::future::Future<Output = ()>,
     {
-        let consumer = match params.runner.as_ref() {
-            Some(runner) => {
-                Box::pin(self.open_worker_runner(
-                    &runner.placement(),
-                    &self.ctx.project_root,
-                    &session_id,
-                    crate::llm_runner_consumer::WorkerNeeds::FinalText,
-                ))
-                .await
-            }
-            None => self.llm_runner_consumer().await,
-        };
-        let consumer = match consumer {
+        let consumer = match self.llm_runner_consumer().await {
             Ok(consumer) => consumer,
             Err(error) => {
                 return LlmOneshotOutcome::Emit(llm_oneshot_error_value(LlmOneshotError {
@@ -1486,11 +1384,8 @@ impl WorkService {
                 cancelled,
                 session_id,
                 observed_usage,
-                structured_report,
                 &consumer,
                 &routes,
-                decision,
-                observed_run,
             )
             .await;
         routes.close().await;
@@ -1503,11 +1398,8 @@ impl WorkService {
         cancelled: F,
         session_id: String,
         observed_usage: &mut Option<BrocaUsage>,
-        structured_report: &mut Option<crate::structured_output::RunReport>,
         consumer: &Arc<LlmRunnerConsumer>,
         routes: &crate::llm_runner_consumer::EphemeralSessionRoutes,
-        decision: Option<&str>,
-        observed_run: &mut Option<String>,
     ) -> LlmOneshotOutcome
     where
         F: std::future::Future<Output = ()>,
@@ -1526,20 +1418,6 @@ impl WorkService {
             "one_shot": true,
             "session_class": crate::llm_runner_consumer::BrocaSessionClass::Oneshot.as_str(),
         });
-        if let Some(runner) = &params.runner {
-            payload["model"]["runner"] = json!(runner);
-        }
-        if let Some(decision) = decision {
-            crate::llm_runner_consumer::attach_routing_send(
-                &mut payload,
-                decision,
-                &params.provider,
-                &params.model,
-            );
-        }
-        if let Some(tier) = &params.service_tier_chosen {
-            payload["model"]["service_tier_chosen"] = json!(tier);
-        }
         if let Some(prefix) = &params.comment_review_prefix {
             crate::llm_runner_consumer::apply_comment_review_cache(
                 &mut payload,
@@ -1547,16 +1425,7 @@ impl WorkService {
                 &params.prompt,
             );
         }
-        // The schema for this contract's reply. LlmRunnerConsumer's send path drops it again
-        // unless Broca's role.describe lists the structured_output capability group.
-        if let Some(contract) = &params.contract {
-            payload[crate::structured_output::SEND_FIELD] = contract.send_member();
-        }
-        let lane = params
-            .short_call_lane
-            .as_deref()
-            .or(params.workload.as_deref())
-            .unwrap_or("llm.oneshot");
+        let lane = params.workload.as_deref().unwrap_or("llm.oneshot");
         let policy =
             crate::short_model_calls::for_lane(lane).unwrap_or(crate::short_model_calls::ONESHOT);
         policy.apply(&mut payload);
@@ -1685,7 +1554,7 @@ impl WorkService {
         let mut terminal_page_retried = false;
         let mut run_started = false;
         run_events.set_run(finished_run_id.as_deref().or(active_run_id.as_deref()));
-        *observed_run = finished_run_id.clone().or_else(|| active_run_id.clone());
+        let observed_run = finished_run_id.clone().or_else(|| active_run_id.clone());
         if let Some(run) = observed_run.as_deref() {
             // The run is already executing on the runner: failing the call here
             // would discard its answer, so a lost run fact is only logged.
@@ -2027,7 +1896,7 @@ impl WorkService {
             if let Some(outcome) = outcome {
                 abandon.disarm();
                 *observed_usage = lineage_usage(&read);
-                *observed_run = finished_run_id
+                let observed_run = finished_run_id
                     .clone()
                     .or_else(|| active_run_id.clone())
                     .or_else(|| read.lineage_state.last_run_id.clone());
@@ -2041,20 +1910,6 @@ impl WorkService {
                     ) {
                         tracing::warn!(session = %session_id, run, %error, "one-shot run fact not recorded");
                     }
-                }
-                if params.contract.is_some() && outcome.is_ok() {
-                    let run_id = finished_run_id
-                        .as_deref()
-                        .or(active_run_id.as_deref())
-                        .or(read.lineage_state.last_run_id.as_deref());
-                    *structured_report = oneshot_structured_output_report(
-                        consumer,
-                        project_root,
-                        &session_id,
-                        run_id,
-                        Some(&status),
-                    )
-                    .await;
                 }
                 return LlmOneshotOutcome::Emit(match outcome {
                     Ok(text) => json!({ "text": text }),

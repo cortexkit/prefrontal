@@ -39,13 +39,10 @@ fn peer_examples_render_byte_for_byte() {
 }
 
 #[test]
-fn peer_render_dispatcher_owns_exactly_its_wire_operation() {
+fn peer_renderer_handles_only_its_own_operation() {
     assert!(peer_render::handles(peer_render::OP_RENDER));
     assert!(!peer_render::handles("peer.list_inbox"));
     assert!(!peer_render::handles("manager.peer_render"));
-    let operations = peer_render::operations();
-    assert_eq!(operations.len(), 1);
-    assert_eq!(operations[0].name, peer_render::OP_RENDER);
 }
 
 #[test]

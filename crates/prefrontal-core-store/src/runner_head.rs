@@ -1355,7 +1355,7 @@ impl AlfonsoCoreStore {
         .map_err(store_error)
     }
 
-    /// A refused probe start has no operational binding, but remains resettable.
+    /// A refused probe start has no operational binding, but can be started again.
     pub fn runner_head_probe_retry_binding(
         &self,
         agent_id: &str,
@@ -1390,6 +1390,7 @@ impl AlfonsoCoreStore {
         .map_err(store_error)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_runner_head_system_append(
         &self,
         agent_id: &str,
@@ -1435,6 +1436,7 @@ impl AlfonsoCoreStore {
         .map_err(store_error)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_runner_head_threads(
         &self,
         agent_id: &str,
@@ -1531,6 +1533,7 @@ impl AlfonsoCoreStore {
         }).map_err(store_error)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn set_runner_head_auth(
         &self,
         agent_id: &str,
@@ -1580,6 +1583,7 @@ impl AlfonsoCoreStore {
         }).map_err(store_error)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn runner_head_probe_calls(
         &self,
         agent_id: &str,

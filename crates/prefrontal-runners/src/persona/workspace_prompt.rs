@@ -62,7 +62,8 @@ const MAX_REFUSAL_LOG: usize = 64;
 /// - `sidekick`: sidekick lanes (`sidekick.*` roles).
 /// - `athena`: consult roles (`athena.*`).
 /// - `spec`: the spec campaign pipeline (`spec.*`).
-/// - `oneshot`: one-shot module callers (`wake.author`).
+/// - `oneshot`: one-shot module callers. No role is one today; the name stays
+///   valid because a person's prompt file may list it.
 ///
 /// A role outside these families maps to no audience and never receives the
 /// workspace section.
@@ -107,7 +108,6 @@ impl WorkspaceAudience {
     pub fn for_role(role: &str) -> Option<Self> {
         match role {
             "mason" => Some(Self::Mason),
-            "wake.author" => Some(Self::Oneshot),
             _ if role.starts_with("sidekick.") => Some(Self::Sidekick),
             _ if role.starts_with("athena.") => Some(Self::Athena),
             _ if role.starts_with("spec.") => Some(Self::Spec),
@@ -1027,7 +1027,6 @@ mod tests {
         );
         assert_eq!(role("athena.synthesizer"), Some(WorkspaceAudience::Athena));
         assert_eq!(role("spec.member"), Some(WorkspaceAudience::Spec));
-        assert_eq!(role("wake.author"), Some(WorkspaceAudience::Oneshot));
         assert_eq!(role("unheard.of"), None);
         assert_eq!(
             WorkspaceAudience::for_target(&PersonaTarget::UnregisteredAgent {

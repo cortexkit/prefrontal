@@ -1,5 +1,6 @@
 use super::*;
 use crate::runner_head_runtime::RunnerHeadStartBackend;
+use crate::runtime_tests::others::runner_head::fresh_start::probe::restart_probe;
 use crate::test_support::runner::ScriptedBroca;
 use prefrontal_core::manager::substrate::WorkerPlacement;
 
@@ -77,7 +78,7 @@ async fn reset_release(declared: bool) -> (usize, usize, Vec<Value>) {
     *runner.description.lock().unwrap() = retention_describe(declared);
     let placement = WorkerPlacement::new("broca", Some("broca"));
     runtime.work.set_worker_runner_for_test(runner.placed_consumer(backend.store.clone(), placement));
-    let reset = runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    let reset = restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     assert_ne!(reset["session"], old_session);
     // Probe cleanup must read the replaced head's current run, not use a stale observation.
     backend.store.observe_owned_runner(old_session, "stale-run", "paused", None, crate::clock::now_ms()).unwrap();
@@ -96,7 +97,7 @@ async fn reset_release(declared: bool) -> (usize, usize, Vec<Value>) {
         let rows = intents();
         assert_eq!(rows[0].acknowledged_cancel_run_id.as_deref(), Some("old-run"));
         assert_eq!(rows[0].next_attempt_at_ms, clock + 60_000);
-        let error = runtime.scenario_reset_using(json!({"agent_id":agent,"session":old_session}), true, &backend).await.unwrap_err();
+        let error = restart_probe(&runtime, json!({"agent_id":agent,"session":old_session}), &backend).await.unwrap_err();
         assert_eq!(error.code, "scenario_session_released");
     }
     ended.store(true, Ordering::SeqCst);
@@ -147,10 +148,10 @@ async fn scenario_probe_reset_keeps_imported_session_available_for_adoption() {
     import["session"] = json!(session);
     let history = HistoryRunner { calls: Default::default(), reply: Ok(json!({"moves":{}})) };
     runtime.runner_head_history_using(import, "session.import", Some(&history)).await.unwrap();
-    runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     assert!(backend.store.list_runner_session_releases().unwrap().is_empty());
 
-    let adopted = runtime.scenario_reset_using(json!({"agent_id":agent,"session":session}), true, &backend).await.unwrap();
+    let adopted = restart_probe(&runtime, json!({"agent_id":agent,"session":session}), &backend).await.unwrap();
     assert_eq!(adopted["session"], session);
     let port = StandInRunner { store: backend.store.clone(), agent_id: agent.into(), calls: backend.calls.clone(), fail_adopt_once: Default::default(), refusal_once: Default::default() };
     runtime.runner_head_send_using(agent, json!({"send_id":"first-after-import","prompt":"check"}), &port, &retention_describe(true)).await.unwrap();
@@ -189,7 +190,7 @@ async fn scenario_probe_thalamus_projects_retention_only_on_fresh_adopt_with_the
         let agent = params["agent_id"].as_str().unwrap();
         runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
         backend.0.calls.lock().unwrap().clear();
-        runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+        restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
         let calls = std::mem::take(&mut *backend.0.calls.lock().unwrap());
         assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].0, "harness.host_start");
@@ -197,7 +198,7 @@ async fn scenario_probe_thalamus_projects_retention_only_on_fresh_adopt_with_the
         assert_eq!(calls[1].0, "session.adopt");
         assert_eq!(calls[1].1["retention_policy"], if declared { seven_day_policy() } else { Value::Null });
 
-        runtime.scenario_reset_using(json!({"agent_id":agent,"session":"ses_existing_history"}), true, &backend).await.unwrap();
+        restart_probe(&runtime, json!({"agent_id":agent,"session":"ses_existing_history"}), &backend).await.unwrap();
         let calls = backend.0.calls.lock().unwrap();
         assert_eq!(calls.last().unwrap().0, "session.adopt");
         assert!(calls.last().unwrap().1.get("retention_policy").is_none());

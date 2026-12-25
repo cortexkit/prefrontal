@@ -6,8 +6,7 @@ child is done. This happens in the final slice settlement or owner stamp
 transaction, and dispatch recovery repairs successful graphs left open by an
 older core. Standalone children are not campaign members and cannot block or
 count toward completion. Cancelled campaign children are not successful
-verification: explicit cancellation waivers remain necessary for a manual
-`close_epic`.
+verification.
 
 R1 graphs have implementation slices only. R2/R3 can also contain `:sNv`
 verification leaves. A ready verifier is **owner work**, not a queued Mason:

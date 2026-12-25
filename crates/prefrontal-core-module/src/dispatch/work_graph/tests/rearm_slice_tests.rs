@@ -383,10 +383,7 @@ fn rearm_slice_validates_continuation_before_mutation_and_ignores_blank_prompt()
 }
 
 #[test]
-fn rearm_slice_is_served_and_preserves_typed_refusal_detail() {
-    assert!(operations()
-        .iter()
-        .any(|operation| operation.name == "work.rearm_slice"));
+fn rearm_slice_preserves_typed_refusal_detail() {
     let store = fresh_store("work-rearm.db");
     let campaign_id = "ct_00000000-0000-4000-8000-000000000101";
     prefrontal_core_store::work_graph_fixtures::spec_test::SeedSpecCampaign::seed_spec_campaign(

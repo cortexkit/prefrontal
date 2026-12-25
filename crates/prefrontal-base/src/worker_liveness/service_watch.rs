@@ -30,15 +30,13 @@ use crate::task_lifecycle::work_prompt_items::AwaitingCheck;
 use crate::task_lifecycle::work_prompt_items::ContractCheck;
 use crate::task_lifecycle::work_session_items::BrocaStallObservation;
 use crate::work_run_state::parse_llm_runner_run_state;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::worker_substrate;
 use crate::worker_liveness::service_items::completed_undeclared_worktree_observation;
-use crate::worker_liveness::service_items::probe_liveness_concurrently;
 use crate::worker_liveness::service_items::revival_generation_check_state;
 use crate::worker_liveness::service_items::task_has_commit_contract;
 use crate::worker_liveness::service_items::worker_nudge_payload;
 use crate::worker_liveness::service_items::PendingToolIdleArm;
-use crate::worker_liveness::service_items::DEGENERATE_OUTPUT_ACTIVE_WINDOW_MS;
-use crate::worker_liveness::service_items::DEGENERATE_OUTPUT_SAMPLE_INTERVAL_MS;
 use crate::worker_liveness::service_items::MAX_STALL_NUDGE_ATTEMPTS;
 use crate::worker_liveness::service_items::SILENT_HANG_ROUTE_COOLDOWN_MS;
 use crate::worker_liveness::service_items::STALL_CONTINUATION_PROMPT;
@@ -495,7 +493,7 @@ impl WorkService {
         if self.worker_is_paused(&task.background_task_id) {
             return Some(ContractCheck::Unknown);
         }
-        if !worker_substrate(task).is_llm_runner() {
+        if !runs_on_llm_runner(task) {
             return None;
         }
         if heap_future(|| self.worker_runner_wait(ports, task, session_id, now_ms())).await {
@@ -680,9 +678,9 @@ impl WorkService {
                 "taskID": task.background_task_id,
                 "parentSessionID": parent,
                 "ownerInstanceID": match worker_substrate(&task) {
-                    WorkerSubstrate::Broca => Some("substrate:broca"),
-                    WorkerSubstrate::ThalamusOpencode => Some(BROCA_SUBSTRATE_OWNER),
-                    WorkerSubstrate::Pi | WorkerSubstrate::Opencode => None,
+                    Some(WorkerSubstrate::Broca) => Some("substrate:broca"),
+                    Some(WorkerSubstrate::ThalamusOpencode) => Some(BROCA_SUBSTRATE_OWNER),
+                    Some(WorkerSubstrate::Pi) | None => None,
                 },
                 "question": "Completion is stalled after repeated finalization nudges. Should the worker continue, or remain held pending your approval? Reply with the next authorized step; the worker and its uncommitted work are preserved, not cancelled.",
                 "context": crate::finalization_contract::contract_exhausted_error(refusal),
@@ -867,7 +865,7 @@ impl WorkService {
         // or a tracked live Broca run overrides the cached session status.
         let status = observed_status
             .or_else(|| {
-                (worker_substrate(task).is_llm_runner()
+                (runs_on_llm_runner(task)
                     && parse_llm_runner_run_state(task).active_run_id.is_some())
                 .then_some(CanonicalStatus::Active)
             })
@@ -1102,7 +1100,7 @@ impl WorkService {
         now: i64,
         for_owner_stall: bool,
     ) -> RunnerWait {
-        if !worker_substrate(task).is_llm_runner() {
+        if !runs_on_llm_runner(task) {
             return RunnerWait::None;
         }
         #[cfg(any(test, feature = "test-support"))]
@@ -1776,7 +1774,7 @@ impl WorkService {
             return false;
         };
         let mut state = stall_watch_state(task.progress_json.as_deref());
-        let broca = worker_substrate(task).is_llm_runner();
+        let broca = runs_on_llm_runner(task);
         let session_ref = broca.then(|| {
             crate::bus::broca_run_events::worker_session_ref(
                 &task.worker_placement(),
@@ -2596,102 +2594,6 @@ impl WorkService {
         } else {
             StallNoticeOutcome::Failed
         }
-    }
-
-    /// Stop running OpenCode workers whose newest streaming part has degenerated into a loop of
-    /// short lines with no tool call after it. Only sessions that are actively generating are
-    /// sampled (a quiet session is the stall ladder's), each at most once per
-    /// [`DEGENERATE_OUTPUT_SAMPLE_INTERVAL_MS`], and only the newest part's tail is examined.
-    /// A detected loop is terminalized as `degenerate_output` (abort plus the parent's failure
-    /// wake) and never re-prompted: the same model on the same brief loops again.
-    pub async fn worker_liveness_run_degenerate_output_detector(
-        &self,
-        ports: &dyn WorkPorts,
-        now: i64,
-    ) -> usize {
-        let Ok(tasks) = self.worker_liveness_non_terminal_tasks().await else {
-            return 0;
-        };
-        let mut stopped = 0;
-        let running_sessions = tasks
-            .iter()
-            .filter_map(|task| task.session_id.clone())
-            .collect::<HashSet<_>>();
-        self.degenerate_output_sampled_at
-            .lock()
-            .expect("degenerate output sample clock poisoned")
-            .retain(|session_id, _| running_sessions.contains(session_id));
-        let mut sampled_tasks = Vec::new();
-        for task in tasks {
-            if self.worker_is_paused(&task.background_task_id) {
-                continue;
-            }
-            if worker_substrate(&task) != WorkerSubstrate::Opencode
-                || task.recovery_state == "terminal"
-                || task.task_state.as_deref() != Some("running")
-            {
-                continue;
-            }
-            let Some(session_id) = task.session_id.as_deref().filter(|id| !id.is_empty()) else {
-                continue;
-            };
-            let generating = self
-                .candidacy_activity_overlay(session_id)
-                .is_some_and(|at| now.saturating_sub(at) < DEGENERATE_OUTPUT_ACTIVE_WINDOW_MS);
-            if !generating {
-                continue;
-            }
-            {
-                let mut sampled = self
-                    .degenerate_output_sampled_at
-                    .lock()
-                    .expect("degenerate output sample clock poisoned");
-                if sampled.get(session_id).is_some_and(|at| {
-                    now.saturating_sub(*at) < DEGENERATE_OUTPUT_SAMPLE_INTERVAL_MS
-                }) {
-                    continue;
-                }
-                sampled.insert(session_id.to_string(), now);
-            }
-            sampled_tasks.push(task);
-        }
-        let transcripts = probe_liveness_concurrently(&sampled_tasks, |task| {
-            self.liveness_transcript_as(task, "degenerate_output")
-        })
-        .await;
-        for (task, messages) in sampled_tasks.iter().zip(transcripts) {
-            let Some(messages) = messages else {
-                continue;
-            };
-            let session_id = task.session_id.as_deref().unwrap_or_default();
-            let Some(degeneration) =
-                crate::worker_liveness::degeneration::detect_degeneration(&messages)
-            else {
-                continue;
-            };
-            let last_error = degeneration.failure_text();
-            eprintln!(
-                "[liveness] degenerate output task={} session={session_id}: {last_error}",
-                task.background_task_id
-            );
-            let tail = self
-                .finalize_terminal_durable(
-                    ports,
-                    task,
-                    TaskTransitionEvent::SessionError,
-                    crate::worker_liveness::DEGENERATE_OUTPUT,
-                    Some(last_error),
-                    false,
-                    false,
-                    true,
-                )
-                .await;
-            if let Ok(Some(tail)) = tail {
-                self.run_terminal_tail(ports, tail).await;
-                stopped += 1;
-            }
-        }
-        stopped
     }
 }
 

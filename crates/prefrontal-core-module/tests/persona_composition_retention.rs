@@ -90,6 +90,7 @@ impl Env {
             params,
             Some(AuthenticatedActor {
                 session_id: actor.into(),
+                person: actor == "operator",
             }),
             &self.store,
             Some(&self.project),
@@ -383,6 +384,7 @@ fn control_retired_role_serves_its_newest_good_revision_from_any_scope() {
         request("retired.lane", "call:retired-other-scope"),
         Some(AuthenticatedActor {
             session_id: "operator".into(),
+            person: true,
         }),
         &e.store,
         Some(&other),
@@ -398,6 +400,7 @@ fn control_retired_role_serves_its_newest_good_revision_from_any_scope() {
         request("never.captured", "call:never"),
         Some(AuthenticatedActor {
             session_id: "operator".into(),
+            person: true,
         }),
         &e.store,
         Some(&other),

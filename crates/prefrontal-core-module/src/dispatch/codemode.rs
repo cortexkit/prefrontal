@@ -8,23 +8,9 @@ use crate::{
     OP_GATHER_WAIT_STATUS,
 };
 
-/// What a Fonso's own tools read or cancel by name through [`core_op`]. The
-/// replies hold private text, and `athena.cancel_view` ends a consult, so the
-/// module neither lists these among its served operations nor answers them to
-/// a caller on the wire: there they are unknown methods.
-pub(crate) const TOOL_OPERATIONS: [&str; 8] = [
-    "ask.get_active_for_task",
-    "athena.cancel_view",
-    "athena.get_consult",
-    "athena.render_view",
-    "manager.list_tasks_for_parent",
-    "work.campaign_view",
-    "work.get",
-    "work.render_prompt",
-];
-
-/// Call a core method for a runner-hosted head or a codemode program.
-/// Gather status/cancel calls need the caller-checked wire handler; manager-owned
+/// Call a core method for a runner-hosted head or a codemode program. The wire
+/// refuses the ones the manifest doesn't declare.
+/// Gather status/cancel calls check the caller themselves; manager-owned
 /// methods use asynchronous runtime dispatch, and the rest use synchronous store dispatch.
 /// A `work.` prefix alone does not identify which dispatcher serves a method.
 pub(crate) async fn core_op(

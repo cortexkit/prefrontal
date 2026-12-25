@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
@@ -102,15 +102,6 @@ impl FakeDriver {
         *self.health_unreachable_reason.lock().unwrap() = reason.map(str::to_owned);
     }
 
-    fn block_health(&self, session: &str, delay: Duration) -> mpsc::Receiver<()> {
-        let (sender, receiver) = mpsc::channel();
-        *self.blocked_health_session.lock().unwrap() = Some(session.to_owned());
-        self.blocked_health_delay_ms
-            .store(delay.as_millis() as i64, Ordering::SeqCst);
-        *self.health_started.lock().unwrap() = Some(sender);
-        receiver
-    }
-
     fn active_run(&self) -> Option<ActiveRun> {
         let since_ms = self.active_since.load(Ordering::SeqCst);
         (since_ms >= 0).then(|| ActiveRun {
@@ -195,10 +186,6 @@ struct FakeEnvironment {
 }
 
 impl ResidenceEnvironment for FakeEnvironment {
-    fn check_not_moving(&self, _agent_id: &str) -> Result<(), agent_registry_ops::RegistryOpError> {
-        Ok(())
-    }
-
     fn validate_contact(&self, _residence: &AgentResidence) -> Result<(), ResidenceError> {
         Ok(())
     }
@@ -419,25 +406,6 @@ fn remote_environment(
             fixture.path.parent().unwrap().join("remote-quarantine"),
         )),
     )
-    .with_session_service(Arc::new(NoMoveService))
-}
-
-struct NoMoveService;
-
-#[async_trait::async_trait]
-impl prefrontal_core_module::entorhinal_sessions::SessionService for NoMoveService {
-    async fn call(
-        &self,
-        method: &str,
-        _params: Value,
-    ) -> Result<Vec<u8>, subc_protocol::ErrorBody> {
-        assert_eq!(method, "agent.where");
-        let vectors: Value = serde_json::from_str(include_str!(
-            "../../../../test-vectors/agent-identity-where-v1/where-sharing-off.json"
-        ))
-        .unwrap();
-        Ok(serde_json::to_vec(&vectors[0]["reply"]).unwrap())
-    }
 }
 
 fn production_environment(fixture: &Fixture) -> agent_registry_ops::RegistryResidenceEnvironment {
@@ -448,179 +416,6 @@ fn production_environment(fixture: &Fixture) -> agent_registry_ops::RegistryResi
             fixture.path.parent().unwrap().join("production-quarantine"),
         )),
     )
-    .with_session_service(Arc::new(NoMoveService))
-}
-
-struct WhereService {
-    agent_id: String,
-    reply: Result<Vec<u8>, subc_protocol::ErrorBody>,
-    calls: AtomicUsize,
-}
-
-#[async_trait::async_trait]
-impl prefrontal_core_module::entorhinal_sessions::SessionService for WhereService {
-    async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, subc_protocol::ErrorBody> {
-        assert_eq!(method, "agent.where");
-        assert_eq!(params, json!({"agent_id":self.agent_id}));
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.reply.clone()
-    }
-}
-
-fn moving_flip_refused(raw: &str, side: &str, step: &str) {
-    let fixture = fixture(side, true);
-    let agent_id = create_agent(&fixture, "Moving", "opencode");
-    let cases: Vec<Value> = serde_json::from_str(raw).unwrap();
-    let service = Arc::new(WhereService {
-        agent_id: agent_id.clone(),
-        reply: Ok(serde_json::to_vec(&cases[0]["reply"]).unwrap()),
-        calls: AtomicUsize::new(0),
-    });
-    let environment = production_environment(&fixture).with_session_service(service.clone());
-    let error = contact_with_environment(
-        &fixture,
-        &environment,
-        "agent.flip_residence",
-        flip_params(&agent_id, "f1", "graceful"),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "agent_moving");
-    assert!(error.message.contains(side));
-    assert!(error.message.contains(step));
-    assert_eq!(
-        error.detail.unwrap(),
-        json!({"agent_id":agent_id,"moving":{"side":side,"step":step}})
-    );
-    assert_eq!(service.calls.load(Ordering::SeqCst), 1);
-    assert!(fixture
-        .store
-        .get_residence_flip(&agent_id, "f1")
-        .unwrap()
-        .is_none());
-    assert_eq!(fixture.driver.materialized.load(Ordering::SeqCst), 0);
-}
-
-#[test]
-fn flip_refuses_entorhinal_moving_source() {
-    moving_flip_refused(
-        include_str!("../../../../test-vectors/agent-identity-where-v1/where-moving-source.json"),
-        "source",
-        "published",
-    );
-}
-
-#[test]
-fn flip_refuses_entorhinal_moving_receiver() {
-    moving_flip_refused(
-        include_str!("../../../../test-vectors/agent-identity-where-v1/where-moving-receiver.json"),
-        "receiver",
-        "claimed",
-    );
-}
-
-#[test]
-fn flip_refuses_entorhinal_where_errors() {
-    for reply in [
-        Err(subc_protocol::ErrorBody::new(
-            "entorhinal_unavailable",
-            "offline",
-        )),
-        Err(subc_protocol::ErrorBody::new("timeout", "read timed out")),
-        Err(subc_protocol::ErrorBody::new(
-            "unknown_agent",
-            "not in the registry",
-        )),
-        Ok(b"not JSON".to_vec()),
-    ] {
-        let fixture = fixture("where-error", true);
-        let agent_id = create_agent(&fixture, "Where error", "opencode");
-        let service = Arc::new(WhereService {
-            agent_id: agent_id.clone(),
-            reply,
-            calls: AtomicUsize::new(0),
-        });
-        let environment = production_environment(&fixture).with_session_service(service.clone());
-        let error = contact_with_environment(
-            &fixture,
-            &environment,
-            "agent.flip_residence",
-            flip_params(&agent_id, "f1", "graceful"),
-        )
-        .unwrap_err();
-        assert_eq!(error.code, "agent_claim_unavailable");
-        assert_eq!(service.calls.load(Ordering::SeqCst), 1);
-        assert!(fixture
-            .store
-            .get_residence_flip(&agent_id, "f1")
-            .unwrap()
-            .is_none());
-    }
-}
-
-#[test]
-fn flip_accepts_no_moving_and_recovers_without_entorhinal() {
-    for raw in [
-        include_str!("../../../../test-vectors/hub-samples-v1/where-hub.json"),
-        include_str!("../../../../test-vectors/agent-sessions-v1/where.json"),
-        include_str!("../../../../test-vectors/agent-sessions-v1/where-sharing-off.json"),
-    ] {
-        let cases: Vec<Value> = serde_json::from_str(raw).unwrap();
-        for case in cases
-            .into_iter()
-            .filter(|case| case["reply"].get("result").is_some())
-        {
-            let fixture = fixture("not-moving", true);
-            let agent_id = create_agent(&fixture, "Not moving", "opencode");
-            let service = Arc::new(WhereService {
-                agent_id: agent_id.clone(),
-                reply: Ok(serde_json::to_vec(&case["reply"]).unwrap()),
-                calls: AtomicUsize::new(0),
-            });
-            let environment =
-                production_environment(&fixture).with_session_service(service.clone());
-            fixture.driver.set_active(Some(1));
-            let params = flip_params(&agent_id, "f1", "forced");
-            assert_eq!(
-                contact_with_environment(
-                    &fixture,
-                    &environment,
-                    "agent.flip_residence",
-                    params.clone()
-                )
-                .unwrap_err()
-                .code,
-                "source_active"
-            );
-            assert_eq!(service.calls.load(Ordering::SeqCst), 1);
-            fixture.driver.set_active(None);
-            let offline = Arc::new(WhereService {
-                agent_id: agent_id.clone(),
-                reply: Err(subc_protocol::ErrorBody::new(
-                    "entorhinal_unavailable",
-                    "offline",
-                )),
-                calls: AtomicUsize::new(0),
-            });
-            let environment =
-                production_environment(&fixture).with_session_service(offline.clone());
-            assert_eq!(
-                contact_with_environment(
-                    &fixture,
-                    &environment,
-                    "agent.flip_residence",
-                    params.clone()
-                )
-                .unwrap()["phase"],
-                "completed"
-            );
-            assert_eq!(
-                contact_with_environment(&fixture, &environment, "agent.flip_residence", params)
-                    .unwrap()["phase"],
-                "completed"
-            );
-            assert_eq!(offline.calls.load(Ordering::SeqCst), 0);
-        }
-    }
 }
 
 fn contact_with_environment(
@@ -700,32 +495,37 @@ fn queue_registry_peer(
     );
 }
 
-fn flip_params_to(
-    agent_id: &str,
-    flip_id: &str,
-    expected_residence_epoch: i64,
-    machine_id: &str,
-    session: &str,
-    mode: &str,
-) -> Value {
-    json!({
-        "agent_id": agent_id,
-        "expected_residence_epoch": expected_residence_epoch,
-        "destination": residence_at(machine_id, "opencode", session),
-        "mode": mode,
-        "flip_id": flip_id,
-    })
-}
-
-fn flip_params(agent_id: &str, flip_id: &str, mode: &str) -> Value {
-    flip_params_to(
-        agent_id,
-        flip_id,
-        0,
-        "machine-local",
-        "destination-session",
-        mode,
-    )
+/// Leave the agent with a residence move that has not finished.
+fn begin_flip(fixture: &Fixture, agent_id: &str) {
+    let source = fixture
+        .store
+        .get_agent_row(agent_id)
+        .unwrap()
+        .unwrap()
+        .residence
+        .unwrap();
+    let destination = AgentResidence {
+        machine_id: "machine-local".to_owned(),
+        harness: ResidenceHarness::OpenCode,
+        address_json: r#"{"server":"server-1","session":"destination-session","version":1}"#
+            .to_owned(),
+        epoch: 0,
+        state: ResidenceState::Live,
+    };
+    fixture
+        .store
+        .begin_residence_flip(&NewResidenceFlip {
+            agent_id: agent_id.to_owned(),
+            flip_id: "f1".to_owned(),
+            canonical_input_hash: "b".repeat(64),
+            expected_residence_epoch: 0,
+            expected_machine_id: Some(source.machine_id),
+            expected_harness: Some(source.harness),
+            destination,
+            mode: "graceful".to_owned(),
+            started_at_ms: 10,
+        })
+        .unwrap();
 }
 
 #[test]
@@ -1001,7 +801,7 @@ fn plugin_backed_peer_waits_for_its_pending_notice_instead_of_injecting() {
 }
 
 #[test]
-fn dormant_peer_item_survives_wake_and_cursor_replay() {
+fn dormant_peer_item_survives_rehosting_and_cursor_replay() {
     let fixture = fixture("peer-dormant-wake-body", true);
     let sender_id = create_agent(&fixture, "Dormant Sender", "opencode");
     let recipient_id = create_agent(&fixture, "Dormant Recipient", "opencode");
@@ -1032,8 +832,6 @@ fn dormant_peer_item_survives_wake_and_cursor_replay() {
             params![recipient_id],
         )
         .unwrap();
-    let wake = contact(&fixture, "agent.wake", json!({ "agent_id": recipient_id })).unwrap();
-    assert_eq!(wake["woken"], true);
     assert!(fixture.driver.delivered_bodies.lock().unwrap().is_empty());
     assert_eq!(
         fixture
@@ -1522,50 +1320,21 @@ fn legacy_prepared_delivery_requires_acceptance_before_bus_production() {
 fn activation_boundary_precedes_target_reads_and_marker_enters_real_ladder() {
     let fixture = fixture("activation", false);
     let marker_driven = struct_marker_agreement();
-    for (method, params) in [
-        ("agent.deliver", deliver_params("missing", "d1", 1)),
-        ("agent.wake", json!({ "agent_id": "missing" })),
-        ("agent.materialize", json!({ "agent_id": "missing" })),
-        (
-            "agent.flip_residence",
-            flip_params("missing", "f1", "graceful"),
-        ),
-    ] {
-        let error = agent_registry_ops::dispatch_with_residence(
-            method,
-            params,
+    let deliver = || {
+        agent_registry_ops::dispatch_with_residence(
+            "agent.deliver",
+            deliver_params("missing", "d1", 1),
             fixture.store.as_ref(),
             &agent_registry_ops::DisabledWorkspaceAuthority,
             &marker_driven,
             &fixture.environment,
             &agent_registry_ops::RegistryCaller::Operator,
         )
-        .unwrap_err();
-        assert_eq!(error.code, "registry_not_activated", "{method}");
-    }
-    let error = agent_registry_ops::dispatch_with_residence(
-        "agent.wake",
-        json!({ "agent_id": "missing" }),
-        fixture.store.as_ref(),
-        &agent_registry_ops::DisabledWorkspaceAuthority,
-        &marker_driven,
-        &fixture.environment,
-        &agent_registry_ops::RegistryCaller::Operator,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "registry_not_activated");
+        .unwrap_err()
+    };
+    assert_eq!(deliver().code, "registry_not_activated");
     activate(&fixture.path);
-    let error = agent_registry_ops::dispatch_with_residence(
-        "agent.wake",
-        json!({ "agent_id": "missing" }),
-        fixture.store.as_ref(),
-        &agent_registry_ops::DisabledWorkspaceAuthority,
-        &marker_driven,
-        &fixture.environment,
-        &agent_registry_ops::RegistryCaller::Operator,
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "unknown_agent");
+    assert_eq!(deliver().code, "unknown_agent");
 }
 
 fn struct_marker_agreement() -> impl AuthorityAgreement {
@@ -1582,23 +1351,17 @@ fn struct_marker_agreement() -> impl AuthorityAgreement {
 fn registry_checks_storage_faults_unknown_agents_and_competing_flips() {
     let fixture = fixture("precedence", true);
     assert_eq!(
-        contact(&fixture, "agent.wake", json!({ "agent_id": "missing" }))
-            .unwrap_err()
-            .code,
-        "unknown_agent"
-    );
-    let agent_id = create_agent(&fixture, "Ordering", "opencode");
-    fixture.driver.set_active(Some(10));
-    assert_eq!(
         contact(
             &fixture,
-            "agent.flip_residence",
-            flip_params(&agent_id, "f1", "forced")
+            "agent.deliver",
+            deliver_params("missing", "d0", 1)
         )
         .unwrap_err()
         .code,
-        "source_active"
+        "unknown_agent"
     );
+    let agent_id = create_agent(&fixture, "Ordering", "opencode");
+    begin_flip(&fixture, &agent_id);
     assert_eq!(
         contact(
             &fixture,
@@ -1616,8 +1379,8 @@ fn registry_checks_storage_faults_unknown_agents_and_competing_flips() {
         .unwrap();
     let marker = struct_marker_agreement();
     let error = agent_registry_ops::dispatch_with_residence(
-        "agent.wake",
-        json!({ "agent_id": "missing" }),
+        "agent.deliver",
+        deliver_params("missing", "d2", 1),
         fixture.store.as_ref(),
         &agent_registry_ops::DisabledWorkspaceAuthority,
         &marker,
@@ -1626,350 +1389,6 @@ fn registry_checks_storage_faults_unknown_agents_and_competing_flips() {
     )
     .unwrap_err();
     assert_eq!(error.code, "transient_storage_failure");
-}
-
-#[test]
-fn residence_less_agent_forced_flip_requires_operator_and_stamps_residence() {
-    const OC_AGENT_ID: &str = "agent_9000000000000104";
-    const OC_SESSION: &str = "ses_Example000000000000000001";
-    const MACHINE_ID: &str = "machine_9fa3bad8";
-
-    let fixture = fixture("oc-residence-less", true);
-    enroll_remote_binding(&fixture, MACHINE_ID, "paired");
-    Connection::open(&fixture.path)
-        .unwrap()
-        .execute(
-            "INSERT INTO agent(agent_id,name,tag,role,name_version,created_at_ms,updated_at_ms) VALUES (?1,'OC','registry repair fixture','assistant',1,1,1)",
-            params![OC_AGENT_ID],
-        )
-        .unwrap();
-    fixture.driver.set_active(Some(77));
-
-    let flip_params = json!({
-        "agent_id": OC_AGENT_ID,
-        "expected_residence_epoch": 0,
-        "destination": {
-            "machine_id": MACHINE_ID,
-            "harness": "opencode",
-            "address_json": {
-                "server": "http://0.0.0.0:9999/",
-                "session": OC_SESSION,
-                "version": 1,
-            },
-        },
-        "mode": "forced",
-        "flip_id": "flip-oc-residence-fixture",
-    });
-    let assert_refused = |caller| {
-        let error = contact_as(
-            &fixture,
-            &fixture.environment,
-            "agent.flip_residence",
-            flip_params.clone(),
-            caller,
-        )
-        .unwrap_err();
-        assert_eq!(error.code, "identity_conflict");
-        assert!(fixture
-            .store
-            .get_residence_flip(OC_AGENT_ID, "flip-oc-residence-fixture")
-            .unwrap()
-            .is_none());
-        assert!(fixture
-            .store
-            .get_agent_row(OC_AGENT_ID)
-            .unwrap()
-            .unwrap()
-            .residence
-            .is_none());
-    };
-    assert_refused(&agent_registry_ops::RegistryCaller::Unauthenticated);
-    let other = create_workspace_head_at(&fixture, "Other Head", "machine-local");
-    let other = agent_registry_ops::RegistryCaller::ScopedAgent(other);
-    assert_refused(&other);
-    let reply = contact(&fixture, "agent.flip_residence", flip_params.clone()).unwrap();
-    assert_eq!(
-        reply,
-        json!({ "flip_id": "flip-oc-residence-fixture", "phase": "completed" })
-    );
-
-    let residence = fixture
-        .store
-        .get_agent_row(OC_AGENT_ID)
-        .unwrap()
-        .unwrap()
-        .residence
-        .expect("the destination is now the durable residence");
-    assert_eq!(residence.machine_id, MACHINE_ID);
-    assert_eq!(residence.harness, ResidenceHarness::OpenCode);
-    assert_eq!(residence.epoch, 1);
-    assert_eq!(residence.state, ResidenceState::Live);
-    assert!(residence.address_json.contains(OC_SESSION));
-    let flip = fixture
-        .store
-        .get_residence_flip(OC_AGENT_ID, "flip-oc-residence-fixture")
-        .unwrap()
-        .unwrap();
-    assert!(flip.source_machine_id.is_none());
-    assert!(flip.source_harness.is_none());
-    assert!(flip.source_address_json.is_none());
-
-    assert_eq!(
-        contact(&fixture, "agent.flip_residence", flip_params.clone()).unwrap(),
-        reply
-    );
-    assert_eq!(
-        contact_as(
-            &fixture,
-            &fixture.environment,
-            "agent.flip_residence",
-            flip_params,
-            &other
-        )
-        .unwrap_err()
-        .code,
-        "identity_conflict"
-    );
-}
-
-#[test]
-fn unreachable_destination_refuses_typed_within_deadline_and_records_flip_refusal() {
-    let fixture = fixture("flip-destination-deadline", true);
-    let agent_id = create_agent(&fixture, "Deadline Source", "opencode");
-    let _health_started = fixture
-        .driver
-        .block_health("unreachable-destination", Duration::from_secs(2));
-    let started = std::time::Instant::now();
-
-    let error = contact(
-        &fixture,
-        "agent.flip_residence",
-        flip_params_to(
-            &agent_id,
-            "deadline-refusal",
-            0,
-            "machine-local",
-            "unreachable-destination",
-            "forced",
-        ),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "residence_probe_timeout");
-    assert!(
-        started.elapsed() < Duration::from_secs(1),
-        "the operation must return before the blocked driver does"
-    );
-
-    let flip = fixture
-        .store
-        .get_residence_flip(&agent_id, "deadline-refusal")
-        .unwrap()
-        .expect("durable flip survives the refusal");
-    assert_eq!(flip.phase, "destination_minted");
-    assert_eq!(
-        flip.last_refusal_code.as_deref(),
-        Some("residence_probe_timeout")
-    );
-    let refusal: Value = serde_json::from_str(
-        flip.last_refusal_payload_json
-            .as_deref()
-            .expect("typed refusal payload"),
-    )
-    .unwrap();
-    assert_eq!(refusal["operation"], "destination_health");
-    assert_eq!(refusal["code"], "residence_probe_timeout");
-
-    let status = agent_registry_ops::dispatch(
-        "agent.flip_status",
-        json!({ "agent_id": agent_id, "flip_id": "deadline-refusal" }),
-        fixture.store.as_ref(),
-    )
-    .unwrap();
-    assert_eq!(status["last_refusal"], refusal);
-}
-
-#[test]
-fn durable_intent_precedes_destination_probe_mutation_proof() {
-    let fixture = fixture("flip-durable-intent", true);
-    let agent_id = create_agent(&fixture, "Durable Intent", "opencode");
-    let health_started = fixture
-        .driver
-        .block_health("forensics-destination", Duration::from_millis(500));
-    let request = flip_params_to(
-        &agent_id,
-        "forensics-first",
-        0,
-        "machine-local",
-        "forensics-destination",
-        "forced",
-    );
-
-    std::thread::scope(|scope| {
-        let fixture_ref = &fixture;
-        let call = scope.spawn(move || contact(fixture_ref, "agent.flip_residence", request));
-        health_started
-            .recv_timeout(Duration::from_secs(1))
-            .expect("destination probe started");
-        let flip = fixture
-            .store
-            .get_residence_flip(&agent_id, "forensics-first")
-            .unwrap()
-            .expect("intent must be durable while the probe is still blocked");
-        assert_eq!(flip.phase, "destination_minted");
-        assert!(flip.last_refusal_code.is_none());
-        assert_eq!(
-            call.join().unwrap().unwrap_err().code,
-            "residence_probe_timeout"
-        );
-    });
-}
-
-#[test]
-fn graceful_flip_completes_all_phases_and_bumps_epoch_once() {
-    let fixture = fixture("graceful", true);
-    let agent_id = create_agent(&fixture, "Graceful", "opencode");
-    let reply = contact(
-        &fixture,
-        "agent.flip_residence",
-        flip_params(&agent_id, "f1", "graceful"),
-    )
-    .unwrap();
-    assert_eq!(reply, json!({ "flip_id": "f1", "phase": "completed" }));
-    assert_eq!(fixture.driver.drained.load(Ordering::SeqCst), 1);
-    assert_eq!(fixture.driver.materialized.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap()
-            .epoch,
-        1
-    );
-    let replay = contact(
-        &fixture,
-        "agent.flip_residence",
-        flip_params(&agent_id, "f1", "graceful"),
-    )
-    .unwrap();
-    assert_eq!(replay["phase"], "completed");
-    assert_eq!(
-        fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap()
-            .epoch,
-        1
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn forced_flip_source_active_liveness_gate_mutation_proof() {
-    let fixture = fixture("forced-active", true);
-    let agent_id = create_agent(&fixture, "Forced", "opencode");
-    let builds = std::cell::Cell::new(0);
-    let recover = || {
-        agent_registry_ops::recover_residence_work(&fixture.store, || {
-            builds.set(builds.get() + 1);
-            Some(&fixture.environment)
-        })
-        .unwrap()
-    };
-    for _ in 0..3 {
-        tokio::time::advance(std::time::Duration::from_secs(30)).await;
-        assert_eq!(recover(), 0);
-    }
-    assert_eq!(builds.get(), 0);
-    fixture.driver.set_active(Some(77));
-    let error = contact(
-        &fixture,
-        "agent.flip_residence",
-        flip_params(&agent_id, "f1", "forced"),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "source_active");
-    assert!(error.message.contains("since_ms=77"));
-    assert_eq!(
-        fixture.driver.drained.load(Ordering::SeqCst),
-        0,
-        "forced mode must skip cooperative drain"
-    );
-    assert_eq!(
-        fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap()
-            .epoch,
-        0
-    );
-    tokio::time::advance(std::time::Duration::from_secs(30)).await;
-    assert_eq!(recover(), 1);
-    assert_eq!(builds.get(), 1);
-    assert_eq!(
-        fixture
-            .store
-            .get_residence_flip(&agent_id, "f1")
-            .unwrap()
-            .unwrap()
-            .phase,
-        "failed"
-    );
-}
-
-#[test]
-fn competing_flip_is_busy_then_original_resumes_and_epoch_changes_once() {
-    let fixture = fixture("competing", true);
-    let agent_id = create_agent(&fixture, "Compete", "opencode");
-    fixture.driver.set_active(Some(1));
-    assert_eq!(
-        contact(
-            &fixture,
-            "agent.flip_residence",
-            flip_params(&agent_id, "f1", "forced")
-        )
-        .unwrap_err()
-        .code,
-        "source_active"
-    );
-    assert_eq!(
-        contact(
-            &fixture,
-            "agent.flip_residence",
-            flip_params(&agent_id, "f2", "forced")
-        )
-        .unwrap_err()
-        .code,
-        "residence_busy"
-    );
-    fixture.driver.set_active(None);
-    assert_eq!(
-        contact(
-            &fixture,
-            "agent.flip_residence",
-            flip_params(&agent_id, "f1", "forced")
-        )
-        .unwrap()["phase"],
-        "completed"
-    );
-    assert_eq!(
-        fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap()
-            .epoch,
-        1
-    );
 }
 
 #[test]
@@ -1986,35 +1405,7 @@ fn interrupted_flip_recovers_from_each_nonterminal_phase() {
     {
         let fixture = fixture(&format!("recover-{phase}"), true);
         let agent_id = create_agent(&fixture, &format!("Recover {index}"), "opencode");
-        let source = fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap();
-        let destination = AgentResidence {
-            machine_id: "machine-local".to_owned(),
-            harness: ResidenceHarness::OpenCode,
-            address_json: r#"{"server":"server-1","session":"destination-session","version":1}"#
-                .to_owned(),
-            epoch: 0,
-            state: ResidenceState::Live,
-        };
-        fixture
-            .store
-            .begin_residence_flip(&NewResidenceFlip {
-                agent_id: agent_id.clone(),
-                flip_id: "f1".to_owned(),
-                canonical_input_hash: "b".repeat(64),
-                expected_residence_epoch: 0,
-                expected_machine_id: Some(source.machine_id),
-                expected_harness: Some(source.harness),
-                destination,
-                mode: "graceful".to_owned(),
-                started_at_ms: 10,
-            })
-            .unwrap();
+        begin_flip(&fixture, &agent_id);
         if matches!(
             phase,
             "source_drained" | "source_revoked" | "destination_minted" | "destination_materialized"
@@ -2073,85 +1464,6 @@ fn interrupted_flip_recovers_from_each_nonterminal_phase() {
             "phase {phase}"
         );
     }
-}
-
-#[test]
-fn divergent_tail_is_quarantined_as_a_pair_and_replay_is_structurally_refused() {
-    let fixture = fixture("quarantine", true);
-    let agent_id = create_agent(&fixture, "Quarantine", "opencode");
-    *fixture.driver.divergent_tail.lock().unwrap() = Some(b"divergent bytes".to_vec());
-    let reply = contact(
-        &fixture,
-        "agent.flip_residence",
-        flip_params(&agent_id, "f1", "graceful"),
-    )
-    .unwrap();
-    assert_eq!(reply["phase"], "quarantined");
-    let flip = fixture
-        .store
-        .get_residence_flip(&agent_id, "f1")
-        .unwrap()
-        .unwrap();
-    let record = QuarantineRecord {
-        locator: flip.quarantine_locator.unwrap(),
-        digest: flip.quarantine_digest.unwrap(),
-    };
-    assert!(std::path::Path::new(&record.locator).exists());
-    let on_disk = FileQuarantineSidecar::new(fixture.path.parent().unwrap().join("quarantine"));
-    let error = on_disk.refuse_replay(&record).unwrap_err();
-    assert_eq!(error.reason, "quarantine_replay_refused");
-    Connection::open(&fixture.path)
-        .unwrap()
-        .execute("DELETE FROM agent_registry_activation_marker", [])
-        .unwrap();
-    let replay = contact(
-        &fixture,
-        "agent.flip_residence",
-        flip_params(&agent_id, "f1", "graceful"),
-    )
-    .unwrap();
-    assert_eq!(replay["phase"], "quarantined");
-    let half_pair = Connection::open(&fixture.path).unwrap().execute(
-        "UPDATE residence_flip SET quarantine_digest=NULL WHERE agent_id=?1 AND flip_id='f1'",
-        params![agent_id],
-    );
-    assert!(half_pair.is_err());
-    assert_eq!(
-        fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap()
-            .epoch,
-        0
-    );
-}
-
-#[test]
-fn materialize_calls_driver_and_broca_needs_a_session() {
-    let fixture = fixture("materialize", true);
-    let opencode = create_agent(&fixture, "Materialize", "opencode");
-    let reply = contact(
-        &fixture,
-        "agent.materialize",
-        json!({ "agent_id": opencode }),
-    )
-    .unwrap();
-    assert_eq!(reply["agent"]["agent_id"], opencode);
-    assert_eq!(fixture.driver.materialized.load(Ordering::SeqCst), 1);
-
-    let broca = create_agent(&fixture, "Materialize Broca", "broca");
-    let error = contact(&fixture, "agent.materialize", json!({ "agent_id": broca })).unwrap_err();
-    // A Broca residence is a runner session; one naming no `ses_` session
-    // has nothing for the runner to host.
-    assert_eq!(error.code, "health_unreachable");
-    assert!(
-        error.message.contains("names no session"),
-        "{}",
-        error.message
-    );
 }
 
 #[test]
@@ -2232,99 +1544,6 @@ fn remote_delivery_acceptance_does_not_contact_the_disabled_transport() {
     )
     .unwrap();
     assert_eq!(reply["disposition"], "queued");
-}
-
-#[test]
-fn remote_forced_flip_observes_the_same_active_run_gate() {
-    let fixture = fixture("remote-forced", true);
-    enroll_remote_binding(&fixture, "machine-forced-remote", "paired");
-    let agent_id = create_agent_at(
-        &fixture,
-        "Forced Remote",
-        "opencode",
-        "machine-forced-remote",
-        "remote-source-session",
-    );
-    fixture.driver.set_active(Some(88));
-    let remote = Arc::new(FakeRemoteResidenceTransport::forwarding(
-        fixture.driver.clone(),
-    ));
-    let environment = remote_environment(&fixture, remote.clone());
-
-    let error = contact_with_environment(
-        &fixture,
-        &environment,
-        "agent.flip_residence",
-        flip_params_to(
-            &agent_id,
-            "remote-forced",
-            0,
-            "machine-local",
-            "local-destination-session",
-            "forced",
-        ),
-    )
-    .unwrap_err();
-    assert_eq!(error.code, "source_active");
-    assert_eq!(remote.drain_calls.load(Ordering::SeqCst), 0);
-    assert!(remote.active_run_calls.load(Ordering::SeqCst) > 0);
-    assert_eq!(
-        fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap()
-            .epoch,
-        0
-    );
-}
-
-#[test]
-fn remote_divergent_tail_is_quarantined_without_moving_the_residence_pointer() {
-    let fixture = fixture("remote-quarantine", true);
-    enroll_remote_binding(&fixture, "machine-quarantine-remote", "paired");
-    let agent_id = create_agent_at(
-        &fixture,
-        "Quarantine Remote",
-        "opencode",
-        "machine-quarantine-remote",
-        "remote-source-session",
-    );
-    *fixture.driver.divergent_tail.lock().unwrap() = Some(b"remote divergent bytes".to_vec());
-    let remote = Arc::new(FakeRemoteResidenceTransport::forwarding(
-        fixture.driver.clone(),
-    ));
-    let environment = remote_environment(&fixture, remote.clone());
-
-    let reply = contact_with_environment(
-        &fixture,
-        &environment,
-        "agent.flip_residence",
-        flip_params_to(
-            &agent_id,
-            "remote-quarantine",
-            0,
-            "machine-local",
-            "local-destination-session",
-            "graceful",
-        ),
-    )
-    .unwrap();
-    assert_eq!(reply["phase"], "quarantined");
-    assert!(remote.divergent_tail_calls.load(Ordering::SeqCst) > 0);
-    assert_eq!(
-        fixture
-            .store
-            .get_agent_row(&agent_id)
-            .unwrap()
-            .unwrap()
-            .residence
-            .unwrap()
-            .epoch,
-        0
-    );
 }
 
 #[tokio::test]
@@ -2424,88 +1643,4 @@ async fn query_reachability_uses_binding_provenance_without_contacting_remote_tr
         json!({ "state": "unreachable", "reason": "revoked" })
     );
     assert_eq!(remote.total_calls(), 0);
-}
-
-/// This test simulates a second machine, verifies remote enrollment and delivery,
-/// then verifies residence transitions in both directions. A carriage transport
-/// should run the same sequence when a second machine is available.
-mod drill_fixtures {
-    use super::*;
-
-    #[test]
-    fn fake_second_machine_enrollment_graceful_flip_sequence() {
-        let fixture = fixture("second-machine-drill", true);
-        let remote = Arc::new(FakeRemoteResidenceTransport::forwarding(
-            fixture.driver.clone(),
-        ));
-        let environment = remote_environment(&fixture, remote.clone());
-
-        // Enroll the fake machine before assigning any residence to its coordinate.
-        enroll_remote_binding(&fixture, "machine-drill-remote", "paired");
-        let remote_agent = create_agent_at(
-            &fixture,
-            "Drill Remote",
-            "opencode",
-            "machine-drill-remote",
-            "remote-delivery-session",
-        );
-        let delivered = contact_with_environment(
-            &fixture,
-            &environment,
-            "agent.deliver",
-            deliver_params(&remote_agent, "remote-delivery", 1),
-        )
-        .unwrap();
-        assert_eq!(delivered["disposition"], "queued");
-
-        let local_agent = create_agent(&fixture, "Drill Local", "opencode");
-        let to_remote = contact_with_environment(
-            &fixture,
-            &environment,
-            "agent.flip_residence",
-            flip_params_to(
-                &local_agent,
-                "local-to-remote",
-                0,
-                "machine-drill-remote",
-                "remote-flip-session",
-                "graceful",
-            ),
-        )
-        .unwrap();
-        assert_eq!(to_remote["phase"], "completed");
-
-        let back_local = contact_with_environment(
-            &fixture,
-            &environment,
-            "agent.flip_residence",
-            flip_params_to(
-                &local_agent,
-                "remote-to-local",
-                1,
-                "machine-local",
-                "local-flip-session",
-                "graceful",
-            ),
-        )
-        .unwrap();
-        assert_eq!(back_local["phase"], "completed");
-        assert_eq!(
-            fixture
-                .store
-                .get_agent_row(&local_agent)
-                .unwrap()
-                .unwrap()
-                .residence
-                .unwrap()
-                .machine_id,
-            "machine-local"
-        );
-        assert_eq!(remote.deliver_calls.load(Ordering::SeqCst), 0);
-        assert!(remote.drain_calls.load(Ordering::SeqCst) > 0);
-        assert!(remote.active_run_calls.load(Ordering::SeqCst) > 0);
-        assert!(remote.health_calls.load(Ordering::SeqCst) > 0);
-        assert!(remote.materialize_calls.load(Ordering::SeqCst) > 0);
-        assert!(remote.divergent_tail_calls.load(Ordering::SeqCst) > 0);
-    }
 }

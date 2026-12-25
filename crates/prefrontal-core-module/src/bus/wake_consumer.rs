@@ -452,7 +452,6 @@ macro_rules! wake_consumer_manager_tests_items {
             }
 
             fn room_fire(runtime: &ManagerRuntime, agent: &str) -> WakeFireRow {
-                use prefrontal_core::rooms::RoomStore;
                 use prefrontal_core::rooms::types::{CreateRoomInput, JoinPolicy, RoomIdentity, RoomKind};
                 let mut input = CreateRoomInput::meeting("Retired wake", Vec::new());
                 input.room_id = Some("retired-wake-room".into());

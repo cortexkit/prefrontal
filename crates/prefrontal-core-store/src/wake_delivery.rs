@@ -102,13 +102,6 @@ pub struct CreateWakeFireInput {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WakeFireAckOutcome {
-    Applied,
-    AlreadyAcked,
-    NotFound,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WakeScheduleFireOutcome {
     Fired(String),
@@ -1951,8 +1944,7 @@ impl AlfonsoCoreStore {
     ///
     /// Delivery is idle-gated and the injection starts the recipient's turn
     /// (`no_reply: false`), so the model ran with the digest in context:
-    /// `acked_at` is written in this same statement. Selective ack is a later
-    /// upgrade; `wake.fire_ack` stays a no-op second stamp for the phone.
+    /// `acked_at` is written in this same statement.
     pub fn mark_wake_fires_delivered(
         &self,
         fire_ids: &[String],
@@ -1989,41 +1981,6 @@ impl AlfonsoCoreStore {
         })
         .map_err(storage_error)
     }
-
-    /// Ack is a single-winner CAS. Repeating the operation is successful but
-    /// reports `AlreadyAcked`, preserving the first observer's timestamp.
-    pub fn ack_wake_fire(
-        &self,
-        fire_id: &str,
-        acked_at: i64,
-    ) -> Result<WakeFireAckOutcome, CoreStoreError> {
-        if fire_id.is_empty() || acked_at < 0 {
-            return Err(CoreStoreError::new("invalid wake fire ack".to_owned()));
-        }
-        self.with_conn(|connection| {
-            let changed = connection.execute(
-                "UPDATE wake_fire SET acked_at=?2 WHERE fire_id=?1 AND acked_at IS NULL",
-                params![fire_id, acked_at],
-            )?;
-            if changed == 1 {
-                return Ok(WakeFireAckOutcome::Applied);
-            }
-            let exists = connection
-                .query_row(
-                    "SELECT 1 FROM wake_fire WHERE fire_id=?1",
-                    params![fire_id],
-                    |_| Ok(()),
-                )
-                .optional()?
-                .is_some();
-            Ok(if exists {
-                WakeFireAckOutcome::AlreadyAcked
-            } else {
-                WakeFireAckOutcome::NotFound
-            })
-        })
-        .map_err(storage_error)
-    }
 }
 
 #[cfg(test)]
@@ -2032,7 +1989,7 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::*;
-    use prefrontal_core::rooms::{CreateRoomInput, JoinPolicy, RoomIdentity, RoomKind, RoomStore};
+    use prefrontal_core::rooms::{CreateRoomInput, JoinPolicy, RoomIdentity, RoomKind};
 
     use crate::agent_registry::{
         AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
@@ -2915,24 +2872,12 @@ mod tests {
     }
 
     #[test]
-    fn wake_fire_two_fields_round_trip_and_ack_is_single_winner() {
+    fn wake_fire_two_fields_round_trip() {
         let store = fresh_store();
         let agent_id = create_agent(&store);
         let row = store.enqueue_wake_fire(&fire(&agent_id)).unwrap();
         assert_eq!(row.user_prose, "A project event is ready.");
         assert_eq!(row.machine_value().unwrap()["title"], "Release ready");
-        assert_eq!(
-            store.ack_wake_fire(&row.fire_id, 20).unwrap(),
-            WakeFireAckOutcome::Applied
-        );
-        assert_eq!(
-            store.ack_wake_fire(&row.fire_id, 30).unwrap(),
-            WakeFireAckOutcome::AlreadyAcked
-        );
-        assert_eq!(
-            store.list_wake_fires(&agent_id, None).unwrap()[0].acked_at,
-            Some(20)
-        );
     }
 
     #[test]
@@ -3001,8 +2946,7 @@ mod tests {
     #[test]
     fn delivery_stamps_delivered_at_and_acked_at_in_one_transaction() {
         // If the delivery UPDATE stopped writing acked_at, this test would
-        // fail: it asserts both timestamps are set together. Phone
-        // wake.fire_ack remains a second, idempotent stamp on the same row.
+        // fail: it asserts both timestamps are set together.
         let store = fresh_store();
         let agent_id = create_agent(&store);
         let row = store.enqueue_wake_fire(&fire(&agent_id)).unwrap();
@@ -3021,14 +2965,6 @@ mod tests {
         let row = &store.list_wake_fires(&agent_id, None).unwrap()[0];
         assert_eq!(row.delivered_at, Some(40));
         assert_eq!(row.acked_at, Some(40));
-        assert_eq!(
-            store.ack_wake_fire(&row.fire_id, 50).unwrap(),
-            WakeFireAckOutcome::AlreadyAcked
-        );
-        assert_eq!(
-            store.list_wake_fires(&agent_id, None).unwrap()[0].acked_at,
-            Some(40)
-        );
     }
 
     #[test]

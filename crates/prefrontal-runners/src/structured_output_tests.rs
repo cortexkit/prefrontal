@@ -22,80 +22,6 @@ fn submit_tool_absent_is_distinct_from_missing_or_final_text_reports() {
     assert_eq!(declaration_source(Some(&absent), Mode::SubmitTool), "text");
 }
 
-/// A policy row in the closed reply shape: every key present, null where it does not apply.
-#[cfg(any(test, feature = "test-support"))]
-pub fn closed_policy_row(source_kind: &str, source_key: &str) -> Value {
-    json!({
-        "scope": null,
-        "source_kind": source_kind,
-        "source_key": source_key,
-        "urgency_action": "wake",
-        "min_interval_ms": null,
-        "coalesce_window_ms": null,
-        "debounce_ms": null,
-        "debounce_cap_ms": null,
-        "quiet_window": null,
-        "break_through": false,
-    })
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub fn closed_schedule_plan() -> Value {
-    let mut plan = json!({
-        "intent_prose": "wake me at nine every morning",
-        "plan_kind": "schedule",
-        "policy_row": closed_policy_row("schedule", ""),
-        "schedule": {
-            "tz": null,
-            "when_kind": "cron",
-            "when_expr": "0 9 * * *",
-            "payload_kind": "wake_prompt",
-            "payload": { "prompt": "morning check", "title": null },
-            "mint_work_allowed": false,
-            "one_shot": false,
-        },
-        "explanation": "I will wake you at nine every morning.",
-    });
-    plan["policy_row"]["scope"] = json!({"kind": "global", "key": ""});
-    plan["policy_row"]["quiet_window"] = json!({"start": "22:00", "end": "06:00", "zone": "UTC"});
-    plan
-}
-
-#[test]
-fn every_wired_contract_request_passes_the_runners_own_admission_checks() {
-    let mut names = std::collections::BTreeSet::new();
-    for contract in WIRED_CONTRACTS {
-        assert!(
-            names.insert(contract.name),
-            "{}: duplicate schema name",
-            contract.id
-        );
-        // Decode the member the way llm-runner 0.2.5 does on admission: name shape, schema
-        // object, no external references, draft 2020-12 dialect, JCS size cap.
-        let request: SendRequest = serde_json::from_value(json!({
-            "prompt": "p",
-            "send_id": "s1",
-            "structured_output": contract.send_member(),
-        }))
-        .unwrap();
-        let typed = request
-            .structured_output()
-            .unwrap_or_else(|field| panic!("{}: runner refuses {field}", contract.id))
-            .unwrap();
-        // A tool-free one-shot: final_text with an empty tool set is admitted.
-        typed
-            .check::<&str>(true, &[])
-            .unwrap_or_else(|field| panic!("{}: runner refuses {field}", contract.id));
-        assert_eq!(typed.effective_name(), contract.name);
-        assert_eq!(typed.schema, contract.schema());
-        // Stable bytes: the schema sits in the provider's cached prefix.
-        assert_eq!(
-            typed.schema_jcs(),
-            StructuredOutput::new(Mode::FinalText, contract.schema()).schema_jcs()
-        );
-    }
-}
-
 #[test]
 fn describe_gate_needs_the_group_on_an_llm_runner_major_that_sends() {
     let broca_0_3_214: Value = serde_json::from_slice(include_bytes!(
@@ -122,7 +48,12 @@ fn describe_gate_needs_the_group_on_an_llm_runner_major_that_sends() {
 
 #[test]
 fn observation_detail_names_the_contract_enforcement_and_parse_outcome() {
-    let contract = crate::wake_author::WAKE_AUTHOR_CONTRACT;
+    let contract = OneshotContract::new(
+        "sample",
+        "sample",
+        || json!({}),
+        |reply| serde_json::from_str::<Value>(reply).is_ok(),
+    );
     let best_effort = RunReport {
         enforcement: "best_effort".into(),
         reason: Some("schema_outside_subset".into()),
@@ -131,20 +62,16 @@ fn observation_detail_names_the_contract_enforcement_and_parse_outcome() {
     };
     assert_eq!(
         observation_detail(&contract, Some(&best_effort), Some("not json")),
-        json!({"contract": "wake.author", "enforcement": "best_effort",
+        json!({"contract": "sample", "enforcement": "best_effort",
                "reason": "schema_outside_subset", "validation": "failed", "replyParses": false})
     );
     assert_eq!(
-        observation_detail(
-            &contract,
-            None,
-            Some(&crate::wake_author::tests::valid_plan_json())
-        ),
-        json!({"contract": "wake.author", "enforcement": "none", "replyParses": true})
+        observation_detail(&contract, None, Some("{}")),
+        json!({"contract": "sample", "enforcement": "none", "replyParses": true})
     );
     assert_eq!(
         observation_detail(&contract, None, None),
-        json!({"contract": "wake.author", "enforcement": "none"})
+        json!({"contract": "sample", "enforcement": "none"})
     );
 }
 
@@ -410,27 +337,6 @@ fn resolve_local_schema_ref<'a>(root: &'a Value, reference: &str) -> Option<&'a 
 }
 
 #[test]
-fn wake_author_grouped_fields_expand_into_the_existing_plan_shape() {
-    let schedule =
-        crate::wake_author::parse_wake_author_response(&closed_schedule_plan().to_string())
-            .unwrap();
-    assert_eq!(
-        schedule.policy_row.scope_kind,
-        Some(prefrontal_core::wake_plan::WakePlanScopeKind::Global)
-    );
-    assert_eq!(schedule.policy_row.scope_key.as_deref(), Some(""));
-    assert_eq!(
-        schedule.policy_row.quiet_start_local.as_deref(),
-        Some("22:00")
-    );
-    assert_eq!(
-        schedule.policy_row.quiet_end_local.as_deref(),
-        Some("06:00")
-    );
-    assert_eq!(schedule.policy_row.quiet_zone.as_deref(), Some("UTC"));
-}
-
-#[test]
 fn strict_schema_parameter_budget_rejects_seventeen_unions() {
     let mut properties: serde_json::Map<String, Value> = (0..13)
         .map(|index| {
@@ -528,17 +434,6 @@ fn strict_subset_check_refuses_array_roots_open_objects_and_omittable_properties
     assert_eq!(
         strict_subset_violations(&schema_for::<Optional>()),
         Vec::<String>::new()
-    );
-}
-
-#[test]
-fn wake_author_closed_reply_drops_null_schedule_payload_fields() {
-    let plan = crate::wake_author::parse_wake_author_response(&closed_schedule_plan().to_string())
-        .unwrap();
-    assert_eq!(
-        Value::Object(plan.schedule.unwrap().payload),
-        json!({"prompt": "morning check"}),
-        "a null title is dropped, not stored in the payload"
     );
 }
 

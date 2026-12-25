@@ -10,6 +10,7 @@ use crate::task_lifecycle::work_prompt_items::model_key_from_json;
 use crate::task_lifecycle::work_prompt_items::persisted_state_token;
 use crate::task_lifecycle::work_prompt_items::TransitionResult;
 use crate::task_lifecycle::work_service::WorkService;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::worker_substrate;
 use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree_runtime::service_items::WorktreeMaterializeError;
@@ -138,7 +139,7 @@ impl WorkService {
         } else {
             None
         };
-        if worker_substrate(&task) == WorkerSubstrate::Pi {
+        if worker_substrate(&task) == Some(WorkerSubstrate::Pi) {
             return Err(ManagerOpError {
                 code: "substrate_unsupported",
                 message: "Pi worker hosts are retired; routing picks each worker's runner.".into(),
@@ -246,7 +247,7 @@ impl WorkService {
         }
         if refreshed_task
             .as_ref()
-            .is_some_and(|task| worker_substrate(task).is_llm_runner())
+            .is_some_and(|task| runs_on_llm_runner(task))
         {
             return crate::heap_future::heap_future(|| {
                 self.llm_runner_consumer_runtime_start_task_body(ports.as_ref(), task_id)
@@ -724,6 +725,7 @@ impl WorkService {
         let mut params = held["params"].clone();
         params.as_object_mut()?.remove("_routing_launch_error");
         let workload = crate::work_run_state::task_workload(task)?;
+        let substrate = worker_substrate(task)?;
         let item = self
             .ctx
             .store
@@ -738,13 +740,13 @@ impl WorkService {
                     item.as_deref(),
                     &task.background_task_id,
                     &workload,
-                    worker_substrate(task),
+                    substrate,
                 )
                 .await?;
             self.complete_mason_launch_pin(
                 &mut params,
                 &workload,
-                worker_substrate(task),
+                substrate,
                 &task.background_task_id,
                 item.as_deref(),
                 parent,
@@ -754,7 +756,7 @@ impl WorkService {
                 ports,
                 &mut params,
                 &workload,
-                worker_substrate(task),
+                substrate,
                 &task.background_task_id,
                 item.as_deref(),
                 parent,
@@ -764,7 +766,7 @@ impl WorkService {
             self.complete_frozen_launch_decision(
                 &mut params,
                 &workload,
-                worker_substrate(task),
+                substrate,
                 &task.background_task_id,
                 item.as_deref(),
                 parent,

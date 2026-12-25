@@ -23,7 +23,6 @@ pub const ALL_DERIVED_ROLES: &[&str] = &[
     "athena.panel_member",
     "athena.synthesizer",
     "sidekick.gather",
-    "wake.author",
 ];
 
 /// All role IDs with frozen prose contracts (no derived contract; contract hash is "").
@@ -75,7 +74,6 @@ pub fn derive_contract(role_id: &str) -> Option<DerivedContract> {
         "athena.panel_member" => consult::derive_athena_panel_member_contract(),
         "athena.synthesizer" => consult::derive_athena_synthesizer_contract(),
         "sidekick.gather" => sidekick::derive_sidekick_gather_contract(),
-        "wake.author" => sidekick::derive_wake_author_contract(),
         _ => return None,
     };
 

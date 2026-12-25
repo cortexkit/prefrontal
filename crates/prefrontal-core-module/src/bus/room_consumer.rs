@@ -374,7 +374,6 @@ macro_rules! room_consumer_manager_tests_items {
             };
             use prefrontal_core::MODULE_ID as CORE_MODULE_ID;
             use crate::manager_runtime::ManagerRuntime;
-            use prefrontal_core::rooms::store::RoomStore;
             use cortexkit_bus_inmemory::{InMemoryBus, InMemoryConfig, InMemoryStreamCursor};
             use cortexkit_bus_naming::AccountNames;
             use cortexkit_bus_trait::{DurableOwner, Stream, StreamCursor};

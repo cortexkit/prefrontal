@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -1025,33 +1023,6 @@ impl AlfonsoCoreStore {
             tx.commit()
         })
     }
-
-    pub fn artifact_usage_rows(
-        &self,
-        scope: ArtifactQueryScope<'_>,
-        agent_id: Option<&str>,
-    ) -> Result<(i64, i64, i64), CoreStoreError> {
-        let rows = self.list_artifacts(scope, agent_id)?;
-        let mut sealed = BTreeMap::<String, i64>::new();
-        let mut staging_bytes = 0_i64;
-        for row in rows {
-            if let (Some(digest), Some(byte_count)) = (row.digest, row.byte_count) {
-                sealed.entry(digest).or_insert(byte_count);
-            } else if row.kind == ArtifactKind::File && !row.sealed {
-                let landed: i64 = row
-                    .staging_chunks
-                    .iter()
-                    .map(|chunk| chunk.byte_count)
-                    .sum();
-                staging_bytes = staging_bytes.saturating_add(landed);
-            }
-        }
-        Ok((
-            sealed.values().copied().sum(),
-            sealed.len() as i64,
-            staging_bytes,
-        ))
-    }
 }
 
 #[cfg(test)]
@@ -1434,12 +1405,6 @@ mod tests {
             .unwrap();
         assert_ne!(first.artifact_id, second.artifact_id);
         assert_eq!(store.artifact_blob(&digest).unwrap().unwrap().refcount, 2);
-        assert_eq!(
-            store
-                .artifact_usage_rows(ArtifactQueryScope::Project("project-a"), None)
-                .unwrap(),
-            (4, 1, 0)
-        );
     }
 
     #[test]

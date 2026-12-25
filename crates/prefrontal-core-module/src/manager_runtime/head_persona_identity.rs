@@ -14,12 +14,10 @@ pub(crate) fn head_persona_context_inputs<'a>(
     workspace_id: Option<&'a str>,
     harness: ScopeHarness,
 ) -> DispatchContextInputs<'a> {
-    use prefrontal_core::manager::substrate::WorkerSubstrate;
-
-    let substrate = match harness {
-        ScopeHarness::Broca => WorkerSubstrate::Broca,
-        ScopeHarness::Pi => WorkerSubstrate::Pi,
-        _ => WorkerSubstrate::Opencode,
+    let harness_id = match harness {
+        ScopeHarness::Broca => "broca",
+        ScopeHarness::Pi => "pi",
+        _ => "opencode",
     };
     DispatchContextInputs {
         role,
@@ -34,7 +32,7 @@ pub(crate) fn head_persona_context_inputs<'a>(
         workspace_id,
         iq: 100,
         eq: 90,
-        harness_override: Some(substrate),
+        harness_override: Some(harness_id),
         substrate_project_id: None,
     }
 }

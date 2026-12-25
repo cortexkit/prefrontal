@@ -144,6 +144,7 @@ fn live_persona_material_serves_frozen_prose_with_non_null_empty_contract_hash()
         .unwrap();
     let actor = AuthenticatedActor {
         session_id: "operator".to_string(),
+        person: true,
     };
 
     for role in ["mason"] {
@@ -193,6 +194,7 @@ fn host_object_target_without_top_level_kind_reaches_the_role_loader() {
         .unwrap();
     let actor = AuthenticatedActor {
         session_id: "operator".to_string(),
+        person: true,
     };
     let response = dispatch_with_project(
         OP_MATERIAL,

@@ -3173,7 +3173,6 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "glob",
- "jsonschema",
  "libc",
  "prefrontal-core",
  "prefrontal-core-store",
@@ -3366,7 +3365,6 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
- "zeroize",
 ]
 
 [[package]]
@@ -3469,7 +3467,6 @@ dependencies = [
  "tracing",
  "windows-sys 0.61.2",
  "yaml_serde",
- "zeroize",
 ]
 
 [[package]]

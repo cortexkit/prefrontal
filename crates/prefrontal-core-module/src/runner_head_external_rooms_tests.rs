@@ -150,6 +150,10 @@ fn outside_text_cannot_escape_its_quotation() {
     assert!(!external::is_message_in(&format!("{DIRECT}.1"), room));
 }
 
+fn whole_inbox() -> prefrontal_core::peer_messages::types::ListInboxInput {
+    serde_json::from_value(json!({ "toSessionID": "", "limit": 100 })).unwrap()
+}
+
 #[tokio::test]
 async fn room_list_adds_external_rooms_after_fleet_rooms() {
     let (f, mut module, route) = rig(&["room"]).await;
@@ -649,7 +653,7 @@ fn deliver_direct(f: &Fixture, room: &str, message: &str, text: &str, turn: &str
     ));
     f.state
         .store
-        .list_peer_messages_for_agent(&f.agent_id, None)
+        .list_peer_messages_for_agent(&f.agent_id, &whole_inbox(), "all")
         .unwrap()
         .into_iter()
         .find(|row| row.body == text)
@@ -1096,7 +1100,7 @@ async fn conversation_pages_count_positions_from_oldest() {
     let inbox = f
         .state
         .store
-        .list_peer_messages_for_agent(&f.agent_id, None)
+        .list_peer_messages_for_agent(&f.agent_id, &whole_inbox(), "all")
         .unwrap();
     assert_eq!(inbox.len(), 57);
     assert!(inbox.iter().all(|message| message.read_at.is_none()));

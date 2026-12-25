@@ -11,7 +11,7 @@ use crate::llm_runner_consumer::{LlmRunnerConsumerError, LlmRunnerEffectExecutor
 /// Owns inbox recovery state, delivery adapters, and wake and delivery coordination.
 pub struct InboxService {
     ctx: Arc<CoreContext>,
-    inbox_activity_recovery: Arc<crate::inbox::activity::ActivityRecovery>,
+    scheduler_state: crate::inbox::scheduler::SchedulerState,
     runner_inbox_wakes: Arc<crate::inbox::runner_wake::RunnerInboxWakes>,
     /// Set once inbox startup recovery has committed, before any delivery.
     inbox_recovered: Arc<AtomicBool>,
@@ -37,7 +37,6 @@ pub struct InboxService {
 
 impl InboxService {
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
-        self.inbox_activity_recovery.held_memory(report);
         self.runner_queue_state.held_memory(report);
         if let Some(broca) = self.inbox_broca.get() {
             broca.held_memory(report);
@@ -50,7 +49,7 @@ impl InboxService {
     pub fn new(ctx: Arc<CoreContext>) -> Self {
         Self {
             ctx,
-            inbox_activity_recovery: Default::default(),
+            scheduler_state: Default::default(),
             runner_inbox_wakes: Default::default(),
             inbox_recovered: Arc::new(AtomicBool::new(false)),
             last_boot_recovery_failure: Mutex::default(),
@@ -215,8 +214,8 @@ impl InboxService {
         self.kick_runner_head_inbox(agent_id);
     }
 
-    pub fn activity_recovery(&self) -> &crate::inbox::activity::ActivityRecovery {
-        &self.inbox_activity_recovery
+    pub fn scheduler_state(&self) -> &crate::inbox::scheduler::SchedulerState {
+        &self.scheduler_state
     }
 
     /// Hold through recording/waiting or message dispatch. Dropping the caller's

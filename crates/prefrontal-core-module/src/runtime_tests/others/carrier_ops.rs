@@ -218,8 +218,6 @@ fn worker_launches_are_session_authority_for_heads_and_their_workers() {
         );
         assert!(result.is_ok(), "{operation} {:?}: {result:?}", scope.kind);
     }
-    // Reading an earlier launch's receipt starts no worker.
-    assert!(!is_worker_launch_operation("manager.adopt_operator_launch"));
     // The retired council launch op no longer starts workers.
     assert!(!is_worker_launch_operation("council.launch_members"));
 }
@@ -266,38 +264,22 @@ fn scoped_host_management_operations_reach_their_data_authorization_gates() {
         "agent.set_labels",
         "agent.set_avatar",
         "agent.set_github_identity",
-        "agent.adopt_cutover",
-        "agent.flip_residence",
         "ask.record",
-        "ask.append_context",
-        "ask.update_user_ask",
         "ask.resolve_user_ask",
         "ask.persist_answer",
         "ask.list_pending_for_user",
         "board.register_primary",
         "board.render",
-        "board.question_leak",
         "rooms.create",
         "rooms.invite",
-        "rooms.rsvp",
-        "rooms.enter",
         "rooms.join",
         "rooms.leave",
         "rooms.post",
         "rooms.signal",
-        "rooms.poll_open",
-        "rooms.poll_vote",
-        "rooms.poll_close",
-        "rooms.grant_stage",
-        "rooms.release_stage",
-        "rooms.agenda_advance",
         "rooms.adjourn",
         "rooms.ack",
         "rooms.read",
         "rooms.list",
-        "rooms.board",
-        "rooms.tool",
-        "rooms.wait_step",
         "manager.launch",
     ] {
         let result = check(
@@ -316,7 +298,6 @@ fn scoped_host_management_operations_reach_their_data_authorization_gates() {
         "agent.import",
         "board.read",
         "board.waits_on_me",
-        "session.model_changed",
         "ask",
         "sidekick",
         "knowhow",
@@ -380,11 +361,10 @@ macro_rules! rows {
             row!(web_search, "web_search", false, false);
             row!(code_search, "code_search", false, false);
             row!(tool_catalog_system_text, "tool.catalog", true, $text);
-            row!(session_model_changed, "session.model_changed", false, $text);
             row!(board_state, "board.state", false, $text);
             row!(board_versions, "board.versions", false, $text);
             row!(rooms_list, "rooms.list", false, $text);
-            row!(work_deps_refused, "work.deps", false, false);
+            row!(work_executions_refused, "work.executions", false, false);
             row!(
                 ask_list_head_authority,
                 "ask.list_pending_for_user",
@@ -504,7 +484,7 @@ fn core_lists_its_own_tools_under_the_scopes_it_carries() {
 
 #[test]
 fn rendering_is_per_scope_not_just_a_module_name() {
-    for operation in ["tool.catalog", "session.model_changed"] {
+    for operation in ["tool.catalog", "board.state"] {
         let params = json!({"system_text": {"preset": "head"}});
         assert_eq!(
             check(
@@ -534,7 +514,11 @@ fn scoped_missing_principal_cannot_claim_a_carrier_in_params() {
 
 #[test]
 fn unscoped_plugin_board_work_and_asks_are_admitted() {
-    for op in ["board.state", "work.deps", "ask.list_pending_for_user"] {
+    for op in [
+        "board.state",
+        "work.executions",
+        "ask.list_pending_for_user",
+    ] {
         assert!(check(
             Some(&Principal::Direct),
             None,

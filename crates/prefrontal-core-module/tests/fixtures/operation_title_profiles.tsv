@@ -71,6 +71,5 @@ rooms.repair	phone, phone-secrets
 rooms.signal	phone, phone-secrets
 rooms.watch_for_user	phone, phone-secrets
 runner_head.set_model	phone, phone-secrets
-work.delegations	phone, phone-secrets
 work.graph	phone, phone-secrets, app
 work.graph_watch	app

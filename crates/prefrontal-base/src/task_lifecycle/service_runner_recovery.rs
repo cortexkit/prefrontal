@@ -77,6 +77,7 @@ use crate::task_lifecycle::work_session_items::{
     quote_fresh_session_data, quote_fresh_session_owner_text, quote_fresh_session_report,
 };
 use crate::work_run_state::parse_llm_runner_run_state;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::worker_substrate;
 use crate::work_run_state::BROCA_CONTEXT_REVIVAL_KEY;
 use crate::worker_liveness::service_items::worker_nudge_payload;
@@ -1418,7 +1419,7 @@ impl WorkService {
             .or_else(|| parse_worktree(&task).map(|worktree| worktree.repo_root))
             .or_else(|| task.parent_directory.clone());
         input.target_agent = "mason".into();
-        input.substrate = Some(worker_substrate(&task));
+        input.substrate = worker_substrate(&task);
         input.send_id = Some(wait.effect_id.clone());
         if input.available_models.is_empty() {
             if let Some(route) = route_identity_for_task(&task) {
@@ -1661,8 +1662,7 @@ impl WorkService {
                 return None;
             }
             let candidate = self.ctx.store.get_task(&target.task_id).ok()??;
-            if candidate.task_state.as_deref() != Some("running")
-                || !worker_substrate(&candidate).is_llm_runner()
+            if candidate.task_state.as_deref() != Some("running") || !runs_on_llm_runner(&candidate)
             {
                 return None;
             }

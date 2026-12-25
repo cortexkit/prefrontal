@@ -1137,7 +1137,7 @@ macro_rules! task_lifecycle_manager_tests_helpers {
 
     #[tokio::test]
     async fn routed_mason_on_another_substrate_keeps_the_host_selection() {
-        for substrate in [WorkerSubstrate::Opencode, WorkerSubstrate::Pi] {
+        for substrate in [WorkerSubstrate::Pi] {
             let router = Arc::new(GoPlanRouter::default());
             let rt = runtime_with_cooldown_recorder(router.clone());
             let mut params = host_routed_go_plan_launch_params("/tmp");
@@ -8313,7 +8313,6 @@ exec '{real_git}' "$@"
 
     #[tokio::test]
     async fn review2_revival_cursor_crosses_scan_budget() {
-        use prefrontal_core::ask::store::AskStore;
         let rt = runtime();
         let now = now_ms();
         for i in 0..201 {
@@ -8327,8 +8326,7 @@ exec '{real_git}' "$@"
         seed_ask_owner_lease(&rt, "inst_live", now + 60_000, now);
         record_task_for_parent_answer(&rt, "bg_tail", "running", Some("ses_child"));
         record_answered_parent_ask(&rt, "ask_tail", "bg_tail", None);
-        AskStore::clear_answer(rt.store.as_ref(), "ask_tail").unwrap();
-        AskStore::persist_answer(rt.store.as_ref(), "ask_tail", "yes", 3_000).unwrap();
+        answer_later_than_the_prefix(&rt, "ask_tail");
         *rt.work.prompt_status_override.lock().unwrap() = Some(HostStatusProbe::Idle);
         *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result {
             result_json: "{}".into(),
@@ -8421,7 +8419,6 @@ const ASK_DEAD_OWNER_REVIVAL_PASS_LIMIT: usize = 20;
 
 #[tokio::test]
 async fn review2_revival_must_advance_past_live_owner_prefix() {
-    use prefrontal_core::ask::store::AskStore;
     let rt = runtime();
     let now = now_ms();
     for i in 0..ASK_DEAD_OWNER_REVIVAL_PASS_LIMIT {
@@ -8435,8 +8432,7 @@ async fn review2_revival_must_advance_past_live_owner_prefix() {
     seed_ask_owner_lease(&rt, "inst_live", now + 60_000, now);
     record_task_for_parent_answer(&rt, "bg_tail", "running", Some("ses_child"));
     record_answered_parent_ask(&rt, "ask_tail", "bg_tail", None);
-    AskStore::clear_answer(rt.store.as_ref(), "ask_tail").unwrap();
-    AskStore::persist_answer(rt.store.as_ref(), "ask_tail", "yes", 3_000).unwrap();
+    answer_later_than_the_prefix(&rt, "ask_tail");
     *rt.work.prompt_status_override.lock().unwrap() = Some(HostStatusProbe::Idle);
     *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result {
         result_json: "{}".into(),
@@ -9542,6 +9538,18 @@ fn record_task_for_parent_answer(
                 .unwrap();
         }
     }
+
+/// Date an ask's answer after the ones `record_answered_parent_ask` records.
+fn answer_later_than_the_prefix(rt: &ManagerRuntime, request_id: &str) {
+    let updated = rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE ask_requests SET answered_at = 3000 WHERE request_id = ?1",
+            [request_id],
+        )
+        .unwrap();
+    assert_eq!(updated, 1);
+}
 
 pub(crate) fn record_answered_parent_ask(
     rt: &Arc<ManagerRuntime>,
@@ -14632,7 +14640,7 @@ async fn review_parent_answer_cancellation_prevents_stale_prompt() {
     let stale = AskStore::get(rt.store.as_ref(), "ask_review_cancel")
         .unwrap()
         .unwrap();
-    AskStore::mark_canceled_by_request_id(rt.store.as_ref(), "ask_review_cancel", now_ms())
+    AskStore::mark_canceled_for_task(rt.store.as_ref(), "bg_review_cancel", now_ms())
         .unwrap();
     *rt.work.prompt_status_override.lock().unwrap() = Some(HostStatusProbe::Idle);
     *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result {
@@ -17236,7 +17244,7 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
     }
 
     #[test]
-    fn remaining_prompt_transport_has_one_classifier_and_revival_files_an_inbox_notice() {
+    fn remaining_prompt_transport_has_one_classifier() {
         let task_source = concat!(
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../prefrontal-base/src/task_lifecycle/runtime.rs")),
             include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../prefrontal-base/src/task_lifecycle/service_cancel.rs")),
@@ -17264,32 +17272,6 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
             env!("CARGO_MANIFEST_DIR"),
             "/src/manager_runtime.rs"
         ));
-        fn producer_body<'a>(source: &'a str, start: &str, end: &str) -> &'a str {
-            let start = source.find(start).expect("producer start marker");
-            let rest = &source[start..];
-            let end = rest.find(end).expect("producer end marker");
-            &rest[..end]
-        }
-        // Revival now files a notice; the inbox resolves the target under its
-        // transaction instead of letting the producer choose a prompt route.
-        let producers = [(
-            "revival outcome wake",
-            producer_body(
-                worker_source,
-                "async fn send_revival_generation_outcome_wake",
-                "async fn worker_liveness_run_revival_generation_checks",
-            ),
-        )];
-        for (label, body) in producers {
-            assert!(
-                body.contains("crate::inbox::family_f::post(") && body.contains("\"revival_notice\""),
-                "{label} must file its notice with the inbox"
-            );
-            assert!(
-                !body.contains("get_task_by_session"),
-                "{label} contains a direct ownership read that can collapse errors"
-            );
-        }
         assert_eq!(
             manager_source.matches("fn classify_prompt_target(").count(),
             1,
@@ -17346,52 +17328,6 @@ async fn review_parent_answer_never_aborts_the_replacement_session() {
         assert_eq!(repeated["ok"], true);
         assert_eq!(repeated["transition"], "noop_already_terminal");
         assert_eq!(repeated["state"], "error");
-    }
-
-#[test]
-    fn get_result_tells_an_unknown_id_from_a_known_task_without_a_result() {
-        let runtime = runtime();
-        let unknown = runtime
-            .work.task_lifecycle_get_result_op(json!({ "backgroundTaskId": "bg_never_recorded" }))
-            .unwrap();
-        assert_eq!(unknown, json!({ "found": false }));
-
-        runtime
-            .store
-            .record_task(
-                &RecordTaskInput {
-                    background_task_id: "bg_result_pending".into(),
-                    task_state: Some("completing".into()),
-                    status_snapshot: "completing".into(),
-                    ..Default::default()
-                },
-                100,
-            )
-            .unwrap();
-        let known = runtime
-            .work.task_lifecycle_get_result_op(json!({ "backgroundTaskId": "bg_result_pending" }))
-            .unwrap();
-        assert_eq!(
-            known,
-            json!({ "found": true, "result": null, "state": "completing" })
-        );
-
-        runtime
-            .store
-            .snapshot_result(&SnapshotTaskResultInput {
-                background_task_id: "bg_result_pending".into(),
-                result_text: Some("done".into()),
-                source_session_id: "ses_result".into(),
-                snapshotted_at: 102,
-                ..Default::default()
-            })
-            .unwrap();
-        let with_result = runtime
-            .work.task_lifecycle_get_result_op(json!({ "backgroundTaskId": "bg_result_pending" }))
-            .unwrap();
-        assert_eq!(with_result["found"], true);
-        assert_eq!(with_result["backgroundTaskId"], "bg_result_pending");
-        assert_eq!(with_result["resultText"], "done");
     }
 
 #[tokio::test]
@@ -25967,7 +25903,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
     }
 
     #[test]
-    fn get_result_hides_the_prior_runs_declaration_during_follow_up() {
+    fn the_current_result_hides_the_prior_runs_declaration_during_follow_up() {
         let rt = runtime();
         let task = "bg_result_during_follow_up";
         rt.store.record_task(&RecordTaskInput {
@@ -25975,14 +25911,14 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
             status_snapshot: "completed".into(), ..Default::default()
         }, 1000).unwrap();
         assert!(rt.store.record_terminal_delivery_result(task, "first run", "ses_child", 1100).unwrap());
-        let get_result = || rt.work.task_lifecycle_get_result_op(json!({"backgroundTaskId":task})).unwrap();
-        assert_eq!(get_result()["resultText"], "first run");
+        let result = || rt.store.get_current_run_result(task).unwrap().and_then(|result| result.result_text);
+        assert_eq!(result().as_deref(), Some("first run"));
         let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
         conn.execute("UPDATE manager_task SET task_state='running',started_at=2000 WHERE background_task_id=?1", [task]).unwrap();
-        assert_eq!(get_result(), json!({"found":true,"result":null,"state":"running"}));
+        assert_eq!(result(), None);
         conn.execute("UPDATE manager_task SET task_state='completed' WHERE background_task_id=?1", [task]).unwrap();
         assert!(rt.store.record_terminal_delivery_result(task, "follow-up result", "ses_child", 2000).unwrap());
-        assert_eq!(get_result()["resultText"], "follow-up result");
+        assert_eq!(result().as_deref(), Some("follow-up result"));
     }
 
     // A revived run shares its session with the run before it, and the host returns the whole
@@ -32022,7 +31958,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
             .unwrap();
         assert_eq!(r2["seq"], 2);
 
-        let status = rt.dispatch("manager.status", json!({})).await.unwrap();
+        let status = rt.status().unwrap();
         assert_eq!(status["lastEventSeq"], 2);
         assert_eq!(status["lastEventType"], "session_activity");
         assert_eq!(status["intentCount"], 0); // no effect dispatched yet
@@ -32355,22 +32291,6 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
         assert_eq!(listed_delivery["id"], item);
         assert!(listed_delivery.get("acceptanceSummary").is_none());
 
-        let delegations = crate::work_delegations::dispatch(
-            json!({"callerSession": "ses_revision_parent"}),
-            runtime.store.as_ref(),
-            &std::collections::HashMap::new(),
-            SECOND_AT + 1,
-            crate::task_lifecycle::worker_visibility::NO_EDITS_SINCE_LAUNCH_AFTER_MS,
-        )
-        .unwrap();
-        let delegation = &delegations["delegations"][0];
-        assert_eq!(delegation["delivery"]["sha"], base_sha);
-        assert_eq!(delegation["delivery"]["revision"], 2);
-        assert_eq!(delegation["delivery"]["acceptanceSummary"], json!(["second acceptance"]));
-        assert!(delegation["lastActivity"]["atMs"]
-            .as_i64()
-            .is_some_and(|at| at >= SECOND_AT));
-
         let review = runtime
             .work_surface_op(
                 "work.show_composite",
@@ -32384,7 +32304,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
     }
 
     #[test]
-    fn work_show_list_and_delegations_carry_liveness_from_candidacy_and_progress() {
+    fn work_show_and_list_carry_liveness_from_candidacy_and_progress() {
         use prefrontal_core::manager::canonical::{CanonicalMessage, CanonicalPart, ToolCallState};
         use prefrontal_core::manager::repeated_calls::ReportedCall;
         let runtime = runtime();
@@ -32501,28 +32421,6 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
             assert_eq!(leaf["status"], "running");
             assert!(leaf.get("executions").is_none());
         }
-
-        let delegations = crate::work_delegations::dispatch(
-            json!({"callerSession": "ses_parent"}),
-            runtime.store.as_ref(),
-            &std::collections::HashMap::from([(
-                "ses_live_vis".to_string(),
-                crate::work_delegations::SessionActivityOverlay {
-                    last_activity_ms: 9_000,
-                    last_tool: Some(("grep".into(), 9_000)),
-                },
-            )]),
-            10_000,
-            crate::task_lifecycle::worker_visibility::NO_EDITS_SINCE_LAUNCH_AFTER_MS,
-        )
-        .unwrap();
-        let live_row = delegations["delegations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["lastToolCall"]["name"] == "grep")
-            .expect("live delegation");
-        assert_eq!(live_row["lastActivity"]["source"], "candidacy");
     }
 
     #[tokio::test]
@@ -34683,7 +34581,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
     }
 
     #[test]
-    fn harness_currentness_and_host_handoff_share_source_decisions_on_delivery_table() {
+    fn host_handoff_rechecks_each_delivery_against_its_source() {
         let rt = runtime();
         let head = "ses_harness_currentness";
         for (id, answered) in [("ask_harness_open", false), ("ask_harness_answered", true)] {
@@ -34714,32 +34612,26 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
             let payload: Value = serde_json::from_str(&rt.store.get_intent(&id).unwrap().unwrap().payload_json).unwrap();
             let frozen = json!({"payload":payload}).to_string();
             rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute("UPDATE effect_intent SET host_effect_params_json=?2 WHERE effect_id=?1", rusqlite::params![id,frozen]).unwrap();
-            warning_cases.push((id, normalized));
+            warning_cases.push(id);
         }
-        let harness = subc_protocol::Principal::Reserved { module_id:crate::flow_relay::HARNESS_MODULE_ID.into() };
         let cases = [
-            ("harness-live", true, None, true),
-            ("ask_harness_open", true, None, true),
-            ("ask_harness_answered", false, Some("withdrawn"), false),
-            (current_completion.as_str(), true, None, true),
-            (stale_completion.as_str(), false, Some("superseded"), false),
-            (warning_cases[0].0.as_str(), false, Some("superseded"), true),
-            (warning_cases[1].0.as_str(), true, None, true),
+            ("harness-live", true),
+            ("ask_harness_open", true),
+            ("ask_harness_answered", false),
+            (current_completion.as_str(), true),
+            (stale_completion.as_str(), false),
+            (warning_cases[0].as_str(), true),
+            (warning_cases[1].as_str(), true),
         ];
-        for (id, expected, reason, direct_expected) in cases {
+        for (id, expected) in cases {
             let mut intent = rt.store.get_intent(id).unwrap().unwrap();
-            let queried = rt.dispatch_harness_delivery(Some(&harness), "delivery.still_current", json!({"effect_id":id,"session":head,"class":"queue"})).unwrap();
-            assert_eq!(queried["current"], expected, "{id}");
-            if let Some(reason) = reason { assert_eq!(queried["reason"], reason, "{id}"); }
             let direct = if intent.effect_type == "renudge_parent" {
                 rt.recheck_due_ask_reminder(&mut intent, now_ms(), &ReconcileBackoff::default())
             } else {
                 rt.store.recheck_completion_notice(id, now_ms()).unwrap()
             };
-            assert_eq!(direct, direct_expected, "direct recheck must preserve its warning rewrite for {id}");
-            assert_eq!(rt.dispatch_harness_delivery(Some(&harness), "delivery.still_current", json!({"effect_id":id,"session":head,"class":"queue"})).unwrap()["current"], expected, "direct rewriting cannot revise frozen held bytes for {id}");
+            assert_eq!(direct, expected, "{id}");
         }
-        assert_eq!(rt.dispatch_harness_delivery(Some(&harness), "delivery.still_current", json!({"effect_id":"unknown","session":head,"class":"queue"})).unwrap_err().code, "unknown_effect");
     }
 
     #[tokio::test]
@@ -40937,7 +40829,7 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
             }
             {
                 let retry = rt.work.apply_policy_refusal_retry_routing(
-                    &mut params, Some(&item), task, "explore", WorkerSubstrate::Opencode,
+                    &mut params, Some(&item), task, "explore", WorkerSubstrate::ThalamusOpencode,
                 );
                 let mut retry = std::pin::pin!(retry);
                 assert!(futures_util::poll!(&mut retry).is_pending());
@@ -40967,12 +40859,12 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
         observe_policy_refusal(&rt, false).await;
         for prompt in [Value::Null, json!(""), json!("  ")] {
             let mut params = json!({"retryRefusedProvider":true,"parentSessionId":"parent","prompt":prompt});
-            let error = rt.work.apply_policy_refusal_retry_routing(&mut params, Some(&item), "bg_no_launch", "explore", WorkerSubstrate::Opencode).await.unwrap_err();
+            let error = rt.work.apply_policy_refusal_retry_routing(&mut params, Some(&item), "bg_no_launch", "explore", WorkerSubstrate::ThalamusOpencode).await.unwrap_err();
             assert_eq!(error.code, "retry_refused_provider_requires_prompt");
             assert!(params.get("routing").is_none());
         }
         let mut params = json!({"retryRefusedProvider":true,"parentSessionId":"other","prompt":"new review brief"});
-        assert_eq!(rt.work.apply_policy_refusal_retry_routing(&mut params, Some(&item), "bg_no_launch", "explore", WorkerSubstrate::Opencode).await.unwrap_err().code, "retry_refused_provider_not_owner");
+        assert_eq!(rt.work.apply_policy_refusal_retry_routing(&mut params, Some(&item), "bg_no_launch", "explore", WorkerSubstrate::ThalamusOpencode).await.unwrap_err().code, "retry_refused_provider_not_owner");
         assert_eq!(rt.store.work_policy_refusals(&item).unwrap().len(), 1);
     }
 
@@ -45233,7 +45125,7 @@ async fn settlement_record_preserves_epoch_for_restamp() {
 
 #[tokio::test]
 async fn reclone_at_same_path_refuses_old_execution_git_effects() {
-    for effect in ["settle", "restamp", "review", "reclaim", "discard", "finalize", "show git facts", "failed show git facts"] {
+    for effect in ["settle", "restamp", "review", "reclaim", "discard", "show git facts", "failed show git facts"] {
         if std::env::var("MR_MUTATION_EFFECT").is_ok_and(|selected| selected != effect) { continue; }
         let (runtime, worktree, item, tip) = multi_root_delivery_fixture();
         // Set the fixture's checkout root so reclaim checks whether the repository
@@ -45272,7 +45164,6 @@ async fn reclone_at_same_path_refuses_old_execution_git_effects() {
                 assert!(rendered["rendered_text"].as_str().unwrap().contains(&reason), "{rendered}");
                 reason
             },
-            "finalize" => runtime.work.task_lifecycle_finalize_op(runtime.work_context().ports, json!({"backgroundTaskId":"bg_second_root_binding"})).await.unwrap_err().code.to_string(),
             "discard" => runtime.work.task_lifecycle_discard_op(runtime.work_context().ports, json!({"backgroundTaskId":"bg_second_root_binding"})).await.unwrap_err().code.to_string(),
             "reclaim" => {
                 let task = runtime.store.get_task("bg_second_root_binding").unwrap().unwrap();

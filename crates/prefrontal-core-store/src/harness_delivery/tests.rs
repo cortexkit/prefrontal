@@ -413,12 +413,6 @@ fn retained_tombstone_keeps_callbacks_idempotent() {
     store
         .settle_harness_delivery(callback(NATIVE), 400)
         .unwrap();
-    assert_eq!(
-        store
-            .delivery_still_current("delivery-fixture", "session-fixture", 400)
-            .unwrap(),
-        crate::DeliveryCurrentness::Withdrawn
-    );
 }
 
 #[test]

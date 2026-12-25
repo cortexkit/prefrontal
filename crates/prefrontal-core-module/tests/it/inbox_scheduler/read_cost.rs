@@ -6,18 +6,9 @@ use prefrontal_core_store::inbox::{
 };
 use std::time::Instant;
 
-struct UnknownReader;
-
-#[async_trait::async_trait]
-impl HeadActivityReader for UnknownReader {
-    async fn read(&self, _: &InboxResidence) -> Result<HeadActivityReading, String> {
-        Ok(HeadActivityReading::Unknown)
-    }
-}
-
-fn measure_restoring_pass(
+fn measure_shared_pass(
     scheduler: &InboxScheduler,
-    recovery: &ActivityRecovery,
+    state: &SchedulerState,
     tracker: &SessionActivityTracker,
     now_ms: i64,
 ) -> (PassReport, InboxReadMetrics) {
@@ -28,12 +19,7 @@ fn measure_restoring_pass(
         .unwrap();
     measure_inbox_reads(|| {
         runtime
-            .block_on(scheduler.run_pass_restoring_activity(
-                recovery,
-                tracker,
-                &UnknownReader,
-                now_ms,
-            ))
+            .block_on(scheduler.run_shared_pass(state, tracker, now_ms))
             .unwrap()
     })
 }
@@ -90,14 +76,8 @@ fn warm_deadline_walks_do_not_decode_or_copy_held_payloads() {
         for id in [HEAD, "native-head"] {
             assert_eq!(reads[&(format!("head:{id}"), "pending_items")].calls, 1);
         }
-        let (deadlines, reads) = measure_inbox_reads(|| {
-            scheduler.next_actions_with_activity(
-                &ActivityRecovery::default(),
-                &SessionActivityTracker::default(),
-                20_000,
-            )
-        });
-        assert_eq!(deadlines.map(Result::unwrap), [Some(80_000), None]);
+        let (deadlines, reads) = measure_inbox_reads(|| scheduler.next_action_at(20_000));
+        assert_eq!(deadlines.unwrap(), Some(80_000));
         assert!(
             reads.keys().all(|(_, op)| !op.starts_with("pending_items")),
             "deadline walk materialized pending payloads: {reads:?}"
@@ -189,13 +169,15 @@ fn deadline_walk_refreshes_pending_rows_after_an_in_pass_commit() {
         )
         .with_adapter(TargetKind::Head, RUNNER_HEAD_ADAPTER, f.adapter.clone());
         let tracker = SessionActivityTracker::default();
-        let recovery = ActivityRecovery::default();
-        let (report, reads) = measure_restoring_pass(&scheduler, &recovery, &tracker, 20_000);
+        let state = SchedulerState::default();
+        let (report, reads) = measure_shared_pass(&scheduler, &state, &tracker, 20_000);
         assert_eq!((report.claimed, report.failures), (0, 0));
         assert_eq!(reads[&(format!("head:{HEAD}"), "pending_items")].calls, 2);
-        let [policy, activity] = scheduler.next_actions_with_activity(&recovery, &tracker, 20_000);
-        assert_eq!(activity.unwrap(), None);
-        assert_eq!(policy.unwrap(), Some(expected_due), "{source_key}");
+        assert_eq!(
+            scheduler.next_action_at(20_000).unwrap(),
+            Some(expected_due),
+            "{source_key}"
+        );
         assert_eq!(
             report.next_due.unwrap().unwrap(),
             Some(expected_due),
@@ -225,20 +207,14 @@ fn scheduler_pass_decodes_residence_and_reads_agent_once_per_target() {
     }
     let scheduler = f.scheduler();
     let tracker = SessionActivityTracker::default();
-    let recovery = ActivityRecovery::default();
+    let state = SchedulerState::default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .unwrap();
     // The current-thread runtime keeps the opt-in accounting scope on one thread.
-    let (report, metrics) = measure_inbox_reads(|| {
-        runtime.block_on(scheduler.run_pass_restoring_activity(
-            &recovery,
-            &tracker,
-            &UnknownReader,
-            10,
-        ))
-    });
+    let (report, metrics) =
+        measure_inbox_reads(|| runtime.block_on(scheduler.run_shared_pass(&state, &tracker, 10)));
     let report = report.unwrap();
     assert_eq!((report.claimed, report.sent, report.failures), (3, 3, 0));
     for id in targets {
@@ -522,8 +498,7 @@ fn scheduler_snapshot_read_cost() {
         Arc::new(prefrontal_core_module::inbox::scheduler::NoFamilyRules),
     );
     let tracker = SessionActivityTracker::default();
-    let reader = UnknownReader;
-    let recovery = ActivityRecovery::default();
+    let state = SchedulerState::default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -547,12 +522,7 @@ fn scheduler_snapshot_read_cost() {
     for pass in 0..3 {
         let start = Instant::now();
         let (result, metrics) = measure_inbox_reads(|| {
-            runtime.block_on(scheduler.run_pass_restoring_activity(
-                &recovery,
-                &tracker,
-                &reader,
-                now + pass * 1000,
-            ))
+            runtime.block_on(scheduler.run_shared_pass(&state, &tracker, now + pass * 1000))
         });
         let report = result.unwrap();
         println!(
@@ -633,9 +603,9 @@ fn unrelated_commit_during_a_pass_preserves_pending_reads() {
             }),
         )
         .with_adapter(TargetKind::Head, RUNNER_HEAD_ADAPTER, adapter);
-        let (report, metrics) = measure_restoring_pass(
+        let (report, metrics) = measure_shared_pass(
             &scheduler,
-            &ActivityRecovery::default(),
+            &SchedulerState::default(),
             &SessionActivityTracker::default(),
             10,
         );
@@ -679,9 +649,9 @@ fn claim_invalidates_pending_reads_only_for_its_target() {
         false,
         &[],
     );
-    let (report, reads) = measure_restoring_pass(
+    let (report, reads) = measure_shared_pass(
         &f.scheduler(),
-        &ActivityRecovery::default(),
+        &SchedulerState::default(),
         &SessionActivityTracker::default(),
         10,
     );
@@ -725,10 +695,10 @@ fn later_passes_reread_only_changed_pending_targets() {
         }),
     )
     .with_adapter(TargetKind::Head, RUNNER_HEAD_ADAPTER, f.adapter.clone());
-    let recovery = ActivityRecovery::default();
+    let state = SchedulerState::default();
     let tracker = SessionActivityTracker::default();
     let pass = |now| {
-        let (report, metrics) = measure_restoring_pass(&scheduler, &recovery, &tracker, now);
+        let (report, metrics) = measure_shared_pass(&scheduler, &state, &tracker, now);
         assert_eq!((report.claimed, report.failures), (0, 0));
         assert!(report.next_due.is_some(), "pass was coalesced at {now}");
         targets.map(|id| {

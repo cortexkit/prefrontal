@@ -20,7 +20,6 @@ use crate::diagnostics_findings::OP;
 use crate::diagnostics_findings::REPLY_BUDGET_BYTES;
 use crate::diagnostics_findings::STRANDED_INBOX_AGE_MS;
 use crate::manager_runtime::ManagerRuntime;
-use crate::session_activity::SessionActivity;
 use crate::session_activity::SessionActivityTracker;
 use prefrontal_core::manager::candidacy::SessionCandidacy;
 use prefrontal_core_store::diagnostics::StrandedInboxRow;
@@ -957,9 +956,11 @@ fn an_idle_or_unknown_heads_hold_is_not_hidden_and_wait_reasons_stay_visible() {
 
     for known_idle in [false, true] {
         if known_idle {
-            activity
-                .begin_probe("ses_gone")
-                .refresh(Some(SessionActivity::Idle), 2_000);
+            let ended = serde_json::from_value(
+                json!({"type":"turn_ended","sessionID":"ses_gone","stop_reason":"stop"}),
+            )
+            .unwrap();
+            activity.observe(&ended, 2_000);
         }
         let row = head_inbox_row("ii_busy", 1_000, Some(("busy", Some(2_000))));
         let [stranded, _, _] = inbox_checks(vec![row], 2_001, &activity);
@@ -997,11 +998,13 @@ fn a_missing_head_session_is_named_instead_of_stranded() {
         [agent],
     )
     .unwrap();
-    let target = prefrontal_core_store::inbox::InboxTarget::Head(agent.into());
-    let residence = store.inbox_target_residence(&target).unwrap().unwrap();
-    store
-        .inbox_reconcile_head_session(&target, &residence, Some(true), 2000)
-        .unwrap();
+    // Rows written while core still probed OpenCode's server keep this block.
+    conn.execute(
+        "INSERT INTO inbox_claim_block(item_id,kind,residence_epoch,created_at_ms)
+             VALUES('ii_gone','target_session_missing',1,2000)",
+        [],
+    )
+    .unwrap();
     let reply = run(&store, &healthy(), json!({}));
     assert!(check(&reply, "stranded_inbox_items").is_none());
     let finding = check(&reply, "missing_session_inbox_items").unwrap();

@@ -119,22 +119,6 @@ impl RoleSendParameters {
     }
 }
 
-/// Assemble a one-shot provider prompt while preserving the typed boundary
-/// between cached role material and per-leg text.
-pub fn assemble_role_prompt(
-    fixed_prefix: &RoleMaterial,
-    dynamic_message: DynamicMessage,
-) -> String {
-    if dynamic_message.as_str().is_empty() {
-        return fixed_prefix.fixed_prefix().to_string();
-    }
-    format!(
-        "{}\n\n{}",
-        fixed_prefix.fixed_prefix(),
-        dynamic_message.as_str()
-    )
-}
-
 /// Build a role send through the same serializer used by shipped producers.
 ///
 /// The fixed-prefix slot accepts only `RoleMaterial`; callers may build the

@@ -522,10 +522,13 @@ async fn ask_reminder_sweeps_are_quiet_but_served_changes_emit_once() {
         .await
         .unwrap();
     let seq = state.store.change_feed().current_seq();
-    state
-        .store
-        .mark_renudged(&["ask-reminder".to_string()], 9000, true)
-        .unwrap();
+    raw_sql(
+        &rig,
+        "UPDATE ask_requests SET reminder_count = 1, last_reminded_at = 9000,
+           renudge_attempts = 1, last_renudged_at = 9000 WHERE request_id = 'ask-reminder';",
+    );
+    // A second connection's commit doesn't reach the feed, so commit once through the store.
+    state.store.clear_auto_proceeded("ask-reminder").unwrap();
     assert!(state.store.change_feed().current_seq() > seq);
     let after = rig
         .read(phone, "ask.list_pending_for_user", json!({}))
@@ -924,8 +927,8 @@ async fn pending_asks_watch_resyncs_then_sends_changes_terminal_records_and_repl
     assert_eq!(encode(&projected), encode(&terminal["changed"][0]["row"]));
     vector(WatchOp::PendingAsks, "terminal", &terminal);
 
-    // Clearing the answer re-pends it at a higher version.
-    state.store.clear_answer("ask-one").unwrap();
+    // Reopening the ask re-pends it at a higher version.
+    reopen_ask(&rig, "ask-one");
     let repended = rig.next(phone, corr).await.notice();
     assert_eq!(changed_ids(&repended), vec!["ask-one".to_string()]);
     assert!(repended["changed"][0]["version"].as_u64().unwrap() > terminal_version);
@@ -1205,6 +1208,18 @@ fn raw_sql(rig: &Rig, sql: &str) {
     let conn = rusqlite::Connection::open(rig.root.join("store.sqlite")).unwrap();
     conn.busy_timeout(Duration::from_secs(5)).unwrap();
     conn.execute_batch(sql).unwrap();
+}
+
+/// Take an ask's answer away. The store call after the update wakes the watches.
+fn reopen_ask(rig: &Rig, id: &str) {
+    raw_sql(
+        rig,
+        &format!(
+            "UPDATE ask_requests SET answer = NULL, answered_at = NULL, answered_by = NULL
+             WHERE request_id = '{id}';"
+        ),
+    );
+    rig.state().store.clear_auto_proceeded(id).unwrap();
 }
 
 fn delete_room(rig: &Rig, id: &str) {
@@ -2941,7 +2956,7 @@ async fn a_phone_applying_the_merge_rule_through_a_thousand_random_commits_match
             }
             _ if recorded > 0 => {
                 let id = format!("ask-random-{:04}", next(recorded));
-                let _ = state.store.clear_answer(&id);
+                reopen_ask(&rig, &id);
             }
             _ => {}
         }
@@ -3001,7 +3016,7 @@ async fn after_a_restart_the_phone_discards_old_versions_and_shows_the_new_state
             .await
             .unwrap();
     }
-    state.store.clear_answer("ask-restart").unwrap();
+    reopen_ask(&before, "ask-restart");
     state
         .store
         .persist_answer("ask-restart", "before restart", 8000)

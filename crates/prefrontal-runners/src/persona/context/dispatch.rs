@@ -20,12 +20,12 @@ pub struct DispatchContextInputs<'a> {
     pub workspace_id: Option<&'a str>,
     pub iq: u8,
     pub eq: u8,
-    /// The harness this dispatch is known to run on, for callers that do not go through the
+    /// The harness id this dispatch is known to run on, for callers that do not go through the
     /// configurable worker router (module-internal calls sent straight to the LLM runner).
     /// When set, `workload` is not looked up in the router at all: such callers label their
     /// workload with names that are not worker workload classes, and the lookup would only
     /// warn about an unknown class and pick a harness the caller then discards.
-    pub harness_override: Option<prefrontal_core::manager::substrate::WorkerSubstrate>,
+    pub harness_override: Option<&'a str>,
     /// The project whose substrate layer answers which harness `workload` runs
     /// on. `None` uses the global layer. Kept apart from `project_id`, which is
     /// persona-facing identity and changes the rendered material.
@@ -136,11 +136,8 @@ pub fn dispatch_context(inputs: DispatchContextInputs<'_>) -> Value {
         }
     }
 
-    let substrate = inputs
-        .harness_override
-        .unwrap_or(prefrontal_core::manager::WorkerSubstrate::Broca);
     let harness = json!({
-        "id": substrate.as_db_str(),
+        "id": inputs.harness_override.unwrap_or("broca"),
         "capabilities": {
             "steer_native": false,
             "enqueue_native": false,

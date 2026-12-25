@@ -240,7 +240,9 @@ fn held_worker_ask_withdraw_cancels_only_unresolved_asks() {
 fn held_worker_ask_cancel_and_auto_proceed_reuse_legacy_results() {
     let store = fresh_store("held-resolutions");
     record(&store, "cancel", "lineage:3");
-    store.mark_canceled_by_request_id("cancel", 2).unwrap();
+    store
+        .mark_pending_canceled_by_request_id("cancel", 2)
+        .unwrap();
     assert!(matches!(
         store.persist_answer("cancel", "late", 3).unwrap(),
         PersistAnswerResult::Canceled(_)
@@ -345,7 +347,9 @@ fn held_worker_ask_pull_publishes_consumed_answer_after_restart() {
 fn held_worker_ask_cancellation_outlives_ask_retention_until_published() {
     let store = fresh_store("held-retention");
     record(&store, "retained", "lineage:retained");
-    store.mark_canceled_by_request_id("retained", 2).unwrap();
+    store
+        .mark_pending_canceled_by_request_id("retained", 2)
+        .unwrap();
     assert_eq!(store.prune_resolved_asks(100, 10).unwrap(), 0);
     let (_, reply) = store.held_worker_ask_results("inc", 0, 100, 101).unwrap();
     assert_eq!(reply.entries.len(), 1);

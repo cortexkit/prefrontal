@@ -451,13 +451,10 @@ fn form_persist_answer_refuses_shape_and_revision_before_the_store() {
     assert!(ask["answer"].is_null());
     assert!(ask["rounds"][0].get("answers").is_none());
 
-    dispatch(
-        "mark_canceled_by_request_id",
-        json!({ "requestID": "ask_form_shape", "canceledAt": 4_000 }),
-        store,
-        None,
-    )
-    .unwrap();
+    store
+        .mark_pending_canceled_by_request_id("ask_form_shape", 4_000)
+        .unwrap()
+        .unwrap();
     let canceled = answer_form(store, "ask_form_shape", json!({ "answer": "x" }));
     assert_eq!(canceled["code"], "canceled", "{canceled}");
 }
@@ -584,14 +581,10 @@ fn form_persist_answer_conflicts_after_silence_resolution() {
     let env = form_env("form-persist-silence");
     let store = &env.store;
     record_form(store, "ask_form_silence", form_questions());
-    let marked = dispatch(
-        "mark_auto_proceeded",
-        json!({ "requestID": "ask_form_silence", "at": 4_000, "expectedRevision": 1 }),
-        store,
-        None,
-    )
-    .unwrap();
-    assert_eq!(marked, json!(true));
+    assert!(store
+        .mark_auto_proceeded_at_revision("ask_form_silence", 4_000, Some(1))
+        .unwrap()
+        .is_some());
     let ask = get_ask(store, "ask_form_silence");
     assert_eq!(
         ask["answer"],
@@ -719,138 +712,6 @@ async fn head_form_ask_activity_records_after_commit_without_form_values() {
     assert!(!payload.contains(secret));
     drop(calls);
     ledger.stop();
-}
-
-#[test]
-fn form_lifecycle_ops_require_and_honour_expected_revision() {
-    let env = form_env("form-lifecycle");
-    let store = &env.store;
-    let id = "ask_form_life";
-    record_form(store, id, form_questions());
-    let ops = [
-        ("clear_answer", json!({ "requestID": id })),
-        (
-            "mark_consumed",
-            json!({ "requestID": id, "consumedAt": 4_000 }),
-        ),
-        (
-            "mark_answer_delivered",
-            json!({ "requestID": id, "atMs": 4_000 }),
-        ),
-        (
-            "release_claim",
-            json!({ "requestID": id, "claimID": "claim-1" }),
-        ),
-        ("clear_consumed", json!({ "requestID": id })),
-        (
-            "mark_auto_proceeded",
-            json!({ "requestID": id, "at": 4_000 }),
-        ),
-        ("clear_auto_proceeded", json!({ "requestID": id })),
-    ];
-    for (op, params) in &ops {
-        let error = dispatch(op, params.clone(), store, None).unwrap_err();
-        assert_eq!(error.code, "invalid_request", "{op}");
-        assert!(
-            error.message.contains("expectedRevision"),
-            "{op}: {}",
-            error.message
-        );
-    }
-    let untouched = get_ask(store, id);
-
-    let stale = |op: &str, mut params: Value| {
-        params["expectedRevision"] = json!(9);
-        dispatch(op, params, store, None).unwrap()
-    };
-    assert_eq!(stale("mark_auto_proceeded", ops[5].1.clone()), json!(false));
-    assert_eq!(
-        get_ask(store, id),
-        untouched,
-        "a stale mark changes nothing"
-    );
-
-    let current = |op: &str, mut params: Value| {
-        params["expectedRevision"] = json!(1);
-        dispatch(op, params, store, None).unwrap()
-    };
-    assert_eq!(
-        current("mark_auto_proceeded", ops[5].1.clone()),
-        json!(true)
-    );
-    let proceeded = get_ask(store, id);
-    assert!(proceeded["answer"].as_str().is_some());
-    assert!(proceeded["rounds"][0]["answers"].is_object());
-
-    assert_eq!(
-        stale("clear_auto_proceeded", ops[6].1.clone()),
-        json!({ "ok": true })
-    );
-    assert_eq!(
-        get_ask(store, id),
-        proceeded,
-        "a stale rollback changes nothing"
-    );
-    assert_eq!(
-        current("clear_auto_proceeded", ops[6].1.clone()),
-        json!({ "ok": true })
-    );
-    let reopened = get_ask(store, id);
-    assert!(reopened["answer"].is_null(), "{reopened}");
-    assert!(reopened["rounds"][0].get("answers").is_none(), "{reopened}");
-    assert!(store.get(id).unwrap().unwrap().auto_proceeded_at.is_none());
-
-    let reply = answer_form(store, id, json!({ "answers": {}, "expectedRevision": 1 }));
-    assert_eq!(reply["ok"], true, "{reply}");
-    assert_eq!(
-        stale("clear_answer", ops[0].1.clone()),
-        json!({ "ok": true })
-    );
-    assert!(get_ask(store, id)["answer"].is_string());
-    assert_eq!(
-        current("clear_answer", ops[0].1.clone()),
-        json!({ "ok": true })
-    );
-    let cleared = get_ask(store, id);
-    assert!(cleared["answer"].is_null(), "{cleared}");
-    assert!(cleared["rounds"][0].get("answers").is_none(), "{cleared}");
-
-    answer_form(store, id, json!({ "answers": {}, "expectedRevision": 1 }));
-    assert_eq!(stale("mark_consumed", ops[1].1.clone()), json!(false));
-    assert_eq!(current("mark_consumed", ops[1].1.clone()), json!(true));
-    assert_eq!(
-        stale("mark_answer_delivered", ops[2].1.clone()),
-        json!(false)
-    );
-}
-
-#[test]
-fn single_ask_lifecycle_ops_need_no_revision() {
-    let env = form_env("form-lifecycle-single");
-    let store = &env.store;
-    record_single(store, "ask_single_life");
-    let marked = dispatch(
-        "mark_auto_proceeded",
-        json!({ "requestID": "ask_single_life", "at": 4_000 }),
-        store,
-        None,
-    )
-    .unwrap();
-    assert_eq!(marked, json!(true));
-    let cleared = dispatch(
-        "clear_auto_proceeded",
-        json!({ "requestID": "ask_single_life" }),
-        store,
-        None,
-    )
-    .unwrap();
-    assert_eq!(cleared, json!({ "ok": true }));
-    assert!(store
-        .get("ask_single_life")
-        .unwrap()
-        .unwrap()
-        .auto_proceeded_at
-        .is_none());
 }
 
 #[test]

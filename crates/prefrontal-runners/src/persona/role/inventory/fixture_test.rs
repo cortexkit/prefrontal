@@ -13,7 +13,6 @@ const CONTRACT_RETIRED_ROLES: &[&str] = &[
     "athena.panel_member",
     "athena.synthesizer",
     "sidekick.gather",
-    "wake.author",
 ];
 
 /// Recorded-render fixtures for the roles whose prefix is pinned by equality. Run

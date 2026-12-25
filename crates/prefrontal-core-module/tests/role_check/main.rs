@@ -132,6 +132,7 @@ impl TestEnv {
     fn operator_actor(&self) -> AuthenticatedActor {
         AuthenticatedActor {
             session_id: "operator".to_string(),
+            person: true,
         }
     }
 
@@ -719,7 +720,7 @@ fn discovery_matrix_and_no_shadowing() {
     assert_eq!(r6["diagnostics"][0]["code"], codes::PERSONA_UNKNOWN_ROLE);
 
     // Mutation proof: leave discovery enumerating personas/ roots only and unseen role passes
-    let bad_role = "wake.author";
+    let bad_role = "sidekick.gather";
     let revisions = TestRoleRevisions::default();
     revisions.set(
         bad_role,

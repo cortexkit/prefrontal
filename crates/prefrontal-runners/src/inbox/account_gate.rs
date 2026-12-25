@@ -17,9 +17,8 @@ use prefrontal_core_store::{
 
 use super::{
     account_check::{AccountPoolReader, PoolCheck},
-    activity::ActivityRecovery,
     release::{NoRelease, ReleaseDriver},
-    scheduler::{InboxError, InboxScheduler, NoClaim},
+    scheduler::{InboxError, InboxScheduler, NoClaim, SchedulerState},
 };
 use crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS;
 
@@ -114,7 +113,7 @@ impl Drop for Flight {
     }
 }
 
-impl ActivityRecovery {
+impl SchedulerState {
     pub fn configure_account_gate(
         &self,
         store: &AlfonsoCoreStore,

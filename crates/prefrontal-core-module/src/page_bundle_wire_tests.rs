@@ -331,7 +331,10 @@ async fn closed_asks_remain_readable_to_the_phone_and_stamped_desktop() {
                 state.store.persist_answer(&ask, "yes", 1000).unwrap();
             }
             "dismissed" => {
-                state.store.mark_canceled_by_request_id(&ask, 1000).unwrap();
+                state
+                    .store
+                    .mark_pending_canceled_by_request_id(&ask, 1000)
+                    .unwrap();
             }
             _ => {
                 assert!(state.store.mark_auto_proceeded(&ask, 1000).unwrap());

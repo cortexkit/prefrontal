@@ -228,9 +228,6 @@ pub fn frozen_contract_id(payload: &Value) -> Option<&str> {
     payload.get(FROZEN_CONTRACT_KEY)?.get("contract")?.as_str()
 }
 
-/// Every one-shot contract core sends a schema for.
-pub const WIRED_CONTRACTS: [OneshotContract; 1] = [crate::wake_author::WAKE_AUTHOR_CONTRACT];
-
 /// The JSON Schema of `T` as schemars generates it from the serde attributes the decoder
 /// uses (draft 2020-12, with a `$schema` member Broca accepts), closed by [`close_objects`]
 /// so a provider can enforce it strictly. Doc comments are dropped: schemars turns them into

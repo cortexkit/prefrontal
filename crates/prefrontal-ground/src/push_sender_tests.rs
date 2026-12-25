@@ -399,18 +399,6 @@ fn terminal_plans(method: &str, ask: &AskRequest, accepted: bool) -> Vec<Planned
             settled.answered_at = Some(2000);
             (Value::Null, json!({"ok":true,"request":settled}))
         }
-        "ask.mark_auto_proceeded" => {
-            settled.auto_proceeded_at = Some(2000);
-            (json!({"requestID":ask.request_id}), json!(true))
-        }
-        "ask.mark_canceled_by_request_id" => {
-            settled.canceled_at = Some(2000);
-            (json!({"requestID":ask.request_id}), json!({"ok":true}))
-        }
-        "ask.mark_canceled_for_task" => {
-            settled.canceled_at = Some(2000);
-            (Value::Null, json!([settled]))
-        }
         _ => panic!("unknown terminal fixture"),
     };
     plan_ask_push_transitions(
@@ -2121,13 +2109,7 @@ fn repeated_append_that_wrote_nothing_plans_no_thread_update_push() {
 #[test]
 fn all_terminal_transitions_retract_and_resolve_only_visible_banners() {
     let ask = ask("ask_terminal", AskUrgency::High, false);
-    for method in [
-        "ask.persist_answer",
-        "ask.resolve_user_ask",
-        "ask.mark_canceled_by_request_id",
-        "ask.mark_canceled_for_task",
-        "ask.mark_auto_proceeded",
-    ] {
+    for method in ["ask.persist_answer", "ask.resolve_user_ask"] {
         let plans = terminal_plans(method, &ask, true);
         assert_eq!(plans.len(), 2, "{method}");
         assert_eq!(plans[0].kind, PushKind::Retraction);
@@ -2153,9 +2135,9 @@ fn all_terminal_transitions_retract_and_resolve_only_visible_banners() {
 fn settlement_without_a_timestamp_skips_pushes_when_no_banner_was_accepted() {
     let missing_timestamp_ask = ask("ask_missing_timestamp", AskUrgency::High, false);
     let plans = plan_ask_push_transitions(
-        "ask.mark_canceled_for_task",
+        "ask.resolve_user_ask",
         &Value::Null,
-        &json!([missing_timestamp_ask]),
+        &json!({"ok": true, "request": missing_timestamp_ask}),
         |_| None,
         |_, _| false,
     );

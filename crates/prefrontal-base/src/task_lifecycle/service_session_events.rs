@@ -8,7 +8,7 @@ use crate::task_lifecycle::work_ports::WorkPorts;
 use crate::task_lifecycle::work_prompt_items::task_project_root;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::work_run_state::parse_llm_runner_run_state;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use prefrontal_core::failure_detail::render_failure_detail;
 use prefrontal_core::harness::HarnessRunObservation;
 use prefrontal_core::manager::canonical::CanonicalEvent;
@@ -611,7 +611,7 @@ impl WorkService {
             let Ok(Some(task)) = runtime.ctx.store.get_task_by_session(&session_id) else {
                 return;
             };
-            if worker_substrate(&task).is_llm_runner() {
+            if runs_on_llm_runner(&task) {
                 use crate::task_lifecycle::broca_provider_retry::{
                     BrocaProviderError, BrocaRetryCredentialId,
                 };

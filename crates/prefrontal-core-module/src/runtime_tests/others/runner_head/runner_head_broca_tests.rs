@@ -236,23 +236,23 @@ mod probe_retention {
 
 #[tokio::test]
 async fn scenario_probe_adopts_owned_broca_history_with_reset_plan_on_first_delivery() {
-    use super::probe::{seed_probe_persona_template, THREADS_TEST_TEMPLATE};
+    use super::probe::{restart_probe, seed_probe_persona_template, THREADS_TEST_TEMPLATE};
     let (runtime, backend, params, dir) = broca_probe_fixture();
     let agent = params["agent_id"].as_str().unwrap();
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
     seed_probe_persona_template(&backend.store, agent, dir.path(), Some(THREADS_TEST_TEMPLATE));
-    let prepared = runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    let prepared = restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     let session = prepared["session"].as_str().unwrap();
     let mut import = history_request(&params);
     import["session"] = json!(session);
     let history = HistoryRunner { calls: Default::default(), reply: Ok(json!({"moves":{}})) };
     runtime.runner_head_history_using(import, "session.import", Some(&history)).await.unwrap();
-    runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     let selected = json!({"provider":"openai","model":"gpt-5.5","variant":"medium","service_tier":"standard"});
     let auth = json!({"method":"oauth"});
     backend.calls.lock().unwrap().clear();
-    let reset = runtime.scenario_reset_using(json!({"agent_id":agent,"session":session,
-        "model":selected,"threads":true,"auth":auth}), true, &backend).await.unwrap();
+    let reset = restart_probe(&runtime, json!({"agent_id":agent,"session":session,
+        "model":selected,"threads":true,"auth":auth}), &backend).await.unwrap();
     assert_eq!(reset["session"], session);
     assert_eq!(reset["model"], selected);
     assert_eq!(reset["threads"], true);
@@ -282,52 +282,6 @@ async fn scenario_probe_adopts_owned_broca_history_with_reset_plan_on_first_deli
 }
 
 #[tokio::test]
-async fn scenario_probe_refuses_unowned_broca_sessions_before_changing_state() {
-    let (runtime, backend, params, dir) = broca_probe_fixture();
-    let agent = params["agent_id"].as_str().unwrap();
-    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    let other = backend.store.create_agent_row(&CreateAgentRow {
-        name:"Other probe".into(), tag:"other-probe".into(), role:AgentRole::Head,
-        project_id:Some("project-other".into()), workspace_id:None, persona_ref:None,
-        residence:AgentResidence { machine_id:backend.store.ensure_local_machine_binding().unwrap().machine_id,
-            harness:ResidenceHarness::Broca, address_json:json!({"session":"ses_other_probe"}).to_string(),
-            epoch:0, state:ResidenceState::Live }, created_at_ms:2,
-    }).unwrap();
-    let mut other_binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
-    other_binding.agent_id = other.agent_id;
-    other_binding.native_session = "ses_other_probe".into();
-    backend.store.record_runner_head_plan_mode(&other_binding, true, 3).unwrap();
-    backend.store.await_typed_runner_head_first_send(&other_binding, 3).unwrap();
-    let before = runtime.scenario_reset_using(json!({"agent_id":agent,"threads":true,
-        "auth":{"method":"oauth"},"system_append":"Keep me."}), true, &backend).await.unwrap();
-    let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
-    let residence = backend.store.get_agent_row(agent).unwrap().unwrap().residence;
-    let scope = backend.store.session_scope_for_agent(agent).unwrap();
-    let first_send = saved_first_send(&backend.store, agent);
-    let compositions = backend.compositions.load(Ordering::SeqCst);
-    for (session, code) in [("ses_other_probe", "scenario_session_mismatch"), ("ses_unknown", "scenario_session_unknown"),
-        (before["session"].as_str().unwrap(), "runner_head_start_conflict")] {
-        let error = runtime.scenario_reset_using(json!({"agent_id":agent,"session":session,
-            "model":{"provider":"openai","model":"gpt-5.5"}}), true, &backend).await.unwrap_err();
-        assert_eq!(error.code, code);
-        assert_eq!(backend.store.runner_head_binding(agent).unwrap(), Some(binding.clone()));
-        assert_eq!(backend.store.get_agent_row(agent).unwrap().unwrap().residence, residence);
-        assert_eq!(backend.store.session_scope_for_agent(agent).unwrap(), scope);
-        assert_eq!(saved_first_send(&backend.store, agent), first_send);
-        assert!(backend.store.runner_head_is_probe(agent).unwrap());
-        assert!(backend.store.runner_head_threads(agent).unwrap());
-        assert_eq!(backend.store.runner_head_auth(agent).unwrap(), Some(json!({"method":"oauth"})));
-        assert_eq!(backend.store.runner_head_system_append(agent).unwrap().as_deref(), Some("Keep me."));
-    }
-    assert_eq!(backend.compositions.load(Ordering::SeqCst), compositions);
-    drop((runtime, backend));
-    let reopened = prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
-        "runner-head-start", dir.join("store.sqlite").to_string_lossy())).unwrap();
-    assert!(reopened.runner_head_is_probe(agent).unwrap());
-    assert_eq!(reopened.runner_head_binding(agent).unwrap(), Some(binding));
-}
-
-#[tokio::test]
 async fn non_probe_broca_adopt_still_requires_the_import_move_sequence() {
     let (runtime, backend, params, _dir) = broca_fixture();
     let agent = params["agent_id"].as_str().unwrap();
@@ -342,20 +296,19 @@ async fn non_probe_broca_adopt_still_requires_the_import_move_sequence() {
 
 #[tokio::test]
 async fn scenario_probe_broca_adopt_keeps_refused_start_retry_recovery() {
+    use crate::runtime_tests::others::runner_head::fresh_start::probe::restart_probe;
     let (runtime, backend, params, _dir) = broca_probe_fixture();
     let agent = params["agent_id"].as_str().unwrap();
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    let owned = runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
-    runtime.scenario_reset_using(json!({"agent_id":agent,"threads":true}), true, &backend).await.unwrap();
+    let owned = restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"threads":true}), &backend).await.unwrap();
     let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
     assert!(backend.store.discard_refused_runner_head_start(&binding, None, None, 10).unwrap());
-    let error = runtime.scenario_reset_using(json!({"agent_id":agent,"session":"ses_unowned"}), true, &backend).await.unwrap_err();
-    assert_eq!(error.code, "scenario_session_unknown");
     assert!(backend.store.runner_head_binding(agent).unwrap().is_none());
     assert_eq!(backend.store.runner_head_probe_retry_binding(agent).unwrap(), Some(binding));
     assert!(backend.store.runner_head_is_probe(agent).unwrap());
     assert!(backend.store.runner_head_threads(agent).unwrap());
-    runtime.scenario_reset_using(json!({"agent_id":agent,"session":owned["session"],"threads":true}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"session":owned["session"],"threads":true}), &backend).await.unwrap();
     assert!(backend.store.runner_head_probe_retry_binding(agent).unwrap().is_none());
     assert!(backend.store.runner_head_is_probe(agent).unwrap());
     assert_eq!(backend.store.runner_head_binding(agent).unwrap().unwrap().native_session, owned["session"].as_str().unwrap());
@@ -918,6 +871,7 @@ async fn broca_imported_session_start_waits_for_a_plan_bearing_first_delivery() 
 
 #[tokio::test]
 async fn scenario_probe_system_append_is_last_in_next_sessions_first_send_text() {
+    use crate::runtime_tests::others::runner_head::fresh_start::probe::restart_probe;
     let (runtime, backend, mut params, dir) = broca_fixture();
     let agent = params["agent_id"].as_str().unwrap().to_owned();
     rusqlite::Connection::open(dir.join("store.sqlite")).unwrap().execute(
@@ -935,7 +889,7 @@ async fn scenario_probe_system_append_is_last_in_next_sessions_first_send_text()
     assert!(backend.calls.lock().unwrap().is_empty());
     let mut selected = model();
     selected.variant = Some("medium".into());
-    let reset = runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":"Only for this run.","model":selected}), true, &backend).await.unwrap();
+    let reset = restart_probe(&runtime, json!({"agent_id":agent,"system_append":"Only for this run.","model":selected}), &backend).await.unwrap();
     assert_eq!(reset["model"], json!(selected));
     runtime.runner_head_send_using(&agent, json!({"send_id":"first-after-reset","prompt":"Trial input"}), &port, &captured_describe()).await.unwrap();
     let calls = backend.calls.lock().unwrap();
@@ -957,6 +911,7 @@ async fn scenario_probe_system_append_is_last_in_next_sessions_first_send_text()
 
 #[tokio::test]
 async fn scenario_probe_oauth_reaches_first_and_later_broca_deliveries_and_reset_clears_it() {
+    use crate::runtime_tests::others::runner_head::fresh_start::probe::restart_probe;
     let (runtime, backend, mut params, dir) = broca_fixture();
     let agent = params["agent_id"].as_str().unwrap().to_owned();
     rusqlite::Connection::open(dir.join("store.sqlite")).unwrap().execute(
@@ -970,13 +925,12 @@ async fn scenario_probe_oauth_reaches_first_and_later_broca_deliveries_and_reset
         fail_adopt_once: backend.fail_adopt_once.clone(), refusal_once: Default::default(),
     };
     for clear in [json!({"agent_id":agent}), json!({"agent_id":agent,"auth":null})] {
-        let reset = runtime.scenario_reset_using(json!({"agent_id":agent,"auth":{"method":"oauth"}}), true, &backend).await.unwrap();
+        let reset = restart_probe(&runtime, json!({"agent_id":agent,"auth":{"method":"oauth"}}), &backend).await.unwrap();
         assert_eq!(reset["auth"], json!({"method":"oauth"}));
         let binding = backend.store.runner_head_binding(&agent).unwrap().unwrap();
         for send_id in ["first-auth", "later-auth"] {
-            let request = crate::scenario::Deliver::decode(json!({"agent_id":agent,"kind":"person","fields":{"text":"Trial input"}})).unwrap();
-            let item = crate::scenario::item(&request, send_id).unwrap();
-            let mut send = crate::scenario::send(&request, &item, send_id, &binding.harness, &binding.model).unwrap();
+            let item = crate::scenario::person_item(&agent, "Trial input", send_id);
+            let mut send = crate::scenario::send(&item, send_id, &binding.harness, &binding.model).unwrap();
             send["_core_scenario_session"] = json!(binding.native_session);
             runtime.runner_head_send_using(&agent, send, &port, &captured_describe()).await.unwrap();
             let calls = backend.calls.lock().unwrap();
@@ -984,7 +938,7 @@ async fn scenario_probe_oauth_reaches_first_and_later_broca_deliveries_and_reset
             assert_eq!(sent["auth"], json!({"method":"oauth"}));
             assert_eq!(sent.get("plan").is_some(), send_id == "first-auth");
         }
-        let reset = runtime.scenario_reset_using(clear, true, &backend).await.unwrap();
+        let reset = restart_probe(&runtime, clear, &backend).await.unwrap();
         assert!(reset["auth"].is_null());
         assert_eq!(backend.store.runner_head_auth(&agent).unwrap(), None);
         runtime.runner_head_send_using(&agent, json!({"send_id":"after-clear","prompt":"New trial"}), &port, &captured_describe()).await.unwrap();
@@ -997,7 +951,6 @@ async fn scenario_auth_is_refused_for_normal_heads_and_never_sent() {
     let (runtime, backend, params, _dir) = broca_fixture();
     let agent = params["agent_id"].as_str().unwrap();
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"auth":{"method":"apikey"}}), true, &backend).await.unwrap_err().code, "scenario_not_probe");
     assert!(backend.store.set_runner_head_auth(agent, Some(&json!({"method":"apikey"}))).is_err());
     let port = StandInRunner {
         store: backend.store.clone(), agent_id: agent.into(), calls: backend.calls.clone(),
@@ -1320,12 +1273,15 @@ async fn message_marks_head_first_send_replay_and_inbox_notice_have_no_retry_met
         json!("notice_keep"),
     ]);
     let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
-    let wake = crate::scenario::Deliver::decode(json!({
-        "agent_id":agent, "kind":"ask_answer", "fields":{"question":"Which?", "answer":"a"}
-    })).unwrap();
-    let item = crate::scenario::item(&wake, "first-wake").unwrap();
+    let mut item = crate::scenario::person_item(agent, "", "first-wake");
+    item.family = "user_answer".into();
+    item.delegated_source = "user_answer".into();
+    item.notice.content = cortexkit_role_agent_inbox::post::Content::template(
+        "user_answer.answer.v1",
+        json!({"text":"The user answered: a"}).as_object().unwrap().clone(),
+    );
     assert_eq!(item.notice.attention, cortexkit_role_agent_inbox::post::Attention::Wake);
-    let request = crate::scenario::send(&wake, &item, "marks-first", &binding.harness, &binding.model).unwrap();
+    let request = crate::scenario::send(&item, "marks-first", &binding.harness, &binding.model).unwrap();
     assert_eq!(
         runtime
             .runner_head_send_using(agent, request.clone(), &wire, &describe)
@@ -2002,11 +1958,8 @@ async fn broca_samples_scenario_send_returns_refusal_without_retry() {
         runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
         let agent = params["agent_id"].as_str().unwrap();
         let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
-        let deliver = crate::scenario::Deliver::decode(json!({
-            "agent_id":agent, "kind":"reminder", "fields":{"text":"Check the probe"}
-        })).unwrap();
-        let item = crate::scenario::item(&deliver, "scenario:sample").unwrap();
-        let mut send = crate::scenario::send(&deliver, &item, "scenario:sample", &binding.harness,
+        let item = crate::scenario::person_item(agent, "Check the probe", "scenario:sample");
+        let mut send = crate::scenario::send(&item, "scenario:sample", &binding.harness,
             crate::inbox::runner_head::send_model(&binding)).unwrap();
         send["_core_scenario_session"] = json!(binding.native_session);
         let port = Refuse { body: serde_json::from_slice(sample.bytes).unwrap(), calls: Default::default() };

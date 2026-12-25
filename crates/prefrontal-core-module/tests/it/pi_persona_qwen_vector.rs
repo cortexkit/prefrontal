@@ -44,6 +44,7 @@ fn module_accepts_the_pi_selected_qwen_model_on_an_applied_plan() {
         .to_string();
     let actor = AuthenticatedActor {
         session_id: session_id.clone(),
+        person: false,
     };
     let serve = |params| {
         dispatch_with_project(

@@ -3925,10 +3925,10 @@ pub use $crate::worktree_runtime::service_items::FinalizeVerdict;
 pub use $crate::worktree_runtime::service_items::PLAN_WORKTREE_THREAD_RECORDER;
 pub use $crate::worktree_runtime::service_items::{WorktreeMaterialization, WorktreeMaterializeError};
 pub use $crate::worktree_runtime::service_items::WorktreeOpGuard;
-pub use $crate::worktree_runtime::service_items::WorktreeOpInfo;
-pub use $crate::worktree_runtime::service_items::WorktreePreparation;
+pub use $crate::worktree_runtime::service_items::{WorktreeOpInfo, WorktreePreparation};
 use $crate::worktree_runtime::service_items::append_removed_checkout_files;
 pub use $crate::worktree_runtime::service_items::claim_named_worktree_op_slot;
+#[cfg(any(test, feature = "test-support"))]
 pub use $crate::worktree_runtime::service_items::finalize_validate_worktree;
 pub use $crate::worktree_runtime::service_items::{reclaim_validate_worktree, ReclaimVerdict};
 use $crate::worktree_runtime::service_items::reclaim_validate_worktree_with_leftovers;

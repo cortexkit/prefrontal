@@ -1376,9 +1376,6 @@ pub(crate) mod tests {
                     .worker_liveness_run_worker_post_prompt_liveness(rt.work_context().ports, now)
                     .await;
                 rt.work
-                    .worker_liveness_run_silent_stall_detector(rt.work_context().ports, now)
-                    .await;
-                rt.work
                     .worker_liveness_run_stall_watchdog(rt.work_context().ports, now)
                     .await;
                 rt.recover_idle_masons(now, None).await;

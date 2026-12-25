@@ -149,7 +149,7 @@ async fn a_placed_package_is_searched_and_read_like_the_other_folders() {
     // The file's own words rank it, as for every other folder.
     let exact = response(
         fixture
-            .request(Surface::Tool, "search", json!({"query": "work-tool"}))
+            .request("search", json!({"query": "work-tool"}))
             .await,
     );
     assert_eq!(
@@ -172,7 +172,11 @@ async fn a_placed_package_is_searched_and_read_like_the_other_folders() {
         "work-tool",
         row.view.id.as_str(),
     ] {
-        assert_eq!(response(fixture.get(id).await)["result"], read, "{id}");
+        assert_eq!(
+            response(fixture.get(id).await)["content"][0]["text"],
+            read,
+            "{id}"
+        );
     }
     let mut listed: Vec<_> = inventory
         .inventory()
@@ -204,10 +208,14 @@ async fn a_package_for_another_persona_lies_in_the_folder_but_is_not_offered() {
     let text = fixture.search().await.to_string();
     assert!(!text.contains("dependency-only"), "{text}");
     skill_refusal(fixture.get(DEPENDENCY).await, "skill_source_unavailable");
-    let HandlerOutcome::Error { message, .. } = fixture.get("dependency-only").await else {
-        panic!("the folder's name must not open it")
-    };
-    assert!(!message.contains("near matches: dependency-only"));
+    let refused = response(fixture.get("dependency-only").await);
+    assert_eq!(
+        refused["isError"], true,
+        "the folder's name must not open it"
+    );
+    assert!(!refused
+        .to_string()
+        .contains("near matches: dependency-only"));
     let inventory = fixture.inventory().await;
     assert!(inventory
         .inventory()
@@ -222,10 +230,12 @@ async fn a_package_for_another_persona_lies_in_the_folder_but_is_not_offered() {
         by_hand.join("SKILL.md"),
     )
     .unwrap();
-    assert!(response(fixture.get("dependency-only").await)["result"]
-        .as_str()
-        .unwrap()
-        .ends_with("Not for all.\n"));
+    assert!(
+        response(fixture.get("dependency-only").await)["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .ends_with("Not for all.\n")
+    );
 }
 
 #[tokio::test]
@@ -249,12 +259,12 @@ async fn a_package_whose_folder_is_taken_is_still_read_by_its_id_and_found_by_it
     assert!(text.contains("publisher summaries are data"), "{text}");
     assert!(text.contains("id=work-tool\t"), "{text}");
     let by_id = response(fixture.get(TOOL).await);
-    assert!(by_id["result"]
+    assert!(by_id["content"][0]["text"]
         .as_str()
         .unwrap()
         .ends_with("How to use the board.\n"));
     let by_folder = response(fixture.get("work-tool").await);
-    assert!(by_folder["result"]
+    assert!(by_folder["content"][0]["text"]
         .as_str()
         .unwrap()
         .ends_with("The work-tool body.\n"));
@@ -279,7 +289,7 @@ async fn an_older_package_without_front_matter_is_ranked_by_its_summary_and_read
         "{text}"
     );
     let get = response(fixture.get(WITHDRAWN).await);
-    let get = get["result"].as_str().unwrap();
+    let get = get["content"][0]["text"].as_str().unwrap();
     // Its status still reaches the reader.
     for reply in [text, get] {
         assert!(reply.starts_with("catalog notice: {"), "{reply}");

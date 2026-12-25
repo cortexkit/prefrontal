@@ -370,15 +370,16 @@ pub enum FinalizeVerdict {
     },
 }
 
-/// Validate a worktree for finalize-accept (cheap git metadata reads, run on the blocking pool):
-/// verify a live directory is still on its task branch with no git operation in progress, resolve
-/// HEAD, refuse on uninspectable status, refuse on authored uncommitted changes, and refuse when
-/// committed changes are NOT integrated into the parent HEAD. Proven runtime droppings are safe to
-/// discard with the directory. Mirrors TS `finalizeTask`'s gate.
+#[cfg(any(test, feature = "test-support"))]
 pub fn finalize_validate_worktree(wt: &crate::worktree::TaskWorktree) -> FinalizeVerdict {
     finalize_validate_worktree_with_leftovers(wt, None)
 }
 
+/// Validate a worktree for reclaiming (cheap git metadata reads, run on the blocking pool):
+/// verify a live directory is still on its task branch with no git operation in progress, resolve
+/// HEAD, refuse on uninspectable status, refuse on authored uncommitted changes, and refuse when
+/// committed changes are NOT integrated into the parent HEAD. Proven runtime droppings are safe to
+/// discard with the directory.
 fn finalize_validate_worktree_with_leftovers(
     wt: &crate::worktree::TaskWorktree,
     released_paths: Option<&mut Vec<String>>,

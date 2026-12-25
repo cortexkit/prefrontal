@@ -91,6 +91,7 @@ impl Env {
             params,
             Some(AuthenticatedActor {
                 session_id: "operator".into(),
+                person: true,
             }),
             &self.store,
             Some(&self.project),

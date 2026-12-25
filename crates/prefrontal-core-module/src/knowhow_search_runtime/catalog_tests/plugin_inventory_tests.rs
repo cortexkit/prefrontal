@@ -123,7 +123,6 @@ async fn stale_bundled_fetch_retries_once_only_while_the_same_row_is_visible() {
         assert_eq!(calls.replace((0, 0)), (1, 0));
         let outcome = fixture
             .request(
-                Surface::Rpc,
                 "get",
                 json!({
                     "id": id, "path": "references/help.md", "agent_id": "some-other-agent"
@@ -131,7 +130,10 @@ async fn stale_bundled_fetch_retries_once_only_while_the_same_row_is_visible() {
             )
             .await;
         if finish == "ok" {
-            assert_eq!(response(outcome)["result"], "Second revision only.");
+            assert_eq!(
+                response(outcome)["content"][0]["text"],
+                "Second revision only."
+            );
         } else {
             skill_refusal(outcome, "skill_inventory_stale");
         }
@@ -180,7 +182,7 @@ async fn plugin_row_ids_never_fall_back_to_local_names_and_regrant_reuses_the_ch
         .find(|id| prefrontal_base::skill_inventory::is_row_id_key(id))
         .unwrap();
     assert_eq!(
-        response(fixture.get(id).await)["result"],
+        response(fixture.get(id).await)["content"][0]["text"],
         "Bundled content."
     );
     fixture.turn_off_skill(id);
@@ -203,7 +205,7 @@ async fn plugin_row_ids_never_fall_back_to_local_names_and_regrant_reuses_the_ch
         )
     ));
     for basename in ["same-name", PRODUCER] {
-        assert!(response(fixture.get(basename).await)["result"]
+        assert!(response(fixture.get(basename).await)["content"][0]["text"]
             .as_str()
             .unwrap()
             .ends_with("Local content."));
@@ -214,7 +216,7 @@ async fn plugin_row_ids_never_fall_back_to_local_names_and_regrant_reuses_the_ch
             .view
             .id
             .as_str();
-        assert!(response(fixture.get(local).await)["result"]
+        assert!(response(fixture.get(local).await)["content"][0]["text"]
             .as_str()
             .unwrap()
             .ends_with("Local content."));
@@ -299,10 +301,9 @@ async fn ranking_is_fenced_by_plugin_invalidation_but_not_by_local_observation()
             )
             .await;
             inventory::publish(
-                Surface::Rpc,
                 Some(&snapshot),
                 &fixture.state,
-                rpc_search_outcome(result),
+                search_outcome(result, &params),
             )
         };
         let interleave = async {
@@ -351,7 +352,7 @@ async fn ranking_is_fenced_by_plugin_invalidation_but_not_by_local_observation()
         if invalidate {
             skill_refusal(outcome, "skill_inventory_stale");
         } else {
-            assert!(response(outcome)["result"]
+            assert!(response(outcome)["content"][0]["text"]
                 .as_str()
                 .unwrap()
                 .contains("source=plugin_package"));

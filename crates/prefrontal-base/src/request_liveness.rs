@@ -278,10 +278,6 @@ struct LongHeldOp {
 
 const LONG_HELD_OPS: &[LongHeldOp] = &[
     LongHeldOp {
-        method: "wake.author",
-        bound_ms: || i64::MAX,
-    },
-    LongHeldOp {
         method: "tool_call.ask",
         bound_ms: || duration_ms(crate::broca_ask::TOOL_WAIT_LIMIT),
     },
@@ -363,15 +359,10 @@ const LONG_HELD_OPS: &[LongHeldOp] = &[
         method: "rooms.posts_watch",
         bound_ms: open_ended_bound_ms,
     },
-    // llm.oneshot and knowhow.search take early dispatcher paths before generic
-    // request-liveness registration and have no declared end-to-end health bound.
-    // Search also accepts an uncapped caller wait.
+    // llm.oneshot takes an early dispatcher path before generic request-liveness
+    // registration and has no declared end-to-end health bound.
     LongHeldOp {
         method: "llm.oneshot",
-        bound_ms: open_ended_bound_ms,
-    },
-    LongHeldOp {
-        method: "knowhow.search",
         bound_ms: open_ended_bound_ms,
     },
     // Resolving a plain ask's head agent follows linked parent scopes, issuing
@@ -382,18 +373,6 @@ const LONG_HELD_OPS: &[LongHeldOp] = &[
             crate::ask_head::PARENT_LOOKUP_LIMIT as i64
                 * duration_ms(crate::ask_head::PARENT_LOOKUP_TIMEOUT)
         },
-    },
-    // manager.prompt can wait for a slot under a caller-selected reply budget.
-    LongHeldOp {
-        method: "manager.prompt",
-        bound_ms: open_ended_bound_ms,
-    },
-    // Before registering a head scope, initial sync flushes pending run-scope
-    // endings one at a time. Each ending has its own timeout, so total wait grows
-    // with the number of pending rows.
-    LongHeldOp {
-        method: crate::scope_bind_proof::OP,
-        bound_ms: open_ended_bound_ms,
     },
     // Package checks and prefetches await each package in a caller-sized batch,
     // with per-read timeouts but no fixed end-to-end deadline.
@@ -862,7 +841,7 @@ mod tests {
         for body in [
             br#"{"method":"role.lookup"}"#.as_slice(),
             br#"{"method":"work.show","params":{"name":"research"}}"#,
-            br#"{"name":"record_learning","arguments":{"method":"wake.author"}}"#,
+            br#"{"name":"record_learning","arguments":{"method":"llm.oneshot"}}"#,
             br#"{"name":"research"}"#,
             br#"{"name":"resea\u0072ch"}"#,
             br#"{"name":"unknown"}"#,
@@ -885,7 +864,7 @@ mod tests {
             RequestPool::LongHeld
         );
         assert_eq!(
-            classify_request(br#"{"method":"wake.author","name":7}"#).pool,
+            classify_request(br#"{"method":"llm.oneshot","name":7}"#).pool,
             RequestPool::LongHeld
         );
     }
@@ -894,17 +873,17 @@ mod tests {
     fn guard_clears_entry_and_counts_reply() {
         let reg = RequestLiveness::new();
         {
-            let _g = reg.begin("session.model_changed", 3, 42);
+            let _g = reg.begin("work.settle", 3, 42);
             let snap = reg.snapshot();
             assert_eq!(snap["inFlight"], 1);
             assert_eq!(snap["receivedTotal"], 1);
             assert_eq!(snap["repliedTotal"], 0);
-            assert_eq!(snap["oldestInFlight"]["method"], "session.model_changed");
+            assert_eq!(snap["oldestInFlight"]["method"], "work.settle");
         }
         let snap = reg.snapshot();
         assert_eq!(snap["inFlight"], 0);
         assert_eq!(snap["repliedTotal"], 1);
-        assert_eq!(snap["receivedByMethod"]["session.model_changed"], 1);
+        assert_eq!(snap["receivedByMethod"]["work.settle"], 1);
     }
 
     #[test]
@@ -943,7 +922,7 @@ mod tests {
         );
 
         let reg = RequestLiveness::new();
-        let review = reg.begin("wake.author", 1, 1);
+        let review = reg.begin("tool_call.sidekick:module", 1, 1);
         let status = reg.begin("manager.status", 1, 2);
         let age = |reg: &Arc<RequestLiveness>, ms: i64| {
             let mut map = reg.in_flight.lock().unwrap();

@@ -89,6 +89,7 @@ impl Env {
             q,
             Some(AuthenticatedActor {
                 session_id: actor.into(),
+                person: actor == "operator",
             }),
             &self.store,
             Some(&self.project),
@@ -121,21 +122,6 @@ impl Env {
                 .unwrap();
         }
         r
-    }
-
-    fn retire_head_role_for_history_test(&self, agent: &str) {
-        // Seed real catalog history as a head first. The same agent keeps its
-        // history after becoming a hiree, but no longer has operator authority.
-        let changed = self
-            .store
-            .with_board_write_for_test(|conn| {
-                conn.execute(
-                    "UPDATE agent_identity_replica_agent SET role='hiree' WHERE agent_id=?1",
-                    [agent],
-                )
-            })
-            .unwrap();
-        assert_eq!(changed, 1);
     }
 }
 impl Drop for Env {
@@ -206,7 +192,6 @@ fn review_historical_render_is_bound_to_agent_scope() {
     e.agent_source("head-one", "ONE_ONLY");
     e.agent_source("head-two", "TWO_ONLY");
     e.flush();
-    e.retire_head_role_for_history_test("head-one");
     let foreign = e
         .store
         .active_persona_revision("agent:head-two")
@@ -303,20 +288,22 @@ fn historical_scope_allows_own_history_and_operator_but_refuses_foreign_rollback
     e.agent_source("head-one", "ONE");
     e.agent_source("head-two", "TWO");
     e.flush();
-    e.retire_head_role_for_history_test("head-one");
     let subject = |session: &str| {
         persona::authz::classify_subject(
             &AuthenticatedActor {
                 session_id: session.into(),
+                person: false,
             },
             &e.store,
         )
         .unwrap()
     };
-    assert!(matches!(
+    assert_eq!(
         subject("head-two-session"),
-        persona::authz::PersonaSubject::Operator { .. }
-    ));
+        persona::authz::PersonaSubject::AgentSelf {
+            agent_id: "head-two".into()
+        }
+    );
     assert_eq!(
         subject("head-one-session"),
         persona::authz::PersonaSubject::AgentSelf {

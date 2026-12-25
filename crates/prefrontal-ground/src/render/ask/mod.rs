@@ -1,5 +1,4 @@
 use serde_json::{json, Map, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_RENDER: &str = "ask.render";
 
@@ -8,22 +7,8 @@ mod thread;
 #[cfg(test)]
 mod read_tests;
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
-    [(OP_RENDER, ManagementOperationKind::Query)];
-
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
+    method == OP_RENDER
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

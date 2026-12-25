@@ -17,7 +17,7 @@ use crate::task_lifecycle::work_prompt_items::ContractCheck;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_session_items::BrocaStallObservation;
 use crate::work_run_state::parse_llm_runner_run_state;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::worker_liveness::completion_retry::RetryWhen;
 use crate::worker_liveness::service_items::latest_run_declaration_block;
 use crate::worker_liveness::service_items::pending_tool_busy_without_provider_boundary;
@@ -39,8 +39,6 @@ use crate::worker_liveness::service_items::LIVENESS_TRANSCRIPT_TEST_GATES;
 use crate::worker_liveness::service_items::UNCONDITIONAL_COMPLETION_SWEEP_INTERVAL_MS;
 use crate::worker_liveness::service_items::UNCONDITIONAL_COMPLETION_SWEEP_LIMIT;
 use crate::worker_liveness::service_items::UNCONDITIONAL_COMPLETION_SWEEP_STALE_MS;
-use crate::worker_liveness::FinalizedWorkerSession;
-use crate::worker_liveness::FinalizedWorkerSessionClose;
 use crate::worktree::task_checkout::parse_worktree;
 use prefrontal_core::effects::{store::EffectStore, types::EffectStatus, DispatchOutcome};
 use prefrontal_core::manager::candidacy::apply_event_to_candidacy;
@@ -245,46 +243,6 @@ impl WorkService {
         seeded
     }
 
-    /// Classify this task's own daemon-created OpenCode session without collapsing a store
-    /// read failure into "not a worker". Primary sessions are linked as a task's parent/root
-    /// and must never become abort targets merely because a work item reaches a terminal state.
-    pub fn finalized_worker_session_id(&self, task: &ManagerTaskRecord) -> FinalizedWorkerSession {
-        if task.finalized_at.is_none() || !worker_substrate(task).is_opencode() {
-            return FinalizedWorkerSession::NotWorker;
-        }
-        let Some(session_id) = task.session_id.as_deref().filter(|id| !id.is_empty()) else {
-            return FinalizedWorkerSession::NotWorker;
-        };
-        match self.ctx.store.get_task_by_session(session_id) {
-            Ok(Some(bound)) if bound.background_task_id == task.background_task_id => {
-                FinalizedWorkerSession::Worker(session_id.to_string())
-            }
-            Ok(Some(_other)) => FinalizedWorkerSession::NotWorker,
-            Ok(None) => FinalizedWorkerSession::NotWorker,
-            Err(error) => FinalizedWorkerSession::Unknown(error.to_string()),
-        }
-    }
-
-    /// Durably close a finalized worker session. The record-before-dispatch order lets the normal
-    /// finalization reconciler recover a host outage, while the operation-scoped effect id prevents
-    /// a retried settlement from aborting the same worker twice.
-    pub async fn emit_finalized_worker_session_close(
-        &self,
-        task: &ManagerTaskRecord,
-        _effect_id: String,
-    ) -> Result<FinalizedWorkerSessionClose, ManagerOpError> {
-        match self.finalized_worker_session_id(task) {
-            FinalizedWorkerSession::Worker(_) => {}
-            FinalizedWorkerSession::NotWorker => {
-                return Ok(FinalizedWorkerSessionClose::NotWorker);
-            }
-            FinalizedWorkerSession::Unknown(error) => {
-                return Ok(FinalizedWorkerSessionClose::Unknown(error));
-            }
-        }
-        Ok(FinalizedWorkerSessionClose::NoLiveOwner)
-    }
-
     /// A worker-unresponsive failure may coexist with a durable delivery from its last generation.
     /// Preserve that result row while using the ordinary failure terminal tail (abort + owner wake),
     /// so recovery asks for review instead of erasing evidence or relaunching blindly.
@@ -433,7 +391,7 @@ impl WorkService {
             });
         // Past the deadline the completion sweep fails the launch; probing is for before it.
         tasks.retain(|task| {
-            worker_substrate(task).is_llm_runner()
+            runs_on_llm_runner(task)
                 && first_send_unconfirmed(task)
                 && !Self::broca_mason_plan_confirmation_expired(task, now)
         });
@@ -932,7 +890,7 @@ impl WorkService {
     }
 
     fn can_recover_mason_reports(task: &ManagerTaskRecord) -> bool {
-        worker_substrate(task).is_llm_runner()
+        runs_on_llm_runner(task)
             && task_has_commit_contract(task)
             && matches!(task.task_state.as_deref(), Some("running" | "starting"))
     }
@@ -1399,7 +1357,7 @@ impl WorkService {
         task: &ManagerTaskRecord,
         now: i64,
     ) -> Option<(ManagerTaskRecord, LlmRunnerStatusSnapshot)> {
-        if !worker_substrate(task).is_llm_runner() {
+        if !runs_on_llm_runner(task) {
             return None;
         }
         let session_id = task.session_id.as_deref()?;
@@ -2293,7 +2251,7 @@ impl WorkService {
         let mut keyed: Vec<_> = broca_tasks
             .into_iter()
             .filter(|task| {
-                worker_substrate(task).is_llm_runner()
+                runs_on_llm_runner(task)
                     && matches!(task.task_state.as_deref(), Some("running" | "starting"))
             })
             .filter_map(|task| {
@@ -2626,7 +2584,7 @@ impl WorkService {
             self.runner_session_readable(session_id, now_ms());
             return Some(Arc::new(messages));
         }
-        if worker_substrate(task).is_llm_runner() {
+        if runs_on_llm_runner(task) {
             return self.llm_runner_liveness_transcript(task, session_id).await;
         }
         None
@@ -2658,7 +2616,7 @@ impl WorkService {
         {
             return Some(Arc::new(messages));
         }
-        if worker_substrate(task).is_llm_runner() {
+        if runs_on_llm_runner(task) {
             return self.llm_runner_liveness_final_page(task, session_id).await;
         }
         None

@@ -24,11 +24,6 @@ const MIGRATED: &[(&str, DispatchUnit, &[u8])] = &[
         DispatchUnit::Campaign,
         include_bytes!("fixtures/athena.synthesizer.txt"),
     ),
-    (
-        "wake.author",
-        DispatchUnit::Call,
-        include_bytes!("fixtures/wake.author.txt"),
-    ),
 ];
 
 struct TestEnv {
@@ -139,6 +134,7 @@ fn resolve(env: &TestEnv, role: &str, correlation: &str) -> Value {
         }),
         Some(AuthenticatedActor {
             session_id: "operator".to_string(),
+            person: true,
         }),
         &env.store,
         Some(&env.project),
@@ -285,15 +281,6 @@ fn spec_member_contract_modes_match_recorded_fixtures() {
     );
 }
 
-#[test]
-fn wake_author_base_renders_derived_contract() {
-    assert_embedded_base_renders_derived_contract(
-        "wake.author",
-        "schedule",
-        "\nOUTPUT\nReturn exactly one JSON object and no other text:",
-    );
-}
-
 fn prove_retry_revision(role: &str, call_id: &str) {
     let env = TestEnv::new(role);
     let revisions = TestRoleRevisions::default();
@@ -327,8 +314,8 @@ fn prove_retry_revision(role: &str, call_id: &str) {
 }
 
 #[test]
-fn wake_decoder_error_retry_keeps_one_call_revision_without_a_store_pin() {
-    prove_retry_revision("wake.author", "wake-decoder-error");
+fn decoder_error_retry_keeps_one_call_revision_without_a_store_pin() {
+    prove_retry_revision("sidekick.gather", "decoder-error");
 }
 
 #[test]
@@ -336,10 +323,10 @@ fn forbidden_em_dash_is_rejected_before_role_material_can_be_served() {
     let env = TestEnv::new("em-dash");
     let revisions = TestRoleRevisions::default();
     revisions.set(
-        "wake.author",
-        &role_layer("wake.author", "forbidden \u{2014}"),
+        "sidekick.gather",
+        &role_layer("sidekick.gather", "forbidden \u{2014}"),
     );
-    let response = resolve(&env, "wake.author", "call:em-dash");
+    let response = resolve(&env, "sidekick.gather", "call:em-dash");
     assert_eq!(response["error"]["code"], "persona_text_forbidden_char");
     assert!(response.get("bytes_utf8").is_none());
 }

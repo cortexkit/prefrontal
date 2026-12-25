@@ -42,7 +42,7 @@ use crate::task_lifecycle::work_session_items::BROCA_EPISODE_SETTLE_MS;
 use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_MAX_RESENDS;
 use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_REPAUSE_WINDOW_MS;
 use crate::work_run_state::parse_llm_runner_run_state;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use prefrontal_core::effects::types::EffectStatus;
 use prefrontal_core::effects::EffectStore;
 use prefrontal_core::manager::candidacy::CandidateReason;
@@ -102,7 +102,7 @@ impl WorkService {
         let Ok(Some(task)) = self.ctx.store.get_task_by_session(session_id) else {
             return;
         };
-        if !worker_substrate(&task).is_llm_runner() {
+        if !runs_on_llm_runner(&task) {
             return;
         }
         let outage = self.runner_outage_for(&task.worker_placement().module);
@@ -236,7 +236,7 @@ impl WorkService {
             .ok()
             .flatten()?;
         let task = &current;
-        if !worker_substrate(task).is_llm_runner()
+        if !runs_on_llm_runner(task)
             || !matches!(
                 task.task_state.as_deref(),
                 Some("starting" | "running" | "completing")

@@ -13,29 +13,22 @@ impl ManagerRuntime {
         subphase: impl Fn(&str) -> String,
     ) -> (Option<i64>, bool) {
         let now = super::now_ms();
-        // A completed pass already computed the policy and activity deadlines
-        // from its readiness results. Only the fallback rereads pending items.
-        let schedule_deadlines = match pass_deadline {
-            Some(deadline) => vec![deadline.map_err(InboxError)],
-            None => with_store_label(subphase("policy_activity_clocks"), || {
-                scheduler.next_actions_with_activity(
-                    self.inbox.activity_recovery(),
-                    &self.core_ctx.session_activity,
-                    now,
-                )
-            })
-            .into_iter()
-            .collect(),
+        // A completed pass already computed the policy deadline. Only the
+        // fallback rereads pending items.
+        let schedule_deadline = match pass_deadline {
+            Some(deadline) => deadline.map_err(InboxError),
+            None => with_store_label(subphase("policy_clocks"), || scheduler.next_action_at(now)),
         };
         let mut failed = false;
-        for deadline in schedule_deadlines.into_iter().chain([
+        for deadline in [
+            schedule_deadline,
             with_store_label(subphase("worker_receipt_clock"), || {
                 broca.next_action_at(now)
             }),
             self.store
                 .inbox_scheduler_next_action_at(now)
                 .map_err(Into::into),
-        ]) {
+        ] {
             match deadline {
                 Ok(at) => next_due = next_due.into_iter().chain(at).min(),
                 Err(error) => {

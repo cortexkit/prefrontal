@@ -101,7 +101,7 @@ impl ManagerRuntime {
         if request.session.is_some() && !probe {
             return Err(refuse(
                 "operator_required",
-                "Only a scenario probe can adopt a session through scenario.reset.",
+                "Only a scenario probe can adopt a session.",
             ));
         }
         let fresh_probe = probe && request.session.is_none();

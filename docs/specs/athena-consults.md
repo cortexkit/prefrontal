@@ -64,9 +64,9 @@ Gathered evidence is pinned to `evidence_head_sha`, and the consult record separ
 
 ## Tool and operation surface
 
-The core management manifest exposes `athena.consult`, `athena.cancel`, `athena.pause`, `athena.resume`, and `athena.list_consults`. (`crates/prefrontal-core-module/src/main.rs`)
+The core management manifest exposes `athena.cancel`, `athena.pause`, `athena.resume`, and `athena.list_consults`. (`crates/prefrontal-core-module/src/main.rs`)
 
-`athena.consult` starts or refires work, `athena.cancel` records cancellation, the list operation returns durable progress, and a Fonso's own `athena` tool renders one consult in full. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-core-module/src/runner_head_tool_runtime.rs`; the text is rendered in `crates/prefrontal-base/src/render/athena/mod.rs`)
+`athena.cancel` records cancellation, the list operation returns durable progress, and a Fonso's own `athena` tool renders one consult in full. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `crates/prefrontal-core-module/src/runner_head_tool_runtime.rs`; the text is rendered in `crates/prefrontal-base/src/render/athena/mod.rs`)
 
 ### Agent-facing tools
 

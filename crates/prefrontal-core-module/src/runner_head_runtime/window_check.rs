@@ -400,16 +400,11 @@ async fn run_canary(
         return Err(DEADLINE);
     }
     let send_id = format!("window-check:{nonce}");
-    let params = crate::scenario::Deliver::decode(json!({
-        "agent_id": binding.agent_id, "kind": "person",
-        "fields": {"text": format!(
-            "This is an automatic restart check. Read the first line of README.md with your read tool, then reply with exactly: canary {nonce} <that line>"
-        )},
-    }))
-    .map_err(|_| SEND)?;
-    let item = crate::scenario::item(&params, &send_id).map_err(|_| SEND)?;
+    let text = format!(
+        "This is an automatic restart check. Read the first line of README.md with your read tool, then reply with exactly: canary {nonce} <that line>"
+    );
+    let item = crate::scenario::person_item(&binding.agent_id, &text, &send_id);
     let mut request = crate::scenario::send(
-        &params,
         &item,
         &send_id,
         &binding.harness,

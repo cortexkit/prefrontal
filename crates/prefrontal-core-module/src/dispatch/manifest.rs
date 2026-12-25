@@ -3,9 +3,8 @@ use std::collections::HashSet;
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use super::{
-    agent_hire, agent_purpose, agent_supervisor, artifact_range, ask, ask_render, board,
-    board_render, knowhow, op, peer_messages, peer_render, persona_authoring, rooms, rooms_render,
-    work_graph, work_output_render,
+    agent_hire, agent_purpose, agent_supervisor, artifact_range, ask, board, board_render, op,
+    peer_messages, persona_authoring, rooms, work_graph,
 };
 
 pub fn manifest_operations() -> Vec<ManagementOperation> {
@@ -36,14 +35,9 @@ pub fn manifest_operations() -> Vec<ManagementOperation> {
     ] {
         ops.push(op(name, ManagementOperationKind::Mutate));
     }
-    ops.extend(ask_render::operations());
     ops.extend(board::operations());
     ops.extend(board_render::operations());
-    ops.extend(peer_render::operations());
     ops.extend(rooms::operations());
-    ops.extend(rooms_render::operations());
-    ops.extend(work_output_render::operations());
-    ops.extend(knowhow::operations());
     ops.extend(prefrontal_core_module::reviews::operations());
     ops.extend(prefrontal_core_module::wake_ops::operations());
     ops.extend(prefrontal_core_module::policy_ops::operations());

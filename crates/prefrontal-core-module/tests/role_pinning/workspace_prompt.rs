@@ -111,6 +111,7 @@ fn serve_head(env: &TestEnv, project: &str, session: &str, turn: &str) -> Value 
         }),
         Some(AuthenticatedActor {
             session_id: session.to_string(),
+            person: false,
         }),
         env.store(),
         None,
@@ -168,6 +169,7 @@ fn serve_mason_as_worker(env: &TestEnv, worker_session: &str) -> Value {
         }),
         Some(AuthenticatedActor {
             session_id: worker_session.to_string(),
+            person: false,
         }),
         env.store(),
         Some(&env.project),

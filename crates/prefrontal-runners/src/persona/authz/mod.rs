@@ -18,11 +18,6 @@ static PERSONA_AUTHZ_LOG: OnceLock<Arc<Mutex<PersonaAuthzAggregation>>> = OnceLo
 pub enum PersonaAction {
     Material,
     Render,
-    Check,
-    Flush,
-    Rollback,
-    InspectStaged,
-    ReadHistorical,
 }
 
 impl PersonaAction {
@@ -30,18 +25,12 @@ impl PersonaAction {
         match self {
             Self::Material => "persona.material",
             Self::Render => "persona.render",
-            Self::Check => "persona.check",
-            Self::Flush => "persona.flush",
-            Self::Rollback => "persona.rollback",
-            Self::InspectStaged => "persona.inspect_staged",
-            Self::ReadHistorical => "persona.read_historical",
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersonaSubject {
-    Operator { id: String },
     AgentSelf { agent_id: String },
     HarnessRuntime { hosted_agent_id: Option<String> },
     Ambiguous,
@@ -50,7 +39,6 @@ pub enum PersonaSubject {
 impl PersonaSubject {
     pub fn class_name(&self) -> &'static str {
         match self {
-            Self::Operator { .. } => "operator",
             Self::AgentSelf { .. } => "agent_self",
             Self::HarnessRuntime { .. } => "harness_runtime",
             Self::Ambiguous => "ambiguous",
@@ -64,20 +52,6 @@ pub fn classify_subject(
     actor: &AuthenticatedActor,
     store: &AlfonsoCoreStore,
 ) -> Result<PersonaSubject, WireError> {
-    // The operator class here means the primary board session; the refusal
-    // message names that gate even though classification only needs the
-    // verdict and discards the text.
-    if crate::agent_registry_ops::require_primary_operator_for(
-        store,
-        Some(&actor.session_id),
-        "persona.operator",
-    )
-    .is_ok()
-    {
-        return Ok(PersonaSubject::Operator {
-            id: actor.session_id.clone(),
-        });
-    }
     match store
         .resolve_live_agent_id_by_session_id(&actor.session_id)
         .map_err(|error| WireError::new(codes::PERSONA_STORE_FAILURE, error.to_string()))?
@@ -151,6 +125,20 @@ pub(super) fn authorize_campaign_pin(
     ))
 }
 
+/// Whether `actor` may use `target`: the person always, everyone else by what
+/// their session is.
+pub(super) fn authorize_actor(
+    actor: &AuthenticatedActor,
+    subject: &PersonaSubject,
+    action: PersonaAction,
+    target: &PersonaTarget,
+) -> Result<(), WireError> {
+    if actor.person {
+        return Ok(());
+    }
+    authorize_target(subject, action, target)
+}
+
 pub fn authorize_target(
     subject: &PersonaSubject,
     action: PersonaAction,
@@ -173,7 +161,6 @@ pub fn authorize_target(
     let unregistered_material = action == PersonaAction::Material
         && matches!(target, PersonaTarget::UnregisteredAgent { .. });
     let allowed = match subject {
-        PersonaSubject::Operator { .. } => true,
         PersonaSubject::AgentSelf { agent_id } => {
             role_material || unregistered_material || owns_agent(agent_id)
         }
@@ -510,6 +497,7 @@ mod tests {
         let ambiguous = classify_subject(
             &AuthenticatedActor {
                 session_id: "shared-session".into(),
+                person: false,
             },
             &store,
         )
@@ -528,6 +516,7 @@ mod tests {
         let absent = classify_subject(
             &AuthenticatedActor {
                 session_id: "unknown-session".into(),
+                person: false,
             },
             &store,
         )
@@ -550,21 +539,12 @@ mod tests {
             role: "alfonso".into(),
         };
         assert!(authorize_target(&own, PersonaAction::Material, &unregistered).is_ok());
-        for action in [
-            PersonaAction::Render,
-            PersonaAction::Check,
-            PersonaAction::Flush,
-            PersonaAction::Rollback,
-            PersonaAction::InspectStaged,
-            PersonaAction::ReadHistorical,
-        ] {
-            assert_eq!(
-                authorize_target(&own, action, &unregistered)
-                    .unwrap_err()
-                    .code,
-                codes::PERSONA_UNAUTHORIZED
-            );
-        }
+        assert_eq!(
+            authorize_target(&own, PersonaAction::Render, &unregistered)
+                .unwrap_err()
+                .code,
+            codes::PERSONA_UNAUTHORIZED
+        );
         assert_eq!(
             authorize_target(&own, PersonaAction::Material, &agent("a2"))
                 .unwrap_err()
@@ -575,23 +555,13 @@ mod tests {
 
     #[test]
     fn target_matrix_is_fail_closed() {
-        let operator = PersonaSubject::Operator { id: "op".into() };
         let own = PersonaSubject::AgentSelf {
             agent_id: "a1".into(),
         };
         let harness = PersonaSubject::HarnessRuntime {
             hosted_agent_id: Some("a1".into()),
         };
-        for action in [
-            PersonaAction::Material,
-            PersonaAction::Render,
-            PersonaAction::Check,
-            PersonaAction::Flush,
-            PersonaAction::Rollback,
-            PersonaAction::InspectStaged,
-            PersonaAction::ReadHistorical,
-        ] {
-            assert!(authorize_target(&operator, action, &agent("a2")).is_ok());
+        for action in [PersonaAction::Material, PersonaAction::Render] {
             assert!(authorize_target(&own, action, &agent("a1")).is_ok());
             assert_eq!(
                 authorize_target(&own, action, &agent("a2"))

@@ -883,7 +883,6 @@ struct AcceptanceRig {
     consumer: TcpStream,
     route: TestRoute,
     host: Arc<Mutex<HostState>>,
-    _opencode_server: common::host_rig::OpenCodeServer,
     project_root: PathBuf,
     _host_stop: oneshot::Sender<()>,
     _aft_stop: oneshot::Sender<()>,
@@ -926,7 +925,6 @@ impl AcceptanceRig {
             common::head_runner::connect(&daemon.dir, &daemon.connection_file).await;
         let provider_id = "op-parent".to_string();
         let host = Arc::new(Mutex::new(HostState::default()));
-        let opencode_server = common::host_rig::spawn_opencode_server(&host).await;
         let host_stop = spawn_host_provider(
             &daemon.connection_file,
             format!("prefrontal-host:{provider_id}"),
@@ -997,7 +995,6 @@ impl AcceptanceRig {
             consumer,
             route,
             host,
-            _opencode_server: opencode_server,
             project_root,
             _host_stop: host_stop,
             _aft_stop: aft_stop,
@@ -1518,13 +1515,18 @@ async fn real_llm_runner_ask_answer_completion_contract() {
 
     let state = wait_for_task_state_quick(&mut rig, task_id, "completed").await;
     assert_eq!(state["taskState"], json!("completed"));
-    let result = rig
-        .op("manager.get_result", json!({ "backgroundTaskId": task_id }))
-        .await;
-    let result_text = result["resultText"].as_str().unwrap_or_default();
+    let result = AlfonsoCoreStore::open_read_only(&dev_descriptor(
+        MODULE_ID,
+        rig.store_path().to_string_lossy(),
+    ))
+    .unwrap()
+    .get_current_run_result(task_id)
+    .unwrap()
+    .expect("a completed worker has a result");
+    let result_text = result.result_text.as_deref().unwrap_or_default();
     assert!(
         result_text.contains("S3_COMPLETE") && result_text.contains("<alfonso_background_result>"),
-        "result snapshot should contain the final engine text and its declaration: {result}"
+        "result snapshot should contain the final engine text and its declaration: {result:?}"
     );
     assert_eq!(
         rig.host.lock().unwrap().notify,

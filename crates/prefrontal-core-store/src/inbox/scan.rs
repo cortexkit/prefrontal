@@ -4,19 +4,11 @@
 
 use std::sync::Arc;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 
 use super::{claim, load_item, target_parts, InboxItem, InboxTarget};
 use crate::{AlfonsoCoreStore, CoreStoreError};
-
-/// Whether non-activity delivery holds allow a head activity probe.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InboxProbeAdmission {
-    Ready,
-    NotReadyUntil(i64),
-    NotReady,
-}
 
 const INBOX_PENDING_TARGETS_SQL: &str =
     "SELECT DISTINCT target_kind,target_id FROM inbox_item INDEXED BY inbox_item_pending_targets
@@ -222,29 +214,6 @@ mod pending_next_step_tests {
     }
 }
 
-/// Match the server address recorded by a residence to the address reported by
-/// its provider. Local bind and loopback names identify the same server.
-pub fn same_opencode_server(residence: &str, provider: &str) -> bool {
-    fn endpoint(url: &str) -> Option<(String, String, String)> {
-        let (scheme, rest) = url.split_once("://")?;
-        let authority = rest.split('/').next()?;
-        let (host, port) = authority.rsplit_once(':')?;
-        let host = host
-            .trim_start_matches('[')
-            .trim_end_matches(']')
-            .to_ascii_lowercase();
-        let host = match host.as_str() {
-            "0.0.0.0" | "127.0.0.1" | "localhost" | "::1" | "::" => "loopback".to_owned(),
-            _ => host,
-        };
-        Some((scheme.to_ascii_lowercase(), host, port.to_owned()))
-    }
-    match (endpoint(residence), endpoint(provider)) {
-        (Some(residence), Some(provider)) => residence == provider,
-        _ => residence == provider,
-    }
-}
-
 pub(super) const LAST_LANDED_SQL: &str =
     "SELECT max(terminal_at_ms) FROM inbox_item INDEXED BY inbox_item_sender
      WHERE principal=?1 AND delegated_source=?2 AND target_kind=?3 AND target_id=?4
@@ -391,60 +360,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Inspect refusal and release holds without clearing them or inventing an
-    /// activity reading. Busy, unknown and missing-session waits allow a probe:
-    /// fresh host proof can release them. Capability refusals wait for new inputs.
-    pub fn inbox_probe_admission(
-        &self,
-        item: &str,
-        epoch: i64,
-        now: i64,
-    ) -> Result<InboxProbeAdmission, CoreStoreError> {
-        use InboxProbeAdmission::*;
-        if let Some(admission) = super::read_cache::probe_admission(self, item, epoch, now) {
-            return Ok(admission);
-        }
-        let revision = self.change_feed().current_seq();
-        let admission = self.with_read(|c| {
-            if super::runner_head_refusals::agent_held(c, item)? {
-                return Ok(NotReady);
-            }
-            let agent_retry = super::runner_head_refusals::agent_retry_at(c, item)?;
-            if let Some((code, old_epoch)) = c.prepare_cached(
-                "SELECT code,residence_epoch FROM inbox_target_refusal WHERE item_id=?1 AND permanent=1")?.query_row(
-                [item], |r| Ok((r.get::<_,String>(0)?, r.get::<_,Option<i64>>(1)?))).optional()? {
-                let plan_restored = code == "plan_unavailable" && c.prepare_cached(
-                    "SELECT EXISTS(SELECT 1 FROM inbox_item i JOIN manager_task t ON t.background_task_id=i.target_id
-                     WHERE i.item_id=?1 AND i.target_kind='worker' AND json_type(
-                       CASE WHEN json_valid(t.substrate_run_json) THEN t.substrate_run_json ELSE '{}' END,
-                        '$.plan.baseline')='object')")?.query_row([item], |r| r.get::<_,bool>(0))?;
-                if !plan_restored && !old_epoch.is_some_and(|old| old != epoch) { return Ok(NotReady) }
-            }
-            let block = c.prepare_cached("SELECT kind,residence_epoch,retry_at_ms FROM inbox_claim_block WHERE item_id=?1")?.query_row([item],
-                |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<i64>>(2)?))).optional()?;
-            let release = c.prepare_cached(
-                "SELECT r.block_kind,r.block_residence_epoch,r.retry_at_ms FROM inbox_release_member m JOIN inbox_release r USING(release_id)
-                 WHERE m.item_id=?1 AND r.state='pending' AND r.block_kind IS NOT NULL LIMIT 1")?.query_row([item],
-                |r| Ok((r.get::<_,String>(0)?,r.get::<_,Option<i64>>(1)?,r.get::<_,Option<i64>>(2)?))).optional()?;
-            let mut due = agent_retry.filter(|at| *at > now);
-            for (kind, old_epoch, retry) in block.into_iter().chain(release) {
-                match kind.as_str() {
-                    "busy" | "activity_unknown" | "target_session_missing" => {},
-                    "backoff" => match retry {
-                        Some(at) if at > now => due = Some(due.map_or(at, |old: i64| old.max(at))),
-                        Some(_) => {},
-                        None => return Ok(NotReady),
-                    },
-                    "capability" if old_epoch != Some(epoch) => {},
-                    _ => return Ok(NotReady),
-                }
-            }
-            Ok(due.map_or(Ready, NotReadyUntil))
-        })?;
-        super::read_cache::remember_probe_admission(self, item, epoch, now, admission, revision);
-        Ok(admission)
-    }
-
     /// Future sweep, release and refusal clocks. The completed pass has
     /// already considered elapsed clocks; errors must not acknowledge its revision.
     pub fn inbox_scheduler_next_action_at(&self, now: i64) -> Result<Option<i64>, CoreStoreError> {
@@ -543,27 +458,6 @@ impl AlfonsoCoreStore {
     /// not belong to this index, so history cannot add one probe per target.
     pub fn inbox_scheduler_targets(&self) -> Result<Vec<InboxTarget>, CoreStoreError> {
         self.with_read(pending_targets)
-    }
-
-    /// Only a native OpenCode head can be probed by the inbox activity reader.
-    pub fn inbox_native_activity_targets(&self) -> Result<Vec<InboxTarget>, CoreStoreError> {
-        self.with_read(|c| {
-            // An unadopted OpenCode binding still uses the native adapter. The
-            // first-send exception in residence routing applies only to Broca.
-            c.prepare_cached(
-                "SELECT DISTINCT i.target_id
-                 FROM inbox_item i INDEXED BY inbox_item_pending_targets
-                 JOIN agent a ON a.agent_id=i.target_id
-                 WHERE i.state='pending' AND i.target_kind='head'
-                   AND a.terminal_reason IS NULL AND a.residence_state='live'
-                   AND a.residence_harness='opencode'
-                   AND NOT EXISTS(SELECT 1 FROM runner_head_binding b INDEXED BY runner_head_binding_narrow
-                       WHERE b.agent_id=a.agent_id AND b.adopted_at_ms IS NOT NULL)
-                 ORDER BY i.target_id",
-            )?
-            .query_map([], |r| Ok(InboxTarget::Head(r.get(0)?)))?
-            .collect()
-        })
     }
 
     /// The target's pending items, across all senders, in insert order. Each

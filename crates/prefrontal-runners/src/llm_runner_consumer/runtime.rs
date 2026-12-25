@@ -87,7 +87,6 @@ macro_rules! llm_runner_consumer_runtime_items {
         use $crate::llm_runner_consumer::service_items::llm_send_outcome_unknown;
         use $crate::llm_runner_consumer::service_items::mint_oneshot_session_id;
         use $crate::llm_runner_consumer::service_items::normalize_epoch_ms;
-        use $crate::llm_runner_consumer::service_items::oneshot_structured_output_report;
         use $crate::llm_runner_consumer::service_items::rate_limit_error_sources;
         use $crate::llm_runner_consumer::service_items::record_mason_submission;
         use $crate::llm_runner_consumer::service_items::route_identity_for_task;
@@ -117,7 +116,6 @@ macro_rules! llm_runner_consumer_runtime_items {
         use $crate::llm_runner_consumer::service_items::RunnerTranscriptRoute;
         use $crate::llm_runner_consumer::service_items::TaskRouteIdentity;
         use $crate::llm_runner_consumer::service_items::TranscriptRoute;
-        use $crate::llm_runner_consumer::service_items::ONESHOT_STRUCTURED_STATUS_TIMEOUT;
         use $crate::llm_runner_consumer::service_items::RUNNER_TRANSCRIPT_TOOL_ARGUMENT_CAP_BYTES;
         use $crate::llm_runner_consumer::service_items::TRANSCRIPT_ACTIVITY_STATUS_PROBE_TIMEOUT;
 

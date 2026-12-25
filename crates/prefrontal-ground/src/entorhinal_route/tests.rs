@@ -193,25 +193,6 @@ async fn fresh_services_share_one_lazy_management_connection_and_route() {
 }
 
 #[tokio::test]
-async fn temporary_runtime_calls_do_not_reuse_or_replace_the_shared_connection() {
-    let daemon = Daemon::start().await;
-    let shared = daemon.route("agent-sessions");
-    call(&shared, Retry::Transport).await.unwrap();
-    for _ in 0..2 {
-        without_reuse(async {
-            let temporary = daemon.route("agent-sessions");
-            assert!(!Arc::ptr_eq(&shared, &temporary));
-            call(&temporary, Retry::Transport).await.unwrap();
-        })
-        .await;
-    }
-    call(&daemon.route("agent-sessions"), Retry::Transport)
-        .await
-        .unwrap();
-    assert_eq!(daemon.counts(), (3, 3, 4));
-}
-
-#[tokio::test]
 async fn route_loss_reopens_once_and_retries_the_identical_request() {
     let daemon = Daemon::start().await;
     let route = daemon.route("agent-sessions");

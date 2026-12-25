@@ -34,13 +34,9 @@ fn named_refusals_round_trip_through_their_exact_text() {
         WorkGraphRefusal::campaign_owned_claim("ct_x"),
         WorkGraphRefusal::campaign_owned_status("ct_x"),
         WorkGraphRefusal::settlement_generation_conflict(&Some(1), &Some(2)),
-        WorkGraphRefusal::close_epic_blocked(&["wi_a".to_owned(), "wi_b".to_owned()]),
         WorkGraphRefusal::DispatchPayloadCorruption("wdi_x".into()),
         WorkGraphRefusal::DispatchPayloadTaskMismatch("wdi_x".into()),
         WorkGraphRefusal::MintPayloadCorruption("ct_x revision 1".into()),
-        WorkGraphRefusal::DuplicateCancellationWaiver,
-        WorkGraphRefusal::InvalidCancellationWaiver("wi_x".into()),
-        WorkGraphRefusal::WaiverOutsideEpic("wi_x".into()),
         WorkGraphRefusal::RequiresMergedRef("wi_x".into()),
         WorkGraphRefusal::stamp_merged_not_verifier("wi_x"),
         WorkGraphRefusal::EnvelopeExhausted,
@@ -56,7 +52,6 @@ fn named_refusals_round_trip_through_their_exact_text() {
         WorkGraphRefusal::PrecedingDispatchNotFailed("wdi_x".into()),
         WorkGraphRefusal::InvalidWorkDispatchState("bad".into()),
         WorkGraphRefusal::SliceRequiresTitleAndCriteria("1".into()),
-        WorkGraphRefusal::CloseEpicPhase("ct_x".into()),
         WorkGraphRefusal::DispatchItemHasNoEpicParent("wi_x".into()),
         WorkGraphRefusal::InvalidCampaignId,
         WorkGraphRefusal::InvalidMintGraphHeader,
@@ -1910,12 +1905,6 @@ fn spec_final_settlement_ignores_cancelled_nonmember_epic_child() {
         store.get_campaign(campaign_id).unwrap().unwrap().phase,
         CampaignPhase::Done
     );
-    let rollup = store.child_rollup(&minted.epic_id).unwrap();
-    assert_eq!(
-        rollup.total, 2,
-        "only the campaign members are in the epic rollup"
-    );
-    assert_eq!(rollup.by_status["done"], 2);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -2106,7 +2095,6 @@ fn spec_campaign_settlement_waits_for_owner_stamps_then_closes_atomically() {
     assert!(!store
         .recover_spec_graph_wake(campaign_id, 4, now_ms())
         .unwrap());
-    store.close_epic(&minted.epic_id, &[]).unwrap();
     let pending: i64 = store
         .with_conn(|conn| {
             conn.query_row(
@@ -2160,7 +2148,6 @@ fn spec_campaign_recovery_never_waives_cancelled_verification() {
         store.get_item(&minted.epic_id).unwrap().unwrap().status,
         WorkItemStatus::Open
     );
-    assert!(store.close_epic(&minted.epic_id, &[]).is_err());
     let _ = std::fs::remove_dir_all(dir);
 }
 

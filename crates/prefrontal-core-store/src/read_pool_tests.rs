@@ -507,8 +507,6 @@ fn every_moved_method_executes_on_a_query_only_reader() {
         store.list_items(Some(WorkItemStatus::Open));
         store.children(&item.id);
         store.deps(&item.id);
-        store.deps_from(&item.id);
-        store.child_rollup(&item.id);
         store.list_ready();
         store.is_ready(&item.id);
         store.executions(&item.id);
@@ -524,10 +522,9 @@ fn every_moved_method_executes_on_a_query_only_reader() {
         store.list_pending_for_user(None);
         store.list_pending_for_user(Some(&owner.session_id));
         store.room_mode(&room_id);
-        store.board_agent_detail("ag_board_reader", &BoardDetailInput { block_ids: vec![format!("ask-{}", ask.request_id)] });
+        store.board_agent_show_detail(&owner, &BoardDetailInput { block_ids: vec![format!("ask-{}", ask.request_id)] }, 1);
         store.fleet_board_statuses(std::slice::from_ref(&owner));
         store.board_agent_state("ag_board_reader", &BoardStateInput::default());
-        store.board_agent_health("ag_board_reader");
         store.read_for_user(&room_id, &owner, &ReadRoomInput { since_seq: 0, limit: None });
         store.list_rooms_for_member_kind(&owner, Some(RoomKind::Board));
         store.list_rooms_for_user(Some(RoomKind::Board));

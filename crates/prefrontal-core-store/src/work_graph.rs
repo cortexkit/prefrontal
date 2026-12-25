@@ -8,7 +8,7 @@ use prefrontal_core::manager::store::{
     ManagerStoreError, UnreviewedDelivery, UnreviewedDeliveryStore,
 };
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
-use prefrontal_core::work_graph::store::{ChildRollup, WorkGraphStore, WorkGraphStoreError};
+use prefrontal_core::work_graph::store::{WorkGraphStore, WorkGraphStoreError};
 use prefrontal_core::work_graph::types::{
     dispatch_intent_id_for_rearm, dispatch_task_id, CampaignDeliveryRejectionOutcome,
     CampaignWorkItem, ClaimDispatchInput, ClaimDispatchSuccessorInput, ClaimResult,
@@ -739,20 +739,12 @@ pub enum WorkGraphRefusal {
     CampaignOwned(String),
     /// A caller-supplied settlement generation lost a compare-and-swap.
     SettlementGenerationConflict(String),
-    /// The epic still has open leaves.
-    CloseEpicBlocked(String),
     /// A recorded dispatch payload no longer hashes to the launch payload.
     DispatchPayloadCorruption(String),
     /// The launch payload names a different background task than the intent.
     DispatchPayloadTaskMismatch(String),
     /// A replayed mint names a campaign and revision whose payload differs.
     MintPayloadCorruption(String),
-    /// The same waiver was listed twice.
-    DuplicateCancellationWaiver,
-    /// A waiver names a leaf that is not cancelled.
-    InvalidCancellationWaiver(String),
-    /// A waiver names an id outside the epic.
-    WaiverOutsideEpic(String),
     /// A verifier leaf cannot launch without its recorded merged ref.
     RequiresMergedRef(String),
     /// The stamp target is not a campaign verifier leaf.
@@ -783,8 +775,6 @@ pub enum WorkGraphRefusal {
     InvalidWorkDispatchState(String),
     /// A mint slice needs a title and acceptance criteria.
     SliceRequiresTitleAndCriteria(String),
-    /// The epic left the dispatch/close phase before it could close.
-    CloseEpicPhase(String),
     /// A dispatch intent has no epic parent.
     DispatchItemHasNoEpicParent(String),
     /// A mint names a campaign id outside the work identity.
@@ -835,7 +825,6 @@ impl WorkGraphRefusal {
             Self::SettlementGenerationConflict(suffix) => {
                 format!("settlement execution generation conflict{suffix}")
             }
-            Self::CloseEpicBlocked(suffix) => format!("close_epic blocked by {suffix}"),
             Self::DispatchPayloadCorruption(intent_id) => {
                 format!("dispatch payload corruption for {intent_id}")
             }
@@ -845,11 +834,6 @@ impl WorkGraphRefusal {
             Self::MintPayloadCorruption(suffix) => {
                 format!("mint payload corruption for {suffix}")
             }
-            Self::DuplicateCancellationWaiver => "duplicate cancellation waiver".to_owned(),
-            Self::InvalidCancellationWaiver(waiver) => {
-                format!("invalid cancellation waiver {waiver}")
-            }
-            Self::WaiverOutsideEpic(waiver) => format!("waiver outside epic {waiver}"),
             Self::RequiresMergedRef(item_id) => format!("requires_merged_ref:{item_id}"),
             Self::StampMergedNotVerifier(item_id) => format!(
                 "stamp_merged refused {item_id}: not a campaign verifier leaf (unknown id or requires_merged_ref=0)"
@@ -884,9 +868,6 @@ impl WorkGraphRefusal {
             }
             Self::SliceRequiresTitleAndCriteria(index) => {
                 format!("slice {index} requires a title and acceptance criteria")
-            }
-            Self::CloseEpicPhase(suffix) => {
-                format!("close_epic campaign phase is not dispatch/close: {suffix}")
             }
             Self::DispatchItemHasNoEpicParent(item_id) => {
                 format!("dispatch item has no epic parent: {item_id}")
@@ -930,11 +911,6 @@ impl WorkGraphRefusal {
         Self::SettlementGenerationConflict(format!(
             ": expected {expected:?}, current {current:?} (omit generation to settle the live execution)"
         ))
-    }
-
-    /// The epic still has open leaves.
-    pub fn close_epic_blocked(blockers: &[String]) -> Self {
-        Self::CloseEpicBlocked(blockers.join(","))
     }
 
     /// The stamp target is not a campaign verifier leaf.
@@ -1005,9 +981,6 @@ impl WorkGraphRefusal {
         if let Some(suffix) = text.strip_prefix("settlement execution generation conflict") {
             return Some(Self::SettlementGenerationConflict(suffix.to_owned()));
         }
-        if let Some(suffix) = text.strip_prefix("close_epic blocked by ") {
-            return Some(Self::CloseEpicBlocked(suffix.to_owned()));
-        }
         if let Some(intent_id) = text.strip_prefix("dispatch payload corruption for ") {
             return Some(Self::DispatchPayloadCorruption(intent_id.to_owned()));
         }
@@ -1016,15 +989,6 @@ impl WorkGraphRefusal {
         }
         if let Some(suffix) = text.strip_prefix("mint payload corruption for ") {
             return Some(Self::MintPayloadCorruption(suffix.to_owned()));
-        }
-        if text == "duplicate cancellation waiver" {
-            return Some(Self::DuplicateCancellationWaiver);
-        }
-        if let Some(waiver) = text.strip_prefix("invalid cancellation waiver ") {
-            return Some(Self::InvalidCancellationWaiver(waiver.to_owned()));
-        }
-        if let Some(waiver) = text.strip_prefix("waiver outside epic ") {
-            return Some(Self::WaiverOutsideEpic(waiver.to_owned()));
         }
         if let Some(item_id) = text.strip_prefix("requires_merged_ref:") {
             return Some(Self::RequiresMergedRef(item_id.to_owned()));
@@ -1083,10 +1047,6 @@ impl WorkGraphRefusal {
                 }
             }
             return None;
-        }
-        if let Some(suffix) = text.strip_prefix("close_epic campaign phase is not dispatch/close: ")
-        {
-            return Some(Self::CloseEpicPhase(suffix.to_owned()));
         }
         if let Some(item_id) = text.strip_prefix("dispatch item has no epic parent: ") {
             return Some(Self::DispatchItemHasNoEpicParent(item_id.to_owned()));
@@ -2134,8 +2094,8 @@ impl SpecVerificationLeaf {
     }
 }
 
-/// Finish only the current, successful graph. Cancelled leaves still require
-/// explicit cancellation waivers; recovery must never turn them into success.
+/// Finish only the current, successful graph. A cancelled leaf keeps the epic
+/// open; recovery must never turn it into success.
 fn complete_spec_graph_tx(
     tx: &rusqlite::Transaction<'_>,
     campaign_id: &str,
@@ -2483,10 +2443,9 @@ pub(crate) fn cascade_terminal_spec_graph_tx(
             )?
             .execute(params![campaign_id, now])?;
 
-        // This mirrors close_epic's child integrity rule: only a graph whose
-        // leaves are all done or explicitly cancelled may close. A cancellation
-        // waiver is implicit here because the terminal consult is the authority
-        // that made those leaves unreachable.
+        // Only a graph whose leaves are all done or cancelled may close.
+        // Cancelled leaves count here because the terminal consult is the
+        // authority that made them unreachable.
         let closable: bool = tx
             .prepare_cached(
                 "SELECT NOT EXISTS (
@@ -5286,6 +5245,45 @@ pub(crate) fn insert_launch_work_item(
     Ok(item_id)
 }
 
+/// Tests build a graph and claim a slice directly; a running campaign does both
+/// inside its own transactions.
+#[cfg(any(test, feature = "test-support"))]
+impl AlfonsoCoreStore {
+    pub fn mint_graph(
+        &self,
+        input: &MintGraphInput,
+    ) -> Result<MintGraphResult, WorkGraphStoreError> {
+        validate_mint(input)?;
+        self.with_conn(|connection| {
+            let tx = crate::board_generations::transaction(connection)?;
+            let result = mint_graph_tx(&tx, input, now_ms())?;
+            tx.commit_input()?;
+            Ok(result)
+        })
+        .map_err(err)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn claim_dispatch(
+        &self,
+        input: &ClaimDispatchInput,
+    ) -> Result<WorkDispatchIntent, WorkGraphStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction(c)?;
+            let intent = claim_dispatch_tx(
+                &tx,
+                &input.item_id,
+                input.revision,
+                1,
+                &input.launch_payload_json,
+            )?;
+            tx.commit()?;
+            Ok(intent)
+        })
+        .map_err(err)
+    }
+}
+
 impl WorkGraphStore for AlfonsoCoreStore {
     fn create_item(
         &self,
@@ -5476,57 +5474,6 @@ impl WorkGraphStore for AlfonsoCoreStore {
         .map_err(err)
     }
 
-    fn deps_from(&self, from_id: &str) -> Result<Vec<WorkItemDepRecord>, WorkGraphStoreError> {
-        self.with_read(|c| {
-            let mut stmt =
-                c.prepare("SELECT * FROM work_item_deps WHERE from_id = ?1 ORDER BY created_at")?;
-            let rows = stmt
-                .query_map(params![from_id], row_to_dep)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
-        .map_err(err)
-    }
-
-    fn child_rollup(&self, parent_id: &str) -> Result<ChildRollup, WorkGraphStoreError> {
-        self.with_read(|c| {
-            let mut by_status = std::collections::BTreeMap::new();
-            for s in [
-                WorkItemStatus::Open,
-                WorkItemStatus::InProgress,
-                WorkItemStatus::Blocked,
-                WorkItemStatus::Done,
-                WorkItemStatus::Cancelled,
-            ] {
-                by_status.insert(s.as_str().to_string(), 0i64);
-            }
-            // Campaign epics count only children with the same campaign_id.
-            // Standalone epics count all children.
-            let mut stmt = c.prepare(
-                "SELECT child.status, COUNT(*) AS n
-                 FROM work_items child
-                 LEFT JOIN work_items parent ON parent.id=?1
-                 WHERE child.parent_id=?1
-                   AND (parent.campaign_id IS NULL OR child.campaign_id=parent.campaign_id)
-                 GROUP BY child.status",
-            )?;
-            let rows = stmt
-                .query_map(params![parent_id], |r| {
-                    Ok((r.get::<_, String>("status")?, r.get::<_, i64>("n")?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let mut total = 0i64;
-            for (status, n) in rows {
-                if let Some(slot) = by_status.get_mut(&status) {
-                    *slot = n;
-                }
-                total += n;
-            }
-            Ok(ChildRollup { total, by_status })
-        })
-        .map_err(err)
-    }
-
     fn list_ready(&self) -> Result<Vec<WorkItemRecord>, WorkGraphStoreError> {
         self.with_read(|c| {
             let sql = format!(
@@ -5621,133 +5568,6 @@ impl WorkGraphStore for AlfonsoCoreStore {
 
     fn set_status(&self, item_id: &str, status: WorkItemStatus) -> Result<(), WorkGraphStoreError> {
         set_status::set_status(self, item_id, status)
-    }
-
-    fn mint_graph(&self, input: &MintGraphInput) -> Result<MintGraphResult, WorkGraphStoreError> {
-        validate_mint(input)?;
-        self.with_conn(|connection| {
-            let tx = crate::board_generations::transaction(connection)?;
-            let result = mint_graph_tx(&tx, input, now_ms())?;
-            tx.commit_input()?;
-            Ok(result)
-        })
-        .map_err(err)
-    }
-
-    fn close_epic(
-        &self,
-        epic_id: &str,
-        cancellation_waivers: &[String],
-    ) -> Result<(), WorkGraphStoreError> {
-        let waivers = cancellation_waivers
-            .iter()
-            .cloned()
-            .collect::<BTreeSet<_>>();
-        if waivers.len() != cancellation_waivers.len() {
-            return Err(WorkGraphRefusal::DuplicateCancellationWaiver.direct());
-        }
-        self.with_conn(|c| {
-            let tx = crate::board_generations::transaction(c)?;
-            let campaign_id = tx
-                .query_row(
-                    "SELECT campaign_id FROM work_items WHERE id=?1 AND type='epic'",
-                    params![epic_id],
-                    |row| row.get::<_, Option<String>>(0),
-                )
-                .optional()?
-                .flatten()
-                .ok_or_else(|| rusqlite::Error::InvalidParameterName(format!(
-                    "unknown spec epic {epic_id}"
-                )))?;
-            let mut stmt = tx.prepare(
-                "SELECT id,status FROM work_items WHERE campaign_id=?1 AND parent_id=?2 ORDER BY id",
-            )?;
-            let leaves = stmt
-                .query_map(params![campaign_id, epic_id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(stmt);
-            let leaf_ids = leaves.iter().map(|(id, _)| id).collect::<HashSet<_>>();
-            for waiver in &waivers {
-                let status = leaves
-                    .iter()
-                    .find(|(id, _)| id == waiver)
-                    .map(|(_, status)| status.as_str());
-                if status != Some("cancelled") {
-                    return Err(WorkGraphRefusal::InvalidCancellationWaiver(waiver.clone()).error());
-                }
-                if !leaf_ids.contains(waiver) {
-                    return Err(WorkGraphRefusal::WaiverOutsideEpic(waiver.clone()).error());
-                }
-            }
-            let blockers = leaves
-                .into_iter()
-                .filter_map(|(id, status)| {
-                    if status == "done" || (status == "cancelled" && waivers.contains(&id)) {
-                        None
-                    } else {
-                        Some(id)
-                    }
-                })
-                .collect::<Vec<_>>();
-            if !blockers.is_empty() {
-                return Err(WorkGraphRefusal::close_epic_blocked(&blockers).error());
-            }
-            let already_closed: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM work_items epic JOIN consult c ON c.consult_id=epic.campaign_id
-                 JOIN campaign p ON p.campaign_id=c.consult_id
-                 WHERE epic.id=?1 AND epic.status='done' AND c.phase='done' AND p.phase='done')",
-                [epic_id], |row| row.get(0),
-            )?;
-            if already_closed {
-                return Ok(());
-            }
-            let now = now_ms();
-            tx.execute(
-                "UPDATE work_items SET status='done',state_version=state_version+1,completed_at=?1,updated_at=?1 WHERE id=?2",
-                params![now, epic_id],
-            )?;
-            finish_item_attempts_tx(&tx, epic_id, now)?;
-            let campaign_exists: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM campaign WHERE campaign_id=?1)",
-                params![campaign_id],
-                |row| row.get(0),
-            )?;
-            if campaign_exists {
-                let authority = tx.execute(
-                    "UPDATE consult SET phase='done',phase_epoch=phase_epoch+1,updated_at=?1
-                     WHERE consult_id=?2 AND consult_kind='spec' AND phase IN ('dispatch','close')",
-                    params![now, campaign_id],
-                )?;
-                let follower = tx.execute(
-                    "UPDATE campaign SET phase='done',phase_epoch=phase_epoch+1,updated_at=?1
-                     WHERE campaign_id=?2 AND phase IN ('dispatch','close')",
-                    params![now, campaign_id],
-                )?;
-                if authority != 1 || follower != 1 {
-                    return Err(WorkGraphRefusal::CloseEpicPhase(campaign_id.clone()).error());
-                }
-                crate::consult_usage::rearm_terminal_usage_backfill(&tx, &campaign_id)?;
-            }
-            // Settle canceling attempts in the closing transaction: the grace
-            // probe has nothing left to prove once the consult is terminal.
-            let settled_canceling =
-                crate::consult::settle_canceling_attempts_parent_terminal_tx(
-                    &tx,
-                    &campaign_id,
-                    now,
-                )?;
-            crate::consult::finish_consult_pauses_and_asks_tx(&tx, &campaign_id, now)?;
-            tx.commit()?;
-            for attempt_id in settled_canceling {
-                eprintln!(
-                    "[alfonso-core] reap: canceling attempt {attempt_id} settled -> canceled (parent_terminal; consult {campaign_id} terminalized)"
-                );
-            }
-            Ok(())
-        })
-        .map_err(err)
     }
 
     fn cancel_campaign_item(&self, item_id: &str) -> Result<Vec<String>, WorkGraphStoreError> {
@@ -6049,8 +5869,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
             // Exhaustion cancelled the slice's paired verifier with it. A rearm that
             // revives only the slice leaves that verifier cancelled forever: the
             // replacement delivery can be accepted and stamped, but the epic then
-            // refuses to close without a cancellation waiver for a verification the
-            // owner never chose to skip. Restore it to the state a verifier holds
+            // never closes, for a verification the owner never chose to skip. Restore it to the state a verifier holds
             // before its slice is accepted.
             if let Some(role) = role.as_deref() {
                 tx.execute(
@@ -6141,8 +5960,8 @@ impl WorkGraphStore for AlfonsoCoreStore {
             // A stamp IS the verify leaf's completion: the leaf exists to record a
             // human-verified merged ref, and once that ref is recorded there is no
             // further work the leaf could represent. Writing only merged_ref and
-            // leaving status open would strand every stamped leaf: close_epic
-            // requires leaves done, the ready_verify queue would retain verified
+            // leaving status open would strand every stamped leaf: the epic
+            // closes only over done leaves, the ready_verify queue would retain verified
             // leaves, and parked consults would keep waking their callers.
             // Cancelled leaves keep their status: a stamp
             // arriving after cancellation still records the ref (audit trail) without
@@ -6511,25 +6330,6 @@ impl WorkGraphStore for AlfonsoCoreStore {
             let records = statement.query_map([item_id], row_to_score_correction)?.collect();
             records
         }).map_err(err)
-    }
-
-    fn claim_dispatch(
-        &self,
-        input: &ClaimDispatchInput,
-    ) -> Result<WorkDispatchIntent, WorkGraphStoreError> {
-        self.with_conn(|c| {
-            let tx = crate::board_generations::transaction(c)?;
-            let intent = claim_dispatch_tx(
-                &tx,
-                &input.item_id,
-                input.revision,
-                1,
-                &input.launch_payload_json,
-            )?;
-            tx.commit()?;
-            Ok(intent)
-        })
-        .map_err(err)
     }
 
     fn claim_dispatch_successor(

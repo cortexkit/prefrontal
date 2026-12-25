@@ -16,6 +16,7 @@ fn dispatch(e: &Env, op: &str, request: Value, actor: &str) -> Value {
         request,
         Some(AuthenticatedActor {
             session_id: actor.into(),
+            person: actor == "operator",
         }),
         &e.store,
         Some(&e.project),
@@ -41,7 +42,8 @@ fn assert_taskless_unregistered(e: &Env, session: &str) {
     assert_eq!(
         persona::authz::classify_subject(
             &AuthenticatedActor {
-                session_id: session.into()
+                session_id: session.into(),
+                person: false,
             },
             &e.store,
         )
@@ -86,6 +88,7 @@ fn external_taskless_unregistered_caller_cannot_resume_or_claim_internal_authori
     assert_taskless_unregistered(&e, "unknown-session");
     let actor = AuthenticatedActor {
         session_id: "unknown-session".into(),
+        person: false,
     };
     let mut request = role_request("spec.gather", "campaign:external-resume");
     campaign_role_material(
@@ -136,6 +139,7 @@ fn core_internal_campaign_capture_still_pins_for_taskless_unregistered_actor() {
     let captured = capture_campaign_role_material(
         &AuthenticatedActor {
             session_id: "core-capture-session".into(),
+            person: false,
         },
         &role_request("spec.gather", "campaign:internal-capture"),
         &e.store,
@@ -165,6 +169,7 @@ fn core_internal_campaign_authority_cannot_pin_a_different_campaign() {
     let error = campaign_role_material(
         &AuthenticatedActor {
             session_id: "core-session".into(),
+            person: false,
         },
         &role_request("spec.gather", "campaign:foreign-campaign"),
         &e.store,
@@ -245,6 +250,7 @@ fn task_dispatch_descendant_can_resume_campaign_role_with_proven_lineage() {
     let first = campaign_role_material(
         &AuthenticatedActor {
             session_id: "core-session".into(),
+            person: false,
         },
         &request,
         &e.store,

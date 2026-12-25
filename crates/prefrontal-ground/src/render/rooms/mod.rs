@@ -1,32 +1,6 @@
 use chrono::{SecondsFormat, TimeZone, Utc};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
-
-pub const OP_TOOL: &str = "rooms.tool";
-pub const OP_TOOL_VIEW: &str = "rooms.tool_view";
-pub const OP_WAIT_STEP: &str = "rooms.wait_step";
-
-pub const OPERATIONS: [(&str, ManagementOperationKind); 3] = [
-    (OP_TOOL, ManagementOperationKind::Mutate),
-    (OP_TOOL_VIEW, ManagementOperationKind::Query),
-    (OP_WAIT_STEP, ManagementOperationKind::Query),
-];
-
-pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderError {
@@ -294,16 +268,6 @@ const TRANSCRIPT_ONE_LINE_CHARS: usize = 80;
 pub const CONTEXT_POST_CAP: usize = 3;
 /// Posts one paged read returns, so an older range reads in full.
 pub const PAGE_POST_CAP: usize = TRANSCRIPT_FULL_CAP;
-
-pub fn dispatch(method: &str, input: &Value) -> Result<Value, RenderError> {
-    if method != OP_TOOL_VIEW {
-        return Err(RenderError {
-            code: "unknown_method",
-            message: format!("unknown method '{method}'"),
-        });
-    }
-    Ok(json!({ "rendered_text": render(input)? }))
-}
 
 pub fn render(input: &Value) -> Result<String, RenderError> {
     match string_field(input, "operation")? {

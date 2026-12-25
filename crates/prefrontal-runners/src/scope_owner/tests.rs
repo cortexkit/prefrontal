@@ -832,13 +832,7 @@ async fn head_bind_proof_hash_is_emitted_only_for_advertised_readers_and_logs_ar
         fixture.add_head("agent_head", "opencode", "ses_head");
         let seed_port = Arc::new(FakePort::default());
         fixture.owner(&seed_port).sync_once(10).await;
-        let material = crate::scope_bind_proof::BindProofMaterial::mint().unwrap();
-        let proof = serde_json::to_value(&material.proof)
-            .unwrap()
-            .as_str()
-            .unwrap()
-            .to_owned();
-        fixture.sql(&format!("UPDATE session_scope SET scope_epoch=scope_epoch+1, bind_proof_sha256='{}' WHERE agent_id='agent_head'", material.sha256), &[]);
+        fixture.sql(&format!("UPDATE session_scope SET scope_epoch=scope_epoch+1, bind_proof_sha256='{PROOF_SHA256}' WHERE agent_id='agent_head'"), &[]);
         let lines = Arc::new(Mutex::new(Vec::new()));
         let port = Arc::new(FakePort::default().reply(refused("invalid_scope")));
         let owner = fixture
@@ -855,15 +849,14 @@ async fn head_bind_proof_hash_is_emitted_only_for_advertised_readers_and_logs_ar
             .unwrap();
         assert_eq!(
             head.bind_proof_sha256.as_deref(),
-            supported.then_some(material.sha256.as_str())
+            supported.then_some(PROOF_SHA256)
         );
-        assert!(!serde_json::to_string(records).unwrap().contains(&proof));
         let captured = lines.lock().unwrap();
         assert!(
             !captured.is_empty(),
             "the refusal must exercise the log sink"
         );
-        assert!(!captured.iter().any(|line| line.contains(&proof)));
+        assert!(!captured.iter().any(|line| line.contains(PROOF_SHA256)));
     }
 }
 

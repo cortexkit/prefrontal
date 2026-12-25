@@ -292,7 +292,7 @@ fn broca_samples_concurrency_pause_and_fifteen_minute_reprobe() {
         daemon.set_send_error(Some(body.clone()));
         assert_eq!(send_refusal_prompt(&rt, id, key, false).await, DispatchOutcome::OutcomeUnknown);
         let start = 1_794_700_030_000 - 3 * 24 * 60 * 60_000;
-        let consumer = rt.work.llm_runner_consumer_for_substrate(worker_substrate(&rt.store.get_task(id).unwrap().unwrap())).await.unwrap();
+        let consumer = rt.work.llm_runner_consumer_for_substrate(worker_substrate(&rt.store.get_task(id).unwrap().unwrap()).unwrap()).await.unwrap();
         let clock = Arc::new(std::sync::atomic::AtomicI64::new(start));
         let sender = rt.work.llm_runner_effect_executor(consumer).with_account_retry_clock_for_test(clock.clone());
         make_refused_send_due(&rt, id);
@@ -475,7 +475,7 @@ fn thalamus_session_retention_worker_retries_once_at_deletion() {
         rt.reconcile_substrate_intent(&intent, delete_after - 1, &ReconcileBackoff::default()).await;
         assert_eq!(daemon.sends().len(), 1);
 
-        let consumer = rt.work.llm_runner_consumer_for_substrate(worker_substrate(&task)).await.unwrap();
+        let consumer = rt.work.llm_runner_consumer_for_substrate(worker_substrate(&task).unwrap()).await.unwrap();
         let clock = Arc::new(std::sync::atomic::AtomicI64::new(delete_after));
         let sender = rt.work.llm_runner_effect_executor(consumer).with_account_retry_clock_for_test(clock);
         let mut payload: Value = serde_json::from_str(&intent.payload_json).unwrap();
@@ -876,7 +876,7 @@ fn mason_account_outage_reprobes_every_fifteen_minutes_without_replacing_the_sen
         let retry = chrono::DateTime::from_timestamp_millis(reset).unwrap()
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         assert_eq!(pause.reason, format!("Paused automatically: no model account can take it (account_limit_exhausted). Prefrontal asks routing again every 15 minutes, and at {retry} at the latest, and resumes it in the same session as soon as an account is free."));
-        let consumer = rt.work.llm_runner_consumer_for_substrate(worker_substrate(&before)).await.unwrap();
+        let consumer = rt.work.llm_runner_consumer_for_substrate(worker_substrate(&before).unwrap()).await.unwrap();
         let clock = Arc::new(std::sync::atomic::AtomicI64::new(start));
         let sender = rt.work.llm_runner_effect_executor(consumer).with_account_retry_clock_for_test(clock.clone());
         for attempt in 1..=2 {

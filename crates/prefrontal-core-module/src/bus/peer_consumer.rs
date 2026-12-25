@@ -197,10 +197,6 @@ macro_rules! peer_consumer_manager_tests_items {
                 queue(&rt, &good_id, "pm_good_residence", "high", "deliver this");
                 rt.recover_inbox_on_boot();
                 CapturedSender::elapse_quiet_window(&rt);
-                prefrontal_core::ask::store::AskStore::record(rt.store.as_ref(), &serde_json::from_value(serde_json::json!({
-                    "requestID":"ask-residence-projection", "recipientKind":"user", "askerSessionID":"bad-residence", "question":"Continue?", "askedAt":100,
-                })).unwrap()).unwrap();
-                assert_eq!(rt.store.board_agent_health(&bad_id).unwrap().open_asks.len(), 1);
                 let db = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
                 let table = if rt.store.is_agent_identity_cut() { "agent_residence" } else { "agent" };
                 assert_eq!(db.execute(&format!("UPDATE {table} SET residence_address_json='{{}}' WHERE agent_id=?1"), [&bad_id]).unwrap(), 1);
@@ -208,10 +204,9 @@ macro_rules! peer_consumer_manager_tests_items {
                 let agents = rt.wake_agents(false).expect("one malformed address must not abort the durable roster");
                 assert!(agents.iter().any(|agent| agent.agent_id == good_id));
                 assert!(!agents.iter().any(|agent| agent.agent_id == bad_id));
-                // An agent board stays readable without a valid residence, but cannot show the session's asks or authorize its tools.
+                // An agent board stays readable without a valid residence, but cannot authorize its tools.
                 let (_, board) = rt.store.board_agent_state_with_change_seq(&bad_id, 100).unwrap();
                 assert_eq!(board.agent_id, bad_id);
-                assert!(rt.store.board_agent_health(&bad_id).unwrap().open_asks.is_empty());
                 assert!(rt.store.authorize_board_tool_show(&prefrontal_core::rooms::RoomIdentity::new("pi", "bad-residence")).is_err());
                 assert!(rt.store.board_agent_state_with_change_seq(&good_id, 100).is_ok());
 

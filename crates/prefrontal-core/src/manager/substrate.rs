@@ -1,7 +1,7 @@
 //! Worker-substrate identity helpers.
 //!
-//! OpenCode remains the default substrate for every existing task. A task only records a
-//! non-OpenCode substrate when the launcher explicitly opts into another worker harness.
+//! A task records the runner that owns its session. Tasks that ended before runners
+//! existed ran on the old OpenCode plugin and record none; they are only read.
 
 use serde::{Deserialize, Serialize};
 
@@ -89,11 +89,8 @@ pub const BROCA_SUBSTRATE_OWNER: &str = "substrate:broca";
 pub const PI_SUBSTRATE_OWNER: &str = "substrate:pi";
 
 /// The worker harness that owns a background task's child session.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkerSubstrate {
-    #[default]
-    Opencode,
     #[serde(rename = "broca")]
     Broca,
     #[serde(rename = "pi")]
@@ -102,35 +99,28 @@ pub enum WorkerSubstrate {
     ThalamusOpencode,
 }
 
-/// Name used by owner-routing helpers for non-OpenCode substrate owners.
+/// Name used by owner-routing helpers for substrate owners.
 pub type SubstrateKind = WorkerSubstrate;
 
 impl WorkerSubstrate {
-    /// Parse a launcher/store token. Missing or empty tokens mean the historical OpenCode path.
+    /// Parse a stored token. A missing one, or the `opencode` a few early rows carry, is a
+    /// worker that ended before runners existed.
     pub fn parse(token: Option<&str>) -> Option<Self> {
         match token.map(str::trim).filter(|s| !s.is_empty()) {
-            None => Some(Self::Opencode),
-            Some("opencode") => Some(Self::Opencode),
             Some("broca") => Some(Self::Broca),
             Some("pi") => Some(Self::Pi),
             Some("thalamus-opencode") => Some(Self::ThalamusOpencode),
-            Some(_) => None,
+            _ => None,
         }
     }
 
-    /// Persisted token for an explicitly recorded substrate. OpenCode normally stores NULL.
+    /// The persisted token.
     pub fn as_db_str(self) -> &'static str {
         match self {
-            Self::Opencode => "opencode",
             Self::Broca => "broca",
             Self::Pi => "pi",
             Self::ThalamusOpencode => "thalamus-opencode",
         }
-    }
-
-    /// Whether this substrate is the historical OpenCode host path.
-    pub fn is_opencode(self) -> bool {
-        matches!(self, Self::Opencode)
     }
 
     /// Whether the worker uses the shared llm-runner lifecycle rather than host RPCs.
@@ -138,19 +128,9 @@ impl WorkerSubstrate {
         matches!(self, Self::Broca | Self::ThalamusOpencode)
     }
 
-    /// Thalamus OpenCode workers use OpenCode's model-routing rules; this
-    /// mapping does not change the Thalamus carrier module.
-    pub fn routing_substrate(self) -> Self {
-        match self {
-            Self::ThalamusOpencode => Self::Opencode,
-            other => other,
-        }
-    }
-
     /// The stable owner-provider id for a task on this substrate.
-    pub fn owner_provider_id(self, requested_provider_id: &str) -> String {
+    pub fn owner_provider_id(self) -> String {
         match self {
-            Self::Opencode => requested_provider_id.to_string(),
             Self::Broca => BROCA_SUBSTRATE_OWNER.to_string(),
             // Thalamus uses the Broca owner id to enter the shared llm-runner
             // lifecycle; the task's stored substrate selects the carrier module.
@@ -224,23 +204,10 @@ mod tests {
             serde_json::to_string(&WorkerSubstrate::ThalamusOpencode).unwrap(),
             "\"thalamus-opencode\""
         );
-        assert_eq!(
-            WorkerSubstrate::ThalamusOpencode.routing_substrate(),
-            WorkerSubstrate::Opencode
-        );
         assert!(WorkerSubstrate::ThalamusOpencode.is_llm_runner());
-        assert_eq!(
-            WorkerSubstrate::parse(None),
-            Some(WorkerSubstrate::Opencode)
-        );
-        assert_eq!(
-            WorkerSubstrate::parse(Some("")),
-            Some(WorkerSubstrate::Opencode)
-        );
-        assert_eq!(
-            WorkerSubstrate::parse(Some("opencode")),
-            Some(WorkerSubstrate::Opencode)
-        );
+        for ended_before_runners in [None, Some(""), Some("opencode")] {
+            assert_eq!(WorkerSubstrate::parse(ended_before_runners), None);
+        }
         assert_eq!(
             WorkerSubstrate::parse(Some("broca")),
             Some(WorkerSubstrate::Broca)
@@ -271,10 +238,7 @@ mod tests {
             Some(WorkerSubstrate::Broca)
         );
         assert_eq!(is_substrate_owner(PI_SUBSTRATE_OWNER), None);
-        assert_eq!(
-            WorkerSubstrate::Pi.owner_provider_id("ignored"),
-            PI_SUBSTRATE_OWNER
-        );
+        assert_eq!(WorkerSubstrate::Pi.owner_provider_id(), PI_SUBSTRATE_OWNER);
         assert_eq!(is_substrate_owner("prefrontal-host:abc"), None);
     }
 }

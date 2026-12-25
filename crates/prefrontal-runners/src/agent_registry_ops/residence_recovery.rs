@@ -61,7 +61,7 @@ fn recover_at<T: ResidenceEnvironment, P: Deref<Target = T>>(
     Ok(recovered)
 }
 
-pub(super) fn expire_prepared(
+fn expire_prepared(
     store: &AlfonsoCoreStore,
     flip: &ResidenceFlipRow,
     now: i64,

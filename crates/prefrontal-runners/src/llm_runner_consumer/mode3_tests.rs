@@ -73,10 +73,6 @@ fn mode3_states_decode_and_preserve_their_terminal_causes() {
         )
         .unwrap();
         assert_eq!(outcome.state, expected);
-        assert_eq!(
-            oneshot_failure_route_outcome(&format!("{state}: {cause}")),
-            crate::routing_wire::RouteOutcome::Interrupted
-        );
     }
 }
 

@@ -2,27 +2,13 @@
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_RENDER: &str = "peer.render";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
-    [(OP_RENDER, ManagementOperationKind::Query)];
 
 const INBOX_AUTHORITY_TRAILER: &str = "Authoritative for peer messages accepted after 2026-08-28; system notices, room invites, and wake digests are not listed here.";
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
+    method == OP_RENDER
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

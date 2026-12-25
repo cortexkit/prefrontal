@@ -20,7 +20,6 @@ impl ManagerRuntime {
             Arc::new(StaticResidenceDrivers::new()),
             quarantine,
         )
-        .with_session_service(Arc::new(self.session_service()))
         .with_runner_source_probe(Arc::new(move |agent, source, deadline| {
             let runtime = runtime
                 .upgrade()

@@ -1,11 +1,7 @@
 use crate::render_examples;
 use prefrontal_core_module::rooms_render;
 
-use std::fs;
-use std::path::Path;
-
 use serde_json::{json, Value};
-use subc_protocol::manifest::ManagementOperationKind;
 
 #[test]
 fn room_examples_render_byte_for_byte() {
@@ -26,54 +22,10 @@ fn room_examples_render_byte_for_byte() {
         ],
         &[],
     ) {
-        let reply = rooms_render::dispatch(rooms_render::OP_TOOL_VIEW, &example.input)
+        let text = rooms_render::render(&example.input)
             .unwrap_or_else(|error| panic!("{} failed to render: {error:?}", example.id));
-        example.check_text(reply["rendered_text"].as_str().unwrap());
+        example.check_text(&text);
     }
-}
-
-#[test]
-fn room_renderer_owns_its_wire_operations() {
-    assert!(rooms_render::handles(rooms_render::OP_TOOL));
-    assert!(rooms_render::handles(rooms_render::OP_TOOL_VIEW));
-    assert!(rooms_render::handles(rooms_render::OP_WAIT_STEP));
-    assert!(!rooms_render::handles("rooms.read"));
-    let operations = rooms_render::operations();
-    assert_eq!(operations.len(), 3);
-    assert_eq!(operations[0].kind, ManagementOperationKind::Mutate);
-    assert_eq!(operations[1].kind, ManagementOperationKind::Query);
-    assert_eq!(operations[2].kind, ManagementOperationKind::Query);
-}
-
-#[test]
-fn room_registration_and_host_wait_boundary_hold() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let dispatch = fs::read_to_string(root.join("crates/prefrontal-core-module/src/dispatch.rs"))
-        .expect("dispatch.rs must be readable");
-    assert!(dispatch.contains("rooms_render::handles(method)"));
-    let manifest =
-        fs::read_to_string(root.join("crates/prefrontal-core-module/src/dispatch/manifest.rs"))
-            .expect("dispatch/manifest.rs must be readable");
-    assert!(manifest.contains("ops.extend(rooms_render::operations())"));
-
-    let manager =
-        fs::read_to_string(root.join("crates/prefrontal-core-module/src/manager_runtime.rs"))
-            .expect("manager_runtime.rs must be readable");
-    for operation in [
-        rooms_render::OP_TOOL,
-        rooms_render::OP_TOOL_VIEW,
-        rooms_render::OP_WAIT_STEP,
-    ] {
-        assert!(
-            !manager.contains(operation),
-            "room render operation {operation} must not enter ManagerRuntime::handles()"
-        );
-    }
-
-    let module = fs::read_to_string(root.join("crates/prefrontal-ground/src/render/rooms/mod.rs"))
-        .expect("room renderer must be readable");
-    assert!(!module.contains("hasUserMessageSince"));
-    assert!(!module.contains("AbortSignal"));
 }
 
 /// The served view states how far the cursor still sits behind head once the
@@ -82,9 +34,7 @@ fn room_registration_and_host_wait_boundary_hold() {
 #[test]
 fn served_view_states_distance_behind_head_after_the_offered_ack() {
     let mut input = render_examples::example("rooms", "actionable_present").input;
-    let at_head =
-        rooms_render::dispatch(rooms_render::OP_TOOL_VIEW, &input).expect("render at head");
-    let at_head_text = at_head["rendered_text"].as_str().expect("rendered_text");
+    let at_head_text = rooms_render::render(&input).expect("render at head");
     assert!(
         at_head_text.contains("ack_through=6"),
         "the fixture offers an ack at the rendered head: {at_head_text}"
@@ -97,9 +47,7 @@ fn served_view_states_distance_behind_head_after_the_offered_ack() {
     input["view"]["snapshot"]["headSeq"] = json!(20);
     input["view"]["more_available"] = json!(true);
     input["view"]["posts_behind"] = json!(13);
-    let behind =
-        rooms_render::dispatch(rooms_render::OP_TOOL_VIEW, &input).expect("render behind head");
-    let behind_text = behind["rendered_text"].as_str().expect("rendered_text");
+    let behind_text = rooms_render::render(&input).expect("render behind head");
     assert!(
         behind_text.contains("ack_through=6"),
         "the offered ack is still the rendered head: {behind_text}"
@@ -134,10 +82,7 @@ fn backlog_view(first: i64, last: i64, text: impl Fn(i64) -> String) -> Value {
 }
 
 fn rendered(input: &Value) -> String {
-    rooms_render::dispatch(rooms_render::OP_TOOL_VIEW, input).expect("render")["rendered_text"]
-        .as_str()
-        .expect("rendered_text")
-        .to_string()
+    rooms_render::render(input).expect("render")
 }
 
 /// A leave the operator caused reads differently from one the member chose,

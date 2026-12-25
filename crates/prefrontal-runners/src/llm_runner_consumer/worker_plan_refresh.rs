@@ -801,7 +801,7 @@ impl LlmRunnerEffectExecutor {
                     task.session_id.as_deref() == Some(session)
                         && task.task_state.as_deref() == Some("running")
                         && task.recovery_state != "terminal"
-                        && crate::work_run_state::worker_substrate(task).is_llm_runner()
+                        && crate::work_run_state::runs_on_llm_runner(task)
                         && &task.worker_placement() == placement
                         && &self.placement() == placement
                 })

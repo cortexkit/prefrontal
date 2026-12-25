@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use prefrontal_core::rooms::types::RoomIdentity;
 use prefrontal_core_module::agent_identity_consumer::{IdentityBinding, IdentityPull, PullError};
-use prefrontal_core_module::agent_identity_relay::{self, IdentityRelay, RelayFailure};
+use prefrontal_core_module::agent_identity_relay::{IdentityRelay, RelayFailure};
 use prefrontal_core_module::agent_registry_ops as ops;
 use prefrontal_core_module::manager_runtime::{
     finish_agent_identity_zero_import, run_agent_identity_zero_import, ManagerRuntime,
@@ -98,11 +98,6 @@ impl IdentityBinding for Script {
                 })
         })
     }
-}
-fn admitted(mut v: Value) -> Value {
-    v["callerHarness"] = json!("opencode");
-    v["callerSession"] = json!("operator");
-    v
 }
 fn imported(n: i64, inc: &str) -> Value {
     json!({"agents_imported":n,"claims_imported":n,"incarnation":inc,"generation":7})
@@ -284,10 +279,7 @@ async fn auto_adopt_keeps_unverified_refusals_and_other_failures_closed() {
         let r = Rig::new();
         let s = prefrontal_core_store::open_cut_migrated_for_tests(&r.descriptor).unwrap();
         let link = Script::new(vec![Err(failure)]);
-        let error = run_agent_identity_zero_import(&s, &link).await.unwrap_err();
-        if error.upstream_code.as_deref() == Some("import_already_done") {
-            assert!(error.message.contains("agent.adopt_cutover"));
-        }
+        run_agent_identity_zero_import(&s, &link).await.unwrap_err();
         assert_eq!(link.count(), 1);
         assert_eq!(
             s.agent_identity_cutover_state().unwrap(),
@@ -505,7 +497,7 @@ fn fault_seams_binary_accepts_fenced_scratch_with_nested_tmpdir() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn awaiting_import_is_named_but_import_and_adopt_remain_reachable() {
+async fn awaiting_import_is_named_but_import_remains_reachable() {
     let r = Rig::new();
     let cut = Arc::new(r.cut());
     r.operator(&cut);
@@ -544,42 +536,4 @@ async fn awaiting_import_is_named_but_import_and_adopt_remain_reachable() {
             .as_deref(),
         Some("import_already_done")
     );
-    let mut snap = snapshot("agent_00000001", 7, INC);
-    let mut operator = snap.agents[0].clone();
-    operator.agent_id = "agent_000000ff".into();
-    operator.name = "Operator".into();
-    operator.role = AgentRole::Head;
-    operator.project_id = Some("operator-project".into());
-    snap.agents.push(operator);
-    let link = Script::new(vec![Ok(json!(snap.clone())), Ok(json!(snap))]);
-    let bad = agent_identity_relay::dispatch(
-        &cut,
-        &link,
-        ops::OP_ADOPT_CUTOVER,
-        admitted(json!({"expected_incarnation":"fedcba9876543210"})),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(
-        bad.detail.unwrap(),
-        json!({"expected_incarnation":"fedcba9876543210","observed_incarnation":INC})
-    );
-    let params = admitted(json!({"expected_incarnation":INC}));
-    let reply = agent_identity_relay::dispatch(&cut, &link, ops::OP_ADOPT_CUTOVER, params.clone())
-        .await
-        .unwrap();
-    drop(manager);
-    drop(cut);
-    let cut = r.cut();
-    assert_eq!(
-        agent_identity_relay::dispatch(&cut, &link, ops::OP_ADOPT_CUTOVER, params)
-            .await
-            .unwrap(),
-        reply
-    );
-    assert_eq!(link.count(), 2);
-    run_agent_identity_zero_import(&cut, &already)
-        .await
-        .unwrap();
-    assert_eq!(already.count(), 1);
 }

@@ -656,7 +656,7 @@ impl prefrontal_core_module::projects_consumer::ProjectsConsumer for FakeBindAut
 fn agent_project_ids_bypass_route_scope_and_reach_registry_authority() {
     assert!(!route_project_scope_applies("agent.create"));
     assert!(!route_project_scope_applies("agent.list"));
-    assert!(route_project_scope_applies("work.deps"));
+    assert!(route_project_scope_applies("work.executions"));
 }
 
 #[test]
@@ -666,47 +666,22 @@ fn policy_project_ids_are_domain_data_never_route_scope_claims() {
     // intended consumer. The shared test vectors can't catch this, because they pin
     // params, not bindings.
     assert!(!route_project_scope_applies("policy.resolve"));
-    assert!(!route_project_scope_applies("policy.park"));
     assert!(!route_project_scope_applies("policy.set"));
-    assert!(route_project_scope_applies("work.deps"));
+    assert!(route_project_scope_applies("work.executions"));
 }
 
 #[test]
-fn work_delegations_is_a_query_served_by_manager_runtime_and_the_boot_breaker() {
-    let operation = manager_manifest_operations()
-        .into_iter()
-        .find(|operation| {
-            operation.name == prefrontal_core_module::work_delegations::OP_DELEGATIONS
-        })
-        .expect("work.delegations manifest entry");
-    assert!(matches!(
-        operation.kind,
-        subc_protocol::manifest::ManagementOperationKind::Query
-    ));
-    assert!(ManagerRuntime::handles(
-        prefrontal_core_module::work_delegations::OP_DELEGATIONS
-    ));
-    assert!(breaker_allows_method(
-        prefrontal_core_module::work_delegations::OP_DELEGATIONS
-    ));
-}
-
-#[test]
-fn harness_delivery_operations_have_exact_kinds_and_manager_handles() {
+fn harness_delivery_receipt_has_its_kind_and_manager_handle() {
     use subc_protocol::manifest::ManagementOperationKind;
-    for (name, kind) in [
-        ("delivery.still_current", ManagementOperationKind::Query),
-        ("delivery.receipt", ManagementOperationKind::Mutate),
-    ] {
-        let operations = manager_manifest_operations();
-        let matches = operations
-            .iter()
-            .filter(|op| op.name == name)
-            .collect::<Vec<_>>();
-        assert_eq!(matches.len(), 1);
-        assert_eq!(matches[0].kind, kind);
-        assert!(ManagerRuntime::handles(name));
-    }
+    let name = "delivery.receipt";
+    let operations = manager_manifest_operations();
+    let matches = operations
+        .iter()
+        .filter(|op| op.name == name)
+        .collect::<Vec<_>>();
+    assert_eq!(matches.len(), 1);
+    assert_eq!(matches[0].kind, ManagementOperationKind::Mutate);
+    assert!(ManagerRuntime::handles(name));
 }
 
 #[test]
@@ -1171,11 +1146,6 @@ async fn former_marker_matches_an_ordinary_unstamped_route_on_the_wire() {
         let mut replies = Vec::new();
         for (method, params, code) in [
             (
-                "manager.prompt",
-                json!({"backgroundTaskId":"acc_1","prompt":"deny","callerSession":"ses_head"}),
-                "unauthorized_caller",
-            ),
-            (
                 "artifact.create",
                 json!({"callerSession":"ses_head","kind":"link","title":"proof","mime":"text/html","url":"https://example.com/proof"}),
                 "plain_connection_refused",
@@ -1501,7 +1471,6 @@ async fn delivery_full_request_vectors_reach_the_route_handler() {
         ))
         .await;
     let order = [
-        "request.still-current.json",
         "request.receipt-outcome-unknown.json",
         "request.receipt-withdrawn.json",
         "request.receipt-host-exited-resolution.json",
@@ -1535,9 +1504,7 @@ async fn delivery_full_request_vectors_reach_the_route_handler() {
         } else {
             assert_eq!(reply.header.ty, FrameType::Response, "{name}: {body}");
         }
-        if name == "request.still-current.json" {
-            assert_eq!(body["result"]["current"], true, "{name}: {body}");
-        } else if name != "request.receipt-unknown-reason.json" {
+        if name != "request.receipt-unknown-reason.json" {
             assert_eq!(body["result"]["ok"], true, "{name}: {body}");
         }
     }
@@ -1570,29 +1537,6 @@ fn activate_empty_identity_registry(handler: &CoreHandler, root: &Path) {
         .store
         .replace_agent_identity_snapshot(&snapshot, epoch, 9_000)
         .unwrap();
-}
-
-#[tokio::test]
-async fn gather_wait_status_full_request_vectors_reach_the_route_handler() {
-    let (handler, _) = initialized_handler_at();
-    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
-    let route = module
-        .bind_route(full_request_route_bind(
-            207,
-            "pi",
-            "pi-session",
-            subc_protocol::Principal::Direct,
-        ))
-        .await;
-
-    for (name, request) in core_request_vectors("gather-wait-status-requests-v1") {
-        let corr = module.send_request(route, request).await;
-        let reply = module.read_reply(route, corr).await;
-        assert_eq!(reply.header.ty, FrameType::Response, "{name}");
-        let body: Value = serde_json::from_slice(&reply.body).unwrap();
-        assert!(body.get("result").is_some(), "{name}: {body}");
-    }
-    module.shutdown().await;
 }
 
 #[tokio::test]
@@ -1793,56 +1737,6 @@ async fn attribution_read_acknowledges_only_the_tracker_and_never_rewinds() {
         assert_eq!(acknowledged, expected_ack, "route {channel} after {after}");
     }
     module.shutdown().await;
-}
-
-#[test]
-fn agent_for_host_session_is_a_query_in_manifest_and_manager_dispatch() {
-    let name = prefrontal_core_module::agent_sync::OP_FOR_HOST_SESSION;
-    assert!(ManagerRuntime::handles(name));
-    let operations = manager_manifest_operations();
-    let matches: Vec<_> = operations
-        .iter()
-        .filter(|operation| operation.name == name)
-        .collect();
-    assert_eq!(matches.len(), 1);
-    assert_eq!(
-        matches[0].kind,
-        subc_protocol::manifest::ManagementOperationKind::Query
-    );
-}
-
-#[tokio::test]
-async fn agent_for_host_session_admits_direct_readers() {
-    let handler = initialized_handler();
-    let state = handler.state().unwrap();
-    let direct = RouteContext {
-        carrier: Some(subc_protocol::Principal::Direct),
-        principal: Some("direct".into()),
-        ..RouteContext::from_project_stamp(
-            PathBuf::from("/retained/origin"),
-            "pi".into(),
-            "native-session".into(),
-            RouteSurface::Management,
-            1,
-            ProjectStampOutcome::Resolved {
-                project_id: "pj-scoped".into(),
-                via: ProjectResolveVia::Registered,
-            },
-            1,
-            false,
-        )
-    };
-    let method = prefrontal_core_module::agent_sync::OP_FOR_HOST_SESSION;
-    let params = json!({"harness":"pi","session":"native-session"});
-    check_scoped_carrier_operation(&state, Some(&direct), method, &params).unwrap();
-    assert_eq!(
-        state
-            .manager
-            .dispatch_with_scope(None, method, params)
-            .await
-            .unwrap(),
-        json!({"agent_id":null})
-    );
 }
 
 #[tokio::test]
@@ -2926,9 +2820,9 @@ fn unstamped_ask_get_does_not_trust_request_identity() {
             assert!(error.starts_with(code), "{error}");
         }
     }
-    for operation in ["work.deps", "ask.list_pending_for_user"] {
+    for operation in ["work.executions", "ask.list_pending_for_user"] {
         let params = json!({
-            "toID": "wi_absent", "harness": "opencode", "session": "ses_host", "callerSession": "ses_host",
+            "workItemID": "wi_absent", "harness": "opencode", "session": "ses_host", "callerSession": "ses_host",
             "callerIsPrimary": true, "args": {"verb": "show"}, "nowMs": 4_102_444_800_000_i64,
         });
         check_scoped_carrier_operation(&state, Some(&plugin), operation, &params).unwrap();
@@ -3496,7 +3390,7 @@ async fn dispatch_session_scope_case(method: &str, params: Value, tool: bool) {
         }
         state.manager.set_identity_relay(Arc::new(AdmittedRelay));
     }
-    if tool || method == "ask.append_context" {
+    if tool {
         dispatch::dispatch("ask.record", json!({"requestID":"scope-ask","askerSessionID":"ses_caller","directory":"/tmp","question":"Proceed?","recipientKind":"user","askedAt":1000}), &state.store, None).unwrap();
     }
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
@@ -3587,7 +3481,6 @@ async fn board_dispatch_requires_session_scope() {
 
 #[tokio::test]
 async fn ask_append_dispatch_requires_session_scope() {
-    dispatch_session_scope_case("ask.append_context", json!({"callerHarness":"opencode","callerSession":"ses_caller","requestID":"scope-ask","text":"management context"}), false).await;
     dispatch_session_scope_case(
         "ask",
         json!({"action":"append","request_id":"scope-ask","text":"tool context"}),
@@ -3990,14 +3883,6 @@ async fn scoped_worker_ask_reads_and_append_keep_own_authority_and_internal_disp
             .with_scope(stamp),
         )
         .await;
-    let corr = module.send_request(handle, serde_json::to_vec(&json!({"method":"ask.append_context","params":{"callerSession":"alfonso:ses_worker","requestID":"ask-worker","text":"worker context"}})).unwrap()).await;
-    let reply = module.read_reply(handle, corr).await;
-    assert_eq!(
-        reply.header.ty,
-        FrameType::Response,
-        "{}",
-        String::from_utf8_lossy(&reply.body)
-    );
     for method in ["agent.rename", "agent.update_tag"] {
         let corr = module
             .send_request(
@@ -4430,13 +4315,7 @@ async fn session_state_unbound_callers_cannot_supply_identity_in_any_family() {
 #[tokio::test]
 async fn session_state_alias_spoofing_is_refused_in_every_family() {
     let (handler, route) = session_state_fixture("opencode", true).await;
-    for method in [
-        "board.render",
-        "rooms.create",
-        "rooms.tool",
-        "rooms.wait_step",
-        "rooms.read",
-    ] {
+    for method in ["board.render", "rooms.create", "rooms.list", "rooms.read"] {
         for key in [
             "session",
             "sessionId",
@@ -6901,7 +6780,7 @@ async fn stamped_broca_head() -> StampedHead {
             workspace_id: None,
             iq: 100,
             eq: 90,
-            harness_override: Some(prefrontal_core::manager::substrate::WorkerSubstrate::Opencode),
+            harness_override: Some("opencode"),
             substrate_project_id: None,
         },
     );
@@ -6921,7 +6800,7 @@ async fn stamped_broca_head() -> StampedHead {
             "context": context,
             "correlation": {"session_id": "ses_head", "turn_id": "t1"},
         }),
-        Some("ses_head"),
+        crate::persona::wire::AuthenticatedActor::from_route_session(Some("ses_head")),
         Some(&project),
         Some(&catalog),
     );
@@ -7094,7 +6973,7 @@ async fn a_stamped_bind_serves_the_head_persona_and_digest_only_writes_no_serve(
 }
 
 #[tokio::test]
-async fn scoped_dispatch_preserves_owner_and_rendering_text_and_model_grants() {
+async fn scoped_dispatch_preserves_owner_and_rendering_text_grants() {
     let head = stamped_broca_head().await;
     let request = persona_request(json!({"provider": "anthropic", "id": "claude-opus-5"}));
     for module_id in [
@@ -7111,7 +6990,8 @@ async fn scoped_dispatch_preserves_owner_and_rendering_text_and_model_grants() {
             principal: Some(format!("reserved:{module_id}")),
             ..head.scoped.clone()
         };
-        for operation in ["tool.catalog", prefrontal_core_module::session_model::OP] {
+        {
+            let operation = "tool.catalog";
             let result =
                 check_scoped_carrier_operation(&head.state, Some(&route), operation, &request);
             assert_eq!(
@@ -7132,46 +7012,6 @@ async fn scoped_dispatch_preserves_owner_and_rendering_text_and_model_grants() {
                 .starts_with("system_text_agent_mismatch"));
         }
     }
-}
-
-#[tokio::test]
-async fn retained_runner_session_model_change_succeeds_on_the_management_route() {
-    use subc_client_rs::test_support::{FrameType, ModuleHarness};
-
-    let head = stamped_broca_head().await;
-    let handler = head._handler;
-    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
-    let runner = module
-        .bind_route(
-            RouteBindRequest::new(
-                RouteHandle::detached(950, 1),
-                RouteTarget::ManagementSurface {
-                    module_id: prefrontal_core::MODULE_ID.into(),
-                },
-                subc_protocol::BindIdentity::new("broca", &head.scoped.session),
-            )
-            .with_principal(head.scoped.carrier.unwrap())
-            .with_scope(head.scoped.scope.unwrap()),
-        )
-        .await;
-    let to = json!({"provider":"anthropic", "id":"claude-sonnet-5"});
-    let request = json!({
-        "method": "session.model_changed",
-        "params": {
-            "session": head.scoped.session,
-            "from": {"provider":"anthropic", "id":"claude-opus-5"},
-            "to": to,
-        }
-    });
-    let corr = module
-        .send_request(runner, serde_json::to_vec(&request).unwrap())
-        .await;
-    let reply = module.read_reply(runner, corr).await;
-    let body: Value = serde_json::from_slice(&reply.body).unwrap();
-    assert_eq!(reply.header.ty, FrameType::Response, "{body}");
-    assert_eq!(body["result"]["model"], to);
-    assert_eq!(body["result"]["recorded"], true);
-    module.shutdown().await;
 }
 
 /// A head's model may change outside core's plan (a Claude Code head's

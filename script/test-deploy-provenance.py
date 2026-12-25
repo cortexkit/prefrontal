@@ -21,7 +21,7 @@ class DeployProvenance(unittest.TestCase):
         # the deployment guard compares.
         for relative in (
             "crates/prefrontal-core-module/personas/alfonso/PERSONA.md",
-            "crates/prefrontal-core-module/role_base/wake.author/PERSONA.md",
+            "crates/prefrontal-core-module/role_base/sidekick.gather/PERSONA.md",
             "crates/prefrontal-core-module/role_base/mint.planner/PERSONA.md",
             "crates/prefrontal-core-module/role_base/mason/PERSONA.md",
         ):
@@ -440,7 +440,7 @@ else:
         directory, root, git, env, _, _, install_reported_commit = self.fixture()
         with directory:
             install_reported_commit(git("rev-parse", "HEAD"))
-            for role in ("wake.author", "mint.planner", "mason"):
+            for role in ("sidekick.gather", "mint.planner", "mason"):
                 (root / f"crates/prefrontal-core-module/role_base/{role}/PERSONA.md").write_text("changed role prompt\n")
             self.configure_successful_build(root, env)
             self.configure_signing_marker(root)
@@ -449,7 +449,7 @@ else:
                 env=env, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn("role prompts that go live with this deploy: mason mint.planner wake.author\n", result.stderr)
+            self.assertIn("role prompts that go live with this deploy: mason mint.planner sidekick.gather\n", result.stderr)
 
     def test_head_persona_change_restarts_and_verifies(self):
         directory, root, git, env, _, _, install_reported_commit = self.fixture()

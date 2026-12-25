@@ -281,7 +281,7 @@ mod tests {
                 .unwrap());
         }
         assert!(store
-            .mark_answer_delivered_by_at_revision("delivered", 6, "worker", None)
+            .mark_answer_delivered_at_revision("delivered", 6, None)
             .unwrap());
     }
 

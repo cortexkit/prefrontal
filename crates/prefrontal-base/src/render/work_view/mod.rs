@@ -3,7 +3,6 @@
 use crate::clock::{age_since, compact_duration};
 use crate::delivery_review::MutationEvidenceSummary;
 use serde_json::{json, Map, Value};
-use subc_protocol::manifest::ManagementOperationKind;
 
 mod fence_waits;
 mod routing;
@@ -46,14 +45,11 @@ fn omitted_brief_line(id: &str) -> String {
     )
 }
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 3] = [
-    (OP_RENDER_SCOPED_LIST, ManagementOperationKind::Query),
-    (OP_RENDER_SHOW, ManagementOperationKind::Query),
-    (OP_RENDER_VALUE, ManagementOperationKind::Query),
-];
-
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
+    matches!(
+        method,
+        OP_RENDER_SCOPED_LIST | OP_RENDER_SHOW | OP_RENDER_VALUE
+    )
 }
 
 /// Name the paths two slice fences share: at most three, joined with ", ",

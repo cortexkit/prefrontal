@@ -28,9 +28,9 @@ Fold generation: one member and room digest represented by persisted member fold
 - Runner room tools act as the authenticated head on the route, never a session named in the arguments. (`crates/prefrontal-core-module/src/runner_head_rooms.rs`)
 
 ### Wire operations
-- Wire mutations are `rooms.create`, `rooms.invite`, `rooms.rsvp`, `rooms.enter`, `rooms.join`, `rooms.leave`, `rooms.remove` (operator routes only), `rooms.post`, `rooms.signal`, `rooms.poll_open`, `rooms.poll_vote`, `rooms.poll_close`, `rooms.grant_stage`, `rooms.release_stage`, `rooms.agenda_advance`, `rooms.adjourn`, and `rooms.ack`. (`crates/prefrontal-core-module/src/dispatch/rooms/operations.rs`)
+- Wire mutations are `rooms.create`, `rooms.invite`, `rooms.join`, `rooms.leave`, `rooms.remove` (operator routes only), `rooms.post`, `rooms.signal`, `rooms.adjourn`, and `rooms.ack`. (`crates/prefrontal-core-module/src/dispatch/rooms/operations.rs`)
 - The person may choose `join_policy` when creating a room from an app. Existing open rooms remain open. No room limits membership count.
-- Wire queries are `rooms.read`, `rooms.read_for_user`, `rooms.list`, `rooms.list_for_user`, and `rooms.board`. (`crates/prefrontal-core-module/src/dispatch.rs`, `rooms::operations`)
+- Wire queries are `rooms.read`, `rooms.read_for_user`, `rooms.list`, and `rooms.list_for_user`. (`crates/prefrontal-core-module/src/dispatch.rs`, `rooms::operations`)
 
 ### Operator devices
 - Callosum's daemon-attested operator routes post, signal and acknowledge as the single human member `ck-operator:operator`, regardless of the phone or desktop installation. Ambient identity parameters cannot grant this authority; non-operator membership, signal and acknowledgement rules are unchanged. (`crates/prefrontal-core-module/src/main.rs` `stamp_session_state_caller`, `crates/prefrontal-core-module/src/dispatch.rs` `caller`)

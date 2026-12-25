@@ -684,16 +684,6 @@ pub struct BoardDetailOutcome {
     pub missing: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoardAskOutcome {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    #[serde(rename = "blockId")]
-    pub block_id: String,
-    pub seq: i64,
-}
-
 pub const BOARD_VERSIONS_MAX_SESSIONS: usize = 64;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -938,15 +928,6 @@ pub struct BoardWorkSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct BoardQuestionLeakInput {
-    #[serde(rename = "sendId")]
-    pub send_id: String,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
-    pub now: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct BoardEnforcementCountersInput {
     #[serde(default)]
     pub turn_final_questions_without_ask: i64,
@@ -964,16 +945,6 @@ pub struct BoardEnforcementCountersOutcome {
     pub seq: i64,
     /// False on a send-id replay, so the module does not re-nudge an old plugin request.
     pub question_leak_recorded: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BoardOpenAsk {
-    #[serde(rename = "requestID")]
-    pub request_id: String,
-    pub asked_at: i64,
-    pub urgency: String,
-    pub blocking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

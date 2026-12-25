@@ -354,7 +354,7 @@ async fn answered_or_cancelled_missing_first_deliveries_are_not_swept() {
                 Some(2000)
             );
         } else {
-            AskStore::mark_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 2000)
+            AskStore::mark_pending_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 2000)
                 .unwrap();
         }
         assert_eq!(rig.manager.redispatch_due_pushes(61_001).await, 0);
@@ -707,7 +707,8 @@ async fn a_delivery_planned_before_its_ask_settled_is_not_sent() {
         |id| rig.manager.store.get(id).unwrap(),
         |_, _| false,
     );
-    AskStore::mark_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 2000).unwrap();
+    AskStore::mark_pending_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 2000)
+        .unwrap();
     rig.manager.push_ask_transition(&plans[0], 3000).await;
     assert!(
         rig.transport.take().is_empty(),
@@ -725,7 +726,7 @@ struct SettlingTransport {
 impl PushTransport for SettlingTransport {
     fn submit<'a>(&'a self, submission: PushSubmission) -> PushFuture<'a, Value> {
         if submission.kind == PushKind::Delivery {
-            prefrontal_core::ask::store::AskStore::mark_canceled_by_request_id(
+            prefrontal_core::ask::store::AskStore::mark_pending_canceled_by_request_id(
                 self.store.as_ref(),
                 ASK_ID,
                 2000,
@@ -949,7 +950,8 @@ async fn a_settled_ask_is_never_retried() {
     set_presence(&rig, cortexkit_presence::Where::Computer);
     assert_eq!(rig.manager.redispatch_due_pushes(31_000).await, 0);
     assert_eq!(due_at(&rig, 331_000), 1);
-    AskStore::mark_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 32_000).unwrap();
+    AskStore::mark_pending_canceled_by_request_id(rig.manager.store.as_ref(), ASK_ID, 32_000)
+        .unwrap();
     rig.vault.down.store(false, Ordering::SeqCst);
     set_presence(&rig, cortexkit_presence::Where::Away);
     assert_eq!(rig.manager.redispatch_due_pushes(331_000).await, 0);

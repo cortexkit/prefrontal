@@ -4,6 +4,20 @@ use super::*;
 #[path = "sidekick_module_stop/route.rs"]
 mod sidekick_module_stop_route;
 
+/// Whether the module's manifest declares `method`.
+fn declared_operation(method: &str) -> bool {
+    static DECLARED: std::sync::LazyLock<std::collections::HashSet<String>> =
+        std::sync::LazyLock::new(|| served_operations().into_iter().map(|op| op.name).collect());
+    DECLARED.contains(method)
+}
+
+/// Entorhinal calls the catalog consumer over an internal service of its own,
+/// whose operations aren't in the manifest.
+fn catalog_consumer_request(route: Option<&RouteContext>, method: &str) -> bool {
+    method.starts_with("catalog_consumer.")
+        || route.is_some_and(|route| route.surface == RouteSurface::CatalogConsumer)
+}
+
 impl CoreHandler {
     /// Serve one management-surface request: everything core does with a request
     /// after the tool-call branch. It is a separate function, entered through a
@@ -29,11 +43,6 @@ impl CoreHandler {
             }
         };
 
-        if dispatch::TOOL_OPERATIONS.contains(&envelope.method.as_str()) {
-            let unknown = op_error::ManagerOpError::unknown(&envelope.method);
-            return error_outcome(unknown.code, unknown.message);
-        }
-
         if let Some(outcome) = entorhinal_routes::agent_data(
             &state,
             route_context.as_ref(),
@@ -43,6 +52,25 @@ impl CoreHandler {
         .await
         {
             return outcome;
+        }
+        // The dispatchers below also serve calls that a Fonso's own tools make by
+        // name. The wire reaches only what the manifest declares.
+        if !catalog_consumer_request(route_context.as_ref(), &envelope.method)
+            && !declared_operation(&envelope.method)
+        {
+            // The end-to-end harness has no other way to the tools' calls.
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(route) = route_context
+                .as_ref()
+                .filter(|_| prefrontal_campaign::campaign::scaffolding::diagnostics_enabled())
+            {
+                return match core_op(&state, route, &envelope.method, envelope.params).await {
+                    Ok(result) => result_outcome(result),
+                    Err(error) => error_body_outcome(error),
+                };
+            }
+            let unknown = op_error::ManagerOpError::unknown(&envelope.method);
+            return error_outcome(unknown.code, unknown.message);
         }
 
         if let Some(op) = app_operation::AppOperation::from_method(&envelope.method) {
@@ -81,11 +109,7 @@ impl CoreHandler {
             return refusal;
         }
 
-        if envelope.method.starts_with("catalog_consumer.")
-            || route_context
-                .as_ref()
-                .is_some_and(|route| route.surface == RouteSurface::CatalogConsumer)
-        {
+        if catalog_consumer_request(route_context.as_ref(), &envelope.method) {
             if !route_context
                 .as_ref()
                 .is_some_and(|route| route.surface == RouteSurface::CatalogConsumer)
@@ -261,20 +285,6 @@ impl CoreHandler {
                 Err(error) => error_body_outcome(error),
             };
         }
-        if envelope.method == prefrontal_core_module::scope_bind_proof::OP {
-            let caller = route_context.as_ref().map(|route| {
-                (
-                    route.harness.as_str(),
-                    route.session.as_str(),
-                    route.carrier.as_ref(),
-                )
-            });
-            return state
-                .manager
-                .dispatch_scope_register(envelope.params, caller)
-                .await
-                .map_or_else(error_body_outcome, result_outcome);
-        }
         if envelope.method == prefrontal_core_module::workspace_document::OP {
             let route = route_context.as_ref();
             return match state
@@ -356,33 +366,6 @@ impl CoreHandler {
                 .await
             {
                 Ok(result) => result_outcome(result),
-                Err(error) => error_body_outcome(error),
-            };
-        }
-        if prefrontal_core_module::scenario::handles(&envelope.method) {
-            let operator = route_context.as_ref().is_some_and(|route| {
-                route.scope.is_none() && operator_app_authority::operator_route(Some(route))
-            });
-            let result = match envelope.method.as_str() {
-                prefrontal_core_module::scenario::OP_DELIVER => {
-                    state
-                        .manager
-                        .scenario_deliver(envelope.params, operator)
-                        .await
-                }
-                prefrontal_core_module::scenario::OP_RESET => {
-                    state
-                        .manager
-                        .scenario_reset(envelope.params, operator)
-                        .await
-                }
-                prefrontal_core_module::scenario::OP_ROOM => {
-                    state.manager.scenario_room(envelope.params, operator)
-                }
-                _ => state.manager.scenario_calls(envelope.params, operator),
-            };
-            return match result {
-                Ok(value) => result_outcome(value),
                 Err(error) => error_body_outcome(error),
             };
         }
@@ -503,7 +486,6 @@ impl CoreHandler {
                     | prefrontal_core_module::flow_notice::RESOLVE
                     | prefrontal_core_module::flow_wait_resolve::OP
                     | "sink.status"
-                    | "flow.owner_notice"
                     | prefrontal_core_module::work_unsettled::OP
             )
         {
@@ -732,12 +714,6 @@ impl CoreHandler {
         if envelope.method == "ask.get" {
             stamp_ask_attachment_operator(&mut envelope.params, route_context.as_ref());
         }
-        if matches!(
-            envelope.method.as_str(),
-            "ask.supervisor_answer" | "ask.supervisor_escalate"
-        ) {
-            stamp_supervisor_ask_actor(&mut envelope.params, route_context.as_ref(), &state).await;
-        }
 
         stamp_ask_mutation_caller_identity(
             &envelope.method,
@@ -801,33 +777,6 @@ impl CoreHandler {
             return handle_llm_oneshot(ctx, envelope.params, Arc::clone(&state.manager), project)
                 .await;
         }
-        if matches!(envelope.method.as_str(), "knowhow.get" | "knowhow.search") {
-            let route = route_context.as_ref();
-            return knowhow_search_runtime::handle_knowhow_rpc(
-                envelope.method.trim_start_matches("knowhow."),
-                envelope.params,
-                route,
-                route.and_then(|route| tool_call_keepalive::sender(&ctx, route)),
-                ctx.cancelled(),
-                &state,
-                &self.inner.connection_file_path,
-            )
-            .await;
-        }
-        if matches!(
-            envelope.method.as_str(),
-            OP_GATHER_WAIT_STATUS | OP_GATHER_CANCEL
-        ) {
-            return match codemode_head_runtime::gather_op(
-                &state,
-                route_context.as_ref(),
-                &envelope.method,
-                envelope.params,
-            ) {
-                Ok(value) => result_outcome(value),
-                Err(error) => error_outcome(error.code, error.message),
-            };
-        }
 
         // Accepted-but-unreplied liveness: register EVERY data request for its handler's
         // lifetime (RAII: reply, error-reply, and panic unwind all clear it). The ticker WARNs
@@ -859,55 +808,34 @@ impl CoreHandler {
             };
         }
         if persona::wire::handles(&envelope.method) {
+            // The person is their own app's route, or a request the daemon just
+            // had them confirm. A Fonso speaks for itself only.
+            let person =
+                confirmed || operator_app_authority::operator_route(route_context.as_ref());
+            let actor = if person {
+                Some(persona::wire::AuthenticatedActor::person(
+                    route_context
+                        .as_ref()
+                        .map_or("", |route| route.session.as_str()),
+                ))
+            } else {
+                persona::wire::AuthenticatedActor::from_route_session(bound_session(
+                    route_context.as_ref(),
+                ))
+            };
             return result_outcome(
                 state
                     .manager
                     .dispatch_persona_with_project_async(
                         &envelope.method,
                         envelope.params,
-                        if confirmed {
-                            // The person confirmed this very request, so it needs no
-                            // scope behind its session. The ledger records that session.
-                            route_context.as_ref().map(|route| route.session.as_str())
-                        } else {
-                            bound_session(route_context.as_ref())
-                        },
+                        actor,
                         route_context.as_ref().and_then(|route| {
                             route.caller_project_from_stamp_or_unstamped_route().folder
                         }),
                     )
                     .await,
             );
-        }
-
-        if envelope.method == prefrontal_core_module::session_model::OP {
-            // Admission comes from the route's scope stamp and attested
-            // carrier only, never from the params (see `session_model`).
-            let route = route_context.as_ref();
-            let scope = |scope_ref: &str| {
-                state
-                    .store
-                    .session_scope_for_ref(scope_ref)
-                    .map_err(|error| error.to_string())
-            };
-            let gate = prefrontal_core_module::forwarding_provider::system_text::ScopeGate {
-                route: prefrontal_core_module::forwarding_provider::system_text::TextRoute {
-                    carrier: route.and_then(|route| route.carrier.as_ref()),
-                    stamp: route.and_then(|route| route.scope.as_ref()),
-                },
-                core_module_id: &self.inner.module_id,
-                scope: &scope,
-                rendering_carriers: &prefrontal_core_module::scope_owner::rendering_carriers,
-            };
-            return match prefrontal_core_module::session_model::dispatch(
-                &state.store,
-                &gate,
-                envelope.params,
-                now_ms() as i64,
-            ) {
-                Ok(result) => result_outcome(result),
-                Err(body) => error_body_outcome(body),
-            };
         }
 
         if envelope.method == prefrontal_core_module::agent_facts::OP {
@@ -920,23 +848,6 @@ impl CoreHandler {
                 now_ms() as i64,
             )
             .await
-            {
-                Ok(result) => result_outcome(result),
-                Err(error) => error_outcome(error.code, error.message),
-            };
-        }
-
-        if envelope.method == agent_registry_ops::OP_REBIND_MACHINE {
-            if let Err(error) = agent_registry_ops::require_primary_operator(
-                state.store.as_ref(),
-                route_context.as_ref().map(|route| route.session.as_str()),
-            ) {
-                return error_outcome(error.code, error.message);
-            }
-            return match state
-                .manager
-                .dispatch_agent_registry(&envelope.method, envelope.params)
-                .await
             {
                 Ok(result) => result_outcome(result),
                 Err(error) => error_outcome(error.code, error.message),
@@ -985,32 +896,19 @@ impl CoreHandler {
                 &envelope.method,
                 wake_params,
                 &state.store,
+                operator_app_authority::operator_route(route_context.as_ref()),
             ) {
                 Ok(result) => {
-                    if envelope.method == prefrontal_core_module::wake_ops::OP_CREATE {
-                        state
-                            .manager
-                            .rearm_recovery(RecoveryRearmSite::WakePolicyChange);
-                        if result.get("scheduleId").is_some() {
-                            state
-                                .manager
-                                .rearm_recovery(RecoveryRearmSite::WakeScheduleSet);
-                        }
-                        if result.get("pendingRegistration").is_some() {
-                            state
-                                .manager
-                                .rearm_recovery(RecoveryRearmSite::WakeRegistrationSet);
-                        }
-                    } else if envelope.method == prefrontal_core_module::wake_ops::OP_SCHEDULE_SET {
+                    policy_write_committed(state.as_ref());
+                    if result.get("scheduleId").is_some() {
                         state
                             .manager
                             .rearm_recovery(RecoveryRearmSite::WakeScheduleSet);
-                    } else if matches!(
-                        envelope.method.as_str(),
-                        prefrontal_core_module::wake_ops::OP_POLICY_SET
-                            | prefrontal_core_module::wake_ops::OP_POLICY_DELETE
-                    ) {
-                        policy_write_committed(state.as_ref());
+                    }
+                    if result.get("pendingRegistration").is_some() {
+                        state
+                            .manager
+                            .rearm_recovery(RecoveryRearmSite::WakeRegistrationSet);
                     }
                     result_outcome(result)
                 }
@@ -1036,15 +934,12 @@ impl CoreHandler {
                 policy_params,
                 &state.store,
                 projects.as_ref(),
+                operator_app_authority::operator_route(route_context.as_ref()),
             )
             .await
             {
                 Ok(result) => {
-                    if matches!(
-                        envelope.method.as_str(),
-                        prefrontal_core_module::policy_ops::OP_SET
-                            | prefrontal_core_module::policy_ops::OP_DELETE
-                    ) {
+                    if envelope.method == prefrontal_core_module::policy_ops::OP_SET {
                         policy_write_committed(state.as_ref());
                     }
                     result_outcome(result)
@@ -1164,61 +1059,12 @@ impl CoreHandler {
                     Err(error) => error_body_outcome(error),
                 };
             }
-            if envelope.method == prefrontal_core_module::work_delegations::OP_DELEGATIONS {
-                // The operator's device queries OTHER agents' delegations by
-                // design: on the daemon-attested fed-operator principal the
-                // subject params pass through untouched. Overwriting the selected
-                // agent's callerSession with the transport's own session would
-                // turn a correct request into a clean empty reply. Every other real
-                // bind keeps the anti-spoof overwrite: worker seats never query foreign scopes.
-                let operator_route = operator_app_authority::operator_route(route_context.as_ref());
-                if !operator_route {
-                    if let Some(object) = manager_params.as_object_mut() {
-                        stamp_transport_caller_identity(
-                            object,
-                            route_context.as_ref(),
-                            &["callerSession", "callerDirectory"],
-                        );
-                    }
-                }
-            } else if matches!(
-                envelope.method.as_str(),
-                "work.resolve_alias"
-                    | "work.list_scoped"
-                    | "work.show_composite"
-                    | "work.settle"
-                    | "work.rescore"
-                    | "work.integrate"
-                    | "work.unblock"
-            ) {
+            if matches!(envelope.method.as_str(), "work.settle" | "work.rescore") {
                 if let Some(object) = manager_params.as_object_mut() {
                     stamp_transport_caller_identity(
                         object,
                         route_context.as_ref(),
                         &["callerSession", "callerSessionID", "callerDirectory"],
-                    );
-                }
-            }
-            if envelope.method == "athena.consult" {
-                if let Some(object) = manager_params.as_object_mut() {
-                    stamp_transport_caller_identity(
-                        object,
-                        route_context.as_ref(),
-                        &["callerSession"],
-                    );
-                }
-            }
-            // wake.author resolves the caller's identity and inventory from the
-            // transport bind identity: caller-supplied identity fields are
-            // REMOVED first and replaced with the route's bound identity when
-            // one exists, so a caller cannot spoof identity. A route with no
-            // bound identity leaves the fields absent and the lane fails closed.
-            if envelope.method == "wake.author" {
-                if let Some(object) = manager_params.as_object_mut() {
-                    stamp_transport_caller_identity(
-                        object,
-                        route_context.as_ref(),
-                        &["callerHarness", "callerSession"],
                     );
                 }
             }
@@ -1317,19 +1163,15 @@ impl CoreHandler {
             };
         }
 
-        let knowhow_project_root = if envelope.method.starts_with("knowhow.")
-            || ask_method_needs_verified_root(&envelope.method)
-        {
+        let verified_root = if ask_method_needs_verified_root(&envelope.method) {
             route_context
                 .as_ref()
                 .and_then(|route| knowhow_route_root(route, &state.store))
         } else {
             None
         };
-        let route_identity_context = if envelope.method.starts_with("knowhow.")
-            || ask_method_needs_verified_root(&envelope.method)
-        {
-            knowhow_project_root.as_deref()
+        let route_identity_context = if ask_method_needs_verified_root(&envelope.method) {
+            verified_root.as_deref()
         } else {
             route_project_root.as_deref()
         };
@@ -1338,42 +1180,7 @@ impl CoreHandler {
         let route_binding_snapshot = route_context
             .as_ref()
             .and_then(RouteContext::binding_snapshot);
-        let workspace_roster = if envelope.method == "peer.list_peers" {
-            let Some(binding) = route_binding_snapshot.as_ref() else {
-                return error_outcome(
-                    "legacy_scope_unstamped",
-                    "the request has no addressed stamped route binding",
-                );
-            };
-            let scope = match agent_registry_ops::PeerListScope::parse(&envelope.params) {
-                Ok(scope) => scope,
-                Err(error) => return error_outcome(error.code, &error.message),
-            };
-            let projects = state.projects_consumer.load();
-            Some(
-                agent_registry_ops::peer_list_roster_for_project(
-                    state.store.as_ref(),
-                    projects.as_ref(),
-                    &binding.project_id,
-                    scope,
-                )
-                .await
-                .map(|mut roster| {
-                    // Each row says whether its agent is busy or idle, from the
-                    // readings core already holds in memory; no host is asked.
-                    roster.record_session_activity(|session| {
-                        state.manager.session_activity_reading(session)
-                    });
-                    roster
-                }),
-            )
-        } else {
-            None
-        };
-        if matches!(
-            envelope.method.as_str(),
-            "board.state" | "board.detail" | "board.versions"
-        ) {
+        if matches!(envelope.method.as_str(), "board.state" | "board.versions") {
             fleet_share::board::refresh_read(&state, &envelope);
             // A board read can render a board whose counter moved (tens of
             // milliseconds each) or wait for another reader's render of the
@@ -1506,13 +1313,6 @@ impl CoreHandler {
                 artifact_principal = Some(owner_session);
                 result
             })
-        } else if envelope.method == "work.rearm_slice" {
-            dispatch::dispatch_slice_rearm(
-                envelope.params,
-                &state.store,
-                route_identity_context,
-                &state.manager,
-            )
         } else if envelope.method == "board.update" {
             let admissions = prefrontal_base::heap_future::heap_future(|| {
                 fleet_share::board::admissions(&state, &envelope.params["ops"])
@@ -1538,7 +1338,7 @@ impl CoreHandler {
                 route_identity_context,
                 artifact_principal.as_deref(),
                 route_binding_snapshot,
-                workspace_roster.as_ref(),
+                None,
                 operator_app_authority::operator_app(route_context.as_ref()),
                 &verified_words,
                 Some(dispatch::ask::AskDispatchContext {
@@ -1550,9 +1350,6 @@ impl CoreHandler {
         };
         match dispatched {
             Ok(mut result) => {
-                if envelope.method == "ask.prompt_campaign" {
-                    result = finish_spec_refire(&state.manager, result).await;
-                }
                 if let Some(clock) = clock.as_mut() {
                     let version = phone_watch::snapshot_version(clock, &state.store);
                     phone_watch::stamp_ask_read(&mut result, &version);

@@ -22,24 +22,21 @@ use crate::task_lifecycle::work_settlement_items::settlement_effect_evidence;
 use crate::task_lifecycle::work_settlement_items::settlement_store_refusal;
 #[cfg(any(test, feature = "test-support"))]
 use crate::task_lifecycle::work_settlement_items::settlement_threads;
-use crate::task_lifecycle::work_settlement_items::settlement_worker_session_close_effect_id;
 use crate::task_lifecycle::work_settlement_items::SettlementGitInput;
 use crate::task_lifecycle::work_settlement_items::SettlementGitPlan;
 use crate::task_lifecycle::work_settlement_items::UndeclaredExecutionAttestation;
 use crate::task_lifecycle::work_settlement_items::WorkSettlementClaimGuard;
 use crate::task_lifecycle::work_settlement_items::{settlement_off_runtime, SettlementPhase};
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree::DerivedMergedChanges;
 use crate::worktree::TaskWorktree;
 use crate::worktree_runtime::service_items::append_removed_checkout_files;
-use crate::worktree_runtime::service_items::finalize_validate_worktree;
 use crate::worktree_runtime::service_items::leftovers_output_dir;
 use crate::worktree_runtime::service_items::settlement_uncarried_deletion_notes;
 use crate::worktree_runtime::service_items::uncarried_files_reclaim_hold;
 use crate::worktree_runtime::service_items::uncarried_files_retain_checkout;
 use crate::worktree_runtime::service_items::worktree_cleanup_completed;
-use crate::worktree_runtime::service_items::FinalizeVerdict;
 use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::campaign::CampaignStore;
 use prefrontal_core::manager::store::FinalizeDisposition;
@@ -47,7 +44,6 @@ use prefrontal_core::manager::store::WorktreeCasOutcome;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::task_state::TaskTransitionEvent;
 use prefrontal_core::manager::ManagerTaskStore;
-use prefrontal_core::manager::WorkerSubstrate;
 use prefrontal_core::work_graph::types::RestampWorkItemInput;
 use prefrontal_core::work_graph::types::SettleWorkItemInput;
 use prefrontal_core::work_graph::types::SliceWorkerDemand;
@@ -1362,13 +1358,6 @@ impl WorkService {
         {
             crate::persona::role::pin::store::release_spawn_session(session_id);
         }
-        // The finalized-worker reconciler also resumes session closure after a crash.
-        // Opening a host channel or waiting for its abort acknowledgement is cleanup,
-        // not a condition of the already-committed settlement.
-        let close_work = self.clone();
-        let close_task = finalized_task.clone();
-        let close_effect =
-            settlement_worker_session_close_effect_id(&work_id, &settled.operation_id);
         timing.phase("store_activity");
         let mut value = serde_json::to_value(settled)
             .map_err(|error| ManagerOpError::store(error.to_string()))?;
@@ -1429,18 +1418,6 @@ impl WorkService {
         // Start cleanup only after the reply is built, so its disk and store work
         // cannot compete with assembling the durable settlement receipt. The
         // finalized row remains the reclaim queue if core exits before scheduling.
-        if close_execution {
-            tokio::spawn(async move {
-                if let Err(error) = Box::pin(
-                    close_work.emit_finalized_worker_session_close(&close_task, close_effect),
-                )
-                .await
-                {
-                    eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: settled worker close deferred to recovery: {error:?}");
-                }
-            });
-        }
-        timing.phase("schedule_worker_session_close");
         if let Some(worktree) = parse_worktree(&finalized_task).filter(|_| close_execution) {
             if !uncarried_files_retain_checkout(self.ctx.store.as_ref(), &finalized_task) {
                 ports.schedule_worktree_removal(
@@ -1612,8 +1589,8 @@ impl WorkService {
             Some(format!(
                 "its completion stalled and contract-stall ask {ask} was waiting on the parent"
             ))
-        } else if let (WorkerSubstrate::Broca | WorkerSubstrate::ThalamusOpencode, Some(session)) = (
-            worker_substrate(task),
+        } else if let (true, Some(session)) = (
+            runs_on_llm_runner(task),
             task.session_id
                 .as_deref()
                 .filter(|session| !session.is_empty()),
@@ -2157,133 +2134,6 @@ impl WorkService {
             json!("review affected work state before any downstream dispatch")
         };
         Ok(value)
-    }
-
-    pub async fn task_lifecycle_finalize_op(
-        &self,
-        ports: &dyn WorkPorts,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
-        self.task_lifecycle_finalize_as(ports, params, None).await
-    }
-
-    pub async fn task_lifecycle_finalize_as(
-        &self,
-        ports: &dyn WorkPorts,
-        params: Value,
-        scorer_agent_id: Option<String>,
-    ) -> Result<Value, ManagerOpError> {
-        let task_id = req_str(&params, "backgroundTaskId")?;
-        let task = self
-            .ctx
-            .store
-            .get_task(&task_id)
-            .map_err(|e| ManagerOpError::store(e.to_string()))?
-            .ok_or_else(|| ManagerOpError {
-                code: "not_found",
-                message: format!("Background task not found: {task_id}"),
-            })?;
-
-        if let Some(check) = finalize_precondition(&task) {
-            return Ok(check);
-        }
-
-        let mut worktree_removal_scheduled = false;
-        if let Some(wt) = parse_worktree(&task) {
-            crate::execution_binding::verify(
-                ports.projects_consumer().as_ref(),
-                self.ctx.store.as_ref(),
-                &wt,
-                true,
-            )
-            .await?;
-            // Validation gate (cheap git metadata reads) on the blocking pool: resolve HEAD, refuse
-            // on uninspectable / uncommitted / unintegrated. Heavy REMOVAL is deferred to the
-            // background after the latch is set.
-            let wt_v = wt.clone();
-            let verdict = crate::call_keepalive::blocking::run_until_cancel(
-                crate::call_keepalive::work_sender(),
-                move || finalize_validate_worktree(&wt_v),
-            )
-            .await
-            .map_err(|e| ManagerOpError::store(format!("worktree validate join: {e}")))?;
-            if let FinalizeVerdict::Reject { code, error } = verdict {
-                return Ok(json!({ "ok": false, "code": code, "error": error }));
-            }
-
-            // Re-check after the validation awaits: a concurrent prompt could have revived the task,
-            // or another finalize/discard could have finalized it.
-            let recheck = self
-                .ctx
-                .store
-                .get_task(&task_id)
-                .map_err(|e| ManagerOpError::store(e.to_string()))?
-                .unwrap_or(task.clone());
-            if let Some(check) = finalize_precondition(&recheck) {
-                return Ok(check);
-            }
-            worktree_removal_scheduled = true;
-        }
-
-        // Latch finalized_at FIRST (unpromptable) before scheduling removal, so no prompt path can
-        // start a worker in a worktree about to be torn down. TERMINAL-GUARDED first-writer-wins:
-        // a concurrent follow-up (claim_follow_up flips terminal → running) must make this latch
-        // LOSE: the plain finalized_at-IS-NULL latch would stamp a running task and tear down its
-        // live worktree.
-        let now = now_ms();
-        match self
-            .ctx
-            .store
-            .mark_finalized_if_terminal(&task_id, FinalizeDisposition::Accept, now)
-            .map_err(|e| ManagerOpError::store(e.to_string()))?
-            .outcome
-        {
-            prefrontal_core::manager::store::FinalizeLatchOutcome::Latched => {}
-            prefrontal_core::manager::store::FinalizeLatchOutcome::AlreadyFinalized => {
-                return Ok(already_finalized_reply(
-                    &task,
-                    format!("Task already finalized: {task_id}"),
-                ));
-            }
-            prefrontal_core::manager::store::FinalizeLatchOutcome::RunChanged => {
-                return Ok(reviewed_run_changed());
-            }
-            prefrontal_core::manager::store::FinalizeLatchOutcome::TaskActive => {
-                return Ok(
-                    json!({ "ok": false, "code": "task_active", "error": format!("Task is no longer terminal (a follow-up revived it): {task_id}") }),
-                );
-            }
-        }
-        if let Some(session_id) = task.session_id.as_deref() {
-            crate::persona::role::pin::store::release_spawn_session(session_id);
-        }
-        // Older dispatch rows may not have been settled by the finalize transaction. This
-        // idempotent call repairs them and is also safe for rows settled by the transaction.
-        if let Some(campaign_id) = self
-            .ctx
-            .store
-            .settle_dispatch_accept(&task_id)
-            .map_err(|error| ManagerOpError::store(error))?
-        {
-            // Settlement can make blocked dependents ready. Kick their campaign now;
-            // the cadence recovery loop remains the crash backstop for this wake.
-            ports.kick_consult(campaign_id);
-        }
-        // Cancel any outstanding asks for the now-finalized task (it can no longer answer).
-        let _ = AskStore::mark_canceled_for_task(self.ctx.store.as_ref(), &task_id, now);
-
-        if let Some(wt) = parse_worktree(&task) {
-            ports.schedule_worktree_removal(&task_id, wt, task.worktree_version, true, "finalized");
-        }
-        let mut evaluation = Self::finalize_eval_input(&task, &params, "finalized", now);
-        evaluation.scorer_agent_id = scorer_agent_id;
-        self.record_task_evaluation(&evaluation);
-
-        Ok(json!({
-            "ok": true,
-            "backgroundTaskId": task_id,
-            "worktreeRemovalScheduled": worktree_removal_scheduled
-        }))
     }
 
     /// DISCARD a terminal task the primary does not want to keep (`background_finalize(reject)`,

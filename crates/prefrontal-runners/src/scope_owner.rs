@@ -353,13 +353,6 @@ pub trait ScopeSyncPort: Send + Sync {
     ) -> Result<Option<subc_protocol::scope::ScopeStamp>, ScopeCallError> {
         Ok(None)
     }
-    async fn scope_epoch(
-        &self,
-        _owner: Principal,
-        _scope_ref: String,
-    ) -> Result<Option<u64>, ScopeCallError> {
-        Ok(None)
-    }
     async fn scope_sync(
         &self,
         generation: u64,
@@ -397,15 +390,6 @@ impl ScopeSyncPort for ModuleHandle {
         ModuleHandle::scope_describe(self, owner, scope_ref)
             .await
             .map(|reply| reply.scope)
-    }
-    async fn scope_epoch(
-        &self,
-        owner: Principal,
-        scope_ref: String,
-    ) -> Result<Option<u64>, ScopeCallError> {
-        ModuleHandle::scope_describe(self, owner, scope_ref)
-            .await
-            .map(|reply| reply.scope_epoch)
     }
     async fn scope_apply(
         &self,
@@ -472,7 +456,6 @@ enum FullSyncCause {
     Reconnect,
     UncertainApply,
     ChangedProjection,
-    HeadEpoch,
     Partial,
 }
 
@@ -483,7 +466,6 @@ impl FullSyncCause {
             Self::Reconnect => "reconnect",
             Self::UncertainApply => "uncertain_apply",
             Self::ChangedProjection => "changed_projection",
-            Self::HeadEpoch => "head_epoch",
             Self::Partial => "partial",
         }
     }
@@ -1928,12 +1910,6 @@ pub trait RunScopeOwner: ReadinessOwner {
     ) -> Result<(std::path::PathBuf, Option<String>), String> {
         Err("routing project identity is unavailable".into())
     }
-    async fn register_head_scope(
-        &self,
-        _registration: crate::host_scope::ValidatedRegistration,
-    ) -> Result<crate::scope_bind_proof::RegisterReply, subc_protocol::ErrorBody> {
-        Err(crate::scope_bind_proof::unavailable())
-    }
     fn synced_view(&self) -> watch::Receiver<SyncedView>;
     fn scope_apply_supported(&self) -> bool;
     fn worker_runs_supported(&self) -> bool {
@@ -2118,12 +2094,6 @@ impl<P: ScopeSyncPort> RunScopeOwner for ScopeOwner<P> {
             .then_some(resolved.project_id)
             .filter(|id| subc_protocol::scope::validate_project_id(id).is_ok());
         Ok((workdir, project))
-    }
-    async fn register_head_scope(
-        &self,
-        registration: crate::host_scope::ValidatedRegistration,
-    ) -> Result<crate::scope_bind_proof::RegisterReply, subc_protocol::ErrorBody> {
-        ScopeOwner::register_head_scope(self, registration).await
     }
     fn synced_view(&self) -> watch::Receiver<SyncedView> {
         self.synced_view()

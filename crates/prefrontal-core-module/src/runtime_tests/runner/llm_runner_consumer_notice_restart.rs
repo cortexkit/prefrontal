@@ -232,6 +232,7 @@ fn fetch_mason_material(
         payload,
         Some(AuthenticatedActor {
             session_id: session.into(),
+            person: false,
         }),
         runtime.store.as_ref(),
     );

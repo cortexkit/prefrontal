@@ -181,7 +181,6 @@ impl ManagerRuntime {
                 prompt_target_classification_skips: _,
             #[cfg(test)]
                 reconcile_tick_hold: _,
-            worker_liveness_config: _,
             push_sender,
             push_auth,
             confirmation_push_locks: _,

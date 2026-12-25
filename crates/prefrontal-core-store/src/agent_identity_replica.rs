@@ -143,7 +143,7 @@ impl AlfonsoCoreStore {
             )
         })?;
         if !eligible {
-            return Err(CoreStoreError::new("zero_import_ineligible: registry ledger predates this open; use a verified operator source, or delete the never-served store only with uncut upstream, or agent.adopt_cutover with cut upstream".into()));
+            return Err(CoreStoreError::new("zero_import_ineligible: registry ledger predates this open; use a verified operator source, or delete the never-served store only with uncut upstream".into()));
         }
         let db: String = self.with_conn(|c| {
             c.query_row(
@@ -1315,6 +1315,7 @@ impl AlfonsoCoreStore {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn agent_identity_adoption(&self) -> Result<Option<AppliedPair>, CoreStoreError> {
         self.with_conn(|c|c.query_row("SELECT adopted_incarnation,adopted_generation FROM agent_identity_cutover WHERE singleton=1 AND adopted_incarnation IS NOT NULL",[],|r|Ok(AppliedPair {incarnation:r.get(0)?,generation:r.get(1)?})).optional())
     }
@@ -1345,7 +1346,7 @@ impl AlfonsoCoreStore {
                  FROM agent_identity_cutover WHERE singleton=1",
                 [request_key], |r| r.get(0),
             )?;
-            if !eligible { return Err(invalid("zero_import_ineligible: operator must use agent.adopt_cutover")); }
+            if !eligible { return Err(invalid("zero_import_ineligible")); }
             replace_snapshot_in_connection(&tx, snapshot, now)?;
             // Consuming eligibility and recording the adopted pair are atomic
             // with the first snapshot. Even an empty snapshot counts as served.
@@ -1379,31 +1380,6 @@ impl AlfonsoCoreStore {
         Ok(())
     }
 
-    /// Adoption and snapshot reconciliation are one commit, not a marker
-    /// inferred from the counts or from an import_already_done refusal.
-    pub fn adopt_agent_identity_snapshot(
-        &self,
-        snapshot: &IdentitySnapshot,
-        session: &str,
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        self.with_conn(|c| {
-            let tx=crate::board_generations::transaction(c)?;
-            let eligible:bool=tx.query_row("SELECT state='awaiting_import' AND adopted_incarnation IS NULL FROM agent_identity_cutover WHERE singleton=1",[],|r|r.get(0))?;
-            if !eligible { return Err(invalid("import_already_done")); }
-            let unsettled:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM agent_identity_import_enrollment WHERE retired_at_ms IS NULL AND (in_flight=1 OR coalesce(outcome_kind,'unknown') NOT IN ('refusal','not_sent')))",[],|r|r.get(0))?;
-            if unsettled { return Err(invalid("enrollment_mismatch")); }
-            replace_snapshot_in_connection(&tx,snapshot,now)?;
-            tx.execute("UPDATE agent_identity_cutover SET state='replica_ready',adopted_by_session=?1,adopted_incarnation=?2,adopted_generation=?3 WHERE singleton=1",params![session,snapshot.incarnation,snapshot.generation])?;
-            reconcile(&tx,now)?;
-            crate::session_scope::reconcile_worker_parents_tx(&tx,now)?;
-            tx.execute("UPDATE agent_identity_import_enrollment SET retired_at_ms=?1 WHERE retired_at_ms IS NULL",[now])?;
-            tx.execute("UPDATE agent_identity_relay SET completed_at_ms=?1 WHERE op='agent.import' AND completed_at_ms IS NULL",[now])?;
-            tx.execute("UPDATE agent_identity_cutover SET state='active' WHERE singleton=1",[])?;
-            tx.execute("UPDATE agent_identity_replica_state SET sync_epoch=sync_epoch+1 WHERE singleton=1",[])?;
-            tx.commit_at(now)
-        })
-    }
     pub fn activate_agent_identity_replica(&self, now: i64) -> Result<(), CoreStoreError> {
         self.activate_agent_identity_replica_with_pi_claims(&[], now)
     }
@@ -3851,7 +3827,7 @@ mod tests {
             .adopt_never_served_agent_identity_snapshot(&snap, &intent.request_key, epoch, 5)
             .unwrap_err()
             .message()
-            .contains("agent.adopt_cutover"));
+            .contains("zero_import_ineligible"));
         assert!(s.agent_identity_adoption().unwrap().is_none());
         assert!(s.agent_identity_import_enrollment().unwrap().is_some());
     }

@@ -13,23 +13,18 @@ use subc_protocol::session::{ModuleControlRequestFromModule, ModuleControlRespon
 use subc_protocol::{
     Flags, Frame, FrameType, ModuleHelloAckBody, ModuleHelloBody, Priority, PROTOCOL_VERSION,
 };
-use tokio::sync::{mpsc, Mutex as AsyncMutex};
+use tokio::sync::mpsc;
 
 pub mod workdir;
 
 pub struct DaemonPort {
     pub handler: ControlHandler,
     owner: RouteCtx,
-    incoming: AsyncMutex<mpsc::Receiver<OutboundFrame>>,
+    /// Held so the module's connection stays open.
+    _incoming: mpsc::Receiver<OutboundFrame>,
     capabilities: Vec<String>,
     pub syncs: Mutex<Vec<(Vec<ScopeRecord>, AcceptedSync)>>,
-    legacy_direct_head: bool,
     _supervisor: Supervisor,
-}
-
-pub struct BoundHost {
-    client: RouteCtx,
-    _incoming: mpsc::Receiver<OutboundFrame>,
 }
 
 pub fn context(id: u64) -> (RouteCtx, mpsc::Receiver<OutboundFrame>) {
@@ -69,16 +64,21 @@ impl DaemonPort {
         };
         status
     }
+    async fn scope_epoch(
+        &self,
+        owner: Principal,
+        scope_ref: String,
+    ) -> Result<Option<u64>, ScopeCallError> {
+        let reply = self
+            .rpc(ModuleControlRequestFromModule::ScopeDescribe { owner, scope_ref })
+            .await?;
+        let ModuleControlResponseToModule::ScopeDescribe { scope_epoch, .. } = reply else {
+            panic!("unexpected describe reply")
+        };
+        Ok(scope_epoch)
+    }
     async fn new() -> Arc<Self> {
         Self::with_wall_clock(None).await
-    }
-
-    /// Use the Direct carrier older core releases published to test how those
-    /// hosts open routes and hold an epoch with a bind proof from core.
-    async fn with_legacy_direct_head() -> Arc<Self> {
-        let mut port = Self::new().await;
-        Arc::get_mut(&mut port).unwrap().legacy_direct_head = true;
-        port
     }
 
     async fn with_wall_clock(clock: Option<Arc<std::sync::atomic::AtomicU64>>) -> Arc<Self> {
@@ -174,10 +174,9 @@ impl DaemonPort {
         Arc::new(Self {
             handler,
             owner,
-            incoming: AsyncMutex::new(incoming),
+            _incoming: incoming,
             capabilities: ack.subc_capabilities,
             syncs: Mutex::new(Vec::new()),
-            legacy_direct_head: false,
             _supervisor: supervisor,
         })
     }
@@ -216,90 +215,6 @@ impl DaemonPort {
         }
         Ok(reply)
     }
-
-    async fn open(
-        &self,
-        connection: u64,
-        selector: subc_protocol::scope::ScopeSelector,
-        reserved: bool,
-        root: &std::path::Path,
-    ) -> BoundHost {
-        self.open_as(
-            connection,
-            selector,
-            reserved.then_some(CORE),
-            root,
-            "ses_head",
-        )
-        .await
-    }
-
-    async fn open_as(
-        &self,
-        connection: u64,
-        selector: subc_protocol::scope::ScopeSelector,
-        carrier: Option<&str>,
-        root: &std::path::Path,
-        session: &str,
-    ) -> BoundHost {
-        let (client, mut rx) = context(connection);
-        let mut request = serde_json::json!({"op":"route.open", "target":{"kind":"tool_provider","module_id":CORE},
-            "identity":{"project_root":root,"harness":if carrier == Some("broca") { "runner" } else { "opencode" },"session":session},"scope":selector});
-        if let Some(carrier) = carrier {
-            request["consumer_identity"] = serde_json::json!({"module_id":carrier,"launch_nonce":if carrier == CORE { "core-nonce" } else { "broca-nonce" }});
-        }
-        let handler = self.handler.clone();
-        let opened = client.clone();
-        let task = tokio::spawn(async move {
-            handler
-                .handle_control_frame(&opened, frame(FrameType::Request, request))
-                .await
-                .unwrap()
-        });
-        let bind = tokio::time::timeout(Duration::from_secs(2), async {
-            let mut incoming = self.incoming.lock().await;
-            loop {
-                let frame = incoming
-                    .recv()
-                    .await
-                    .expect("module sink remains live")
-                    .frame;
-                if frame.header.ty == FrameType::Request {
-                    let body: Value = serde_json::from_slice(&frame.body).unwrap();
-                    if body["op"] == "route.bind" {
-                        break frame;
-                    }
-                }
-            }
-        })
-        .await
-        .expect("provider receives route.bind");
-        let ack = Frame::build(
-            FrameType::Response,
-            Flags::new(false, Priority::Passive, false),
-            0,
-            0,
-            bind.header.corr,
-            serde_json::to_vec(&subc_protocol::session::ModuleControlResponse::RouteBindAck {})
-                .unwrap(),
-        )
-        .unwrap();
-        self.handler
-            .handle_control_frame(&self.owner, ack)
-            .await
-            .unwrap();
-        let replies = task.await.unwrap();
-        assert!(replies.is_empty());
-        let reply = tokio::time::timeout(Duration::from_secs(2), rx.recv())
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(reply.frame.header.ty, FrameType::Response);
-        BoundHost {
-            client,
-            _incoming: rx,
-        }
-    }
 }
 
 #[async_trait]
@@ -317,31 +232,11 @@ impl ScopeSyncPort for Arc<DaemonPort> {
         };
         Ok(scope)
     }
-    async fn scope_epoch(
-        &self,
-        owner: Principal,
-        scope_ref: String,
-    ) -> Result<Option<u64>, ScopeCallError> {
-        let reply = self
-            .rpc(ModuleControlRequestFromModule::ScopeDescribe { owner, scope_ref })
-            .await?;
-        let ModuleControlResponseToModule::ScopeDescribe { scope_epoch, .. } = reply else {
-            panic!("unexpected describe reply")
-        };
-        Ok(scope_epoch)
-    }
     async fn scope_sync(
         &self,
         generation: u64,
-        mut scopes: Vec<ScopeRecord>,
+        scopes: Vec<ScopeRecord>,
     ) -> Result<AcceptedSync, ScopeCallError> {
-        if self.legacy_direct_head {
-            let [head] = scopes.as_mut_slice() else {
-                panic!("expected one legacy head");
-            };
-            assert_eq!(head.kind, ScopeKind::Head);
-            head.carriers.insert(0, bare(Principal::Direct));
-        }
         let sent = scopes.clone();
         let ModuleControlResponseToModule::ScopeSync {
             generation,
@@ -554,274 +449,6 @@ async fn released_daemon_expires_a_flow_read_child_without_core_cleanup() {
         }
     ));
     read.close().await;
-}
-
-#[tokio::test]
-async fn released_daemon_accepts_legacy_registration_without_a_hash_for_v1_only_readers() {
-    let (fixture, row) = registration_fixture("daemon-v1-reader");
-    let port = DaemonPort::with_legacy_direct_head().await;
-    assert!(port
-        .capabilities
-        .iter()
-        .any(|c| c == crate::scope_bind_proof::CAP_SCOPE_REPLACE_IF_IDLE_V1));
-    let capabilities = crate::scope_bind_proof::Capabilities::from_advertised(&[
-        crate::scope_bind_proof::CAP_SCOPE_BIND_PROOF_V1.into(),
-        crate::scope_bind_proof::CAP_SCOPE_REPLACE_IF_IDLE_V1.into(),
-    ]);
-    let mut owner = ScopeOwner::new(Arc::clone(fixture.store()), Arc::clone(&port), CORE)
-        .with_scope_apply_supported(true)
-        .with_bind_proof_supported(capabilities.bind_proof)
-        .with_replace_if_idle_supported(capabilities.replace_if_idle);
-    owner.coordinator = Arc::clone(&fixture.coordinator);
-    let reply = owner
-        .register_test_head_scope(
-            row.scope_ref.clone(),
-            row.scope_epoch,
-            Some(crate::scope_bind_proof::BindProofSupport::V1),
-        )
-        .await
-        .unwrap();
-    assert!(reply.bind_proof.is_none());
-    assert_eq!(
-        fixture
-            .store()
-            .head_scope_bind_proof_sha256(&row.scope_ref, reply.scope.scope_epoch)
-            .unwrap(),
-        None
-    );
-    let selector = subc_protocol::scope::ScopeSelector::new(
-        Principal::Reserved {
-            module_id: CORE.into(),
-        },
-        row.scope_ref.clone(),
-        Some(reply.scope.scope_epoch),
-    );
-    let host = port.open(10, selector, false, fixture.scratch.path()).await;
-    let refusal = owner
-        .register_test_head_scope(
-            row.scope_ref,
-            reply.scope.scope_epoch,
-            Some(crate::scope_bind_proof::BindProofSupport::V1),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(refusal.code, crate::scope_bind_proof::EPOCH_IN_USE);
-    port.handler
-        .cleanup_connection(host.client.connection_id)
-        .unwrap();
-}
-
-#[tokio::test]
-async fn released_daemon_refuses_live_host_rotation_and_allows_proofless_core_carriers() {
-    use crate::scope_bind_proof::{self, BindProofSupport, Capabilities};
-    use subc_protocol::scope::ScopeSelector;
-    let (fixture, row) = registration_fixture("daemon-bind-proof");
-    let port = DaemonPort::with_legacy_direct_head().await;
-    let capabilities = Capabilities::from_advertised(&port.capabilities);
-    assert!(
-        capabilities.replace_if_idle,
-        "released daemon must advertise atomic idle replacement"
-    );
-    assert!(
-        capabilities.bind_proof,
-        "this contract requires the reserved-carrier v2 exemption"
-    );
-    let mut owner = ScopeOwner::new(Arc::clone(fixture.store()), Arc::clone(&port), CORE)
-        .with_scope_apply_supported(true)
-        .with_bind_proof_supported(capabilities.bind_proof)
-        .with_replace_if_idle_supported(capabilities.replace_if_idle);
-    owner.coordinator = Arc::clone(&fixture.coordinator);
-    let legacy = owner
-        .register_test_head_scope(row.scope_ref.clone(), row.scope_epoch, None)
-        .await
-        .unwrap();
-    assert!(legacy.bind_proof.is_none());
-    assert_eq!(
-        fixture
-            .store()
-            .head_scope_bind_proof_sha256(&row.scope_ref, legacy.scope.scope_epoch)
-            .unwrap(),
-        None
-    );
-    let legacy_host = port
-        .open(
-            5,
-            ScopeSelector::new(
-                Principal::Reserved {
-                    module_id: CORE.into(),
-                },
-                row.scope_ref.clone(),
-                Some(legacy.scope.scope_epoch),
-            ),
-            false,
-            fixture.scratch.path(),
-        )
-        .await;
-    let refused_upgrade = owner
-        .register_test_head_scope(
-            row.scope_ref.clone(),
-            legacy.scope.scope_epoch,
-            Some(BindProofSupport::V1),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(refused_upgrade.code, scope_bind_proof::EPOCH_IN_USE);
-    assert_eq!(
-        fixture
-            .store()
-            .head_scope_bind_proof_sha256(&row.scope_ref, legacy.scope.scope_epoch)
-            .unwrap(),
-        None
-    );
-    port.handler
-        .cleanup_connection(legacy_host.client.connection_id)
-        .unwrap();
-    let first = owner
-        .register_test_head_scope(
-            row.scope_ref.clone(),
-            legacy.scope.scope_epoch,
-            Some(BindProofSupport::V1),
-        )
-        .await
-        .unwrap();
-    let proof = serde_json::to_value(&first).unwrap()["bind_proof"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let selector = ScopeSelector::new(
-        Principal::Reserved {
-            module_id: CORE.into(),
-        },
-        row.scope_ref.clone(),
-        Some(first.scope.scope_epoch),
-    );
-    let host = port
-        .open(
-            10,
-            selector
-                .clone()
-                .with_bind_proof(Some(proof.clone()))
-                .with_hold_presence(true),
-            false,
-            fixture.scratch.path(),
-        )
-        .await;
-    let _core = port
-        .open(
-            11,
-            selector.with_hold_presence(true),
-            true,
-            fixture.scratch.path(),
-        )
-        .await;
-    let old_hash = fixture
-        .store()
-        .head_scope_bind_proof_sha256(&row.scope_ref, first.scope.scope_epoch)
-        .unwrap();
-    let refusal = owner
-        .register_test_head_scope(
-            row.scope_ref.clone(),
-            first.scope.scope_epoch,
-            Some(BindProofSupport::V1),
-        )
-        .await
-        .unwrap_err();
-    assert_eq!(refusal.code, scope_bind_proof::EPOCH_IN_USE);
-    assert!(refusal.detail.is_none());
-    assert!(!serde_json::to_string(&refusal).unwrap().contains(&proof));
-    assert_eq!(
-        fixture
-            .store()
-            .head_scope_bind_proof_sha256(&row.scope_ref, first.scope.scope_epoch)
-            .unwrap(),
-        old_hash
-    );
-    port.handler
-        .cleanup_connection(host.client.connection_id)
-        .unwrap();
-    let next = owner
-        .register_test_head_scope(
-            row.scope_ref.clone(),
-            first.scope.scope_epoch,
-            Some(BindProofSupport::V1),
-        )
-        .await
-        .unwrap();
-    assert!(next.scope.scope_epoch > first.scope.scope_epoch);
-    assert_ne!(serde_json::to_value(next).unwrap()["bind_proof"], proof);
-}
-
-#[tokio::test]
-async fn direct_head_cannot_register_even_with_its_current_bind_proof() {
-    use crate::host_scope::validate_register;
-
-    let (fixture, row) = registration_fixture("daemon-refuse-direct-registration");
-    let port = DaemonPort::new().await;
-    let mut owner = ScopeOwner::new(Arc::clone(fixture.store()), Arc::clone(&port), CORE)
-        .with_scope_apply_supported(true)
-        .with_bind_proof_supported(true)
-        .with_replace_if_idle_supported(true);
-    owner.coordinator = Arc::clone(&fixture.coordinator);
-    let admit = |params| {
-        validate_register(
-            fixture.store(),
-            params,
-            Some(("opencode", "ses_head", Some(&Principal::Direct))),
-        )
-    };
-    let installed = owner
-        .register_test_head_scope(
-            row.scope_ref.clone(),
-            row.scope_epoch,
-            Some(crate::scope_bind_proof::BindProofSupport::V1),
-        )
-        .await
-        .unwrap();
-    let proof = serde_json::to_value(&installed.bind_proof.unwrap()).unwrap();
-    let store = fixture.store();
-    assert!(store.runner_head_binding("agent_head").unwrap().is_none());
-    let before = store
-        .session_scope_for_ref(&row.scope_ref)
-        .unwrap()
-        .unwrap();
-    let floor = store.session_scope_epoch_floor(&row.scope_ref).unwrap();
-    let hash = store
-        .head_scope_bind_proof_sha256(&row.scope_ref, before.scope_epoch)
-        .unwrap();
-    assert!(hash.is_some());
-    let syncs = port.syncs.lock().unwrap().len();
-    let mut request = json!({"harness":"opencode","session":"ses_head","bind_proof":"v1"});
-    assert_eq!(
-        admit(request.clone()).unwrap_err().code,
-        "scope_register_not_permitted"
-    );
-    request["previous_bind_proof"] = proof;
-    assert_eq!(
-        admit(request).unwrap_err().code,
-        "scope_register_not_permitted"
-    );
-    assert!(store
-        .pending_head_scope_registration(&row.scope_ref)
-        .unwrap()
-        .is_none());
-    assert_eq!(
-        store
-            .session_scope_for_ref(&row.scope_ref)
-            .unwrap()
-            .unwrap(),
-        before
-    );
-    assert_eq!(
-        store.session_scope_epoch_floor(&row.scope_ref).unwrap(),
-        floor
-    );
-    assert_eq!(
-        store
-            .head_scope_bind_proof_sha256(&row.scope_ref, before.scope_epoch)
-            .unwrap(),
-        hash
-    );
-    assert_eq!(port.syncs.lock().unwrap().len(), syncs);
 }
 
 #[tokio::test]

@@ -235,23 +235,6 @@ impl<'ast> Visit<'ast> for Census {
         syn::visit::visit_expr_tuple(self, expr);
     }
 
-    fn visit_expr_call(&mut self, expr: &'ast syn::ExprCall) {
-        if !self.operations
-            && expr
-                .func
-                .to_token_stream()
-                .to_string()
-                .ends_with("core_oneshot_route_input")
-        {
-            self.consumer_literals(expr.args.first().unwrap().to_token_stream());
-            self.record(
-                "oneshot",
-                expr.args.first().unwrap().to_token_stream().to_string(),
-            );
-        }
-        syn::visit::visit_expr_call(self, expr);
-    }
-
     fn visit_expr_method_call(&mut self, expr: &'ast syn::ExprMethodCall) {
         if !self.operations && expr.method == "consumer_models" {
             if let Some(consumer) = expr.args.first() {
@@ -377,7 +360,6 @@ fn consumer_census_reads_dynamic_and_panel_origins() {
             input.consumer = Some("mason".into());
             let stored = json!({"consumer":"prefrontal-core.mason"});
             let demand = vec![("consumer", json!("prefrontal-core.lab"))];
-            core_oneshot_route_input("core", None, vec![]);
         }
     "#,
     )
@@ -399,7 +381,6 @@ fn consumer_census_reads_dynamic_and_panel_origins() {
         "mason",
         "prefrontal-core.mason",
         "prefrontal-core.lab",
-        "core",
     ]
     .into_iter()
     .collect();
@@ -472,9 +453,6 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt:input:Some(\"prefrontal-core.athena.gather\".to_string())",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt:send:select_route",
         "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input:input:$stored",
-        "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan:oneshot:\"prefrontal-core.wake\"",
-        "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan:send:select_route_waiting",
-        "crates/prefrontal-core-module/src/manager_runtime.rs:core_oneshot_route_input:input:Some(consumer.to_string())",
         "crates/prefrontal-runners/src/routing_cooldown.rs::wire:route.select",
         // A group-less runner's continuation reads its existing account limit
         // with the stored consumer; it does not select a model again.
@@ -539,7 +517,6 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-campaign/src/consult/runtime/evidence.rs:enforce_include_intake_ceiling:consumer:prefrontal-core.athena",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_gather_attempt:consumer:prefrontal-core.athena.gather",
         "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt:consumer:prefrontal-core.athena.gather",
-        "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan:consumer:prefrontal-core.wake",
         "crates/prefrontal-core-module/src/scenario_routing.rs:scenario_route_input:consumer:prefrontal-core.scenario",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input:consumer:prefrontal-core.sidekick.explore",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input:consumer:prefrontal-core.sidekick.map",
@@ -625,7 +602,6 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
         "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcomes:operation:set_decision_outcome",
         "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcomes:operation:set_decision_outcome_with_provider",
         "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcomes:operation:set_seat_decision_outcome_with_provider",
-        "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan:operation:set_decision_outcome",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route:operation:set_decision_outcome",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route:operation:set_decision_outcome",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:settle_route:operation:set_decision_outcome",

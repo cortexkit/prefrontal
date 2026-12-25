@@ -6,7 +6,6 @@ pub mod athena_synthesizer;
 pub mod mason;
 pub mod spec_aggregator;
 pub mod spec_gather;
-pub mod wake_author;
 
 use super::RoleWaiverEntry;
 
@@ -17,7 +16,6 @@ pub fn all_entries() -> Vec<RoleWaiverEntry> {
         spec_aggregator::entry(),
         athena_panel_member::entry(),
         athena_synthesizer::entry(),
-        wake_author::entry(),
         mason::entry(),
     ]
 }

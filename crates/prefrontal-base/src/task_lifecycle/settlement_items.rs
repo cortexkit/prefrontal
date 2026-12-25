@@ -307,9 +307,3 @@ impl Drop for WorkSettlementClaimGuard {
         }
     }
 }
-
-/// A settlement operation is durable, so its close effect must be stable across a retried settle
-/// while remaining distinct for a later settlement of the same work item.
-pub fn settlement_worker_session_close_effect_id(item_id: &str, operation_id: &str) -> String {
-    format!("abort-work-settlement-{item_id}-{operation_id}")
-}

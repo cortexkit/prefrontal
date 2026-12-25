@@ -8,9 +8,8 @@ use crate::{
     core_context::CoreContext,
     inbox::{
         account_check::{AccountPoolReader, RoutingPoolReader},
-        activity::{ActivityRecovery, HeadActivityReader},
         release::ReleaseDriver,
-        scheduler::InboxScheduler,
+        scheduler::{InboxScheduler, SchedulerState},
     },
     inbox_service::InboxService,
     manager_runtime::ManagerRuntime,
@@ -28,7 +27,7 @@ impl ManagerRuntime {
     /// Ask Routing whether a model's accounts are all exhausted before the
     /// inbox retries a turn that ended for that reason. Call once, at startup.
     pub fn check_routing_before_inbox_retries(&self) {
-        self.inbox.activity_recovery().configure_account_gate(
+        self.inbox.scheduler_state().configure_account_gate(
             &self.store,
             Some(Arc::new(RoutingPoolReader::new(
                 self.core_ctx.connection_file.clone(),
@@ -46,16 +45,15 @@ fn compose_with_reader(
 ) -> Arc<InboxService> {
     let inbox = Arc::new(InboxService::new(Arc::clone(&ctx)));
     inbox
-        .activity_recovery()
+        .scheduler_state()
         .configure_account_gate(&ctx.store, reader, clock);
     inbox
 }
 
 pub(crate) async fn run_pass(
     store: &Arc<AlfonsoCoreStore>,
-    recovery: &ActivityRecovery,
+    state: &SchedulerState,
     tracker: &SessionActivityTracker,
-    reader: &dyn HeadActivityReader,
     scheduler: &Arc<InboxScheduler>,
     releases: Arc<ReleaseDriver>,
     subphase: &(impl Fn(&str) -> String + Sync),
@@ -65,17 +63,13 @@ pub(crate) async fn run_pass(
     Option<i64>,
     bool,
 ) {
-    run_pass_at(
-        store, recovery, tracker, reader, scheduler, releases, subphase, now_ms,
-    )
-    .await
+    run_pass_at(store, state, tracker, scheduler, releases, subphase, now_ms).await
 }
 
 async fn run_pass_at(
     store: &Arc<AlfonsoCoreStore>,
-    recovery: &ActivityRecovery,
+    state: &SchedulerState,
     tracker: &SessionActivityTracker,
-    reader: &dyn HeadActivityReader,
     scheduler: &Arc<InboxScheduler>,
     releases: Arc<ReleaseDriver>,
     subphase: &(impl Fn(&str) -> String + Sync),
@@ -106,7 +100,7 @@ async fn run_pass_at(
     let mut pass_deadline = None;
     let scheduled = match store_labelled(
         subphase("schedule"),
-        scheduler.run_pass_restoring_activity(recovery, tracker, reader, clock()),
+        scheduler.run_shared_pass(state, tracker, clock()),
     )
     .await
     {
@@ -121,13 +115,7 @@ async fn run_pass_at(
             0
         }
     };
-    match recovery.schedule_account_checks(
-        store,
-        scheduler,
-        &releases,
-        &account_candidates,
-        clock(),
-    ) {
+    match state.schedule_account_checks(store, scheduler, &releases, &account_candidates, clock()) {
         Ok(at) => next_due = next_due.into_iter().chain(at).min(),
         Err(error) => {
             failed = true;
@@ -157,8 +145,7 @@ mod tests {
                 HeadCatalogRefusalProof, HeadCatalogScope, HeadCatalogState,
                 HEAD_CATALOG_SNAPSHOT_VERSION,
             },
-            DndLayerKey, InboxAttempt, InboxContext, InboxResidence, InboxTarget,
-            RUNNER_HEAD_ADAPTER,
+            DndLayerKey, InboxAttempt, InboxContext, InboxTarget, RUNNER_HEAD_ADAPTER,
         },
         runner_head::{RunnerHeadAccountWait, RunnerHeadBinding, RunnerHeadObservation},
         ScratchDir,
@@ -173,7 +160,6 @@ mod tests {
                 test_support::{FakePoolReader, PoolRead},
                 PoolCheck,
             },
-            activity::HeadActivityReading,
             family_a::CoreTemplates,
             release::NoQuietHours,
             runner_wake::drive_targets,
@@ -202,15 +188,6 @@ mod tests {
 
         fn send(&self, attempt: &InboxAttempt) {
             self.0.send(attempt.clone()).unwrap();
-        }
-    }
-
-    struct NoHostReads;
-
-    #[async_trait::async_trait]
-    impl HeadActivityReader for NoHostReads {
-        async fn read(&self, _: &InboxResidence) -> Result<HeadActivityReading, String> {
-            panic!("the runner inbox should not probe a native host")
         }
     }
 
@@ -425,9 +402,8 @@ mod tests {
         async fn pass(&self) -> Option<i64> {
             let (_, policy, next, failed) = run_pass_at(
                 &self.store,
-                self.inbox.activity_recovery(),
+                self.inbox.scheduler_state(),
                 &self.tracker,
-                &NoHostReads,
                 &self.scheduler,
                 Arc::clone(&self.releases),
                 &str::to_owned,

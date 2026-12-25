@@ -1,59 +1,33 @@
-//! `wake.*` management ops: author and inspect wake-policy rows and schedule
-//! source instances over the scope ladder.
+//! `wake.create` commits one wake plan: a wake-policy row and, for a schedule,
+//! its schedule row.
 //!
 //! Authority is resolved from the caller's transport identity, stamped by the
-//! dispatch loop before these ops run (`callerHarness`/`callerSession`): a
-//! primary board session may write every scope, while any other caller must
+//! dispatch loop before the operation runs (`callerHarness`/`callerSession`): the
+//! person's own app may write every scope, while any other caller must
 //! resolve to exactly one live registry agent and may then write ONLY
 //! `scope_kind='agent'` rows keyed to itself. Callers that resolve to neither
-//! are refused fail-closed. Reads carry no authority requirement: effective
-//! policy with provenance is a read-only surface by design.
-//!
-//! Effective replies carry `{value, winning_scope, resolution}` per field so
-//! clients never recompute the ladder; `resolution` is the shared
-//! discriminator literal (the MCP exposure contract carries the same field
-//! with "ceiling_narrowing").
+//! are refused fail-closed.
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use prefrontal_core::wake_plan::{
     WakePlan, WakePlanPayloadKind, WakePlanScopeKind, WakePlanSourceKind, WakePlanUrgencyAction,
     WakePlanWhenKind,
 };
-use prefrontal_core_store::agent_registry::ResolveAgent;
-use prefrontal_core_store::wake_delivery::WakeFireAckOutcome;
 use prefrontal_core_store::wake_policy::{
-    parse_named_zone, resolve_effective_policy, CommitWakePlanInput, CreateWakeScheduleInput,
-    QuietWindow, ScopeStamp, UpsertWakePolicyInput, UrgencyAction, WakePayloadKind,
-    WakePolicyFilter, WakePolicyRow, WakePolicyStoreError, WakeScheduleCreator, WakeScheduleRow,
-    WakeScopeKind, WakeSourceKind, WakeWhenKind,
+    CommitWakePlanInput, CreateWakeScheduleInput, UpsertWakePolicyInput, UrgencyAction,
+    WakePayloadKind, WakePolicyStoreError, WakeScheduleCreator, WakeScopeKind, WakeSourceKind,
+    WakeWhenKind,
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 
-use crate::agent_registry_ops;
-
-pub const OP_POLICY_SET: &str = "wake.policy_set";
-pub const OP_POLICY_DELETE: &str = "wake.policy_delete";
-pub const OP_POLICY_LIST: &str = "wake.policy_list";
-pub const OP_EFFECTIVE: &str = "wake.effective";
-pub const OP_SCHEDULE_SET: &str = "wake.schedule_set";
-pub const OP_SCHEDULE_DELETE: &str = "wake.schedule_delete";
-pub const OP_FIRE_ACK: &str = "wake.fire_ack";
 pub const OP_CREATE: &str = "wake.create";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 8] = [
-    (OP_POLICY_SET, ManagementOperationKind::Mutate),
-    (OP_POLICY_DELETE, ManagementOperationKind::Mutate),
-    (OP_POLICY_LIST, ManagementOperationKind::Query),
-    (OP_EFFECTIVE, ManagementOperationKind::Query),
-    (OP_SCHEDULE_SET, ManagementOperationKind::Mutate),
-    (OP_SCHEDULE_DELETE, ManagementOperationKind::Mutate),
-    (OP_FIRE_ACK, ManagementOperationKind::Mutate),
-    (OP_CREATE, ManagementOperationKind::Mutate),
-];
+pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
+    [(OP_CREATE, ManagementOperationKind::Mutate)];
 
 pub fn handles(method: &str) -> bool {
     OPERATIONS.iter().any(|(name, _)| *name == method)
@@ -103,10 +77,6 @@ fn store_error(error: WakePolicyStoreError) -> WakeOpError {
     WakeOpError::new(code, error.to_string())
 }
 
-fn storage_failure(error: impl std::fmt::Display) -> WakeOpError {
-    WakeOpError::new("transient_storage_failure", error.to_string())
-}
-
 // ── caller identity ─────────────────────────────────────────────────────────
 
 /// The transport identity the dispatch loop stamped onto the request. Both
@@ -115,11 +85,16 @@ fn storage_failure(error: impl std::fmt::Display) -> WakeOpError {
 pub struct CallerStamp {
     pub harness: Option<String>,
     pub session: Option<String>,
+    /// The request came from the person's own app.
+    pub person: bool,
 }
 
-pub fn take_caller_stamp(params: &mut Value) -> CallerStamp {
+pub fn take_caller_stamp(params: &mut Value, person: bool) -> CallerStamp {
     let Some(object) = params.as_object_mut() else {
-        return CallerStamp::default();
+        return CallerStamp {
+            person,
+            ..CallerStamp::default()
+        };
     };
     // Remove first: a caller-supplied copy must never survive when the route
     // carries no bind identity to overwrite it with.
@@ -131,29 +106,27 @@ pub fn take_caller_stamp(params: &mut Value) -> CallerStamp {
     };
     let harness = take("callerHarness");
     let session = take("callerSession");
-    CallerStamp { harness, session }
+    CallerStamp {
+        harness,
+        session,
+        person,
+    }
 }
 
-/// Who is asking: a primary board session, exactly one live registry agent,
-/// or nobody the module can name.
+/// Who is asking: the person through their own app, exactly one live registry
+/// agent, or nobody the module can name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WakeCaller {
-    Primary { session: String },
+    Person { session: String },
     Agent { agent_id: String },
     Unauthenticated,
 }
 
 pub fn classify_caller(store: &AlfonsoCoreStore, stamp: &CallerStamp) -> WakeCaller {
-    if let Some(session) = stamp.session.as_deref() {
-        // The refusal message names the gated operation; classification only
-        // needs the verdict, so the specific refusal text is discarded here.
-        if agent_registry_ops::require_primary_operator_for(store, Some(session), "wake.operator")
-            .is_ok()
-        {
-            return WakeCaller::Primary {
-                session: session.to_owned(),
-            };
-        }
+    if stamp.person {
+        return WakeCaller::Person {
+            session: stamp.session.clone().unwrap_or_default(),
+        };
     }
     if let (Some(harness), Some(session)) = (stamp.harness.as_deref(), stamp.session.as_deref()) {
         if let Ok(Some(agent_id)) = store.find_live_agent_id_by_residence_session(harness, session)
@@ -174,7 +147,7 @@ pub fn authorize_scope_write(
     op: &str,
 ) -> Result<(), WakeOpError> {
     match caller {
-        WakeCaller::Primary { .. } => Ok(()),
+        WakeCaller::Person { .. } => Ok(()),
         WakeCaller::Agent { agent_id } => {
             if scope_kind == WakeScopeKind::Agent && scope_key == agent_id {
                 Ok(())
@@ -192,285 +165,18 @@ pub fn authorize_scope_write(
 
 pub fn created_by_stamp(caller: &WakeCaller) -> String {
     match caller {
-        WakeCaller::Primary { session } => format!("user:{session}"),
+        WakeCaller::Person { session } => format!("user:{session}"),
         WakeCaller::Agent { agent_id } => format!("agent:{agent_id}"),
         WakeCaller::Unauthenticated => String::new(),
     }
 }
 
-/// The author stamp a schedule row carries. A primary's session is an address
-/// that rots when the head rotates residence, so resolving `user:<session>` only
-/// against current residences would make project-scoped schedules unroutable.
-/// Resolve the primary's live agent while the session is current and stamp that
-/// agent as the author; keep the session form only when no agent resolves.
-pub fn schedule_author_stamp(store: &AlfonsoCoreStore, caller: &WakeCaller) -> String {
-    if let WakeCaller::Primary { session } = caller {
-        if let Ok(prefrontal_core_store::agent_registry::ResolveSessionAgent::Live(agent_id)) =
-            store.resolve_live_agent_id_by_session_id(session)
-        {
-            return format!("agent:{agent_id}");
-        }
-    }
-    created_by_stamp(caller)
-}
-
 // ── wire decoding ───────────────────────────────────────────────────────────
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum WireScopeKind {
-    Global,
-    Workspace,
-    Project,
-    Agent,
-}
-
-impl WireScopeKind {
-    fn into_store(self) -> WakeScopeKind {
-        match self {
-            Self::Global => WakeScopeKind::Global,
-            Self::Workspace => WakeScopeKind::Workspace,
-            Self::Project => WakeScopeKind::Project,
-            Self::Agent => WakeScopeKind::Agent,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum WireSourceKind {
-    Schedule,
-    ExternalEvent,
-    Condition,
-}
-
-impl WireSourceKind {
-    fn into_store(self) -> WakeSourceKind {
-        match self {
-            Self::Schedule => WakeSourceKind::Schedule,
-            Self::ExternalEvent => WakeSourceKind::ExternalEvent,
-            Self::Condition => WakeSourceKind::Condition,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum WireUrgencyAction {
-    Wake,
-    Piggyback,
-    Silent,
-}
-
-impl WireUrgencyAction {
-    fn into_store(self) -> UrgencyAction {
-        match self {
-            Self::Wake => UrgencyAction::Wake,
-            Self::Piggyback => UrgencyAction::Piggyback,
-            Self::Silent => UrgencyAction::Silent,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum WireWhenKind {
-    Cron,
-    Interval,
-    Instant,
-}
-
-impl WireWhenKind {
-    fn into_store(self) -> WakeWhenKind {
-        match self {
-            Self::Cron => WakeWhenKind::Cron,
-            Self::Interval => WakeWhenKind::Interval,
-            Self::Instant => WakeWhenKind::Instant,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum WirePayloadKind {
-    WakePrompt,
-    MintWork,
-}
-
-impl WirePayloadKind {
-    fn into_store(self) -> WakePayloadKind {
-        match self {
-            Self::WakePrompt => WakePayloadKind::WakePrompt,
-            Self::MintWork => WakePayloadKind::MintWork,
-        }
-    }
-}
 
 fn decode<T: DeserializeOwned>(params: Value, op: &str) -> Result<T, WakeOpError> {
     serde_json::from_value(params)
         .map_err(|error| WakeOpError::invalid(format!("{op} params: {error}")))
 }
-
-/// Scope coordinates arrive as two fields; validate them as one stamp. Global
-/// rows carry no key, every other scope requires one.
-fn decode_scope(
-    op: &str,
-    scope_kind: WireScopeKind,
-    scope_key: Option<String>,
-) -> Result<(WakeScopeKind, String), WakeOpError> {
-    let scope_kind = scope_kind.into_store();
-    let scope_key = scope_key.unwrap_or_default();
-    let global = scope_kind == WakeScopeKind::Global;
-    if global == scope_key.is_empty() {
-        Ok((scope_kind, scope_key))
-    } else if global {
-        Err(WakeOpError::invalid(format!(
-            "{op}: scope_key must be empty for scope_kind 'global'"
-        )))
-    } else {
-        Err(WakeOpError::invalid(format!(
-            "{op}: scope_key is required for scope_kind '{}'",
-            scope_kind.as_str()
-        )))
-    }
-}
-
-// ── wire encoding ───────────────────────────────────────────────────────────
-
-fn encode_policy_row(row: &WakePolicyRow) -> Value {
-    json!({
-        "policy_id": row.policy_id,
-        "scope_kind": row.scope_kind.as_str(),
-        "scope_key": row.scope_key,
-        "source_kind": row.source_kind.as_str(),
-        "source_key": row.source_key,
-        "urgency_action": row.urgency_action.map(UrgencyAction::as_str),
-        "min_interval_ms": row.min_interval_ms,
-        "coalesce_window_ms": row.coalesce_window_ms,
-        "debounce_ms": row.debounce_ms,
-        "debounce_cap_ms": row.debounce_cap_ms,
-        "quiet_start_local": row.quiet_start_local,
-        "quiet_end_local": row.quiet_end_local,
-        "quiet_zone": row.quiet_zone,
-        "break_through": row.break_through,
-        "created_by": row.created_by,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
-}
-
-fn encode_schedule_row(row: &WakeScheduleRow) -> Value {
-    // The payload is stored as canonical JSON text; serve it as structured
-    // data so clients never parse strings. A stored payload that fails to
-    // parse is a storage defect, surfaced as null rather than dropped.
-    let payload: Value = serde_json::from_str(&row.payload_json).unwrap_or(Value::Null);
-    json!({
-        "schedule_id": row.schedule_id,
-        "scope_kind": row.scope_kind.as_str(),
-        "scope_key": row.scope_key,
-        "when_kind": row.when_kind.as_str(),
-        "when_expr": row.when_expr,
-        "tz": row.tz,
-        "condition_ref": row.condition_ref,
-        "payload_kind": row.payload_kind.as_str(),
-        "payload": payload,
-        "mint_work_allowed": row.mint_work_allowed,
-        "created_by_kind": row.created_by_kind.as_str(),
-        "one_shot": row.one_shot,
-        "next_fire_at": row.next_fire_at,
-        "last_fired_at": row.last_fired_at,
-        "failed_at": row.failed_at,
-        "created_by": row.created_by,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-    })
-}
-
-fn encode_scope(scope: &ScopeStamp) -> Value {
-    json!({ "kind": scope.kind.as_str(), "key": scope.key })
-}
-
-/// One resolved field with its wire provenance: value, winning scope, and
-/// the resolution discriminator the resolver supplied.
-fn provenance(value: Value, winning_scope: Option<&ScopeStamp>, resolution: &str) -> Value {
-    json!({
-        "value": value,
-        "winning_scope": winning_scope.map(encode_scope),
-        "resolution": resolution,
-    })
-}
-
-// ── requests ────────────────────────────────────────────────────────────────
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PolicySetRequest {
-    scope_kind: WireScopeKind,
-    scope_key: Option<String>,
-    source_kind: WireSourceKind,
-    source_key: Option<String>,
-    urgency_action: Option<WireUrgencyAction>,
-    min_interval_ms: Option<i64>,
-    coalesce_window_ms: Option<i64>,
-    debounce_ms: Option<i64>,
-    debounce_cap_ms: Option<i64>,
-    quiet_start_local: Option<String>,
-    quiet_end_local: Option<String>,
-    quiet_zone: Option<String>,
-    break_through: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PolicyDeleteRequest {
-    policy_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PolicyListRequest {
-    scope_kind: Option<WireScopeKind>,
-    scope_key: Option<String>,
-    source_kind: Option<WireSourceKind>,
-    source_key: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EffectiveRequest {
-    agent_id: String,
-    source_kind: WireSourceKind,
-    source_key: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScheduleSetRequest {
-    tz: Option<String>,
-    scope_kind: WireScopeKind,
-    scope_key: Option<String>,
-    when_kind: WireWhenKind,
-    when_expr: String,
-    condition_ref: Option<String>,
-    payload_kind: WirePayloadKind,
-    payload: Map<String, Value>,
-    mint_work_allowed: Option<bool>,
-    one_shot: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ScheduleDeleteRequest {
-    schedule_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct FireAckRequest {
-    fire_id: String,
-}
-
-// ── op implementations ──────────────────────────────────────────────────────
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -479,279 +185,14 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn policy_set(
-    store: &AlfonsoCoreStore,
-    caller: &WakeCaller,
-    request: PolicySetRequest,
-) -> Result<Value, WakeOpError> {
-    let (scope_kind, scope_key) =
-        decode_scope(OP_POLICY_SET, request.scope_kind, request.scope_key)?;
-    authorize_scope_write(caller, scope_kind, &scope_key, OP_POLICY_SET)?;
-    if let Some(zone) = request.quiet_zone.as_deref() {
-        parse_named_zone(zone).map_err(|_| {
-            store_error(WakePolicyStoreError::InvalidQuietZone {
-                zone: zone.to_owned(),
-            })
-        })?;
-    }
-    let input = UpsertWakePolicyInput {
-        scope_kind,
-        scope_key,
-        source_kind: request.source_kind.into_store(),
-        source_key: request.source_key.unwrap_or_default(),
-        urgency_action: request.urgency_action.map(WireUrgencyAction::into_store),
-        min_interval_ms: request.min_interval_ms,
-        coalesce_window_ms: request.coalesce_window_ms,
-        debounce_ms: request.debounce_ms,
-        debounce_cap_ms: request.debounce_cap_ms,
-        quiet_start_local: request.quiet_start_local,
-        quiet_end_local: request.quiet_end_local,
-        quiet_zone: request.quiet_zone,
-        break_through: request.break_through,
-        created_by: created_by_stamp(caller),
-        now: now_ms(),
-    };
-    let row = store.upsert_wake_policy(&input).map_err(store_error)?;
-    Ok(json!({ "policy": encode_policy_row(&row) }))
-}
-
-fn policy_delete(
-    store: &AlfonsoCoreStore,
-    caller: &WakeCaller,
-    request: PolicyDeleteRequest,
-) -> Result<Value, WakeOpError> {
-    if request.policy_id.is_empty() {
-        return Err(WakeOpError::invalid(
-            "wake.policy_delete: policy_id is required",
-        ));
-    }
-    let row = store
-        .get_wake_policy(&request.policy_id)
-        .map_err(store_error)?
-        .ok_or_else(|| {
-            WakeOpError::new(
-                "unknown_policy",
-                format!("unknown policy_id '{}'", request.policy_id),
-            )
-        })?;
-    authorize_scope_write(caller, row.scope_kind, &row.scope_key, OP_POLICY_DELETE)?;
-    store
-        .delete_wake_policy(&request.policy_id)
-        .map_err(store_error)?;
-    Ok(json!({ "deleted": true, "policy_id": request.policy_id }))
-}
-
-fn policy_list(store: &AlfonsoCoreStore, request: PolicyListRequest) -> Result<Value, WakeOpError> {
-    let filter = WakePolicyFilter {
-        scope_kind: request.scope_kind.map(WireScopeKind::into_store),
-        scope_key: request.scope_key,
-        source_kind: request.source_kind.map(WireSourceKind::into_store),
-        source_key: request.source_key,
-    };
-    let rows = store.list_wake_policies(&filter).map_err(store_error)?;
-    Ok(json!({ "policies": rows.iter().map(encode_policy_row).collect::<Vec<_>>() }))
-}
-
-/// Build the resolution ladder: agent, then the agent's project, then the
-/// workspace that project is placed in, then global. The workspace rung comes
-/// from the project's placement (see `placement_workspace_sql`), because the
-/// agent row's stored workspace_id often holds the project id instead of a
-/// workspace.
-fn scope_chain_for_agent(
-    agent_id: &str,
-    row: &prefrontal_core_store::agent_registry::AgentRow,
-    placed_workspace: Option<String>,
-) -> Vec<ScopeStamp> {
-    let mut chain = vec![ScopeStamp {
-        kind: WakeScopeKind::Agent,
-        key: agent_id.to_owned(),
-    }];
-    if let Some(project_id) = &row.project_id {
-        chain.push(ScopeStamp {
-            kind: WakeScopeKind::Project,
-            key: project_id.clone(),
-        });
-    }
-    if let Some(workspace_id) = placed_workspace {
-        chain.push(ScopeStamp {
-            kind: WakeScopeKind::Workspace,
-            key: workspace_id,
-        });
-    }
-    chain.push(ScopeStamp {
-        kind: WakeScopeKind::Global,
-        key: String::new(),
-    });
-    chain
-}
-
-fn effective(store: &AlfonsoCoreStore, request: EffectiveRequest) -> Result<Value, WakeOpError> {
-    if request.agent_id.is_empty() {
-        return Err(WakeOpError::invalid("wake.effective: agent_id is required"));
-    }
-    let agent_row = match store
-        .resolve_agent(&request.agent_id)
-        .map_err(|error| WakeOpError::new("transient_storage_failure", error.to_string()))?
-    {
-        ResolveAgent::Live(row) => row,
-        ResolveAgent::Gone(_) => {
-            return Err(WakeOpError::new(
-                "gone",
-                format!("agent '{}' is gone", request.agent_id),
-            ))
-        }
-        ResolveAgent::NotFound => {
-            return Err(WakeOpError::new(
-                "unknown_agent",
-                format!("unknown agent '{}'", request.agent_id),
-            ))
-        }
-    };
-    let source_kind = request.source_kind.into_store();
-    let source_key = request.source_key.unwrap_or_default();
-    let rows = store
-        .wake_policy_rows_for_source(source_kind, &source_key)
-        .map_err(store_error)?;
-    let placed_workspace = store
-        .agent_placement_workspace(&agent_row)
-        .map_err(|error| WakeOpError::new("transient_storage_failure", error.to_string()))?;
-    let chain = scope_chain_for_agent(&request.agent_id, &agent_row, placed_workspace);
-    let resolved = resolve_effective_policy(&chain, source_kind, &source_key, &rows);
-
-    let quiet_value = resolved.quiet.value.as_ref().map(|window: &QuietWindow| {
-        json!({
-            "start_local": window.start_local,
-            "end_local": window.end_local,
-            "zone": window.zone,
-        })
-    });
-    Ok(json!({
-        "agent_id": request.agent_id,
-        "source_kind": source_kind.as_str(),
-        "source_key": source_key,
-        "scope_chain": chain.iter().map(encode_scope).collect::<Vec<_>>(),
-        "fields": {
-            "urgency_action": provenance(
-                json!(resolved.urgency_action.value.map(UrgencyAction::as_str)),
-                resolved.urgency_action.winning_scope.as_ref(),
-                resolved.urgency_action.resolution,
-            ),
-            "min_interval_ms": provenance(
-                json!(resolved.min_interval_ms.value),
-                resolved.min_interval_ms.winning_scope.as_ref(),
-                resolved.min_interval_ms.resolution,
-            ),
-            "coalesce_window_ms": provenance(
-                json!(resolved.coalesce_window_ms.value),
-                resolved.coalesce_window_ms.winning_scope.as_ref(),
-                resolved.coalesce_window_ms.resolution,
-            ),
-            "debounce_ms": provenance(
-                json!(resolved.debounce_ms.value),
-                resolved.debounce_ms.winning_scope.as_ref(),
-                resolved.debounce_ms.resolution,
-            ),
-            "debounce_cap_ms": provenance(
-                json!(resolved.debounce_cap_ms.value),
-                resolved.debounce_cap_ms.winning_scope.as_ref(),
-                resolved.debounce_cap_ms.resolution,
-            ),
-            "quiet": provenance(
-                quiet_value.unwrap_or(Value::Null),
-                resolved.quiet.winning_scope.as_ref(),
-                resolved.quiet.resolution,
-            ),
-            "break_through": provenance(
-                json!(resolved.break_through.value),
-                resolved.break_through.winning_scope.as_ref(),
-                resolved.break_through.resolution,
-            ),
-        },
-    }))
-}
-
-fn schedule_set(
-    store: &AlfonsoCoreStore,
-    caller: &WakeCaller,
-    request: ScheduleSetRequest,
-) -> Result<Value, WakeOpError> {
-    let (scope_kind, scope_key) =
-        decode_scope(OP_SCHEDULE_SET, request.scope_kind, request.scope_key)?;
-    authorize_scope_write(caller, scope_kind, &scope_key, OP_SCHEDULE_SET)?;
-    let when_kind = request.when_kind.into_store();
-    let mint_work_allowed = request.mint_work_allowed.unwrap_or(false);
-    let one_shot = request.one_shot.unwrap_or(false);
-    let created_by_kind = match caller {
-        WakeCaller::Primary { .. } => WakeScheduleCreator::User,
-        WakeCaller::Agent { .. } => {
-            // Agent authorship is pinned to one-shots; cron stays
-            // user-authored and the mint-work grant stays a user flag.
-            if !one_shot {
-                return Err(WakeOpError::invalid(
-                    "wake.schedule_set: agent-authored schedules must set one_shot=true",
-                ));
-            }
-            if when_kind == WakeWhenKind::Cron {
-                return Err(WakeOpError::invalid(
-                    "wake.schedule_set: cron schedules are user-authored",
-                ));
-            }
-            if mint_work_allowed {
-                return Err(WakeOpError::invalid(
-                    "wake.schedule_set: mint_work_allowed is a user flag and cannot be agent-granted",
-                ));
-            }
-            WakeScheduleCreator::Agent
-        }
-        WakeCaller::Unauthenticated => {
-            return Err(WakeOpError::unauthorized(
-                "wake.schedule_set: caller identity is required",
-            ))
-        }
-    };
-    let now = now_ms();
-    validate_schedule_shape(
-        OP_SCHEDULE_SET,
-        when_kind,
-        &request.when_expr,
-        request.tz.as_deref(),
-        request.condition_ref.as_deref(),
-        &request.payload,
-        now,
-        one_shot,
-    )?;
-    let payload_json = prefrontal_core::rfc8785::canonical_json(&Value::Object(request.payload))
-        .map_err(|error| {
-            WakeOpError::invalid(format!("wake.schedule_set: canonicalize payload: {error}"))
-        })?;
-    let input = CreateWakeScheduleInput {
-        tz: request.tz,
-        scope_kind,
-        scope_key,
-        when_kind,
-        when_expr: request.when_expr,
-        condition_ref: request.condition_ref,
-        payload_kind: request.payload_kind.into_store(),
-        payload_json,
-        mint_work_allowed,
-        created_by_kind,
-        one_shot,
-        created_by: schedule_author_stamp(store, caller),
-        now,
-    };
-    let row = store.create_wake_schedule(&input).map_err(store_error)?;
-    Ok(json!({ "schedule": encode_schedule_row(&row) }))
-}
-
-/// Keep both schedule authoring paths from persisting shapes the driver cannot
-/// honor. Validation happens before wake.create commits its policy and schedule.
+/// Refuse schedule shapes the driver cannot honor. Validation happens before wake.create commits its policy and schedule.
 fn validate_schedule_shape(
     op: &str,
     when_kind: WakeWhenKind,
     when_expr: &str,
     tz: Option<&str>,
     condition_ref: Option<&str>,
-    payload: &Map<String, Value>,
+    payload: &serde_json::Map<String, Value>,
     now: i64,
     one_shot: bool,
 ) -> Result<(), WakeOpError> {
@@ -791,53 +232,6 @@ fn validate_schedule_shape(
         )));
     }
     Ok(())
-}
-
-fn schedule_delete(
-    store: &AlfonsoCoreStore,
-    caller: &WakeCaller,
-    request: ScheduleDeleteRequest,
-) -> Result<Value, WakeOpError> {
-    if request.schedule_id.is_empty() {
-        return Err(WakeOpError::invalid(
-            "wake.schedule_delete: schedule_id is required",
-        ));
-    }
-    let row = store
-        .get_wake_schedule(&request.schedule_id)
-        .map_err(store_error)?
-        .ok_or_else(|| {
-            WakeOpError::new(
-                "unknown_schedule",
-                format!("unknown schedule_id '{}'", request.schedule_id),
-            )
-        })?;
-    authorize_scope_write(caller, row.scope_kind, &row.scope_key, OP_SCHEDULE_DELETE)?;
-    store
-        .delete_wake_schedule(&request.schedule_id)
-        .map_err(store_error)?;
-    Ok(json!({ "deleted": true, "schedule_id": request.schedule_id }))
-}
-
-fn fire_ack(store: &AlfonsoCoreStore, request: FireAckRequest) -> Result<Value, WakeOpError> {
-    if request.fire_id.is_empty() {
-        return Err(WakeOpError::invalid("wake.fire_ack: fireId is required"));
-    }
-    match store
-        .ack_wake_fire(&request.fire_id, now_ms())
-        .map_err(storage_failure)?
-    {
-        WakeFireAckOutcome::Applied => {
-            Ok(json!({ "fireId": request.fire_id, "acked": true, "alreadyAcked": false }))
-        }
-        WakeFireAckOutcome::AlreadyAcked => {
-            Ok(json!({ "fireId": request.fire_id, "acked": true, "alreadyAcked": true }))
-        }
-        WakeFireAckOutcome::NotFound => Err(WakeOpError::new(
-            "unknown_fire",
-            format!("unknown fire '{}'", request.fire_id),
-        )),
-    }
 }
 
 // ── wake.create: commit one authored plan ──────────────────────────────────
@@ -888,9 +282,9 @@ fn plan_scope_kind(kind: WakePlanScopeKind) -> WakeScopeKind {
 
 /// Resolve the scope a plan commits at. A plan that declares a scope is held
 /// to it under the caller's authority (an agent declaring a project scope is
-/// refused exactly the way `wake.policy_set` refuses it); a plan that declares
+/// refused); a plan that declares
 /// none is stamped by the caller's authority: agents land on their own agent
-/// scope, primaries on the global default.
+/// scope, the person on the global default.
 fn resolve_create_scope(
     caller: &WakeCaller,
     plan: &WakePlan,
@@ -901,7 +295,7 @@ fn resolve_create_scope(
             plan.policy_row.scope_key.clone().unwrap_or_default(),
         ),
         None => match caller {
-            WakeCaller::Primary { .. } => (WakeScopeKind::Global, String::new()),
+            WakeCaller::Person { .. } => (WakeScopeKind::Global, String::new()),
             WakeCaller::Agent { agent_id } => (WakeScopeKind::Agent, agent_id.clone()),
             WakeCaller::Unauthenticated => {
                 return Err(WakeOpError::unauthorized(
@@ -934,7 +328,6 @@ struct PreparedWakePlanCommit {
 /// direct wire op and sidekick's confirm leg feed this exact prepared input to
 /// the store, so the prose path cannot weaken the public commit contract.
 fn prepare_create(
-    store: &AlfonsoCoreStore,
     caller: &WakeCaller,
     plan: WakePlan,
     now: i64,
@@ -966,8 +359,7 @@ fn prepare_create(
         Some(schedule) => {
             if let WakeCaller::Agent { .. } = caller {
                 // Agent authorship stays pinned to one-shots: cron stays
-                // user-authored and the mint-work grant stays a user flag,
-                // exactly as in wake.schedule_set.
+                // user-authored and the mint-work grant stays a user flag.
                 if !schedule.one_shot {
                     return Err(WakeOpError::invalid(
                         "wake.create: agent-authored schedules must set one_shot=true",
@@ -983,6 +375,13 @@ fn prepare_create(
                         "wake.create: mint_work_allowed is a user flag and cannot be agent-granted",
                     ));
                 }
+            }
+            // A fired schedule wakes the Fonso its scope names. The person isn't
+            // one, so a wider scope would never reach anybody.
+            if matches!(caller, WakeCaller::Person { .. }) && scope_kind != WakeScopeKind::Agent {
+                return Err(WakeOpError::invalid(
+                    "wake.create: a schedule must name the Fonso it wakes; set scope_kind to \"agent\" and scope_key to its agent id",
+                ));
             }
             validate_schedule_shape(
                 OP_CREATE,
@@ -1010,11 +409,11 @@ fn prepare_create(
                 payload_json,
                 mint_work_allowed: schedule.mint_work_allowed,
                 created_by_kind: match caller {
-                    WakeCaller::Primary { .. } => WakeScheduleCreator::User,
+                    WakeCaller::Person { .. } => WakeScheduleCreator::User,
                     _ => WakeScheduleCreator::Agent,
                 },
                 one_shot: schedule.one_shot,
-                created_by: schedule_author_stamp(store, caller),
+                created_by: created_by.clone(),
                 now,
             })
         }
@@ -1051,7 +450,7 @@ fn create(
     caller: &WakeCaller,
     request: CreateRequest,
 ) -> Result<Value, WakeOpError> {
-    let prepared = prepare_create(store, caller, request.plan, now_ms())?;
+    let prepared = prepare_create(caller, request.plan, now_ms())?;
     let committed = store
         .commit_wake_plan(&prepared.input)
         .map_err(store_error)?;
@@ -1060,24 +459,19 @@ fn create(
 
 // ── dispatch ────────────────────────────────────────────────────────────────
 
-/// Route one `wake.*` op. `params` must already carry the transport-stamped
+/// Route one `wake.*` op. `person` says whether the route is the person's own
+/// app. `params` must already carry the transport-stamped
 /// caller identity (see the dispatch loop in `main.rs`); the stamp is taken
 /// out before decoding so request structs stay `deny_unknown_fields`.
 pub fn dispatch(
     method: &str,
     mut params: Value,
     store: &AlfonsoCoreStore,
+    person: bool,
 ) -> Result<Value, WakeOpError> {
-    let stamp = take_caller_stamp(&mut params);
+    let stamp = take_caller_stamp(&mut params, person);
     let caller = classify_caller(store, &stamp);
     match method {
-        OP_POLICY_SET => policy_set(store, &caller, decode(params, OP_POLICY_SET)?),
-        OP_POLICY_DELETE => policy_delete(store, &caller, decode(params, OP_POLICY_DELETE)?),
-        OP_POLICY_LIST => policy_list(store, decode(params, OP_POLICY_LIST)?),
-        OP_EFFECTIVE => effective(store, decode(params, OP_EFFECTIVE)?),
-        OP_SCHEDULE_SET => schedule_set(store, &caller, decode(params, OP_SCHEDULE_SET)?),
-        OP_SCHEDULE_DELETE => schedule_delete(store, &caller, decode(params, OP_SCHEDULE_DELETE)?),
-        OP_FIRE_ACK => fire_ack(store, decode(params, OP_FIRE_ACK)?),
         OP_CREATE => create(store, &caller, decode(params, OP_CREATE)?),
         _ => Err(WakeOpError::new(
             "unknown_method",
@@ -1094,20 +488,25 @@ pub mod tests {
         AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
     };
     use prefrontal_core_store::dev_descriptor;
-    use prefrontal_core_store::wake_delivery::CreateWakeFireInput;
-    use prefrontal_core_store::wake_policy::{WakeScheduleFilter, RESOLUTION_MOST_SPECIFIC_WINS};
+    use prefrontal_core_store::wake_policy::{
+        WakePolicyFilter, WakePolicyRow, WakeScheduleFilter, WakeScheduleRow,
+    };
     use rusqlite::Connection;
 
     use super::*;
 
     static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
-    /// Every stored schedule, in the shape the write operations reply with.
-    fn stored_schedules(store: &AlfonsoCoreStore) -> Value {
-        let rows = store
+    fn stored_schedules(store: &AlfonsoCoreStore) -> Vec<WakeScheduleRow> {
+        store
             .list_wake_schedules(&WakeScheduleFilter::default())
-            .unwrap();
-        json!({ "schedules": rows.iter().map(encode_schedule_row).collect::<Vec<_>>() })
+            .unwrap()
+    }
+
+    fn stored_policies(store: &AlfonsoCoreStore) -> Vec<WakePolicyRow> {
+        store
+            .list_wake_policies(&WakePolicyFilter::default())
+            .unwrap()
     }
 
     fn fresh_store() -> (AlfonsoCoreStore, std::path::PathBuf) {
@@ -1180,6 +579,44 @@ pub mod tests {
             .unwrap();
     }
 
+    /// The person's schedule wakes the Fonso its scope names.
+    fn name_the_target(plan: &mut Value) {
+        plan["policy_row"]["scope_kind"] = json!("agent");
+        plan["policy_row"]["scope_key"] = json!("agent_operator");
+    }
+
+    /// Only the person's own app writes outside one Fonso, and the board of a
+    /// Fonso's session changes nothing about that.
+    #[test]
+    fn a_head_with_a_primary_board_writes_only_its_own_scope() {
+        let (store, _path) = fresh_store();
+        seed_primary_head(&store, "ses-head");
+        let plan = json!({
+            "intent_prose": "reuse the release watch",
+            "plan_kind": "existing_watch",
+            "policy_row": {
+                "source_kind": "external_event",
+                "source_key": "release_watch",
+                "urgency_action": "piggyback",
+                "scope_kind": "global",
+            },
+            "explanation": "I will reuse the release watch.",
+        });
+        let params = caller_params("opencode", "ses-head", json!({ "plan": plan }));
+        let refused = dispatch(OP_CREATE, params.clone(), &store, false).unwrap_err();
+        assert_eq!(refused.code, "unauthorized");
+        assert_eq!(
+            dispatch(OP_CREATE, params, &store, true).unwrap()["committed"],
+            true
+        );
+
+        let schedule: Value = serde_json::from_str(&lane_reply_schedule_plan()).unwrap();
+        let params = caller_params("app", "install", json!({ "plan": schedule }));
+        let nobody = dispatch(OP_CREATE, params, &store, true).unwrap_err();
+        assert_eq!(nobody.code, "invalid_request");
+        assert!(stored_schedules(&store).is_empty());
+    }
+
     fn seed_project_hiree(store: &AlfonsoCoreStore) {
         let agent = create_agent(
             store,
@@ -1200,1168 +637,6 @@ pub mod tests {
         object.insert("callerHarness".to_owned(), json!(harness));
         object.insert("callerSession".to_owned(), json!(session));
         Value::Object(object)
-    }
-
-    fn seed_policy(store: &AlfonsoCoreStore, body: Value) -> Value {
-        dispatch(OP_POLICY_SET, body, store).expect("seed policy row")
-    }
-
-    /// AUTHORITY: a non-primary caller (a live registry agent) writing a
-    /// project-scope row is refused, and a caller with no identity at all is
-    /// refused fail-closed.
-    /// A schedule authored by a primary is stamped with the primary's agent, so
-    /// it follows the agent to a new residence instead of dying with the
-    /// session. A session with no live agent keeps the session form.
-    #[test]
-    fn schedule_author_is_the_primary_s_agent_when_one_resolves() {
-        let (store, _root) = fresh_store();
-        let head = create_agent(&store, "Head", "head-session", Some("pj-head"), None);
-        assert_eq!(
-            schedule_author_stamp(
-                &store,
-                &WakeCaller::Primary {
-                    session: "head-session".into()
-                }
-            ),
-            format!("agent:{head}")
-        );
-        assert_eq!(
-            schedule_author_stamp(
-                &store,
-                &WakeCaller::Primary {
-                    session: "unregistered-session".into()
-                }
-            ),
-            "user:unregistered-session"
-        );
-    }
-    #[test]
-    fn non_primary_caller_writing_project_scope_is_refused() {
-        let (store, _path) = fresh_store();
-        seed_project_hiree(&store);
-
-        let request = json!({
-            "scope_kind": "project",
-            "scope_key": "project-1",
-            "source_kind": "schedule",
-            "urgency_action": "wake",
-        });
-        let error = dispatch(
-            OP_POLICY_SET,
-            caller_params("opencode", "session-agent", request.clone()),
-            &store,
-        )
-        .expect_err("agent caller cannot write project scope");
-        assert_eq!(error.code, "unauthorized");
-
-        // Same request with no caller identity at all: fail closed.
-        let error = dispatch(OP_POLICY_SET, request, &store)
-            .expect_err("unauthenticated caller cannot write policy");
-        assert_eq!(error.code, "unauthorized");
-    }
-
-    /// AUTHORITY: an agent writing `scope_kind='agent'` with SOMEONE ELSE's
-    /// agent id is refused fail-closed.
-    #[test]
-    fn agent_caller_writing_another_agent_scope_is_refused() {
-        let (store, _path) = fresh_store();
-        let _self = create_agent(&store, "Self Agent", "session-self", None, None);
-        let other = create_agent(&store, "Other Agent", "session-other", None, None);
-
-        let request = json!({
-            "scope_kind": "agent",
-            "scope_key": other,
-            "source_kind": "external_event",
-            "urgency_action": "silent",
-        });
-        let error = dispatch(
-            OP_POLICY_SET,
-            caller_params("opencode", "session-self", request),
-            &store,
-        )
-        .expect_err("agent cannot write another agent's scope");
-        assert_eq!(error.code, "unauthorized");
-    }
-
-    #[test]
-    fn idleness_is_no_longer_a_wake_policy_or_plan_input() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        for (operation, params) in [
-            (
-                OP_POLICY_SET,
-                caller_params(
-                    "opencode",
-                    "operator",
-                    json!({
-                        "scope_kind": "global", "source_kind": "idleness", "urgency_action": "wake"
-                    }),
-                ),
-            ),
-            (OP_POLICY_LIST, json!({ "source_kind": "idleness" })),
-            (
-                OP_EFFECTIVE,
-                json!({ "agent_id": "unused", "source_kind": "idleness" }),
-            ),
-        ] {
-            assert_eq!(
-                dispatch(operation, params, &store).unwrap_err().code,
-                "invalid_request"
-            );
-        }
-        assert!(serde_json::from_value::<WakePlanSourceKind>(json!("idleness")).is_err());
-    }
-
-    #[test]
-    fn primary_caller_writes_every_scope_and_agent_writes_own() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let agent_id = create_agent(&store, "Self Agent", "session-self", None, None);
-
-        for (kind, key) in [
-            ("global", json!(null)),
-            ("workspace", json!("workspace-1")),
-            ("project", json!("project-1")),
-        ] {
-            let reply = dispatch(
-                OP_POLICY_SET,
-                caller_params(
-                    "opencode",
-                    "operator",
-                    json!({
-                        "scope_kind": kind,
-                        "scope_key": key,
-                        "source_kind": "external_event",
-                        "urgency_action": "piggyback",
-                    }),
-                ),
-                &store,
-            )
-            .unwrap_or_else(|error| panic!("primary may write {kind}: {error:?}"));
-            assert_eq!(
-                reply.pointer("/policy/created_by").and_then(Value::as_str),
-                Some("user:operator")
-            );
-        }
-
-        // The agent writes its own scope successfully.
-        let reply = dispatch(
-            OP_POLICY_SET,
-            caller_params(
-                "opencode",
-                "session-self",
-                json!({
-                    "scope_kind": "agent",
-                    "scope_key": agent_id,
-                    "source_kind": "external_event",
-                    "urgency_action": "wake",
-                }),
-            ),
-            &store,
-        )
-        .expect("agent writes its own scope");
-        assert_eq!(
-            reply.pointer("/policy/created_by").and_then(Value::as_str),
-            Some(format!("agent:{agent_id}").as_str())
-        );
-    }
-
-    #[test]
-    fn policy_delete_authority_matches_set() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let agent_id = create_agent(&store, "Self Agent", "session-self", None, None);
-
-        let reply = dispatch(
-            OP_POLICY_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "project",
-                    "scope_key": "project-1",
-                    "source_kind": "schedule",
-                }),
-            ),
-            &store,
-        )
-        .unwrap();
-        let policy_id = reply
-            .pointer("/policy/policy_id")
-            .and_then(Value::as_str)
-            .unwrap()
-            .to_owned();
-
-        let error = dispatch(
-            OP_POLICY_DELETE,
-            caller_params(
-                "opencode",
-                "session-self",
-                json!({ "policy_id": policy_id }),
-            ),
-            &store,
-        )
-        .expect_err("agent cannot delete a project-scope policy");
-        assert_eq!(error.code, "unauthorized");
-
-        dispatch(
-            OP_POLICY_DELETE,
-            caller_params("opencode", "operator", json!({ "policy_id": policy_id })),
-            &store,
-        )
-        .expect("primary deletes the policy");
-
-        let error = dispatch(
-            OP_POLICY_DELETE,
-            caller_params("opencode", "operator", json!({ "policy_id": policy_id })),
-            &store,
-        )
-        .expect_err("second delete reports unknown policy");
-        assert_eq!(error.code, "unknown_policy");
-        let _ = agent_id;
-    }
-
-    /// PROVENANCE: wake.effective names the winning scope per field. The
-    /// urgency field is won at the project rung while min_interval is
-    /// inherited from the global rung; the reply carries both provenances.
-    #[test]
-    fn effective_names_winning_scope_per_field() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let agent_id = create_agent(
-            &store,
-            "Head Agent",
-            "session-head",
-            Some("project-1"),
-            None,
-        );
-
-        seed_policy(
-            &store,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global",
-                    "source_kind": "schedule",
-                    "urgency_action": "piggyback",
-                    "min_interval_ms": 60_000,
-                }),
-            ),
-        );
-        seed_policy(
-            &store,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "project",
-                    "scope_key": "project-1",
-                    "source_kind": "schedule",
-                    "urgency_action": "wake",
-                }),
-            ),
-        );
-
-        let reply = dispatch(
-            OP_EFFECTIVE,
-            json!({ "agent_id": agent_id, "source_kind": "schedule" }),
-            &store,
-        )
-        .expect("effective resolves");
-
-        assert_eq!(
-            reply
-                .pointer("/fields/urgency_action/value")
-                .and_then(Value::as_str),
-            Some("wake")
-        );
-        assert_eq!(
-            reply
-                .pointer("/fields/urgency_action/winning_scope/kind")
-                .and_then(Value::as_str),
-            Some("project"),
-            "urgency is won at the project rung"
-        );
-        assert_eq!(
-            reply
-                .pointer("/fields/urgency_action/winning_scope/key")
-                .and_then(Value::as_str),
-            Some("project-1")
-        );
-        assert_eq!(
-            reply
-                .pointer("/fields/min_interval_ms/value")
-                .and_then(Value::as_i64),
-            Some(60_000)
-        );
-        assert_eq!(
-            reply
-                .pointer("/fields/min_interval_ms/winning_scope/kind")
-                .and_then(Value::as_str),
-            Some("global"),
-            "min_interval is inherited from the global rung"
-        );
-        // The ladder itself is on the wire: agent -> project -> global.
-        let chain = reply.get("scope_chain").and_then(Value::as_array).unwrap();
-        let kinds: Vec<&str> = chain
-            .iter()
-            .map(|rung| rung.get("kind").and_then(Value::as_str).unwrap())
-            .collect();
-        assert_eq!(kinds, vec!["agent", "project", "global"]);
-    }
-
-    /// The workspace rung is the workspace the head's project is placed in.
-    /// Live heads store their own project id as workspace_id, so a workspace
-    /// policy keyed by that value must not apply, and the placed workspace's
-    /// policy must.
-    #[test]
-    fn effective_workspace_rung_follows_project_placement() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let agent_id = create_agent(
-            &store,
-            "Placed Head",
-            "session-placed",
-            Some("project-1"),
-            Some("project-1"),
-        );
-        store
-            .replace_agent_placement(
-                &prefrontal_core_store::agent_identity_replica::PlacementSnapshot {
-                    watermark: "1".into(),
-                    last_success_ms: 1,
-                    lag_ms: 0,
-                    projects: vec![prefrontal_core_store::agent_identity_replica::Placement {
-                        rootless: false,
-                        project_id: "project-1".into(),
-                        workspace_id: Some("ws-real".into()),
-                        roots: vec!["/project-1".into()],
-                    }],
-                },
-            )
-            .unwrap();
-        for (key, action) in [("project-1", "wake"), ("ws-real", "silent")] {
-            seed_policy(
-                &store,
-                caller_params(
-                    "opencode",
-                    "operator",
-                    json!({
-                        "scope_kind": "workspace",
-                        "scope_key": key,
-                        "source_kind": "schedule",
-                        "urgency_action": action,
-                    }),
-                ),
-            );
-        }
-
-        let reply = dispatch(
-            OP_EFFECTIVE,
-            json!({ "agent_id": agent_id, "source_kind": "schedule" }),
-            &store,
-        )
-        .expect("effective resolves");
-
-        assert_eq!(
-            reply
-                .pointer("/fields/urgency_action/value")
-                .and_then(Value::as_str),
-            Some("silent"),
-            "the placed workspace's policy applies, not one keyed by the project id"
-        );
-        assert_eq!(
-            reply
-                .pointer("/fields/urgency_action/winning_scope/key")
-                .and_then(Value::as_str),
-            Some("ws-real")
-        );
-        let chain = reply.get("scope_chain").and_then(Value::as_array).unwrap();
-        let rungs: Vec<(&str, &str)> = chain
-            .iter()
-            .map(|rung| {
-                (
-                    rung.get("kind").and_then(Value::as_str).unwrap(),
-                    rung.get("key").and_then(Value::as_str).unwrap(),
-                )
-            })
-            .collect();
-        assert_eq!(
-            rungs,
-            vec![
-                ("agent", agent_id.as_str()),
-                ("project", "project-1"),
-                ("workspace", "ws-real"),
-                ("global", ""),
-            ]
-        );
-    }
-
-    #[test]
-    fn policy_set_omission_inherits_break_through_and_explicit_false_overrides() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let agent_id = create_agent(&store, "Break Agent", "session-break", None, None);
-
-        seed_policy(
-            &store,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global",
-                    "source_kind": "schedule",
-                    "break_through": true,
-                }),
-            ),
-        );
-        seed_policy(
-            &store,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "agent",
-                    "scope_key": agent_id,
-                    "source_kind": "schedule",
-                    "min_interval_ms": 5_000,
-                }),
-            ),
-        );
-
-        let inherited = dispatch(
-            OP_EFFECTIVE,
-            json!({ "agent_id": agent_id, "source_kind": "schedule" }),
-            &store,
-        )
-        .expect("omitted break_through inherits");
-        assert_eq!(
-            inherited
-                .pointer("/fields/break_through/value")
-                .and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            inherited
-                .pointer("/fields/break_through/winning_scope/kind")
-                .and_then(Value::as_str),
-            Some("global")
-        );
-
-        seed_policy(
-            &store,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "agent",
-                    "scope_key": agent_id,
-                    "source_kind": "schedule",
-                    "min_interval_ms": 5_000,
-                    "break_through": false,
-                }),
-            ),
-        );
-        let overridden = dispatch(
-            OP_EFFECTIVE,
-            json!({ "agent_id": agent_id, "source_kind": "schedule" }),
-            &store,
-        )
-        .expect("explicit false overrides");
-        assert_eq!(
-            overridden
-                .pointer("/fields/break_through/value")
-                .and_then(Value::as_bool),
-            Some(false)
-        );
-        assert_eq!(
-            overridden
-                .pointer("/fields/break_through/winning_scope/kind")
-                .and_then(Value::as_str),
-            Some("agent")
-        );
-    }
-
-    /// PINNED LITERAL: every field of the effective reply carries
-    /// resolution: "most_specific_wins" verbatim. The MCP-router contract
-    /// uses the same field name with a different literal, so renderers match
-    /// on this exact string.
-    #[test]
-    fn effective_reply_carries_most_specific_wins_verbatim() {
-        let (store, _path) = fresh_store();
-        let agent_id = create_agent(&store, "Plain Agent", "session-plain", None, None);
-
-        let reply = dispatch(
-            OP_EFFECTIVE,
-            json!({ "agent_id": agent_id, "source_kind": "external_event" }),
-            &store,
-        )
-        .expect("effective resolves even with no rows");
-
-        let fields = reply.get("fields").and_then(Value::as_object).unwrap();
-        assert_eq!(fields.len(), 7);
-        for (name, field) in fields {
-            assert_eq!(
-                field.get("resolution").and_then(Value::as_str),
-                Some(RESOLUTION_MOST_SPECIFIC_WINS),
-                "field {name} must carry the pinned discriminator literal"
-            );
-            assert_eq!(
-                field.get("resolution").and_then(Value::as_str),
-                Some("most_specific_wins"),
-                "the literal is spelled out so a rename of the constant cannot silently change the wire"
-            );
-        }
-    }
-
-    #[test]
-    fn policy_set_overrides_external_event_debounce_fields_at_project_scope() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let agent_id = create_agent(
-            &store,
-            "Project Agent",
-            "session-project",
-            Some("project-1"),
-            None,
-        );
-        let reply = dispatch(
-            OP_POLICY_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "project",
-                    "scope_key": "project-1",
-                    "source_kind": "external_event",
-                    "debounce_ms": 5_000,
-                    "debounce_cap_ms": 9_000,
-                }),
-            ),
-            &store,
-        )
-        .expect("project cadence override accepted");
-        assert_eq!(
-            reply.pointer("/policy/debounce_ms").and_then(Value::as_i64),
-            Some(5_000)
-        );
-        assert_eq!(
-            reply
-                .pointer("/policy/debounce_cap_ms")
-                .and_then(Value::as_i64),
-            Some(9_000)
-        );
-
-        let effective = dispatch(
-            OP_EFFECTIVE,
-            json!({ "agent_id": agent_id, "source_kind": "external_event" }),
-            &store,
-        )
-        .expect("effective cadence resolves");
-        assert_eq!(
-            effective
-                .pointer("/fields/debounce_ms/value")
-                .and_then(Value::as_i64),
-            Some(5_000)
-        );
-        assert_eq!(
-            effective
-                .pointer("/fields/debounce_cap_ms/winning_scope/kind")
-                .and_then(Value::as_str),
-            Some("project")
-        );
-    }
-
-    #[test]
-    fn effective_unknown_agent_refused() {
-        let (store, _path) = fresh_store();
-        let error = dispatch(
-            OP_EFFECTIVE,
-            json!({ "agent_id": "ag_missing", "source_kind": "schedule" }),
-            &store,
-        )
-        .expect_err("unknown agent refused");
-        assert_eq!(error.code, "unknown_agent");
-    }
-
-    #[test]
-    fn policy_set_rejects_quiet_window_without_zone_on_the_wire() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let error = dispatch(
-            OP_POLICY_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global",
-                    "source_kind": "external_event",
-                    "quiet_start_local": "22:00",
-                    "quiet_end_local": "07:00",
-                }),
-            ),
-            &store,
-        )
-        .expect_err("quiet window without a zone refused");
-        assert_eq!(error.code, "invalid_request");
-    }
-
-    #[test]
-    fn policy_set_rejects_a_zone_unknown_to_this_build_and_names_it() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let error = dispatch(
-            OP_POLICY_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global",
-                    "source_kind": "external_event",
-                    "quiet_start_local": "22:00",
-                    "quiet_end_local": "07:00",
-                    "quiet_zone": "Not/AZone",
-                }),
-            ),
-            &store,
-        )
-        .expect_err("unparseable quiet zone refused");
-        assert_eq!(error.code, "invalid_request");
-        assert!(error.message.contains("Not/AZone"));
-    }
-
-    #[test]
-    fn schedule_set_agent_authority_rules() {
-        let (store, _path) = fresh_store();
-        let agent_id = create_agent(&store, "Scheduler", "session-scheduler", None, None);
-
-        // one_shot=false is refused for an agent caller.
-        let error = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "session-scheduler",
-                json!({
-                    "scope_kind": "agent",
-                    "scope_key": agent_id,
-                    "when_kind": "instant",
-                    "when_expr": "2026-08-15T09:00:00Z",
-                    "payload_kind": "wake_prompt",
-                    "payload": { "prompt": "check the build" },
-                    "one_shot": false,
-                }),
-            ),
-            &store,
-        )
-        .expect_err("agent schedule must be one-shot");
-        assert_eq!(error.code, "invalid_request");
-
-        // cron is refused for an agent caller even as a one-shot.
-        let error = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "session-scheduler",
-                json!({
-                    "scope_kind": "agent",
-                    "scope_key": agent_id,
-                    "when_kind": "cron",
-                    "when_expr": "0 9 * * *",
-                    "payload_kind": "wake_prompt",
-                    "payload": { "prompt": "daily" },
-                    "one_shot": true,
-                }),
-            ),
-            &store,
-        )
-        .expect_err("agent cron refused");
-        assert_eq!(error.code, "invalid_request");
-
-        // mint_work_allowed is a user flag: agent-granted is refused.
-        let error = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "session-scheduler",
-                json!({
-                    "scope_kind": "agent",
-                    "scope_key": agent_id,
-                    "when_kind": "instant",
-                    "when_expr": "2026-08-15T09:00:00Z",
-                    "payload_kind": "mint_work",
-                    "payload": { "title": "nightly" },
-                    "one_shot": true,
-                    "mint_work_allowed": true,
-                }),
-            ),
-            &store,
-        )
-        .expect_err("agent cannot grant mint_work_allowed");
-        assert_eq!(error.code, "invalid_request");
-
-        // The admissible shape lands with created_by_kind stamped from the
-        // caller identity, not from the request.
-        let reply = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "session-scheduler",
-                json!({
-                    "scope_kind": "agent",
-                    "scope_key": agent_id,
-                    "when_kind": "instant",
-                    "when_expr": "2026-08-15T09:00:00Z",
-                    "payload_kind": "wake_prompt",
-                    "payload": { "prompt": "check the build" },
-                    "one_shot": true,
-                }),
-            ),
-            &store,
-        )
-        .expect("agent one-shot accepted");
-        assert_eq!(
-            reply
-                .pointer("/schedule/created_by_kind")
-                .and_then(Value::as_str),
-            Some("agent")
-        );
-        assert_eq!(
-            reply.pointer("/schedule/one_shot").and_then(Value::as_bool),
-            Some(true)
-        );
-    }
-
-    /// A schedule carrying a condition must be refused, not stored. The driver's due
-    /// path never reads `condition_ref` - it goes from the cron occurrence straight to
-    /// enqueueing a fire - while the projection echoes the field back and the plan
-    /// description renders `condition=<ref>`. Accepting one therefore promises a
-    /// conditional wake and delivers an unconditional one, with nothing reporting the
-    /// difference. The control below is the same request without the condition.
-    /// A cron the parser accepts but the calendar never matches (February 31)
-    /// must be refused at authoring. Stored, it cost every recovery pass an
-    /// eight-year search (about 175 ms) before any wake could be delivered, and the
-    /// pass never remembered the failure. The control is a valid expression on the
-    /// same request, which is stored.
-    #[test]
-    fn schedule_set_refuses_a_cron_that_can_never_fire() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let request = |expr: &str| {
-            json!({
-                "scope_kind": "global",
-                "when_kind": "cron",
-                "when_expr": expr,
-                "payload_kind": "mint_work",
-                "payload": { "title": "never", "prompt": "never" },
-                "mint_work_allowed": true,
-            })
-        };
-        let error = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params("opencode", "operator", request("0 0 31 2 *")),
-            &store,
-        )
-        .expect_err("an impossible cron must be refused");
-        let message = format!("{error:?}");
-        assert!(
-            message.contains("cannot be armed"),
-            "refusal must name the reason, said {message}"
-        );
-        let listed = stored_schedules(&store);
-        assert_eq!(
-            listed
-                .pointer("/schedules")
-                .and_then(Value::as_array)
-                .map(Vec::len),
-            Some(0),
-            "nothing stored"
-        );
-
-        dispatch(
-            OP_SCHEDULE_SET,
-            caller_params("opencode", "operator", request("0 9 * * *")),
-            &store,
-        )
-        .expect("a valid cron is stored");
-    }
-
-    #[test]
-    fn schedule_set_refuses_unfireable_instants_intervals_and_payloads() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let request = |kind: &str, expr: &str, payload: Value| {
-            json!({
-                "scope_kind": "global", "when_kind": kind, "when_expr": expr,
-                "payload_kind": "wake_prompt", "payload": payload, "one_shot": true,
-            })
-        };
-        for (kind, expr, payload) in [
-            (
-                "instant",
-                "2027-02-29T09:00:00Z",
-                json!({"prompt": "check in"}),
-            ),
-            (
-                "instant",
-                "2027-04-31T09:00:00Z",
-                json!({"prompt": "check in"}),
-            ),
-            (
-                "instant",
-                "1969-12-31T23:59:59Z",
-                json!({"prompt": "check in"}),
-            ),
-            (
-                "interval",
-                "18446744073709551615",
-                json!({"prompt": "check in"}),
-            ),
-            (
-                "interval",
-                "9223372036854775807",
-                json!({"prompt": "check in"}),
-            ),
-            ("instant", "2027-03-01T09:00:00Z", json!({})),
-            ("instant", "2027-03-01T09:00:00Z", json!({"prompt": "  "})),
-            ("instant", "2027-03-01T09:00:00Z", json!({"prompt": 1})),
-        ] {
-            let result = dispatch(
-                OP_SCHEDULE_SET,
-                caller_params("opencode", "operator", request(kind, expr, payload)),
-                &store,
-            );
-            assert!(
-                result.is_err(),
-                "unfireable {kind} {expr} accepted: {result:?}"
-            );
-        }
-        dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                request(
-                    "instant",
-                    "2027-03-01T09:00:00Z",
-                    json!({"prompt": "check in"}),
-                ),
-            ),
-            &store,
-        )
-        .expect("valid schedule");
-    }
-
-    /// Repro: `wake.schedule_set` stores a recurring interval of 60 ms (a person's
-    /// "every 60 seconds" written without the unit); nothing sets a floor.
-    #[test]
-    fn schedule_set_refuses_a_recurring_interval_shorter_than_a_minute() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let result = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global", "when_kind": "interval", "when_expr": "60",
-                    "payload_kind": "wake_prompt", "payload": {"prompt": "check in"},
-                    "one_shot": false,
-                }),
-            ),
-            &store,
-        );
-        assert!(
-            result.is_err(),
-            "a recurring 60 ms interval was stored: {result:?}"
-        );
-    }
-
-    /// The recurring interval floor refuses 59,999 ms with the unit-naming
-    /// text (and no "can never fire" prefix, since it could fire, just too
-    /// often), accepts exactly one minute, and leaves one-shot intervals
-    /// alone.
-    #[test]
-    fn schedule_set_enforces_the_recurring_interval_floor() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let request = |expr: &str, one_shot: bool| {
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global", "when_kind": "interval", "when_expr": expr,
-                    "payload_kind": "wake_prompt", "payload": {"prompt": "check in"},
-                    "one_shot": one_shot,
-                }),
-            )
-        };
-        let error = dispatch(OP_SCHEDULE_SET, request("59999", false), &store)
-            .expect_err("a recurring 59,999 ms interval must be refused");
-        assert_eq!(
-            error.message,
-            "wake.schedule_set: the interval is in milliseconds and must be at least 60000 (one minute)",
-            "unexpected refusal text: {error:?}"
-        );
-        dispatch(OP_SCHEDULE_SET, request("60000", false), &store)
-            .expect("a recurring 60,000 ms interval is accepted");
-        dispatch(OP_SCHEDULE_SET, request("60", true), &store)
-            .expect("a one-shot 60 ms interval stays valid");
-    }
-
-    #[test]
-    fn schedule_set_refuses_unknown_zone_and_lists_named_zone() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let request = |tz: &str| {
-            json!({
-                "scope_kind": "global", "when_kind": "cron", "when_expr": "0 9 * * *",
-                "tz": tz, "payload_kind": "wake_prompt", "payload": {"prompt": "check"}
-            })
-        };
-        let error = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params("opencode", "operator", request("Mars/Olympus")),
-            &store,
-        )
-        .unwrap_err();
-        assert!(format!("{error:?}").contains("Mars/Olympus"));
-        let created = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params("opencode", "operator", request("Europe/Madrid")),
-            &store,
-        )
-        .unwrap();
-        assert_eq!(
-            created.pointer("/schedule/tz").and_then(Value::as_str),
-            Some("Europe/Madrid")
-        );
-        let listed = stored_schedules(&store);
-        assert_eq!(
-            listed.pointer("/schedules/0/tz").and_then(Value::as_str),
-            Some("Europe/Madrid")
-        );
-    }
-
-    #[test]
-    fn schedule_set_refuses_a_condition_the_driver_never_evaluates() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let _agent_id = create_agent(&store, "Scheduler", "session-scheduler", None, None);
-
-        let conditional = json!({
-            "scope_kind": "global",
-            "when_kind": "cron",
-            "when_expr": "0 9 * * *",
-            "condition_ref": "cond_disk_low",
-            "payload_kind": "mint_work",
-            "payload": { "title": "morning sweep", "prompt": "sweep" },
-            "mint_work_allowed": true,
-        });
-        let error = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params("opencode", "operator", conditional),
-            &store,
-        )
-        .expect_err("a schedule condition nothing evaluates must be refused");
-        let message = format!("{error:?}");
-        assert!(
-            message.contains("a schedule can't depend on a condition"),
-            "refusal must name the reason, said {message}"
-        );
-
-        // Nothing was stored: a refused schedule must not fire on its cron.
-        let listed = stored_schedules(&store);
-        let rows = listed
-            .pointer("/schedules")
-            .and_then(Value::as_array)
-            .map(Vec::len)
-            .unwrap_or_default();
-        assert_eq!(rows, 0, "the refused schedule must not have been created");
-
-        // Control: the identical request without the condition is still accepted, so
-        // the guard refuses the condition rather than the shape around it.
-        dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global",
-                    "when_kind": "cron",
-                    "when_expr": "0 9 * * *",
-                    "payload_kind": "mint_work",
-                    "payload": { "title": "morning sweep", "prompt": "sweep" },
-                    "mint_work_allowed": true,
-                }),
-            ),
-            &store,
-        )
-        .expect("the same schedule without a condition is accepted");
-    }
-
-    #[test]
-    fn schedule_set_list_delete_round_trip() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let agent_id = create_agent(&store, "Scheduler", "session-scheduler", None, None);
-
-        let reply = dispatch(
-            OP_SCHEDULE_SET,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({
-                    "scope_kind": "global",
-                    "when_kind": "cron",
-                    "when_expr": "0 9 * * *",
-                    "payload_kind": "mint_work",
-                    "payload": { "title": "morning sweep", "prompt": "sweep" },
-                    "mint_work_allowed": true,
-                }),
-            ),
-            &store,
-        )
-        .expect("user cron accepted");
-        let schedule_id = reply
-            .pointer("/schedule/schedule_id")
-            .and_then(Value::as_str)
-            .unwrap()
-            .to_owned();
-        assert_eq!(
-            reply
-                .pointer("/schedule/created_by_kind")
-                .and_then(Value::as_str),
-            Some("user")
-        );
-        assert_eq!(
-            reply
-                .pointer("/schedule/mint_work_allowed")
-                .and_then(Value::as_bool),
-            Some(true)
-        );
-
-        let list = stored_schedules(&store);
-        assert_eq!(
-            list.get("schedules")
-                .and_then(Value::as_array)
-                .unwrap()
-                .len(),
-            1
-        );
-
-        // The agent cannot delete the user's schedule.
-        let error = dispatch(
-            OP_SCHEDULE_DELETE,
-            caller_params(
-                "opencode",
-                "session-scheduler",
-                json!({ "schedule_id": schedule_id }),
-            ),
-            &store,
-        )
-        .expect_err("agent cannot delete a global schedule");
-        assert_eq!(error.code, "unauthorized");
-
-        dispatch(
-            OP_SCHEDULE_DELETE,
-            caller_params(
-                "opencode",
-                "operator",
-                json!({ "schedule_id": schedule_id }),
-            ),
-            &store,
-        )
-        .expect("primary deletes the schedule");
-        let list = stored_schedules(&store);
-        assert!(list
-            .get("schedules")
-            .and_then(Value::as_array)
-            .unwrap()
-            .is_empty());
-        let _ = agent_id;
-    }
-
-    #[test]
-    fn policy_list_filters_by_scope_and_source() {
-        let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        for body in [
-            json!({ "scope_kind": "global", "source_kind": "schedule", "urgency_action": "wake" }),
-            json!({ "scope_kind": "global", "source_kind": "external_event", "urgency_action": "silent" }),
-            json!({ "scope_kind": "project", "scope_key": "project-1", "source_kind": "schedule" }),
-        ] {
-            seed_policy(&store, caller_params("opencode", "operator", body));
-        }
-        let reply = dispatch(OP_POLICY_LIST, json!({ "source_kind": "schedule" }), &store).unwrap();
-        assert_eq!(
-            reply
-                .get("policies")
-                .and_then(Value::as_array)
-                .unwrap()
-                .len(),
-            2
-        );
-        let reply = dispatch(
-            OP_POLICY_LIST,
-            json!({ "scope_kind": "project", "scope_key": "project-1" }),
-            &store,
-        )
-        .unwrap();
-        assert_eq!(
-            reply
-                .get("policies")
-                .and_then(Value::as_array)
-                .unwrap()
-                .len(),
-            1
-        );
-    }
-
-    #[test]
-    fn fire_ack_round_trips_with_camel_case_wire() {
-        let (store, _) = fresh_store();
-        let agent_id = create_agent(&store, "Head", "head-session", Some("project-1"), None);
-        let fire = store
-            .enqueue_wake_fire(&CreateWakeFireInput {
-                episode_key: None,
-                origin_flow_id: None,
-                origin_flow_version: None,
-                claimed_kind: None,
-                requested_action: None,
-                action_cap: None,
-                agent_id,
-                source_kind: WakeSourceKind::ExternalEvent,
-                source_key: "subscription-1".to_owned(),
-                input_key: "event-1".to_owned(),
-                user_prose: "A project event is ready.".to_owned(),
-                machine_value: json!({"title":"Release"}),
-                delivery_directory: None,
-                delivery_action: UrgencyAction::Piggyback,
-                due_at: 10,
-                created_at: 10,
-            })
-            .unwrap();
-        let first = dispatch(OP_FIRE_ACK, json!({"fireId": fire.fire_id.clone()}), &store).unwrap();
-        assert_eq!(first["acked"], true);
-        assert_eq!(first["alreadyAcked"], false);
-        let second = dispatch(OP_FIRE_ACK, json!({"fireId": fire.fire_id}), &store).unwrap();
-        assert_eq!(second["alreadyAcked"], true);
-    }
-
-    #[test]
-    fn manifest_operations_carry_exact_wire_names_and_kinds() {
-        let advertised = operations();
-        assert_eq!(advertised.len(), OPERATIONS.len());
-        for (name, kind) in OPERATIONS {
-            let operation = advertised
-                .iter()
-                .find(|operation| operation.name == name)
-                .unwrap_or_else(|| panic!("{name} missing from operations()"));
-            assert_eq!(operation.kind, kind, "{name} kind drifted");
-        }
-        assert!(handles(OP_EFFECTIVE));
-        assert!(!handles("wake.unknown"));
     }
 
     // ── wake.create ──────────────────────────────────────────────────────────────
@@ -2389,13 +664,14 @@ pub mod tests {
     #[test]
     fn create_refuses_unarmable_schedules_without_committing_policy_or_schedule() {
         let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let original_policies = dispatch(OP_POLICY_LIST, json!({}), &store).unwrap();
+        seed_primary_head(&store, "ses-target");
+        let original_policies = stored_policies(&store);
         let mut plan: Value = serde_json::from_str(&lane_reply_schedule_plan()).unwrap();
         plan["schedule"]["when_kind"] = json!("cron");
         plan["schedule"]["when_expr"] = json!("0 9 * * *");
         plan["schedule"]["tz"] = json!("Europe/Madrid");
         plan["schedule"]["one_shot"] = json!(false);
+        name_the_target(&mut plan);
         let mut impossible = plan.clone();
         impossible["schedule"]["when_expr"] = json!("0 0 31 2 *");
         let mut malformed = plan.clone();
@@ -2406,6 +682,7 @@ pub mod tests {
         conditional["schedule"]["condition_ref"] = json!("cond_disk_low");
         let mut conditional_instant: Value =
             serde_json::from_str(&lane_reply_schedule_plan()).unwrap();
+        name_the_target(&mut conditional_instant);
         conditional_instant["schedule"]["condition_ref"] = json!("cond_disk_low");
         for (refused_plan, reason) in [
             (impossible, "cannot be armed"),
@@ -2418,6 +695,7 @@ pub mod tests {
                 OP_CREATE,
                 caller_params("opencode", "operator", json!({"plan": refused_plan})),
                 &store,
+                true,
             )
             .expect_err("unarmable schedule must be refused before committing any rows");
             assert_eq!(error.code, "invalid_request");
@@ -2425,58 +703,59 @@ pub mod tests {
             assert!(error.message.contains(reason), "{}", error.message);
             // In particular, no impossible cron reaches the driver's repeated
             // recovery scan, and the paired policy is not left behind either.
-            assert!(stored_schedules(&store)["schedules"]
-                .as_array()
-                .unwrap()
-                .is_empty());
-            assert_eq!(
-                dispatch(OP_POLICY_LIST, json!({}), &store).unwrap(),
-                original_policies
-            );
+            assert!(stored_schedules(&store).is_empty());
+            assert_eq!(stored_policies(&store), original_policies);
         }
         let reply = dispatch(
             OP_CREATE,
             caller_params("opencode", "operator", json!({"plan": plan})),
             &store,
+            true,
         )
         .expect("valid user-authored cron still commits");
         assert_eq!(reply["committed"], true);
         let schedules = stored_schedules(&store);
-        assert_eq!(schedules["schedules"].as_array().unwrap().len(), 1);
-        assert_eq!(schedules["schedules"][0]["tz"], "Europe/Madrid");
-        let policies = dispatch(OP_POLICY_LIST, json!({}), &store).unwrap();
-        assert!(policies["policies"]
-            .as_array()
-            .unwrap()
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].tz.as_deref(), Some("Europe/Madrid"));
+        let policies = stored_policies(&store);
+        assert!(policies
             .iter()
-            .any(|row| row["policy_id"] == reply["policyId"]));
+            .any(|row| reply["policyId"] == row.policy_id));
     }
 
     #[test]
     fn create_refuses_unfireable_schedule_without_committing() {
         let (store, _path) = fresh_store();
-        seed_primary_head(&store, "operator");
-        let policies = dispatch(OP_POLICY_LIST, json!({}), &store).unwrap();
+        seed_primary_head(&store, "ses-target");
+        let policies = stored_policies(&store);
         for (kind, expr, payload) in [
             ("instant", "2027-02-29T09:00:00Z", json!({"prompt":"check"})),
+            ("instant", "2027-04-31T09:00:00Z", json!({"prompt":"check"})),
+            ("instant", "1969-12-31T23:59:59Z", json!({"prompt":"check"})),
+            (
+                "interval",
+                "18446744073709551615",
+                json!({"prompt":"check"}),
+            ),
             ("interval", "9223372036854775807", json!({"prompt":"check"})),
+            ("instant", "2027-03-01T09:00:00Z", json!({})),
             ("instant", "2027-03-01T09:00:00Z", json!({"prompt":"  "})),
+            ("instant", "2027-03-01T09:00:00Z", json!({"prompt":1})),
         ] {
             let mut plan: Value = serde_json::from_str(&lane_reply_schedule_plan()).unwrap();
             plan["schedule"]["when_kind"] = json!(kind);
             plan["schedule"]["when_expr"] = json!(expr);
             plan["schedule"]["payload"] = payload;
+            name_the_target(&mut plan);
             let error = dispatch(
                 OP_CREATE,
                 caller_params("opencode", "operator", json!({"plan":plan})),
                 &store,
+                true,
             )
             .unwrap_err();
             assert_eq!(error.code, "invalid_request");
-            assert_eq!(
-                dispatch(OP_POLICY_LIST, json!({}), &store).unwrap(),
-                policies
-            );
+            assert_eq!(stored_policies(&store), policies);
             assert!(store
                 .list_wake_schedules(&WakeScheduleFilter::default())
                 .unwrap()
@@ -2484,19 +763,47 @@ pub mod tests {
         }
     }
 
+    /// The recurring interval floor refuses 59,999 ms with the unit-naming
+    /// text (and no "can never fire" prefix, since it could fire, just too
+    /// often), accepts exactly one minute, and leaves one-shot intervals
+    /// alone.
+    #[test]
+    fn create_enforces_the_recurring_interval_floor() {
+        let (store, _path) = fresh_store();
+        seed_primary_head(&store, "ses-target");
+        let create = |expr: &str, one_shot: bool| {
+            let mut plan: Value = serde_json::from_str(&lane_reply_schedule_plan()).unwrap();
+            plan["schedule"]["when_kind"] = json!("interval");
+            plan["schedule"]["when_expr"] = json!(expr);
+            plan["schedule"]["one_shot"] = json!(one_shot);
+            name_the_target(&mut plan);
+            dispatch(
+                OP_CREATE,
+                caller_params("opencode", "operator", json!({ "plan": plan })),
+                &store,
+                true,
+            )
+        };
+        let error =
+            create("59999", false).expect_err("a recurring 59,999 ms interval must be refused");
+        assert_eq!(
+            error.message,
+            "wake.create: the interval is in milliseconds and must be at least 60000 (one minute)",
+            "unexpected refusal text: {error:?}"
+        );
+        create("60000", false).expect("a recurring 60,000 ms interval is accepted");
+        create("60", true).expect("a one-shot 60 ms interval stays valid");
+    }
+
     /// PLAN ROUND-TRIP: prose -> mocked lane reply -> wake.create commits a
-    /// policy row and a schedule row matching the `wake.policy_set` /
-    /// `wake.schedule_set` shapes, scope-stamped by the caller's authority,
+    /// policy row and a schedule row, scope-stamped by the caller's authority,
     /// and the reply echoes the plan's explanation.
     #[test]
     fn plan_round_trip_commits_w1_shaped_rows() {
         let (store, _path) = fresh_store();
         let agent_id = create_agent(&store, "Author", "session-author", None, None);
 
-        // The lane's parse path validates the reply before it ever reaches
-        // the commit op.
-        let plan = crate::wake_author::parse_wake_author_response(&lane_reply_schedule_plan())
-            .expect("lane reply parses");
+        let plan: WakePlan = serde_json::from_str(&lane_reply_schedule_plan()).unwrap();
 
         let reply = dispatch(
             OP_CREATE,
@@ -2506,6 +813,7 @@ pub mod tests {
                 json!({ "plan": serde_json::to_value(&plan).unwrap() }),
             ),
             &store,
+            false,
         )
         .expect("plan commits");
         assert_eq!(reply["committed"], json!(true));
@@ -2518,39 +826,31 @@ pub mod tests {
         assert!(reply.get("pendingRegistration").is_none());
 
         // The committed rows carry the requested shapes at the caller's scope.
-        let policies = dispatch(
-            OP_POLICY_LIST,
-            json!({ "scope_kind": "agent", "scope_key": agent_id }),
-            &store,
-        )
-        .unwrap();
-        let policies = policies["policies"].as_array().unwrap();
+        let policies = stored_policies(&store)
+            .into_iter()
+            .filter(|row| row.scope_kind == WakeScopeKind::Agent && row.scope_key == agent_id)
+            .collect::<Vec<_>>();
         assert_eq!(policies.len(), 1);
-        assert_eq!(policies[0]["policy_id"], json!(policy_id));
-        assert_eq!(policies[0]["source_kind"], json!("schedule"));
-        assert_eq!(policies[0]["urgency_action"], json!("wake"));
-        assert_eq!(
-            policies[0]["created_by"],
-            json!(format!("agent:{agent_id}"))
-        );
+        assert_eq!(policies[0].policy_id, policy_id);
+        assert_eq!(policies[0].source_kind, WakeSourceKind::Schedule);
+        assert_eq!(policies[0].urgency_action, Some(UrgencyAction::Wake));
+        assert_eq!(policies[0].created_by, format!("agent:{agent_id}"));
 
         let schedules = stored_schedules(&store);
-        let schedules = schedules["schedules"].as_array().unwrap();
         assert_eq!(schedules.len(), 1);
-        assert_eq!(schedules[0]["schedule_id"], json!(schedule_id));
-        assert_eq!(schedules[0]["when_kind"], json!("instant"));
-        assert_eq!(schedules[0]["when_expr"], json!("2026-08-16T09:00:00Z"));
-        assert_eq!(schedules[0]["one_shot"], json!(true));
-        assert_eq!(schedules[0]["created_by_kind"], json!("agent"));
-        assert_eq!(schedules[0]["payload_kind"], json!("wake_prompt"));
+        assert_eq!(schedules[0].schedule_id, schedule_id);
+        assert_eq!(schedules[0].when_kind, WakeWhenKind::Instant);
+        assert_eq!(schedules[0].when_expr, "2026-08-16T09:00:00Z");
+        assert!(schedules[0].one_shot);
+        assert_eq!(schedules[0].created_by_kind, WakeScheduleCreator::Agent);
+        assert_eq!(schedules[0].payload_kind, WakePayloadKind::WakePrompt);
         assert_eq!(
-            schedules[0]["payload"],
+            serde_json::from_str::<Value>(&schedules[0].payload_json).unwrap(),
             json!({ "prompt": "check the build" })
         );
     }
 
-    /// AUTHORITY (named refusal, same shape as the `wake.policy_set`
-    /// authority tests): an agent authoring a plan at project scope is
+    /// AUTHORITY: an agent authoring a plan at project scope is
     /// refused, even for its own project — authority is the scope kind, not
     /// familiarity with the key.
     #[test]
@@ -2565,13 +865,14 @@ pub mod tests {
             OP_CREATE,
             caller_params("opencode", "session-agent", json!({ "plan": plan })),
             &store,
+            false,
         )
         .expect_err("agent cannot author a project-scope plan");
         assert_eq!(error.code, "unauthorized");
 
         // No caller identity at all fails closed too.
         let plan: Value = serde_json::from_str(&lane_reply_schedule_plan()).unwrap();
-        let error = dispatch(OP_CREATE, json!({ "plan": plan }), &store)
+        let error = dispatch(OP_CREATE, json!({ "plan": plan }), &store, false)
             .expect_err("unauthenticated plan commit refused");
         assert_eq!(error.code, "unauthorized");
     }
@@ -2586,7 +887,7 @@ pub mod tests {
             Some("project-1"),
             None,
         );
-        let original_policies = dispatch(OP_POLICY_LIST, json!({}), &store).unwrap();
+        let original_policies = stored_policies(&store);
         for target in ["plexus", "condition_runner"] {
             let plan = json!({
                 "intent_prose": "watch releases",
@@ -2610,6 +911,7 @@ pub mod tests {
                 OP_CREATE,
                 caller_params("opencode", "session-probe", json!({ "plan": plan })),
                 &store,
+                false,
             )
             .expect_err("probe plans cannot commit");
             assert_eq!(error.code, "invalid_request");
@@ -2618,10 +920,7 @@ pub mod tests {
                 "{}",
                 error.message
             );
-            assert_eq!(
-                dispatch(OP_POLICY_LIST, json!({}), &store).unwrap(),
-                original_policies
-            );
+            assert_eq!(stored_policies(&store), original_policies);
             assert!(store
                 .list_wake_schedules(&WakeScheduleFilter::default())
                 .unwrap()
@@ -2643,14 +942,14 @@ pub mod tests {
             },
             "explanation": "I will reuse the release watch.",
         });
-        let plan = crate::wake_author::parse_wake_author_response(&plan.to_string()).unwrap();
+        let plan = serde_json::from_value::<WakePlan>(plan).unwrap();
         let params = caller_params("opencode", "session-watch", json!({"plan": plan}));
-        let reply = dispatch(OP_CREATE, params.clone(), &store).expect("watch plan commits");
+        let reply = dispatch(OP_CREATE, params.clone(), &store, false).expect("watch plan commits");
         assert_eq!(reply["committed"], true);
         assert_eq!(reply["explanation"], "I will reuse the release watch.");
         assert!(reply.get("scheduleId").is_none());
         assert!(reply.get("pendingRegistration").is_none());
-        let repeated = dispatch(OP_CREATE, params, &store).expect("watch policy upserts");
+        let repeated = dispatch(OP_CREATE, params, &store, false).expect("watch policy upserts");
         assert_eq!(reply["policyId"], repeated["policyId"]);
         let policies = store
             .list_wake_policies(&WakePolicyFilter {
@@ -2672,8 +971,7 @@ pub mod tests {
             .is_empty());
     }
 
-    /// The agent schedule rules from `wake.schedule_set` hold on the plan
-    /// path too: one-shot only, no cron, no agent-granted mint_work.
+    /// The schedule rules for agents: one-shot only, no cron, no agent-granted mint_work.
     #[test]
     fn agent_plan_schedule_rules_match() {
         let (store, _path) = fresh_store();
@@ -2685,6 +983,7 @@ pub mod tests {
             OP_CREATE,
             caller_params("opencode", "session-scheduler", json!({ "plan": plan })),
             &store,
+            false,
         )
         .expect_err("agent schedule must be one-shot");
         assert_eq!(error.code, "invalid_request");
@@ -2696,6 +995,7 @@ pub mod tests {
             OP_CREATE,
             caller_params("opencode", "session-scheduler", json!({ "plan": plan })),
             &store,
+            false,
         )
         .expect_err("agent cron refused");
         assert_eq!(error.code, "invalid_request");
@@ -2707,6 +1007,7 @@ pub mod tests {
             OP_CREATE,
             caller_params("opencode", "session-scheduler", json!({ "plan": plan })),
             &store,
+            false,
         )
         .expect_err("agent cannot grant mint_work_allowed");
         assert_eq!(error.code, "invalid_request");

@@ -121,7 +121,6 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("session.personas", APP_AND_PHONE),
     ("session.set_personas", APP_AND_PHONE),
     ("session.watch", APP_AND_PHONE),
-    ("work.delegations", APP_AND_PHONE),
     ("work.graph", APP_AND_PHONE),
     ("work.graph_watch", APP_AND_PHONE),
     ("work.row", APP_AND_PHONE),

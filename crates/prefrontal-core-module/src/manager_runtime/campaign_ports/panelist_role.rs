@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 
 use prefrontal_core::campaign::{CampaignRolePinRecord, CampaignStore};
 use prefrontal_core::consult::{ConsultRecord, ConsultStore};
-use prefrontal_core::manager::substrate::WorkerSubstrate;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
@@ -161,7 +160,7 @@ impl ManagerRuntime {
             workspace_id: None,
             iq: 100,
             eq: 90,
-            harness_override: Some(WorkerSubstrate::Broca),
+            harness_override: Some("broca"),
             substrate_project_id: None,
         });
         loop {
@@ -251,6 +250,7 @@ impl ManagerRuntime {
                 campaign_role_material(
                     &AuthenticatedActor {
                         session_id: "role-dispatch".into(),
+                        person: false,
                     },
                     &params,
                     &self.store,

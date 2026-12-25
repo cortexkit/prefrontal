@@ -382,10 +382,6 @@ impl RunnerStatusPort for ManagerRuntime {
     fn drop_candidacy(&self, session_id: &str) {
         ManagerRuntime::drop_candidacy(self, session_id)
     }
-
-    fn worker_liveness_config(&self) -> &Mutex<WorkerLivenessConfig> {
-        &self.worker_liveness_config
-    }
 }
 
 #[async_trait::async_trait]
@@ -498,10 +494,6 @@ impl CampaignPort for ManagerRuntime {
         reply_budget_ms: u64,
     ) -> Result<bool, ManagerOpError> {
         ManagerRuntime::stop_cancelled_scope(&self, task_id, reply_budget_ms).await
-    }
-
-    fn kick_consult(&self, consult_id: String) {
-        self.campaign.kick_consult(self, consult_id)
     }
 
     fn pending_consult_clarification_task_view(

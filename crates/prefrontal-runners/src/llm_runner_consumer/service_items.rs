@@ -55,7 +55,6 @@ pub struct RunnerTranscriptRoute {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TranscriptRoute {
-    Opencode,
     Broca(RunnerTranscriptRoute),
     IdentityUnsupported,
 }
@@ -1520,10 +1519,6 @@ pub async fn abort_llm_oneshot(
     }
 }
 
-/// Upper bound on the extra `run.status` read a contract call makes after its reply is in
-/// hand. The reply is already decided; this read only learns how Broca enforced the schema.
-pub const ONESHOT_STRUCTURED_STATUS_TIMEOUT: Duration = Duration::from_secs(5);
-
 /// Record a terminal snapshot's report as the run's Mason submission. Answers
 /// whether it recorded one; any other snapshot leaves `state` unchanged.
 pub fn record_mason_submission(
@@ -1576,38 +1571,6 @@ pub fn record_mason_submission(
     );
     state.mason_report_retries.remove(run_id);
     true
-}
-
-/// What Broca reported about a contract call's structured output. A per-run status already
-/// read for the outcome is the answer, whether or not it carries a `structured_output`
-/// member; otherwise the run's own status is read once. `None` when Broca says nothing (the
-/// runner did not admit the schema, or the read failed): the call's observation row then
-/// records enforcement `none`.
-pub async fn oneshot_structured_output_report(
-    consumer: &Arc<LlmRunnerConsumer>,
-    project_root: &Path,
-    session_id: &str,
-    run_id: Option<&str>,
-    status: Option<&crate::llm_runner_consumer::LlmRunnerStatusSnapshot>,
-) -> Option<crate::structured_output::RunReport> {
-    if let Some(status) =
-        status.filter(|status| status.structured_output.is_some() || status.run_id.is_some())
-    {
-        return status.structured_output.clone();
-    }
-    let run_id = run_id?;
-    match tokio::time::timeout(
-        ONESHOT_STRUCTURED_STATUS_TIMEOUT,
-        crate::bus::broca_run_events::read_as(
-            "oneshot",
-            consumer.status_snapshot(project_root, session_id, Some(run_id)),
-        ),
-    )
-    .await
-    {
-        Ok(Ok(status)) => status.structured_output,
-        _ => None,
-    }
 }
 
 pub fn llm_oneshot_pause_outcome(

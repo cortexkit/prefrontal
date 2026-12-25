@@ -18,7 +18,7 @@ use prefrontal_core_store::agent_registry::{
     AgentResidence, AgentRole, AgentRow, ResidenceHarness, ResidenceState,
 };
 use prefrontal_core_store::{dev_descriptor, AlfonsoCoreStore};
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use subc_protocol::manifest::ManagementOperationKind;
 
@@ -220,9 +220,9 @@ fn fixed_projects(store: &AlfonsoCoreStore, projects: Vec<EnumeratedProject>) ->
 }
 
 #[test]
-fn manifest_pins_exactly_seven_registry_queries_and_fifteen_mutations() {
+fn manifest_pins_exactly_six_registry_queries_and_ten_mutations() {
     let operations = agent_registry_ops::operations();
-    assert_eq!(operations.len(), 22);
+    assert_eq!(operations.len(), 16);
     let query_names = operations
         .iter()
         .filter(|operation| operation.kind == ManagementOperationKind::Query)
@@ -232,7 +232,6 @@ fn manifest_pins_exactly_seven_registry_queries_and_fifteen_mutations() {
         query_names,
         BTreeSet::from([
             "agent.avatar_read",
-            "agent.flip_status",
             "agent.github_identity",
             "agent.list",
             "agent.peer_roster",
@@ -245,13 +244,14 @@ fn manifest_pins_exactly_seven_registry_queries_and_fifteen_mutations() {
             .iter()
             .filter(|operation| operation.kind == ManagementOperationKind::Mutate)
             .count(),
-        15
+        10
     );
-    for op in ["agent.import", "agent.adopt_cutover"] {
-        assert!(operations
+    assert!(
+        operations
             .iter()
-            .any(|entry| entry.name == op && entry.kind == ManagementOperationKind::Mutate));
-    }
+            .any(|entry| entry.name == "agent.import"
+                && entry.kind == ManagementOperationKind::Mutate)
+    );
     let (store, _) = fresh_store("retired-registry-operations");
     for op in ["agent.fleet_overview", "agent.set_sleep"] {
         assert!(!agent_registry_ops::handles(op));
@@ -283,70 +283,24 @@ fn closed_decoding_precedes_every_residence_contact_gate() {
     )
     .unwrap_err();
     assert_eq!(malformed.code, "invalid_request");
+}
 
-    let malformed_address = dispatch_as_operator(
-        "agent.flip_residence",
+#[test]
+fn delivery_refuses_before_target_reads_until_the_registry_is_active() {
+    let (store, path) = fresh_store("contact-class");
+    await_first_import(&path);
+    let error = agent_registry_ops::dispatch(
+        "agent.deliver",
         json!({
             "agent_id": "missing",
-            "expected_residence_epoch": 0,
-            "destination": {
-                "machine_id": "machine-local",
-                "harness": "opencode",
-                "address_json": { "version": 1, "server": "server-1", "session": "session-1", "extra": true },
-            },
-            "mode": "graceful",
-            "flip_id": "flip-1",
+            "delivery_id": "delivery-1",
+            "body": {},
+            "urgency": "high",
         }),
         &store,
     )
     .unwrap_err();
-    assert_eq!(malformed_address.code, "invalid_residence");
-}
-
-#[test]
-fn contact_ops_refuse_before_target_reads_but_flip_status_is_passive() {
-    let (store, path) = fresh_store("contact-class");
-    await_first_import(&path);
-    let cases = [
-        (
-            "agent.deliver",
-            json!({
-                "agent_id": "missing",
-                "delivery_id": "delivery-1",
-                "body": {},
-                "urgency": "high",
-            }),
-        ),
-        ("agent.wake", json!({ "agent_id": "missing" })),
-        ("agent.materialize", json!({ "agent_id": "missing" })),
-        (
-            "agent.flip_residence",
-            json!({
-                "agent_id": "missing",
-                "expected_residence_epoch": 0,
-                "destination": residence_json(),
-                "mode": "forced",
-                "flip_id": "flip-1",
-            }),
-        ),
-    ];
-    for (method, params) in cases {
-        let error = if method == agent_registry_ops::OP_FLIP_RESIDENCE {
-            dispatch_as_operator(method, params, &store)
-        } else {
-            agent_registry_ops::dispatch(method, params, &store)
-        }
-        .unwrap_err();
-        assert_eq!(error.code, "registry_not_activated", "{method}");
-    }
-
-    let status = agent_registry_ops::dispatch(
-        "agent.flip_status",
-        json!({ "agent_id": "missing", "flip_id": "flip-1" }),
-        &store,
-    )
-    .unwrap_err();
-    assert_eq!(status.code, "unknown_agent");
+    assert_eq!(error.code, "registry_not_activated");
 }
 
 #[test]
@@ -357,8 +311,13 @@ fn marker_store_fault_is_immediate_and_not_a_transport_failure() {
         .execute("DROP TABLE agent_identity_cutover", [])
         .unwrap();
     let error = agent_registry_ops::dispatch_with_authorities(
-        "agent.wake",
-        json!({ "agent_id": "missing" }),
+        "agent.deliver",
+        json!({
+            "agent_id": "missing",
+            "delivery_id": "delivery-1",
+            "body": {},
+            "urgency": "normal",
+        }),
         &store,
         &FixedWorkspaceAuthority::new(WorkspaceAuthorityOutcome::Disabled),
         &FixedAgreement(AuthorityAgreementState::RegistryActive),
@@ -854,17 +813,17 @@ fn golden_fixture_bytes_are_canonical_and_cover_every_reply_contract() {
     let cases = fixture["cases"].as_array().unwrap();
     assert_eq!(
         cases.len(),
-        32,
-        "22 retained pre-cut cases plus 6 production variants, 2 cut-management replies and 2 fleet residence arms"
+        26,
+        "17 retained pre-cut cases plus 6 production variants, 1 cut-management reply and 2 fleet residence arms"
     );
-    let old = json!({ "cases": &cases[..22] });
+    let old = json!({ "cases": &cases[..17] });
     use sha2::{Digest, Sha256};
     assert_eq!(
         format!("{:x}", Sha256::digest(serde_json::to_vec(&old).unwrap())),
-        "7ad057892ceb180caa361bb8984f6f3b76c306e0f28939349ff72e28df00a17b"
+        "9ac4ee61c6fcbe124800fc5aab0376a664440059482e91e28abfb465a0e586d8"
     );
     let pairs = fixture["pairs"].as_array().unwrap();
-    assert_eq!(pairs.len(), 23);
+    assert_eq!(pairs.len(), 22);
     let applied = [
         "agent.resolve",
         "agent.resolve_name",
@@ -872,7 +831,6 @@ fn golden_fixture_bytes_are_canonical_and_cover_every_reply_contract() {
         "agent.avatar_read",
         "agent.peer_roster",
         "agent.github_identity",
-        "agent.materialize",
     ];
     for pair in pairs {
         let method = pair["method"].as_str().unwrap();
@@ -979,9 +937,9 @@ fn production_github_serde_omission_and_null_variants_match_independent_fixtures
         serde_json::from_slice(include_bytes!("../fixtures/agent-registry/replies.json")).unwrap();
     let cases = fixture["cases"].as_array().unwrap();
     for (index, installation_id, client_id) in [
-        (22, None, Some("Iv1.testclient")),
-        (23, None, None),
-        (24, Some(99), Some("Iv1.testclient")),
+        (17, None, Some("Iv1.testclient")),
+        (18, None, None),
+        (19, Some(99), Some("Iv1.testclient")),
     ] {
         let identity = GithubIdentity::App {
             app_id: 42, app_slug: "alpha-alfonso".to_owned(), installation_id,
@@ -1000,34 +958,6 @@ fn production_github_serde_omission_and_null_variants_match_independent_fixtures
     };
     assert_eq!(
         serde_json::to_value(user).unwrap(),
-        cases[25]["reply"]["github_identity"]
+        cases[20]["reply"]["github_identity"]
     );
-}
-
-#[test]
-fn flip_status_reads_the_durable_row_without_activation() {
-    let (store, path) = fresh_store("flip-status");
-    let created =
-        agent_registry_ops::dispatch("agent.create", create_params("Flipper"), &store).unwrap();
-    let agent_id = created_agent_id(&created);
-    Connection::open(path)
-        .unwrap()
-        .execute(
-            "INSERT INTO residence_flip(agent_id,flip_id,canonical_input_hash,starting_epoch,source_machine_id,source_harness,source_address_json,destination_machine_id,destination_harness,destination_address_json,mode,phase,started_at_ms,updated_at_ms) VALUES (?1,'flip-1',?2,0,'machine-local','opencode',?3,'machine-local','opencode',?3,'graceful','prepared',10,11)",
-            params![
-                agent_id,
-                "0".repeat(64),
-                r#"{"server":"server-1","session":"session-1","version":1}"#,
-            ],
-        )
-        .unwrap();
-
-    let reply = agent_registry_ops::dispatch(
-        "agent.flip_status",
-        json!({ "agent_id": agent_id, "flip_id": "flip-1" }),
-        &store,
-    )
-    .unwrap();
-    assert_eq!(reply["phase"], "prepared");
-    assert_eq!(reply["updated_at"], 11);
 }

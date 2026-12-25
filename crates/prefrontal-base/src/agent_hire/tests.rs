@@ -682,7 +682,7 @@ async fn each_harness_binds_a_root_without_granting_session_authority() {
             .removed_at
             .is_some());
         assert!(f.store.registry_session_bindings().unwrap().is_empty());
-        assert!(f.store.board_agent_health(&agent_id).is_ok());
+        assert!(f.store.board_agent_versions(&[&agent_id]).unwrap()[0].is_ok());
         for address in [f.root.as_str(), ""] {
             assert_eq!(
                 f.store

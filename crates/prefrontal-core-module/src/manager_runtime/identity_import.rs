@@ -78,11 +78,4 @@ pub async fn run_agent_identity_zero_import(
     )
     .await
     .map(|_| ())
-    .map_err(|mut e| {
-        if e.upstream_code.as_deref() == Some("import_already_done") {
-            e.message
-                .push_str("; operator must use agent.adopt_cutover with the observed incarnation");
-        }
-        e
-    })
 }

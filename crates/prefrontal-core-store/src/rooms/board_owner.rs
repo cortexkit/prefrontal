@@ -209,45 +209,6 @@ impl AlfonsoCoreStore {
         self.board_update_with_fleet_waits(owner, input, true, None)
     }
 
-    pub fn board_owner_ask(
-        &self,
-        owner: &RoomIdentity,
-        input: &RecordAskInput,
-        send_id: &str,
-        fingerprint: &str,
-        now: i64,
-    ) -> Result<BoardAskOutcome, RoomStoreError> {
-        self.board_owner_ask_with_autonomy(
-            owner,
-            input,
-            send_id,
-            fingerprint,
-            now,
-            None::<fn(_) -> _>,
-        )
-    }
-
-    pub fn board_owner_ask_with_autonomy(
-        &self,
-        owner: &RoomIdentity,
-        input: &RecordAskInput,
-        send_id: &str,
-        fingerprint: &str,
-        now: i64,
-        prepare: Option<impl FnOnce(Result<Option<f64>, String>) -> RecordAskInput>,
-    ) -> Result<BoardAskOutcome, RoomStoreError> {
-        let result = self.native_board_write(
-            owner,
-            |op| op.ask(input, send_id, fingerprint, prepare),
-            Some(now),
-        )?;
-        Ok(BoardAskOutcome {
-            seq: result.seq,
-            block_id: result.block_id,
-            request_id: result.request_id,
-        })
-    }
-
     pub fn board_owner_counters(
         &self,
         owner: &RoomIdentity,
@@ -590,14 +551,6 @@ struct WriteOp<'a> {
     fleet_waits: Option<&'a fleet_waits::Admissions>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AskReceipt {
-    seq: i64,
-    block_id: String,
-    request_id: String,
-}
-
 impl WriteOp<'_> {
     fn replay<T: DeserializeOwned>(
         &self,
@@ -683,60 +636,6 @@ impl WriteOp<'_> {
                 actor,
                 occurred_at: self.now,
                 changes,
-            },
-        )
-    }
-
-    fn ask(
-        &self,
-        input: &RecordAskInput,
-        send_id: &str,
-        fingerprint: &str,
-        prepare: Option<impl FnOnce(Result<Option<f64>, String>) -> RecordAskInput>,
-    ) -> rusqlite::Result<AskReceipt> {
-        validate_board_send_id(send_id)?;
-        if let Some(outcome) = self.replay(send_id, fingerprint)? {
-            return Ok(outcome);
-        }
-        if input.recipient_kind != AskRecipientKind::User
-            || input.asker_session_id != self.owner.session_id
-        {
-            return sql_bail(
-                RoomStoreErrorCode::InvalidRequest,
-                "board.ask can show only an ask this agent filed, and this ask isn't one. Nothing changed.",
-            );
-        }
-        use crate::agent_registry::AgentRole;
-        use crate::ask::FilingHead;
-        let creator = match crate::agent_registry::load_agent(self.conn, self.agent) {
-            Ok(Some(agent)) if agent.terminal.is_none() => match agent.role {
-                AgentRole::Head | AgentRole::WorkspaceHead | AgentRole::Hiree => {
-                    FilingHead::Trusted(self.agent.to_owned())
-                }
-                AgentRole::Assistant => FilingHead::Inherited,
-            },
-            _ => FilingHead::Unavailable,
-        };
-        let prepared = prepare.map(|prepare| {
-            prepare(match &creator {
-                FilingHead::Trusted(head) => {
-                    crate::agent_configuration::autonomy_level_in(self.conn, head)
-                        .map_err(|error| error.to_string())
-                }
-                FilingHead::Inherited => Ok(None),
-                FilingHead::Unavailable => Err("filing_head_unavailable".into()),
-            })
-        });
-        let request = crate::ask::record_ask_conn(self.conn, prepared.as_ref().unwrap_or(input))?;
-        crate::ask::record_filing_head(self.conn, &request.request_id, &creator)?;
-        let seq = self.advance(|_| {})?;
-        self.record(
-            send_id,
-            fingerprint,
-            AskReceipt {
-                block_id: format!("ask-{}", request.request_id),
-                request_id: request.request_id,
-                seq,
             },
         )
     }

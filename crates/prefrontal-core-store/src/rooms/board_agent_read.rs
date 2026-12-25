@@ -66,17 +66,6 @@ pub enum AgentBoardStateReply {
     State(AgentBoardState),
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentBoardHealth {
-    pub agent_id: String,
-    pub head_seq: i64,
-    pub human_seen_seq: i64,
-    pub open_asks: Vec<BoardOpenAsk>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub health_block: Option<Value>,
-}
-
 #[derive(Default)]
 pub struct BoardNoticeWaiters {
     pub direct: Vec<(String, String)>,
@@ -169,35 +158,6 @@ impl AlfonsoCoreStore {
                 }
             }
             Ok(matches)
-        })
-        .map_err(err)
-    }
-
-    /// Advance only the human seen cursor, without changing the board's version.
-    pub fn board_agent_ack(&self, agent: &str, seq: i64) -> Result<i64, RoomStoreError> {
-        if seq < 0 {
-            return Err(room_error(
-                RoomStoreErrorCode::InvalidRequest,
-                "seq must be nonnegative",
-            ));
-        }
-        self.with_conn(|conn| {
-            let tx = rusqlite::Transaction::new_unchecked(
-                conn,
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            let target = seq.min(require_board_agent(&tx, agent)?.op_seq);
-            if target > 0 {
-                tx.execute(
-                    "INSERT INTO board_seen (agent, seen_seq) VALUES (?1, ?2)
-                     ON CONFLICT (agent) DO UPDATE SET seen_seq = excluded.seen_seq
-                     WHERE excluded.seen_seq > board_seen.seen_seq",
-                    params![agent, target],
-                )?;
-            }
-            let seen = board_seen_seq(&tx, agent)?;
-            tx.commit()?;
-            Ok(seen)
         })
         .map_err(err)
     }
@@ -354,45 +314,6 @@ impl AlfonsoCoreStore {
                 })
                 .collect())
         })
-    }
-
-    pub fn board_agent_health(&self, agent: &str) -> Result<AgentBoardHealth, RoomStoreError> {
-        self.with_read(|conn| {
-            let board = require_board_agent(conn, agent)?;
-            let human_seen_seq = board_seen_seq(conn, agent)?;
-            let head = crate::residence_session::board_head(conn, agent)?;
-            let open_asks = match head {
-                Some(head) => open_head_asks(conn, &head.session_id)?,
-                None => Vec::new(),
-            };
-            Ok(AgentBoardHealth {
-                agent_id: agent.into(),
-                head_seq: board.op_seq,
-                human_seen_seq,
-                open_asks,
-                health_block: board.health_present.then(|| health_props(&board)),
-            })
-        })
-        .map_err(err)
-    }
-
-    pub fn board_agent_detail(
-        &self,
-        agent: &str,
-        input: &BoardDetailInput,
-    ) -> Result<BoardDetailOutcome, RoomStoreError> {
-        self.with_read(|conn| {
-            require_board_agent(conn, agent)?;
-            agent_detail(
-                conn,
-                agent,
-                input,
-                now_ms(),
-                self.board_decision_wait_delay_ms(),
-                &self.fleet_board_waits,
-            )
-        })
-        .map_err(err)
     }
 
     pub fn board_agent_show(
@@ -574,14 +495,6 @@ fn require_board_agent(conn: &Connection, agent: &str) -> rusqlite::Result<Board
     }
 }
 
-fn board_seen_seq(conn: &Connection, agent: &str) -> rusqlite::Result<i64> {
-    conn.query_row(
-        "SELECT COALESCE((SELECT seen_seq FROM board_seen WHERE agent = ?1), 0)",
-        [agent],
-        |row| row.get(0),
-    )
-}
-
 // Walk the initialized boards in key order and check liveness without opening
 // the replica rows, whose terminal_reason follows the avatar genome.
 const COVERED_BOARD_ROSTER_SQL: &str = "SELECT b.agent FROM board b
@@ -613,24 +526,6 @@ fn head_asks(conn: &Connection, head: Option<&RoomIdentity>) -> rusqlite::Result
     head.map(|head| crate::ask::list_board_asks_conn(conn, &head.session_id))
         .transpose()
         .map(Option::unwrap_or_default)
-}
-
-fn open_head_asks(conn: &Connection, session: &str) -> rusqlite::Result<Vec<BoardOpenAsk>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT request_id, asked_at, urgency, blocking FROM ask_requests
-         WHERE asker_session_id = ?1 AND recipient_kind = 'user'
-               AND answered_at IS NULL AND canceled_at IS NULL AND auto_proceeded_at IS NULL
-         ORDER BY asked_at, request_id",
-    )?;
-    let rows = stmt.query_map([session], |row| {
-        Ok(BoardOpenAsk {
-            request_id: row.get(0)?,
-            asked_at: row.get(1)?,
-            urgency: row.get(2)?,
-            blocking: row.get(3)?,
-        })
-    })?;
-    rows.collect()
 }
 
 fn projected_ask(

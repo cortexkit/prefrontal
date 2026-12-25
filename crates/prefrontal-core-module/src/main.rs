@@ -1055,13 +1055,6 @@ fn stamp_agent_registry_caller_identity(
     params: &mut Value,
     route: Option<&RouteContext>,
 ) {
-    if method == agent_registry_ops::OP_FLIP_RESIDENCE {
-        if let Some(object) = params.as_object_mut() {
-            object.remove("callerHarness");
-            object.remove("callerSession");
-        }
-        return;
-    }
     if !matches!(
         method,
         agent_registry_ops::OP_SET_GITHUB_IDENTITY
@@ -1073,7 +1066,6 @@ fn stamp_agent_registry_caller_identity(
             | agent_registry_ops::OP_DISPOSE
             | agent_registry_ops::OP_MERGE
             | agent_registry_ops::OP_IMPORT
-            | agent_registry_ops::OP_ADOPT_CUTOVER
     ) {
         return;
     }
@@ -1330,10 +1322,7 @@ fn bind_caller_folder_from_stamp_or_unstamped_route(req: &RouteBindRequest) -> P
 /// settings apply, and config is ensured there before the write. Ask reads never
 /// need it, so they skip the session-checkout lookup (which reads manager_task).
 fn ask_method_needs_verified_root(method: &str) -> bool {
-    matches!(
-        method,
-        "ask.record" | "ask.update_user_ask" | "ask.persist_answer" | "ask.prompt_campaign"
-    )
+    matches!(method, "ask.record" | "ask.persist_answer")
 }
 
 mod route_root;
@@ -4968,7 +4957,7 @@ use op_outcome::{op_error_outcome, room_op_error_outcome, room_signal_seq};
 /// The manager domain's advertised ops (the async seam, served outside `dispatch`).
 fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOperation> {
     use prefrontal_core_module::{
-        agent_details, agent_persona, diagnostics_findings, scenario, work_status, worker_roles,
+        agent_details, agent_persona, diagnostics_findings, work_status, worker_roles,
     };
     use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
     let op = |name: &str, kind| ManagementOperation {
@@ -5039,10 +5028,6 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
         ),
         op(
             prefrontal_core_module::digest_events::OP,
-            ManagementOperationKind::Query,
-        ),
-        op(
-            prefrontal_core_module::harness_delivery_ops::STILL_CURRENT,
             ManagementOperationKind::Query,
         ),
         op(
@@ -5136,54 +5121,15 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
             ManagementOperationKind::Query,
         ),
         op("agent.facts", ManagementOperationKind::Query),
-        op(
-            prefrontal_core_module::agent_sync::OP_FOR_HOST_SESSION,
-            ManagementOperationKind::Query,
-        ),
-        op(
-            prefrontal_core_module::scope_bind_proof::OP,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::session_model::OP,
-            ManagementOperationKind::Mutate,
-        ),
         op("project.resolve", ManagementOperationKind::Query),
         op(
             prefrontal_core_module::session_notice::auth::OP,
             ManagementOperationKind::Mutate,
         ),
-        op(scenario::OP_DELIVER, ManagementOperationKind::Mutate),
-        op(scenario::OP_RESET, ManagementOperationKind::Mutate),
-        op(
-            prefrontal_core_module::scenario::OP_CALLS,
-            ManagementOperationKind::Query,
-        ),
-        op(
-            prefrontal_core_module::scenario::OP_ROOM,
-            ManagementOperationKind::Mutate,
-        ),
         op("manager.launch", ManagementOperationKind::Mutate),
-        op(
-            "manager.retry_queued_launch",
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            "manager.adopt_operator_launch",
-            ManagementOperationKind::Query,
-        ),
-        op("work.render_scoped_list", ManagementOperationKind::Query),
-        op("work.render_show", ManagementOperationKind::Query),
-        op("work.render_value", ManagementOperationKind::Query),
-        op("manager.task_state", ManagementOperationKind::Query),
-        op("manager.get_task", ManagementOperationKind::Query),
-        op("manager.get_result", ManagementOperationKind::Query),
-        op("manager.finalize", ManagementOperationKind::Mutate),
         op("manager.discard", ManagementOperationKind::Mutate),
         op("manager.cancel", ManagementOperationKind::Mutate),
-        op("manager.pause", ManagementOperationKind::Mutate),
         op("manager.resume", ManagementOperationKind::Mutate),
-        op("manager.prompt", ManagementOperationKind::Mutate),
         op(
             prefrontal_core_module::user_commands::INVOKE,
             ManagementOperationKind::Mutate,
@@ -5192,16 +5138,7 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
             prefrontal_core_module::user_commands::STATUS,
             ManagementOperationKind::Query,
         ),
-        op("manager.status", ManagementOperationKind::Query),
-        op(OP_GATHER_CANCEL, ManagementOperationKind::Mutate),
-        op(OP_GATHER_WAIT_STATUS, ManagementOperationKind::Query),
-        op("wake.author", ManagementOperationKind::Query),
-        op("athena.consult", ManagementOperationKind::Mutate),
         op("athena.list_consults", ManagementOperationKind::Query),
-        op(
-            prefrontal_core_module::work_delegations::OP_DELEGATIONS,
-            ManagementOperationKind::Query,
-        ),
         op("athena.cancel", ManagementOperationKind::Mutate),
         op("athena.pause", ManagementOperationKind::Mutate),
         op("athena.resume", ManagementOperationKind::Mutate),
@@ -5910,10 +5847,6 @@ mod caller_identity_stamp_tests {
                 agent_registry_ops::OP_IMPORT,
                 json!({"snapshot_path":"not-read-before-gate","expected_digest":"digest"}),
             ),
-            (
-                agent_registry_ops::OP_ADOPT_CUTOVER,
-                json!({"expected_incarnation":"0123456789abcdef"}),
-            ),
         ];
         for (op, p) in cases {
             let mut forged = p.clone();
@@ -5936,7 +5869,7 @@ mod caller_identity_stamp_tests {
                 Some(route("opencode", "ses_foreign")),
                 Some(route("pi", "ses_pi_head")),
             ];
-            if expected == "unauthorized" && op != agent_registry_ops::OP_ADOPT_CUTOVER {
+            if expected == "unauthorized" {
                 // A primary board doesn't make a session the person.
                 refused.push(Some(route("opencode", "ses_operator")));
             }
@@ -5961,11 +5894,7 @@ mod caller_identity_stamp_tests {
             if prefrontal_core_module::agent_identity_relay::handles(op)
                 && op != agent_registry_ops::OP_IMPORT
             {
-                let caller = if op == agent_registry_ops::OP_ADOPT_CUTOVER {
-                    route("opencode", "ses_operator")
-                } else {
-                    fed_route("operator-device")
-                };
+                let caller = fed_route("operator-device");
                 let e = dispatch_agent_registry_for_route(&manager, &store, op, p, Some(&caller))
                     .await
                     .unwrap_err();
@@ -6253,10 +6182,10 @@ mod boot_breaker_serving_tests {
         assert!(
             matches!(refusal, HandlerOutcome::Error { code, message } if code == "breaker_active" && message.contains(&evidence.boot_error))
         );
-        assert!(breaker_method_gate(state.breaker.as_ref(), "work.deps").is_none());
+        assert!(breaker_method_gate(state.breaker.as_ref(), "work.executions").is_none());
         assert!(served_dispatch(
-            "work.deps",
-            json!({"toID": "wi_absent"}),
+            "work.executions",
+            json!({"workItemID": "wi_absent"}),
             &state.store,
             scratch.path()
         )
@@ -6572,8 +6501,8 @@ mod boot_breaker_serving_tests {
             Value::Null
         );
         assert!(served_dispatch(
-            "work.deps",
-            json!({"toID": "wi_absent"}),
+            "work.executions",
+            json!({"workItemID": "wi_absent"}),
             &store,
             &directory
         )

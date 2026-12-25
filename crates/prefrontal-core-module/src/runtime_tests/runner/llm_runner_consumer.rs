@@ -3429,23 +3429,19 @@ macro_rules! llm_runner_consumer_manager_tests_items {
         let project_root = runtime.core_ctx.project_root.clone();
         let outcome = runtime
             .llm_oneshot(
-                LlmOneshotParams {
+                crate::llm_runner_consumer::oneshot::LlmOneshotParams {
                     prompt: "review comments".to_string(),
                     comment_review_prefix: None,
-                    runner: None,
-            service_tier_chosen: None,
                     provider: "openai".to_string(),
                     model: "gpt-test".to_string(),
                     variant: None,
-                    short_call_lane: None,
                     workload: None,
                     directory: Some(project_root.clone()),
-                    contract: None,
                 },
                 std::future::pending(),
             )
             .await;
-        assert!(matches!(outcome, LlmOneshotOutcome::Emit(_)));
+        assert!(matches!(outcome, crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(_)));
         let rows = runtime.store.list_observe_runs(None, 10, None).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, "oneshot");
@@ -3867,143 +3863,6 @@ macro_rules! llm_runner_consumer_manager_tests_items {
             assert_eq!(error.code, "request_invalid");
             assert!(error.message.contains("provider code request_invalid;"), "{}", error.message);
             assert!(error.message.contains("provider subcode invalid_json_schema;"), "{}", error.message);
-            let rendered = format!("{}: {}", error.code, error.message);
-            assert_eq!(crate::llm_runner_consumer::oneshot_failure_route_outcome(&rendered), RouteOutcome::Interrupted);
-            assert!(crate::llm_runner_consumer::oneshot_request_invalid(&rendered));
-        }
-    }
-
-    #[test]
-    fn reply_contract_failure_is_distinct_from_provider_failure() {
-        let error = crate::llm_runner_consumer::oneshot_contract_error("invalid verdict JSON");
-        assert_eq!(
-            crate::llm_runner_consumer::oneshot_failure_route_outcome(&error),
-            RouteOutcome::ContractError,
-        );
-        assert_eq!(RouteOutcome::ContractError.as_str(), "contract_error");
-        assert_eq!(
-            crate::llm_runner_consumer::oneshot_failure_route_outcome(
-                "empty_reply: llm.oneshot returned empty comment-review text"
-            ),
-            RouteOutcome::ContractError,
-        );
-        for error in [
-            "provider_error: HTTP 503",
-            "send_failed: connection reset after dispatch",
-            "provider_error: body mentions reply_contract_error: invalid verdict JSON",
-        ] {
-            assert_eq!(
-                crate::llm_runner_consumer::oneshot_failure_route_outcome(error),
-                RouteOutcome::Error,
-            );
-        }
-    }
-
-    #[test]
-    fn oneshot_provider_timeout_counts_against_the_route_but_owner_mismatch_does_not() {
-        assert_eq!(
-            crate::llm_runner_consumer::oneshot_failure_route_outcome(
-                "scope_owner_mismatch: presented_principal=reserved:other, owner=reserved:prefrontal-core"
-            ),
-            crate::routing_wire::RouteOutcome::Interrupted
-        );
-        let provider = llm_oneshot_error_from_value(
-            "openai",
-            &json!({ "provider_code": "timeout", "message": "upstream request timed out" }),
-        );
-        assert_eq!(provider.code, "timeout");
-        assert_eq!(
-            crate::llm_runner_consumer::oneshot_failure_route_outcome(&format!(
-                "{}: {}",
-                provider.code, provider.message
-            )),
-            crate::routing_wire::RouteOutcome::Error
-        );
-    }
-
-    /// The account refusals an `llm.oneshot` call can end on, built by the
-    /// producers that build them and rendered as `code: message` the way the
-    /// wake author reports them, all spare the route: each names its account
-    /// code where `oneshot_failure_route_outcome` reads one.
-    #[tokio::test(start_paused = true)]
-    async fn every_oneshot_account_refusal_names_its_code_where_the_route_report_reads_it() {
-        use crate::llm_runner_consumer::LlmRunnerConsumerError;
-        let rendered = |error: LlmOneshotError| {
-            let value = llm_oneshot_error_value(error);
-            format!(
-                "{}: {}",
-                value["error"]["code"].as_str().unwrap(),
-                value["error"]["message"].as_str().unwrap()
-            )
-        };
-        let module = |wire: &Value| LlmRunnerConsumerError::Module {
-            method: "session.send".into(),
-            code: wire["code"].as_str().unwrap().into(),
-            message: wire["message"].as_str().unwrap().into(),
-            detail: wire.get("detail").cloned(),
-        };
-        let mut errors = Vec::new();
-        // A routing account refusal waited on until the send's deadline.
-        for code in ["account_hold", "account_pool_exhausted", "account_quota_unknown"] {
-            // Broca wraps the refusal as `account_selection_refused` and keeps
-            // the original routing code in `detail.routing_code`.
-            let mut wire = crate::routing_wait::refusal_fixture(code);
-            wire["detail"]["routing_code"] = json!(code);
-            wire["detail"]["class"] = json!("transient");
-            wire["code"] = json!("account_selection_refused");
-            let spent = crate::routing_wait::retry_send::<(), _, _>(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(5),
-                || std::future::ready(Err(module(&wire))),
-            )
-            .await
-            .unwrap_err();
-            errors.push(rendered(llm_oneshot_error_from_consumer("openai", spent)));
-        }
-        // Broca's refusal to send when routing would choose no account, both
-        // after its wait is spent and when it is refused for good.
-        let refused: Value = serde_json::from_str(include_str!(
-            "llm_runner_consumer/fixtures/account_selection_refused.pool_exhausted.json"
-        ))
-        .unwrap();
-        let mut permanent = refused.clone();
-        permanent["detail"]["class"] = json!("permanent");
-        for wire in [refused, permanent] {
-            let error = crate::routing_wait::retry_send::<(), _, _>(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(5),
-                || std::future::ready(Err(module(&wire))),
-            )
-            .await
-            .unwrap_err();
-            errors.push(rendered(llm_oneshot_error_from_consumer("openai", error)));
-        }
-        // A run that ended on a named account's quota or billing wall, once
-        // the re-probe budget is spent.
-        let quota = crate::llm_runner_consumer::code_assist_account_limit_error();
-        let mut billing = quota.clone();
-        billing["provider_code"] = json!("billing_exhausted");
-        let recorder = FakeRouteCooldownRecorder::default();
-        for wall in [quota.clone(), billing] {
-            let error = crate::routing_wait::retry_terminal_send(
-                tokio::time::Instant::now() + std::time::Duration::from_secs(5),
-                &recorder,
-                "google",
-                &wall,
-                &mut Some(0),
-                1,
-                || std::future::ready(Ok(())),
-            )
-            .await
-            .unwrap_err();
-            errors.push(rendered(llm_oneshot_error_from_consumer("google", error)));
-        }
-        // The same wall read from the run's own status.
-        errors.push(rendered(llm_oneshot_error_from_value("google", &quota)));
-        for error in errors {
-            assert_eq!(
-                crate::llm_runner_consumer::oneshot_failure_route_outcome(&error),
-                crate::routing_wire::RouteOutcome::Interrupted,
-                "{error}"
-            );
         }
     }
 
@@ -4635,7 +4494,6 @@ macro_rules! llm_runner_consumer_manager_tests_items {
         let refusal = json!({"code":"context_ceiling", "detail":{"window":100,"size":101,"cause":"over_window"}, "status":429,"provider_code":"rate_limit_error","retry_after_secs":60});
         assert!(!rt.record_broca_error_cooldown(&attempt, &refusal, 1_000).await);
         assert!(recorder.calls.lock().unwrap().is_empty());
-        assert_eq!(crate::llm_runner_consumer::oneshot_failure_route_outcome("session.send: handler error context_ceiling: too large"), RouteOutcome::Interrupted);
     }
 
 #[tokio::test]
@@ -9998,15 +9856,11 @@ pub(super) fn oneshot_params() -> crate::llm_runner_consumer::oneshot::LlmOnesho
     crate::llm_runner_consumer::oneshot::LlmOneshotParams {
         prompt: "test owner refusal cleanup".to_string(),
         comment_review_prefix: None,
-        runner: None,
-        service_tier_chosen: None,
         provider: "xai".to_string(),
         model: "grok-test".to_string(),
         variant: None,
-        short_call_lane: None,
         workload: None,
         directory: None,
-        contract: None,
     }
 }
 
@@ -10927,113 +10781,6 @@ impl RawCallTransport for StructuredOneshotTransport {
     }
 }
 
-/// Run one one-shot through the production runtime against `transport` and return the
-/// `structuredOutput` object its observation row recorded.
-async fn run_structured_oneshot(
-    transport: Arc<StructuredOneshotTransport>,
-    params: crate::llm_runner_consumer::oneshot::LlmOneshotParams,
-) -> (Value, Option<Value>) {
-    let runtime = one_shot_runtime_with_transport(transport);
-    let outcome = runtime.llm_oneshot(params, std::future::pending()).await;
-    let crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(value) = outcome else {
-        panic!("the one-shot was not cancelled")
-    };
-    let rows = runtime
-        .store
-        .list_observe_runs(None, 10, Some("oneshot"))
-        .unwrap();
-    assert_eq!(rows.len(), 1);
-    let detail: Value = serde_json::from_str(&rows[0].detail_json).unwrap();
-    (value, detail.get("structuredOutput").cloned())
-}
-
-/// The completed-run report Broca 0.3.214 writes for an enforced, passing final-text run.
-fn enforced_passed() -> Value {
-    json!({"mode": "final_text", "enforcement": "enforced", "validation": "passed", "value": {}})
-}
-
-/// Each wired call site's request carries its contract's schema with these exact bytes. A
-/// schema change changes the provider's cached prefix and every recorded rate, so it is
-/// reviewed here: regenerate with PREFRONTAL_WRITE_VECTORS=1 and review the diff.
-async fn assert_pinned_contract_request(
-    params: crate::llm_runner_consumer::oneshot::LlmOneshotParams,
-    reply: &str,
-    file: &str,
-    contract: &str,
-) {
-    let transport = Arc::new(StructuredOneshotTransport::new(
-        BROCA_ROLE_DESCRIBE_0_3_214,
-        reply,
-        Some(enforced_passed()),
-    ));
-    let (value, recorded) = run_structured_oneshot(transport.clone(), params).await;
-    assert_eq!(value["text"], reply, "{value}");
-    let sends = transport.sends();
-    assert_eq!(sends.len(), 1);
-    let sent = &sends[0][crate::structured_output::SEND_FIELD];
-    assert!(
-        sent.is_object(),
-        "{contract}: the send carries no schema: {}",
-        sends[0]
-    );
-    let bytes = serde_json::to_vec(sent).unwrap();
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test-vectors/core-structured-output-v1")
-        .join(file);
-    if std::env::var_os("PREFRONTAL_WRITE_VECTORS").is_some() {
-        std::fs::write(&path, &bytes).unwrap();
-    }
-    let pinned = std::fs::read(&path).unwrap_or_default();
-    assert!(
-        bytes == pinned,
-        "{contract}: request differs from {file}; regenerate with PREFRONTAL_WRITE_VECTORS=1 and review. Sent: {}",
-        String::from_utf8_lossy(&bytes)
-    );
-    assert_eq!(
-        recorded,
-        Some(json!({"contract": contract, "enforcement": "enforced",
-                    "validation": "passed", "replyParses": true}))
-    );
-}
-
-#[tokio::test]
-async fn service_tier_wake_author_oneshot_uses_routing_choice() {
-    let mut wire = StructuredOneshotTransport::new(BROCA_ROLE_DESCRIBE_0_3_206, "plan", None);
-    wire.describe = cortexkit_role_llm_runner::wire::read_reply(
-        crate::broca_service_tier_samples::bytes("role.describe.json"),
-    )
-    .unwrap();
-    let wire = Arc::new(wire);
-    let mut params = crate::wake_author::wake_author_oneshot_params(
-        "author a plan".into(),
-        "openai",
-        "gpt-test",
-        None,
-    );
-    params.service_tier_chosen = Some("fast".into());
-    params.contract = None;
-    run_structured_oneshot(wire.clone(), params).await;
-    let sends = wire.sends();
-    assert_eq!(sends.len(), 1);
-    assert_eq!(sends[0]["service_tier"], "fast");
-}
-
-#[tokio::test]
-async fn wake_author_oneshot_sends_its_pinned_schema() {
-    assert_pinned_contract_request(
-        crate::wake_author::wake_author_oneshot_params(
-            "ASK: wake me at nine".into(),
-            "openai",
-            "gpt-test",
-            None,
-        ),
-        &crate::wake_author::tests::valid_plan_json(),
-        "wake_plan.structured_output.json",
-        "wake.author",
-    )
-    .await;
-}
-
 #[test]
 fn contract_send_member_matches_the_llm_runner_final_text_send_vector() {
     use cortexkit_role_llm_runner::send::SendRequest;
@@ -11083,85 +10830,6 @@ fn contract_send_member_matches_the_llm_runner_final_text_send_vector() {
     typed
         .check::<&str>(case["advertised"].as_bool().unwrap(), &[])
         .unwrap();
-}
-
-#[tokio::test]
-async fn oneshot_contract_on_a_broca_without_the_group_sends_todays_request() {
-    // Broca 0.3.206 does not list structured_output: the contract call must send exactly the
-    // request a call without a contract sends, or that runner would refuse it.
-    let plain = Arc::new(StructuredOneshotTransport::new(
-        BROCA_ROLE_DESCRIBE_0_3_206,
-        "not json",
-        None,
-    ));
-    let mut params =
-        crate::wake_author::wake_author_oneshot_params("p".into(), "openai", "gpt-test", None);
-    params.contract = None;
-    run_structured_oneshot(plain.clone(), params.clone()).await;
-    let gated = Arc::new(StructuredOneshotTransport::new(
-        BROCA_ROLE_DESCRIBE_0_3_206,
-        "not json",
-        None,
-    ));
-    params.contract = Some(crate::wake_author::WAKE_AUTHOR_CONTRACT);
-    let (_, recorded) = run_structured_oneshot(gated.clone(), params).await;
-    // Session and send ids are minted per call; everything else is byte-identical.
-    let normalized = |mut send: Value| {
-        for volatile in ["send_id", "conversation_key"] {
-            send.as_object_mut().unwrap().remove(volatile);
-        }
-        serde_json::to_string(&send).unwrap()
-    };
-    let (plain, gated) = (plain.sends(), gated.sends());
-    assert_eq!(plain.len(), 1);
-    assert_eq!(gated.len(), 1);
-    assert!(gated[0].get(crate::structured_output::SEND_FIELD).is_none());
-    assert_eq!(normalized(gated[0].clone()), normalized(plain[0].clone()));
-    // The run is still counted for its contract, as one Broca did not enforce, whose reply
-    // the decoder refused.
-    assert_eq!(
-        recorded,
-        Some(json!({"contract": "wake.author", "enforcement": "none", "replyParses": false}))
-    );
-}
-
-#[tokio::test]
-async fn oneshot_contract_records_best_effort_runs_and_their_unparsed_replies() {
-    let transport = Arc::new(StructuredOneshotTransport::new(
-        BROCA_ROLE_DESCRIBE_0_3_214,
-        "Sure! The lane is gather.",
-        Some(json!({"mode": "final_text", "enforcement": "best_effort",
-                    "reason": "schema_outside_subset", "validation": "failed",
-                    "errors": ["/: expected object"]})),
-    ));
-    let (value, recorded) = run_structured_oneshot(
-        transport.clone(),
-        crate::wake_author::wake_author_oneshot_params("p".into(), "openai", "gpt-test", None),
-    )
-    .await;
-    // The text still reaches the caller's decoder, which stays the backstop; the row names
-    // Broca's validation errors.
-    assert_eq!(value["text"], "Sure! The lane is gather.");
-    assert_eq!(
-        recorded,
-        Some(
-            json!({"contract": "wake.author", "enforcement": "best_effort",
-                    "reason": "schema_outside_subset", "validation": "failed",
-                    "validationErrors": ["/: expected object"],
-                    "replyParses": false})
-        )
-    );
-    // A call without a contract records nothing about structured output.
-    let plain = Arc::new(StructuredOneshotTransport::new(
-        BROCA_ROLE_DESCRIBE_0_3_214,
-        "hi",
-        None,
-    ));
-    let (_, recorded) = run_structured_oneshot(plain.clone(), oneshot_params()).await;
-    assert_eq!(recorded, None);
-    assert!(plain.sends()[0]
-        .get(crate::structured_output::SEND_FIELD)
-        .is_none());
 }
 
 /// The frozen send of a consult or seat attempt, as the shared attempt builder writes it:

@@ -210,9 +210,7 @@ pub const ROWS: &[FamilyRow] = &[
         family: "revival_notice",
         group: Some(Group::F),
         status: Status::Moved,
-        producers: &[
-            "worker_liveness::service_stalls::WorkService::send_revival_generation_outcome_wake",
-        ],
+        producers: &[],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[
             site(
@@ -243,7 +241,7 @@ pub const ROWS: &[FamilyRow] = &[
         residences: HEADS,
         templates: &["revival_notice.failed.v1"],
         peer: &[],
-        carries: "Revival delivered but no generation",
+        carries: "Revival delivered but no generation, in items stored earlier",
     },
     FamilyRow {
         family: "launch_refusal_notice",

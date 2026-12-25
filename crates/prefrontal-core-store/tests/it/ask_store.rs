@@ -579,7 +579,7 @@ fn ask_framing_is_immutable_once_settled_and_editable_while_open() {
         .unwrap();
     record_pickable(&store, "ask_canceled", &["ship", "wait"]);
     store
-        .mark_canceled_by_request_id("ask_canceled", 2_000)
+        .mark_pending_canceled_by_request_id("ask_canceled", 2_000)
         .unwrap();
     record_pickable(&store, "ask_proceeded", &["ship", "wait"]);
     assert!(store.mark_auto_proceeded("ask_proceeded", 2_000).unwrap());
@@ -779,8 +779,6 @@ fn mark_consumed_is_single_winner() {
     store.persist_answer(&r.request_id, "yes", 2000).unwrap();
     assert!(store.mark_consumed(&r.request_id, 3000).unwrap()); // first claim wins
     assert!(!store.mark_consumed(&r.request_id, 4000).unwrap()); // second loses
-    store.clear_consumed(&r.request_id).unwrap();
-    assert!(store.mark_consumed(&r.request_id, 5000).unwrap()); // re-claimable after clear
 }
 
 #[test]
@@ -793,7 +791,7 @@ fn auto_proceed_consumption_is_single_winner_but_pending_and_cancelled_are_not_c
     assert!(!store.mark_consumed(&ask.request_id, 4000).unwrap());
     let canceled = store.record(&user_ask("cancel?")).unwrap();
     store
-        .mark_canceled_by_request_id(&canceled.request_id, 2000)
+        .mark_pending_canceled_by_request_id(&canceled.request_id, 2000)
         .unwrap();
     assert!(!store.mark_consumed(&canceled.request_id, 3000).unwrap());
 }
@@ -983,16 +981,10 @@ fn parent_ask_queries_and_owner_reclaim() {
         1
     );
 
-    // A user-ask owned by a dead instance is reclaimable; re-stamp adopts it.
+    // A user-ask owned by a dead instance is reclaimable.
     let u = store.record(&user_ask("u?")).unwrap(); // owner inst_1
     let reclaimable = store.list_reclaimable_user_asks("inst_2").unwrap();
     assert!(reclaimable.iter().any(|a| a.request_id == u.request_id));
-    store.reassign_owner(&u.request_id, "inst_2").unwrap();
-    assert!(store
-        .list_reclaimable_user_asks("inst_2")
-        .unwrap()
-        .iter()
-        .all(|a| a.request_id != u.request_id));
 }
 
 #[test]
@@ -1111,7 +1103,7 @@ fn materialized_resolution_watermark_tracks_each_resolution_path() {
         .record(&blocking_parent_ask("ask-cancel", "bg-cancel"))
         .unwrap();
     store
-        .mark_canceled_by_request_id("ask-cancel", 4000)
+        .mark_pending_canceled_by_request_id("ask-cancel", 4000)
         .unwrap();
     assert_eq!(
         store.latest_resolved_ask_at("bg-cancel").unwrap(),
@@ -2087,7 +2079,7 @@ fn thread_writes_on_a_closed_ask_are_refused_with_its_state_not_a_storage_error(
 
     let canceled = store.record(&user_ask("canceled")).unwrap();
     store
-        .mark_canceled_by_request_id(&canceled.request_id, 6_000)
+        .mark_pending_canceled_by_request_id(&canceled.request_id, 6_000)
         .unwrap();
     let refusal = refusal_of(append(&canceled.request_id));
     assert_eq!(
@@ -2388,15 +2380,10 @@ fn consumed_claim_retry_is_idempotent_only_for_the_winner() {
         .mark_consumed_by("ask_claim", 1300, Some("revival"))
         .unwrap());
     assert!(!store.mark_consumed("ask_claim", 1300).unwrap());
-    store.clear_consumed_by("ask_claim", "revival").unwrap();
     assert_eq!(
         store.get("ask_claim").unwrap().unwrap().consumed_at,
         Some(1200)
     );
-    store.clear_consumed_by("ask_claim", "local").unwrap();
-    assert!(store
-        .mark_consumed_by("ask_claim", 1400, Some("revival"))
-        .unwrap());
 }
 
 #[test]
@@ -2409,7 +2396,7 @@ fn canceled_answer_refuses_even_an_idempotent_claim() {
         .persist_answer("ask_cancel_claim", "yes", 1100)
         .unwrap();
     store
-        .mark_canceled_by_request_id("ask_cancel_claim", 1200)
+        .mark_canceled_for_task("bg_cancel_claim", 1200)
         .unwrap();
     assert!(!store
         .mark_consumed_by("ask_cancel_claim", 1300, Some("local"))
@@ -2460,7 +2447,7 @@ fn store_cancel_and_claim_have_one_winner_in_both_orders() {
         store.persist_answer(id, "yes", 2_000).unwrap();
     }
     store
-        .mark_canceled_by_request_id("pq_cancel_first", 3_000)
+        .mark_canceled_for_task("pq_cancel_first", 3_000)
         .unwrap();
     assert!(!store
         .mark_consumed_by("pq_cancel_first", 4_000, Some("local"))
@@ -2475,7 +2462,7 @@ fn store_cancel_and_claim_have_one_winner_in_both_orders() {
         .mark_consumed_by("pq_claim_first", 3_000, Some("local"))
         .unwrap());
     store
-        .mark_canceled_by_request_id("pq_claim_first", 4_000)
+        .mark_canceled_for_task("pq_claim_first", 4_000)
         .unwrap();
     assert!(store
         .get("pq_claim_first")
@@ -2492,7 +2479,7 @@ fn store_cancel_and_claim_have_one_winner_in_both_orders() {
 }
 
 #[test]
-fn delivery_claim_expiry_transfer_and_release_are_fenced() {
+fn an_expired_delivery_claim_goes_to_the_next_claimant() {
     let (_dir, store) = fresh_store();
     store
         .record(&blocking_parent_ask("pq_claim", "bg_claim"))
@@ -2507,24 +2494,6 @@ fn delivery_claim_expiry_transfer_and_release_are_fenced() {
     assert!(store
         .mark_consumed_by("pq_claim", 122_001, Some("second"))
         .unwrap());
-    store.release_claim("pq_claim", "first").unwrap();
-    assert!(!store
-        .mark_answer_delivered_by("pq_claim", 123_000, "first")
-        .unwrap());
-    assert!(!store
-        .mark_consumed_by("pq_claim", 123_000, Some("third"))
-        .unwrap());
-    store.release_claim("pq_claim", "second").unwrap();
-    assert!(store
-        .mark_consumed_by("pq_claim", 123_000, Some("third"))
-        .unwrap());
-    assert!(store
-        .mark_answer_delivered_by("pq_claim", 124_000, "third")
-        .unwrap());
-    assert!(store
-        .list_parent_delivery_page(20, None, i64::MAX)
-        .unwrap()
-        .is_empty());
 }
 
 #[test]

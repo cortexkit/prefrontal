@@ -1,5 +1,5 @@
 use super::*;
-use prefrontal_core::rooms::{CreateRoomInput, JoinPolicy, RoomIdentity, RoomKind, RoomStore};
+use prefrontal_core::rooms::{CreateRoomInput, JoinPolicy, RoomIdentity, RoomKind};
 
 /// Room posts commit to the wake-resolution inputs many times a second. A
 /// burst of 100 commits over five seconds starts one pass per gap, not one

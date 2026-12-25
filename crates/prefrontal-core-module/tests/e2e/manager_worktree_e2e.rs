@@ -12,9 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
-use crate::manager_llm_runner_substrate_e2e::{
-    publish_run_event, start_mason_rig, wait_for_task_state,
-};
+use crate::manager_llm_runner_substrate_e2e::{publish_run_event, start_mason_rig};
 use common::host_rig::{LlmRunnerState, Rig};
 use serde_json::json;
 use tokio::time::{Duration, Instant};
@@ -308,78 +306,6 @@ async fn dirty_parent_launches_from_head_and_names_uncommitted_entries() {
     // The worktree is cut from HEAD, so the uncommitted file is not in it.
     let wt_dir = runner_worktree(&llm, &res.task_id);
     assert!(!wt_dir.join("uncommitted.txt").exists());
-
-    let _ = std::fs::remove_dir_all(&wt_root);
-}
-
-#[tokio::test]
-#[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
-async fn finalize_removes_a_clean_integrated_worktree() {
-    require_git("finalize_removes_a_clean_integrated_worktree");
-    let wt_root = common::unique_temp_dir("prefrontal-core-wt-fin-root");
-    let (mut rig, llm, _runner, _aft) =
-        start_mason_rig("prefrontal-core-wt-fin", false, Some(&wt_root), init_repo).await;
-
-    let launched = request_mason_launch(&mut rig, "Finalize worktree").await;
-    let id = &launched.task_id;
-    assert_eq!(rig.launch_wait_running(id).await["taskState"], "running");
-    let wt_dir = runner_worktree(&llm, id);
-    assert!(wt_dir.exists());
-
-    // Register the worker with the status poller before delivering the runner's ending.
-    rig.sweep().await;
-    let run_id = {
-        let mut runner = llm.lock().unwrap();
-        let run_id = runner
-            .active_run_id
-            .clone()
-            .expect("Broca admitted the initial send");
-        let outcome = json!({
-            "state": "error", "run_id": run_id, "reason": "error", "error": {"message": "engine crashed"}
-        });
-        runner.status_response = outcome.clone();
-        runner
-            .status_responses_by_run
-            .insert(run_id.clone(), outcome);
-        runner.read_response = json!({
-            "history_version": 1,
-            "incarnation": "fixture-lineage",
-            "messages": [],
-            "lineage_state": {"last_run_id": run_id, "state": "error", "reason": "Error", "error": {"message": "engine crashed"}}
-        });
-        run_id
-    };
-    publish_run_event(
-        &mut rig,
-        id,
-        "run.ended",
-        &run_id,
-        json!({"terminal": "error"}),
-    )
-    .await;
-    assert_eq!(
-        wait_for_task_state(&mut rig, id, "error").await["taskState"],
-        "error",
-        "crash-terminalized"
-    );
-
-    // The worktree is clean + at base (no commits), so finalize accepts and schedules removal.
-    let fin = rig
-        .op("manager.finalize", json!({ "backgroundTaskId": id }))
-        .await;
-    assert_eq!(fin["ok"], json!(true), "clean worktree finalizes: {fin}");
-    assert_eq!(fin["worktreeRemovalScheduled"], json!(true));
-
-    // Removal is backgrounded; poll briefly for the directory to disappear.
-    let mut gone = false;
-    for _ in 0..20 {
-        if !wt_dir.exists() {
-            gone = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    assert!(gone, "worktree directory removed by finalize");
 
     let _ = std::fs::remove_dir_all(&wt_root);
 }

@@ -10,7 +10,6 @@ pub(super) static ROWS: &[RoleInventoryRow] = &[
     rows::sidekick_reader_reviewer::READER_ROW,
     rows::sidekick_reader_reviewer::REVIEWER_ROW,
     rows::sidekick_map::MAP_ROW,
-    rows::wake_author::ROW,
     rows::spec_gather::ROW,
     rows::spec_member::ROW,
     rows::spec_aggregator::ROW,

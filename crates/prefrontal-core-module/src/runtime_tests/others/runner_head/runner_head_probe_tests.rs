@@ -7,6 +7,53 @@ pub(super) fn probe_fixture() -> (crate::manager_runtime::ManagerRuntime, Backen
     (runtime,backend,params,dir)
 }
 
+/// Restarts a probe the way its driver does, through a fresh session and a start or an
+/// adoption, with the settings a stored probe can hold. A missing `model` keeps the last one.
+pub(super) async fn restart_probe(
+    runtime: &crate::manager_runtime::ManagerRuntime,
+    request: Value,
+    backend: &dyn RunnerHeadStartBackend,
+) -> Result<Value, ErrorBody> {
+    let agent = request["agent_id"].as_str().unwrap();
+    let set = |key: &str| request.get(key).filter(|value| !value.is_null()).cloned();
+    let binding = runtime.scenario_probe(agent)?;
+    let store = &runtime.store;
+    store.set_runner_head_system_append(agent, request["system_append"].as_str()).unwrap();
+    store.set_runner_head_threads(agent, request["threads"] == true).unwrap();
+    store.set_runner_head_auth(agent, set("auth").as_ref()).unwrap();
+    let epoch = store.get_agent_row(agent).unwrap().unwrap().residence.unwrap().epoch;
+    let model = set("model").unwrap_or_else(|| binding.model.clone());
+    let mut start = json!({"agent_id":agent,"runner_module":binding.runner_module,"project_root":binding.project_root,"model":model});
+    let fresh = runtime.runner_head_fresh_session_using(
+        json!({"agent_id":agent,"expected_residence_epoch":epoch,"session":set("session")}), backend).await?;
+    if set("session").is_some() {
+        runtime.runner_head_adopt_using(start, backend).await?;
+    } else {
+        start["harness"] = json!(binding.harness);
+        start["probe"] = json!(true);
+        runtime.runner_head_start_using(start, backend).await?;
+    }
+    Ok(json!({"session":fresh["session"],"model":model,"threads":request["threads"] == true,"auth":set("auth")}))
+}
+
+/// A channel the probe chairs, in its scratch workspace.
+fn probe_room(backend: &Backend, agent: &str, chair: &prefrontal_core::rooms::RoomIdentity, invitees: Vec<prefrontal_core::rooms::RoomInviteeInput>) -> String {
+    use prefrontal_core::rooms::{CreateRoomInput, RoomKind};
+    let mut input = CreateRoomInput::meeting("Scratch room", invitees);
+    input.mode = RoomKind::Channel;
+    input.chair_agent_id = Some(agent.into());
+    prefrontal_core_store::bus_outbox::with_room_announce_context(
+        &prefrontal_core_store::bus_outbox::RoomAnnounceContext {
+            caller: chair.clone(),
+            caller_directory: String::new(),
+        },
+        || backend.store.create_room(chair, &input),
+    )
+    .unwrap()
+    .room
+    .room_id
+}
+
 #[tokio::test(start_paused = true)]
 async fn scenario_probe_reset_surfaces_a_late_provider_without_sending_a_plan() {
     for session in [None, Some("ses_reset_adopt")] {
@@ -19,7 +66,7 @@ async fn scenario_probe_reset_surfaces_a_late_provider_without_sending_a_plan() 
         if let Some(session) = session {
             reset["session"] = json!(session);
         }
-        let error = runtime.scenario_reset_using(reset, true, &backend).await.unwrap_err();
+        let error = restart_probe(&runtime, reset, &backend).await.unwrap_err();
         assert_eq!(error.code, "runner_head_provider_late");
         assert_eq!(error.detail.unwrap()["provider"], "magic-context");
         assert!(backend.calls.lock().unwrap().is_empty());
@@ -78,26 +125,22 @@ async fn scenario_probe_threads_reset_renders_true_and_real_heads_render_false()
     seed_probe_persona_template(&backend.store, agent, dir.path(), Some(TEMPLATE));
     let model = model().plan_model().to_value();
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), "threads-off");
-    let reset = runtime.scenario_reset_using(json!({"agent_id":agent,"threads":true}), true, &backend).await.unwrap();
+    let reset = restart_probe(&runtime, json!({"agent_id":agent,"threads":true}), &backend).await.unwrap();
     assert_eq!(reset["threads"], true);
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), "threads-on");
-    let reset = runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    let reset = restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     assert_eq!(reset["threads"], false);
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), "threads-off");
-    runtime.scenario_reset_using(json!({"agent_id":agent,"session":"ses_threads_adopted","threads":true}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"session":"ses_threads_adopted","threads":true}), &backend).await.unwrap();
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), "threads-on");
-    let reset = runtime.scenario_reset_using(json!({"agent_id":agent,"threads":false}), true, &backend).await.unwrap();
+    let reset = restart_probe(&runtime, json!({"agent_id":agent,"threads":false}), &backend).await.unwrap();
     assert_eq!(reset["threads"], false);
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), "threads-off");
-    for value in [json!(null), json!("true"), json!(1)] {
-        assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"threads":value}), true, &backend).await.unwrap_err().code, "invalid_params");
-    }
 
     let (runtime, backend, params, dir) = fixture(ResidenceHarness::OpenCode2);
     let agent = params["agent_id"].as_str().unwrap();
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
     seed_probe_persona_template(&backend.store, agent, dir.path(), Some(TEMPLATE));
-    assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"threads":true}), true, &backend).await.unwrap_err().code, "scenario_not_probe");
     assert!(backend.store.set_runner_head_threads(agent, true).is_err());
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), "threads-off");
 }
@@ -121,9 +164,9 @@ async fn scenario_probe_project_root_renders_the_binding_folder_and_real_heads_o
         let expected = if probe { root.to_str().unwrap() } else { "none" };
         assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), expected);
         if probe {
-            runtime.scenario_reset_using(json!({"agent_id":agent,"threads":true}), true, &backend).await.unwrap();
+            restart_probe(&runtime, json!({"agent_id":agent,"threads":true}), &backend).await.unwrap();
             assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), expected);
-            runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+            restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
             assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), expected);
         }
     }
@@ -138,10 +181,10 @@ async fn probe_reset_switches_persona_thread_text_and_restores_the_original_rend
     let model = model().plan_model().to_value();
     let today = probe_system_text(&runtime, &backend.store, agent, &model);
     assert_eq!(today, "## Identity\n## Narration");
-    runtime.scenario_reset_using(json!({"agent_id":agent,"threads":true}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"threads":true}), &backend).await.unwrap();
     let threaded = probe_system_text(&runtime, &backend.store, agent, &model);
     assert_eq!(threaded, "## Identity\n## Threads\n<Thread id=\"N\">\n## The working log");
-    runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), today);
 }
 
@@ -166,13 +209,13 @@ async fn scenario_probe_system_append_changes_the_text_source() {
         runtime.head_persona_system_text(agent, &row, &model, &[], None).unwrap().1
     };
     let plain = source(&runtime);
-    runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":"Rule A."}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"system_append":"Rule A."}), &backend).await.unwrap();
     let rule_a = source(&runtime);
-    runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":"Rule B."}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"system_append":"Rule B."}), &backend).await.unwrap();
     let rule_b = source(&runtime);
     assert_ne!(plain, rule_a);
     assert_ne!(rule_a, rule_b);
-    runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     assert_eq!(source(&runtime), plain);
 }
 
@@ -201,8 +244,8 @@ async fn runner_head_system_text_serves_current_workspace_guidance_like_the_plug
     ));
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
     seed_probe_persona_template(&backend.store, agent, dir.path(), Some("Head persona."));
-    runtime.scenario_reset_using(
-        json!({"agent_id":agent,"system_append":"Head appendix."}), true, &backend,
+    restart_probe(&runtime,
+        json!({"agent_id":agent,"system_append":"Head appendix."}), &backend,
     ).await.unwrap();
     let row = backend.store.session_scope_for_agent(agent).unwrap().unwrap();
     let model = crate::forwarding_provider::system_text::TextModel {
@@ -261,7 +304,7 @@ async fn scenario_probe_system_append_survives_refresh_and_reset_clears_it() {
     seed_probe_persona(&backend.store, agent, dir.path());
     let model = model().plan_model().to_value();
     let original = probe_system_text(&runtime, &backend.store, agent, &model);
-    runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":"Run rule.\n日本語"}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"system_append":"Run rule.\n日本語"}), &backend).await.unwrap();
     let expected = format!("{original}\n\nRun rule.\n日本語");
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), expected);
     let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
@@ -280,50 +323,11 @@ async fn scenario_probe_system_append_survives_refresh_and_reset_clears_it() {
     assert_eq!(backend.store.runner_head_binding(agent).unwrap().unwrap().plan, replacement);
     assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), expected);
     for clear in [json!({"agent_id":agent}), json!({"agent_id":agent,"system_append":null})] {
-        runtime.scenario_reset_using(clear, true, &backend).await.unwrap();
+        restart_probe(&runtime, clear, &backend).await.unwrap();
         assert_eq!(probe_system_text(&runtime, &backend.store, agent, &model), original);
         assert_eq!(backend.store.runner_head_system_append(agent).unwrap(), None);
-        runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":"Replace me"}), true, &backend).await.unwrap();
+        restart_probe(&runtime, json!({"agent_id":agent,"system_append":"Replace me"}), &backend).await.unwrap();
     }
-}
-
-#[tokio::test]
-async fn scenario_probe_system_append_validates_bytes_and_refuses_normal_heads() {
-    let (runtime, backend, params, _dir) = probe_fixture();
-    let agent = params["agent_id"].as_str().unwrap();
-    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    for appendix in ["é".repeat(4097), "no\0nul".into()] {
-        assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":appendix}), true, &backend).await.unwrap_err().code, "invalid_params");
-    }
-    assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"model":{"provider":" ","model":"invalid"}}), true, &backend).await.unwrap_err().code, "invalid_params");
-    runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":"é".repeat(4096)}), true, &backend).await.unwrap();
-    let (runtime, backend, params, _normal_dir) = fixture(ResidenceHarness::OpenCode2);
-    let agent = params["agent_id"].as_str().unwrap();
-    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"system_append":"Not allowed"}), true, &backend).await.unwrap_err().code, "scenario_not_probe");
-    assert!(backend.store.set_runner_head_system_append(agent, Some("Not allowed")).is_err());
-    assert_eq!(backend.store.runner_head_system_append(agent).unwrap(), None);
-}
-
-#[tokio::test]
-async fn scenario_probe_auth_validates_runner_shape_and_preserves_optional_values() {
-    let (runtime, backend, params, _dir) = probe_fixture();
-    let agent = params["agent_id"].as_str().unwrap();
-    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    let auth = json!({"method":"apikey","account":" account ","pool":"pool","credential_id":"credential"});
-    let reset = runtime.scenario_reset_using(json!({"agent_id":agent,"auth":auth}), true, &backend).await.unwrap();
-    assert_eq!(reset["auth"], auth);
-    assert_eq!(backend.store.runner_head_auth(agent).unwrap(), Some(auth.clone()));
-    for invalid in [
-        json!({}), json!({"method":""}), json!({"method":" \n\t"}),
-        json!({"method":"apikey","unknown":true}), json!({"method":1}),
-        json!({"method":"apikey","account":" "}), json!({"method":"apikey","pool":""}),
-        json!({"method":"apikey","credential_id":"\t"}), json!({"method":"apikey","pool":3}),
-    ] {
-        assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"auth":invalid}), true, &backend).await.unwrap_err().code, "invalid_params", "{invalid}");
-        assert_eq!(backend.store.runner_head_auth(agent).unwrap(), Some(auth.clone()));
-    }
-    assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent,"auth":auth,"unknown":true}), true, &backend).await.unwrap_err().code, "invalid_params");
 }
 
 #[tokio::test]
@@ -331,7 +335,7 @@ async fn scenario_probe_auth_is_not_sent_to_thalamus() {
     let (runtime, backend, params, _dir) = probe_fixture();
     let agent = params["agent_id"].as_str().unwrap();
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    runtime.scenario_reset_using(json!({"agent_id":agent,"auth":{"method":"apikey"}}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent,"auth":{"method":"apikey"}}), &backend).await.unwrap();
     assert_eq!(backend.store.runner_head_auth(agent).unwrap(), Some(json!({"method":"apikey"})));
     let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
     let target = backend.target(&AdoptRequest {agent_id:agent.into(),runner_module:binding.runner_module.clone(),project_root:binding.project_root.clone(),model:model()}).await.unwrap();
@@ -381,7 +385,7 @@ async fn scenario_probe_reset_retries_runner_refusal_without_manual_start() {
             *backend.0.refusal_once.lock().unwrap() = Some((refused_op, subc_client_rs::CallError::Module(refusal)));
             let logs = crate::log_capture::LogCapture::default();
             let capture = tracing::subscriber::set_default(logs.clone());
-            let error = runtime.scenario_reset_using(reset.clone(), true, &backend).await.unwrap_err();
+            let error = restart_probe(&runtime, reset.clone(), &backend).await.unwrap_err();
             drop(capture);
             assert_eq!(error.code, "invalid_params");
             assert_eq!(error.message, "stand-in provider set refused");
@@ -409,7 +413,7 @@ async fn scenario_probe_reset_retries_runner_refusal_without_manual_start() {
             if session.is_some() {
                 reset["session"] = json!("ses_retry_adoption");
             }
-            let retried = runtime.scenario_reset_using(reset, true, &backend).await.unwrap();
+            let retried = restart_probe(&runtime, reset, &backend).await.unwrap();
             assert_eq!(retried["model"], selected);
             assert_eq!(retried["threads"], true);
             let binding = backend.0.store.runner_head_binding(agent).unwrap().unwrap();
@@ -432,12 +436,11 @@ async fn scenario_probe_refused_start_keeps_room_post_scope() {
     let agent = params["agent_id"].as_str().unwrap();
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
     *backend.refusal_once.lock().unwrap() = Some((OP_HOST_START, subc_client_rs::CallError::Module(ErrorBody::new("invalid_params", "refused probe plan"))));
-    assert_eq!(runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap_err().code, "invalid_params");
+    assert_eq!(restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap_err().code, "invalid_params");
     assert!(backend.store.runner_head_binding(agent).unwrap().is_none());
     let binding = runtime.scenario_probe(agent).unwrap();
     let chair = RoomIdentity::new(binding.harness, binding.native_session);
-    let room = runtime.scenario_room(json!({"agent_id":agent,"title":"Retry scratch room","members":[]}), true).unwrap();
-    let room_id = room["room_id"].as_str().unwrap();
+    let room_id = &probe_room(&backend, agent, &chair, vec![]);
     let mut post = RoomPostInput { text: "Scratch post".into(), reply_to_seq: None, lease_generation: None, send_id: Some("before-outsider".into()), now: None };
     backend.store.post(room_id, &chair, &post).unwrap();
     // Simulate a room that already had an outsider before invite admission checked scope.
@@ -463,7 +466,7 @@ async fn scenario_probe_reset_model_starts_new_and_adopted_sessions_on_selection
         let mut selected = if session.is_none() { json!({"provider":"openai","model":"gpt-5.5"}) } else { json!(model()) };
         selected["service_tier"] = json!("standard");
         backend.0.calls.lock().unwrap().clear();
-        let reset = runtime.scenario_reset_using(json!({"agent_id":agent,"session":session,"model":selected}), true, &backend).await.unwrap();
+        let reset = restart_probe(&runtime, json!({"agent_id":agent,"session":session,"model":selected}), &backend).await.unwrap();
         let binding = backend.0.store.runner_head_binding(agent).unwrap().unwrap();
         assert_eq!(binding.model, selected);
         assert_eq!(binding.plan["model"]["provider"], selected["provider"]);
@@ -480,7 +483,7 @@ async fn scenario_probe_reset_model_starts_new_and_adopted_sessions_on_selection
         }
     }
     let kept = backend.0.store.runner_head_binding(agent).unwrap().unwrap().model;
-    runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
+    restart_probe(&runtime, json!({"agent_id":agent}), &backend).await.unwrap();
     assert_eq!(backend.0.store.runner_head_binding(agent).unwrap().unwrap().model, kept);
 }
 
@@ -508,102 +511,22 @@ async fn scenario_probe_room_uses_project_placement_and_probe_can_post() {
     let agent = params["agent_id"].as_str().unwrap();
     runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
     let member = placed_room_member(&backend, dir.path(), "Inside", "workspace-probe");
-    let result = runtime.scenario_room(json!({"agent_id":agent,"title":"Scratch room","members":["Inside"]}), true).unwrap();
-    let room_id = result["room_id"].as_str().unwrap();
+    let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
+    let chair = RoomIdentity::new(binding.harness, binding.native_session);
+    let mut invitee = prefrontal_core::rooms::RoomInviteeInput::member("opencode2", "ses_Inside");
+    invitee.agent_id = Some(member.clone());
+    let room_id = &probe_room(&backend, agent, &chair, vec![invitee]);
     let room = backend.store.get_room(room_id).unwrap().unwrap();
     assert_eq!(room.room.mode, RoomKind::Channel);
     assert_eq!(room.members.len(), 2);
     assert!(room.members.iter().any(|row| row.agent_id.as_deref() == Some(member.as_str())));
     crate::scenario::check_room(&backend.store, agent, room_id).unwrap();
-    let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
-    let chair = RoomIdentity::new(binding.harness, binding.native_session);
-    assert_eq!(room.room.created_by, chair);
     assert!(room.members.iter().any(|member| member.identity == chair && member.role == prefrontal_core::rooms::RoomMemberRole::Chair));
     backend.store.post(room_id, &chair, &RoomPostInput {
         text: "Real probe post".into(), reply_to_seq: None, lease_generation: None,
         send_id: Some("probe-room-post".into()), now: None,
     }).unwrap();
     assert!(backend.store.list_room_events(room_id).unwrap().iter().any(|event| event.kind == prefrontal_core::rooms::RoomEventKind::Post));
-}
-
-/// `scenario.room` invites its scratch peers; a scripted post from one must
-/// still land, as a live peer would accept the invitation before posting.
-#[tokio::test]
-async fn scenario_room_delivery_posts_as_an_invited_scratch_peer() {
-    use prefrontal_core::rooms::{RoomEventKind, RoomRsvp, RoomStore};
-    let (runtime, backend, params, dir) = probe_fixture();
-    let agent = params["agent_id"].as_str().unwrap();
-    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    let member = placed_room_member(&backend, dir.path(), "Inside", "workspace-probe");
-    let room_id = runtime
-        .scenario_room(json!({"agent_id":agent,"title":"Scratch room","members":["Inside"]}), true)
-        .unwrap()["room_id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let invited = |rsvp: RoomRsvp| {
-        backend.store.get_room(&room_id).unwrap().unwrap().members.iter()
-            .any(|row| row.agent_id.as_deref() == Some(member.as_str()) && row.rsvp == rsvp)
-    };
-    assert!(invited(RoomRsvp::Invited));
-    let reply = runtime
-        .scenario_deliver(json!({"agent_id":agent,"kind":"room","fields":{"room":room_id,"posts":[
-            {"author":"Inside","text":"Scripted peer post","to_you":false}]}}), true)
-        .await
-        .unwrap();
-    assert_eq!(reply["seqs"].as_array().unwrap().len(), 1);
-    assert!(invited(RoomRsvp::Accepted));
-    assert!(backend.store.list_room_events(&room_id).unwrap().iter()
-        .any(|event| event.kind == RoomEventKind::Post));
-}
-
-#[tokio::test]
-async fn scenario_probe_room_refuses_outside_member_and_non_operator() {
-    let (runtime, backend, params, dir) = probe_fixture();
-    let agent = params["agent_id"].as_str().unwrap();
-    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    placed_room_member(&backend, dir.path(), "Outside", "another-workspace");
-    let request = json!({"agent_id":agent,"title":"Refused room","members":["Outside"]});
-    assert_eq!(runtime.scenario_room(request.clone(), false).unwrap_err().code, "operator_required");
-    assert_eq!(runtime.scenario_room(request, true).unwrap_err().code, "scenario_room_outside_workspace");
-    let (runtime, _, params, _normal_dir) = fixture(ResidenceHarness::OpenCode2);
-    assert_eq!(runtime.scenario_room(json!({"agent_id":params["agent_id"],"title":"No probe","members":[]}), true).unwrap_err().code, "scenario_not_probe");
-}
-
-#[tokio::test]
-async fn scenario_probe_reset_retires_board_lanes_and_status_without_deleting_history() {
-    use prefrontal_core::rooms::{BoardDetailInput, BoardUpdateInput, RoomIdentity};
-    let (runtime, backend, params, _dir) = probe_fixture();
-    let agent = params["agent_id"].as_str().unwrap();
-    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
-    let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
-    let owner = RoomIdentity::new(&binding.harness, &binding.native_session);
-    let written = backend.store.board_owner_update(&owner, &BoardUpdateInput { ops: vec![
-        json!({"op":"lane","lane":{"title":"Old trial","status":"queued","items":[{"text":"Old work","state":"pending"}]}}),
-        json!({"op":"post","lane":"status","blockId":"status.main","kind":"status","props":{"text":"Old trial status"},"sendId":"old-status"}),
-    ], now: None }).unwrap();
-    assert_eq!(written.refused_count, 0, "{written:?}");
-    let state = || backend.store.board_agent_state_with_change_seq(agent, crate::clock::now_ms()).unwrap().1;
-    let before = state();
-    assert_eq!(before.lane_blocks.len(), 1);
-    let events = || backend.store.with_board_write_for_test(|conn| {
-        let mut stmt = conn.prepare("SELECT seq, ordinal, subject_kind, subject_id FROM board_change_log WHERE agent=?1 ORDER BY seq, ordinal")?;
-        let rows = stmt.query_map([agent], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)))?;
-        rows.collect::<rusqlite::Result<Vec<_>>>()
-    }).unwrap();
-    let events_before = events();
-    runtime.scenario_reset_using(json!({"agent_id":agent}), true, &backend).await.unwrap();
-    let new = backend.store.runner_head_binding(agent).unwrap().unwrap();
-    assert_ne!(new.native_session, binding.native_session);
-    assert!(!backend.store.board_caller_is_primary(&owner).unwrap());
-    let after = state();
-    assert!(after.lane_blocks.is_empty());
-    assert!(after.blocks.is_empty());
-    let events_after = events();
-    assert!(events_after.len() > events_before.len());
-    assert!(events_after.starts_with(&events_before));
-    let detail = backend.store.board_agent_detail(agent, &BoardDetailInput { block_ids: vec!["status.main".into()] }).unwrap();
-    assert!(detail.blocks[0].retired);
 }
 
 #[tokio::test]
@@ -619,10 +542,10 @@ async fn scenario_probe_start_persists_mode_across_plan_refresh_and_reset_forms(
     backend.store.record_runner_head_plan(&binding,10).unwrap();
     assert!(backend.store.runner_head_is_probe(agent).unwrap());
     backend.store.mark_runner_head_adopted(agent,"probe-refreshed",11).unwrap();
-    let fresh = runtime.scenario_reset_using(json!({"agent_id":agent}),true,&backend).await.unwrap();
+    let fresh = restart_probe(&runtime, json!({"agent_id":agent}),&backend).await.unwrap();
     assert_ne!(fresh["session"],started["session"]);
     assert!(fresh["session"].as_str().unwrap().starts_with("ses_"));
-    let copied = runtime.scenario_reset_using(json!({"agent_id":agent,"session":"ses_warm_copy"}),true,&backend).await.unwrap();
+    let copied = restart_probe(&runtime, json!({"agent_id":agent,"session":"ses_warm_copy"}),&backend).await.unwrap();
     assert_eq!(copied["session"],"ses_warm_copy");
     let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
     assert!(backend.store.runner_head_is_probe(agent).unwrap());
@@ -649,22 +572,6 @@ async fn scenario_probe_head_takes_its_projects_placed_workspace() {
     db.execute("INSERT INTO agent_placement(project_id,workspace_id,roots_json) VALUES(?1,'scratch-workspace','[]')",[&project]).unwrap();
     runtime.runner_head_start_using(params,&backend).await.unwrap();
     assert!(backend.store.runner_head_is_probe(&agent).unwrap());
-}
-
-#[tokio::test]
-async fn scenario_probe_ops_refuse_non_operator_and_non_probe() {
-    let (runtime,backend,params,_dir) = fixture(ResidenceHarness::OpenCode2);
-    let agent = params["agent_id"].as_str().unwrap();
-    let deliver = json!({"agent_id":agent,"kind":"person","fields":{"text":"Hello"}});
-    assert_eq!(runtime.scenario_deliver(deliver.clone(),false).await.unwrap_err().code,"operator_required");
-    assert_eq!(runtime.scenario_deliver(deliver,true).await.unwrap_err().code,"scenario_not_probe");
-    for operator in [false,true] {
-        let error = runtime.scenario_reset_using(json!({"agent_id":agent}),operator,&backend).await.unwrap_err();
-        assert_eq!(error.code,if operator {"scenario_not_probe"} else {"operator_required"});
-    }
-    assert_eq!(runtime.scenario_calls(json!({"agent_id":agent}),false).unwrap_err().code,"operator_required");
-    assert_eq!(runtime.scenario_calls(json!({"agent_id":agent}),true).unwrap_err().code,"scenario_not_probe");
-    assert!(backend.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -696,23 +603,16 @@ async fn scenario_probe_synthetic_requests_use_runner_send_and_reject_stale_sess
     let agent = params["agent_id"].as_str().unwrap();
     let binding = backend.store.runner_head_binding(agent).unwrap().unwrap();
     let target = backend.target(&AdoptRequest {agent_id:agent.into(),runner_module:binding.runner_module.clone(),project_root:binding.project_root.clone(),model:model()}).await.unwrap();
-    for (kind,fields) in [
-        ("person",json!({"text":"Hello"})),
-        ("worker_result",json!({"title":"Check","outcome":"completed","summary":"Checked."})),
-        ("worker_question",json!({"title":"Check","question":"Which?","options":["a","b"]})),
-        ("reminder",json!({"text":"Remember."})),
-        ("ask_answer",json!({"question":"Which?","answer":"a"})),
-    ] {
-        let request = crate::scenario::Deliver::decode(json!({"agent_id":agent,"kind":kind,"fields":fields,"mode":"steer"})).unwrap();
-        let item = crate::scenario::item(&request,"scenario-render-test").unwrap();
-        let mut send = crate::scenario::send(&request,&item,&format!("send-{kind}"),&binding.harness,&binding.model).unwrap();
-        let mut expected = core_send_request(send.clone(),&target.describe);
-        expected.as_object_mut().unwrap().remove(crate::message_marks::ALTERNATE);
-        send["_core_scenario_session"] = json!(binding.native_session);
-        runtime.runner_head_send_using(agent,send,target.port.as_ref(),&target.describe).await.unwrap();
+    let item = crate::scenario::person_item(agent,"Hello","scenario-render-test");
+    let mut send = crate::scenario::send(&item,"send-person",&binding.harness,&binding.model).unwrap();
+    let mut expected = core_send_request(send.clone(),&target.describe);
+    expected.as_object_mut().unwrap().remove(crate::message_marks::ALTERNATE);
+    send["_core_scenario_session"] = json!(binding.native_session);
+    runtime.runner_head_send_using(agent,send,target.port.as_ref(),&target.describe).await.unwrap();
+    {
         let calls = backend.calls.lock().unwrap();
         assert_eq!(calls.last().unwrap().0,OP_SESSION_SEND);
-        assert_eq!(calls.last().unwrap().1,expected,"{kind}");
+        assert_eq!(calls.last().unwrap().1,expected);
     }
     let before = backend.calls.lock().unwrap().len();
     let error = runtime.runner_head_send_using(agent,json!({"send_id":"old-script-input","prompt":"Old","_core_scenario_session":"ses_previous_run"}),target.port.as_ref(),&target.describe).await.unwrap_err();
@@ -721,8 +621,7 @@ async fn scenario_probe_synthetic_requests_use_runner_send_and_reject_stale_sess
 }
 
 /// A probe send whose auth names no API-key pool has no routing decision to keep, so it
-/// never waits on the probe decision lock. A reset can hold that lock across a start whose
-/// first send would take it again, and every later reset and probe send would then hang.
+/// never waits on the probe decision lock.
 #[tokio::test]
 async fn scenario_probe_send_does_not_wait_on_the_decision_lock() {
     let (runtime,backend,params,_dir) = probe_fixture();

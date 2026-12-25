@@ -133,19 +133,13 @@ pub(super) fn summary(
         return Some(format!("Agent Coordination: {action}"));
     }
     let widening = match operation {
-        // A head managing its own worker or its own item is routine work, like
-        // the pause and prompt it pairs with; only another owner's needs the
-        // person. An item is the head's own when its session or its registry
-        // agent (through any of the agent's sessions) owns it. The executors
-        // keep their own checks (resume still compares its caller with the
-        // worker's parent session).
-        "manager.finalize" | "manager.resume" => {
+        // A head managing its own worker is routine work; only another owner's
+        // needs the person. The executor keeps its own check: it still compares
+        // its caller with the worker's parent session.
+        "manager.resume" => {
             !caller_session(route).is_some_and(|caller| caller_owns_task(store, caller, params))
         }
-        "work.stamp_merged" => {
-            !caller_session(route).is_some_and(|caller| caller_owns_item(store, caller, params))
-        }
-        "work.mint_graph" | "persona.rollback" | "store.vacuum" => true,
+        "persona.rollback" | "store.vacuum" => true,
         _ => false,
     };
     if !widening {
@@ -182,10 +176,7 @@ pub(super) fn summary(
             )
         })
     })
-    .unwrap_or_else(|| match operation {
-        "work.mint_graph" => "new work".into(),
-        _ => "core state".into(),
-    });
+    .unwrap_or_else(|| "core state".into());
     let destination = ["targetBranch", "baseBranch", "branch", "ref"]
         .iter()
         .find_map(|key| params[*key].as_str())
@@ -252,27 +243,6 @@ fn caller_owns_task(store: &AlfonsoCoreStore, caller: &str, params: &Value) -> b
     )
 }
 
-/// Whether `caller` owns the work item the params name: it created the item,
-/// launched one of its executions, or owns the campaign the item belongs to;
-/// or the registry agent behind `caller` owns it through another of its
-/// sessions, as when a head comes back in a new session and stamps work its
-/// earlier session launched.
-fn caller_owns_item(store: &AlfonsoCoreStore, caller: &str, params: &Value) -> bool {
-    let Some(id) = ["itemId", "id"]
-        .iter()
-        .find_map(|key| params[*key].as_str())
-    else {
-        return false;
-    };
-    let bare = prefrontal_core_module::llm_runner_consumer::unwrap_broca_session(caller);
-    store
-        .work_item_owner_sessions(id)
-        .is_ok_and(|owners| owners.iter().any(|owner| same_session(owner, caller)))
-        || store
-            .work_item_owned_by_agent_of_session(id, bare)
-            .unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,57 +277,22 @@ mod tests {
 
         for op in [
             "work.create",
-            "work.add_dep",
-            "work.claim",
-            "work.close_epic",
-            "work.cancel_campaign_item",
-            "work.rearm_slice",
-            "work.claim_dispatch",
-            "work.mark_dispatch_launched",
-            "work.link_execution",
-            "work.set_status",
             "work.settle",
             "work.restamp",
             "work.rescore",
-            "work.integrate",
-            "work.unblock",
-            "work.delegations",
-            "manager.retry_queued_launch",
-            "athena.consult",
             "athena.cancel",
             "athena.pause",
             "athena.resume",
             "attachment.begin",
             "attachment.append",
             "attachment.commit",
-            "ask.prompt_campaign",
-            "ask.clear_answer",
-            "ask.mark_consumed",
-            "ask.mark_answer_delivered",
-            "ask.clear_consumed",
-            "ask.release_claim",
-            "ask.mark_auto_proceeded",
-            "ask.clear_auto_proceeded",
-            "ask.reassign_owner",
-            "ask.mark_canceled_for_task",
-            "ask.mark_canceled_by_request_id",
-            "ask.mark_renudged",
             "artifact.create",
             "artifact.append",
             "artifact.seal",
             "agent.deliver",
-            "agent.rebind_machine",
             "persona.flows.override",
-            "wake.policy_set",
-            "wake.policy_delete",
-            "wake.schedule_set",
-            "wake.schedule_delete",
             "wake.create",
             "policy.set",
-            "policy.delete",
-            "policy.park",
-            "wake.fire_ack",
-            "gather.cancel",
         ] {
             for route in [direct, mislabeled] {
                 let reply = call(&mut module, route, op, json!({"status":"done"})).await;
@@ -382,14 +317,7 @@ mod tests {
         let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
         let mut module = ModuleHarness::start(|_| handler.clone(), []).await;
         let direct = bind(&mut module, 915, subc_protocol::Principal::Direct, None).await;
-        for op in [
-            "work.mint_graph",
-            "work.stamp_merged",
-            "manager.finalize",
-            "manager.resume",
-            "persona.rollback",
-            "store.vacuum",
-        ] {
+        for op in ["manager.resume", "persona.rollback", "store.vacuum"] {
             let reply = call(&mut module, direct, op, json!({})).await;
             assert_eq!(
                 reply["code"], "operator_presence_unavailable",
@@ -405,16 +333,11 @@ mod tests {
             .get(&direct)
             .cloned()
             .unwrap();
-        for op in ["manager.prompt", "manager.adopt_operator_launch"] {
-            assert!(
-                summary(Some(&route), &state.store, op, &json!({})).is_none(),
-                "{op}"
-            );
-        }
+        assert!(summary(Some(&route), &state.store, "manager.launch", &json!({})).is_none());
         let text = summary(
             Some(&route),
             &state.store,
-            "work.stamp_merged",
+            "persona.rollback",
             &json!({"itemId": "x\n\u{202e}".repeat(300), "branch":"b".repeat(300)}),
         )
         .unwrap();
@@ -508,14 +431,139 @@ mod tests {
         module.shutdown().await;
     }
 
+    /// Persona operations that reach past one Fonso belong to the person: their
+    /// app, or a request they just confirmed. A Fonso reaches only itself, and
+    /// its primary board doesn't change that.
+    #[tokio::test]
+    async fn persona_operations_serve_the_person_and_no_other_fonso() {
+        let (handler, head) =
+            crate::bind_identity_tests::session_state_fixture("opencode", true).await;
+        let state = handler.state().unwrap();
+        assert!(
+            prefrontal_core_module::agent_registry_ops::is_primary_board_session(
+                &state.store,
+                Some(&head.session)
+            )
+        );
+        let own = head.scope.as_ref().unwrap().attributes.agent_id.clone();
+        let own = format!("agent:{}", own.unwrap());
+        let mut module = ModuleHarness::start(
+            |handle| {
+                assert!(handler.inner.confirm_handle.set(handle).is_ok());
+                handler.clone()
+            },
+            // Only the plain route's flush and rollback, and every rollback, ask.
+            [
+                OperatorAnswer::Confirmed,
+                OperatorAnswer::Confirmed,
+                OperatorAnswer::Confirmed,
+                OperatorAnswer::Refused {
+                    refusal: OperatorRefusal::Declined,
+                    reason: "declined".into(),
+                },
+                OperatorAnswer::Refused {
+                    refusal: OperatorRefusal::Declined,
+                    reason: "declined".into(),
+                },
+            ],
+        )
+        .await;
+        let request = |channel: u16, session: &str| {
+            RouteBindRequest::new(
+                RouteHandle::detached(channel, 1),
+                RouteTarget::ManagementSurface {
+                    module_id: prefrontal_core::MODULE_ID.into(),
+                },
+                subc_protocol::BindIdentity::new("opencode", session),
+            )
+            .with_principal(subc_protocol::Principal::Direct)
+        };
+        let app = module
+            .bind_route(crate::operator_app_authority::desktop_bind_request(
+                930,
+                "ck-desktop",
+                "ckdesk-install",
+            ))
+            .await;
+        let plain = module.bind_route(request(931, "")).await;
+        let fonso = module
+            .bind_route(request(932, &head.session).with_scope(head.scope.clone().unwrap()))
+            .await;
+
+        let flush = json!({"selector": "global", "reason": "edited a persona"});
+        let rollback = json!({
+            "targets": [own],
+            "revision": {"activation_id": "missing"},
+            "expected_active": [{"target": own, "source_revision_hash": "a".repeat(64)}],
+            "reason": "went wrong",
+        });
+        let render = json!({
+            "context_version": "persona-context/v2",
+            "target": {"kind": "role", "role": "mason"},
+            "context": {
+                "agent": {"name": null, "agent_id": null, "project": null, "workspace": null, "role": "mason"},
+                "model": {"provider": "openai", "id": "gpt-5", "family": "gpt-5", "variant": "default"},
+                "harness": {"id": "opencode", "capabilities": {"steer_native": false, "enqueue_native": false}},
+                "tools": {}, "mcp": {}, "demand": {"iq": 100, "eq": 90},
+                "config": {"tools": {"mode": "work"}, "board": {"enabled": false}, "athena": {"enabled": false}, "status_line": {"gh": false}, "substrates": {"default": "opencode", "workloads": {}}},
+                "env": {"os": "darwin", "timezone": "UTC", "locale": "en-US"},
+            },
+            "selector": {"staged": true},
+        });
+        let reads = [
+            ("persona.render", render),
+            ("persona.check", json!({"selector": "global"})),
+            (
+                "persona.active_revision",
+                json!({"targets": ["agent:somebody-else"]}),
+            ),
+        ];
+        let refused = ["persona_unauthorized", "unauthenticated"];
+        let code = |reply: &Value| reply["result"]["error"]["code"].clone();
+
+        for (operation, params) in reads
+            .iter()
+            .map(|(operation, params)| (*operation, params))
+            .chain([("persona.flush", &flush)])
+        {
+            let served = call(&mut module, app, operation, params.clone()).await;
+            assert!(served["result"].is_object(), "{operation}: {served}");
+            assert!(
+                !refused.iter().any(|refusal| code(&served) == *refusal),
+                "{operation}: {served}"
+            );
+            let other = call(&mut module, fonso, operation, params.clone()).await;
+            // A route scoped to a Fonso doesn't carry these operations at all.
+            assert_eq!(
+                other["code"], "carrier_op_not_permitted",
+                "{operation}: {other}"
+            );
+        }
+        for (operation, params) in &reads {
+            let nobody = call(&mut module, plain, operation, params.clone()).await;
+            assert_eq!(code(&nobody), "unauthenticated", "{operation}: {nobody}");
+        }
+        assert_eq!(module.confirm_requests().count(), 0);
+
+        let served = call(&mut module, app, "persona.rollback", rollback.clone()).await;
+        assert_eq!(code(&served), "persona_unknown_revision", "{served}");
+        let served = call(&mut module, plain, "persona.flush", flush.clone()).await;
+        assert_eq!(served["result"]["selector"], "global", "{served}");
+        let served = call(&mut module, plain, "persona.rollback", rollback.clone()).await;
+        assert_eq!(code(&served), "persona_unknown_revision", "{served}");
+        for (operation, params) in [("persona.flush", flush), ("persona.rollback", rollback)] {
+            let unconfirmed = call(&mut module, plain, operation, params).await;
+            assert_eq!(unconfirmed["code"], "operator_declined", "{unconfirmed}");
+        }
+        assert_eq!(module.confirm_requests().count(), 5);
+        module.shutdown().await;
+    }
+
     /// The owning head can resume its worker without a prompt. An unscoped
     /// route from another session cannot claim the owner. The desktop route
     /// bearing the daemon's operator-app stamp still needs confirmation.
     #[tokio::test]
     async fn head_worker_owner_bypasses_confirmation_but_stamped_desktop_still_asks() {
-        use prefrontal_core::work_graph::types::{CreateWorkItemInput, WorkItemType};
-        use prefrontal_core::work_graph::WorkGraphStore;
-
         let (handler, head) =
             crate::bind_identity_tests::session_state_fixture("opencode", true).await;
         let session = head.session.as_str();
@@ -529,7 +577,7 @@ mod tests {
                 assert!(handler.inner.confirm_handle.set(handle).is_ok());
                 handler.clone()
             },
-            [declined(), declined(), declined()],
+            [declined()],
         )
         .await;
         for id in ["bg_head_paused_a", "bg_head_paused_b"] {
@@ -652,108 +700,6 @@ mod tests {
         );
         assert_eq!(module.confirm_requests().count(), 1);
 
-        let mut input = CreateWorkItemInput::new(WorkItemType::Task, "Head-owned leaf");
-        input.created_by = Some(session.into());
-        let item = state.store.create_item(&input).unwrap();
-        let stamp = |caller: &str| {
-            json!({"itemId":item.id, "ref":"0".repeat(40), "callerSessionID":caller,
-                "idempotencyKey":format!("stamp-{caller}")})
-        };
-        let foreign = call(
-            &mut module,
-            plugin,
-            "work.stamp_merged",
-            stamp("ses_other_head"),
-        )
-        .await;
-        assert_eq!(foreign["code"], "operator_declined", "{foreign}");
-        assert_eq!(module.confirm_requests().count(), 2);
-        let own = call(&mut module, plugin, "work.stamp_merged", stamp(session)).await;
-        assert_eq!(own["code"], "operator_declined", "{own}");
-        assert_eq!(module.confirm_requests().count(), 3);
-        module.shutdown().await;
-    }
-
-    /// A head that came back in a new session still owns the item its earlier
-    /// session created: its registry agent is the owner, so stamping it asks
-    /// no one. A session belonging to no agent that owns the item still asks.
-    #[tokio::test]
-    async fn a_head_stamps_its_agents_item_from_a_new_session_unprompted() {
-        let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
-        let state = handler.state().unwrap();
-        // agent_vector's residence session `head-vector` created `wi_running`.
-        state.store.work_status_test_seed_vector().unwrap();
-        state
-            .store
-            .work_status_test_insert_head_scope(
-                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                1,
-                "agent_vector",
-                "ses_head_resumed",
-            )
-            .unwrap();
-        let mut module = ModuleHarness::start(
-            |handle| {
-                assert!(handler.inner.confirm_handle.set(handle).is_ok());
-                handler.clone()
-            },
-            [OperatorAnswer::Refused {
-                refusal: OperatorRefusal::Declined,
-                reason: "person".into(),
-            }],
-        )
-        .await;
-        let terminal = module
-            .bind_route(
-                RouteBindRequest::new(
-                    RouteHandle::detached(924, 1),
-                    RouteTarget::ManagementSurface {
-                        module_id: prefrontal_core::MODULE_ID.into(),
-                    },
-                    subc_protocol::BindIdentity::new("opencode", "ses_other_head"),
-                )
-                .with_principal(subc_protocol::Principal::Direct),
-            )
-            .await;
-        let head = module
-            .bind_route(
-                RouteBindRequest::new(
-                    RouteHandle::detached(926, 1),
-                    RouteTarget::ManagementSurface {
-                        module_id: prefrontal_core::MODULE_ID.into(),
-                    },
-                    subc_protocol::BindIdentity::new("opencode", "ses_head_resumed"),
-                )
-                .with_principal(subc_protocol::Principal::Direct),
-            )
-            .await;
-        let stamp = |caller: &str| {
-            json!({"itemId":"wi_running", "ref":"0".repeat(40), "callerSessionID":caller,
-                "idempotencyKey":format!("agent-stamp-{caller}")})
-        };
-        let foreign = call(
-            &mut module,
-            terminal,
-            "work.stamp_merged",
-            stamp("ses_other_head"),
-        )
-        .await;
-        assert_eq!(foreign["code"], "operator_declined", "{foreign}");
-        assert_eq!(module.confirm_requests().count(), 1);
-        let own = call(
-            &mut module,
-            head,
-            "work.stamp_merged",
-            stamp("ses_other_head"),
-        )
-        .await;
-        assert!(
-            !own["code"]
-                .as_str()
-                .is_some_and(|code| code.starts_with("operator_")),
-            "{own}"
-        );
-        assert_eq!(module.confirm_requests().count(), 1);
         module.shutdown().await;
     }
 
@@ -1672,19 +1618,13 @@ mod tests {
         let direct = bind(&mut module, 912, subc_protocol::Principal::Direct, None).await;
         let reply = call(&mut module, direct, "store.vacuum", json!({})).await;
         assert_eq!(reply["code"], "operator_presence_unavailable", "{reply}");
-        let read = call(
-            &mut module,
-            direct,
-            "work.is_ready",
-            json!({"id":"wi_absent"}),
-        )
-        .await;
+        let read = call(&mut module, direct, "fleet.status", json!({})).await;
         assert!(read.get("result").is_some(), "{read}");
         assert!(state.store.cadence_silence_loops_enabled().unwrap());
         let cancel = call(
             &mut module,
             direct,
-            "work.set_status",
+            "work.settle",
             json!({"id":"wi_absent", "status":"cancelled"}),
         )
         .await;

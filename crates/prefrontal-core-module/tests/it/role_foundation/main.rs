@@ -137,6 +137,7 @@ impl TestEnv {
     fn operator_actor(&self) -> AuthenticatedActor {
         AuthenticatedActor {
             session_id: "operator".to_string(),
+            person: true,
         }
     }
 }
@@ -556,7 +557,6 @@ fn role_id_validation_refuses_invalid_characters_and_placeholders() {
         "spec.member",
         "mason",
         "explore",
-        "wake.author",
         "sidekick.planner",
         "sidekick.reader.answer",
         "custom.role",
@@ -814,6 +814,7 @@ fn unauthenticated_on_absent_session_identity() {
     // When identity IS present but not authorized, persona_unauthorized is reserved:
     let non_op_actor = AuthenticatedActor {
         session_id: "unauthorized_agent_session".to_string(),
+        person: false,
     };
     let unauth_flush = json!({
         "selector": "global",

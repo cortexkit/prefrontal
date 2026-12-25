@@ -204,12 +204,8 @@ async fn board_records_and_history_move_by_agent_while_rooms_stay_local() {
         "question":"Can we ship?", "askedAt":12,
     }))
     .unwrap();
-    let filed = a
-        .store
-        .board_owner_ask(&owner, &ask, "board-ask", "ask-fixture", 12)
-        .unwrap();
-    assert_eq!(filed.block_id, format!("ask-{}", filed.request_id));
-    let digest = file(&a, ASK_FILE, "other", b"Attachment to a board ask");
+    let filed = prefrontal_core::ask::store::AskStore::record(a.store.as_ref(), &ask).unwrap();
+    let digest = file(&a, ASK_FILE, "other", b"Attachment to an ask");
     a.conn()
         .execute(
             "INSERT INTO ask_artifact(request_id,ordinal,artifact_id) VALUES(?1,0,?2)",
@@ -267,14 +263,6 @@ async fn board_records_and_history_move_by_agent_while_rooms_stay_local() {
     let refused = &update(&a, &owner, 13, vec![item_patch])[0]["refused"];
     assert_eq!(refused["code"], "rate_limited");
     assert_eq!(refused["retryAfterMs"], 3_000);
-    assert_eq!(
-        a.store
-            .board_owner_ask(&owner, &ask, "board-ask", "ask-fixture", 13)
-            .unwrap_err()
-            .code
-            .as_str(),
-        "rate_limited"
-    );
     assert_eq!(a.store.prune_board_receipts(i64::MAX).unwrap(), 0);
     let refused = a
         .conn()
@@ -341,14 +329,8 @@ async fn board_records_and_history_move_by_agent_while_rooms_stay_local() {
         status_receipt
     );
     assert_eq!(
-        b.store
-            .board_owner_ask(&owner, &ask, "board-ask", "ask-fixture", 13)
-            .unwrap(),
-        filed
-    );
-    assert_eq!(
         std::fs::read(crate::artifacts_v2::cas_path(&b.dir.join("files"), &digest)).unwrap(),
-        b"Attachment to a board ask"
+        b"Attachment to an ask"
     );
     a.refcounts();
     b.refcounts();

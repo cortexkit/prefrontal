@@ -138,6 +138,7 @@ impl TestEnv {
     fn operator_actor(&self) -> AuthenticatedActor {
         AuthenticatedActor {
             session_id: "operator".to_string(),
+            person: true,
         }
     }
 }
@@ -399,7 +400,7 @@ fn call_unit_pins_are_caller_held_and_store_inspection() {
     clear_served_dispatch_cache();
 
     let env = TestEnv::new("ac3-call");
-    let role = "wake.author";
+    let role = "sidekick.gather";
     env.revisions.set(
         role,
         &standard_role_persona_md(role, "Classifier Prompt Leg 1\n{{ contract }}"),
@@ -499,6 +500,7 @@ fn lane_spawn_pins_caller_held_under_bg_task_id() {
 
     let actor = AuthenticatedActor {
         session_id: parent_mason_session.to_string(),
+        person: false,
     };
 
     // Leg 1 of Lane 1
@@ -1151,8 +1153,8 @@ fn live_dispatch_wiring_all_four_unit_kinds() {
         "store-inspection: lane dispatch must not write pin row to store"
     );
 
-    // 4. Call unit: wake.author
-    let call_role = "wake.author";
+    // 4. Call unit
+    let call_role = "sidekick.gather";
     env.revisions.set(
         call_role,
         &standard_role_persona_md(call_role, "Live Classifier Prompt\n{{ contract }}"),
@@ -1286,7 +1288,7 @@ fn dropping_a_caller_held_pin_forgets_its_served_material() {
 fn sidekick_call_pin_cannot_be_read_or_resumed_by_another_caller() {
     let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let env = TestEnv::new("sidekick-call-owner");
-    let role = "wake.author";
+    let role = "sidekick.gather";
     env.revisions.set(
         role,
         &standard_role_persona_md(role, "OWNER BYTES\n{{ contract }}"),
@@ -1312,6 +1314,7 @@ fn sidekick_call_pin_cannot_be_read_or_resumed_by_another_caller() {
     assert!(get_served_dispatch_material(&format!("call:{id}"), role).is_some());
     let foreign = AuthenticatedActor {
         session_id: "foreign".into(),
+        person: false,
     };
     assert!(get_call_pin(&foreign.session_id, id, role).is_none());
     let refused = serve(request.clone(), foreign.clone());
@@ -1399,6 +1402,7 @@ fn audit_foreign_registered_route_must_not_resume_campaign_context() {
         .unwrap();
     let actor = AuthenticatedActor {
         session_id: "foreign-head-session".into(),
+        person: false,
     };
     let fresh = dispatch_with_project(
         OP_MATERIAL,

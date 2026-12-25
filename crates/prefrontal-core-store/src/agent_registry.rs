@@ -488,9 +488,6 @@ pub enum AgentRegistryError {
     UnknownAgent {
         agent_id: String,
     },
-    UnknownMachine {
-        machine_id: String,
-    },
     Gone {
         reason: GoneReason,
     },
@@ -536,7 +533,6 @@ impl AgentRegistryError {
             Self::InvalidResidence { .. } => "invalid_residence",
             Self::InvalidAgentShape { .. } => "invalid_agent_shape",
             Self::UnknownAgent { .. } => "unknown_agent",
-            Self::UnknownMachine { .. } => "unknown_machine",
             Self::Gone { .. } => "gone",
             Self::MergeTargetNotLive { .. } => "merge_target_not_live",
             Self::IdempotencyConflict => "idempotency_conflict",
@@ -592,9 +588,6 @@ impl fmt::Display for AgentRegistryError {
                 write!(formatter, "invalid agent row shape: {reason:?}")
             }
             Self::UnknownAgent { agent_id } => write!(formatter, "unknown agent: {agent_id}"),
-            Self::UnknownMachine { machine_id } => {
-                write!(formatter, "unknown machine: {machine_id}")
-            }
             Self::Gone { reason } => write!(formatter, "agent is gone: {reason:?}"),
             Self::MergeTargetNotLive { agent_id } => {
                 write!(
@@ -3405,35 +3398,6 @@ impl AlfonsoCoreStore {
         outcome
     }
 
-    /// Atomically replace the operator-approved peer public key without changing the version observed by the registry protocol.
-    pub fn rebind_machine(
-        &self,
-        machine_id: &str,
-        new_peer_static: &str,
-        observed_at_ms: i64,
-    ) -> Result<MachineBindingRow, AgentRegistryError> {
-        self.with_conn(|connection| {
-            let transaction = crate::board_generations::transaction(connection)?;
-            let changed = transaction.execute(
-                "UPDATE machine_binding SET callo_peer_id=?2,rebind_generation=rebind_generation+1,observed_at_ms=?3 WHERE machine_id=?1",
-                params![machine_id, new_peer_static, observed_at_ms],
-            )?;
-            if changed == 0 {
-                return Ok(Err(AgentRegistryError::UnknownMachine {
-                    machine_id: machine_id.to_owned(),
-                }));
-            }
-            let row = transaction.query_row(
-                "SELECT machine_id,binding_kind,pairing_state,callo_peer_id,binding_version,transport_binding_digest,source_locator,observed_at_ms,rebind_generation FROM machine_binding WHERE machine_id=?1",
-                params![machine_id],
-                row_to_machine_binding,
-            )?;
-            transaction.commit_input()?;
-            Ok(Ok(row))
-        })
-        .map_err(storage_error)?
-    }
-
     /// Synthetic remote bindings are a fixture seam; public operations never mint them.
     pub fn insert_machine_binding_fixture(
         &self,
@@ -4176,6 +4140,7 @@ impl AlfonsoCoreStore {
         .map_err(storage_error)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn begin_residence_flip(
         &self,
         input: &NewResidenceFlip,

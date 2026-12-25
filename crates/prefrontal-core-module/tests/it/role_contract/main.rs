@@ -613,6 +613,7 @@ fn derived_contract_wiring_in_live_dispatch() {
     .unwrap();
     let actor = AuthenticatedActor {
         session_id: "test-session".to_string(),
+        person: false,
     };
 
     let role_id = "spec.member";

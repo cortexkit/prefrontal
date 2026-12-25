@@ -1,7 +1,6 @@
 //! Runtime-bound tests for the remaining areas. See the parent module for why
 //! they live here.
 
-mod agent_sync;
 pub(crate) mod attachments;
 mod board_notices;
 mod bus_broca_run_events;

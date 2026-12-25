@@ -184,9 +184,8 @@ pub fn hint_for(check: &str) -> &'static str {
              content_filter or policy refusal needs a prompt change, not a retry."
         }
         "stuck_effect_intents" => {
-            "Call manager.status and read its critical-unsettled intents, which carry the same ids. \
-             An intent whose host is gone is settled by the recovery cadence; one that keeps being \
-             rescheduled names a host that needs restarting."
+            "The samples name the intents. One whose host is gone is settled by the recovery passes; \
+             one that keeps being rescheduled names a host that needs a restart."
         }
         "stranded_inbox_items" => {
             "Read the target's own view: ask.list_pending_for_user for a head, or work(action=\"show\") \
@@ -226,13 +225,12 @@ pub fn hint_for(check: &str) -> &'static str {
              than by real work."
         }
         "health_degraded" => {
-            "Call manager.status for the same detail with its counters. Run store.vacuum only inside a \
-             maintenance window, and only when the detail names store growth."
+            "The finding repeats the health report's own sentence. Run store.vacuum only inside a \
+             maintenance window, and only when that sentence names store growth."
         }
         "preservation_exhausted" => {
             "Read the sample's lastError for the exact remaining paths, then clear or preserve \
-             those files by hand and discard the task to remove its worktree. manager.status \
-             carries the same rows under worktreePreservationExhausted."
+             those files by hand and discard the task to remove its worktree."
         }
         _ => "Inspect this check's samples; they name the rows it counted.",
     }
@@ -1031,9 +1029,7 @@ fn health_degraded(report: &subc_client_rs::HealthReport, now: i64) -> Option<Ch
         .detail
         .clone()
         .filter(|detail| !detail.is_empty())
-        .unwrap_or_else(|| {
-            "the health report is degraded and names no detail; read manager.status".to_string()
-        });
+        .unwrap_or_else(|| "the health report is degraded and names no detail".to_string());
     Some(Check {
         name: "health_degraded",
         // The report's own sentence is the subject: the finding repeats what core

@@ -36,7 +36,7 @@ use crate::routing_cooldown::CompletionKind;
 use crate::routing_wire::RouteOutcome;
 use crate::task_lifecycle::worker_plan_admission::{worker_preflight_scope, MasonPlanUnavailable};
 use crate::work_run_state::{
-    parse_llm_runner_run_state, route_decision_id_for_task, worker_substrate,
+    parse_llm_runner_run_state, route_decision_id_for_task, runs_on_llm_runner,
 };
 use crate::worktree::task_checkout::parse_worktree;
 
@@ -176,9 +176,6 @@ pub struct WorkService {
     /// Keeps one pass over unconfirmed Mason first sends running at a time; a slow Broca
     /// must not stack a probe per recovery cadence. Process-local throttle only.
     pub first_send_probe_in_flight: Arc<AtomicBool>,
-    /// Per-session time of the last degenerate-output sample, so a generating worker's transcript
-    /// is read for loop detection at most once per sample interval. Process-local throttle only.
-    pub degenerate_output_sampled_at: Arc<Mutex<HashMap<String, i64>>>,
     /// Counts list_completed_work_missing_delivery invocations so tests can prove a complete()
     /// pass is not relaunched on the next 30-second tick.
     #[cfg(any(test, feature = "test-support"))]
@@ -301,7 +298,6 @@ impl WorkService {
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
         report.collection("work.candidacy", &self.candidacy);
         report.collection("work.substrate_waits", &self.transient_substrate_waits);
-        report.collection("work.output_samples", &self.degenerate_output_sampled_at);
         report.collection("work.queued_launches", &self.queued);
         report.collection("work.first_sends", &self.initial_launch_sends);
         report.collection("work.launch_starts", &self.launch_started_at);
@@ -376,7 +372,6 @@ impl WorkService {
             unconditional_completion_sweep_cursor: Arc::default(),
             completion_retries: Arc::default(),
             first_send_probe_in_flight: Arc::new(AtomicBool::new(false)),
-            degenerate_output_sampled_at: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(any(test, feature = "test-support"))]
             delivery_backfill_list_calls: Arc::new(AtomicUsize::new(0)),
             context_overflow_revivals_in_flight: Arc::new(Mutex::new(HashSet::new())),
@@ -2486,48 +2481,6 @@ impl WorkService {
         }))
     }
 
-    /// Read a task's result snapshot (the tool surface's `result_snapshot`, e.g.
-    /// `background_output` result mode). `found` answers "does this task id exist":
-    /// - a task with a result: the `TaskResultRecord` fields plus `found: true`;
-    /// - a known task with no result yet (still running, or cancelled before it
-    ///   produced one): `{ found: true, result: null, state }`, so the caller can
-    ///   tell it from an unknown id without a second `manager.get_task`;
-    /// - an unknown id: `{ found: false }`.
-    ///
-    /// Readers that look for the record's `backgroundTaskId` see the no-result
-    /// reply exactly as before: no record.
-    pub fn task_lifecycle_get_result_op(&self, params: Value) -> Result<Value, ManagerOpError> {
-        let task_id = req_str(&params, "backgroundTaskId")?;
-        let result = self
-            .ctx
-            .store
-            .get_current_run_result(&task_id)
-            .map_err(|e| ManagerOpError::store(e.to_string()))?;
-        if let Some(r) = result {
-            let mut reply =
-                serde_json::to_value(&r).map_err(|e| ManagerOpError::store(e.to_string()))?;
-            if let Some(record) = reply.as_object_mut() {
-                record.insert("found".into(), json!(true));
-            }
-            return Ok(reply);
-        }
-        let task = self
-            .ctx
-            .store
-            .get_task(&task_id)
-            .map_err(|e| ManagerOpError::store(e.to_string()))?;
-        match task {
-            Some(task) => {
-                let state = task
-                    .task_state
-                    .clone()
-                    .unwrap_or_else(|| task.status_snapshot.clone());
-                Ok(json!({ "found": true, "result": null, "state": state }))
-            }
-            None => Ok(json!({ "found": false })),
-        }
-    }
-
     pub fn defer_stranded_repair(&self, task: &ManagerTaskRecord, reason: &str) {
         let mut progress = task
             .progress_json
@@ -3986,7 +3939,7 @@ impl WorkService {
     }
 
     pub fn runner_outage_for_task(&self, task: &ManagerTaskRecord) -> bool {
-        worker_substrate(task).is_llm_runner()
+        runs_on_llm_runner(task)
             && self
                 .ctx
                 .store

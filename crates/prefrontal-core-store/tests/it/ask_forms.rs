@@ -481,36 +481,6 @@ fn form_silence_snapshot_and_rollback_keep_earlier_round_answers() {
 }
 
 #[test]
-fn form_clear_answer_only_removes_open_round_when_guard_matches() {
-    let (scratch, store) = fresh();
-    record(&store, &json!([text("one")]));
-    answer(&store, json!({"one":"first"}), 1);
-    follow(&store, "two", 1, false);
-    answer(&store, json!({"two":"second"}), 2);
-    let first_answers = form(&store).rounds[0].answers.clone();
-    store
-        .mark_consumed_by_at_revision("ask_form", 4000, Some("claim"), Some(2))
-        .unwrap();
-    let before = row(&scratch);
-    assert!(!store.clear_answer_at_revision("ask_form", Some(2)).unwrap());
-    assert_eq!(row(&scratch), before);
-    store
-        .release_claim_at_revision("ask_form", "claim", Some(2))
-        .unwrap();
-    assert!(store.clear_answer_at_revision("ask_form", Some(2)).unwrap());
-    assert_eq!(form(&store).rounds[0].answers, first_answers);
-    assert!(form(&store).rounds[1].answers.is_none());
-    assert_eq!(
-        form(&store).rounds[1].questions,
-        vec![FormQuestion(text("two"))]
-    );
-    let ask = store.get("ask_form").unwrap().unwrap();
-    assert!(ask.answer.is_none());
-    assert!(ask.answered_at.is_none());
-    assert!(ask.answered_by.is_none());
-}
-
-#[test]
 fn form_follow_up_reopens_answered_consumed_and_silence_resolved_states() {
     for state in ["answered", "consumed", "silence"] {
         let (scratch, store) = fresh();
@@ -529,7 +499,7 @@ fn form_follow_up_reopens_answered_consumed_and_silence_resolved_states() {
                 .mark_consumed_by_at_revision("ask_form", 2600, Some("claim"), Some(1))
                 .unwrap();
             store
-                .mark_answer_delivered_by_at_revision("ask_form", 2700, "claim", Some(1))
+                .mark_answer_delivered_at_revision("ask_form", 2700, Some(1))
                 .unwrap();
         }
         let conn = Connection::open(scratch.join("ask.db")).unwrap();
@@ -561,16 +531,11 @@ fn form_follow_up_reopens_answered_consumed_and_silence_resolved_states() {
 
 #[test]
 fn form_lifecycle_transactions_roll_back_when_round_storage_fails() {
-    for operation in [
-        "clear_answer",
-        "clear_auto_proceeded",
-        "mark_auto_proceeded",
-        "follow_up",
-    ] {
+    for operation in ["clear_auto_proceeded", "mark_auto_proceeded", "follow_up"] {
         let (scratch, store) = fresh();
         record(&store, &json!([text("one")]));
         match operation {
-            "clear_answer" | "follow_up" => {
+            "follow_up" => {
                 answer(&store, json!({}), 1);
             }
             "clear_auto_proceeded" => {
@@ -585,10 +550,6 @@ fn form_lifecycle_transactions_roll_back_when_round_storage_fails() {
         conn.execute_batch("CREATE TRIGGER reject_round_write BEFORE UPDATE OF form_rounds_json ON ask_requests BEGIN SELECT RAISE(ABORT, 'round write rejected'); END;").unwrap();
         let before = row(&scratch);
         let error = match operation {
-            "clear_answer" => store
-                .clear_answer_at_revision("ask_form", Some(1))
-                .unwrap_err()
-                .to_string(),
             "clear_auto_proceeded" => store
                 .clear_auto_proceeded_at_revision("ask_form", Some(1))
                 .unwrap_err()
@@ -797,27 +758,14 @@ fn form_stale_lifecycle_writes_never_touch_reopened_rounds() {
         assert!(!store
             .clear_auto_proceeded_at_revision("ask_form", Some(1))
             .unwrap());
-        assert!(!store.clear_answer_at_revision("ask_form", Some(1)).unwrap());
         assert!(!store
             .mark_answer_delivered_at_revision("ask_form", 4000, Some(1))
-            .unwrap());
-        assert!(!store
-            .mark_answer_delivered_by_at_revision("ask_form", 4000, "old_claim", Some(1))
             .unwrap());
         assert!(!store
             .mark_consumed_at_revision("ask_form", 4000, Some(1))
             .unwrap());
         assert!(!store
             .mark_consumed_by_at_revision("ask_form", 4000, Some("old_claim"), Some(1))
-            .unwrap());
-        assert!(!store
-            .clear_consumed_at_revision("ask_form", Some(1))
-            .unwrap());
-        assert!(!store
-            .clear_consumed_by_at_revision("ask_form", "old_claim", Some(1))
-            .unwrap());
-        assert!(!store
-            .release_claim_at_revision("ask_form", "old_claim", Some(1))
             .unwrap());
         assert_eq!(row(&scratch), before, "{state}");
     }
@@ -829,20 +777,13 @@ fn form_lifecycle_requires_revision_even_through_legacy_methods() {
     record(&store, &json!([text("one")]));
     let before = row(&scratch);
     let errors = [
-        store.clear_answer("ask_form").unwrap_err(),
         store.mark_auto_proceeded("ask_form", 2000).unwrap_err(),
         store.clear_auto_proceeded("ask_form").unwrap_err(),
         store.mark_answer_delivered("ask_form", 2000).unwrap_err(),
-        store
-            .mark_answer_delivered_by("ask_form", 2000, "claim")
-            .unwrap_err(),
         store.mark_consumed("ask_form", 2000).unwrap_err(),
         store
             .mark_consumed_by("ask_form", 2000, Some("claim"))
             .unwrap_err(),
-        store.clear_consumed("ask_form").unwrap_err(),
-        store.clear_consumed_by("ask_form", "claim").unwrap_err(),
-        store.release_claim("ask_form", "claim").unwrap_err(),
     ];
     for error in errors {
         assert!(error.0.contains("revision_required"), "{error}");

@@ -487,28 +487,6 @@ fn expected_revision_param(params: &Value) -> Result<Option<i64>, OpError> {
         .transpose()
 }
 
-/// A lifecycle write acts on an ask the caller read earlier. On a form, a
-/// follow-up round can reopen the ask in between, so the caller must name
-/// the revision it read; one-question asks keep today's unguarded writes.
-fn lifecycle_revision(
-    params: &Value,
-    store: &SharedStore,
-    request_id: &str,
-) -> Result<Option<i64>, OpError> {
-    let expected = expected_revision_param(params)?;
-    if expected.is_none()
-        && store
-            .get_ask_form(request_id)
-            .map_err(|error| store_err(error.to_string()))?
-            .is_some()
-    {
-        return Err(invalid(format!(
-            "expectedRevision is required to change form ask {request_id}"
-        )));
-    }
-    Ok(expected)
-}
-
 fn head_user_ask_for_activity(store: &SharedStore, request_id: &str) -> bool {
     match store.is_head_user_ask(request_id) {
         Ok(is_head_user_ask) => is_head_user_ask,
@@ -970,10 +948,6 @@ fn ask_wire_value_with_hire_titles(
     store
         .ask_wire_projection_with_hire_titles(request, include_hire_change_titles)
         .map_err(|error| store_err(error.to_string()))
-}
-
-fn ask_wire_values(store: &SharedStore, requests: Vec<AskRequest>) -> Result<Value, OpError> {
-    ask_wire_values_with_hire_titles(store, requests, false)
 }
 
 fn ask_wire_values_with_hire_titles(
@@ -2485,101 +2459,6 @@ pub(super) fn dispatch_with_evidence_root(
                 }
             }
         }
-        "clear_answer" => {
-            let id = string_param(&params, "requestID")?;
-            let expected_revision = lifecycle_revision(&params, store, &id)?;
-            store
-                .clear_answer_at_revision(&id, expected_revision)
-                .map_err(|e| store_err(e.to_string()))?;
-            Ok(json!({ "ok": true }))
-        }
-        "mark_consumed" => {
-            let id = string_param(&params, "requestID")?;
-            let at = timestamp_param(&params, "consumedAt");
-            let expected_revision = lifecycle_revision(&params, store, &id)?;
-            // Without a revision (one-question asks) these lifecycle ops use the
-            // unguarded store calls; a form write passes the revision the caller read.
-            let consumed = if expected_revision.is_none() {
-                store.mark_consumed_by(&id, at, params.get("claimID").and_then(Value::as_str))
-            } else {
-                store.mark_consumed_by_at_revision(
-                    &id,
-                    at,
-                    params.get("claimID").and_then(Value::as_str),
-                    expected_revision,
-                )
-            };
-            Ok(Value::Bool(consumed.map_err(|e| store_err(e.to_string()))?))
-        }
-        "mark_answer_delivered" => {
-            let id = string_param(&params, "requestID")?;
-            let at = timestamp_param(&params, "atMs");
-            let expected_revision = lifecycle_revision(&params, store, &id)?;
-            let result = match (
-                params.get("claimID").and_then(Value::as_str),
-                expected_revision,
-            ) {
-                (Some(claimant), None) => store.mark_answer_delivered_by(&id, at, claimant),
-                (Some(claimant), Some(_)) => {
-                    store.mark_answer_delivered_by_at_revision(&id, at, claimant, expected_revision)
-                }
-                (None, _) => store.mark_answer_delivered_at_revision(&id, at, expected_revision),
-            };
-            Ok(Value::Bool(
-                result.map_err(|error| store_err(error.to_string()))?,
-            ))
-        }
-        "release_claim" => {
-            let id = string_param(&params, "requestID")?;
-            let claimant = string_param(&params, "claimID")?;
-            if claimant.is_empty() {
-                return Err(invalid("claimID must not be empty"));
-            }
-            let expected_revision = lifecycle_revision(&params, store, &id)?;
-            match expected_revision {
-                None => store.release_claim(&id, &claimant),
-                Some(_) => store
-                    .release_claim_at_revision(&id, &claimant, expected_revision)
-                    .map(|_| ()),
-            }
-            .map_err(|e| store_err(e.to_string()))?;
-            Ok(json!({ "ok": true }))
-        }
-        "clear_consumed" => {
-            let id = string_param(&params, "requestID")?;
-            let expected_revision = lifecycle_revision(&params, store, &id)?;
-            store
-                .clear_consumed_at_revision(&id, expected_revision)
-                .map_err(|e| store_err(e.to_string()))?;
-            Ok(json!({ "ok": true }))
-        }
-        "mark_auto_proceeded" => {
-            let id = string_param(&params, "requestID")?;
-            let at = timestamp_param(&params, "at");
-            let expected_revision = lifecycle_revision(&params, store, &id)?;
-            Ok(Value::Bool(
-                store
-                    .mark_auto_proceeded_at_revision(&id, at, expected_revision)
-                    .map_err(|e| store_err(e.to_string()))?
-                    .is_some(),
-            ))
-        }
-        "clear_auto_proceeded" => {
-            let id = string_param(&params, "requestID")?;
-            let expected_revision = lifecycle_revision(&params, store, &id)?;
-            store
-                .clear_auto_proceeded_at_revision(&id, expected_revision)
-                .map_err(|e| store_err(e.to_string()))?;
-            Ok(json!({ "ok": true }))
-        }
-        "reassign_owner" => {
-            let id = string_param(&params, "requestID")?;
-            let owner = string_param(&params, "newOwner")?;
-            store
-                .reassign_owner(&id, &owner)
-                .map_err(|e| store_err(e.to_string()))?;
-            Ok(json!({ "ok": true }))
-        }
         "resolve_user_ask" => resolve_user_ask(&params, store, caller_head_agent, None),
         "resolve_user_ask_checked" => {
             // The app names the revision it showed. It is required, and checked
@@ -3056,46 +2935,6 @@ pub(super) fn dispatch_with_evidence_root(
                 }
             }
             Ok(reply)
-        }
-        "mark_canceled_for_task" => {
-            let task_id = string_param(&params, "taskID")?;
-            let at = timestamp_param(&params, "canceledAt");
-            ask_wire_values(
-                store,
-                store
-                    .mark_canceled_for_task(&task_id, at)
-                    .map_err(|e| store_err(e.to_string()))?,
-            )
-        }
-        "mark_canceled_by_request_id" => {
-            let id = string_param(&params, "requestID")?;
-            let at = timestamp_param(&params, "canceledAt");
-            store
-                .mark_canceled_by_request_id(&id, at)
-                .map_err(|e| store_err(e.to_string()))?;
-            Ok(json!({ "ok": true }))
-        }
-        "mark_renudged" => {
-            let ids = params
-                .get("ids")
-                .and_then(Value::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .collect::<Vec<_>>()
-                })
-                .ok_or_else(|| invalid("missing array param 'ids'"))?;
-            let at = timestamp_param(&params, "nudgedAt");
-            // `delivered` defaults true (the wire caller already attempted delivery); a caller
-            // that only wants to advance the debounce anchor passes delivered=false.
-            let delivered = params
-                .get("delivered")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            store
-                .mark_renudged(&ids, at, delivered)
-                .map_err(|e| store_err(e.to_string()))?;
-            Ok(json!({ "ok": true }))
         }
         other => Err(OpError {
             detail: None,

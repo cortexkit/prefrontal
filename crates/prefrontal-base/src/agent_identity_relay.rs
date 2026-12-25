@@ -185,7 +185,6 @@ pub fn handles(op: &str) -> bool {
             | ops::OP_DISPOSE
             | ops::OP_MERGE
             | ops::OP_IMPORT
-            | ops::OP_ADOPT_CUTOVER
     )
 }
 
@@ -294,19 +293,9 @@ struct ImportRequest {
     #[serde(rename = "callerSession")]
     _session: Option<String>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct AdoptRequest {
-    expected_incarnation: String,
-    actor: Option<String>,
-    #[serde(rename = "callerHarness")]
-    _harness: Option<String>,
-    #[serde(rename = "callerSession")]
-    _session: Option<String>,
-}
 
-/// Identity bindings use the authenticated route. Other relay operations still
-/// require a session that owns a primary board.
+/// Identity bindings use the authenticated route. Every other relay operation
+/// belongs to the person.
 fn admit(
     store: &AlfonsoCoreStore,
     op: &str,
@@ -371,18 +360,13 @@ fn admit(
         // A Fonso retires another one with the `hire` tool, which asks the person
         // first and comes back here as an approved hire. Its own scope never does
         // any of these, whatever board it has.
-        ops::OP_RENAME | ops::OP_DISPOSE | ops::OP_MERGE | ops::OP_IMPORT => match caller {
+        _ => match caller {
             ops::RegistryCaller::Operator => Ok(()),
             _ => Err(RegistryOpError::new(
                 "unauthorized",
                 format!("{op} is served only to the user's own devices"),
             )),
         },
-        _ => ops::require_primary_operator_for(
-            store,
-            params.get("callerSession").and_then(Value::as_str),
-            op,
-        ),
     }
 }
 
@@ -579,9 +563,6 @@ async fn dispatch_inner(
         .and_then(Value::as_str)
         .map(str::to_owned);
     admit(store, op, &mut params, caller, approved_review)?;
-    if op == ops::OP_ADOPT_CUTOVER {
-        return adopt(store, relay, params).await;
-    }
     let supplied = key(&params)?;
     if op == ops::OP_IMPORT {
         return import(store, relay, params, supplied).await;
@@ -746,55 +727,6 @@ pub async fn send_zero_import(
 ) -> Result<Value, RegistryOpError> {
     verify_source(store, path, digest)?;
     send_inner(store, relay, &intent, true).await
-}
-
-async fn adopt(
-    store: &AlfonsoCoreStore,
-    relay: &dyn IdentityRelay,
-    params: Value,
-) -> Result<Value, RegistryOpError> {
-    let r: AdoptRequest =
-        serde_json::from_value(params).map_err(|e| RegistryOpError::invalid(e.to_string()))?;
-    let _ = r.actor;
-    if let Some(pair) = store.agent_identity_adoption().map_err(storage)? {
-        if pair.incarnation == r.expected_incarnation {
-            return Ok(json!(pair));
-        }
-        return Err(RegistryOpError::new(
-            "import_already_done",
-            "cutover adoption has already been recorded",
-        ));
-    }
-    if store.agent_identity_cutover_state().map_err(storage)? != Some(CutoverState::AwaitingImport)
-    {
-        return Err(RegistryOpError::new(
-            "import_already_done",
-            "an import has already committed",
-        ));
-    }
-    let raw = tokio::time::timeout(
-        Duration::from_millis(RELAY_TIMEOUT_MS),
-        relay.call("agent.snapshot", json!({})),
-    )
-    .await
-    .map_err(|_| RegistryOpError::new("relay_outcome_unknown", "snapshot timed out"))?
-    .map_err(|f| match f {
-        RelayFailure::Refused(b) | RelayFailure::VerifiedEntorhinalRefusal(b) => {
-            RegistryOpError::upstream(b)
-        }
-        RelayFailure::NotSent(m) => RegistryOpError::new("relay_not_sent", m),
-        RelayFailure::OutcomeUnknown(m) => RegistryOpError::new("relay_outcome_unknown", m),
-    })?;
-    let snapshot: IdentitySnapshot =
-        serde_json::from_value(raw).map_err(|e| RegistryOpError::invalid(e.to_string()))?;
-    if snapshot.incarnation != r.expected_incarnation {
-        return Err(RegistryOpError::invalid("snapshot incarnation does not match").with_detail(json!({"expected_incarnation":r.expected_incarnation,"observed_incarnation":snapshot.incarnation})));
-    }
-    store
-        .adopt_agent_identity_snapshot(&snapshot, r._session.as_deref().unwrap_or(""), now())
-        .map_err(storage)?;
-    crate::scope_owner::scope_set_changed();
-    Ok(json!({"incarnation":snapshot.incarnation,"generation":snapshot.generation}))
 }
 
 fn pair(reply: &Value) -> Result<AppliedPair, RegistryOpError> {
@@ -1921,8 +1853,8 @@ mod tests {
     #[tokio::test]
     async fn own_session_head_create_relays_on_a_store_with_no_current_head() {
         let (_dir, s) = store_with(true, false);
-        assert!(ops::require_primary_operator(&s, Some("operator")).is_err());
-        assert!(ops::require_primary_operator(&s, Some("head-session")).is_err());
+        assert!(!ops::is_primary_board_session(&s, Some("operator")));
+        assert!(!ops::is_primary_board_session(&s, Some("head-session")));
         let mut replies = vec![Ok(upstream_digest("Ada"))];
         replies.extend(head_registration_replies());
         let link = Script::new(replies);
@@ -2486,34 +2418,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn machine_rebind_requires_a_current_head_residence() {
-        let (_dir, s) = store_with(true, false);
-        let error = ops::require_primary_operator(&s, Some("head-session")).unwrap_err();
-        assert_eq!(error.code, "unauthorized");
-        assert_eq!(
-            error.message,
-            "machine rebinding requires primary-session evidence"
-        );
-        let mut replies = vec![Ok(upstream_digest("Ada"))];
-        replies.extend(head_registration_replies());
-        let link = Script::new(replies);
-        dispatch_completing_create(
-            &s,
-            &link,
-            ops::OP_CREATE,
-            own_session_create("self-head"),
-            &|params| Ok(params),
-            Some(REGISTRATION_ROOT),
-        )
-        .await
-        .unwrap();
-        ops::require_primary_operator(&s, Some("head-session")).unwrap();
-        s.seed_board_boot_agent_for_tests(OPERATOR_AGENT, "operator", AgentRole::Head)
-            .unwrap();
-        ops::require_primary_operator(&s, Some("operator")).unwrap();
-    }
-
-    #[tokio::test]
     async fn server_key_unknown_outcome_resumes_the_frozen_body_and_rejects_cross_op_reuse() {
         let (_dir, s) = store(true);
         let link = Script::new(vec![
@@ -3042,38 +2946,6 @@ mod tests {
         assert_eq!(
             s.agent_identity_cutover_state().unwrap(),
             Some(CutoverState::ImportCommitted)
-        );
-    }
-
-    #[tokio::test]
-    async fn adoption_is_atomic_incarnation_checked_and_retry_recovers_without_a_second_snapshot() {
-        let (_dir, s) = store(false);
-        let link = Script::new(vec![Ok(json!(snapshot(true))), Ok(json!(snapshot(true)))]);
-        let wrong = admitted(json!({"expected_incarnation":"fedcba9876543210"}));
-        let e = dispatch(&s, &link, ops::OP_ADOPT_CUTOVER, wrong)
-            .await
-            .unwrap_err();
-        assert_eq!(
-            e.detail.unwrap(),
-            json!({"expected_incarnation":"fedcba9876543210","observed_incarnation":"0123456789abcdef"})
-        );
-        assert_eq!(
-            s.agent_identity_cutover_state().unwrap(),
-            Some(CutoverState::AwaitingImport)
-        );
-        let p = admitted(json!({"expected_incarnation":"0123456789abcdef"}));
-        let r = dispatch(&s, &link, ops::OP_ADOPT_CUTOVER, p.clone())
-            .await
-            .unwrap();
-        assert_eq!(r, json!({"incarnation":"0123456789abcdef","generation":7}));
-        assert_eq!(
-            dispatch(&s, &link, ops::OP_ADOPT_CUTOVER, p).await.unwrap(),
-            r
-        );
-        assert_eq!(link.calls.lock().unwrap().len(), 2);
-        assert_eq!(
-            s.agent_identity_cutover_state().unwrap(),
-            Some(CutoverState::Active)
         );
     }
 

@@ -24,20 +24,11 @@ These are management-surface operations rather than direct agent verbs. The Rust
 | Operation | Kind | Contract |
 |---|---|---|
 | `manager.launch` | Mutate | Records launch input and starts or queues a task; returns task identity and state. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`) |
-| `manager.status` | Query | Returns manager health, counts, provider facts, cadence state, and recovery projections. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`) |
 | `manager.run_sweep` | Mutate | Runs one status sweep, worktree pool maintenance, room deadlines, and lifecycle drains. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`) |
-| `manager.get_task` | Query | Reads one task by `backgroundTaskId`; returns `found=false` when absent. (`crates/prefrontal-core-module/src/manager_runtime.rs`, `get_task_op`) |
-| `manager.get_result` | Query | Reads the current-run result snapshot. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core/src/manager/task_record.rs`) |
-| `manager.prompt` | Mutate | Steers, resumes, requeues, or follows up according to durable task state; returns action and state or a typed refusal. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`) |
-| `manager.pause` | Mutate | Records the owning head's hold before stopping a Broca mason, retaining its session and worktree. |
 | `manager.resume` | Mutate | Explicitly continues an owner-paused mason in the same session, carrying queued instructions and ask answers in one durable turn. |
-| `manager.finalize` | Mutate | Finalizes an eligible terminal execution with an evaluation and reclaim request. (`crates/prefrontal-core-module/src/main.rs`) |
 | `manager.discard` | Mutate | Records rejected or discarded evaluation and force-cleans the execution worktree according to outcome. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/work_tool_runtime/review.rs`, `discard`) |
 | `manager.cancel` | Mutate | Cancels one execution or campaign target with a terminal reason. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/work_tool_runtime/control.rs`, `cancel`) |
-| `manager.task_state` | Query | Returns the canonical and public task-state projection. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core/src/manager/task_record.rs`) |
 | `manager.gate_eval` | Mutate | Evaluates fresh completion signals and may claim the completing transition before returning the gate decision. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`) |
-| `manager.adopt_operator_launch` | Query | Looks up an unfinalized launch by transport-scoped retry identity. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-store/src/manager.rs`) |
-| `manager.retry_queued_launch` | Mutate | The launching owner retries routing for a never-started queued work item, using `workItemId`, `parentSessionId`, and `callerDirectory`. Returns `retried=false` when no queued execution exists; otherwise preserves the execution and reports that it was admitted to start or is still queued, naming its current model and position. `work(action="run", id=...)` with no other arguments uses this path for both standalone leaves and slices belonging to a campaign. |
 | `manager.get_intent` | Query | Requires `effectId` and returns the durable intent or `{found:false}`. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-core-module/src/manager_runtime.rs`) |
 | `manager.force_state` | Mutate | Diagnostic-only `backgroundTaskId` and non-terminal `taskState` write; terminal tokens are refused so they cannot bypass finalization effects. (`crates/prefrontal-core-module/src/main.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`) |
 
@@ -122,7 +113,7 @@ Runner events enter through the runner consumer and become canonical manager obs
 
 ### Prompt routing, resume, and follow-up revival
 
-1. `manager.prompt` routes by durable task state and refuses finalized, awaiting-answer, pending, starting, completing, cancelled, and interrupt cases with distinct codes. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
+1. A prompt routes by durable task state and refuses finalized, awaiting-answer, pending, starting, completing, cancelled, and interrupt cases with distinct codes. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 2. A running task is steered without acquiring a new slot; a detached task resumes its bound session or safely requeues only after a stale session is proven gone. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 3. A terminal `completed|error` task with an unfinalized bound session can be revived by `claim_follow_up`, which atomically resets run-local terminal fields, deletes the old result snapshot, records the prompt intent, and returns the row to running. (`crates/prefrontal-core-store/src/manager.rs`)
 4. The follow-up transaction resets `started_at`, and current-run delivery checks compare declarations and commits to that boundary. (`crates/prefrontal-core-store/src/manager.rs`, `crates/prefrontal-base/src/task_lifecycle/runtime.rs`)

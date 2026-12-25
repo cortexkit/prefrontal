@@ -152,7 +152,6 @@ fn subject(store: &AlfonsoCoreStore, caller: Caller<'_>) -> Result<TargetAuthori
             .map_err(|e| ErrorBody::new(e.code, e.message))?,
     };
     match subject {
-        Some(PersonaSubject::Operator { .. }) => Ok(TargetAuthority::Operator),
         Some(PersonaSubject::AgentSelf { agent_id }) => Ok(TargetAuthority::Owner(agent_id)),
         _ => Err(ErrorBody::new(
             "unauthorized",
@@ -426,14 +425,6 @@ mod tests {
             row.agent_id
         }
 
-        fn make_managed(&self, session: &str) {
-            // A managed Head has persona material but cannot act as the operator.
-            self.store.with_board_write_for_test(|conn| conn.execute(
-                "INSERT INTO manager_task(background_task_id,session_id,status_snapshot,time_created,time_updated)
-                 VALUES ('bg_persona_flow', ?1, 'running', 1, 1)", [session],
-            )).unwrap();
-        }
-
         fn activate(&self, agent: &str, version: i64) {
             self.activate_flows(
                 agent,
@@ -499,6 +490,11 @@ mod tests {
             params: Value,
         ) -> Result<Value, ErrorBody> {
             let actor = AuthenticatedActor::from_route_session(session);
+            // "operator" stands for the person's app, which carries the daemon's stamp.
+            let caller = match session {
+                Some("operator") => Caller::AttestedOperator,
+                _ => Caller::Session(actor.as_ref()),
+            };
             dispatch(
                 &self.store,
                 || Ok(&self.r),
@@ -533,7 +529,7 @@ mod tests {
                         catalog: Vec::new(),
                     })
                 },
-                Caller::Session(actor.as_ref()),
+                caller,
                 method,
                 params,
                 now(),
@@ -688,7 +684,6 @@ mod tests {
     fn list_uses_the_same_agent_admission_as_override() {
         let f = Fixture::new();
         let a = f.agent("alpha", 1);
-        f.make_managed("alpha");
         let b = f.agent("beta", 1);
         for target in [&a, "alpha"] {
             assert_eq!(
@@ -974,7 +969,6 @@ mod tests {
     async fn cross_agent_override_is_refused_but_owner_names_and_operator_are_allowed() {
         let f = Fixture::new();
         let a = f.agent("alpha", 1);
-        f.make_managed("alpha");
         let b = f.agent("beta", 1);
         f.installed(&a, 1).await;
         f.flush(&b).await;

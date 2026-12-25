@@ -1009,21 +1009,21 @@ impl AlfonsoCoreStore {
     pub fn list_peer_messages_for_agent(
         &self,
         agent_id: &str,
-        inbox: Option<(&ListInboxInput, &str)>,
+        input: &ListInboxInput,
+        state: &str,
     ) -> Result<Vec<PeerMessageRecord>, PeerMessageStoreError> {
+        let limit = input.limit.unwrap_or(DEFAULT_INBOX_LIMIT).max(1);
+        let offset = input.offset.unwrap_or(0).max(0);
         self.with_read(|conn| {
-            let (sql, state, limit, offset) = match inbox {
-                Some((input, state)) => (
-                    "SELECT * FROM peer_messages WHERE recipient_agent_id=?1 AND discarded_at IS NULL
+            conn.prepare(
+                "SELECT * FROM peer_messages WHERE recipient_agent_id=?1 AND discarded_at IS NULL
                      AND (?2='all' OR (?2='unread' AND read_at IS NULL) OR (?2='read' AND read_at IS NOT NULL))
                      ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4",
-                     state, input.limit.unwrap_or(DEFAULT_INBOX_LIMIT).max(1), input.offset.unwrap_or(0).max(0),
-                ),
-                None => ("SELECT * FROM peer_messages WHERE recipient_agent_id=?1 AND ?2='all'
-                         ORDER BY created_at, id LIMIT ?3 OFFSET ?4", "all", -1, 0),
-            };
-            conn.prepare(sql)?.query_map(params![agent_id, state, limit, offset], row_to_message)?.collect()
-        }).map_err(err)
+            )?
+            .query_map(params![agent_id, state, limit, offset], row_to_message)?
+            .collect()
+        })
+        .map_err(err)
     }
 
     pub fn count_peer_inbox_for_agent(
@@ -1108,24 +1108,6 @@ impl AlfonsoCoreStore {
             )?
             .query_map([ids], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?
             .collect()
-        })
-        .map_err(err)
-    }
-
-    pub fn list_messages_for_project(
-        &self,
-        recipient_project_id: &str,
-    ) -> Result<Vec<PeerMessageRecord>, PeerMessageStoreError> {
-        require_project_id(recipient_project_id)?;
-        self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT * FROM peer_messages
-                 WHERE recipient_project_id = ?1 ORDER BY created_at ASC",
-            )?;
-            let rows = stmt
-                .query_map(params![recipient_project_id], row_to_message)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
         })
         .map_err(err)
     }
@@ -1568,36 +1550,6 @@ impl AlfonsoCoreStore {
                     })
                 })
                 .collect())
-        })
-        .map_err(err)
-    }
-
-    /// Resolve the directory for one live registry residence. Filter before
-    /// resolving directories so a status probe does not read other bindings.
-    pub fn registry_session_directory(
-        &self,
-        harness: &str,
-        session: &str,
-    ) -> Result<Option<String>, PeerMessageStoreError> {
-        self.with_read(|conn| {
-            if !RegistrySchema::Agent.exists(conn)? {
-                return Ok(None);
-            }
-            let directory = registry_binding_directory_sql(conn)?;
-            Ok(conn
-                .prepare_cached(&format!(
-                    "SELECT {directory} FROM (
-                       SELECT json_extract(a.residence_address_json, '$.session') AS session_id
-                       FROM agent a
-                       WHERE a.terminal_reason IS NULL AND a.residence_harness = ?1
-                         AND json_extract(a.residence_address_json, '$.session') = ?2
-                     ) AS bound LIMIT 1"
-                ))?
-                .query_row(params![harness, session], |row| {
-                    row.get::<_, Option<String>>(0)
-                })
-                .optional()?
-                .flatten())
         })
         .map_err(err)
     }
@@ -2051,43 +2003,6 @@ mod tests {
     }
 
     #[test]
-    fn registry_session_directory_matches_primary_and_host_census_bindings_on_reader() {
-        let store = fresh_store("registry-session-directory");
-        let session = "ses_status_probe";
-        seed_head(&store, "Status", "pj-status", session);
-        seed_host_session(&store, session, "/p/host");
-        seed_host_session(&store, "ses_unregistered", "/p/unregistered");
-        let check = |harness: &str, session: &str, expected: Option<&str>| {
-            let census_directory = store
-                .registry_session_bindings()
-                .unwrap()
-                .into_iter()
-                .find(|row| row.harness == harness && row.session_id == session)
-                .map(|row| row.directory);
-            assert_eq!(census_directory.as_deref(), expected);
-            let before = store.writer_access_call_count();
-            assert_eq!(
-                store.registry_session_directory(harness, session).unwrap(),
-                census_directory
-            );
-            assert_eq!(store.writer_access_call_count(), before);
-        };
-        check("opencode", session, Some("/p/host"));
-        check("opencode", "ses_unregistered", None);
-        check("pi", session, None);
-
-        store
-            .upsert_primary_session_evidence_with_project_identity(
-                session,
-                "/p/primary",
-                &ProjectIdentitySnapshot::new("/p/primary", "pj-status", false, None).unwrap(),
-                5,
-            )
-            .unwrap();
-        check("opencode", session, Some("/p/primary"));
-    }
-
-    #[test]
     fn stamped_session_enqueue_persists_one_way_and_fences_replays() {
         let store = fresh_store("one-way-stamped");
         let identity =
@@ -2166,15 +2081,7 @@ mod tests {
                 .as_deref(),
             Some("/projects/mc")
         );
-        assert_eq!(
-            store
-                .list_messages_for_project("project-mc")
-                .unwrap()
-                .iter()
-                .map(|message| message.id.as_str())
-                .collect::<Vec<_>>(),
-            vec![message.id.as_str()]
-        );
+        assert_eq!(filed_for(&store, "project-mc"), [message.id]);
     }
 
     /// A session no live source knows, sent to without a caller-derived
@@ -2265,10 +2172,20 @@ mod tests {
             )
             .unwrap();
         assert_eq!(message.to_directory, "/projects/recipient");
-        assert!(store
-            .list_messages_for_project("pj-sender")
+        assert!(filed_for(&store, "pj-sender").is_empty());
+    }
+
+    /// The ids of every message stored for `project`.
+    fn filed_for(store: &AlfonsoCoreStore, project: &str) -> Vec<String> {
+        store
+            .with_conn(|conn| {
+                conn.prepare(
+                    "SELECT id FROM peer_messages WHERE recipient_project_id=?1 ORDER BY created_at",
+                )?
+                .query_map([project], |row| row.get(0))?
+                .collect()
+            })
             .unwrap()
-            .is_empty());
     }
 
     fn seed_host_session(store: &AlfonsoCoreStore, session_id: &str, directory: &str) {

@@ -19,7 +19,7 @@ use crate::task_lifecycle::work_prompt_items::CompletionFreshness;
 use crate::task_lifecycle::work_prompt_items::ContractCheck;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::work_run_state::parse_llm_runner_run_state;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::worker_liveness::service_items::latest_run_declaration_block;
 use crate::worker_liveness::service_items::worker_nudge_payload;
 use crate::worker_pause::pause_refusal;
@@ -325,7 +325,7 @@ impl WorkService {
                 "worker {id} has no launching head session to report the pause to, so it can't be paused; cancel it instead"
             )));
         }
-        if !worker_substrate(&task).is_llm_runner() || task.agent.as_deref() != Some("mason") {
+        if !runs_on_llm_runner(&task) || task.agent.as_deref() != Some("mason") {
             return Err(ManagerOpError { code: "pause_unsupported_harness", message: "Owner pause supports Broca-run masons only; OpenCode and Pi workers cannot stop at a safe point".into() });
         }
         if task.finalized_at.is_some() {
@@ -401,7 +401,7 @@ impl WorkService {
         cx: WorkCx<'_>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
-        self.pause_worker(cx, params, false, None).await
+        self.pause_worker(cx, params, None).await
     }
 
     pub async fn pause_campaign_worker(
@@ -410,27 +410,17 @@ impl WorkService {
         params: Value,
         campaign_id: &str,
     ) -> Result<Value, ManagerOpError> {
-        self.pause_worker(cx, params, false, Some(campaign_id))
-            .await
-    }
-
-    pub async fn pause_worker_admitted(
-        &self,
-        cx: WorkCx<'_>,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
-        self.pause_worker(cx, params, true, None).await
+        self.pause_worker(cx, params, Some(campaign_id)).await
     }
 
     async fn pause_worker(
         &self,
         cx: WorkCx<'_>,
         params: Value,
-        admitted: bool,
         campaign_id: Option<&str>,
     ) -> Result<Value, ManagerOpError> {
         let ports = cx.ports;
-        let task = self.pause_task(&params, admitted)?;
+        let task = self.pause_task(&params, false)?;
         let id = &task.background_task_id;
         let Some(_worktree_guard) = ports.claim_named_worktree_op_slot(id, "owner pause") else {
             return Err(ManagerOpError {
@@ -1797,7 +1787,6 @@ impl WorkService {
         params: &Value,
         text: &str,
         key: Option<&str>,
-        admitted: bool,
     ) -> Result<Option<Value>, ManagerOpError> {
         let Some(pause) = self
             .ctx
@@ -1810,10 +1799,7 @@ impl WorkService {
         };
         let caller =
             opt_str(params, "callerSessionID").or_else(|| opt_str(params, "parentSessionId"));
-        if !admitted
-            && params["permissionNotice"] != true
-            && caller.as_deref() != Some(&pause.paused_by)
-        {
+        if params["permissionNotice"] != true && caller.as_deref() != Some(&pause.paused_by) {
             return Err(ManagerOpError {
                 code: "not_owner",
                 message: "Only the owning head may steer its paused worker".into(),

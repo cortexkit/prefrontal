@@ -5,6 +5,7 @@ use crate::llm_runner_consumer::BROCA_MASON_WORKLOAD;
 use crate::llm_runner_consumer::SESSION_SEND_FRAME_KEY;
 use crate::op_error::ManagerOpError;
 use crate::projects_consumer::SessionLivenessState;
+use crate::task_lifecycle::work_delivery_items::ended_before_runners;
 use crate::task_lifecycle::work_delivery_items::initial_prompt_payload;
 use crate::task_lifecycle::work_delivery_items::HostStatusProbe;
 use crate::task_lifecycle::work_delivery_items::INITIAL_LAUNCH_WINDOW_KEY;
@@ -26,6 +27,7 @@ use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_session_items::write_progress_key;
 use crate::task_lifecycle::worker_plan_admission::worker_preflight_scope;
 use crate::task_lifecycle::worker_plan_admission::MasonPlanUnavailable;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::task_workload;
 use crate::work_run_state::worker_substrate;
 use crate::worker_run_limits::INITIAL_PROMPT_RECONCILE_DEADLINE_MS;
@@ -350,7 +352,7 @@ impl WorkService {
         let mut plan_base: Option<Value> = None;
         let initial_id = format!("initial-prompt-{task_id}");
         let mut replan = false;
-        if worker_substrate(task).is_llm_runner() {
+        if runs_on_llm_runner(task) {
             if self
                 .runner_outage_for(&task.worker_placement().module)
                 .is_some_and(|outage| outage.is_gone())
@@ -847,6 +849,13 @@ impl WorkService {
             task.model_json.as_deref(),
             &payload["model"],
         );
+        let Some(substrate) = worker_substrate(task) else {
+            let error = ended_before_runners();
+            return Err(InitialPromptOutcome::SendFailure {
+                code: error.code.into(),
+                message: error.message,
+            });
+        };
         // Composition runs beneath a worker's first send; box it so this frame
         // keeps a pointer rather than the composition's whole state.
         let prepared = crate::heap_future::heap_future(|| async {
@@ -859,7 +868,7 @@ impl WorkService {
                     refresh,
                     task.parent_session_id.as_deref().unwrap_or_default(),
                     &crate::work_allow_paths::recorded_list(task).unwrap_or_else(|| json!([])),
-                    worker_substrate(task),
+                    substrate,
                     Some(task),
                     preflight_deadline,
                 )

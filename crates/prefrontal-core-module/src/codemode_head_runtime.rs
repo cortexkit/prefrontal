@@ -701,7 +701,7 @@ pub(super) async fn execute_with_attestation(
 }
 
 /// Detached research uses the transport caller, including for calls made inside
-/// the work tool. Share the wire handler so internal calls retain its access checks.
+/// the work tool.
 pub(super) fn gather_op(
     state: &CoreState,
     route: Option<&RouteContext>,

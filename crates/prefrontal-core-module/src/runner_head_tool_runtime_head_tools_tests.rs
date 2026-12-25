@@ -410,10 +410,6 @@ async fn fleet_share_board_reads_return_from_cache_while_holder_hangs() {
     tokio::time::timeout(Duration::from_secs(2), async {
         for (method, params) in [
             ("board.state", json!({"agentId":origin.agent_id})),
-            (
-                "board.detail",
-                json!({"agentId":origin.agent_id,"blockIds":[lane]}),
-            ),
             ("board.versions", json!({"agentIds":[origin.agent_id]})),
         ] {
             let corr = module

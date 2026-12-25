@@ -327,7 +327,6 @@ async fn real_subc_core_supervises_work_graph_and_round_trips() {
     )
     .await;
 
-    // Create A and B; A blocks B.
     let a = work_op(
         &mut consumer,
         route_channel,
@@ -336,78 +335,19 @@ async fn real_subc_core_supervises_work_graph_and_round_trips() {
         json!({ "type": "task", "title": "A" }),
     )
     .await;
-    let b = work_op(
-        &mut consumer,
-        route_channel,
-        3,
-        "work.create",
-        json!({ "type": "task", "title": "B" }),
-    )
-    .await;
     let a_id = a["id"].as_str().unwrap().to_string();
-    let b_id = b["id"].as_str().unwrap().to_string();
     assert!(a_id.starts_with("wi_"), "minted id shape: {a_id}");
     assert_eq!(a["status"], "open");
 
-    work_op(
+    let executions = work_op(
         &mut consumer,
         route_channel,
         4,
-        "work.add_dep",
-        json!({ "fromID": a_id, "toID": b_id, "type": "blocks" }),
+        "work.executions",
+        json!({ "workItemID": a_id }),
     )
     .await;
-
-    // B is not ready until A is done.
-    let b_ready = work_op(
-        &mut consumer,
-        route_channel,
-        6,
-        "work.is_ready",
-        json!({ "id": b_id }),
-    )
-    .await;
-    assert_eq!(b_ready, json!(false));
-
-    // Finish A → B becomes ready.
-    work_op(
-        &mut consumer,
-        route_channel,
-        7,
-        "work.set_status",
-        json!({ "id": a_id, "status": "done" }),
-    )
-    .await;
-    let b_ready2 = work_op(
-        &mut consumer,
-        route_channel,
-        8,
-        "work.is_ready",
-        json!({ "id": b_id }),
-    )
-    .await;
-    assert_eq!(b_ready2, json!(true), "B ready after A done");
-
-    // Two workers race to claim B → exactly one wins.
-    let first = work_op(
-        &mut consumer,
-        route_channel,
-        9,
-        "work.claim",
-        json!({ "id": b_id, "worker": "w1", "leafClaimer": true }),
-    )
-    .await;
-    let second = work_op(
-        &mut consumer,
-        route_channel,
-        10,
-        "work.claim",
-        json!({ "id": b_id, "worker": "w2", "leafClaimer": true }),
-    )
-    .await;
-    assert_eq!(first["ok"], json!(true), "first claim wins");
-    assert_eq!(second["ok"], json!(false), "second claim loses");
-    assert_eq!(second["reason"], "conflict");
+    assert_eq!(executions, json!([]));
 
     // STORE MILESTONE: the round-trip above already proves the store served its
     // writes; this asserts the db physically opened at the daemon-DELIVERED path
@@ -593,9 +533,8 @@ async fn real_daemon_unknown_method_returns_error_frame() {
 }
 
 /// Work-graph referential integrity is enforced module-side (moved off the TS tool
-/// layer in the plugin cutover): a bad parent on create, and a self-link or an
-/// unknown endpoint on add_dep, all return an `invalid_request` Error frame through
-/// a real daemon; never a silent or store-level failure.
+/// layer in the plugin cutover): a bad parent on create returns an `invalid_request`
+/// Error frame through a real daemon; never a silent or store-level failure.
 #[tokio::test]
 #[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
 async fn real_daemon_work_graph_integrity_rejections() {
@@ -613,17 +552,6 @@ async fn real_daemon_work_graph_integrity_rejections() {
         MANAGEMENT_ROUTE_SESSION,
     )
     .await;
-
-    // A real item to anchor the valid endpoint cases.
-    let a = work_op(
-        &mut consumer,
-        route_channel,
-        2,
-        "work.create",
-        json!({ "type": "task", "title": "A" }),
-    )
-    .await;
-    let a_id = a["id"].as_str().unwrap().to_string();
 
     // Asserts the op returns an invalid_request Error frame.
     async fn expect_invalid(
@@ -657,36 +585,6 @@ async fn real_daemon_work_graph_integrity_rejections() {
         3,
         "work.create",
         json!({ "type": "task", "title": "orphan", "parentID": "wi_nope" }),
-    )
-    .await;
-
-    // add_dep self-link (A → A) → rejected.
-    expect_invalid(
-        &mut consumer,
-        route_channel,
-        4,
-        "work.add_dep",
-        json!({ "fromID": a_id, "toID": a_id, "type": "blocks" }),
-    )
-    .await;
-
-    // add_dep with an unknown source → rejected.
-    expect_invalid(
-        &mut consumer,
-        route_channel,
-        5,
-        "work.add_dep",
-        json!({ "fromID": "wi_nope", "toID": a_id, "type": "blocks" }),
-    )
-    .await;
-
-    // add_dep with an unknown target (valid source) → rejected.
-    expect_invalid(
-        &mut consumer,
-        route_channel,
-        6,
-        "work.add_dep",
-        json!({ "fromID": a_id, "toID": "wi_nope", "type": "blocks" }),
     )
     .await;
 
@@ -1024,39 +922,6 @@ async fn real_subc_core_serves_ask_on_the_same_surface() {
         common::head_runner::tool_text(&pending),
         "No outstanding parked questions."
     );
-
-    let _ = std::fs::remove_dir_all(&project_root);
-}
-/// A domain error (claiming an unknown item) crosses the wire as a structured
-/// result, not a transport error: claim returns `{ ok: false, reason: not_found }`.
-#[tokio::test]
-#[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
-async fn real_daemon_claim_unknown_item_is_not_found_result() {
-    let daemon = start_real_daemon_for_operator_test(None, true).await;
-    let mut consumer = connect_consumer(&daemon.connection_file).await;
-    wait_for_catalog(&mut consumer, MODULE_ID, SETUP_TIMEOUT).await;
-
-    let project_root = unique_temp_dir("prefrontal-core-real-daemon-claim");
-    std::fs::create_dir_all(&project_root).unwrap();
-    let route_channel = setup_route_open_with_identity(
-        &mut consumer,
-        &project_root,
-        1,
-        OPERATOR_APP_HARNESS,
-        MANAGEMENT_ROUTE_SESSION,
-    )
-    .await;
-
-    let result = work_op(
-        &mut consumer,
-        route_channel,
-        2,
-        "work.claim",
-        json!({ "id": "wi_nope", "worker": "w1" }),
-    )
-    .await;
-    assert_eq!(result["ok"], json!(false));
-    assert_eq!(result["reason"], "not_found");
 
     let _ = std::fs::remove_dir_all(&project_root);
 }

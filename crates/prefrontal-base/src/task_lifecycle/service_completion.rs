@@ -40,6 +40,7 @@ use crate::task_lifecycle::work_recovery_items::broca_quota_recovery_advice;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_settlement_items::run_scoped_finalization_ids;
 use crate::work_run_state::route_decision_id_for_task;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::worker_substrate;
 use crate::worker_liveness::completion_retry::RetryWhen;
 use crate::worker_liveness::service_items::synthesized_commit_evidence_delivery;
@@ -74,7 +75,6 @@ use prefrontal_core::manager::task_record::SnapshotTaskResultInput;
 use prefrontal_core::manager::task_state::transition_token;
 use prefrontal_core::manager::task_state::TaskTransitionEvent;
 use prefrontal_core::manager::ManagerTaskStore;
-use prefrontal_core::manager::WorkerSubstrate;
 use prefrontal_core::work_graph::WorkGraphStore;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use serde_json::json;
@@ -290,9 +290,9 @@ impl WorkService {
         {
             let task = &reading.task;
             let substrate = worker_substrate(task);
-            if substrate == WorkerSubstrate::Opencode {
+            let Some(substrate) = substrate else {
                 return Ok(None);
-            }
+            };
             // A steer still owns the turn while its run is live, or while core is still
             // delivering it. One admitted into a Broca run that has since ended can no
             // longer land and is followed read-only, so it must not keep the gate from
@@ -1084,6 +1084,7 @@ impl WorkService {
     /// `transition_token` so the fence holds (an already-completing/terminal row is not
     /// re-claimable). Once this returns true the row is `completing` and is the point of no
     /// return: recovery of a claimed row does NOT re-read the ask.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn claim_completion(
         &self,
         ports: &dyn WorkPorts,
@@ -1656,7 +1657,7 @@ impl WorkService {
         let Some(session_id) = task.session_id.as_deref().filter(|id| !id.is_empty()) else {
             return false;
         };
-        let messages = if worker_substrate(task).is_llm_runner() {
+        let messages = if runs_on_llm_runner(task) {
             Box::pin(self.llm_runner_transcript_for_task(task, session_id, "delivery_review"))
                 .await
                 .ok()
@@ -1848,10 +1849,8 @@ impl WorkService {
                         .and_then(|record| record.get("retryAfterSecs").and_then(Value::as_u64))
                         .map(|retry_after_secs| RouteOutcome::QuotaExhausted { retry_after_secs })
                 })
-        } else if terminal_reason == crate::worker_liveness::MODEL_OUTPUT_TRUNCATED
-            || terminal_reason == crate::worker_liveness::DEGENERATE_OUTPUT
-        {
-            // Both are the model failing the turn, not the transport: charge the route.
+        } else if terminal_reason == crate::worker_liveness::MODEL_OUTPUT_TRUNCATED {
+            // The model failed the turn, not the transport: charge the route.
             Some(RouteOutcome::Error)
         } else {
             route_outcome_for_terminal(terminal_reason, succeeded)

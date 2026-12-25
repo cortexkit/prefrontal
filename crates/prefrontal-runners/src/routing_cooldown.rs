@@ -3816,7 +3816,7 @@ pub mod v1_select_wire_tests {
             assert_eq!(body.get("pin_origin").is_some(), body.get("pin").is_some());
         }
         let mut input = broca_input();
-        input.substrate = Some(WorkerSubstrate::Opencode);
+        input.substrate = Some(WorkerSubstrate::ThalamusOpencode);
         let body = serde_json::to_value(v1_select_request(&input, true).unwrap()).unwrap();
         assert!(body.get("runners").is_none());
         for agent in ["oracle", "athena", "unknown", "none"] {

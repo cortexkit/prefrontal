@@ -610,7 +610,7 @@ fn board_ask_due_follows_notice_setting_and_invalidates_cached_read() {
 fn board_open_user_ask_chain_stays_undated_until_the_ask_closes() {
     use crate::ask::{UpdateUserAskInput, UpdateUserAskResult};
     use crate::flow_install::{test_basal_authority, FlowBoardStamp};
-    use prefrontal_core::ask::store::AskStore;
+    use prefrontal_core::ask::{store::AskStore, types::RecordAskInput};
 
     let (_dir, store, owner) = fixture();
     let peer = RoomIdentity::new("opencode", "reader-peer");
@@ -980,7 +980,7 @@ fn board_item_wait_due_keeps_target_resolution_and_cycle_guard() {
 
 #[test]
 fn board_derived_eta_inputs_are_ignored_for_lane_and_item_and_manual_rules_return() {
-    use prefrontal_core::ask::store::AskStore;
+    use prefrontal_core::ask::{store::AskStore, types::RecordAskInput};
     let (_dir, store, owner) = fixture();
     let ask: RecordAskInput = serde_json::from_value(json!({"requestID":"ask_due","recipientKind":"user","askerSessionID":"reader-owner","question":"Decide","askedAt":1000})).unwrap();
     store.record(&ask).unwrap();
@@ -1652,11 +1652,12 @@ fn detail_reads_only_the_requested_native_revision_lineage() {
         store.board_owner_post(&owner, &input).unwrap();
     }
     let reply = store
-        .board_agent_detail(
-            "reader-agent",
+        .board_agent_show_detail(
+            &owner,
             &BoardDetailInput {
                 block_ids: vec!["wanted".into(), "missing".into(), "wanted".into()],
             },
+            300,
         )
         .unwrap();
     let expected = vec![

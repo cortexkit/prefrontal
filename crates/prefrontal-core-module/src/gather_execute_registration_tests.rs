@@ -21,11 +21,10 @@ fn digest_delivered_event_and_get_query_are_registered_once() {
     assert!(ManagerRuntime::handles("events_get"));
 }
 
-/// The sidekick ops only the TypeScript host tool called are gone; the
-/// `work` tool still waits on and cancels background sidekick calls through
-/// `gather.wait_status` and `gather.cancel`.
+/// The sidekick ops only the TypeScript host tool called are gone. The
+/// `work` tool waits on and cancels background sidekick calls inside core.
 #[test]
-fn retired_sidekick_ops_are_unregistered_and_work_controls_remain() {
+fn retired_sidekick_ops_are_unregistered() {
     let names = manifest_operations()
         .into_iter()
         .chain(manager_manifest_operations())
@@ -45,8 +44,5 @@ fn retired_sidekick_ops_are_unregistered_and_work_controls_remain() {
     ] {
         assert!(!names.iter().any(|name| name == retired), "{retired}");
         assert!(!ManagerRuntime::handles(retired), "{retired}");
-    }
-    for kept in [OP_GATHER_WAIT_STATUS, OP_GATHER_CANCEL] {
-        assert_eq!(names.iter().filter(|name| name.as_str() == kept).count(), 1);
     }
 }

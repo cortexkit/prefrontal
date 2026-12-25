@@ -1,22 +1,25 @@
 use serde_json::Value;
 
 use super::ManagerRuntime;
+use crate::persona::wire::AuthenticatedActor;
 
 impl ManagerRuntime {
     pub(super) fn dispatch_persona_with_facts(
         &self,
         method: &str,
         params: Value,
-        route_session: Option<&str>,
+        actor: Option<AuthenticatedActor>,
         project_root: Option<&std::path::Path>,
         tool_catalog: Option<&crate::persona::ToolCatalog>,
         facts: Option<crate::persona::ops::PersonaRuntimeFacts>,
     ) -> Value {
         let runtime_facts = match facts {
             Some(facts) => facts,
-            None => self.resolve_persona_runtime_facts(&params, route_session),
+            None => self.resolve_persona_runtime_facts(
+                &params,
+                actor.as_ref().map(|actor| actor.session_id.as_str()),
+            ),
         };
-        let actor = crate::persona::wire::AuthenticatedActor::from_route_session(route_session);
         let reconciler = match self.flows.require_flow_reconciler() {
             Ok(reconciler) => reconciler,
             Err(error) => {

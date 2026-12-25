@@ -13,10 +13,6 @@ pub const ATHENA_CLASSIFY: ShortModelCall = ShortModelCall {
     lane: "athena.classify",
     variant: Some("low"),
 };
-pub const WAKE_AUTHOR: ShortModelCall = ShortModelCall {
-    lane: "wake.author",
-    variant: Some("low"),
-};
 /// A turn of a sidekick lead, reader or review session. Routing chooses its
 /// effort for the sidekick consumer.
 pub const SIDEKICK_READER: ShortModelCall = ShortModelCall {
@@ -28,7 +24,7 @@ pub const ONESHOT: ShortModelCall = ShortModelCall {
     variant: Some("low"),
 };
 
-pub const LANES: &[ShortModelCall] = &[ATHENA_CLASSIFY, WAKE_AUTHOR, SIDEKICK_READER, ONESHOT];
+pub const LANES: &[ShortModelCall] = &[ATHENA_CLASSIFY, SIDEKICK_READER, ONESHOT];
 
 pub fn for_lane(lane: &str) -> Option<ShortModelCall> {
     LANES.iter().copied().find(|entry| entry.lane == lane)

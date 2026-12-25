@@ -18,8 +18,8 @@ use prefrontal_core_store::agent_registry::{
     validate_project_id, validate_workspace_id, AgentListFilter, AgentListPage, AgentRegistryError,
     AgentRegistryRead, AgentResidence, AgentRole, AgentRow, AgentTerminal, BeginDelivery,
     GithubIdentity, GoneReason, GoneTerminal, InvalidAgentLabelReason, InvalidAgentShapeReason,
-    InvalidNameReason, InvalidResidenceReason, MachineBindingRow, NewResidenceFlip,
-    ResidenceFlipRow, ResidenceHarness, ResidenceState, ResolveAgent, ResolveSessionAgent,
+    InvalidNameReason, InvalidResidenceReason, MachineBindingRow, ResidenceFlipRow,
+    ResidenceHarness, ResidenceState, ResolveAgent, ResolveSessionAgent,
 };
 use prefrontal_core_store::{residence_session_for_display, residence_session_when_live};
 // Historical fixture methods are inherent store methods. Name their module
@@ -53,7 +53,6 @@ mod read;
 pub use read::{dispatch_identity_read, is_identity_read};
 pub const OP_AVATAR_READ: &str = "agent.avatar_read";
 pub const OP_PEER_ROSTER: &str = "agent.peer_roster";
-pub const OP_FLIP_STATUS: &str = "agent.flip_status";
 pub const OP_DELIVER: &str = "agent.deliver";
 pub const OP_RENAME: &str = "agent.rename";
 pub const OP_UPDATE_TAG: &str = "agent.update_tag";
@@ -62,23 +61,17 @@ pub const OP_SET_AVATAR: &str = "agent.set_avatar";
 pub const OP_SET_PERSONA: &str = "agent.set_persona";
 pub const OP_SET_GITHUB_IDENTITY: &str = "agent.set_github_identity";
 pub const OP_GITHUB_IDENTITY: &str = "agent.github_identity";
-pub const OP_WAKE: &str = "agent.wake";
 pub const OP_DISPOSE: &str = "agent.dispose";
 pub const OP_MERGE: &str = "agent.merge";
-pub const OP_MATERIALIZE: &str = "agent.materialize";
-pub const OP_FLIP_RESIDENCE: &str = "agent.flip_residence";
-pub const OP_REBIND_MACHINE: &str = "agent.rebind_machine";
 pub const OP_IMPORT: &str = "agent.import";
-pub const OP_ADOPT_CUTOVER: &str = "agent.adopt_cutover";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 22] = [
+pub const OPERATIONS: [(&str, ManagementOperationKind); 16] = [
     (OP_CREATE, ManagementOperationKind::Mutate),
     (OP_RESOLVE, ManagementOperationKind::Query),
     (OP_RESOLVE_NAME, ManagementOperationKind::Query),
     (OP_LIST, ManagementOperationKind::Query),
     (OP_AVATAR_READ, ManagementOperationKind::Query),
     (OP_PEER_ROSTER, ManagementOperationKind::Query),
-    (OP_FLIP_STATUS, ManagementOperationKind::Query),
     (OP_DELIVER, ManagementOperationKind::Mutate),
     (OP_RENAME, ManagementOperationKind::Mutate),
     (OP_UPDATE_TAG, ManagementOperationKind::Mutate),
@@ -86,14 +79,9 @@ pub const OPERATIONS: [(&str, ManagementOperationKind); 22] = [
     (OP_SET_AVATAR, ManagementOperationKind::Mutate),
     (OP_SET_GITHUB_IDENTITY, ManagementOperationKind::Mutate),
     (OP_GITHUB_IDENTITY, ManagementOperationKind::Query),
-    (OP_WAKE, ManagementOperationKind::Mutate),
     (OP_DISPOSE, ManagementOperationKind::Mutate),
     (OP_MERGE, ManagementOperationKind::Mutate),
-    (OP_MATERIALIZE, ManagementOperationKind::Mutate),
-    (OP_FLIP_RESIDENCE, ManagementOperationKind::Mutate),
-    (OP_REBIND_MACHINE, ManagementOperationKind::Mutate),
     (OP_IMPORT, ManagementOperationKind::Mutate),
-    (OP_ADOPT_CUTOVER, ManagementOperationKind::Mutate),
 ];
 
 pub fn handles(method: &str) -> bool {
@@ -189,48 +177,6 @@ pub fn is_primary_board_session(store: &AlfonsoCoreStore, caller_session: Option
         && store
             .board_caller_is_primary(&RoomIdentity::new(harness, current))
             .unwrap_or(false)
-}
-
-/// Rebinding changes durable machine trust and is therefore available only to
-/// the primary board session, independent of registry activation state.
-/// Other gates that need the primary session use
-/// [`require_primary_operator_for`], so their refusals name their own
-/// operation instead of machine rebinding.
-pub fn require_primary_operator(
-    store: &AlfonsoCoreStore,
-    caller_session: Option<&str>,
-) -> Result<(), RegistryOpError> {
-    if is_primary_board_session(store, caller_session) {
-        Ok(())
-    } else {
-        Err(RegistryOpError::new(
-            "unauthorized",
-            "machine rebinding requires primary-session evidence",
-        ))
-    }
-}
-
-/// The primary-session gate for `operation`, refused with a message that
-/// names the operation and the caller. Used by identity writes that only the
-/// primary operator may make.
-pub fn require_primary_operator_for(
-    store: &AlfonsoCoreStore,
-    caller_session: Option<&str>,
-    operation: &str,
-) -> Result<(), RegistryOpError> {
-    if is_primary_board_session(store, caller_session) {
-        return Ok(());
-    }
-    let caller = match caller_session.filter(|session| !session.is_empty()) {
-        Some(session) => format!("session '{session}'"),
-        None => "no transport caller identity".to_owned(),
-    };
-    Err(RegistryOpError::new(
-        "unauthorized",
-        format!(
-            "{operation} requires the primary operator session (a registered head whose board is primary); the caller is {caller}"
-        ),
-    ))
 }
 
 #[derive(Clone, Debug)]
@@ -457,13 +403,6 @@ pub trait ResidenceEnvironment: Send + Sync {
     ) -> Option<Arc<RunnerSourceActivityProbe>> {
         None
     }
-    fn check_not_moving(&self, _agent_id: &str) -> Result<(), RegistryOpError> {
-        Err(RegistryOpError::new(
-            "agent_claim_unavailable",
-            "Entorhinal session service is unavailable",
-        ))
-    }
-
     fn flip_probe_deadline(&self) -> Duration {
         Duration::from_secs(2)
     }
@@ -481,7 +420,6 @@ pub struct RegistryResidenceEnvironment {
     bindings: MachineBindingRegistry,
     driver: Arc<dyn ResidenceDriver>,
     quarantine: Arc<dyn QuarantineSidecar>,
-    session_service: Option<Arc<dyn crate::entorhinal_sessions::SessionService>>,
     runner_source_probe: Option<Arc<RunnerSourceActivityProbe>>,
 }
 
@@ -514,17 +452,8 @@ impl RegistryResidenceEnvironment {
             bindings,
             driver,
             quarantine,
-            session_service: None,
             runner_source_probe: None,
         }
-    }
-
-    pub fn with_session_service(
-        mut self,
-        service: Arc<dyn crate::entorhinal_sessions::SessionService>,
-    ) -> Self {
-        self.session_service = Some(service);
-        self
     }
 
     pub fn with_runner_source_probe(mut self, probe: Arc<RunnerSourceActivityProbe>) -> Self {
@@ -534,56 +463,6 @@ impl RegistryResidenceEnvironment {
 }
 
 impl ResidenceEnvironment for RegistryResidenceEnvironment {
-    fn check_not_moving(&self, agent_id: &str) -> Result<(), RegistryOpError> {
-        let service = self.session_service.as_ref().ok_or_else(|| {
-            RegistryOpError::new(
-                "agent_claim_unavailable",
-                "Entorhinal session service is unavailable",
-            )
-        })?;
-        // Registry drivers are synchronous, including callers outside Tokio. Give
-        // the bounded Entorhinal read its own reactor rather than nesting runtimes.
-        std::thread::scope(|scope| {
-            scope
-                .spawn(|| {
-                    let runtime = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .map_err(|e| {
-                            RegistryOpError::new("agent_claim_unavailable", e.to_string())
-                        })?;
-                    // Move admission uses a throwaway runtime. A cached
-                    // connection's reader tasks would die with that runtime,
-                    // so this rare check bypasses the process-wide Entorhinal
-                    // management connection cache.
-                    runtime
-                        .block_on(crate::entorhinal_route::without_reuse(
-                            crate::entorhinal_sessions::check_not_moving(
-                                service.as_ref(),
-                                agent_id,
-                            ),
-                        ))
-                        .map_err(|e| {
-                            let code = match e.code.as_str() {
-                                "agent_moving" => "agent_moving",
-                                "agent_archived" => "agent_archived",
-                                _ => "agent_claim_unavailable",
-                            };
-                            let mut error = RegistryOpError::new(code, e.message);
-                            error.detail = e.detail;
-                            error
-                        })
-                })
-                .join()
-                .unwrap_or_else(|_| {
-                    Err(RegistryOpError::new(
-                        "agent_claim_unavailable",
-                        "Entorhinal claim read panicked",
-                    ))
-                })
-        })
-    }
-
     fn validate_contact(&self, residence: &AgentResidence) -> Result<(), ResidenceError> {
         self.bindings.validate_residence(residence).map(|_| ())
     }
@@ -844,13 +723,6 @@ struct GithubIdentityRequest {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RebindMachineRequest {
-    machine_id: String,
-    new_peer_static: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct DisposeRequest {
     #[serde(rename = "callerHarness")]
     #[allow(dead_code)]
@@ -883,9 +755,6 @@ pub fn head_reader_transition_target(method: &str, params: &Value) -> Option<Str
             .ok()
             .filter(|r| r.agent_id != r.into_agent_id)
             .map(|r| r.agent_id),
-        OP_FLIP_RESIDENCE => serde_json::from_value::<FlipResidenceRequest>(params.clone())
-            .ok()
-            .map(|r| r.agent_id),
         _ => None,
     }
 }
@@ -916,51 +785,6 @@ struct DeliverRequest {
     body: Map<String, Value>,
     urgency: Urgency,
     expected_residence_epoch: Option<i64>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WakeRequest {
-    agent_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MaterializeRequest {
-    agent_id: String,
-}
-
-#[derive(Debug, Clone, Copy, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum FlipMode {
-    Graceful,
-    Forced,
-}
-
-impl FlipMode {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Graceful => "graceful",
-            Self::Forced => "forced",
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FlipResidenceRequest {
-    agent_id: String,
-    expected_residence_epoch: i64,
-    destination: ResidenceInput,
-    mode: FlipMode,
-    flip_id: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FlipStatusRequest {
-    agent_id: String,
-    flip_id: String,
 }
 
 fn decode<T: DeserializeOwned>(
@@ -1007,6 +831,7 @@ fn decode_github_identity(value: Value) -> Result<Option<GithubIdentity>, Regist
         .map_err(|error| RegistryOpError::invalid(format!("invalid github_identity: {error}")))
 }
 
+#[cfg(any(test, feature = "fault-seams"))]
 fn canonical_residence(input: ResidenceInput) -> Result<AgentResidence, RegistryOpError> {
     canonical_create_residence(input, false)
 }
@@ -1255,9 +1080,6 @@ pub fn registry_error(error: AgentRegistryError) -> RegistryOpError {
         AgentRegistryError::UnknownAgent { agent_id } => {
             RegistryOpError::new("unknown_agent", format!("unknown agent {agent_id}"))
         }
-        AgentRegistryError::UnknownMachine { machine_id } => {
-            RegistryOpError::new("unknown_machine", format!("unknown machine {machine_id}"))
-        }
         AgentRegistryError::Gone { .. } => RegistryOpError::new("gone", "agent is gone"),
         AgentRegistryError::MergeTargetNotLive { agent_id } => RegistryOpError::new(
             "merge_target_not_live",
@@ -1475,34 +1297,6 @@ fn delivery_hash(request: &DeliverRequest) -> Result<(String, Vec<u8>), Registry
     ))
     .map_err(|error| RegistryOpError::invalid(format!("canonicalize delivery body: {error}")))?;
     Ok((hash, canonical_body.into_bytes()))
-}
-
-fn flip_hash(
-    request: &FlipResidenceRequest,
-    destination: &AgentResidence,
-    expected_home: Option<(&str, ResidenceHarness)>,
-) -> Result<String, RegistryOpError> {
-    let destination_address =
-        parse_stored_object(&destination.address_json, "destination address")?;
-    let expected_home = expected_home.map(|(machine_id, harness)| {
-        json!({
-            "machine_id": machine_id,
-            "harness": harness_name(harness),
-        })
-    });
-    let value = json!({
-        "agent_id": request.agent_id,
-        "flip_id": request.flip_id,
-        "expected_residence_epoch": request.expected_residence_epoch,
-        "expected_home": expected_home,
-        "destination": {
-            "machine_id": destination.machine_id,
-            "harness": harness_name(destination.harness),
-            "address_json": destination_address,
-        },
-        "mode": request.mode.as_str(),
-    });
-    canonical_hash(&value).map(|(hash, _)| hash)
 }
 
 fn residence_error(error: ResidenceError) -> RegistryOpError {
@@ -2018,7 +1812,7 @@ pub fn dispatch_with_residence(
     _workspace_authority: &dyn WorkspaceAuthority,
     authority_agreement: &dyn AuthorityAgreement,
     residence_environment: &dyn ResidenceEnvironment,
-    caller: &RegistryCaller,
+    _caller: &RegistryCaller,
 ) -> Result<Value, RegistryOpError> {
     dispatch_with_environment_impl(
         method,
@@ -2028,7 +1822,8 @@ pub fn dispatch_with_residence(
         _workspace_authority,
         authority_agreement,
         Some(residence_environment),
-        caller,
+        #[cfg(any(test, feature = "fault-seams"))]
+        _caller,
         #[cfg(any(test, feature = "fault-seams"))]
         None,
     )
@@ -2431,36 +2226,6 @@ fn peer_delivery_sender_agent_id(
     resolve_agent_target_name(store, sender_name.to_owned(), None)
         .ok()
         .map(|sender| sender.agent_id)
-}
-
-fn wake_agent(
-    store: &AlfonsoCoreStore,
-    environment: &dyn ResidenceEnvironment,
-    agent_id: &str,
-) -> Result<Value, RegistryOpError> {
-    let row = live_agent(store, agent_id)?;
-    let residence = row
-        .residence
-        .as_ref()
-        .ok_or_else(|| not_resident(agent_id))?;
-    if store
-        .agent_has_nonterminal_flip(agent_id)
-        .map_err(registry_error)?
-    {
-        return Err(RegistryOpError::new(
-            "residence_busy",
-            "agent has a nonterminal residence flip",
-        ));
-    }
-    environment
-        .validate_contact(residence)
-        .map_err(residence_error)?;
-    Ok(json!({ "woken": true }))
-}
-
-fn not_resident(agent_id: &str) -> RegistryOpError {
-    RegistryOpError::new("agent_not_resident", "agent has no local residence")
-        .with_detail(json!({"agent_id":agent_id}))
 }
 
 /// Decode a closed core request, then construct the authority's identity-only
@@ -2931,6 +2696,7 @@ fn dispatch_with_environment(
         _workspace_authority,
         authority_agreement,
         residence_environment,
+        #[cfg(any(test, feature = "fault-seams"))]
         &RegistryCaller::LocalResidence,
         #[cfg(any(test, feature = "fault-seams"))]
         None,
@@ -2945,7 +2711,7 @@ pub fn dispatch_with_reconciler(
     store: &AlfonsoCoreStore,
     _workspace_authority: &dyn WorkspaceAuthority,
     authority_agreement: &dyn AuthorityAgreement,
-    caller: &RegistryCaller,
+    _caller: &RegistryCaller,
     _reconciler: &Arc<FlowReconciler>,
 ) -> Result<Value, RegistryOpError> {
     dispatch_with_environment_impl(
@@ -2956,7 +2722,8 @@ pub fn dispatch_with_reconciler(
         _workspace_authority,
         authority_agreement,
         None,
-        caller,
+        #[cfg(any(test, feature = "fault-seams"))]
+        _caller,
         #[cfg(any(test, feature = "fault-seams"))]
         Some(_reconciler),
     )
@@ -2983,10 +2750,10 @@ fn dispatch_with_environment_impl(
     #[cfg(any(test, feature = "fault-seams"))] workspace_authority: &dyn WorkspaceAuthority,
     authority_agreement: &dyn AuthorityAgreement,
     residence_environment: Option<&dyn ResidenceEnvironment>,
-    caller: &RegistryCaller,
+    #[cfg(any(test, feature = "fault-seams"))] caller: &RegistryCaller,
     #[cfg(any(test, feature = "fault-seams"))] reconciler: Option<&Arc<FlowReconciler>>,
 ) -> Result<Value, RegistryOpError> {
-    if matches!(method, OP_IMPORT | OP_ADOPT_CUTOVER) {
+    if method == OP_IMPORT {
         return Err(RegistryOpError::new(
             if store.is_agent_identity_cut() {
                 "async_relay_required"
@@ -2997,23 +2764,6 @@ fn dispatch_with_environment_impl(
         ));
     }
     match method {
-        OP_REBIND_MACHINE => {
-            let request: RebindMachineRequest = decode(params, method, &[])?;
-            if request.machine_id.is_empty() || request.new_peer_static.is_empty() {
-                return Err(RegistryOpError::invalid(
-                    "machine_id and new_peer_static must be non-empty",
-                ));
-            }
-            // Machine identity is required by both authorization paths, so allow repairs
-            // whether the durable activation marker is missing, present, or inconsistent.
-            let binding = store
-                .rebind_machine(&request.machine_id, &request.new_peer_static, now_ms())
-                .map_err(registry_error)?;
-            Ok(json!({
-                "machine_id": binding.machine_id,
-                "rebind_generation": binding.rebind_generation,
-            }))
-        }
         OP_DELIVER => {
             let request: DeliverRequest = decode(params, method, &["/expected_residence_epoch"])?;
             if request
@@ -3101,161 +2851,6 @@ fn dispatch_with_environment_impl(
                     "queue returned a prepared delivery",
                 )),
             }
-        }
-        OP_WAKE => {
-            let request: WakeRequest = decode(params, method, &[])?;
-            contact_gate(store, authority_agreement)?;
-            let environment = residence_environment.ok_or_else(|| {
-                RegistryOpError::new(
-                    "registry_not_activated",
-                    "agent residence drivers are not installed",
-                )
-            })?;
-            wake_agent(store, environment, &request.agent_id)
-        }
-        OP_MATERIALIZE => {
-            let request: MaterializeRequest = decode(params, method, &[])?;
-            contact_gate(store, authority_agreement)?;
-            let environment = residence_environment.ok_or_else(|| {
-                RegistryOpError::new(
-                    "registry_not_activated",
-                    "agent residence drivers are not installed",
-                )
-            })?;
-            let row = live_agent(store, &request.agent_id)?;
-            let residence = row
-                .residence
-                .as_ref()
-                .ok_or_else(|| not_resident(&row.agent_id))?;
-            if store
-                .agent_has_nonterminal_flip(&request.agent_id)
-                .map_err(registry_error)?
-            {
-                return Err(RegistryOpError::new(
-                    "residence_busy",
-                    "agent has a nonterminal residence flip",
-                ));
-            }
-            environment
-                .validate_contact(residence)
-                .map_err(residence_error)?;
-            let driver = environment.driver(residence.harness);
-            driver.health(residence).map_err(residence_error)?;
-            driver.materialize(residence).map_err(residence_error)?;
-            Ok(json!({ "agent": encode_agent_digest_for_store(store, &row)? }))
-        }
-        OP_FLIP_RESIDENCE => {
-            let request: FlipResidenceRequest = decode(params, method, &[])?;
-            require_agent_identity_binding_authority(store, caller, &request.agent_id, None, None)
-                .map_err(|mut error| {
-                    if error.code == "identity_conflict" {
-                        error.message = format!(
-                            "only the operator or agent {}'s own session can move its residence (agent.flip_residence); this caller is neither",
-                            request.agent_id
-                        );
-                    }
-                    error
-                })?;
-            if request.expected_residence_epoch < 0 {
-                return Err(RegistryOpError::invalid(
-                    "expected_residence_epoch must be non-negative",
-                ));
-            }
-            let destination = canonical_residence(request.destination.clone())?;
-            // A Pi residence is the live plugin registration of a running head;
-            // the flip machinery cannot hand an agent to one.
-            if destination.harness == ResidenceHarness::Pi {
-                return Err(RegistryOpError::invalid(
-                    "a residence flip cannot target a Pi plugin registration",
-                ));
-            }
-            let recorded_flip = store
-                .get_residence_flip(&request.agent_id, &request.flip_id)
-                .map_err(registry_error)?;
-            if let Some(recorded) = recorded_flip.as_ref() {
-                let source = flip_source(recorded)?;
-                let canonical_input_hash = flip_hash(
-                    &request,
-                    &destination,
-                    source
-                        .as_ref()
-                        .map(|source| (source.machine_id.as_str(), source.harness)),
-                )?;
-                if recorded.canonical_input_hash != canonical_input_hash {
-                    return Err(RegistryOpError::new(
-                        "idempotency_conflict",
-                        "flip_id conflicts with recorded input",
-                    ));
-                }
-                if matches!(
-                    recorded.phase.as_str(),
-                    "completed" | "quarantined" | "failed"
-                ) {
-                    return Ok(json!({ "flip_id": recorded.flip_id, "phase": recorded.phase }));
-                }
-                if let Some(saved) = residence_recovery::expire_prepared(store, recorded, now_ms())?
-                {
-                    return Ok(json!({ "flip_id": saved.flip_id, "phase": saved.phase }));
-                }
-            }
-            contact_gate(store, authority_agreement)?;
-            let environment = residence_environment.ok_or_else(|| {
-                RegistryOpError::new(
-                    "registry_not_activated",
-                    "agent residence drivers are not installed",
-                )
-            })?;
-            let row = live_agent(store, &request.agent_id)?;
-            if let Some(recorded) = recorded_flip {
-                let completed = recover_flip(store, environment, recorded)?;
-                return Ok(json!({ "flip_id": completed.flip_id, "phase": completed.phase }));
-            }
-            if store
-                .agent_has_nonterminal_flip(&request.agent_id)
-                .map_err(registry_error)?
-            {
-                return Err(RegistryOpError::new(
-                    "residence_busy",
-                    "agent has a competing residence flip",
-                ));
-            }
-            let source = row.residence.as_ref();
-            if source.map(|source| source.epoch).unwrap_or(0) != request.expected_residence_epoch {
-                return Err(RegistryOpError::new(
-                    "residence_changed",
-                    "agent residence epoch changed",
-                ));
-            }
-            let canonical_input_hash = flip_hash(
-                &request,
-                &destination,
-                source.map(|source| (source.machine_id.as_str(), source.harness)),
-            )?;
-            // Only new flips need move admission; recorded flips must remain recoverable.
-            environment.check_not_moving(&request.agent_id)?;
-            let flip = store
-                .begin_residence_flip(&NewResidenceFlip {
-                    agent_id: request.agent_id,
-                    flip_id: request.flip_id,
-                    canonical_input_hash,
-                    expected_residence_epoch: request.expected_residence_epoch,
-                    expected_machine_id: source.map(|source| source.machine_id.clone()),
-                    expected_harness: source.map(|source| source.harness),
-                    destination,
-                    mode: request.mode.as_str().to_owned(),
-                    started_at_ms: now_ms(),
-                })
-                .map_err(registry_error)?;
-            let prepared_destination = flip_destination(&flip);
-            validate_flip_contact(
-                store,
-                environment,
-                &flip,
-                "destination_contact",
-                &prepared_destination,
-            )?;
-            let completed = recover_flip(store, environment, flip)?;
-            Ok(json!({ "flip_id": completed.flip_id, "phase": completed.phase }))
         }
         #[cfg(any(test, feature = "fault-seams"))]
         OP_CREATE => {
@@ -3525,95 +3120,6 @@ fn dispatch_with_environment_impl(
                 }
             }
         }
-        OP_FLIP_STATUS => {
-            let request: FlipStatusRequest = decode(params, method, &[])?;
-            if store
-                .get_agent_row(&request.agent_id)
-                .map_err(registry_error)?
-                .is_none()
-            {
-                return Err(RegistryOpError::new(
-                    "unknown_agent",
-                    format!("unknown agent {}", request.agent_id),
-                ));
-            }
-            let Some(flip) = store
-                .get_residence_flip(&request.agent_id, &request.flip_id)
-                .map_err(registry_error)?
-            else {
-                return Err(RegistryOpError::new(
-                    "unknown_flip",
-                    format!("unknown flip {}", request.flip_id),
-                ));
-            };
-            if !matches!(flip.mode.as_str(), "graceful" | "forced")
-                || !matches!(
-                    flip.phase.as_str(),
-                    "prepared"
-                        | "source_drained"
-                        | "source_revoked"
-                        | "destination_minted"
-                        | "destination_materialized"
-                        | "completed"
-                        | "quarantined"
-                        | "failed"
-                )
-            {
-                return Err(RegistryOpError::storage(
-                    "stored residence flip has an unknown status",
-                ));
-            }
-            let mut reply = Map::new();
-            reply.insert("flip_id".to_owned(), json!(flip.flip_id));
-            reply.insert("phase".to_owned(), json!(flip.phase));
-            reply.insert("mode".to_owned(), json!(flip.mode));
-            reply.insert("started_at".to_owned(), json!(flip.started_at_ms));
-            reply.insert("updated_at".to_owned(), json!(flip.updated_at_ms));
-            if let Some(terminal_status) = flip.terminal_status {
-                reply.insert("terminal_status".to_owned(), json!(terminal_status));
-            }
-            match (flip.last_refusal_code, flip.last_refusal_payload_json) {
-                (Some(code), Some(payload_json)) => {
-                    let payload = parse_stored_object(&payload_json, "flip refusal")?;
-                    if payload.get("code").and_then(Value::as_str) != Some(code.as_str()) {
-                        return Err(RegistryOpError::storage(
-                            "stored residence flip refusal code does not match its payload",
-                        ));
-                    }
-                    reply.insert("last_refusal".to_owned(), payload);
-                }
-                (None, None) => {}
-                _ => {
-                    return Err(RegistryOpError::storage(
-                        "stored residence flip refusal fields are incomplete",
-                    ))
-                }
-            }
-            match (flip.quarantine_locator, flip.quarantine_digest) {
-                (Some(locator), Some(digest)) => {
-                    if digest.len() != 64
-                        || !digest
-                            .bytes()
-                            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                    {
-                        return Err(RegistryOpError::storage(
-                            "stored quarantine digest is not lowercase sha-256",
-                        ));
-                    }
-                    reply.insert(
-                        "quarantine".to_owned(),
-                        json!({ "locator": locator, "digest": digest }),
-                    );
-                }
-                (None, None) => {}
-                _ => {
-                    return Err(RegistryOpError::storage(
-                        "stored quarantine fields are incomplete",
-                    ))
-                }
-            }
-            Ok(Value::Object(reply))
-        }
         _ => Err(RegistryOpError::new(
             "unknown_method",
             format!("unknown method '{method}'"),
@@ -3809,19 +3315,6 @@ mod tests {
         check::<SetGithubIdentityRequest>(json!({"agent_id":"agent-1","github_identity":null}));
         check::<DisposeRequest>(json!({"agent_id":"agent-1"}));
         check::<MergeRequest>(json!({"agent_id":"agent-1","into_agent_id":"agent-2"}));
-        let flip = json!({"agent_id":"agent-1","expected_residence_epoch":0,"mode":"forced","flip_id":"flip-1","destination":{"machine_id":"local","harness":"opencode","address_json":{"version":1,"server":"server-1","session":"session-1"}}});
-        check_closed::<FlipResidenceRequest>(&flip);
-        for (key, value) in [
-            ("callerHarness", "opencode"),
-            ("callerSession", "session-1"),
-        ] {
-            let mut extra = flip.clone();
-            extra[key] = json!(value);
-            assert!(
-                serde_json::from_value::<FlipResidenceRequest>(extra).is_err(),
-                "{key} is not part of a flip request"
-            );
-        }
     }
 
     pub(super) fn fresh_store() -> AlfonsoCoreStore {
@@ -4048,42 +3541,38 @@ mod tests {
             let environment = InjectionFailingEnvironment {
                 driver: Arc::new(GoneSourceDriver),
             };
-            let flip = |mode: &str, flip_id: &str| {
-                dispatch_with_residence(
-                    OP_FLIP_RESIDENCE,
-                    json!({
-                        "agent_id": agent_id,
-                        // A newly created agent's residence starts at epoch 0.
-                        "expected_residence_epoch": 0,
-                        "mode": mode,
-                        "flip_id": flip_id,
-                        "destination": {
-                            "machine_id": machine_id,
-                            "harness": "opencode",
-                            "address_json": {"version": 1, "server": "local", "session": "session-new"},
-                        },
-                    }),
-                    &store,
-                    &DisabledWorkspaceAuthority,
-                    &RegistryActiveAgreement,
-                    &environment,
-                    &RegistryCaller::ScopedAgent(agent_id.clone()),
-                )
-            };
-            let result = flip(mode, &format!("flip-{mode}"));
+            let source = store
+                .get_agent_row(&agent_id)
+                .unwrap()
+                .unwrap()
+                .residence
+                .unwrap();
+            let flip = store
+                .begin_residence_flip(&prefrontal_core_store::agent_registry::NewResidenceFlip {
+                    agent_id: agent_id.clone(),
+                    flip_id: format!("flip-{mode}"),
+                    canonical_input_hash: "ab".repeat(32),
+                    expected_residence_epoch: source.epoch,
+                    expected_machine_id: Some(source.machine_id.clone()),
+                    expected_harness: Some(source.harness),
+                    destination: AgentResidence {
+                        machine_id,
+                        address_json: json!({"version":1,"server":"local","session":"session-new"})
+                            .to_string(),
+                        ..source.clone()
+                    },
+                    mode: mode.to_owned(),
+                    started_at_ms: 1,
+                })
+                .unwrap();
+            let result = recover_flip(&store, &environment, flip);
             let residence = store
                 .get_agent_row(&agent_id)
                 .unwrap()
                 .and_then(|row| row.residence)
                 .unwrap();
             if mode == "forced" {
-                // Past the source checks the move takes Entorhinal's claim, which
-                // this test has no service for. Without the fix it stops earlier,
-                // on the gone source (`health_unreachable`).
-                match result {
-                    Ok(reply) => assert_eq!(reply["phase"], "completed"),
-                    Err(error) => assert_eq!(error.code, "agent_claim_unavailable"),
-                }
+                assert_eq!(result.unwrap().phase, "completed");
             } else {
                 result.expect_err("a graceful flip needs a drained source");
                 assert!(
@@ -4531,26 +4020,6 @@ mod tests {
     }
 
     #[test]
-    fn machine_rebind_requires_primary_session_evidence() {
-        let store = fresh_store();
-        assert_eq!(
-            require_primary_operator(&store, Some("foreign"))
-                .expect_err("unregistered session refuses")
-                .code,
-            "unauthorized"
-        );
-
-        store
-            .seed_board_boot_agent_for_tests("agent_operator", "operator", AgentRole::Head)
-            .unwrap();
-        require_primary_operator(&store, Some("operator"))
-            .expect("current head may repair machine trust");
-        assert!(operations()
-            .iter()
-            .any(|operation| operation.name == OP_REBIND_MACHINE));
-    }
-
-    #[test]
     fn residence_owner_never_reports_a_blank_session() {
         let store = fresh_store();
         let agent_id = create_assistant(&store, "Blank", "real-session");
@@ -4583,48 +4052,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn primary_operator_gate_authorizes_a_current_pi_head() {
-        let store = fresh_store();
-        let agent_id = "agent_pi_head";
-        store
-            .seed_board_boot_agent_for_tests(agent_id, "pi-session", AgentRole::Head)
-            .unwrap();
-        // Flip the stored residence to Pi: the address must take the Pi plugin
-        // shape too, or row validation refuses the read. `json!` emits keys in
-        // sorted order, which is the canonical spelling the store requires.
-        store.with_board_write_for_test(|conn| conn.execute(
-                "UPDATE agent SET residence_harness='pi',residence_address_json=?2 WHERE agent_id=?1",
-                params![
-                    agent_id,
-                    json!({
-                        "v": 1,
-                        "route": "pi_plugin",
-                        "session": "pi-session",
-                        "registration_id": "reg-test-1",
-                        "project_root": "/work/test",
-                        "connection_epoch": 0,
-                        "generation": 1,
-                    })
-                    .to_string()
-                ],
-            ))
-            .unwrap();
-        assert_eq!(
-            store
-                .get_agent_row(agent_id)
-                .unwrap()
-                .unwrap()
-                .residence
-                .as_ref()
-                .unwrap()
-                .harness,
-            ResidenceHarness::Pi
-        );
-        require_primary_operator(&store, Some("pi-session"))
-            .expect("the current Pi head is authorized without a board row");
-    }
-
     fn post_test_status(store: &AlfonsoCoreStore, owner: &RoomIdentity) -> String {
         use prefrontal_core::rooms::{BoardPostInput, BoardWriteLane};
 
@@ -4647,7 +4074,7 @@ mod tests {
     }
 
     #[test]
-    fn primary_operator_gate_does_not_decode_board_blocks() {
+    fn primary_board_check_does_not_decode_board_blocks() {
         let store = fresh_store();
         let agent = "agent_primary";
         let owner = RoomIdentity::new("opencode", "primary-with-history");
@@ -4680,7 +4107,7 @@ mod tests {
     }
 
     #[test]
-    fn primary_operator_gate_follows_head_residence_not_board_content() {
+    fn primary_board_check_follows_head_residence_not_board_content() {
         use prefrontal_core::rooms::BoardRetireInput;
 
         let store = fresh_store();
@@ -4714,81 +4141,18 @@ mod tests {
     }
 
     #[test]
-    fn primary_operator_gate_fails_closed_when_a_session_is_ambiguous() {
+    fn primary_board_check_fails_closed_when_a_session_is_ambiguous() {
         let store = fresh_store();
         // Two live agents claim one session. The gate cannot attribute the
         // caller even though one of the live agents is a Head.
         store
             .seed_board_boot_agent_for_tests("agent_primary", "shared-session", AgentRole::Head)
             .unwrap();
-        assert!(require_primary_operator(&store, Some("shared-session")).is_ok());
+        assert!(is_primary_board_session(&store, Some("shared-session")));
         create_assistant(&store, "Second", "shared-session");
         assert!(
-            require_primary_operator(&store, Some("shared-session")).is_err(),
+            !is_primary_board_session(&store, Some("shared-session")),
             "an ambiguous session cannot borrow a Head's authority"
-        );
-    }
-
-    #[test]
-    fn flip_from_a_sourceless_record_names_the_flip_operation() {
-        let (store, path) = fresh_store_with_path();
-        let machine_id = store.ensure_local_machine_binding().unwrap().machine_id;
-        let agent_id = create_assistant(&store, "Dormant", "dormant-session");
-        // A dormant agent holds no residence, so a recorded flip for it has no
-        // source. The replay gate must name the flip operation, not machine
-        // rebinding.
-        Connection::open(&path)
-            .unwrap()
-            .execute(
-                "UPDATE agent SET residence_machine_id=NULL,residence_harness=NULL,residence_address_json=NULL,residence_epoch=NULL,residence_state=NULL WHERE agent_id=?1",
-                params![agent_id],
-            )
-            .unwrap();
-        store
-            .begin_residence_flip(&NewResidenceFlip {
-                agent_id: agent_id.clone(),
-                flip_id: "flip-sourceless".to_owned(),
-                canonical_input_hash: "ab".repeat(32),
-                expected_residence_epoch: 0,
-                expected_machine_id: None,
-                expected_harness: None,
-                destination: AgentResidence {
-                    machine_id: machine_id.clone(),
-                    harness: ResidenceHarness::OpenCode,
-                    address_json: json!({"version":1,"server":"local","session":"new-session"})
-                        .to_string(),
-                    epoch: 1,
-                    state: ResidenceState::Live,
-                },
-                mode: "graceful".to_owned(),
-                started_at_ms: 1,
-            })
-            .unwrap();
-        let refusal = dispatch_with_environment_impl(
-            OP_FLIP_RESIDENCE,
-            json!({
-                "agent_id": agent_id,
-                "expected_residence_epoch": 0,
-                "destination": {
-                    "machine_id": machine_id,
-                    "harness": "opencode",
-                    "address_json": {"version":1,"server":"local","session":"new-session"},
-                },
-                "mode": "graceful",
-                "flip_id": "flip-sourceless",
-            }),
-            &store,
-            &DisabledWorkspaceAuthority,
-            &ReplicaAuthorityAgreement,
-            None,
-            &RegistryCaller::Unauthenticated,
-            None,
-        )
-        .expect_err("an unauthenticated caller cannot replay a sourceless flip");
-        assert_eq!(refusal.code, "identity_conflict");
-        assert_eq!(
-            refusal.message,
-            format!("only the operator or agent {agent_id}'s own session can move its residence (agent.flip_residence); this caller is neither")
         );
     }
 

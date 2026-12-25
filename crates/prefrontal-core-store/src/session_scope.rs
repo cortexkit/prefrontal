@@ -441,11 +441,6 @@ pub struct HeadScopeRegistration {
     pub replace_live: bool,
 }
 
-#[derive(Debug)]
-pub enum HeadRegistrationAuthority {
-    Runner(String),
-}
-
 /// A scope row joined to its parent's row, so the parent is reported at the
 /// head's current epoch, and only while the head's scope is live.
 const ROW_SELECT: &str =
@@ -1085,40 +1080,24 @@ impl AlfonsoCoreStore {
         .map_err(|error| CoreStoreError::new(error.to_string()))
     }
 
-    /// Stage only the verifier before contacting the daemon. Full synchronization
-    /// can recover a registration applied by the daemon before core crashed,
-    /// without restoring an older epoch or retaining an unreturned secret.
+    /// A head registration that was staged but not yet settled with the daemon.
+    /// Nothing stages one any more; a store can still hold one, and the next
+    /// full synchronization settles it.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn stage_head_scope_registration(
         &self,
         row: &SessionScopeRow,
         scope_epoch: u64,
         hash: Option<&str>,
     ) -> Result<bool, CoreStoreError> {
-        self.stage_host_head_scope_registration(row, scope_epoch, hash, None)
-    }
-
-    pub fn stage_host_head_scope_registration(
-        &self,
-        row: &SessionScopeRow,
-        scope_epoch: u64,
-        hash: Option<&str>,
-        authority: Option<&HeadRegistrationAuthority>,
-    ) -> Result<bool, CoreStoreError> {
-        let runner = authority.map(|HeadRegistrationAuthority::Runner(module)| module.as_str());
         self.with_conn(|connection| {
             let tx = connection.unchecked_transaction()?;
-            // The runner binding can change independently of the scope epoch.
-            // Recheck the opener's authority in the same write that stages it.
             let staged = tx.execute(
                 "INSERT OR IGNORE INTO head_scope_registration(scope_ref,previous_epoch,scope_epoch,bound_session,bind_proof_sha256,replace_live)
                  SELECT s.scope_ref,s.scope_epoch,?2,s.bound_session,?3,0 FROM session_scope s
-                 LEFT JOIN runner_head_binding b ON b.agent_id=s.agent_id
                   WHERE s.scope_ref=?1 AND s.scope_epoch=?4 AND s.bound_session=?5 AND s.kind='head' AND s.removed_at IS NULL
-                    AND ?2 > MAX(s.scope_epoch, s.epoch_floor)
-                    AND (NOT ?6
-                         OR (b.runner_module=?7 AND s.harness=b.harness AND s.bound_session=b.harness || ':' || b.native_session
-                             AND (s.harness<>'pi' OR b.adopted_at_ms IS NOT NULL)))",
-                params![row.scope_ref, crate::sql_int::bind(scope_epoch)?, hash, crate::sql_int::bind(row.scope_epoch)?, row.bound_session, authority.is_some(), runner],
+                    AND ?2 > MAX(s.scope_epoch, s.epoch_floor)",
+                params![row.scope_ref, crate::sql_int::bind(scope_epoch)?, hash, crate::sql_int::bind(row.scope_epoch)?, row.bound_session],
             )? == 1;
             if staged {
                 tx.execute("UPDATE session_scope SET epoch_floor=?2 WHERE scope_ref=?1", params![row.scope_ref, crate::sql_int::bind(scope_epoch)?])?;
@@ -1130,6 +1109,7 @@ impl AlfonsoCoreStore {
 
     /// The durable per-reference lower bound, including offers whose replies
     /// were refused or lost. Daemon describe responses are only observations.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn session_scope_epoch_floor(
         &self,
         scope_ref: &str,
@@ -1618,7 +1598,7 @@ impl AlfonsoCoreStore {
         self.with_read(|connection| load_by(connection, "scope_ref", scope_ref))
     }
 
-    /// The model a head last reported running (`session.model_changed`).
+    /// The model a head last reported running. Nothing records one any more.
     pub fn head_model(&self, agent_id: &str) -> Result<Option<HeadModelRecord>, CoreStoreError> {
         self.with_conn(|connection| load_head_model(connection, agent_id))
     }
@@ -1627,6 +1607,7 @@ impl AlfonsoCoreStore {
     /// A report naming the model already recorded, from the same model, writes
     /// nothing and answers the existing record with `changed: false`, so a
     /// runner may repeat it safely.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn record_head_model_change(
         &self,
         agent_id: &str,

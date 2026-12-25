@@ -1,6 +1,6 @@
 use crate::attachments::PinnedHarnessSession;
 use crate::projects_consumer::SessionLivenessEmitter;
-use crate::worker_liveness::service_items::WorkerLivenessConfig;
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::Mutex;
 
 use std::{future::Future, path::Path, sync::Arc, time::Instant};
@@ -232,8 +232,6 @@ pub trait RunnerStatusPort: Send + Sync {
     );
 
     fn drop_candidacy(&self, session_id: &str);
-
-    fn worker_liveness_config(&self) -> &Mutex<WorkerLivenessConfig>;
 }
 
 #[async_trait]
@@ -300,7 +298,6 @@ pub trait CampaignPort: Send + Sync {
         reply_budget_ms: u64,
     ) -> Result<bool, ManagerOpError>;
 
-    fn kick_consult(&self, consult_id: String);
     fn pending_consult_clarification_task_view(
         &self,
         consult_id: &str,

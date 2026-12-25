@@ -81,7 +81,6 @@ windows-sys = { version = "0.61.2", features = [
 prefrontal-ground = { path = "../prefrontal-ground", features = ["test-support"] }
 prefrontal-runners = { path = "../prefrontal-runners", features = ["test-support"] }
 cortexkit-role-compaction = { workspace = true }
-jsonschema = { version = "=0.58.6", default-features = false }
 serde_jcs = "0.2"
 subc-transport = { workspace = true }
 cortexkit-role-agent-orchestrator = { workspace = true, features = ["test-vectors"] }

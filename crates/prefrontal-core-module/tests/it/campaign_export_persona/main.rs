@@ -50,6 +50,7 @@ impl TestEnv {
     fn actor(&self) -> AuthenticatedActor {
         AuthenticatedActor {
             session_id: "operator".to_string(),
+            person: true,
         }
     }
 }

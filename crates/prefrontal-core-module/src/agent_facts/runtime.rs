@@ -318,8 +318,8 @@ impl ManagerRuntime {
                     fields.insert("pending_fires".into(), json!({"count": stored(json!(fires.len()), now, now, "wake_fire.pending", "public"), "oldest_due_at": stored(json!(fires.iter().map(|f| f.due_at).min()), now, now, "wake_fire.pending", "public")}));
                 }
                 "model" => {
-                    // What the head runs, as its runner last reported it
-                    // (`session.model_changed`); unknown until a report arrives.
+                    // What the head ran, as its runner last reported it; unknown
+                    // without a report. Runners no longer report one.
                     let reported = self.store.head_model(&agent_id).map_err(store_error)?;
                     let observed = match &reported {
                         Some(record) => {
@@ -702,7 +702,7 @@ mod tests {
         agent.into()
     }
 
-    /// A reported model change (`session.model_changed`) is the head's
+    /// A reported model change is the head's
     /// observed model, with the time it changed.
     #[tokio::test]
     async fn facts_observed_model_is_the_heads_last_reported_model() {

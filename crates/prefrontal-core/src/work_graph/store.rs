@@ -2,16 +2,13 @@
 //! Mirrors `prefrontal-routing-core::RouteStateStore`: the domain contract is defined
 //! here so the core stays rusqlite-free and a postgres backend is a clean sibling.
 
-use std::collections::BTreeMap;
-
 use super::types::{
-    CampaignWorkItem, ClaimDispatchInput, ClaimDispatchSuccessorInput, ClaimResult,
-    CreateWorkItemInput, DispatchFailureOutcome, MintGraphInput, MintGraphResult,
-    RearmContinuation, RearmSliceInput, RearmSliceOutcome, RescoreWorkItemInput,
-    RestampWorkItemInput, RestampWorkItemOutcome, SettleWorkItemInput, SettleWorkItemOutcome,
-    SliceWorkerDemand, StampMergedInput, WorkDispatchIntent, WorkEpicFailure, WorkItemDepRecord,
-    WorkItemDepType, WorkItemRecord, WorkItemStatus, WorkScoreCorrection, WorkSettlementContext,
-    WorkStampCorrection,
+    CampaignWorkItem, ClaimDispatchSuccessorInput, ClaimResult, CreateWorkItemInput,
+    DispatchFailureOutcome, RearmContinuation, RearmSliceInput, RearmSliceOutcome,
+    RescoreWorkItemInput, RestampWorkItemInput, RestampWorkItemOutcome, SettleWorkItemInput,
+    SettleWorkItemOutcome, SliceWorkerDemand, StampMergedInput, WorkDispatchIntent,
+    WorkEpicFailure, WorkItemDepRecord, WorkItemDepType, WorkItemRecord, WorkItemStatus,
+    WorkScoreCorrection, WorkSettlementContext, WorkStampCorrection,
 };
 
 /// A domain-level store error (the backend stringifies its driver error into this).
@@ -27,15 +24,6 @@ impl std::fmt::Display for WorkGraphStoreError {
 impl std::error::Error for WorkGraphStoreError {}
 
 pub type WorkGraphStoreResult<T> = Result<T, WorkGraphStoreError>;
-
-/// Child-status rollup for an epic (computed when read; no count is stored).
-/// `by_status` keys are the `WorkItemStatus` wire strings; a BTreeMap keeps the
-/// output deterministic (the TS object enumerates all five statuses).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChildRollup {
-    pub total: i64,
-    pub by_status: BTreeMap<String, i64>,
-}
 
 /// The work-graph domain contract.
 pub trait WorkGraphStore {
@@ -68,10 +56,6 @@ pub trait WorkGraphStore {
     ) -> WorkGraphStoreResult<WorkItemDepRecord>;
     /// Incoming edges: deps where this item is the target (its blockers etc.).
     fn deps(&self, to_id: &str) -> WorkGraphStoreResult<Vec<WorkItemDepRecord>>;
-    /// Outgoing edges: deps where this item is the source (what it blocks etc.).
-    fn deps_from(&self, from_id: &str) -> WorkGraphStoreResult<Vec<WorkItemDepRecord>>;
-
-    fn child_rollup(&self, parent_id: &str) -> WorkGraphStoreResult<ChildRollup>;
 
     fn list_ready(&self) -> WorkGraphStoreResult<Vec<WorkItemRecord>>;
     /// List ready rows from one minted campaign revision without materializing
@@ -94,13 +78,6 @@ pub trait WorkGraphStore {
 
     fn set_status(&self, item_id: &str, status: WorkItemStatus) -> WorkGraphStoreResult<()>;
 
-    /// Atomically materialize every campaign-owned graph row and edge.
-    fn mint_graph(&self, input: &MintGraphInput) -> WorkGraphStoreResult<MintGraphResult>;
-    fn close_epic(
-        &self,
-        epic_id: &str,
-        cancellation_waivers: &[String],
-    ) -> WorkGraphStoreResult<()>;
     /// Cancel the target's campaign cascade and return only rows whose status changed.
     /// An empty vector is an honest already-terminal no-op.
     fn cancel_campaign_item(&self, item_id: &str) -> WorkGraphStoreResult<Vec<String>>;
@@ -179,10 +156,6 @@ pub trait WorkGraphStore {
         &self,
         item_id: &str,
     ) -> WorkGraphStoreResult<Vec<WorkScoreCorrection>>;
-    fn claim_dispatch(
-        &self,
-        input: &ClaimDispatchInput,
-    ) -> WorkGraphStoreResult<WorkDispatchIntent>;
     /// Claim a retry only after the immediately preceding attempt has been durably
     /// marked failed. The store derives the successor task ID from the complete
     /// successor intent identity and enforces the ordinal cap.

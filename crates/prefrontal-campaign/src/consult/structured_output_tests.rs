@@ -145,9 +145,8 @@ fn campaign_oneshot_attribution_uses_the_confirmed_consult_project() {
 /// `submit_tool` input schemas included.
 #[test]
 fn every_wired_contract_schema_is_inside_the_strict_subset() {
-    let all: Vec<OneshotContract> = WIRED_CONTRACTS
+    let all: Vec<OneshotContract> = crate::consult::reply_contracts::ALL
         .into_iter()
-        .chain(crate::consult::reply_contracts::ALL)
         .chain([prefrontal_base::finalization_contract::MASON_RESULT_CONTRACT])
         .collect();
     let mut counts = Vec::new();
@@ -657,10 +656,7 @@ fn spec_member_proposed_sections_decode_from_entries_or_a_map_and_refuse_a_repea
 
 #[test]
 fn every_attempt_contract_request_passes_the_runners_own_admission_checks() {
-    let mut names: std::collections::BTreeSet<&str> = WIRED_CONTRACTS
-        .iter()
-        .map(|contract| contract.name)
-        .collect();
+    let mut names = std::collections::BTreeSet::new();
     for contract in crate::consult::reply_contracts::ALL {
         assert!(
             names.insert(contract.name),

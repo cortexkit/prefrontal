@@ -152,7 +152,6 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
         "Show an agent's waiting plan change",
     ), // trusted desktop, paired desktop
     ("runner_head.set_model", "Change an agent's model"), // phone, phone-secrets
-    ("work.delegations", "List an agent's delegated work"), // phone, phone-secrets
     ("work.graph", "Show an agent's work"),              // phone, phone-secrets, app; app read
     ("work.graph_watch", "Watch an agent's work"),       // app
     ("work.row", "Show one piece of work"),              // phone, app
@@ -249,7 +248,6 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
         "Delegated work",
         "Follow the work agents hand to workers and expert panels.",
         &[
-            "work.delegations",
             "work.graph",
             "work.graph_watch",
             "work.row",

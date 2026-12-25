@@ -311,7 +311,7 @@ pub struct PassReport {
     /// When to next check policy holds, host activity or notices waiting to
     /// share a turn on an idle head. `None` when a coalesced pass did not
     /// compute a deadline; the caller then asks
-    /// [`InboxScheduler::next_actions_with_activity`].
+    /// [`InboxScheduler::next_action_at`].
     pub next_due: Option<Result<Option<i64>, String>>,
 }
 
@@ -383,6 +383,15 @@ struct PassTiming {
     runner_deadline: Option<i64>,
 }
 
+/// What the short-lived schedulers of one core process share: the pass gate, the
+/// hold lines already logged and the account check.
+#[derive(Default)]
+pub struct SchedulerState {
+    pub(super) scheduler_pass: Arc<tokio::sync::Mutex<Option<CompletedPass>>>,
+    pub(super) hold_logs: HoldLogs,
+    pub(super) account_gate: std::sync::OnceLock<Arc<super::account_gate::AccountGate>>,
+}
+
 pub(super) struct CompletedPass {
     incarnation: String,
     revision: u64,
@@ -398,32 +407,12 @@ const COALESCE_MS: i64 = 2_000;
 const ROOM_BACKFILL_BUDGET_MS: u64 = 250;
 
 /// Kept across scheduler passes, but not across core boots.
+#[derive(Default)]
 pub(super) struct HoldLogs {
-    targets: std::sync::Mutex<HashMap<String, String>>,
     items: std::sync::Mutex<HashMap<String, std::collections::HashSet<String>>>,
 }
 
-impl Default for HoldLogs {
-    fn default() -> Self {
-        Self {
-            targets: Default::default(),
-            items: Default::default(),
-        }
-    }
-}
-
 impl HoldLogs {
-    pub(super) fn log(&self, target: &InboxTarget, reason: &str) -> bool {
-        let mut targets = self.targets.lock().expect("inbox hold logs poisoned");
-        let key = format!("{target:?}");
-        if targets.get(&key).is_some_and(|previous| previous == reason) {
-            return false;
-        }
-        targets.insert(key, reason.to_owned());
-        tracing::warn!(?target, %reason, "inbox scheduler holding target items");
-        true
-    }
-
     fn log_item(&self, item: &InboxItem, reason: &str) -> bool {
         let mut items = self.items.lock().expect("inbox hold logs poisoned");
         if !items
@@ -455,11 +444,7 @@ impl HoldLogs {
         true
     }
 
-    fn retain_pending(&self, targets: &[InboxTarget], items: &std::collections::HashSet<String>) {
-        self.targets
-            .lock()
-            .expect("inbox hold logs poisoned")
-            .retain(|key, _| targets.iter().any(|target| key == &format!("{target:?}")));
+    fn retain_pending(&self, items: &std::collections::HashSet<String>) {
         self.items
             .lock()
             .expect("inbox hold logs poisoned")
@@ -607,160 +592,32 @@ impl InboxScheduler {
         Ok(family.combine(self.policy_readiness(item, now_ms)?))
     }
 
-    /// A probe is useful only when fresh activity could permit this item.
-    /// Quiet/cooldown, DND and refusal clocks are owned by delivery admission;
-    /// they must not leave a separate activity-poll timer running underneath.
-    #[cfg(test)]
-    pub fn activity_readiness(&self, item: &InboxItem, now: i64) -> Result<Readiness, InboxError> {
-        let readiness = self.readiness(item, now)?;
-        self.activity_readiness_from(item, now, readiness)
-    }
-
-    fn activity_readiness_from(
+    /// `known` holds answers already computed at `now_ms` under the current
+    /// inputs; a missing one is computed and added.
+    fn known_readiness(
         &self,
         item: &InboxItem,
-        now: i64,
-        readiness: Readiness,
+        now_ms: i64,
+        known: &mut HashMap<String, Readiness>,
     ) -> Result<Readiness, InboxError> {
-        let wait = if item.family == prefrontal_core_store::inbox::account_continuation::FAMILY {
-            let evidence =
-                self.account_continuations(&item.target, std::slice::from_ref(item), None)?;
-            if evidence
-                .as_ref()
-                .and_then(|current| current.pending_claimable())
-                != Some(item.item_id.as_str())
-            {
-                return Ok(Readiness::NotReady);
-            }
-            self.store.inbox_account_wait(&item.target)?
-        } else {
-            None
-        };
-        if readiness.is_not_ready()
-            || matches!(
-                readiness,
-                Readiness::RideOnlyUntil(_) | Readiness::RideOnlyHeld
-            )
-        {
-            return Ok(readiness
-                .next_due_ms()
-                .map_or(Readiness::NotReady, Readiness::NotReadyUntil));
+        if let Some(readiness) = known.get(&item.item_id) {
+            return Ok(*readiness);
         }
-        if item.notice.attention == Attention::Silent
-            || item
-                .notice
-                .expires_at_ms
-                .is_some_and(|at| i128::from(at) <= i128::from(now))
-        {
-            return Ok(Readiness::NotReady);
-        }
-        let at = prefrontal_core_store::inbox::account_gate::delivery_due_at(item, wait.as_ref());
-        if i128::from(at) > i128::from(now) {
-            return Ok(Readiness::NotReadyUntil(
-                i64::try_from(at).unwrap_or(i64::MAX),
-            ));
-        }
-        if let InboxTarget::Head(head) = &item.target {
-            let mut until = None;
-            for layer in self.store.inbox_dnd_layers_for(head)? {
-                use prefrontal_core_store::inbox::DndLayerKey;
-                if !item.passes_dnd() || matches!(layer.key, DndLayerKey::MoveHold(_)) {
-                    let Some(deadline) = layer.until_ms else {
-                        return Ok(Readiness::NotReady);
-                    };
-                    until = until.max(Some(deadline));
-                }
-            }
-            if let Some(until) = until {
-                return Ok(Readiness::NotReadyUntil(until.max(now)));
-            }
-        }
-        let Some(residence) = self.store.inbox_target_residence(&item.target)? else {
-            return Ok(Readiness::NotReady);
-        };
-        // Selection refuses a target with no registered adapter for its
-        // harness, so a host read could never let this item go out.
-        if self
-            .adapter(TargetKind::of(&item.target), &residence.harness)
-            .is_none()
-        {
-            return Ok(Readiness::NotReady);
-        }
-        Ok(
-            match self
-                .store
-                .inbox_probe_admission(&item.item_id, residence.epoch, now)?
-            {
-                prefrontal_core_store::inbox::InboxProbeAdmission::Ready => Readiness::Ready,
-                prefrontal_core_store::inbox::InboxProbeAdmission::NotReadyUntil(at) => {
-                    Readiness::NotReadyUntil(at)
-                }
-                prefrontal_core_store::inbox::InboxProbeAdmission::NotReady => Readiness::NotReady,
-            },
-        )
-    }
-
-    /// Policy and activity clocks inspect the same pending items without an
-    /// intervening await. Share decoded rows and readiness results; activity
-    /// recovery still checks its own probe deadlines for each target.
-    pub fn next_actions_with_activity(
-        &self,
-        recovery: &super::activity::ActivityRecovery,
-        tracker: &crate::session_activity::SessionActivityTracker,
-        now_ms: i64,
-    ) -> [Result<Option<i64>, InboxError>; 2] {
-        prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads(&self.store, || {
-            self.next_actions_with_readiness(recovery, tracker, now_ms, &mut HashMap::new())
-        })
-    }
-
-    /// `readiness` holds results already computed at `now_ms` under the current
-    /// inputs; missing items are computed and added.
-    fn next_actions_with_readiness(
-        &self,
-        recovery: &super::activity::ActivityRecovery,
-        tracker: &crate::session_activity::SessionActivityTracker,
-        now_ms: i64,
-        readiness: &mut HashMap<String, Readiness>,
-    ) -> [Result<Option<i64>, InboxError>; 2] {
-        let revision = self.store.inbox_pass_read_revision();
-        let activity = *tracker.subscribe_changes().borrow();
-        let policy = self.next_action_at_with_readiness(now_ms, &mut |item| {
-            if let Some(known) = readiness.get(&item.item_id) {
-                return Ok(*known);
-            }
-            let known = self.readiness(item, now_ms)?;
-            readiness.insert(item.item_id.clone(), known);
-            Ok(known)
-        });
-        if revision.is_none()
-            || self.store.inbox_pass_read_revision() != revision
-            || *tracker.subscribe_changes().borrow() != activity
-        {
-            readiness.clear();
-            prefrontal_core_store::inbox::read_cache::invalidate_inbox_pass_context();
-        }
-        let activity = recovery.next_action_at(&self.store, tracker, now_ms, &|item, now| {
-            let known = match readiness.get(&item.item_id) {
-                Some(known) => *known,
-                None => self.readiness(item, now)?,
-            };
-            self.activity_readiness_from(item, now, known)
-        });
-        [policy, activity]
+        let readiness = self.readiness(item, now_ms)?;
+        known.insert(item.item_id.clone(), readiness);
+        Ok(readiness)
     }
 
     /// Include each pending item's delivery, expiration, and readiness deadlines.
     /// Event-only holds intentionally contribute no deadline.
-    #[cfg(test)]
     pub fn next_action_at(&self, now_ms: i64) -> Result<Option<i64>, InboxError> {
-        self.next_action_at_with_readiness(now_ms, &mut |item| self.readiness(item, now_ms))
+        self.next_action_at_with_readiness(now_ms, &mut HashMap::new())
     }
 
     fn next_action_at_with_readiness(
         &self,
         now_ms: i64,
-        readiness: &mut impl FnMut(&InboxItem) -> Result<Readiness, InboxError>,
+        readiness: &mut HashMap<String, Readiness>,
     ) -> Result<Option<i64>, InboxError> {
         let mut next = None;
         for target in self.store.inbox_scheduler_targets()? {
@@ -778,7 +635,7 @@ impl InboxScheduler {
                     ))
                     .chain(item.notice.expires_at_ms)
                     .map(|at| i64::try_from(at).unwrap_or(i64::MAX))
-                    .chain(readiness(item)?.next_due_ms());
+                    .chain(self.known_readiness(item, now_ms, readiness)?.next_due_ms());
                 next = next
                     .into_iter()
                     .chain(times.filter(|at| *at > now_ms))
@@ -829,7 +686,14 @@ impl InboxScheduler {
         #[cfg(any(test, feature = "test-support"))]
         self.claim_target_calls
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.claim_target_with_holds(target, user_input, now_ms, &mut Vec::new(), None, None)
+        self.claim_target_with_holds(
+            target,
+            user_input,
+            now_ms,
+            &mut Vec::new(),
+            &mut HashMap::new(),
+            None,
+        )
     }
 
     pub(super) fn claim_after_account_check(
@@ -838,7 +702,14 @@ impl InboxScheduler {
         now_ms: i64,
         checked: &prefrontal_core_store::inbox::account_gate::AccountCheckSnapshot,
     ) -> Result<Result<PendingDelivery, NoClaim>, InboxError> {
-        self.claim_target_with_holds(target, false, now_ms, &mut Vec::new(), None, Some(checked))
+        self.claim_target_with_holds(
+            target,
+            false,
+            now_ms,
+            &mut Vec::new(),
+            &mut HashMap::new(),
+            Some(checked),
+        )
     }
 
     fn claim_target_with_holds(
@@ -847,7 +718,7 @@ impl InboxScheduler {
         user_input: bool,
         now_ms: i64,
         holds: &mut Vec<PendingHold>,
-        readiness: Option<&HashMap<String, Readiness>>,
+        readiness: &mut HashMap<String, Readiness>,
         checked: Option<&prefrontal_core_store::inbox::account_gate::AccountCheckSnapshot>,
     ) -> Result<Result<PendingDelivery, NoClaim>, InboxError> {
         let request = match self
@@ -883,7 +754,14 @@ impl InboxScheduler {
         target: &InboxTarget,
         now_ms: i64,
     ) -> Result<Result<InboxClaim, NoClaim>, InboxError> {
-        self.plan_target_with_holds(target, false, now_ms, &mut Vec::new(), false, None)
+        self.plan_target_with_holds(
+            target,
+            false,
+            now_ms,
+            &mut Vec::new(),
+            false,
+            &mut HashMap::new(),
+        )
     }
 
     pub fn has_claimable_target(
@@ -921,7 +799,7 @@ impl InboxScheduler {
         now_ms: i64,
         holds: &mut Vec<PendingHold>,
         record_holds: bool,
-        readiness: Option<&HashMap<String, Readiness>>,
+        readiness: &mut HashMap<String, Readiness>,
     ) -> Result<Result<InboxClaim, NoClaim>, InboxError> {
         if record_holds {
             self.store.inbox_backfill_room_facts_for_pass(
@@ -1024,13 +902,7 @@ impl InboxScheduler {
                 hold.reason = Some("head_dnd".into());
                 continue;
             }
-            let readiness = match readiness
-                .and_then(|known| known.get(&item.item_id))
-                .copied()
-            {
-                Some(known) => known,
-                None => self.readiness(&item, now_ms)?,
-            };
+            let readiness = self.known_readiness(&item, now_ms, readiness)?;
             hold.clock_sensitive =
                 readiness != Readiness::Ready || item.source.get("wake_policy").is_some();
             if readiness.is_not_ready() {
@@ -1510,31 +1382,29 @@ impl InboxScheduler {
 
     /// One pass over every target with pending items: abandon attempts left
     /// claimed or ready for 60 seconds, then claim and deliver what is ready.
-    pub async fn run_pass_restoring_activity(
+    pub async fn run_shared_pass(
         &self,
-        recovery: &super::activity::ActivityRecovery,
+        state: &SchedulerState,
         tracker: &crate::session_activity::SessionActivityTracker,
-        reader: &dyn super::activity::HeadActivityReader,
         now_ms: i64,
     ) -> Result<PassReport, InboxError> {
         prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads_async(
             &self.store,
-            self.run_pass_restoring_activity_with_reads(recovery, tracker, reader, now_ms),
+            self.run_shared_pass_with_reads(state, tracker, now_ms),
         )
         .await
     }
 
-    async fn run_pass_restoring_activity_with_reads(
+    async fn run_shared_pass_with_reads(
         &self,
-        recovery: &super::activity::ActivityRecovery,
+        state: &SchedulerState,
         tracker: &crate::session_activity::SessionActivityTracker,
-        reader: &dyn super::activity::HeadActivityReader,
         now_ms: i64,
     ) -> Result<PassReport, InboxError> {
         // Runtime builds a fresh scheduler for each invocation, so the gate
-        // belongs to its shared recovery state. Waiters recheck all inputs:
-        // an arrival or receipt during the preceding pass must not be swallowed.
-        let mut completed = recovery.scheduler_pass.lock().await;
+        // belongs to its shared state. Waiters recheck all inputs: an arrival
+        // or receipt during the preceding pass must not be swallowed.
+        let mut completed = state.scheduler_pass.lock().await;
         let completed_revision = self.store.inbox_scheduler_revision()?;
         prefrontal_core_store::inbox::read_cache::refresh_inbox_readiness_inputs(&self.store)?;
         let revision = self.store.inbox_pass_read_revision();
@@ -1550,56 +1420,12 @@ impl InboxScheduler {
         }) {
             return Ok(PassReport::default());
         }
-        // Clear before awaiting so cancellation or failure cannot cache a pass
-        // that never reached selection and the durable sweeps.
+        // Clear first so a failure cannot cache a pass that never reached
+        // selection and the durable sweeps.
         *completed = None;
-        let readiness = std::sync::Mutex::new(HashMap::<String, Readiness>::new());
-        let activity_failed = if let Err(error) = recovery
-            .refresh_admitted(&self.store, tracker, reader, now_ms, &|item, now| {
-                let known = readiness
-                    .lock()
-                    .expect("inbox readiness poisoned")
-                    .get(&item.item_id)
-                    .copied();
-                let known = match known {
-                    Some(known) => known,
-                    None => {
-                        let known = self.readiness(item, now)?;
-                        readiness
-                            .lock()
-                            .expect("inbox readiness poisoned")
-                            .insert(item.item_id.clone(), known);
-                        known
-                    }
-                };
-                self.activity_readiness_from(item, now, known)
-            })
-            .await
-        {
-            // Runs on every pass; a lasting failure is written once per window.
-            if let Some(held_back) =
-                crate::log_throttle::admit("inbox.activity_recovery", &error.to_string())
-            {
-                tracing::error!(%error, held_back, "inbox activity recovery failed");
-            }
-            true
-        } else {
-            false
-        };
-        let mut readiness = readiness.into_inner().expect("inbox readiness poisoned");
-        prefrontal_core_store::inbox::read_cache::refresh_inbox_readiness_inputs(&self.store)?;
-        // Selection can reuse probe admission only if neither a host reading
-        // nor a committed input changed while the probe was awaited.
-        if revision.is_none()
-            || self.store.inbox_pass_read_revision() != revision
-            || *tracker.subscribe_changes().borrow() != activity
-        {
-            readiness.clear();
-            prefrontal_core_store::inbox::read_cache::invalidate_inbox_pass_context();
-        }
+        let mut readiness = HashMap::new();
         let (mut report, timing) =
-            self.run_pass_with_logs(now_ms, &recovery.hold_logs, Some(&readiness))?;
-        report.failures += usize::from(activity_failed);
+            self.run_pass_with_logs(now_ms, &state.hold_logs, &mut readiness)?;
         // The deadline walk can reuse a target's pending rows until a commit
         // changes those rows, even if selection claimed work for another target.
         // Admission decisions also depend on inputs besides the pending rows.
@@ -1610,20 +1436,16 @@ impl InboxScheduler {
             readiness.clear();
             prefrontal_core_store::inbox::read_cache::invalidate_inbox_pass_context();
         }
-        let deadlines = self.next_actions_with_readiness(recovery, tracker, now_ms, &mut readiness);
-        report.next_due = Some(deadlines.into_iter().try_fold(
-            timing.runner_deadline,
-            |next, at| {
-                at.map(|at| next.into_iter().chain(at).min())
-                    .map_err(|error| error.to_string())
-            },
-        ));
+        report.next_due = Some(
+            self.next_action_at_with_readiness(now_ms, &mut readiness)
+                .map(|at| timing.runner_deadline.into_iter().chain(at).min())
+                .map_err(|error| error.to_string()),
+        );
         // Only the claim transaction knows whether the eligible notices were
         // held for batching. Run it again so a second caller can arm the
         // deadline, and so a pass at that deadline can claim the notices.
         if timing.runner_deadline.is_none()
             && !timing.clock_sensitive
-            && !recovery.has_timed_probe(now_ms, now_ms.saturating_add(COALESCE_MS))
             && !self
                 .store
                 .inbox_scheduler_has_timed_work(now_ms, now_ms.saturating_add(COALESCE_MS))?
@@ -1644,7 +1466,7 @@ impl InboxScheduler {
 
     /// Claim and deliver using the activity already observed by core.
     pub fn run_pass(&self, now_ms: i64) -> Result<PassReport, InboxError> {
-        self.run_pass_with_logs(now_ms, &self.hold_logs, None)
+        self.run_pass_with_logs(now_ms, &self.hold_logs, &mut HashMap::new())
             .map(|(report, _)| report)
     }
 
@@ -1652,7 +1474,7 @@ impl InboxScheduler {
         &self,
         now_ms: i64,
         hold_logs: &HoldLogs,
-        readiness: Option<&HashMap<String, Readiness>>,
+        readiness: &mut HashMap<String, Readiness>,
     ) -> Result<(PassReport, PassTiming), InboxError> {
         prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads(&self.store, || {
             self.run_pass_with_reads(now_ms, hold_logs, readiness)
@@ -1663,7 +1485,7 @@ impl InboxScheduler {
         &self,
         now_ms: i64,
         hold_logs: &HoldLogs,
-        readiness: Option<&HashMap<String, Readiness>>,
+        readiness: &mut HashMap<String, Readiness>,
     ) -> Result<(PassReport, PassTiming), InboxError> {
         // Items no claim will reach (for a finished worker, already expired,
         // or room folds already acknowledged by a room read)
@@ -1760,7 +1582,7 @@ impl InboxScheduler {
                 );
             }
         }
-        hold_logs.retain_pending(&targets, &pending_ids);
+        hold_logs.retain_pending(&pending_ids);
         Ok((report, timing))
     }
 
@@ -1780,53 +1602,6 @@ impl InboxScheduler {
 
 #[cfg(test)]
 mod busy_note_tests {
-    struct CountingActivityReader(std::sync::atomic::AtomicUsize);
-
-    #[async_trait::async_trait]
-    impl crate::inbox::activity::HeadActivityReader for CountingActivityReader {
-        async fn read(
-            &self,
-            _: &prefrontal_core_store::inbox::InboxResidence,
-        ) -> Result<crate::inbox::activity::HeadActivityReading, String> {
-            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(crate::inbox::activity::HeadActivityReading::Busy)
-        }
-    }
-
-    #[tokio::test]
-    async fn refusal_backoff_arms_no_activity_probe_until_its_deadline() {
-        use prefrontal_core_store::inbox::{ReceiptOutcome, ReturnCause};
-        let (store, scheduler) = perf_fixture(Arc::new(NoFamilyRules));
-        let item = post(&store, "probe-backoff", "backoff", 1);
-        assert_eq!(scheduler.run_pass(10).unwrap().sent, 1);
-        let attempt = store.inbox_get(&item).unwrap().unwrap().attempt_id.unwrap();
-        store
-            .inbox_receipt(&attempt, &ReceiptOutcome::Unsent(ReturnCause::Backoff), 11)
-            .unwrap();
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
-        let admission = |item: &InboxItem, now| scheduler.activity_readiness(item, now);
-        for now in [12, 1_000, 5_010] {
-            recovery
-                .refresh_admitted(&store, &tracker, &reader, now, &admission)
-                .await
-                .unwrap();
-            assert_eq!(
-                recovery
-                    .next_action_at(&store, &tracker, now, &admission)
-                    .unwrap(),
-                None
-            );
-        }
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 0);
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 5_011, &admission)
-            .await
-            .unwrap();
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
     #[test]
     fn a_head_without_an_adapter_is_held_with_a_named_reason() {
         let (store, with_adapter) = perf_fixture(Arc::new(NoFamilyRules));
@@ -1859,206 +1634,6 @@ mod busy_note_tests {
             kind().as_deref(),
             Some("no_adapter"),
             "the claim ends the hold"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_target_without_an_adapter_arms_no_activity_probe() {
-        use std::sync::atomic::Ordering::SeqCst;
-        let (store, _) = perf_fixture(Arc::new(NoFamilyRules));
-        // No adapter is registered for the head's OpenCode residence.
-        let scheduler = InboxScheduler::new(
-            store.clone(),
-            Arc::new(IdleObserver),
-            Arc::new(crate::inbox::render::EmptyTemplateCatalog),
-            Arc::new(NoFamilyRules),
-        );
-        post(&store, "fixture", "no-adapter", 1);
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
-        let admission = |item: &InboxItem, now| scheduler.activity_readiness(item, now);
-        for now in [10, 6_000] {
-            recovery
-                .refresh_admitted(&store, &tracker, &reader, now, &admission)
-                .await
-                .unwrap();
-            assert_eq!(
-                recovery
-                    .next_action_at(&store, &tracker, now, &admission)
-                    .unwrap(),
-                None
-            );
-        }
-        assert_eq!(
-            reader.0.load(SeqCst),
-            0,
-            "no host read for undeliverable work"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_waiting_user_prompt_leaves_no_elapsed_probe_clock() {
-        use std::sync::atomic::Ordering::SeqCst;
-        let (store, scheduler) = perf_fixture(Arc::new(NoFamilyRules));
-        post(&store, "fixture", "wake", 1);
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
-        let admission = |item: &InboxItem, now| scheduler.activity_readiness(item, now);
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 10, &admission)
-            .await
-            .unwrap();
-        assert_eq!(reader.0.load(SeqCst), 1);
-        store
-            .inbox_insert(
-                &InboxContext::namespaced("user", "user_message", "user", Attention::Wake, false),
-                &InboxTarget::Head("head".into()),
-                &Notice::new("prompt", Content::text("prompt"), Attention::Wake),
-                &[],
-                20,
-            )
-            .unwrap()
-            .unwrap();
-        // The queued prompt skips the probe; its old clock must not read as due.
-        for now in [6_000, 7_000] {
-            recovery
-                .refresh_admitted(&store, &tracker, &reader, now, &admission)
-                .await
-                .unwrap();
-            let next = recovery
-                .next_action_at(&store, &tracker, now, &admission)
-                .unwrap();
-            assert!(next.is_none_or(|at| at > now), "{next:?} at {now}");
-        }
-    }
-
-    #[tokio::test]
-    async fn dnd_held_work_arms_no_activity_probe_until_the_hold_ends() {
-        use prefrontal_core_store::inbox::DndLayerKey;
-        let (store, scheduler) = perf_fixture(Arc::new(NoFamilyRules));
-        post(&store, "held-probe", "dnd", 1);
-        store
-            .inbox_dnd_set(&DndLayerKey::UserAgent("head".into()), 60_000, 2)
-            .unwrap()
-            .unwrap();
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
-        let admission = |item: &InboxItem, now| scheduler.activity_readiness(item, now);
-        for now in [10, 5_010, 30_000, 59_999] {
-            recovery
-                .refresh_admitted(&store, &tracker, &reader, now, &admission)
-                .await
-                .unwrap();
-            assert_eq!(
-                recovery
-                    .next_action_at(&store, &tracker, now, &admission)
-                    .unwrap(),
-                None
-            );
-        }
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 0);
-        store.inbox_dnd_commit_expiries(60_000).unwrap();
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 60_000, &admission)
-            .await
-            .unwrap();
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn quiet_policy_disarms_an_existing_probe_until_the_policy_hold_ends() {
-        use prefrontal_core_store::wake_policy::{
-            UpsertWakePolicyInput, WakeScopeKind, WakeSourceKind,
-        };
-        let (store, scheduler) = perf_fixture(Arc::new(NoFamilyRules));
-        store.inbox_insert(
-            &InboxContext::core("probe-policy", Attention::Wake).with_source(serde_json::json!({"wake_policy":{"source_kind":"external_event","source_key":"probe-quiet"}}), false),
-            &InboxTarget::Head("head".into()), &Notice::new("probe-policy", Content::text("quiet"), Attention::Wake), &[], 1,
-        ).unwrap().unwrap();
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
-        let admission = |item: &InboxItem, now| scheduler.activity_readiness(item, now);
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 10, &admission)
-            .await
-            .unwrap();
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 1);
-        store
-            .upsert_wake_policy(&UpsertWakePolicyInput {
-                scope_kind: WakeScopeKind::Global,
-                scope_key: String::new(),
-                source_kind: WakeSourceKind::ExternalEvent,
-                source_key: "probe-quiet".into(),
-                urgency_action: None,
-                min_interval_ms: None,
-                coalesce_window_ms: None,
-                debounce_ms: None,
-                debounce_cap_ms: None,
-                quiet_start_local: Some("00:00".into()),
-                quiet_end_local: Some("00:01".into()),
-                quiet_zone: Some("UTC".into()),
-                break_through: None,
-                created_by: "test".into(),
-                now: 11,
-            })
-            .unwrap();
-        for now in [12, 5_010, 30_000, 59_999] {
-            recovery
-                .refresh_admitted(&store, &tracker, &reader, now, &admission)
-                .await
-                .unwrap();
-            assert_eq!(
-                recovery
-                    .next_action_at(&store, &tracker, now, &admission)
-                    .unwrap(),
-                None
-            );
-        }
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 1);
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 60_000, &admission)
-            .await
-            .unwrap();
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 2);
-    }
-
-    #[tokio::test]
-    async fn deliverable_work_keeps_its_five_second_activity_probe_clock() {
-        let (store, scheduler) = perf_fixture(Arc::new(NoFamilyRules));
-        post(&store, "probe-clock", "ready", 1);
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
-        let admission = |item: &InboxItem, now| scheduler.activity_readiness(item, now);
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 10, &admission)
-            .await
-            .unwrap();
-        assert_eq!(
-            recovery
-                .next_action_at(&store, &tracker, 10, &admission)
-                .unwrap(),
-            Some(5_010)
-        );
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 5_009, &admission)
-            .await
-            .unwrap();
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 1);
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 5_010, &admission)
-            .await
-            .unwrap();
-        assert_eq!(reader.0.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert_eq!(
-            recovery
-                .next_action_at(&store, &tracker, 5_010, &admission)
-                .unwrap(),
-            Some(10_010)
         );
     }
 
@@ -2272,96 +1847,6 @@ mod busy_note_tests {
         held: std::sync::atomic::AtomicBool,
     }
 
-    #[tokio::test]
-    async fn deadline_walks_decode_and_admit_each_pending_item_once() {
-        use prefrontal_core_store::inbox::read_metrics::measure_inbox_reads;
-        use std::sync::atomic::Ordering::SeqCst;
-
-        let readiness = Arc::new(CountingReadiness {
-            calls: Default::default(),
-            held: false.into(),
-        });
-        let (store, scheduler) = perf_fixture(readiness.clone());
-        for i in 0..16 {
-            let key = format!("deadline-{i}");
-            store.inbox_insert(
-                &InboxContext::core("ready", Attention::Wake).with_source(
-                    serde_json::json!({"wake_policy":{"source_kind":"external_event","source_key":"deadline"}}),
-                    false,
-                ),
-                &InboxTarget::Head("head".into()),
-                &Notice::new(&key, Content::text(&key), Attention::Wake), &[], 1,
-            ).unwrap().unwrap();
-        }
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
-        recovery
-            .refresh_admitted(&store, &tracker, &reader, 10, &|item, now| {
-                scheduler.activity_readiness(item, now)
-            })
-            .await
-            .unwrap();
-        readiness.calls.store(0, SeqCst);
-        let (deadlines, reads) =
-            measure_inbox_reads(|| scheduler.next_actions_with_activity(&recovery, &tracker, 10));
-        let [policy, activity] = deadlines.map(Result::unwrap);
-        assert_eq!(policy, None);
-        assert_eq!(activity, Some(5_010));
-        assert_eq!(readiness.calls.load(SeqCst), 16);
-        for operation in ["pending_items", "residence_decode", "agent_row"] {
-            assert_eq!(
-                reads[&("head:head".into(), operation)].calls,
-                1,
-                "{operation} must be shared by both clock walks"
-            );
-        }
-
-        post(&store, "ready", "new-deadline-item", 11);
-        readiness.calls.store(0, SeqCst);
-        let [policy, activity] = scheduler
-            .next_actions_with_activity(&recovery, &tracker, 11)
-            .map(Result::unwrap);
-        assert_eq!((policy, activity), (None, Some(5_010)));
-        assert_eq!(readiness.calls.load(SeqCst), 17);
-    }
-
-    #[test]
-    fn deadline_walks_recheck_readiness_after_an_activity_change() {
-        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-        struct ChangingReadiness {
-            calls: AtomicUsize,
-            tracker: Arc<crate::session_activity::SessionActivityTracker>,
-        }
-        impl FamilyReadiness for ChangingReadiness {
-            fn readiness(&self, _: &InboxItem, _: i64) -> Readiness {
-                if self.calls.fetch_add(1, SeqCst) == 0 {
-                    let event = serde_json::from_value(serde_json::json!({
-                        "type":"session_status", "sessionID":"session", "status":{"state":"active"}
-                    }))
-                    .unwrap();
-                    self.tracker.observe(&event, 10);
-                }
-                Readiness::Ready
-            }
-        }
-        let tracker = Arc::new(crate::session_activity::SessionActivityTracker::default());
-        let readiness = Arc::new(ChangingReadiness {
-            calls: AtomicUsize::new(0),
-            tracker: tracker.clone(),
-        });
-        let (store, scheduler) = perf_fixture(readiness.clone());
-        post(&store, "ready", "activity-change", 1);
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
-        let deadlines = scheduler.next_actions_with_activity(&recovery, &tracker, 10);
-        assert_eq!(deadlines.map(Result::unwrap), [None, None]);
-        assert_eq!(
-            readiness.calls.load(SeqCst),
-            2,
-            "a host activity event invalidates policy admission before the activity walk"
-        );
-    }
-
     impl FamilyReadiness for CountingReadiness {
         fn readiness(&self, item: &InboxItem, _: i64) -> Readiness {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2412,7 +1897,7 @@ mod busy_note_tests {
     }
 
     struct GatedObserver {
-        recovery: Arc<crate::inbox::activity::ActivityRecovery>,
+        state: Arc<SchedulerState>,
         tracker: Arc<crate::session_activity::SessionActivityTracker>,
     }
 
@@ -2423,22 +1908,10 @@ mod busy_note_tests {
             residence: &InboxResidence,
         ) -> Option<TargetActivity> {
             assert!(
-                self.recovery.scheduler_pass.try_lock().is_err(),
+                self.state.scheduler_pass.try_lock().is_err(),
                 "selection must stay inside the shared pass gate"
             );
             SessionActivityObserver::new(self.tracker.clone()).observe(target, residence)
-        }
-    }
-
-    struct FailedReader;
-
-    #[async_trait::async_trait]
-    impl crate::inbox::activity::HeadActivityReader for FailedReader {
-        async fn read(
-            &self,
-            _: &InboxResidence,
-        ) -> Result<crate::inbox::activity::HeadActivityReading, String> {
-            Err("test host unavailable".into())
         }
     }
 
@@ -2450,10 +1923,10 @@ mod busy_note_tests {
             held: false.into(),
         });
         let (store, mut scheduler) = perf_fixture(readiness.clone());
-        let recovery = Arc::new(crate::inbox::activity::ActivityRecovery::default());
+        let state = Arc::new(SchedulerState::default());
         let tracker = Arc::new(crate::session_activity::SessionActivityTracker::default());
         scheduler.observer = Arc::new(GatedObserver {
-            recovery: recovery.clone(),
+            state: state.clone(),
             tracker: tracker.clone(),
         });
         let other_scheduler = InboxScheduler::new(
@@ -2466,7 +1939,7 @@ mod busy_note_tests {
         let first = post(&store, "ready", "first", 1);
         for now in [10, 11] {
             scheduler
-                .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, now)
+                .run_shared_pass(&state, &tracker, now)
                 .await
                 .unwrap();
         }
@@ -2476,7 +1949,7 @@ mod busy_note_tests {
         let warm = readiness.calls.load(SeqCst);
         assert!(warm >= 2, "{warm}");
         other_scheduler
-            .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 12)
+            .run_shared_pass(&state, &tracker, 12)
             .await
             .unwrap();
         assert_eq!(
@@ -2486,7 +1959,7 @@ mod busy_note_tests {
         );
         let second = post(&store, "ready", "second", 12);
         scheduler
-            .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 13)
+            .run_shared_pass(&state, &tracker, 13)
             .await
             .unwrap();
         assert!(
@@ -2494,12 +1967,12 @@ mod busy_note_tests {
             "an arrival invalidates the idle pass"
         );
         scheduler
-            .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 14)
+            .run_shared_pass(&state, &tracker, 14)
             .await
             .unwrap();
         let before = readiness.calls.load(SeqCst);
         other_scheduler
-            .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 15)
+            .run_shared_pass(&state, &tracker, 15)
             .await
             .unwrap();
         assert_eq!(readiness.calls.load(SeqCst), before);
@@ -2512,7 +1985,7 @@ mod busy_note_tests {
         );
         assert_eq!(
             scheduler
-                .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 16)
+                .run_shared_pass(&state, &tracker, 16)
                 .await
                 .unwrap()
                 .sent,
@@ -2552,15 +2025,15 @@ mod busy_note_tests {
             held: true.into(),
         });
         let (store, scheduler) = perf_fixture(readiness.clone());
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
+        let state = SchedulerState::default();
         let tracker = crate::session_activity::SessionActivityTracker::default();
         let held = post(&store, "held", "held", 1);
         scheduler
-            .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 10)
+            .run_shared_pass(&state, &tracker, 10)
             .await
             .unwrap();
         scheduler
-            .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 11)
+            .run_shared_pass(&state, &tracker, 11)
             .await
             .unwrap();
         assert_eq!(
@@ -2571,7 +2044,7 @@ mod busy_note_tests {
         readiness.held.store(false, SeqCst);
         assert_eq!(
             scheduler
-                .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 12)
+                .run_shared_pass(&state, &tracker, 12)
                 .await
                 .unwrap()
                 .sent,
@@ -2600,12 +2073,12 @@ mod busy_note_tests {
             .item_id
             .unwrap();
         scheduler
-            .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 99)
+            .run_shared_pass(&state, &tracker, 99)
             .await
             .unwrap();
         assert_eq!(
             scheduler
-                .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 100)
+                .run_shared_pass(&state, &tracker, 100)
                 .await
                 .unwrap()
                 .sent,
@@ -2615,73 +2088,6 @@ mod busy_note_tests {
             store.inbox_get(&delayed).unwrap().unwrap().state,
             cortexkit_role_agent_inbox::read::ItemState::InFlight
         );
-    }
-
-    struct BlockingReader {
-        entered: tokio::sync::Notify,
-        resume: tokio::sync::Notify,
-    }
-
-    #[async_trait::async_trait]
-    impl crate::inbox::activity::HeadActivityReader for BlockingReader {
-        async fn read(
-            &self,
-            _: &InboxResidence,
-        ) -> Result<crate::inbox::activity::HeadActivityReading, String> {
-            self.entered.notify_one();
-            self.resume.notified().await;
-            Err("test host unavailable".into())
-        }
-    }
-
-    #[tokio::test]
-    async fn concurrent_pass_keeps_items_arriving_during_activity_recovery() {
-        let (store, mut scheduler) = perf_fixture(Arc::new(NoFamilyRules));
-        let recovery = Arc::new(crate::inbox::activity::ActivityRecovery::default());
-        let tracker = Arc::new(crate::session_activity::SessionActivityTracker::default());
-        scheduler.observer = Arc::new(GatedObserver {
-            recovery: recovery.clone(),
-            tracker: tracker.clone(),
-        });
-        let first = post(&store, "ready", "first", 1);
-        let reader = BlockingReader {
-            entered: Default::default(),
-            resume: Default::default(),
-        };
-        let first_pass = scheduler.run_pass_restoring_activity(&recovery, &tracker, &reader, 10);
-        let second_pass = async {
-            reader.entered.notified().await;
-            let second = post(&store, "ready", "during-probe", 11);
-            reader.resume.notify_one();
-            scheduler
-                .run_pass_restoring_activity(&recovery, &tracker, &reader, 11)
-                .await
-                .unwrap();
-            second
-        };
-        let (first_report, second) = tokio::join!(first_pass, second_pass);
-        assert_eq!(first_report.unwrap().sent, 0);
-        tracker.observe(
-            &serde_json::from_value(serde_json::json!({
-                "type":"session_status", "sessionID":"session", "status":{"state":"idle"}
-            }))
-            .unwrap(),
-            12,
-        );
-        assert_eq!(
-            scheduler
-                .run_pass_restoring_activity(&recovery, &tracker, &FailedReader, 12)
-                .await
-                .unwrap()
-                .sent,
-            1
-        );
-        for id in [first, second] {
-            assert_eq!(
-                store.inbox_get(&id).unwrap().unwrap().state,
-                cortexkit_role_agent_inbox::read::ItemState::InFlight
-            );
-        }
     }
 
     #[test]
@@ -2740,22 +2146,6 @@ mod busy_note_tests {
             scheduler.hold_logs.items.lock().unwrap().is_empty(),
             "delivered holds must be forgotten"
         );
-    }
-
-    #[test]
-    fn hold_logs_follow_reason_changes_not_passes() {
-        let logs = super::HoldLogs::default();
-        let head = prefrontal_core_store::inbox::InboxTarget::Head("head".into());
-        assert!(logs.log(&head, "activity_unknown: host read failed"));
-        assert!(!logs.log(&head, "activity_unknown: host read failed"));
-        assert!(logs.log(&head, "NotSent"));
-        assert!(!logs.log(&head, "NotSent"));
-        assert!(logs.log(&head, "activity_unknown: host read failed"));
-        assert!(logs.log(
-            &prefrontal_core_store::inbox::InboxTarget::Head("other".into()),
-            "NoResidence"
-        ));
-        assert!(super::HoldLogs::default().log(&head, "activity_unknown: host read failed"));
     }
 
     #[test]
@@ -2862,24 +2252,20 @@ mod busy_note_tests {
         for index in 0..items {
             post(&store, "fixture", &format!("idle-{index}"), 1);
         }
-        let recovery = crate::inbox::activity::ActivityRecovery::default();
+        let state = SchedulerState::default();
         let tracker = crate::session_activity::SessionActivityTracker::default();
-        let reader = CountingActivityReader(Default::default());
         let step = |now| {
             let scheduler = &scheduler;
-            let recovery = &recovery;
+            let state = &state;
             let tracker = &tracker;
-            let reader = &reader;
             async move {
                 let report = scheduler
-                    .run_pass_restoring_activity(recovery, tracker, reader, now)
+                    .run_shared_pass(state, tracker, now)
                     .await
                     .unwrap();
                 // Like the inbox owner, walk the deadlines again only when the pass did not.
                 if report.next_due.is_none() {
-                    for deadline in scheduler.next_actions_with_activity(recovery, tracker, now) {
-                        deadline.unwrap();
-                    }
+                    scheduler.next_action_at(now).unwrap();
                 }
             }
         };

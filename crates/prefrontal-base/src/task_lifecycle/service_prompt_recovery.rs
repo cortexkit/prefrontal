@@ -48,6 +48,7 @@ use crate::task_lifecycle::work_session_items::broca_policy_refusal;
 use crate::task_lifecycle::work_session_items::task_model_provider;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::route_decision_id_for_task;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::work_run_state::worker_substrate;
 use crate::worker_liveness::service_items::newest_assistant_message;
 use crate::worker_liveness::service_items::worker_nudge_payload;
@@ -288,7 +289,9 @@ impl WorkService {
             };
             // Keep the original demand and exclusions. Routing, not core, decides
             // when the exhausted model may be chosen again after its reset.
-            input.run_on(worker_substrate(&task));
+            if let Some(substrate) = worker_substrate(&task) {
+                input.run_on(substrate);
+            }
             let selected =
                 crate::routing_cooldown::task_recorder(&self.ctx.route_cooldown_recorder, &task)
                     .select_route(input)
@@ -1270,9 +1273,8 @@ impl WorkService {
                 response_deadline: false,
             };
         };
-        if !worker_substrate(&task).is_llm_runner() || task.task_state.as_deref() != Some("running")
-        {
-            let class = (!worker_substrate(&task).is_llm_runner())
+        if !runs_on_llm_runner(&task) || task.task_state.as_deref() != Some("running") {
+            let class = (!runs_on_llm_runner(&task))
                 .then(|| error.as_deref().and_then(classify_retryable_session_error))
                 .flatten();
             return BrocaSessionErrorOutcome::Continue {

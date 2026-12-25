@@ -32,35 +32,32 @@ use super::{
     wait_for_catalog, work_op, TestRoute, MODULE_ID, SETUP_TIMEOUT,
 };
 
-#[path = "../../support/opencode_activity_fixture.rs"]
-mod opencode_activity_fixture;
-pub use opencode_activity_fixture::OpenCodeServer;
 mod stand_in_daemon;
 pub use stand_in_daemon::start_daemon_with_only_stand_ins;
 
-pub async fn spawn_opencode_server(host: &SharedHost) -> OpenCodeServer {
-    let host = Arc::clone(host);
-    OpenCodeServer::start(move |url| {
-        let directory = url
-            .query_pairs()
-            .find(|(key, _)| key == "directory")
-            .map(|(_, value)| value.into_owned());
-        let mut state = host.lock().unwrap();
-        if url.path() == "/session/status" {
-            state.status_directories.push(directory.clone());
+/// The fixture stores either CanonicalMessage arrays or a scripted transcript
+/// page. `host.session_transcript` needs the message array, including when empty.
+fn transcript_messages(transcript: &Value) -> Value {
+    if transcript.is_null() {
+        json!([])
+    } else if let Some(messages) = transcript.get("messages") {
+        messages.clone()
+    } else {
+        transcript.clone()
+    }
+}
+
+fn transcript_page(transcript: &Value, exists: bool) -> Value {
+    if transcript.is_null() || transcript.is_array() {
+        let messages = transcript_messages(transcript);
+        let mut page = json!({"messages":messages,"nextBeforeOrdinal":null});
+        if !exists && messages.as_array().is_some_and(Vec::is_empty) {
+            page["emptyReason"] = json!("session_not_found");
         }
-        let status = directory
-            .as_deref()
-            .and_then(|dir| state.status_by_directory.get(dir))
-            .unwrap_or(&state.status);
-        opencode_activity_fixture::activity_response(
-            url,
-            status,
-            &state.opencode_sessions,
-            state.exists,
-        )
-    })
-    .await
+        page
+    } else {
+        transcript.clone()
+    }
 }
 
 /// Configurable host state + per-effect call counters. A test mutates the served reads and reads
@@ -99,8 +96,6 @@ pub struct HostState {
     pub status_by_directory: HashMap<String, Value>,
     /// Every `directory` value the status probe asked for, in call order.
     pub status_directories: Vec<Option<String>>,
-    /// Sessions and their directories served by the native OpenCode listener.
-    pub opencode_sessions: HashMap<String, String>,
     /// What `host.session_exists` returns (the crash confirm). Default true.
     pub exists: bool,
     /// The sessions served for `host.session_list` (the create-reconcile adopt source).
@@ -155,7 +150,6 @@ impl Default for HostState {
             status: Value::Null,
             status_by_directory: HashMap::new(),
             status_directories: Vec::new(),
-            opencode_sessions: HashMap::new(),
             exists: true,
             session_list: json!([]),
             create_delay_ms: 0,
@@ -2851,7 +2845,7 @@ async fn serve_frame(stream: &mut TcpStream, frame: Frame, host: &SharedHost) {
                 "host.session_transcript" => {
                     let mut state = host.lock().unwrap();
                     state.transcript_requests.push(params.clone());
-                    opencode_activity_fixture::transcript_messages(&state.transcript)
+                    transcript_messages(&state.transcript)
                 }
                 "host.session_transcript_page" => {
                     let delay = host.lock().unwrap().transcript_page_delay_ms;
@@ -2863,10 +2857,7 @@ async fn serve_frame(stream: &mut TcpStream, frame: Frame, host: &SharedHost) {
                         state.transcript_page_calls += 1;
                         state.transcript_page_requests.push(params.clone());
                         (
-                            opencode_activity_fixture::transcript_page(
-                                &state.transcript,
-                                state.exists,
-                            ),
+                            transcript_page(&state.transcript, state.exists),
                             state.transcript_page_after_read_delay_ms,
                         )
                     };
@@ -3964,7 +3955,6 @@ pub struct Rig {
     pub host: SharedHost,
     pub project_root: PathBuf,
     pub provider_id: String,
-    opencode_server: opencode_activity_fixture::OpenCodeServer,
     _provider_stop: oneshot::Sender<()>,
     pub auxiliary_providers: Vec<oneshot::Sender<()>>,
     single_root_project: Option<(oneshot::Sender<()>, EntorhinalRequests)>,
@@ -3982,17 +3972,14 @@ pub fn work_control_op(method: &str) -> bool {
     matches!(
         method,
         "manager.get_task"
-            | "manager.get_result"
             | "manager.prompt"
             | "manager.cancel"
-            | "manager.finalize"
             | "manager.discard"
             | "manager.pause"
             | "manager.resume"
             | "work.render_show"
             | "athena.consult"
             | "athena.cancel"
-            | "ask.mark_canceled_by_request_id"
     )
 }
 
@@ -4875,7 +4862,6 @@ impl Rig {
         let project_root = project_root.canonicalize().unwrap();
         super::head_runner::set_project_root(daemon.rig_dir(), &project_root);
         let host = Arc::new(Mutex::new(initial));
-        let opencode_server = spawn_opencode_server(&host).await;
         let host_module_id = format!("prefrontal-host:{provider_id}");
         let stop =
             spawn_host_provider(&daemon.connection_file, host_module_id, Arc::clone(&host)).await;
@@ -4933,7 +4919,6 @@ impl Rig {
             host,
             project_root,
             provider_id: provider_id.to_string(),
-            opencode_server,
             _provider_stop: stop,
             single_root_project,
             seq: 100,
@@ -5083,6 +5068,21 @@ impl Rig {
             .unwrap_or_else(|| panic!("consult {consult_id} records no caller session"))
     }
 
+    /// Cancel a worker's question in the store file, as core does when the worker
+    /// stops waiting for it.
+    pub fn cancel_ask(&self, request_id: &str) {
+        let conn = rusqlite::Connection::open(self.core_store_path()).unwrap();
+        conn.busy_timeout(Duration::from_secs(5)).unwrap();
+        let canceled = conn
+            .execute(
+                "UPDATE ask_requests SET canceled_at=77, resolution_at=77
+                 WHERE request_id=?1 AND consumed_at IS NULL AND canceled_at IS NULL",
+                [request_id],
+            )
+            .unwrap();
+        assert_eq!(canceled, 1, "{request_id} is not open");
+    }
+
     /// Drive an op on a fresh management route bound as `harness`/`session`, for
     /// ops whose authority is the caller's own transport identity (for example
     /// `agent.create`, which admits only the session its residence names).
@@ -5155,14 +5155,6 @@ impl Rig {
     pub async fn register_head(&mut self, harness: &str, session: &str, params: Value) -> Value {
         assert_eq!(params["residence"]["harness"], harness);
         assert_eq!(params["residence"]["address_json"]["session"], session);
-        if harness == "opencode" {
-            self.host
-                .lock()
-                .unwrap()
-                .opencode_sessions
-                .entry(session.to_owned())
-                .or_insert_with(|| self.project_root.to_string_lossy().into_owned());
-        }
         super::register_head(&self.core_store_path(), params)
     }
 

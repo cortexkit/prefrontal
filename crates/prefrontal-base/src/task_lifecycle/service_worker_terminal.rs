@@ -9,7 +9,7 @@ use crate::task_lifecycle::work_prompt_items::tracked_tree_diff_paths;
 use crate::task_lifecycle::work_prompt_items::ContractCheck;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_settlement_items::run_scoped_finalization_ids;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::worktree::task_checkout::parse_worktree;
 use prefrontal_core::effects::EffectStore;
 use prefrontal_core::manager::task_state::TaskTransitionEvent;
@@ -348,7 +348,7 @@ impl WorkService {
         // provider error for the ended run. Gate-driven absence checks can
         // arrive here without passing through the status-poll terminal handler.
         if let Ok(Some(task)) = self.ctx.store.get_task_by_session(session_id) {
-            if worker_substrate(&task).is_llm_runner() {
+            if runs_on_llm_runner(&task) {
                 if Box::pin(self.try_complete_declared_runner_gone(ports, &task, session_id)).await
                 {
                     return;

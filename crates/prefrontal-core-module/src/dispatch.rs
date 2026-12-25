@@ -41,18 +41,16 @@ use prefrontal_core::rooms::store::{
     GrantStageOutcome, RoomStore, RoomStoreError, RoomStoreErrorCode,
 };
 use prefrontal_core::rooms::types::{
-    AckRoomInput, AdjournRoomInput, AgendaAdvanceInput, BoardDetailInput,
-    BoardEnforcementCountersInput, BoardPostInput, BoardQuestionLeakInput, BoardRetireInput,
-    BoardStateInput, BoardUpdateInput, CreateRoomInput, EnterRoomInput, GrantStageInput,
-    InviteRoomInput, LeaveRoomInput, MarkRoomReadInput, PollCloseInput, PollOpenInput,
-    PollVoteInput, ReadRoomInput, ReleaseStageInput, RoomEventRecord, RoomIdentity, RoomKind,
-    RoomMemberRecord, RoomMemberRole, RoomPostInput, RoomRead, RoomSignalInput, RoomSnapshot,
-    RsvpRoomInput,
+    AckRoomInput, AdjournRoomInput, AgendaAdvanceInput, BoardDetailInput, BoardPostInput,
+    BoardRetireInput, BoardStateInput, BoardUpdateInput, CreateRoomInput, EnterRoomInput,
+    GrantStageInput, InviteRoomInput, LeaveRoomInput, MarkRoomReadInput, PollCloseInput,
+    PollOpenInput, PollVoteInput, ReadRoomInput, ReleaseStageInput, RoomEventRecord, RoomIdentity,
+    RoomKind, RoomMemberRecord, RoomMemberRole, RoomPostInput, RoomRead, RoomSignalInput,
+    RoomSnapshot, RsvpRoomInput,
 };
 use prefrontal_core::work_graph::store::{WorkGraphStore, WorkGraphStoreError};
 use prefrontal_core::work_graph::types::{
-    ClaimResult, CreateWorkItemInput, RearmSliceInput, WorkItemDepType, WorkItemStatus,
-    WorkItemType,
+    CreateWorkItemInput, RearmSliceInput, WorkItemStatus, WorkItemType,
 };
 use prefrontal_core_module::manager_runtime::room_event_is_actionable_in_mode;
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
@@ -66,7 +64,7 @@ pub(crate) mod agent_supervisor;
 mod codemode;
 mod manifest;
 pub(crate) mod persona_authoring;
-pub(crate) use codemode::{core_op, core_op_with_observed_ask, TOOL_OPERATIONS};
+pub(crate) use codemode::{core_op, core_op_with_observed_ask};
 pub use manifest::manifest_operations;
 #[path = "artifact_range.rs"]
 pub(crate) mod artifact_range;
@@ -128,22 +126,7 @@ pub(crate) fn dispatch_room_with_attestation(
     last_route: Option<String>,
     verified: &[prefrontal_core::attestation::VerifiedWords],
 ) -> Result<RoomDispatchResult, OpError> {
-    if rooms_render::handles(method) && method == rooms_render::OP_TOOL_VIEW {
-        return rooms_render::dispatch(method, &params)
-            .map(|value| RoomDispatchResult {
-                value,
-                retire_hint: None,
-            })
-            .map_err(|error| OpError {
-                detail: None,
-                code: error.code,
-                message: error.message,
-                retry_after_ms: None,
-            });
-    }
-    let Some(op) = method.strip_prefix("rooms.").filter(|_| {
-        rooms::operations().iter().any(|op| op.name == method) || rooms_render::handles(method)
-    }) else {
+    let Some(op) = method.strip_prefix("rooms.") else {
         return Err(OpError {
             detail: None,
             code: "unknown_method",
@@ -586,7 +569,7 @@ fn dispatch_with_route_binding_with_workspace_roster(
         );
     }
     if let Some(op) = method.strip_prefix("board.") {
-        return board::dispatch(op, params, store, route_project_root);
+        return board::dispatch(op, params, store);
     }
     if let Some(op) = method.strip_prefix("rooms.") {
         return rooms::dispatch_with_attestation(
@@ -598,9 +581,6 @@ fn dispatch_with_route_binding_with_workspace_roster(
             verified,
         )
         .map(|out| out.value);
-    }
-    if let Some(op) = method.strip_prefix("knowhow.") {
-        return knowhow::dispatch(op, params, route_project_root);
     }
     Err(OpError {
         detail: None,
@@ -618,8 +598,6 @@ pub(crate) fn work_settlement_operations() -> Vec<ManagementOperation> {
         op("work.settle", ManagementOperationKind::Mutate),
         op("work.restamp", ManagementOperationKind::Mutate),
         op("work.rescore", ManagementOperationKind::Mutate),
-        op("work.integrate", ManagementOperationKind::Mutate),
-        op("work.unblock", ManagementOperationKind::Mutate),
     ]
 }
 
@@ -795,9 +773,8 @@ mod rooms {
             "ack" => &["roomId", "room_id", "ackSeq", "watermarkSeq", "now"],
             "read" => &["roomId", "room_id", "sinceSeq", "limit"],
             "mark_read" => &["roomId", "room_id", "throughSeq"],
-            "release_held" | "repair" => &["roomId", "room_id"],
+            "repair" => &["roomId", "room_id"],
             "list" => &["kind"],
-            "board" => &["roomId", "room_id"],
             _ => return Vec::new(),
         };
         let common_keys = [
@@ -2567,7 +2544,7 @@ mod rooms {
                     retire_hint: None,
                 })
             }
-            "release_held" | "repair" | "dismiss_rejected" => {
+            "repair" | "dismiss_rejected" => {
                 operator::repair_or_dismiss(op_name, params, store, operator.as_ref())
             }
             "read" => {
@@ -2642,19 +2619,6 @@ mod rooms {
                     retire_hint: None,
                 })
             }
-            "board" => {
-                let room_id = room_id_param(&params)?;
-                let caller_agent_id = current_agent_id(store, &caller)?;
-                refresh_route(store, &caller, Some(&room_id), last_route)?;
-                let snapshot = store.require_room_snapshot(&room_id).map_err(room_err)?;
-                Ok(RoomDispatchResult {
-                    value: snapshot_value(
-                        &snapshot,
-                        resolved_caller_member(&snapshot, &caller, caller_agent_id.as_deref()),
-                    )?,
-                    retire_hint: None,
-                })
-            }
             other => Err(OpError {
                 detail: None,
                 code: "unknown_method",
@@ -2680,38 +2644,7 @@ mod work_graph {
 
     pub fn operations() -> Vec<ManagementOperation> {
         use ManagementOperationKind::{Mutate, Query};
-        vec![
-            op("work.create", Mutate),
-            op("work.add_dep", Mutate),
-            op("work.deps", Query),
-            op("work.deps_from", Query),
-            op("work.child_rollup", Query),
-            op("work.is_ready", Query),
-            op("work.claim", Mutate),
-            op("work.set_status", Mutate),
-            op("work.mint_graph", Mutate),
-            op("work.close_epic", Mutate),
-            op("work.cancel_campaign_item", Mutate),
-            op("work.rearm_slice", Mutate),
-            op("work.stamp_merged", Mutate),
-            op("work.claim_dispatch", Mutate),
-            op("work.mark_dispatch_launched", Mutate),
-            op("work.link_execution", Mutate),
-            op("work.executions", Query),
-            op("work.resolve_alias", Query),
-            op("work.list_scoped", Query),
-            op("work.show_composite", Query),
-        ]
-    }
-
-    fn status_param(params: &Value, key: &str) -> Result<WorkItemStatus, OpError> {
-        let s = string_param(params, key)?;
-        WorkItemStatus::parse(&s).ok_or_else(|| invalid(format!("bad status '{s}'")))
-    }
-
-    fn dep_type_param(params: &Value, key: &str) -> Result<WorkItemDepType, OpError> {
-        let s = string_param(params, key)?;
-        WorkItemDepType::parse(&s).ok_or_else(|| invalid(format!("bad dep type '{s}'")))
+        vec![op("work.create", Mutate), op("work.executions", Query)]
     }
 
     /// Does a work item exist? Used by the referential-integrity guards below.
@@ -2722,15 +2655,6 @@ mod work_graph {
             .get_item(id)
             .map(|item| item.is_some())
             .map_err(|e| store_err(e.to_string()))
-    }
-
-    fn claim_result_to_json(result: ClaimResult) -> Result<Value, OpError> {
-        Ok(match result {
-            ClaimResult::Ok(item) => json!({ "ok": true, "item": to_value(item)? }),
-            ClaimResult::NotFound => json!({ "ok": false, "reason": "not_found" }),
-            ClaimResult::NotLeaf => json!({ "ok": false, "reason": "not_leaf" }),
-            ClaimResult::Conflict => json!({ "ok": false, "reason": "conflict" }),
-        })
     }
 
     fn mutate_err(error: WorkGraphStoreError) -> OpError {
@@ -3552,106 +3476,18 @@ mod work_graph {
                 }
                 Ok(value)
             }
-            "add_dep" => {
-                let from_id = string_param(&params, "fromID")?;
-                let to_id = string_param(&params, "toID")?;
-                let dep_type = dep_type_param(&params, "type")?;
-                // Referential integrity (moved here from the TS tool layer): both
-                // endpoints must exist and an item cannot depend on itself.
-                if from_id == to_id {
-                    return Err(invalid("a work item cannot depend on itself"));
-                }
-                if !item_exists(store, &from_id)? {
-                    return Err(invalid(format!("unknown from_id {from_id}")));
-                }
-                if !item_exists(store, &to_id)? {
-                    return Err(invalid(format!("unknown to_id {to_id}")));
-                }
-                to_value(
-                    store
-                        .add_dep(&from_id, &to_id, dep_type)
-                        .map_err(mutate_err)?,
-                )
-            }
-            "deps" => {
-                let to_id = string_param(&params, "toID")?;
-                to_value(store.deps(&to_id).map_err(|e| store_err(e.to_string()))?)
-            }
-            "deps_from" => {
-                let from_id = string_param(&params, "fromID")?;
-                to_value(
-                    store
-                        .deps_from(&from_id)
-                        .map_err(|e| store_err(e.to_string()))?,
-                )
-            }
-            "child_rollup" => {
-                let parent_id = string_param(&params, "parentID")?;
-                let rollup = store
-                    .child_rollup(&parent_id)
-                    .map_err(|e| store_err(e.to_string()))?;
-                Ok(json!({ "total": rollup.total, "byStatus": rollup.by_status }))
-            }
-            "is_ready" => {
-                let id = string_param(&params, "id")?;
-                Ok(Value::Bool(
-                    store.is_ready(&id).map_err(|e| store_err(e.to_string()))?,
-                ))
-            }
-            "claim" => {
-                let id = string_param(&params, "id")?;
-                let worker = string_param(&params, "worker")?;
-                let leaf_claimer = params
-                    .get("leafClaimer")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                claim_result_to_json(
-                    WorkGraphStore::claim(store.as_ref(), &id, &worker, leaf_claimer)
-                        .map_err(mutate_err)?,
-                )
-            }
             "set_status" => {
                 let id = string_param(&params, "id")?;
-                let status = status_param(&params, "status")?;
-                if params.get("unexecutedOnly").and_then(Value::as_bool) == Some(true) {
-                    if status != WorkItemStatus::Cancelled {
-                        return Err(invalid("unexecutedOnly requires cancelled status"));
-                    }
-                    store
-                        .discard_unexecuted_work_item(
-                            &id,
-                            &opt_string_param(&params, "notes")
-                                .unwrap_or_else(|| "discarded (not wanted)".into()),
-                        )
-                        .map_err(mutate_err)?;
-                } else {
-                    store.set_status(&id, status).map_err(mutate_err)?;
+                if params["unexecutedOnly"] != true || params["status"] != "cancelled" {
+                    return Err(invalid("unexecutedOnly requires cancelled status"));
                 }
-                Ok(json!({ "ok": true }))
-            }
-            "mint_graph" => {
-                let input: prefrontal_core::work_graph::types::MintGraphInput =
-                    decode(params, "work.mint_graph")?;
-                to_value(store.mint_graph(&input).map_err(mutate_err)?)
-            }
-            "close_epic" => {
-                let epic_id = string_param(&params, "epicID")?;
-                let waivers = params
-                    .get("cancellationWaivers")
-                    .and_then(Value::as_array)
-                    .map(|values| {
-                        values
-                            .iter()
-                            .map(|value| {
-                                value.as_str().map(str::to_string).ok_or_else(|| {
-                                    invalid("cancellationWaivers must contain strings")
-                                })
-                            })
-                            .collect::<Result<Vec<_>, _>>()
-                    })
-                    .transpose()?
-                    .unwrap_or_default();
-                store.close_epic(&epic_id, &waivers).map_err(mutate_err)?;
+                store
+                    .discard_unexecuted_work_item(
+                        &id,
+                        &opt_string_param(&params, "notes")
+                            .unwrap_or_else(|| "discarded (not wanted)".into()),
+                    )
+                    .map_err(mutate_err)?;
                 Ok(json!({ "ok": true }))
             }
             "cancel_campaign_item" => {
@@ -3681,26 +3517,6 @@ mod work_graph {
                 let input: prefrontal_core::work_graph::types::StampMergedInput =
                     decode(params, "work.stamp_merged")?;
                 store.stamp_merged(&input).map_err(mutate_err)?;
-                Ok(json!({ "ok": true }))
-            }
-            "claim_dispatch" => {
-                let input: prefrontal_core::work_graph::types::ClaimDispatchInput =
-                    decode(params, "work.claim_dispatch")?;
-                to_value(store.claim_dispatch(&input).map_err(mutate_err)?)
-            }
-            "mark_dispatch_launched" => {
-                let intent_id = string_param(&params, "intentID")?;
-                store
-                    .mark_dispatch_launched(&intent_id)
-                    .map_err(mutate_err)?;
-                Ok(json!({ "ok": true }))
-            }
-            "link_execution" => {
-                let work_item_id = string_param(&params, "workItemID")?;
-                let background_task_id = string_param(&params, "backgroundTaskID")?;
-                store
-                    .link_execution(&work_item_id, &background_task_id)
-                    .map_err(mutate_err)?;
                 Ok(json!({ "ok": true }))
             }
             "executions" => {
@@ -3863,37 +3679,6 @@ mod work_graph {
         }
 
         #[test]
-        fn add_dep_cycle_is_an_invalid_request() {
-            let store = fresh_store("work-cycle.db");
-            let a = dispatch("create", json!({ "type": "task", "title": "A" }), &store).unwrap();
-            let b = dispatch("create", json!({ "type": "task", "title": "B" }), &store).unwrap();
-            let c = dispatch("create", json!({ "type": "task", "title": "C" }), &store).unwrap();
-            let a_id = a["id"].as_str().unwrap();
-            let b_id = b["id"].as_str().unwrap();
-            let c_id = c["id"].as_str().unwrap();
-            dispatch(
-                "add_dep",
-                json!({ "fromID": a_id, "toID": b_id, "type": "blocks" }),
-                &store,
-            )
-            .unwrap();
-            dispatch(
-                "add_dep",
-                json!({ "fromID": b_id, "toID": c_id, "type": "blocks" }),
-                &store,
-            )
-            .unwrap();
-            let err = dispatch(
-                "add_dep",
-                json!({ "fromID": c_id, "toID": a_id, "type": "blocks" }),
-                &store,
-            )
-            .unwrap_err();
-            assert_eq!(err.code, "invalid_request");
-            assert_eq!(err.message, "dependency cycle");
-        }
-
-        #[test]
         fn new_work_projections_are_versioned_and_full_ids_pass_through() {
             let store = fresh_store("work-projections.db");
             let resolved =
@@ -3961,19 +3746,12 @@ mod work_graph {
             }
         }
 
-        /// `work.show_composite` and `work.list_scoped` are declared here but served by the
-        /// manager runtime: the binary routes every method `ManagerRuntime::handles` to it
-        /// before the store dispatch below is consulted, so this router has no arm for them.
+        /// The manager runtime answers `work.show_composite` and `work.list_scoped` for
+        /// the `work` tool, so this router has no arm for them.
         #[test]
         fn work_show_and_list_route_to_the_manager_runtime() {
             let store = fresh_store("work-routed-elsewhere.db");
             for method in ["work.show_composite", "work.list_scoped"] {
-                assert!(
-                    operations()
-                        .iter()
-                        .any(|operation| operation.name == method),
-                    "{method} must stay declared in the operation manifest"
-                );
                 assert!(
                     prefrontal_core_module::manager_runtime::ManagerRuntime::handles(method),
                     "{method} must be served by the manager runtime"
@@ -4016,12 +3794,7 @@ mod work_graph {
                 .iter()
                 .find(|id| id.ends_with(":s1"))
                 .unwrap();
-            let error = dispatch(
-                "set_status",
-                json!({ "id": slice, "status": "done" }),
-                &store,
-            )
-            .unwrap_err();
+            let error = mutate_err(store.set_status(slice, WorkItemStatus::Done).unwrap_err());
             assert_eq!(error.code, "invalid_request");
             assert!(
                 error.message.starts_with("campaign_owned:"),
@@ -4045,12 +3818,7 @@ mod work_graph {
                 .unwrap()
                 .execute_batch("DROP TABLE work_dispatch_intent")
                 .unwrap();
-            let error = dispatch(
-                "mark_dispatch_launched",
-                json!({ "intentID": "wdi_missing" }),
-                &store,
-            )
-            .unwrap_err();
+            let error = mutate_err(store.mark_dispatch_launched("wdi_missing").unwrap_err());
             assert_eq!(
                 (error.code, error.message.as_str()),
                 (
@@ -4105,19 +3873,9 @@ mod work_graph {
                     "settlement execution generation conflict for wi_x",
                 ),
                 (
-                    "close_epic blocked by wi_a,wi_b",
-                    "invalid_request",
-                    "close_epic blocked by wi_a,wi_b",
-                ),
-                (
                     "mint payload corruption for ct_x revision 1",
                     "invalid_request",
                     "mint payload corruption for ct_x revision 1",
-                ),
-                (
-                    "invalid cancellation waiver wi_x",
-                    "invalid_request",
-                    "invalid cancellation waiver wi_x",
                 ),
                 (
                     "requires_merged_ref:wi_x",
@@ -4148,16 +3906,6 @@ mod work_graph {
                     "slice 1 requires a title and acceptance criteria",
                     "invalid_request",
                     "slice 1 requires a title and acceptance criteria",
-                ),
-                (
-                    "waiver outside epic wi_x",
-                    "invalid_request",
-                    "waiver outside epic wi_x",
-                ),
-                (
-                    "duplicate cancellation waiver",
-                    "invalid_request",
-                    "duplicate cancellation waiver",
                 ),
                 (
                     "pending dispatch intent wdi_x is unavailable",
@@ -4233,11 +3981,6 @@ mod work_graph {
                     "dispatch item has no epic parent: wi_x",
                     "invalid_request",
                     "dispatch item has no epic parent: wi_x",
-                ),
-                (
-                    "close_epic campaign phase is not dispatch/close: ct_x",
-                    "invalid_request",
-                    "close_epic campaign phase is not dispatch/close: ct_x",
                 ),
                 (
                     "stamp_merged refused wi_x: not a campaign verifier leaf (unknown id or requires_merged_ref=0)",
@@ -4788,24 +4531,6 @@ caller_identity: Some(prefrontal_core_store::ProjectIdentitySnapshot {
                     .find(|row| row["id"] == "wi_fa4e000000000011")
                     .unwrap()["legacyParentOnly"],
                 true
-            );
-            // The rollup counts campaign members only, so the legacy parent-only child
-            // is listed in the view but never counted toward the epic's progress.
-            let members = store
-                .children(&minted.epic_id)
-                .unwrap()
-                .into_iter()
-                .filter(|child| {
-                    store
-                        .work_item_campaign(&child.id)
-                        .unwrap()
-                        .is_some_and(|(campaign, _, _)| campaign == campaign_id)
-                })
-                .count();
-            assert_eq!(members, 2);
-            assert_eq!(
-                store.child_rollup(&minted.epic_id).unwrap().total,
-                members as i64
             );
             let rendered = prefrontal_core_module::work_view_render::dispatch(
                 "work.render_show",
@@ -5450,12 +5175,11 @@ caller_identity: Some(prefrontal_core_store::ProjectIdentitySnapshot {
         #[test]
         fn unknown_work_mutators_are_invalid_requests() {
             let store = fresh_store("work-mutators.db");
-            let err = dispatch(
-                "set_status",
-                json!({ "id": "wi_nope", "status": "done" }),
-                &store,
-            )
-            .unwrap_err();
+            let err = mutate_err(
+                store
+                    .set_status("wi_nope", WorkItemStatus::Done)
+                    .unwrap_err(),
+            );
             assert_eq!(err.code, "invalid_request");
             assert_eq!(err.message, "unknown work item wi_nope");
             store
@@ -5468,23 +5192,13 @@ caller_identity: Some(prefrontal_core_store::ProjectIdentitySnapshot {
                     now_ms(),
                 )
                 .unwrap();
-            let err = dispatch(
-                "link_execution",
-                json!({ "workItemID": "wi_nope", "backgroundTaskID": "bg_known" }),
-                &store,
-            )
-            .unwrap_err();
+            let err = mutate_err(store.link_execution("wi_nope", "bg_known").unwrap_err());
             assert_eq!(err.code, "invalid_request");
             assert_eq!(err.message, "unknown work item wi_nope");
             let item =
                 dispatch("create", json!({ "type": "task", "title": "Task" }), &store).unwrap();
             let item_id = item["id"].as_str().unwrap();
-            let err = dispatch(
-                "link_execution",
-                json!({ "workItemID": item_id, "backgroundTaskID": "bg_missing" }),
-                &store,
-            )
-            .unwrap_err();
+            let err = mutate_err(store.link_execution(item_id, "bg_missing").unwrap_err());
             assert_eq!(err.code, "invalid_request");
             assert_eq!(err.message, "unknown background task bg_missing");
         }
@@ -5509,8 +5223,6 @@ mod peer_messages {
             op,
             "list_peers"
                 | "enqueue_message"
-                | "get_message"
-                | "list_messages"
                 | "mark_read"
                 | "list_inbox"
                 | "count_inbox"
@@ -5520,18 +5232,7 @@ mod peer_messages {
     }
 
     pub fn operations() -> Vec<ManagementOperation> {
-        use ManagementOperationKind::{Mutate, Query};
-        vec![
-            op("peer.list_peers", Query),
-            op("peer.enqueue_message", Mutate),
-            op("peer.get_message", Query),
-            op("peer.list_messages", Query),
-            op("peer.mark_read", Mutate),
-            op("peer.list_inbox", Query),
-            op("peer.count_inbox", Query),
-            op("peer.get_inbox_message", Query),
-            op("peer.discard_message", Mutate),
-        ]
+        vec![op("peer.enqueue_message", ManagementOperationKind::Mutate)]
     }
 
     fn require_stamped_binding(
@@ -6761,19 +6462,6 @@ mod peer_messages {
     ) -> Result<Value, OpError> {
         let project_id = binding.project_id.as_str();
         match op {
-            "get_message" => {
-                let id = string_param(&params, "id")?;
-                to_value(
-                    store
-                        .get_message_for_project(&id, project_id)
-                        .map_err(|error| store_err(error.to_string()))?,
-                )
-            }
-            "list_messages" => to_value(
-                store
-                    .list_messages_for_project(project_id)
-                    .map_err(|error| store_err(error.to_string()))?,
-            ),
             "mark_read" => {
                 let id = string_param(&params, "id")?;
                 let to_session_id = opt_string_param(&params, "toSessionID");
@@ -8189,13 +7877,7 @@ mod peer_messages {
             assert_ne!(pmid, "pm_meadow_ridge_stable");
             assert_eq!(replay["pmid"], first["pmid"]);
             assert_eq!(replay, first, "a replay returns the original envelope");
-            assert_eq!(
-                store
-                    .list_messages_for_project("fixture-project")
-                    .unwrap()
-                    .len(),
-                1
-            );
+            assert_eq!(test_list_messages(&store).len(), 1);
         }
 
         #[test]
@@ -8322,10 +8004,16 @@ mod peer_messages {
             assert_eq!(messages.len(), 1);
             assert_eq!(messages[0].to_directory, recipient_text);
             assert_ne!(messages[0].to_directory, caller_text);
-            assert!(store
-                .list_messages_for_project("pj-caller-d1")
-                .unwrap()
-                .is_empty());
+            let filed_under_the_caller: i64 = store
+                .with_agent_identity_read(|conn, _| {
+                    conn.query_row(
+                        "SELECT count(*) FROM peer_messages WHERE recipient_project_id='pj-caller-d1'",
+                        [],
+                        |row| row.get(0),
+                    )
+                })
+                .unwrap();
+            assert_eq!(filed_under_the_caller, 0);
         }
 
         /// An explicit external session that no live source knows is refused at
@@ -9650,8 +9338,6 @@ mod peer_messages {
 }
 
 // ── ask domain ──────────────────────────────────────────────────────────────
-
-mod knowhow;
 
 pub(crate) fn authorized_review_attachment(
     store: &SharedStore,

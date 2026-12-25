@@ -43,14 +43,13 @@ fn knowhow_ranking_future_stays_off_the_shared_tool_dispatch_stack() {
     // unoptimized build these poll frames nest with the runner-head tool chain.
     let search = future_size(|| {
         let ctx: &RequestCtx = argument();
-        crate::knowhow_search_runtime::handle_knowhow_rpc(
-            "search",
+        crate::knowhow_search_runtime::handle_knowhow_tool_call(
             argument(),
-            None,
+            argument(),
+            argument(),
+            argument(),
             None,
             ctx.cancelled(),
-            argument(),
-            argument(),
         )
     });
     let request = future_size(|| {
@@ -58,7 +57,7 @@ fn knowhow_ranking_future_stays_off_the_shared_tool_dispatch_stack() {
         handler.handle_request_inner(argument(), Vec::new(), 0, None, argument())
     });
     for (name, size, budget) in [
-        ("handle_knowhow_rpc", search, 8 * 1024),
+        ("handle_knowhow_tool_call", search, 8 * 1024),
         ("CoreHandler::handle_request_inner", request, 24 * 1024),
     ] {
         eprintln!("Knowhow dispatch future bytes: {name}={size} budget={budget}");
@@ -2748,10 +2747,7 @@ fn seed_work_show_spec_campaign(f: &Fixture, campaign_id: &str) {
 
 #[tokio::test]
 async fn a_runner_heads_work_show_returns_the_campaign_view() {
-    use prefrontal_core::work_graph::{
-        store::WorkGraphStore,
-        types::{MintGraphInput, MintSliceInput, RigorLevel},
-    };
+    use prefrontal_core::work_graph::types::{MintGraphInput, MintSliceInput, RigorLevel};
 
     let f = Fixture::new(&["work"]).await;
     let campaign_id = "ct_fa4e0000-0000-4000-8000-000000000028";
@@ -4750,52 +4746,6 @@ async fn runner_head_operator_gate_for(
         assert_eq!(body["code"], expected, "{body}");
     }
     assert!(ManagerRuntime::handles(method));
-}
-
-#[tokio::test]
-async fn scenario_calls_requires_a_daemon_stamped_operator_route() {
-    let f = Fixture::new(&[]).await;
-    let mut module = ModuleHarness::start(|_| f.handler.clone(), []).await;
-    for (id, principal, stamped, expected) in [
-        (984, Principal::Direct, false, "operator_required"),
-        (985, Principal::Direct, true, "scenario_not_probe"),
-        (
-            986,
-            Principal::Reserved {
-                module_id: RUNNER.into(),
-            },
-            false,
-            "operator_required",
-        ),
-    ] {
-        let mut bind = RouteBindRequest::new(
-            RouteHandle::detached(id, 1),
-            RouteTarget::ManagementSurface {
-                module_id: prefrontal_core::MODULE_ID.into(),
-            },
-            subc_protocol::BindIdentity::new("ck-desktop", "ckdesk-scenario"),
-        )
-        .with_principal(principal);
-        if stamped {
-            bind = bind.with_peer(crate::operator_app_authority::desktop_operator_peer());
-        }
-        let route = module.bind_route(bind).await;
-        let corr = module
-            .send_request(
-                route,
-                serde_json::to_vec(&json!({
-                    "method": prefrontal_core_module::scenario::OP_CALLS,
-                    "params": {"agent_id": "unknown-scenario-head"}
-                }))
-                .unwrap(),
-            )
-            .await;
-        let reply = module.read_reply(route, corr).await;
-        let body: Value = serde_json::from_slice(&reply.body).unwrap();
-        assert_eq!(reply.header.ty, FrameType::Error, "{body}");
-        assert_eq!(body["code"], expected, "{body}");
-    }
-    module.shutdown().await;
 }
 
 fn probe_real_table_counts(f: &Fixture) -> Vec<(String, i64)> {

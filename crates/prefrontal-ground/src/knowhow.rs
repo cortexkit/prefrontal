@@ -21,7 +21,6 @@ pub mod synapse;
 pub use resolved::{placed_package, read_resolved_file, ResolvedSearch};
 
 use serde_json::Value;
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const MAX_RESULTS: usize = 8;
 
@@ -229,21 +228,6 @@ impl SearchRequest {
     }
 }
 
-pub fn operations() -> Vec<ManagementOperation> {
-    vec![
-        operation("knowhow.search", ManagementOperationKind::Query),
-        operation("knowhow.get", ManagementOperationKind::Query),
-    ]
-}
-
-fn operation(name: &str, kind: ManagementOperationKind) -> ManagementOperation {
-    ManagementOperation {
-        name: name.to_string(),
-        kind,
-        description: None,
-    }
-}
-
 /// The route supplies the project or worker-worktree root established by core.
 /// A request may name another directory only when Git identifies it as part of
 /// that same repository, so a caller cannot select another project's skills.
@@ -327,44 +311,6 @@ fn git_repository(path: &Path) -> Option<(PathBuf, PathBuf)> {
         ));
     }
     None
-}
-
-/// The plain dispatch path is used by unit tests and by callers that do not have a model route.
-/// The main handler can use semantic ranking before returning the same text format.
-pub fn dispatch(
-    op: &str,
-    params: Value,
-    route_project_root: Option<&Path>,
-) -> Result<Value, String> {
-    let project_root = catalog_root(&params, route_project_root);
-    let project_root = project_root.as_deref();
-    match op {
-        "search" => {
-            let request = SearchRequest::parse(&params)?;
-            let plan = prepare_search(project_root, &request.query)?;
-            Ok(Value::String(plan.lexical_text()))
-        }
-        "get" => {
-            let id = params
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| "knowhow.get requires a non-empty string id".to_string())?;
-            Ok(Value::String(get(project_root, id)?))
-        }
-        other => Err(format!("unknown method 'knowhow.{other}'")),
-    }
-}
-
-/// Search keeps the source seam small: Synapse embedding ranking and remote-repository sync can
-/// replace or extend this catalog path later without changing the knowhow tool surface.
-pub fn prepare_search(project_root: Option<&Path>, query: &str) -> Result<SearchPlan, String> {
-    let query = query.trim();
-    if query.is_empty() {
-        return Err("knowhow.search requires a non-empty string query".to_string());
-    }
-    Ok(SearchPlan::from_entries(load_catalog(project_root), query))
 }
 
 pub fn installed_titles(project_root: Option<&Path>) -> impl Iterator<Item = (String, String)> {
@@ -1197,8 +1143,7 @@ mod tests {
                     result.ends_with(&format!("# {title}\n\nHow to use it.\n")),
                     "{result}"
                 );
-                let row = prepare_search(Some(&worktree), "review-notes")
-                    .unwrap()
+                let row = SearchPlan::from_entries(load_catalog(Some(&worktree)), "review-notes")
                     .lexical_text();
                 assert_eq!(
                     row,
@@ -1305,21 +1250,24 @@ mod tests {
             "id": "mc-cache-bust-triage",
             "directory": worktree.display().to_string()
         });
-        let text = dispatch("get", worktree_request.clone(), Some(&main)).expect("skill resolves");
-        let text = text.as_str().expect("knowhow.get answers text");
+        let fetch = |params: serde_json::Value, route: Option<&Path>| {
+            let id = params["id"].as_str().unwrap();
+            get(catalog_root(&params, route).as_deref(), id)
+        };
+        let text = fetch(worktree_request.clone(), Some(&main)).expect("skill resolves");
         assert!(
             text.starts_with("knowhow: mc-cache-bust-triage (project)"),
             "{text}"
         );
 
         // A home bind identifies no repository, so it cannot authorize the worktree override.
-        let home_route = dispatch("get", worktree_request.clone(), Some(&home));
+        let home_route = fetch(worktree_request.clone(), Some(&home));
         assert!(
             home_route.is_err(),
             "an unrelated home route admitted a project skill"
         );
         // An unbound caller cannot choose a project directory either.
-        let unbound = dispatch("get", worktree_request, None);
+        let unbound = fetch(worktree_request, None);
         assert!(
             unbound.is_err(),
             "an unbound request admitted a project skill"
@@ -1333,8 +1281,7 @@ mod tests {
             "Unrelated skill",
             "A skill from another repository",
         );
-        let outside = dispatch(
-            "get",
+        let outside = fetch(
             serde_json::json!({
                 "id": "unrelated-only",
                 "directory": unrelated.display().to_string()
@@ -1368,7 +1315,8 @@ mod tests {
         );
         let old_home = std::env::var_os(NATIVE_USER_HOME_ENV);
         std::env::set_var(NATIVE_USER_HOME_ENV, &home);
-        let plan = prepare_search(Some(&root), "How does the board system work?").expect("search");
+        let plan =
+            SearchPlan::from_entries(load_catalog(Some(&root)), "How does the board system work?");
         assert_eq!(
             plan.lexical_ids.first().map(String::as_str),
             Some("board-usage")

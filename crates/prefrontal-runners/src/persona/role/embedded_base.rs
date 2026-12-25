@@ -97,9 +97,6 @@ pub fn find(role_id: &str) -> Option<&'static str> {
         "sidekick.explore" => Some(include_str!(
             "../../../../prefrontal-core-module/role_base/sidekick.explore/PERSONA.md"
         )),
-        "wake.author" => Some(include_str!(
-            "../../../../prefrontal-core-module/role_base/wake.author/PERSONA.md"
-        )),
         "spec.gather" => Some(include_str!(
             "../../../../prefrontal-core-module/role_base/spec.gather/PERSONA.md"
         )),

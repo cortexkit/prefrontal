@@ -1,5 +1,6 @@
 use super::*;
 use crate::inbox::*;
+use crate::AlfonsoCoreStore;
 use prefrontal_core::{
     ask::{store::AskStore, types::RecordAskInput},
     effects::{store::EffectStore, types::RecordIntentInput},
@@ -36,7 +37,7 @@ fn record(store: &AlfonsoCoreStore, id: &str, kind: &str, task: Option<&str>, pa
 }
 
 #[test]
-fn direct_dispatch_and_still_current_agree_on_delivery_table() {
+fn direct_dispatch_rechecks_each_delivery_kind_against_its_source() {
     let (_dir, store) = fixture();
     store.record(&serde_json::from_value::<RecordAskInput>(json!({"requestID":"open-ask","recipientKind":"parent_session","askerSessionID":"child","parentSessionID":"head","question":"Continue?","askedAt":100})).unwrap()).unwrap();
     store.record(&serde_json::from_value::<RecordAskInput>(json!({"requestID":"answered-ask","recipientKind":"parent_session","askerSessionID":"child","parentSessionID":"head","question":"Continue?","askedAt":100})).unwrap()).unwrap();
@@ -89,40 +90,13 @@ fn direct_dispatch_and_still_current_agree_on_delivery_table() {
         json!({"parts":[{"type":"text","text":"Live."}]}),
     );
     let cases = [
-        ("live", "prompt_session", DeliveryCurrentness::Current),
-        (
-            "reminder-open",
-            "renudge_parent",
-            DeliveryCurrentness::Current,
-        ),
-        (
-            "reminder-answered",
-            "renudge_parent",
-            DeliveryCurrentness::Withdrawn,
-        ),
-        (
-            "notify-completion-task-r100",
-            "notify_parent",
-            DeliveryCurrentness::Superseded,
-        ),
-        (
-            "notify-completion-task-r200",
-            "notify_parent",
-            DeliveryCurrentness::Current,
-        ),
+        ("live", "prompt_session", true),
+        ("reminder-open", "renudge_parent", true),
+        ("reminder-answered", "renudge_parent", false),
+        ("notify-completion-task-r100", "notify_parent", false),
+        ("notify-completion-task-r200", "notify_parent", true),
     ];
     for (id, kind, expected) in cases {
-        let before = store.get_intent(id).unwrap();
-        assert_eq!(
-            store.delivery_still_current(id, "head", 300).unwrap(),
-            expected,
-            "{id}"
-        );
-        assert_eq!(
-            store.get_intent(id).unwrap(),
-            before,
-            "a query must not rewrite or retire {id}"
-        );
         let direct = match kind {
             "renudge_parent" => matches!(
                 store
@@ -133,32 +107,13 @@ fn direct_dispatch_and_still_current_agree_on_delivery_table() {
             "notify_parent" => store.recheck_completion_notice(id, 300).unwrap(),
             _ => store
                 .with_conn(|c| {
-                    Ok(
-                        delivery_recheck_conn(c, RecheckTarget::Intent(id), 300, false)?
-                            .currentness()
-                            == DeliveryCurrentness::Current,
-                    )
+                    let checked = delivery_recheck_conn(c, RecheckTarget::Intent(id), 300, false)?;
+                    Ok(matches!(checked, DeliveryRecheck::Current))
                 })
                 .unwrap(),
         };
-        assert_eq!(
-            direct,
-            expected == DeliveryCurrentness::Current,
-            "direct dispatch and query disagree for {id}"
-        );
+        assert_eq!(direct, expected, "{id}");
     }
-    assert_eq!(
-        store
-            .delivery_still_current("unknown", "head", 300)
-            .unwrap(),
-        DeliveryCurrentness::UnknownEffect
-    );
-    assert_eq!(
-        store
-            .delivery_still_current("live", "another-session", 300)
-            .unwrap(),
-        DeliveryCurrentness::SessionGone
-    );
 }
 
 const REFUSAL_EFFECT: &str = "notify-bg_refused-r100";
@@ -434,22 +389,6 @@ fn held_completion_warning_table_requires_frozen_settlement_without_changing_dir
                 )
             })
             .unwrap();
-        let before = store.get_intent(id).unwrap();
-        let expected = if normalized {
-            DeliveryCurrentness::Current
-        } else {
-            DeliveryCurrentness::Superseded
-        };
-        assert_eq!(
-            store.delivery_still_current(id, "head", 400).unwrap(),
-            expected,
-            "normalized={normalized}"
-        );
-        assert_eq!(
-            store.get_intent(id).unwrap(),
-            before,
-            "held rechecks never rewrite the stored payload"
-        );
         assert!(
             store.recheck_completion_notice(id, 400).unwrap(),
             "direct dispatch retains its unseen-warning rewrite"
@@ -460,11 +399,6 @@ fn held_completion_warning_table_requires_frozen_settlement_without_changing_dir
         assert_eq!(
             store.host_effect_params(id).unwrap().as_deref(),
             Some(frozen.as_str())
-        );
-        assert_eq!(
-            store.delivery_still_current(id, "head", 400).unwrap(),
-            expected,
-            "rewriting mutable payload must not make old frozen bytes current"
         );
     }
 }

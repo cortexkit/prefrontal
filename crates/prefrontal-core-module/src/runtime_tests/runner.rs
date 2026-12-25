@@ -1,7 +1,7 @@
 //! Runtime-bound tests for the runner consumer and worker liveness. See the parent
 //! module for why they live here.
 
-mod attribution_wake;
+mod attribution_oneshot;
 mod broca_runaway_loop;
 pub(crate) mod llm_runner_consumer;
 mod llm_runner_consumer_broca_app_readers;

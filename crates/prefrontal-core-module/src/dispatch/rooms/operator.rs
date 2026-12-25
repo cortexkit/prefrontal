@@ -238,10 +238,10 @@ pub(super) fn repair_or_dismiss(
     operator: Option<&OperatorRoomCaller>,
 ) -> Result<RoomDispatchResult, OpError> {
     if operator.is_none() {
-        let message = match operation {
-            "dismiss_rejected" => crate::rooms_admission::DISMISS_REJECTED_OPERATOR_ONLY,
-            "repair" => crate::rooms_admission::REPAIR_OPERATOR_ONLY,
-            _ => crate::rooms_admission::RELEASE_HELD_OPERATOR_ONLY,
+        let message = if operation == "dismiss_rejected" {
+            crate::rooms_admission::DISMISS_REJECTED_OPERATOR_ONLY
+        } else {
+            crate::rooms_admission::REPAIR_OPERATOR_ONLY
         };
         return Err(refusal("operator_route_required", message));
     }
@@ -250,19 +250,11 @@ pub(super) fn repair_or_dismiss(
     }
     let room_id = room_id_param(&params)?;
     let now = prefrontal_base::bus::time::now_ms();
-    let value = if operation == "repair" {
-        let disposition = store
-            .hub_room_repair(&room_id, now)
-            .map_err(|error| refusal(error.code, error.message))?;
-        json!({"roomId": room_id, "outcome": disposition})
-    } else {
-        let released = store
-            .hub_room_release_held(&room_id, now)
-            .map_err(|error| store_err(error.to_string()))?;
-        json!({"released": released})
-    };
+    let disposition = store
+        .hub_room_repair(&room_id, now)
+        .map_err(|error| refusal(error.code, error.message))?;
     Ok(RoomDispatchResult {
-        value,
+        value: json!({"roomId": room_id, "outcome": disposition}),
         retire_hint: None,
     })
 }

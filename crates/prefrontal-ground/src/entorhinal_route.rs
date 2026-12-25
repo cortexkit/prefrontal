@@ -12,14 +12,6 @@ use subc_protocol::{BindIdentity, RouteTarget};
 type RouteKey = (PathBuf, String);
 type RouteEntries = Vec<(RouteKey, Arc<ManagementRoute>)>;
 
-tokio::task_local! {
-    static WITHOUT_REUSE: ();
-}
-
-pub async fn without_reuse<T>(work: impl std::future::Future<Output = T>) -> T {
-    WITHOUT_REUSE.scope((), work).await
-}
-
 struct Connection {
     consumer: Arc<CatalogConsumer>,
     route: Option<RouteHandle>,
@@ -56,9 +48,6 @@ pub enum Retry {
 
 impl ManagementRoute {
     pub fn shared(connection_file: &Path, identity: BindIdentity) -> Arc<Self> {
-        if WITHOUT_REUSE.try_with(|_| ()).is_ok() {
-            return Arc::new(Self::new(connection_file, identity));
-        }
         static ENTRIES: OnceLock<Mutex<RouteEntries>> = OnceLock::new();
         let key = (
             connection_file.to_path_buf(),

@@ -472,7 +472,7 @@ async fn workspace_reads_open_data_by_placement_and_never_serve_ask_answers() {
     let foreign = codemode_head_runtime::op(
         &f.state,
         &caller,
-        "peer.get_message",
+        "peer.get_inbox_message",
         json!({"id":foreign_message}),
     )
     .await

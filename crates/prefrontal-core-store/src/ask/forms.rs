@@ -646,23 +646,6 @@ impl AlfonsoCoreStore {
         .map_err(AskStoreError::from)
     }
 
-    pub fn clear_answer_at_revision(
-        &self,
-        id: &str,
-        expected_revision: Option<i64>,
-    ) -> Result<bool, AskStoreError> {
-        self.guarded_ask_write(id, expected_revision, |conn, form| {
-            refuse_campaign_mutation(conn, id, "campaign approval answers cannot be cleared outside the approval transaction")?;
-            let changed = conn.execute(
-                 "UPDATE ask_requests SET answer=NULL, answer_artifact_ids_json=NULL, answered_at=NULL, answered_revision=NULL, answer_channel=NULL, resolution_at=NULL, resolution=NULL,
-                   answered_by=CASE WHEN form_title IS NOT NULL THEN NULL ELSE answered_by END
-                 WHERE request_id=?1 AND consumed_at IS NULL AND canceled_at IS NULL", [id],
-            )? > 0;
-            if changed { clear_open_answers_conn(conn, id, form)?; }
-            Ok(changed)
-        })
-    }
-
     pub fn mark_auto_proceeded_at_revision(
         &self,
         id: &str,
@@ -741,19 +724,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    pub fn mark_answer_delivered_by_at_revision(
-        &self,
-        id: &str,
-        at: i64,
-        claimant: &str,
-        expected_revision: Option<i64>,
-    ) -> Result<bool, AskStoreError> {
-        self.guarded_ask_write(id, expected_revision, |conn, _| Ok(conn.execute(
-            "UPDATE ask_requests SET delivered_at=COALESCE(delivered_at, ?2), resolution_at=COALESCE(resolution_at, ?2), resolution='answered_delivered'
-             WHERE request_id=?1 AND claimed_by=?3 AND answered_at IS NOT NULL AND canceled_at IS NULL AND (purpose IS NULL OR purpose <> 'campaign_approval')", params![id, at, claimant],
-        )? > 0))
-    }
-
     pub fn mark_consumed_at_revision(
         &self,
         id: &str,
@@ -781,41 +751,6 @@ impl AlfonsoCoreStore {
                  )
                    AND (delivered_at IS NULL OR (?3 IS NOT NULL AND claimed_by=?3))
                    AND (claimed_at IS NULL OR claimed_at < ?2-120000 OR (?3 IS NOT NULL AND claimed_by=?3))", params![id, at, claimant],
-            )? > 0)
-        })
-    }
-
-    pub fn clear_consumed_by_at_revision(
-        &self,
-        id: &str,
-        claimant: &str,
-        expected_revision: Option<i64>,
-    ) -> Result<bool, AskStoreError> {
-        self.guarded_ask_write(id, expected_revision, |conn, _| Ok(conn.execute(
-            "UPDATE ask_requests SET consumed_at=NULL, consumed_by=NULL, claimed_at=NULL, claimed_by=NULL
-             WHERE request_id=?1 AND claimed_by=?2 AND delivered_at IS NULL", params![id, claimant],
-        )? > 0))
-    }
-
-    pub fn release_claim_at_revision(
-        &self,
-        id: &str,
-        claimant: &str,
-        expected_revision: Option<i64>,
-    ) -> Result<bool, AskStoreError> {
-        self.clear_consumed_by_at_revision(id, claimant, expected_revision)
-    }
-
-    pub fn clear_consumed_at_revision(
-        &self,
-        id: &str,
-        expected_revision: Option<i64>,
-    ) -> Result<bool, AskStoreError> {
-        self.guarded_ask_write(id, expected_revision, |conn, _| {
-            refuse_campaign_mutation(conn, id, "campaign approval consumption is immutable")?;
-            Ok(conn.execute(
-                "UPDATE ask_requests SET consumed_at=NULL, consumed_by=NULL, claimed_at=NULL, claimed_by=NULL
-                 WHERE request_id=?1 AND delivered_at IS NULL", [id],
             )? > 0)
         })
     }

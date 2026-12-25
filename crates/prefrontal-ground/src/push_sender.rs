@@ -740,28 +740,6 @@ where
     GetAsk: FnMut(&str) -> Option<AskRequest>,
     HasAcceptedPush: FnMut(&str, PushKind) -> bool,
 {
-    let mut settlement_pushes = |ask: AskRequest| {
-        let has_visible_banner = [PushKind::Delivery, PushKind::ThreadUpdate]
-            .into_iter()
-            .any(|kind| has_accepted_push(&ask.request_id, kind));
-        if !has_visible_banner {
-            return Vec::new();
-        }
-        settlement_transitions(ask)
-    };
-
-    if method == "ask.mark_canceled_for_task" {
-        return result
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| {
-                decode_push_ask_request(value.clone(), None, &mut log).map(|(ask, _)| ask)
-            })
-            .flat_map(&mut settlement_pushes)
-            .collect();
-    }
-
     if method == "ask.append_context" {
         // A repeated append wrote nothing, and the phone was already told
         // about the entry it repeats.
@@ -826,20 +804,6 @@ where
             if result.get("ok").and_then(serde_json::Value::as_bool) == Some(true) =>
         {
             result.get("request").cloned()
-        }
-        "ask.mark_auto_proceeded" if result.as_bool() == Some(true) => params
-            .get("requestID")
-            .and_then(serde_json::Value::as_str)
-            .and_then(&mut get_ask)
-            .and_then(|ask| serde_json::to_value(ask).ok()),
-        "ask.mark_canceled_by_request_id"
-            if result.get("ok").and_then(serde_json::Value::as_bool) == Some(true) =>
-        {
-            params
-                .get("requestID")
-                .and_then(serde_json::Value::as_str)
-                .and_then(&mut get_ask)
-                .and_then(|ask| serde_json::to_value(ask).ok())
         }
         _ => None,
     };
@@ -912,7 +876,13 @@ where
         return Vec::new();
     }
 
-    settlement_pushes(ask)
+    let has_visible_banner = [PushKind::Delivery, PushKind::ThreadUpdate]
+        .into_iter()
+        .any(|kind| has_accepted_push(&ask.request_id, kind));
+    if !has_visible_banner {
+        return Vec::new();
+    }
+    settlement_transitions(ask)
 }
 
 /// How one phone's push is sealed. Production uses the vault-backed Auth-mode

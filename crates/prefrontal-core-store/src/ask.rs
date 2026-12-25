@@ -3463,10 +3463,6 @@ impl AskStore for AlfonsoCoreStore {
             .map_err(AskStoreError::from)
     }
 
-    fn clear_answer(&self, id: &str) -> Result<(), AskStoreError> {
-        self.clear_answer_at_revision(id, None).map(|_| ())
-    }
-
     fn mark_consumed(&self, id: &str, consumed_at: i64) -> Result<bool, AskStoreError> {
         self.mark_consumed_by(id, consumed_at, None)
     }
@@ -3480,15 +3476,6 @@ impl AskStore for AlfonsoCoreStore {
         self.mark_consumed_by_at_revision(id, consumed_at, claimant, None)
     }
 
-    fn clear_consumed_by(&self, id: &str, claimant: &str) -> Result<(), AskStoreError> {
-        self.clear_consumed_by_at_revision(id, claimant, None)
-            .map(|_| ())
-    }
-
-    fn clear_consumed(&self, id: &str) -> Result<(), AskStoreError> {
-        self.clear_consumed_at_revision(id, None).map(|_| ())
-    }
-
     fn mark_auto_proceeded(&self, id: &str, at: i64) -> Result<bool, AskStoreError> {
         self.mark_auto_proceeded_at_revision(id, at, None)
             .map(|snapshot| snapshot.is_some())
@@ -3496,17 +3483,6 @@ impl AskStore for AlfonsoCoreStore {
 
     fn clear_auto_proceeded(&self, id: &str) -> Result<(), AskStoreError> {
         self.clear_auto_proceeded_at_revision(id, None).map(|_| ())
-    }
-
-    fn reassign_owner(&self, id: &str, new_owner: &str) -> Result<(), AskStoreError> {
-        self.with_board_input(|c| {
-            c.execute(
-                "UPDATE ask_requests SET owner_instance_id = ?1 WHERE request_id = ?2",
-                params![new_owner, id],
-            )?;
-            Ok(())
-        })
-        .map_err(err)
     }
 
     fn resolve_user_ask(
@@ -3579,24 +3555,6 @@ impl AskStore for AlfonsoCoreStore {
         .map_err(err)
     }
 
-    fn mark_canceled_by_request_id(
-        &self,
-        request_id: &str,
-        canceled_at: i64,
-    ) -> Result<(), AskStoreError> {
-        self.with_board_input(|c| {
-            c.execute(
-                "UPDATE ask_requests SET canceled_at = ?1,
-                    resolution_at = MAX(?1, COALESCE(answered_at, 0), COALESCE(auto_proceeded_at, 0))
-                 WHERE request_id = ?2 AND consumed_at IS NULL AND canceled_at IS NULL",
-                params![canceled_at, request_id],
-            )?;
-            crate::policy_domain::forget_closed_policy_park_conn(c, request_id)?;
-            Ok(())
-        })
-        .map_err(err)
-    }
-
     fn mark_pending_canceled_by_request_id(
         &self,
         request_id: &str,
@@ -3628,47 +3586,6 @@ impl AskStore for AlfonsoCoreStore {
             }
             tx.commit_input()?;
             Ok(ask)
-        })
-        .map_err(err)
-    }
-
-    fn mark_renudged(
-        &self,
-        ids: &[String],
-        nudged_at: i64,
-        delivered: bool,
-    ) -> Result<(), AskStoreError> {
-        let unique: Vec<&String> = {
-            let mut seen = std::collections::HashSet::new();
-            ids.iter()
-                .filter(|s| !s.is_empty() && seen.insert(s.as_str()))
-                .collect()
-        };
-        if unique.is_empty() {
-            return Ok(());
-        }
-        self.with_board_input(|c| {
-            let placeholders = unique.iter().map(|_| "?").collect::<Vec<_>>().join(", ");
-            // ALWAYS advance last_renudged_at (the per-parent DEBOUNCE anchor: else a transient
-            // delivery failure would re-attempt every tick, ignoring the min interval). Increment
-            // renudge_attempts (the dead-parent CANCEL cap) ONLY when the nudge was DELIVERED, so
-            // a never-sent reminder cannot exhaust the cap and cancel a live parent's ask.
-            // COALESCE-guard the increment: the column is NOT NULL DEFAULT 0 today (so NULL is
-            // unreachable), but COALESCE makes the cap robust to any future schema drift that could
-            // admit a NULL: SQLite's NULL + 1 = NULL would silently freeze the cap and strand a
-            // child awaiting a dead parent forever.
-            let attempts_expr = if delivered { "COALESCE(renudge_attempts, 0) + 1" } else { "renudge_attempts" };
-            let sql = format!(
-                "UPDATE ask_requests SET last_renudged_at = ?, renudge_attempts = {attempts_expr}
-                 WHERE request_id IN ({placeholders}) AND answered_at IS NULL AND canceled_at IS NULL"
-            );
-            let mut bind: Vec<SqlValue> = Vec::with_capacity(unique.len() + 1);
-            bind.push(SqlValue::Integer(nudged_at));
-            for id in &unique {
-                bind.push(SqlValue::Text((*id).clone()));
-            }
-            c.execute(&sql, rusqlite::params_from_iter(bind.iter()))?;
-            Ok(())
         })
         .map_err(err)
     }
@@ -4000,7 +3917,7 @@ mod tests {
             .persist_answer("owner-loop-answered", "done", 4_000)
             .unwrap();
         store
-            .mark_canceled_by_request_id("owner-loop-canceled", 4_000)
+            .mark_pending_canceled_by_request_id("owner-loop-canceled", 4_000)
             .unwrap();
         store
             .mark_auto_proceeded("owner-loop-proceeded", 4_000)
@@ -4538,15 +4455,6 @@ impl AlfonsoCoreStore {
             .map(|_| ())
         })
         .map_err(err)
-    }
-
-    pub fn mark_answer_delivered_by(
-        &self,
-        id: &str,
-        at: i64,
-        claimant: &str,
-    ) -> Result<bool, AskStoreError> {
-        self.mark_answer_delivered_by_at_revision(id, at, claimant, None)
     }
 }
 

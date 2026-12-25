@@ -203,7 +203,7 @@ pub(crate) fn assert_tools<'a>(names: impl IntoIterator<Item = &'a str>, role: &
 
 #[test]
 fn builtin_prefixes_without_catalog_roles_match_the_recorded_baseline() {
-    // These four fixtures preserve the old, hand-written schemas. Pin the live
+    // These fixtures preserve the old, hand-written schemas. Pin the live
     // derived-contract bytes separately so neither baseline has to be rewritten.
     let derived = [
         (
@@ -217,10 +217,6 @@ fn builtin_prefixes_without_catalog_roles_match_the_recorded_baseline() {
         (
             "sidekick.gather",
             "2e55563b6efae8f23ccf8504ba01f5c18a26c6f10c78b89f64f77cad7a8ad733",
-        ),
-        (
-            "wake.author",
-            "f4c3fe768ba0a177918d816c6aeb7a0865e8dbc40b24f2168d3464c9058e4224",
         ),
     ];
     let mut mismatches = Vec::new();

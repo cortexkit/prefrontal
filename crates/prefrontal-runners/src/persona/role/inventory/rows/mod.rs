@@ -10,4 +10,3 @@ pub mod sidekick_reader_reviewer;
 pub mod spec_aggregator;
 pub mod spec_gather;
 pub mod spec_member;
-pub mod wake_author;

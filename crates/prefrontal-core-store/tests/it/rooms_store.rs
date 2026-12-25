@@ -9,14 +9,14 @@ use prefrontal_core::manager::task_record::RecordTaskInput;
 use prefrontal_core::rooms::RoomEventAuthor;
 use prefrontal_core::rooms::{
     board_room_id, framed_room_effect_id, AckRoomInput, AdjournRoomInput, AgendaAdvanceInput,
-    BoardAskOutcome, BoardDetailInput, BoardDetailOutcome, BoardEnforcementCountersInput,
-    BoardLane, BoardLaneElement, BoardLaneItemState, BoardLaneRefState, BoardPostInput,
-    BoardPostOutcome, BoardRetireInput, BoardStateInput, BoardUpdateInput, BoardWriteLane,
-    CreateRoomInput, EnterRoomInput, GrantStageInput, InviteRoomInput, JoinPolicy, LeaveRoomInput,
-    PollCloseInput, PollOpenInput, PollVoteInput, RaiseQueueEntry, ReadRoomInput,
-    ReleaseStageInput, RoomActionItem, RoomDecision, RoomEventKind, RoomIdentity, RoomInviteeInput,
-    RoomKind, RoomMemberRecord, RoomMinutes, RoomPostInput, RoomRsvp, RoomSignalInput, RoomState,
-    RoomStore, RoomStoreError, RoomStoreErrorCode, RsvpRoomInput, SignalKind, StartPolicy,
+    BoardDetailInput, BoardDetailOutcome, BoardEnforcementCountersInput, BoardLane,
+    BoardLaneElement, BoardLaneItemState, BoardLaneRefState, BoardPostInput, BoardPostOutcome,
+    BoardRetireInput, BoardStateInput, BoardUpdateInput, BoardWriteLane, CreateRoomInput,
+    EnterRoomInput, GrantStageInput, InviteRoomInput, JoinPolicy, LeaveRoomInput, PollCloseInput,
+    PollOpenInput, PollVoteInput, RaiseQueueEntry, ReadRoomInput, ReleaseStageInput,
+    RoomActionItem, RoomDecision, RoomEventKind, RoomIdentity, RoomInviteeInput, RoomKind,
+    RoomMemberRecord, RoomMinutes, RoomPostInput, RoomRsvp, RoomSignalInput, RoomState, RoomStore,
+    RoomStoreError, RoomStoreErrorCode, RsvpRoomInput, SignalKind, StartPolicy,
     DEFAULT_ADJOURN_DEADLINE_MS, DEFAULT_STAGE_TIMEOUT_MS, MINUTES_MAX_BYTES, POST_TEXT_MAX_BYTES,
     SIGNAL_NOTE_MAX_BYTES,
 };
@@ -63,12 +63,6 @@ trait BoardFixture {
         owner: &RoomIdentity,
         input: &BoardPostInput,
     ) -> Result<BoardPostOutcome, RoomStoreError>;
-    fn ask_on_board(
-        &self,
-        owner: &RoomIdentity,
-        input: &RecordAskInput,
-        send: &str,
-    ) -> Result<BoardAskOutcome, RoomStoreError>;
     fn read_board(
         &self,
         owner: &RoomIdentity,
@@ -95,16 +89,6 @@ impl BoardFixture for AlfonsoCoreStore {
     ) -> Result<BoardPostOutcome, RoomStoreError> {
         self.board_owner_post(owner, input)
             .map(|value| serde_json::from_value(value).unwrap())
-    }
-
-    fn ask_on_board(
-        &self,
-        owner: &RoomIdentity,
-        input: &RecordAskInput,
-        send: &str,
-    ) -> Result<BoardAskOutcome, RoomStoreError> {
-        let fingerprint = serde_json::to_string(input).unwrap();
-        self.board_owner_ask(owner, input, send, &fingerprint, input.asked_at.unwrap())
     }
 
     fn read_board(
@@ -137,7 +121,7 @@ impl BoardFixture for AlfonsoCoreStore {
         owner: &RoomIdentity,
         input: &BoardDetailInput,
     ) -> Result<BoardDetailOutcome, RoomStoreError> {
-        self.board_agent_detail(&board_agent(self, owner), input)
+        self.board_agent_show_detail(owner, input, 1_100)
     }
 }
 
@@ -5062,9 +5046,7 @@ fn board_wire_contract_is_pinned_to_the_vendored_fixtures() {
         wait_until: Some(1_784_412_000_000),
         effective_autonomy: 0.5,
     });
-    let asked = store
-        .ask_on_board(&owner, &ask_input, "fixture-ask")
-        .unwrap();
+    let asked = store.record(&ask_input).unwrap();
 
     let state = serde_json::to_value(
         store
@@ -5111,7 +5093,7 @@ fn board_wire_contract_is_pinned_to_the_vendored_fixtures() {
     }
     let mut expected_pending = pending_ask.clone();
     expected_pending.as_object_mut().unwrap().remove("$case");
-    expected_pending["blockId"] = serde_json::json!(asked.block_id);
+    expected_pending["blockId"] = serde_json::json!(format!("ask-{}", asked.request_id));
     let actual_pending = state["blocks"]
         .as_array()
         .unwrap()
@@ -5144,7 +5126,7 @@ fn board_wire_contract_is_pinned_to_the_vendored_fixtures() {
     .unwrap();
     let mut expected_answered = cases[3].clone();
     expected_answered.as_object_mut().unwrap().remove("$case");
-    expected_answered["blockId"] = serde_json::json!(asked.block_id);
+    expected_answered["blockId"] = serde_json::json!(format!("ask-{}", asked.request_id));
     let actual_answered = answered_state["blocks"]
         .as_array()
         .unwrap()
@@ -8324,27 +8306,21 @@ fn board_send_id_projection_refuses_replays_and_has_a_real_unique_index() {
 }
 
 #[test]
-fn board_ask_is_atomic_deduped_and_answer_state_is_a_read_time_join() {
+fn an_asks_answer_state_on_the_board_is_a_read_time_join() {
     let (_dir, _db, store) = fresh_store("board-ask");
     let owner = seed_board_owner(&store, "board-ask-owner");
     let input = board_ask_input(&owner.session_id, "ask-board-1", 3_000);
-    let asked = store.ask_on_board(&owner, &input, "ask-send-1").unwrap();
-    assert_eq!(
-        store.ask_on_board(&owner, &input, "ask-send-1").unwrap(),
-        asked
-    );
+    let asked = store.record(&input).unwrap();
     let before = store
         .read_board(&owner, &BoardStateInput::default())
         .unwrap();
     assert_eq!(before.blocks.len(), 1);
-    assert_eq!(before.blocks[0].block_id, asked.block_id);
+    assert_eq!(
+        before.blocks[0].block_id,
+        format!("ask-{}", asked.request_id)
+    );
     assert_eq!(before.blocks[0].props["status"], "pending");
     let head_before_answer = before.served_seq;
-    let pending_health = store
-        .board_agent_health(&board_agent(&store, &owner))
-        .unwrap();
-    assert_eq!(pending_health.open_asks.len(), 1);
-    assert_eq!(pending_health.open_asks[0].request_id, asked.request_id);
 
     store
         .persist_answer(&asked.request_id, "Proceed", 3_100)
@@ -8355,21 +8331,6 @@ fn board_ask_is_atomic_deduped_and_answer_state_is_a_read_time_join() {
     assert_eq!(after.served_seq, head_before_answer);
     assert_eq!(after.blocks[0].props["answer"], "Proceed");
     assert_eq!(after.blocks[0].props["status"], "answered");
-    assert!(store
-        .board_agent_health(&board_agent(&store, &owner))
-        .unwrap()
-        .open_asks
-        .is_empty());
-
-    let other_owner = seed_board_owner(&store, "board-ask-collision-owner");
-    let collision = board_ask_input(&other_owner.session_id, "ask-board-1", 3_200);
-    assert!(store
-        .ask_on_board(&other_owner, &collision, "ask-send-collision")
-        .is_err());
-    assert!(store
-        .get_room(&board_room_id(&other_owner))
-        .unwrap()
-        .is_none());
 }
 
 #[test]
@@ -8473,10 +8434,12 @@ fn board_question_leaks_fail_closed_without_primary_evidence() {
         .unwrap();
     let accepted = store.board_owner_counters(&owner, &input).unwrap();
     assert!(accepted.question_leak_recorded);
-    let health = store.board_agent_health("ag_rung_gate").unwrap();
-    assert_eq!(health.head_seq, accepted.seq);
+    let board = store
+        .read_board(&owner, &BoardStateInput::default())
+        .unwrap();
+    assert_eq!(board.served_seq, accepted.seq);
     assert_eq!(
-        health.health_block.unwrap()["rung2Counters"]["turnFinalQuestionsWithoutAsk"],
+        board.health.props["rung2Counters"]["turnFinalQuestionsWithoutAsk"],
         1
     );
 }

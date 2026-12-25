@@ -41,8 +41,7 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
     ];
     // Multiple targets at the lane builder describe its shared parent and
     // each lane. Retry and revalidation builders replay the consumer from a
-    // stored task's routing record. Legacy names can remain in stored records;
-    // core_oneshot_route_input forwards its caller's argument.
+    // stored task's routing record. Legacy names can remain in stored records.
     let migrations = [
         // Probe routing was introduced under its rooted name, so its old and
         // new names are the same.
@@ -85,11 +84,6 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
             "athena.gather",
             "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt",
             prefrontal_core::module_name!(".athena.gather"),
-        ),
-        (
-            "core",
-            "crates/prefrontal-core-module/src/manager_runtime.rs:author_wake_plan",
-            prefrontal_core::module_name!(".wake"),
         ),
         (
             "sidekick",
@@ -201,7 +195,6 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         "crates/prefrontal-core-module/src/scenario_routing.rs:select_scenario_route",
         "crates/prefrontal-runners/src/llm_runner_consumer/service_items.rs:routing_select_input",
         "crates/prefrontal-runners/src/llm_runner_consumer/continuation_account.rs:revalidate_worker_account",
-        "crates/prefrontal-core-module/src/manager_runtime.rs:core_oneshot_route_input",
         "crates/prefrontal-runners/src/routing_cooldown.rs:select_pinned_route",
         "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_pin_only",
         "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_reporting_pin",
@@ -231,7 +224,7 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         "the census must contribute routing sites"
     );
     for site in &sites {
-        let origin = [":input:", ":oneshot:", ":send:", ":consumer:"]
+        let origin = [":input:", ":send:", ":consumer:"]
             .iter()
             .filter_map(|marker| site.find(marker))
             .min()

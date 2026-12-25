@@ -1,28 +1,12 @@
-//! Only the supervised harness may recheck and settle core's issued deliveries.
+//! Only the supervised harness may settle core's issued deliveries.
 use prefrontal_core_store::harness_delivery::Callback;
-use prefrontal_core_store::{AlfonsoCoreStore, DeliveryCurrentness};
-use serde::Deserialize;
+use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
 use subc_protocol::{ErrorBody, Principal};
 
-pub const STILL_CURRENT: &str = "delivery.still_current";
 pub const RECEIPT: &str = "delivery.receipt";
 pub fn handles(method: &str) -> bool {
-    matches!(method, STILL_CURRENT | RECEIPT)
-}
-
-#[derive(Deserialize)]
-struct CurrentRequest {
-    effect_id: String,
-    session: String,
-    class: CurrentClass,
-}
-#[derive(Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum CurrentClass {
-    Steer,
-    Queue,
-    SystemNotice,
+    method == RECEIPT
 }
 
 pub fn dispatch(
@@ -36,32 +20,10 @@ pub fn dispatch(
     {
         return Err(ErrorBody::new(
             "unauthorized_caller",
-            "only the reserved harness module may recheck or settle deliveries",
+            "only the reserved harness module may settle deliveries",
         ));
     }
     match method {
-        STILL_CURRENT => {
-            let r: CurrentRequest = serde_json::from_value(params)
-                .map_err(|e| ErrorBody::new("invalid_request", e.to_string()))?;
-            let _class = r.class;
-            let current = store
-                .delivery_still_current(&r.effect_id, &r.session, now)
-                .map_err(|e| ErrorBody::new("store_error", e))?;
-            match current {
-                DeliveryCurrentness::Current => Ok(json!({"current":true})),
-                DeliveryCurrentness::UnknownEffect => Err(ErrorBody::new(
-                    "unknown_effect",
-                    "core never issued this effect id",
-                )),
-                DeliveryCurrentness::Withdrawn => Ok(json!({"current":false,"reason":"withdrawn"})),
-                DeliveryCurrentness::Superseded => {
-                    Ok(json!({"current":false,"reason":"superseded"}))
-                }
-                DeliveryCurrentness::SessionGone => {
-                    Ok(json!({"current":false,"reason":"session_gone"}))
-                }
-            }
-        }
         RECEIPT => {
             let callback: Callback = serde_json::from_value(params)
                 .map_err(|e| ErrorBody::new("invalid_request", e.to_string()))?;
@@ -80,7 +42,7 @@ mod tests {
     use prefrontal_core::effects::{store::EffectStore, types::RecordIntentInput};
 
     #[test]
-    fn only_reserved_harness_carrier_can_recheck_or_settle() {
+    fn only_reserved_harness_carrier_can_settle() {
         let dir = prefrontal_core_store::ScratchDir::new("harness-delivery-ops");
         let store =
             prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
@@ -107,19 +69,6 @@ mod tests {
         let harness = Principal::Reserved {
             module_id: crate::flow_relay::HARNESS_MODULE_ID.into(),
         };
-        let query = json!({"effect_id":"live","session":"session","class":"system_notice"});
-        assert_eq!(
-            dispatch(&store, Some(&harness), STILL_CURRENT, query.clone(), 200).unwrap(),
-            json!({"current":true})
-        );
-        let mut unknown = query.clone();
-        unknown["effect_id"] = json!("unknown");
-        assert_eq!(
-            dispatch(&store, Some(&harness), STILL_CURRENT, unknown, 200)
-                .unwrap_err()
-                .code,
-            "unknown_effect"
-        );
         let native: Value = serde_json::from_str(include_str!(
             "../../prefrontal-core-store/src/harness_delivery/fixtures/landed_native.json"
         ))
@@ -132,23 +81,21 @@ mod tests {
             Some(Principal::Unverified),
             Some(Principal::Direct),
         ] {
-            for (method, mut request) in [(STILL_CURRENT, query.clone()), (RECEIPT, native.clone())]
-            {
-                request["principal"] = json!("thalamus-harness");
-                assert_eq!(
-                    dispatch(&store, caller.as_ref(), method, request, 200)
-                        .unwrap_err()
-                        .code,
-                    "unauthorized_caller"
-                );
-            }
+            let mut request = native.clone();
+            request["principal"] = json!("thalamus-harness");
+            assert_eq!(
+                dispatch(&store, caller.as_ref(), RECEIPT, request, 200)
+                    .unwrap_err()
+                    .code,
+                "unauthorized_caller"
+            );
         }
         assert_eq!(
             dispatch(&store, Some(&harness), RECEIPT, native, 200)
                 .unwrap_err()
                 .code,
             "unknown_effect",
-            "the reserved harness passes admission for callbacks too"
+            "the reserved harness passes admission"
         );
     }
 }

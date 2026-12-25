@@ -331,7 +331,7 @@ impl ManagerRuntime {
             .map(Target::Head)
             .chain(workers.into_iter().filter_map(|task| {
                 if task.task_state.as_deref() != Some("running")
-                    || !crate::work_run_state::worker_substrate(&task).is_llm_runner()
+                    || !crate::work_run_state::runs_on_llm_runner(&task)
                 {
                     return None;
                 }

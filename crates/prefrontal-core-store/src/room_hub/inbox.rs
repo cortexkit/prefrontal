@@ -331,6 +331,9 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Gives a held room up as damaged. No operation does it any more; tests use
+    /// it to reach a room that needs a repair.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn hub_room_release_held(&self, room_id: &str, now: i64) -> Result<bool, CoreStoreError> {
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;

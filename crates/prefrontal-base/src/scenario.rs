@@ -1,23 +1,14 @@
-//! Operator-driven inputs for isolated runner-head trials.
+//! Limits on a scenario probe, an agent session started for scripted trials, and
+//! the message core itself sends to check that a runner works.
 
 use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
 use cortexkit_role_agent_inbox::read::ItemState;
-use prefrontal_core::ask::AskRequest;
 use prefrontal_core_store::inbox::{InboxItem, InboxTarget};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use crate::inbox::{family_a::CoreTemplates, render};
-
-pub const OP_DELIVER: &str = "scenario.deliver";
-pub const OP_CALLS: &str = "scenario.calls";
-pub const OP_RESET: &str = "scenario.reset";
-pub const OP_ROOM: &str = "scenario.room";
-
-pub fn handles(method: &str) -> bool {
-    matches!(method, OP_DELIVER | OP_CALLS | OP_RESET | OP_ROOM)
-}
 
 /// Narrows the plan of a scenario probe: an agent session started with
 /// `probe: true` for scripted trials, whose acting tool calls core records
@@ -92,7 +83,7 @@ pub fn scope_is_probe(
 /// The workspace an agent belongs to. A head's row stores no workspace (or its
 /// own project id), so heads take their project's placement; agents without a
 /// project keep the workspace stored on their row.
-pub fn placement_workspace(
+fn placement_workspace(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     agent: &prefrontal_core_store::agent_registry::AgentRow,
 ) -> Result<Option<String>, ErrorBody> {
@@ -182,173 +173,23 @@ impl Auth {
                 .with_detail(serde_json::json!({"field":"auth.pool"}))
         })
     }
-
-    pub fn is_valid(&self) -> bool {
-        [&self.method]
-            .into_iter()
-            .chain(self.account.iter())
-            .chain(self.pool.iter())
-            .chain(self.credential_id.iter())
-            .all(|value| !value.trim().is_empty())
-    }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Deliver {
-    pub agent_id: String,
-    pub kind: String,
-    pub fields: Value,
-    pub mode: Option<String>,
-}
-
-impl Deliver {
-    pub fn decode(params: Value) -> Result<Self, ErrorBody> {
-        let request: Self = serde_json::from_value(params).map_err(|_| refuse("invalid_params"))?;
-        if request.agent_id.trim().is_empty()
-            || request.mode.as_deref().is_some_and(|mode| mode != "steer")
-        {
-            return Err(refuse("invalid_params"));
-        }
-        Ok(request)
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Text {
-    text: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ResultFields {
-    title: String,
-    outcome: String,
-    summary: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Question {
-    title: String,
-    question: String,
-    options: Vec<String>,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Answer {
-    question: String,
-    answer: String,
-}
-
-fn fields<T: serde::de::DeserializeOwned>(value: &Value) -> Result<T, ErrorBody> {
-    serde_json::from_value(value.clone()).map_err(|_| refuse("invalid_params"))
-}
-
-pub fn memory_ask(
-    id: &str,
-    question: &str,
-    options: &[String],
-    answer: Option<&str>,
-) -> AskRequest {
-    serde_json::from_value(json!({
-        "requestID":id, "purpose":"general", "recipientKind":if answer.is_some() {"user"} else {"parent_session"},
-        "askerSessionID":"scenario-worker", "taskID":"scenario-worker", "question":question,
-        "options":options.iter().map(|label|json!({"label":label})).collect::<Vec<_>>(),
-        "answerKind":"free_form", "urgency":"normal", "blocking":answer.is_none(), "askedAt":0,
-        "answer":answer,
-    })).expect("in-memory scenario ask has the shared ask shape")
-}
-
-/// These items exist only in memory. They pass through the same template and
-/// bundle renderers as claimed inbox items, without making work or ask rows.
-pub fn item(request: &Deliver, id: &str) -> Result<InboxItem, ErrorBody> {
-    let mut source = json!({});
-    let (family, content) = match request.kind.as_str() {
-        "person" => {
-            let fields: Text = fields(&request.fields)?;
-            (
-                "user_message",
-                Content::template(
-                    "user_message.input.v1",
-                    json!({"text":fields.text}).as_object().unwrap().clone(),
-                ),
-            )
-        }
-        "worker_result" => {
-            let fields: ResultFields = fields(&request.fields)?;
-            let payload = json!({"source_task_id":"scenario-worker", "source_work_item_id":id,
-                "source_work_item_title":fields.title, "outcome":fields.outcome});
-            let text = format!(
-                "{}\n{}",
-                crate::delivery::worker_completion_header(
-                    "scenario-worker",
-                    "finished",
-                    &fields.outcome
-                ),
-                fields.summary
-            );
-            (
-                "worker_completion",
-                Content::template(
-                    prefrontal_core_store::inbox::WORKER_COMPLETION_TEMPLATE,
-                    json!({"text":text, "payload":payload})
-                        .as_object()
-                        .unwrap()
-                        .clone(),
-                ),
-            )
-        }
-        "worker_question" => {
-            let fields: Question = fields(&request.fields)?;
-            let mut ask = memory_ask(id, &fields.question, &fields.options, None);
-            ask.task_id = Some(fields.title);
-            let text = prefrontal_core_store::inbox::render_worker_question(&ask, id, "", false);
-            (
-                "ask_wake",
-                Content::template(
-                    "ask_wake.question.v1",
-                    json!({"text":text}).as_object().unwrap().clone(),
-                ),
-            )
-        }
-        "reminder" => {
-            let fields: Text = fields(&request.fields)?;
-            (
-                "parent_question_reminder",
-                Content::template(
-                    "parent_question_reminder.reminder.v1",
-                    json!({"text":fields.text}).as_object().unwrap().clone(),
-                ),
-            )
-        }
-        "ask_answer" => {
-            let fields: Answer = fields(&request.fields)?;
-            let ask = memory_ask(id, &fields.question, &[], Some(&fields.answer));
-            let text = prefrontal_core_store::inbox::render_ask_answer(&ask);
-            (
-                "user_answer",
-                Content::template(
-                    "user_answer.answer.v1",
-                    json!({"text":text}).as_object().unwrap().clone(),
-                ),
-            )
-        }
-        _ => return Err(refuse("scenario_unknown_kind")),
-    };
-    source["scenario"] = json!(id);
-    Ok(InboxItem {
+/// A message in the person's name for `agent_id`, which exists only in memory. It
+/// passes through the same template and bundle renderers as a claimed inbox item.
+pub fn person_item(agent_id: &str, text: &str, id: &str) -> InboxItem {
+    let content = Content::template(
+        "user_message.input.v1",
+        json!({"text":text}).as_object().unwrap().clone(),
+    );
+    InboxItem {
         item_id: id.into(),
         insert_seq: 0,
-        principal: if family == "user_message" || family == "user_answer" {
-            "user"
-        } else {
-            "core"
-        }
-        .into(),
-        delegated_source: family.into(),
-        target: InboxTarget::Head(request.agent_id.clone()),
-        family: family.into(),
-        source,
+        principal: "user".into(),
+        delegated_source: "user_message".into(),
+        target: InboxTarget::Head(agent_id.into()),
+        family: "user_message".into(),
+        source: json!({"scenario":id}),
         body_cleared: false,
         dnd_exempt: false,
         notice: Notice::new(id, content, Attention::Wake),
@@ -362,11 +203,10 @@ pub fn item(request: &Deliver, id: &str) -> Result<InboxItem, ErrorBody> {
         read_at_ms: None,
         created_at_ms: 0,
         terminal_at_ms: None,
-    })
+    }
 }
 
 pub fn send(
-    request: &Deliver,
     item: &InboxItem,
     send_id: &str,
     harness: &str,
@@ -388,11 +228,7 @@ pub fn send(
         &item.source,
         item.notice.attention,
     ) {
-        send["_core_inbox_delivery"] = json!(if request.mode.as_deref() == Some("steer") {
-            "h"
-        } else {
-            group.marker()
-        });
+        send["_core_inbox_delivery"] = json!(group.marker());
     }
     Ok(send)
 }

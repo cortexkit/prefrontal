@@ -172,30 +172,6 @@ pub fn newest_assistant_provider_quota(
     parse_host_rate_limit_text(&text)
 }
 
-/// Three-valued classification of a finalized task's daemon-created OpenCode session.
-///
-/// A store read error must not share a verdict with authoritative absence: the sweep
-/// persists `AlreadyGone` from `NotWorker`, and that disposition is never reselected.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FinalizedWorkerSession {
-    Worker(String),
-    NotWorker,
-    Unknown(String),
-}
-
-/// Outcome of attempting to record a finalized-worker abort intent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FinalizedWorkerSessionClose {
-    NotWorker,
-    /// The session-to-task read failed, so it is unknown whether the session is a worker.
-    Unknown(String),
-    /// The session is a worker, but no live provider can carry the abort right now.
-    NoLiveOwner,
-}
-
-/// Host-probe result for one finalized worker session. `Unknown` must not stamp a
-/// terminal disposition: the due query already reselects undisposed rows.
-
 #[macro_export]
 macro_rules! worker_liveness_items {
     () => {
@@ -205,9 +181,6 @@ macro_rules! worker_liveness_items {
         use $crate::worker_liveness::service_items::committed_idle_finalize_generation_advanced;
         use $crate::worker_liveness::service_items::committed_idle_finalize_has_durable_stale_probe;
         use $crate::worker_liveness::service_items::committed_idle_finalize_state;
-        use $crate::worker_liveness::service_items::completed_undeclared_action;
-        use $crate::worker_liveness::service_items::completed_undeclared_decision_probe_with;
-        use $crate::worker_liveness::service_items::completed_undeclared_quiet_elapsed;
         use $crate::worker_liveness::service_items::completed_undeclared_worktree_observation;
         use $crate::worker_liveness::service_items::completed_undeclared_worktree_observation_with;
         use $crate::worker_liveness::service_items::dead_open_assistant_is_sustained;
@@ -216,24 +189,15 @@ macro_rules! worker_liveness_items {
         use $crate::worker_liveness::service_items::newest_assistant_is_open;
         use $crate::worker_liveness::service_items::newest_assistant_message;
         use $crate::worker_liveness::service_items::newest_assistant_recency;
-        use $crate::worker_liveness::service_items::observe_dead_open_assistant;
         #[cfg(test)]
         use $crate::worker_liveness::service_items::pending_tool_busy;
         use $crate::worker_liveness::service_items::pending_tool_busy_without_provider_boundary;
         use $crate::worker_liveness::service_items::pending_tool_suppression_line;
         use $crate::worker_liveness::service_items::probe_liveness_concurrently;
         use $crate::worker_liveness::service_items::progress_last_message_at;
-        use $crate::worker_liveness::service_items::released_silent_stall_state;
         use $crate::worker_liveness::service_items::revival_generation_check_state;
-        use $crate::worker_liveness::service_items::revival_generation_outcome;
-        use $crate::worker_liveness::service_items::revival_wake_recheck;
         pub use $crate::worker_liveness::service_items::run_declaration_block;
-        use $crate::worker_liveness::service_items::silent_stall_action_for_observation;
-        use $crate::worker_liveness::service_items::silent_stall_generation_activity_ms;
-        use $crate::worker_liveness::service_items::silent_stall_generation_resumed;
-        use $crate::worker_liveness::service_items::silent_stall_liveness_disposition;
         use $crate::worker_liveness::service_items::silent_stall_observation_state;
-        use $crate::worker_liveness::service_items::silent_stall_probe_due;
         use $crate::worker_liveness::service_items::silent_stall_release_probe_due;
         use $crate::worker_liveness::service_items::silent_stall_state;
         use $crate::worker_liveness::service_items::stored_message_order;
@@ -259,8 +223,6 @@ macro_rules! worker_liveness_items {
         pub use $crate::worker_liveness::service_items::CommittedDeliveryEvidence;
         use $crate::worker_liveness::service_items::CommittedIdleFinalizeAction;
         use $crate::worker_liveness::service_items::CommittedIdleFinalizeState;
-        use $crate::worker_liveness::service_items::CompletedUndeclaredAction;
-        use $crate::worker_liveness::service_items::CompletedUndeclaredDecisionProbe;
         use $crate::worker_liveness::service_items::CompletedUndeclaredWorktreeObservation;
         use $crate::worker_liveness::service_items::MasonReportRetryEvent;
         pub use $crate::worker_liveness::service_items::PendingToolBusy;
@@ -268,23 +230,17 @@ macro_rules! worker_liveness_items {
         pub use $crate::worker_liveness::service_items::PendingToolIdleArm;
         use $crate::worker_liveness::service_items::RevivalGenerationCheckState;
         use $crate::worker_liveness::service_items::RevivalGenerationOutcome;
-        use $crate::worker_liveness::service_items::RevivalWakeRecheck;
-        use $crate::worker_liveness::service_items::SilentStallAction;
-        use $crate::worker_liveness::service_items::SilentStallLivenessDisposition;
         use $crate::worker_liveness::service_items::SilentStallState;
         use $crate::worker_liveness::service_items::TransportResumeLivenessAction;
         use $crate::worker_liveness::service_items::UnconditionalCompletionSweepGuard;
         use $crate::worker_liveness::service_items::UndeclaredIdleFinalizeAction;
         use $crate::worker_liveness::service_items::UndeclaredIdleFinalizeState;
-        pub use $crate::worker_liveness::service_items::WorkerLivenessConfig;
         pub use $crate::worker_liveness::service_items::WorkerLivenessObservation;
         use $crate::worker_liveness::service_items::WorkerUnresponsiveTrigger;
         pub use $crate::worker_liveness::service_items::COMMITTED_IDLE_FINALIZE_ESCALATION_MS;
         use $crate::worker_liveness::service_items::COMMITTED_IDLE_FINALIZE_PROMPT;
         use $crate::worker_liveness::service_items::DEAD_OPEN_CONSECUTIVE_PROBES;
         use $crate::worker_liveness::service_items::DEAD_OPEN_SUSTAINED_MS;
-        use $crate::worker_liveness::service_items::DEGENERATE_OUTPUT_ACTIVE_WINDOW_MS;
-        use $crate::worker_liveness::service_items::DEGENERATE_OUTPUT_SAMPLE_INTERVAL_MS;
         use $crate::worker_liveness::service_items::FAILURE_DETAIL_STALE_MS;
         use $crate::worker_liveness::service_items::LIVENESS_PROBE_CONCURRENCY;
         #[cfg(test)]
@@ -294,12 +250,7 @@ macro_rules! worker_liveness_items {
         pub use $crate::worker_liveness::service_items::SESSION_ERROR_CONTINUATION_PROMPT;
         use $crate::worker_liveness::service_items::SILENT_HANG_MIN_DURATION_MS;
         use $crate::worker_liveness::service_items::SILENT_HANG_ROUTE_COOLDOWN_MS;
-        use $crate::worker_liveness::service_items::SILENT_STALL_CONSECUTIVE_PROBES;
-        use $crate::worker_liveness::service_items::SILENT_STALL_PROBE_INTERVAL_MS;
         use $crate::worker_liveness::service_items::SILENT_STALL_RELEASE_COOLDOWN_MS;
-        use $crate::worker_liveness::service_items::SILENT_STALL_RESUME_CHECK_MS;
-        use $crate::worker_liveness::service_items::SILENT_STALL_STALE_AFTER_MS;
-        use $crate::worker_liveness::service_items::SILENT_STALL_TERMINALIZE_AFTER_MS;
         use $crate::worker_liveness::service_items::STALL_CONTINUATION_PROMPT;
         use $crate::worker_liveness::service_items::STALL_NUDGE_AFTER_MS;
         use $crate::worker_liveness::service_items::STALL_NUDGE_INTERVAL_MS;
@@ -310,18 +261,6 @@ macro_rules! worker_liveness_items {
         use $crate::worker_liveness::service_items::UNCONDITIONAL_COMPLETION_SWEEP_STALE_MS;
         use $crate::worker_liveness::service_items::UNDECLARED_IDLE_FINALIZE_MAX_NUDGES;
         use $crate::worker_liveness::service_items::WORKER_POST_PROMPT_QUIET_MS;
-
-        /// The finalized-worker reaper shares the recovery cadence, so one stale backlog cannot monopolize
-
-        #[cfg(test)]
-        fn silent_stall_action(
-            config: WorkerLivenessConfig,
-            now: i64,
-            last_activity_ms: i64,
-            state: &SilentStallState,
-        ) -> SilentStallAction {
-            silent_stall_action_for_observation(config, now, last_activity_ms, state, false)
-        }
     };
 }
 

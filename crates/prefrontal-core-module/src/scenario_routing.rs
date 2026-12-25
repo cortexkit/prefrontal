@@ -25,11 +25,9 @@ fn refuse(code: &str) -> ErrorBody {
     ErrorBody::new(code, message)
 }
 
-// Serializes reading, selecting and replacing a probe's stored decision, so a
-// send and a reset never select two decisions for one probe at once. It is
-// held only around that bookkeeping, never across a start, a fresh session or
-// a runner send: those can reach a probe send again (a first send after a
-// start), and a lock held across them deadlocks every later reset and send.
+// Serializes reading, selecting and replacing a probe's stored decision, so two
+// sends never select two decisions for one probe at once. It is held only around
+// that bookkeeping, never across a runner send.
 pub(crate) static ROUTING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn scenario_route_input(
@@ -66,7 +64,7 @@ fn scenario_route_input(
 }
 
 /// Routing names the upstream provider and model; the variant and service tier
-/// the probe was reset with stay unless routing names its own.
+/// the probe has stay unless routing names its own.
 fn use_runner_model(target: &mut Value, runner_model: &Value) {
     let mut model = runner_model.clone();
     for key in ["variant", "service_tier"] {
@@ -77,31 +75,6 @@ fn use_runner_model(target: &mut Value, runner_model: &Value) {
         }
     }
     *target = model;
-}
-
-/// The model a paid-key probe starts on: routing's upstream provider and model
-/// (a pool such as `anthropic-platform` names an `anthropic` model), with the
-/// variant and tier the reset asked for. Broca runs a first send on the plan's
-/// model and refuses it (`plan_model_mismatch`) unless every item that names a
-/// model names the same one, so the plan is composed with this model rather
-/// than patched at send time.
-pub(crate) fn runner_model(
-    route: &Value,
-    requested: &crate::runner_head::ModelRef,
-) -> Result<crate::runner_head::ModelRef, ErrorBody> {
-    let runner = &route["runner_model"];
-    let text = |key: &str| {
-        runner[key]
-            .as_str()
-            .filter(|value| !value.trim().is_empty())
-            .map(str::to_owned)
-    };
-    Ok(crate::runner_head::ModelRef {
-        provider: text("provider").ok_or_else(|| refuse("scenario_routing_invalid"))?,
-        model: text("model").ok_or_else(|| refuse("scenario_routing_invalid"))?,
-        variant: text("variant").or_else(|| requested.variant.clone()),
-        service_tier: requested.service_tier,
-    })
 }
 
 fn selection_error(error: String) -> ErrorBody {
@@ -203,13 +176,11 @@ impl ManagerRuntime {
         if let Some(pool) = route["runner"].get("pool") {
             send["auth"]["pool"] = pool.clone();
         }
-        // A first send carries the plan the probe was reset with, which already
-        // names routing's upstream model (see `runner_model`); it must go out as
-        // stored. A runner that takes the head's model from its plan has had
-        // `model` removed from the send, and the plan's model already names
-        // routing's model with the reset's variant. Writing one back would
-        // override the plan with a model that has no variant. Only a send that
-        // still names its own model has it replaced.
+        // A first send carries the probe's plan, which must go out as stored. A
+        // runner that takes the head's model from its plan has had `model`
+        // removed from the send, and writing one back would override the plan
+        // with a model that has no variant. Only a send that still names its own
+        // model has it replaced.
         if send.get("plan").is_none() && send.get("model").is_some_and(Value::is_object) {
             use_runner_model(&mut send["model"], &route["runner_model"]);
         }

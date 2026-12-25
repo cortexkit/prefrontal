@@ -13,7 +13,7 @@ use base64::Engine;
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core_store::{
     valid_artifact_id, AdoptCommittedAttachment, AlfonsoCoreStore, ArtifactAssociation,
-    ArtifactKind, ArtifactQueryScope, ArtifactRecord, CreateArtifact, ImageDimensions,
+    ArtifactKind, ArtifactRecord, CreateArtifact, ImageDimensions,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -25,22 +25,16 @@ use crate::attachments::ATTACHMENT_CHUNK_BYTES;
 
 pub const OP_CREATE: &str = "artifact.create";
 pub const OP_APPEND: &str = "artifact.append";
-pub const OP_STREAM_STATUS: &str = "artifact.stream_status";
 pub const OP_SEAL: &str = "artifact.seal";
 pub const OP_READ: &str = "artifact.read";
 pub const OP_GET: &str = "artifact.get";
-pub const OP_USAGE: &str = "artifact.usage";
-pub const OP_USAGE_BY_AGENT: &str = "artifact.usage_by_agent";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 8] = [
+pub const OPERATIONS: [(&str, ManagementOperationKind); 5] = [
     (OP_CREATE, ManagementOperationKind::Mutate),
     (OP_APPEND, ManagementOperationKind::Mutate),
-    (OP_STREAM_STATUS, ManagementOperationKind::Query),
     (OP_SEAL, ManagementOperationKind::Mutate),
     (OP_READ, ManagementOperationKind::Query),
     (OP_GET, ManagementOperationKind::Query),
-    (OP_USAGE, ManagementOperationKind::Query),
-    (OP_USAGE_BY_AGENT, ManagementOperationKind::Query),
 ];
 
 pub const DEFAULT_ARTIFACT_MAX_BYTES: i64 = 1024 * 1024 * 1024;
@@ -646,7 +640,6 @@ fn dispatch_at_with_route_authority(
             create_with_provenance(params, store, caller, root, max_bytes, None, maker_module)
         }
         OP_APPEND => append(params, store, caller, root, max_bytes),
-        OP_STREAM_STATUS => stream_status(params, store, caller),
         OP_SEAL => seal(params, store, caller, root),
         OP_READ => read_artifact(
             params,
@@ -663,8 +656,6 @@ fn dispatch_at_with_route_authority(
             paired_phone_operator,
             unresolved_project_binding,
         ),
-        OP_USAGE => usage(params, store, caller),
-        OP_USAGE_BY_AGENT => usage_by_agent(params, store, caller),
         _ => Err(ArtifactOpError::new(
             "unknown_method",
             format!("unknown method '{method}'"),
@@ -1034,8 +1025,8 @@ fn append(
 
     let path = staging_path(root, &record.artifact_id);
     // Creating a stream is a durable row followed by a staging file, and a
-    // process that exits between them leaves a stream `stream_status` advertises
-    // at offset zero whose every append refuses with a missing file, forever and
+    // process that exits between them leaves a stream at
+    // offset zero whose every append refuses with a missing file, forever and
     // with no way to delete it. Finishing that interrupted birth here
     // is safe ONLY while the durable chunk ledger is empty: nothing was ever
     // acknowledged, so there are no bytes to lose. A stream with recorded chunks
@@ -1069,24 +1060,6 @@ fn append(
 #[serde(deny_unknown_fields)]
 struct IdRequest {
     artifact_id: String,
-}
-
-fn stream_status(
-    params: Value,
-    store: &AlfonsoCoreStore,
-    caller: &ArtifactCaller,
-) -> Result<Value, ArtifactOpError> {
-    let request: IdRequest = decode(params)?;
-    validate_id(&request.artifact_id)?;
-    let record = authorized_artifact_write(store, &request.artifact_id, caller)?;
-    if record.kind != ArtifactKind::File {
-        return Err(not_byte_backed(&record.artifact_id));
-    }
-    Ok(json!({
-        "landed_offsets": record.staging_chunks.iter().map(|chunk| chunk.offset).collect::<Vec<_>>(),
-        "next_offset": if record.sealed { record.byte_count.unwrap_or(0) } else { next_stream_offset(&record) },
-        "state": if record.sealed { "sealed" } else { "staging" },
-    }))
 }
 
 fn seal(
@@ -1473,146 +1446,6 @@ pub fn cache_ask_attachment_sha256(
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UsageRequest {
-    project_id: Option<String>,
-    agent_id: Option<String>,
-}
-
-fn usage(
-    params: Value,
-    store: &AlfonsoCoreStore,
-    caller: &ArtifactCaller,
-) -> Result<Value, ArtifactOpError> {
-    let request: UsageRequest = decode(params)?;
-    let scope = query_scope(
-        caller,
-        request.project_id.as_deref(),
-        request.agent_id.as_deref(),
-    )?;
-    let (total_bytes, artifact_count, staging_bytes) = store
-        .artifact_usage_rows(scope, request.agent_id.as_deref())
-        .map_err(ArtifactOpError::store)?;
-    Ok(json!({
-        "total_bytes": total_bytes,
-        "artifact_count": artifact_count,
-        "staging_bytes": staging_bytes,
-    }))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct UsageByAgentRequest {
-    project_id: Option<String>,
-    agent_id: Option<String>,
-    cursor: Option<String>,
-    limit: Option<usize>,
-}
-
-fn usage_by_agent(
-    params: Value,
-    store: &AlfonsoCoreStore,
-    caller: &ArtifactCaller,
-) -> Result<Value, ArtifactOpError> {
-    let request: UsageByAgentRequest = decode(params)?;
-    let limit = page_limit(request.limit)?;
-    let scope = query_scope(
-        caller,
-        request.project_id.as_deref(),
-        request.agent_id.as_deref(),
-    )?;
-    let rows = store
-        .list_artifacts(scope, request.agent_id.as_deref())
-        .map_err(ArtifactOpError::store)?;
-    let mut by_agent = BTreeMap::<String, BTreeMap<String, i64>>::new();
-    for row in rows {
-        if let (Some(digest), Some(byte_count)) = (row.digest, row.byte_count) {
-            by_agent
-                .entry(row.owner_agent_id)
-                .or_default()
-                .entry(digest)
-                .or_insert(byte_count);
-        }
-    }
-    let mut items = by_agent
-        .into_iter()
-        .map(|(agent_id, blobs)| {
-            let bytes: i64 = blobs.values().copied().sum();
-            (agent_id, bytes, blobs.len() as i64)
-        })
-        .collect::<Vec<_>>();
-    items.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    if let Some(cursor) = request.cursor {
-        let (bytes, agent_id) = decode_usage_cursor(&cursor)?;
-        items.retain(|item| item.1 < bytes || (item.1 == bytes && item.0 > agent_id));
-    }
-    let has_more = items.len() > limit;
-    items.truncate(limit);
-    let mut response = Map::new();
-    response.insert(
-        "items".to_string(),
-        Value::Array(
-            items
-                .iter()
-                .map(|(agent_id, bytes, count)| {
-                    json!({ "agent_id": agent_id, "bytes": bytes, "count": count })
-                })
-                .collect(),
-        ),
-    );
-    if has_more {
-        if let Some((agent_id, bytes, _)) = items.last() {
-            response.insert(
-                "next_cursor".to_string(),
-                json!(encode_cursor(json!([bytes, agent_id]))),
-            );
-        }
-    }
-    Ok(Value::Object(response))
-}
-
-fn page_limit(limit: Option<usize>) -> Result<usize, ArtifactOpError> {
-    let limit = limit.unwrap_or(100);
-    if limit == 0 || limit > 500 {
-        return Err(ArtifactOpError::invalid("limit must be between 1 and 500"));
-    }
-    Ok(limit)
-}
-
-fn query_scope<'a>(
-    caller: &'a ArtifactCaller,
-    requested_project: Option<&str>,
-    requested_agent: Option<&str>,
-) -> Result<ArtifactQueryScope<'a>, ArtifactOpError> {
-    match caller.project_id.as_deref() {
-        Some(caller_project) => {
-            if let Some(requested) = requested_project {
-                if requested != caller_project {
-                    return Err(foreign_project(
-                        "inventory",
-                        requested,
-                        Some(caller_project),
-                    ));
-                }
-            }
-            Ok(ArtifactQueryScope::Project(caller_project))
-        }
-        None => {
-            if let Some(requested) = requested_project {
-                return Err(foreign_project("inventory", requested, None));
-            }
-            if requested_agent.is_some_and(|agent| agent != caller.agent_id) {
-                return Err(ArtifactOpError::new(
-                    "artifact_unauthorized",
-                    "a null-project assistant may list only artifacts it owns",
-                ));
-            }
-            Ok(ArtifactQueryScope::Owner(&caller.agent_id))
-        }
-    }
-}
-
 pub fn authorized_artifact(
     store: &AlfonsoCoreStore,
     artifact_id: &str,
@@ -1923,20 +1756,6 @@ fn not_byte_backed(artifact_id: &str) -> ArtifactOpError {
         "artifact_not_byte_backed",
         format!("artifact {artifact_id} is a link and has no readable bytes"),
     )
-}
-
-fn next_stream_offset(record: &ArtifactRecord) -> i64 {
-    let mut expected = 0_i64;
-    for chunk in &record.staging_chunks {
-        if chunk.offset != expected {
-            return expected;
-        }
-        if chunk.byte_count < ATTACHMENT_CHUNK_BYTES {
-            return chunk.offset + chunk.byte_count;
-        }
-        expected = expected.saturating_add(ATTACHMENT_CHUNK_BYTES);
-    }
-    expected
 }
 
 pub fn create_staging_file(root: &Path, artifact_id: &str) -> std::io::Result<()> {
@@ -2286,53 +2105,6 @@ pub fn artifact_store_location() -> PathBuf {
         .join(ARTIFACT_STORE_DIRECTORY)
 }
 
-fn encode_cursor(value: Value) -> String {
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(value.to_string())
-}
-
-fn decode_usage_cursor(cursor: &str) -> Result<(i64, String), ArtifactOpError> {
-    let value = decode_cursor(cursor)?;
-    let values = value
-        .as_array()
-        .filter(|values| values.len() == 2)
-        .ok_or_else(|| {
-            ArtifactOpError::new("artifact_cursor_invalid", "usage cursor is malformed")
-        })?;
-    let bytes = values[0]
-        .as_i64()
-        .filter(|value| *value >= 0)
-        .ok_or_else(|| {
-            ArtifactOpError::new(
-                "artifact_cursor_invalid",
-                "usage cursor bytes are malformed",
-            )
-        })?;
-    let agent_id = values[1]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| {
-            ArtifactOpError::new("artifact_cursor_invalid", "usage cursor agent is malformed")
-        })?;
-    Ok((bytes, agent_id.to_string()))
-}
-
-fn decode_cursor(cursor: &str) -> Result<Value, ArtifactOpError> {
-    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(cursor)
-        .map_err(|_| {
-            ArtifactOpError::new(
-                "artifact_cursor_invalid",
-                "artifact cursor is not valid base64url",
-            )
-        })?;
-    serde_json::from_slice(&bytes).map_err(|_| {
-        ArtifactOpError::new(
-            "artifact_cursor_invalid",
-            "artifact cursor is not valid JSON",
-        )
-    })
-}
-
 fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2678,7 +2450,7 @@ mod tests {
     }
 
     // Creating a stream is a durable row then a staging file. A process that exits
-    // between them leaves a stream `stream_status` advertises at offset zero whose
+    // between them leaves a stream at offset zero whose
     // every append refused forever, with no operation able to delete it. The
     // interrupted birth finishes on the first append, but only while
     // nothing has been acknowledged: a stream with recorded chunks whose file went
@@ -2695,19 +2467,7 @@ mod tests {
         std::fs::remove_file(&staging).unwrap();
         assert!(!staging.exists());
 
-        // The stream still advertises itself as ready for offset zero.
-        let status = dispatch_at(
-            OP_STREAM_STATUS,
-            json!({ "artifact_id": interrupted }),
-            &store,
-            &owner,
-            &root,
-            None,
-        )
-        .unwrap();
-        assert_eq!(status["next_offset"], 0);
-
-        // So the first append must land rather than refuse forever.
+        // The durable row still takes bytes from offset zero, so the first append must land rather than refuse forever.
         let landed = append_bytes(&store, &root, &owner, &interrupted, 0, b"abc");
         assert!(
             landed.is_ok(),
@@ -3262,49 +3022,6 @@ mod tests {
         assert_eq!(load_max_bytes(&store).unwrap(), 1234);
     }
 
-    #[test]
-    fn usage_by_agent_is_paged_and_omits_the_final_cursor() {
-        let (store, root) = rig("usage-by-agent");
-        let caller_a = caller("agent-a", Some("project-a"));
-        let caller_b = caller("agent-b", Some("project-a"));
-        for (owner, content) in [(&caller_a, "YQ=="), (&caller_b, "YmI=")] {
-            dispatch_at(
-                OP_CREATE,
-                json!({
-                    "kind": "file", "title": "x", "mime": "text/plain",
-                    "bytes_b64": content
-                }),
-                &store,
-                owner,
-                &root,
-                Some(100),
-            )
-            .unwrap();
-        }
-        let first = dispatch_at(
-            OP_USAGE_BY_AGENT,
-            json!({ "limit": 1 }),
-            &store,
-            &caller_a,
-            &root,
-            Some(100),
-        )
-        .unwrap();
-        assert_eq!(first["items"].as_array().unwrap().len(), 1);
-        let cursor = first["next_cursor"].as_str().unwrap();
-        let second = dispatch_at(
-            OP_USAGE_BY_AGENT,
-            json!({ "limit": 1, "cursor": cursor }),
-            &store,
-            &caller_a,
-            &root,
-            Some(100),
-        )
-        .unwrap();
-        assert_eq!(second["items"].as_array().unwrap().len(), 1);
-        assert!(second.get("next_cursor").is_none());
-    }
-
     fn committed_upload(
         store: &AlfonsoCoreStore,
         spool_root: &Path,
@@ -3424,29 +3141,6 @@ mod tests {
             mutated.is_ok(),
             "disabling the digest-already-verified recheck must change the named refusal"
         );
-    }
-
-    #[test]
-    fn aggregate_usage_envelope_has_no_items() {
-        let (store, root) = rig("paging");
-        let caller = caller("agent-a", Some("project-a"));
-        for &byte in b"ab" {
-            dispatch_at(
-                OP_CREATE,
-                json!({
-                    "kind": "file", "title": "x", "mime": "text/plain",
-                    "bytes_b64": base64::engine::general_purpose::STANDARD.encode([byte])
-                }),
-                &store,
-                &caller,
-                &root,
-                Some(100),
-            )
-            .unwrap();
-        }
-        let usage = dispatch_at(OP_USAGE, json!({}), &store, &caller, &root, Some(100)).unwrap();
-        assert_eq!(usage.as_object().unwrap().len(), 3);
-        assert!(usage.get("items").is_none());
     }
 
     fn temp_entries(root: &Path) -> Vec<PathBuf> {

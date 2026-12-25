@@ -7,8 +7,6 @@
 //! stall / circuit-breaker / renudge cadences, and boot rehydration. Key ops:
 //!
 //!   - `manager.launch`: record the task and drive it from starting to running.
-//!   - `manager.status`: report the latest event sequence, counts of unsettled intents,
-//!     completing-recovery counts and over-limit slots.
 //!
 //! Diagnostic ops (`crate::diagnostic_ops`) need a build with the `test-support`
 //! feature and `PREFRONTAL_CORE_DIAGNOSTICS=1`. Only the e2e harness uses them.
@@ -95,13 +93,13 @@ use crate::catalog_follower::{read_daemon_catalog_modules, read_daemon_catalog_m
 use crate::clock::now_ms;
 use crate::core_context::ManagerObservable;
 use crate::heap_future::heap_future;
-use crate::llm_runner_consumer::oneshot::{LlmOneshotOutcome, LlmOneshotParams};
 #[cfg(test)]
 use crate::llm_runner_consumer::provider_message::{
     provider_message_from_error, provider_message_from_error_json, sanitize_provider_message,
     spec_merge_attempt_error,
 };
 use crate::op_error::ManagerOpError;
+use crate::persona::wire::AuthenticatedActor;
 use crate::persona_service::PersonaService;
 use crate::reconcile_driver::apply_action;
 use crate::reconcile_driver::ReconcileStep;
@@ -177,7 +175,6 @@ use prefrontal_core::manager::canonical::CanonicalPart;
 #[cfg(test)]
 use prefrontal_core::manager::canonical::MessageOrder;
 #[cfg(test)]
-use prefrontal_core::manager::completion_gate::compute_signals;
 #[cfg(test)]
 use prefrontal_core::manager::completion_gate::CompletionDecision;
 #[cfg(test)]
@@ -223,7 +220,6 @@ use prefrontal_core::rooms::types::{
 use prefrontal_core::rooms::types::{
     CreateRoomInput, JoinPolicy, RoomInviteeInput, RoomMemberRecord, RoomMemberRole, RoomPostInput,
 };
-use prefrontal_core::wake_plan::WakePlan;
 use prefrontal_core::work_graph::store::WorkGraphStore;
 use prefrontal_core::work_graph::types::RescoreWorkItemInput;
 #[cfg(test)]
@@ -233,7 +229,6 @@ use prefrontal_core_store::agent_registry::AgentRole;
 use prefrontal_core_store::agent_registry::AgentRow;
 #[cfg(test)]
 use prefrontal_core_store::agent_registry::ResidenceHarness;
-use prefrontal_core_store::wake_policy::{WakePolicyFilter, WakeScheduleFilter, WakeScopeKind};
 #[cfg(test)]
 use prefrontal_core_store::work_graph_fixtures::spec_test::SeedSpecCampaign as _;
 #[cfg(test)]
@@ -283,7 +278,6 @@ use crate::projects_consumer::{
     build_projects_consumer, ProjectStampError, ProjectStampOutcome, ProjectsConsumer,
     ProjectsRegistryConfig, SessionLivenessEmitter, SessionLivenessState, SharedProjectsConsumer,
 };
-use crate::routing_cooldown::CompletionKind;
 use crate::routing_cooldown::LazyRoutingCooldownRecorder;
 #[cfg(test)]
 use crate::routing_cooldown::PanelMember;
@@ -291,12 +285,9 @@ use crate::routing_cooldown::RouteCooldownRecorder;
 #[cfg(test)]
 use crate::routing_cooldown::RouteCooldownUpdate;
 use crate::routing_cooldown::RouteModelFact;
-use crate::routing_cooldown::RouteSelectInput;
 use crate::routing_cooldown::SelectedRoute;
-use crate::wake_author;
 #[path = "manager_oneshot.rs"]
 mod oneshot;
-use crate::wake_ops::{self, WakeCaller};
 
 #[path = "repository_session.rs"]
 pub(crate) mod repository_session;
@@ -1300,9 +1291,6 @@ pub struct ManagerRuntime {
     /// Parks ready reconcile rows in tests so overlap and join-before-return are observable.
     #[cfg(test)]
     reconcile_tick_hold: Arc<ReconcileTickHold>,
-    /// Optional background_task liveness knobs pushed with concurrency config. Defaults preserve a
-    /// conservative ten-minute probe and twenty-minute-plus-failed-resume terminal floor.
-    worker_liveness_config: Arc<Mutex<WorkerLivenessConfig>>,
     pub(crate) push_sender:
         Arc<crate::push_sender::PushSender<crate::push_sender::SharedPushTransport>>,
     /// Sender keys, phone acknowledgements and Auth-mode sealing for pushes.
@@ -2403,85 +2391,6 @@ pub(crate) struct HealthStoreSnapshot {
     pub(crate) store_error: Option<String>,
 }
 
-struct RuntimeHeadActivityReader(Arc<ManagerRuntime>);
-
-#[async_trait::async_trait]
-impl crate::inbox::activity::HeadActivityReader for RuntimeHeadActivityReader {
-    async fn read(
-        &self,
-        residence: &prefrontal_core_store::inbox::InboxResidence,
-    ) -> Result<crate::inbox::activity::HeadActivityReading, String> {
-        self.read_opencode_status(residence).await
-    }
-}
-
-impl RuntimeHeadActivityReader {
-    async fn read_opencode_status(
-        &self,
-        residence: &prefrontal_core_store::inbox::InboxResidence,
-    ) -> Result<crate::inbox::activity::HeadActivityReading, String> {
-        let server = residence
-            .address
-            .get("server")
-            .and_then(Value::as_str)
-            .ok_or("OpenCode residence has no server")?;
-        let session = residence
-            .address
-            .get("session")
-            .and_then(Value::as_str)
-            .ok_or("OpenCode residence has no session")?;
-        // OpenCode's status map is directory-scoped. Prefer the session's
-        // registered worktree; a provider's launch directory is not evidence
-        // of where this head is idle. A native read needs no plugin channel.
-        let directory = self
-            .0
-            .store
-            .registry_session_directory("opencode", session)
-            .map_err(|error| error.to_string())?
-            .or_else(|| self.0.work.session_directory_for_session(session))
-            .ok_or("OpenCode session directory is unknown")?;
-        crate::inbox::opencode_activity::read_opencode_activity(server, session, &directory).await
-    }
-}
-
-/// Core utility calls use explore reasoning demand (iq) 30. Routing chooses
-/// both model and execution location; the calling head's catalog would describe
-/// a different session.
-fn core_oneshot_route_input(
-    consumer: &str,
-    workload: Option<&str>,
-    exclude_route_keys: Vec<String>,
-) -> RouteSelectInput {
-    RouteSelectInput {
-        project_root: None,
-        tier_consumer: None,
-        service_tier: None,
-        target_agent: "explore".to_string(),
-        consumer: Some(consumer.to_string()),
-        executor: None,
-        workload: workload.map(str::to_string),
-        completion: Some(CompletionKind::FinalText),
-        pin: None,
-        pin_origin: None,
-        pin_fallback: None,
-        requirements: json!({ "iq": 30, "eq": 0 }),
-        available_models: Vec::new(),
-        substrate: None,
-        exclude_route_keys,
-        required_capabilities: None,
-        subscription_keys: Vec::new(),
-        prefer_prompt_cache: false,
-        task_id: None,
-        task_ref: None,
-        parent_session_id: None,
-        send_id: None,
-        concurrency_slots: None,
-    }
-}
-
-#[cfg(test)]
-mod oneshot_consumer_tests;
-
 fn selected_route_model(selected: &SelectedRoute) -> Option<(String, String, Option<String>)> {
     let read_model = |value: &Value| {
         let provider = value
@@ -2875,7 +2784,6 @@ impl ManagerRuntime {
             unbound_launch_timeout_ms: Arc::new(AtomicI64::new(
                 crate::task_lifecycle::worker_visibility::UNBOUND_LAUNCH_TIMEOUT_MS,
             )),
-            worker_liveness_config: Arc::new(Mutex::new(WorkerLivenessConfig::default())),
             push_sender,
             push_auth,
             confirmation_push_locks: Arc::default(),
@@ -3034,6 +2942,7 @@ impl ManagerRuntime {
         Arc::clone(&self.identity_relay.read().expect("identity relay poisoned"))
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn dispatch_agent_registry(
         self: &Arc<Self>,
         method: &str,
@@ -3069,15 +2978,6 @@ impl ManagerRuntime {
                 message: error.message,
             });
         }
-        if method == OP_FLIP_RESIDENCE {
-            if let Some(target) = params["agent_id"].as_str() {
-                require_agent_identity_binding_authority(&self.store, &caller, target, None, None)
-                    .map_err(|error| ManagerOpError {
-                        code: error.code,
-                        message: error.message,
-                    })?;
-            }
-        }
         let transition = crate::agent_registry_ops::head_reader_transition_target(method, &params);
         let _reader_guard = if let Some(agent) = transition.as_deref() {
             let guard = crate::runner_head_refresh::head_lock(agent).await;
@@ -3100,25 +3000,8 @@ impl ManagerRuntime {
                     message: e.message,
                 });
         }
-        let reply = self
-            .dispatch_agent_registry_unpaired(method, params.clone(), caller)
-            .await?;
-        if state.is_some() && method == OP_MATERIALIZE {
-            // The side effect runs once. Re-read the resulting digest and its
-            // applied pair as a compatibility read, never replay the local op.
-            let projected = Box::pin(
-                self.dispatch_agent_registry(OP_RESOLVE, json!({"agent_id":params["agent_id"]})),
-            )
-            .await?;
-            if projected.get("agent").is_none() {
-                return Err(ManagerOpError {
-                    code: "gone",
-                    message: "agent terminalized before the local digest projection".into(),
-                });
-            }
-            return Ok(projected);
-        }
-        Ok(reply)
+        self.dispatch_agent_registry_unpaired(method, params, caller)
+            .await
     }
 
     async fn dispatch_agent_registry_unpaired(
@@ -3134,12 +3017,9 @@ impl ManagerRuntime {
         } else {
             None
         };
-        let changed_agent = (method == crate::agent_registry_ops::OP_FLIP_RESIDENCE)
-            .then(|| params["agent_id"].as_str().map(str::to_owned))
-            .flatten();
         let runtime = Arc::clone(self);
         let owned_method = method.to_owned();
-        let result = tokio::task::spawn_blocking(move || {
+        tokio::task::spawn_blocking(move || {
             runtime.dispatch_agent_registry_unpaired_blocking(
                 &owned_method,
                 params,
@@ -3150,16 +3030,7 @@ impl ManagerRuntime {
         .await
         .map_err(|error| {
             ManagerOpError::executor(format!("registry dispatch join failed: {error}"))
-        })?;
-        if result
-            .as_ref()
-            .is_ok_and(|reply| reply["phase"] == "completed")
-        {
-            if let Some(agent_id) = changed_agent {
-                self.launch_head_registration(Some(agent_id));
-            }
-        }
-        result
+        })?
     }
 
     fn launch_head_registration(self: &Arc<Self>, agent_id: Option<String>) {
@@ -3229,13 +3100,7 @@ impl ManagerRuntime {
             }
             return Ok(created);
         }
-        if !matches!(
-            method,
-            crate::agent_registry_ops::OP_DELIVER
-                | crate::agent_registry_ops::OP_WAKE
-                | crate::agent_registry_ops::OP_MATERIALIZE
-                | crate::agent_registry_ops::OP_FLIP_RESIDENCE
-        ) {
+        if method != crate::agent_registry_ops::OP_DELIVER {
             return crate::agent_registry_ops::dispatch_with_reconciler(
                 method,
                 params,
@@ -4252,7 +4117,6 @@ impl ManagerRuntime {
                 | crate::runner_head::OP_FRESH_SESSION
                 | crate::runner_head::OP_IMPORT_HISTORY
                 | crate::runner_head::OP_INSTALL_VIEW
-                | crate::agent_sync::OP_FOR_HOST_SESSION
                 | crate::harness_controls::OP_CAPABILITIES
                 | "manager.status"
                 | "athena.consult"
@@ -4270,12 +4134,9 @@ impl ManagerRuntime {
                 | "work.resolve_alias"
                 | "work.list_scoped"
                 | "work.show_composite"
-                | crate::work_delegations::OP_DELEGATIONS
                 | "store.vacuum"
                 | "manager.get_task"
                 | "manager.list_tasks_for_parent"
-                | "manager.get_result"
-                | "manager.finalize"
                 | "work.settle"
                 | "work.restamp"
                 | "work.rescore"
@@ -4296,10 +4157,8 @@ impl ManagerRuntime {
                 | "evidence.close_gather"
                 | "evidence.get_gather"
                 | "llm.oneshot"
-                | "wake.author"
                 | "projects.overview"
                 | crate::session_notice::auth::OP
-                | crate::scope_bind_proof::OP
                 | crate::scope_owner::describe_agent::OP
                 | prefrontal_base::worker_describe::OP
                 | "work.graph"
@@ -4509,19 +4368,19 @@ impl ManagerRuntime {
         &self,
         method: &str,
         params: Value,
-        route_session: Option<&str>,
+        actor: Option<AuthenticatedActor>,
     ) -> Value {
-        self.dispatch_persona_with_project(method, params, route_session, None)
+        self.dispatch_persona_with_project(method, params, actor, None)
     }
 
     pub fn dispatch_persona_with_project(
         &self,
         method: &str,
         params: Value,
-        route_session: Option<&str>,
+        actor: Option<AuthenticatedActor>,
         project_root: Option<&std::path::Path>,
     ) -> Value {
-        self.dispatch_persona_with_live_catalog(method, params, route_session, project_root, None)
+        self.dispatch_persona_with_live_catalog(method, params, actor, project_root, None)
     }
 
     /// The wire handler's form of [`Self::dispatch_persona_with_project`]: the
@@ -4532,19 +4391,16 @@ impl ManagerRuntime {
         &self,
         method: &str,
         params: Value,
-        route_session: Option<&str>,
+        actor: Option<AuthenticatedActor>,
         project_root: Option<&std::path::Path>,
     ) -> Value {
         let facts = self
-            .resolve_persona_runtime_facts_async(&params, route_session)
+            .resolve_persona_runtime_facts_async(
+                &params,
+                actor.as_ref().map(|actor| actor.session_id.as_str()),
+            )
             .await;
-        self.dispatch_persona_with_live_catalog(
-            method,
-            params,
-            route_session,
-            project_root,
-            Some(facts),
-        )
+        self.dispatch_persona_with_live_catalog(method, params, actor, project_root, Some(facts))
     }
 
     /// Admit a persona op against the live tool catalog of the executor it
@@ -4554,7 +4410,7 @@ impl ManagerRuntime {
         &self,
         method: &str,
         params: Value,
-        route_session: Option<&str>,
+        actor: Option<AuthenticatedActor>,
         project_root: Option<&std::path::Path>,
         facts: Option<crate::persona::ops::PersonaRuntimeFacts>,
     ) -> Value {
@@ -4568,7 +4424,7 @@ impl ManagerRuntime {
             Ok(catalog) => Some(catalog),
             Err(error)
                 if method == crate::persona::wire::OP_MATERIAL
-                    && route_session.is_some()
+                    && actor.is_some()
                     && crate::persona::wire::PersonaMaterialRequest::parse(&params).is_ok_and(
                         |request| {
                             matches!(request.target, crate::persona::PersonaTarget::Role { .. })
@@ -4579,14 +4435,7 @@ impl ManagerRuntime {
             }
             Err(_) => None,
         };
-        self.dispatch_persona_with_facts(
-            method,
-            params,
-            route_session,
-            project_root,
-            live.as_ref(),
-            facts,
-        )
+        self.dispatch_persona_with_facts(method, params, actor, project_root, live.as_ref(), facts)
     }
 
     /// Like [`dispatch_persona_with_project`] but also forwards the host-supplied
@@ -4595,18 +4444,11 @@ impl ManagerRuntime {
         &self,
         method: &str,
         params: Value,
-        route_session: Option<&str>,
+        actor: Option<AuthenticatedActor>,
         project_root: Option<&std::path::Path>,
         tool_catalog: Option<&crate::persona::ToolCatalog>,
     ) -> Value {
-        self.dispatch_persona_with_facts(
-            method,
-            params,
-            route_session,
-            project_root,
-            tool_catalog,
-            None,
-        )
+        self.dispatch_persona_with_facts(method, params, actor, project_root, tool_catalog, None)
     }
 
     async fn athena_render_view_op(
@@ -4802,13 +4644,12 @@ impl ManagerRuntime {
                 message: "sink_principal_refused".into(),
             }),
             crate::digest_events::OP => self.dispatch_events_get(None, None, params),
-            crate::harness_delivery_ops::STILL_CURRENT | crate::harness_delivery_ops::RECEIPT => {
-                self.dispatch_harness_delivery(None, method, params)
-                    .map_err(|error| ManagerOpError {
-                        code: "unauthorized_caller",
-                        message: error.message,
-                    })
-            }
+            crate::harness_delivery_ops::RECEIPT => self
+                .dispatch_harness_delivery(None, method, params)
+                .map_err(|error| ManagerOpError {
+                    code: "unauthorized_caller",
+                    message: error.message,
+                }),
             crate::codemode_scope::OPEN | crate::codemode_scope::CLOSE => {
                 heap_future(|| self.dispatch_codemode_scope(None, method, params))
                     .await
@@ -4818,22 +4659,6 @@ impl ManagerRuntime {
                     })
             }
             _ if findings_op::handles(method) => self.diagnostics_op(method, params).await,
-            crate::agent_sync::OP_FOR_HOST_SESSION => {
-                crate::agent_sync::for_host_session(self.store.as_ref(), params).map_err(|error| {
-                    ManagerOpError {
-                        code: if error.code == "invalid_request" {
-                            "invalid_request"
-                        } else {
-                            "store_error"
-                        },
-                        message: error.message,
-                    }
-                })
-            }
-            crate::scope_bind_proof::OP => Err(ManagerOpError {
-                code: crate::scope_bind_proof::UNAVAILABLE,
-                message: crate::scope_bind_proof::unavailable().message,
-            }),
             crate::harness_controls::OP_CAPABILITIES => self.harness_capabilities_op(params),
             "manager.launch" => heap_future(|| self.launch(params)).await,
             "manager.adopt_operator_launch" => {
@@ -4873,42 +4698,9 @@ impl ManagerRuntime {
                 .await
             }
             "work.resolve_alias" => self.work_surface_op(method, params),
-            crate::work_delegations::OP_DELEGATIONS => {
-                let activity = crate::session_lock!(self.work.candidacy, Candidacy)
-                    .iter()
-                    .map(|(session_id, candidacy)| {
-                        (
-                            session_id.clone(),
-                            crate::work_delegations::SessionActivityOverlay {
-                                last_activity_ms: candidacy.last_activity_ms,
-                                last_tool:
-                                    crate::task_lifecycle::worker_visibility::candidacy_last_tool(
-                                        candidacy,
-                                    ),
-                            },
-                        )
-                    })
-                    .collect();
-                crate::work_delegations::dispatch(
-                    params,
-                    self.store.as_ref(),
-                    &activity,
-                    now_ms(),
-                    self.work
-                        .no_edits_since_launch_after_ms
-                        .load(Ordering::Relaxed),
-                )
-                .map_err(|error| ManagerOpError {
-                    code: error.code,
-                    message: error.message,
-                })
-            }
             "store.vacuum" => self.store_vacuum_op(),
-            "manager.task_state" => self.task_state_op(params), // read-only query (safe in prod)
             "manager.get_task" => self.get_task_op(params),
             "manager.list_tasks_for_parent" => self.list_tasks_for_parent_op(params),
-            "manager.get_result" => self.get_result_op(params),
-            "manager.finalize" => heap_future(|| self.finalize_op(params)).await,
             "work.settle" => heap_future(|| self.work_settle_op(params)).await,
             "work.restamp" => heap_future(|| self.work_restamp_op(params)).await,
             "work.rescore" => heap_future(|| self.work_rescore_op(params, None)).await,
@@ -4963,8 +4755,6 @@ impl ManagerRuntime {
                     code: "unauthorized_caller",
                     message: error.message,
                 }),
-            "manager.status" => self.status(),
-            "wake.author" => heap_future(|| self.wake_author_op(params)).await,
             "llm.oneshot" => Err(ManagerOpError::invalid(
                 "llm.oneshot must be served as a held-open stream",
             )),
@@ -5049,6 +4839,8 @@ impl ManagerRuntime {
             method if crate::diagnostic_ops::handles(method) && !diagnostics_enabled() => Err(
                 ManagerOpError::invalid(&format!("{method} is diagnostic-only (disabled)")),
             ),
+            "manager.status" => self.status(),
+            "manager.task_state" => self.task_state_op(params),
             "manager.gate_eval" => heap_future(|| self.gate_eval_op(params)).await,
             "manager.run_sweep" => heap_future(|| self.run_sweep_op()).await,
             // Diagnostics only: one inbox scheduler pass now, so a test can drive inbox
@@ -5182,7 +4974,6 @@ impl ManagerRuntime {
             "work.settle" => heap_future(|| self.work_settle_as(params, scorer())).await,
             "work.rescore" => heap_future(|| self.work_rescore_op(params, scorer())).await,
             "manager.discard" => heap_future(|| self.discard_as(params, scorer())).await,
-            "manager.finalize" => heap_future(|| self.finalize_as(params, scorer())).await,
             // A request's whole op runs beneath this frame and the transport handler's; building
             // dispatch through heap_future keeps its large future out of both frames.
             _ => heap_future(|| self.dispatch(method, params)).await,
@@ -5281,7 +5072,7 @@ impl ManagerRuntime {
         report
     }
 
-    fn status(&self) -> Result<Value, ManagerOpError> {
+    pub(crate) fn status(&self) -> Result<Value, ManagerOpError> {
         let obs = self
             .core_ctx
             .observable
@@ -5753,12 +5544,6 @@ impl ManagerRuntime {
         self.work.task_lifecycle_list_tasks_for_parent_op(params)
     }
 
-    /// Read a task's result snapshot (the tool surface's `result_snapshot`, e.g.
-    /// `background_output` result mode). Returns the `TaskResultRecord` or `{ "found": false }`.
-    fn get_result_op(&self, params: Value) -> Result<Value, ManagerOpError> {
-        self.work.task_lifecycle_get_result_op(params)
-    }
-
     /// Start one release pass for due runner session release intents, unless
     /// one is still running.
     fn launch_runner_session_release_pass(self: &Arc<Self>) {
@@ -6218,7 +6003,7 @@ impl ManagerRuntime {
     ) -> Result<crate::persona::role::RoleMaterial, ManagerOpError> {
         // These calls run directly on the module's LLM runner, not through the
         // configurable worker router. Their internal workload labels
-        // (`sidekick.map`, `sidekick.wake`, `campaign.plan`) are not worker
+        // (`sidekick.map`, `campaign.plan`) are not worker
         // workload classes, so the harness is stated here instead of routed: a
         // router lookup would warn about an unknown class on every call and
         // answer OpenCode.
@@ -6228,7 +6013,6 @@ impl ManagerRuntime {
                 | "sidekick.reviewer"
                 | "sidekick.map"
                 | "sidekick.explore"
-                | "wake.author"
                 | "athena.panel_member"
                 | "athena.synthesizer"
         );
@@ -6246,8 +6030,7 @@ impl ManagerRuntime {
                 workspace_id: None,
                 iq,
                 eq,
-                harness_override: direct_llm_runner_role
-                    .then_some(prefrontal_core::manager::substrate::WorkerSubstrate::Broca),
+                harness_override: direct_llm_runner_role.then_some("broca"),
                 substrate_project_id: None,
             },
         );
@@ -6267,8 +6050,9 @@ impl ManagerRuntime {
             "context": context,
             "correlation": { "invocation_id": correlation },
         });
-        let actor = crate::persona::wire::AuthenticatedActor {
+        let actor = AuthenticatedActor {
             session_id: "role-dispatch".to_string(),
+            person: false,
         };
         let reconciler = self.flows.require_flow_reconciler()?;
         let response = if let Some(campaign_id) = correlation.strip_prefix("campaign:") {
@@ -6314,256 +6098,6 @@ impl ManagerRuntime {
                 message,
             }
         })
-    }
-
-    /// The wake-author lane: one prose ask in, one validated wake plan out.
-    /// The lane AUTHORS only: it reads the caller's existing wake rows so the
-    /// plan can reuse instead of duplicate, and it returns the plan for the
-    /// caller to inspect and commit with `wake.create`. It never registers,
-    /// never holds credentials, and never executes anything. An invalid reply
-    /// is retried once with a correction notice; after the second invalid
-    /// reply the op fails with a typed error rather than a default plan,
-    /// which would commit wakes nobody asked for.
-    async fn author_wake_plan(
-        &self,
-        prose: &str,
-        params: &Value,
-    ) -> Result<(WakePlan, WakeCaller), ManagerOpError> {
-        let prose = prose.trim();
-        if prose.is_empty() {
-            return Err(ManagerOpError::invalid(
-                "wake author requires non-empty prose",
-            ));
-        }
-        // The wire skeleton stamps these from the transport bind identity
-        // before dispatch (and removes any caller-supplied copy), so they are
-        // the caller's identity, not params.
-        let stamp = wake_ops::CallerStamp {
-            harness: params
-                .get("callerHarness")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            session: params
-                .get("callerSession")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        };
-        let caller = wake_ops::classify_caller(&self.store, &stamp);
-        let (author_kind, author_identity, schedule_filter, policy_filter) = match &caller {
-            // Primary sessions see every row: they may author at any scope,
-            // so reuse has to consider all of them.
-            WakeCaller::Primary { session } => (
-                wake_author::WakeAuthorKind::Primary,
-                session.clone(),
-                WakeScheduleFilter::default(),
-                WakePolicyFilter::default(),
-            ),
-            // Agents see only their own scope's rows: the inventory doubles
-            // as the reuse source and the privacy boundary.
-            WakeCaller::Agent { agent_id } => (
-                wake_author::WakeAuthorKind::Agent,
-                agent_id.clone(),
-                WakeScheduleFilter {
-                    scope_kind: Some(WakeScopeKind::Agent),
-                    scope_key: Some(agent_id.clone()),
-                    created_by_kind: None,
-                },
-                WakePolicyFilter {
-                    scope_kind: Some(WakeScopeKind::Agent),
-                    scope_key: Some(agent_id.clone()),
-                    source_kind: None,
-                    source_key: None,
-                },
-            ),
-            WakeCaller::Unauthenticated => {
-                return Err(ManagerOpError {
-                    code: "unauthorized",
-                    message: "wake.author: caller identity is required".to_string(),
-                });
-            }
-        };
-        let schedules = self
-            .store
-            .list_wake_schedules(&schedule_filter)
-            .map_err(ManagerOpError::store)?;
-        let policies = self
-            .store
-            .list_wake_policies(&policy_filter)
-            .map_err(ManagerOpError::store)?;
-        let inventory = wake_author::format_inventory(&schedules, &policies);
-        let mut author = wake_author::author_section(author_kind, &author_identity);
-        let caller_directory = params
-            .get("callerDirectory")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty());
-        let caller_project_id = params
-            .get("callerProjectID")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty());
-        let attribution_project = stamp
-            .harness
-            .as_deref()
-            .zip(stamp.session.as_deref())
-            .and_then(|(harness, session)| {
-                self.store
-                    .find_live_agent_id_by_residence_session(harness, session)
-                    .ok()
-                    .flatten()
-            })
-            .and_then(|agent| self.store.get_agent_row(&agent).ok().flatten()?.project_id);
-        if caller_directory.is_some() || caller_project_id.is_some() {
-            author.push_str("\nCALLER CONTEXT");
-            if let Some(directory) = caller_directory {
-                author.push_str(&format!("\nProject root: {directory}"));
-            }
-            if let Some(project_id) = caller_project_id {
-                author.push_str(&format!(
-                    "\nCurrent project id: {project_id}. Primary requests about this project should use project:{project_id}; agent policy scope remains omitted and is stamped to agent:<self>."
-                ));
-            }
-        }
-
-        // Route like the sidekick classifier: explore class, iq 30, on Broca.
-        let role_project_root = caller_directory
-            .map(Path::new)
-            .unwrap_or(&self.core_ctx.project_root);
-        let mut route_input =
-            core_oneshot_route_input(prefrontal_core::module_name!(".wake"), None, Vec::new());
-        route_input.project_root = Some(role_project_root.to_string_lossy().into_owned());
-        let selected = match self
-            .core_ctx
-            .route_cooldown_recorder
-            .select_route_waiting(
-                route_input,
-                tokio::time::Instant::now() + Duration::from_secs(120),
-            )
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] wake.author route selection failed: {error}");
-                if crate::routing_wait::wait_cap_error(&error) {
-                    return Err(ManagerOpError::executor(error));
-                }
-                return Err(ManagerOpError {
-                    code: "wake_author_failed",
-                    message: "wake.author: no model route available".to_string(),
-                });
-            }
-        };
-        let decision_id = selected.decision_id.clone();
-        let Some((provider, model_name, variant)) = selected_route_model(&selected.selected) else {
-            // No route is a typed failure, never a silent default plan.
-            return Err(ManagerOpError {
-                code: "wake_author_failed",
-                message: "wake.author: no model route available".to_string(),
-            });
-        };
-
-        static CALL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        let call_id = format!(
-            "call_wake_author_{}",
-            CALL_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        );
-        let _call_pin = crate::sidekick::task_role_pin::CallPinGuard::new(call_id.clone());
-        let material = self.resolve_role_material_for_dispatch(
-            "wake.author",
-            "sidekick.wake",
-            &provider,
-            &model_name,
-            variant.as_deref(),
-            &[],
-            role_project_root,
-            &format!("call:{call_id}"),
-            30,
-            0,
-        )?;
-        let outcome = wake_author::author_with_role_material_retries(
-            &material,
-            prose,
-            &inventory,
-            &author,
-            |prompt| async {
-                let mut params = wake_author::wake_author_oneshot_params(
-                    prompt,
-                    &provider,
-                    &model_name,
-                    variant.as_deref(),
-                );
-                params.service_tier_chosen = selected
-                    .selected
-                    .prompt_params
-                    .get("service_tier_chosen")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-                params.runner = selected.selected.broca_runner().ok();
-                match self
-                    .llm_oneshot_for_decision(
-                        params,
-                        std::future::pending::<()>(),
-                        &decision_id,
-                        attribution_project.as_deref(),
-                    )
-                    .await
-                {
-                    LlmOneshotOutcome::Emit(value) => {
-                        match value.get("text").and_then(Value::as_str) {
-                            Some(text) => Ok(text.to_string()),
-                            None => {
-                                let error = value.get("error").map(|error| {
-                                    let code = error
-                                        .get("code")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("unknown_error");
-                                    let message = error
-                                        .get("message")
-                                        .and_then(Value::as_str)
-                                        .unwrap_or("no message");
-                                    format!("{code}: {message}")
-                                });
-                                Err(error.unwrap_or_else(|| {
-                                    "llm.oneshot returned no wake-author text".to_string()
-                                }))
-                            }
-                        }
-                    }
-                    LlmOneshotOutcome::Cancelled => {
-                        Err("llm.oneshot wake author was cancelled".to_string())
-                    }
-                }
-            },
-        )
-        .await;
-
-        let (route_outcome, last_error) = match &outcome {
-            Ok(_) => (RouteOutcome::Completed, None),
-            Err(error) => (
-                crate::llm_runner_consumer::oneshot_failure_route_outcome(error.last_issue()),
-                Some(error.to_string()),
-            ),
-        };
-        if let Err(error) = if self
-            .store
-            .routing_report_is_registered(&decision_id)
-            .unwrap_or(false)
-        {
-            Ok(())
-        } else {
-            self.core_ctx
-                .route_cooldown_recorder
-                .set_decision_outcome(&decision_id, route_outcome, last_error)
-                .await
-        } {
-            eprintln!("[{PREFRONTAL_MODULE_ID}] wake.author outcome report failed for {decision_id}: {error}");
-        }
-
-        match outcome {
-            Ok(plan) => Ok((plan, caller)),
-            Err(error) => Err(ManagerOpError {
-                code: "wake_author_failed",
-                message: error.to_string(),
-            }),
-        }
     }
 
     async fn dispatch_recorded_substrate_intent(&self, intent: &EffectIntent) {
@@ -8143,9 +7677,8 @@ impl ManagerRuntime {
         let scheduler = Arc::new(scheduler);
         let (scheduled, pass_deadline, due, schedule_failed) = crate::inbox_account_gate::run_pass(
             &self.store,
-            self.inbox.activity_recovery(),
+            self.inbox.scheduler_state(),
             &self.core_ctx.session_activity,
-            &RuntimeHeadActivityReader(Arc::clone(self)),
             &scheduler,
             Arc::new(releases),
             &subphase,
@@ -8531,10 +8064,6 @@ impl ManagerRuntime {
             heap_future(|| self.run_worker_post_prompt_liveness(now)).await
         );
         step!(
-            "revival_generation_checks",
-            heap_future(|| self.run_revival_generation_checks(now)).await
-        );
-        step!(
             "revival_prompt_delivery_checks",
             heap_future(|| self.run_revival_prompt_delivery_checks(now)).await
         );
@@ -8543,21 +8072,10 @@ impl ManagerRuntime {
             heap_future(|| self.run_worker_failure_consumers(now)).await
         );
         step!(
-            "silent_stall_detector",
-            heap_future(|| self.run_silent_stall_detector(now)).await
-        );
-        step!(
             "owned_execution_stalls",
             heap_future(|| self
                 .work
                 .run_owned_execution_stalls(self.work_context().ports, now))
-            .await
-        );
-        step!(
-            "degenerate_output_detector",
-            heap_future(|| self
-                .work
-                .worker_liveness_run_degenerate_output_detector(self.work_context().ports, now))
             .await
         );
         // The stall watchdog reads transcripts and runs bounded machine probes for every
@@ -8653,37 +8171,12 @@ impl ManagerRuntime {
             .await
     }
 
-    async fn run_revival_generation_checks(&self, now: i64) {
-        self.work
-            .worker_liveness_run_revival_generation_checks(self.work_context().ports, now)
-            .await
-    }
-
     /// Fail revived runs whose prompt never reached the worker session, by name, once the
     /// prompt-delivery deadline has passed; the completion path refuses to complete them.
     async fn run_revival_prompt_delivery_checks(&self, now: i64) {
         self.work
             .task_lifecycle_run_revival_prompt_delivery_checks(self.work_context().ports, now)
             .await;
-    }
-
-    /// Detect OpenCode workers whose event-fed activity went quiet without any terminal event. Host
-    /// status and transcript watermarks are independent evidence: a newly-open assistant row may be
-    /// busy, but the same unfinished row cannot prove liveness after its watermark stays frozen.
-    /// Provider epoch changes bypass normal age gates once so a cut host turn starts this sustained
-    /// observation immediately after re-registration.
-    async fn run_silent_stall_detector(self: &Arc<Self>, now: i64) {
-        {
-            let _ = [
-                PendingToolIdleArm::DeadOpenDetector,
-                PendingToolIdleArm::CompletedUndeclared,
-            ];
-            heap_future(|| {
-                self.work
-                    .worker_liveness_run_silent_stall_detector(self.work_context().ports, now)
-            })
-            .await
-        }
     }
 
     /// On each normal worker-drain pass, check running workers after a transport-resume
@@ -10943,7 +10436,6 @@ pub(crate) mod tests {
     fn review_module_internal_persona_dispatch_uses_its_actual_executor() {
         let runtime = runtime();
         for (role, workload) in [
-            ("wake.author", "sidekick.wake"),
             ("athena.panel_member", "athena"),
             ("athena.synthesizer", "athena"),
         ] {
@@ -11455,269 +10947,6 @@ pub(crate) mod tests {
         assert_daemon_spool_initialization_retries(true);
     }
 
-    /// A route the old seed catalog carries but the live catalog has retired.
-    const FROZEN_ONLY_ROUTE: &str = "opencode-go/glm-5.2";
-    /// A route the live catalog serves that the seed catalog never carried.
-    const LIVE_ONLY_ROUTE: &str = "openai/gpt-6-luna";
-    /// A route both lists carry, so an alternate selection has somewhere to go.
-    const SHARED_ROUTE: &str = "openai/gpt-5.6-luna";
-
-    /// Stands in for routing's `route.select` contract on availability: a
-    /// selection naming substrate Broca is judged against Broca's current reach
-    /// and ignores any caller list, any other selection is judged against the
-    /// list it carries, and an empty candidate set has no route. Among the
-    /// candidates the first entry of `preference` wins, so the frozen-only route
-    /// wins whenever a selection is judged against the seed catalog.
-    struct SubstrateReachRouter {
-        preference: Vec<&'static str>,
-        broca_reach: Vec<&'static str>,
-        inputs: Mutex<Vec<RouteSelectInput>>,
-        winners: Mutex<Vec<String>>,
-    }
-
-    impl SubstrateReachRouter {
-        fn new() -> Self {
-            Self {
-                preference: vec![FROZEN_ONLY_ROUTE, LIVE_ONLY_ROUTE, SHARED_ROUTE],
-                broca_reach: vec![LIVE_ONLY_ROUTE, SHARED_ROUTE],
-                inputs: Mutex::new(Vec::new()),
-                winners: Mutex::new(Vec::new()),
-            }
-        }
-
-        fn assert_routed_on_the_live_list(&self, call_site: &str) {
-            let winners = self.winners.lock().unwrap();
-            assert_eq!(
-                winners.first().map(String::as_str),
-                Some(LIVE_ONLY_ROUTE),
-                "{call_site}: a route only the live list carries wins"
-            );
-            assert!(
-                !winners.iter().any(|winner| winner == FROZEN_ONLY_ROUTE),
-                "{call_site}: a route only the frozen list carries never wins: {winners:?}"
-            );
-            let inputs = self.inputs.lock().unwrap();
-            for input in inputs.iter() {
-                assert_eq!(
-                    input.consumer.as_deref(),
-                    Some(prefrontal_core::module_name!(".wake")),
-                    "{call_site} names the routing declaration that selects its runner"
-                );
-                assert!(input.substrate.is_none());
-                assert!(
-                    input.available_models.is_empty(),
-                    "{call_site} carries no list of its own: {:?}",
-                    input.available_models
-                );
-            }
-        }
-    }
-
-    impl RouteCooldownRecorder for SubstrateReachRouter {
-        fn record_cooldown<'a>(
-            &'a self,
-            _update: crate::routing_cooldown::RouteCooldownUpdate,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>
-        {
-            Box::pin(async { Ok(()) })
-        }
-
-        fn select_route<'a>(
-            &'a self,
-            input: RouteSelectInput,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<
-                        Output = Result<crate::routing_cooldown::RouteSelectResult, String>,
-                    > + Send
-                    + 'a,
-            >,
-        > {
-            Box::pin(async move {
-                let candidates: Vec<String> =
-                    if input.consumer.as_deref() == Some(prefrontal_core::module_name!(".wake")) {
-                        self.broca_reach.iter().map(|key| key.to_string()).collect()
-                    } else {
-                        input.available_models.clone()
-                    };
-                let winner = self
-                    .preference
-                    .iter()
-                    .find(|key| {
-                        candidates.iter().any(|candidate| candidate == *key)
-                            && !input
-                                .exclude_route_keys
-                                .iter()
-                                .any(|excluded| excluded == *key)
-                    })
-                    .map(|key| key.to_string());
-                self.inputs.lock().unwrap().push(input);
-                let winner = winner.ok_or_else(|| "no_available_model".to_string())?;
-                self.winners.lock().unwrap().push(winner.clone());
-                let (provider, model) = winner.split_once('/').unwrap();
-                Ok(crate::routing_cooldown::RouteSelectResult {
-                    decision_surface: crate::routing_cooldown::DecisionSurface::Legacy,
-                    decision_id: format!("dec-{winner}"),
-                    selected: SelectedRoute {
-                        model: json!({ "providerID": provider, "modelID": model }),
-                        route_key: winner.clone(),
-                        capacity_key: provider.to_string(),
-                        prompt_params: json!({}),
-                    },
-                })
-            })
-        }
-    }
-
-    #[test]
-    fn the_reach_fixture_separates_the_frozen_seed_catalog_from_the_live_one() {
-        // The fixture's premise, checked against the seed catalog core used to
-        // copy: the frozen-only route is in it and the live-only route is not.
-        // Source: Striatum crates/prefrontal-routing-core/src/model_facts_seed.json at d69fe63.
-        let seed: Vec<Value> = serde_json::from_str(include_str!(
-            "../fixtures/routing-wire/model_facts_seed.json"
-        ))
-        .unwrap();
-        let seed_keys: BTreeSet<String> = seed
-            .iter()
-            .filter_map(|fact| {
-                Some(format!(
-                    "{}/{}",
-                    fact.get("providerID")?.as_str()?,
-                    fact.get("modelID")?.as_str()?
-                ))
-            })
-            .collect();
-        assert!(seed_keys.contains(FROZEN_ONLY_ROUTE));
-        assert!(seed_keys.contains(SHARED_ROUTE));
-        assert!(!seed_keys.contains(LIVE_ONLY_ROUTE));
-    }
-
-    fn seed_wake_author_board(rt: &ManagerRuntime, session: &str, send_id: String) {
-        use prefrontal_core::rooms::{BoardPostInput, BoardWriteLane, RoomIdentity};
-        let owner = RoomIdentity::new("opencode", session);
-        rt.store
-            .seed_board_agent_for_tests(
-                session,
-                &owner,
-                prefrontal_core_store::agent_registry::AgentRole::Head,
-            )
-            .unwrap();
-        rt.store
-            .board_owner_post(
-                &owner,
-                &BoardPostInput {
-                    lane: BoardWriteLane::Status,
-                    block_type: Some("status".into()),
-                    rev: None,
-                    props: Some(json!({"text":"primary"})),
-                    text: None,
-                    block_id: Some("status.main".into()),
-                    send_id,
-                    now: Some(1_000),
-                },
-            )
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn wake_author_routes_on_brocas_live_reach() {
-        let router = Arc::new(SubstrateReachRouter::new());
-        let rt =
-            runtime_with_cooldown_recorder(Arc::clone(&router) as Arc<dyn RouteCooldownRecorder>);
-        let session = "ses_wake_author_reach";
-        seed_wake_author_board(&rt, session, format!("seed-{session}")); // No Broca is reachable from a test runtime, so authoring itself fails
-                                                                         // after the route is chosen; the selection is what this measures.
-        let _ = rt
-            .wake_author_op(json!({
-                "prose": "remind me every morning to check the build",
-                "callerSession": session,
-            }))
-            .await;
-        router.assert_routed_on_the_live_list("wake.author");
-    }
-
-    /// The wake author's oneshot selection goes out as a routing/v1
-    /// `route.select` for consumer `core`.
-    #[tokio::test]
-    async fn wake_author_selection_goes_out_as_v1() {
-        let router = Arc::new(SubstrateReachRouter::new());
-        let rt =
-            runtime_with_cooldown_recorder(Arc::clone(&router) as Arc<dyn RouteCooldownRecorder>);
-        let session = "ses_wake_author_v1";
-        let project = rt.core_ctx.project_root.join("wake-project");
-        std::fs::create_dir_all(&project).unwrap();
-        seed_wake_author_board(&rt, session, format!("seed-{session}"));
-        let _ = rt
-            .wake_author_op(json!({
-                "prose": "remind me every morning to check the build",
-                "callerSession": session,
-                "callerDirectory": project,
-            }))
-            .await;
-        let inputs = router.inputs.lock().unwrap();
-        assert!(!inputs.is_empty(), "the wake author selected a route");
-        crate::routing_cooldown::assert_goes_out_as_v1(
-            &inputs[0],
-            prefrontal_core::module_name!(".wake"),
-        );
-        assert_eq!(inputs[0].project_root.as_deref(), project.to_str());
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn concurrency_full_wake_author_waits_to_its_call_budget_then_reports_wait_cap() {
-        let (routing, link) = crate::routing_cooldown::concurrency_full_tests::recorder();
-        let rt = runtime_with_cooldown_recorder(routing);
-        let session = "ses-concurrency-wake";
-        seed_wake_author_board(&rt, session, "seed-concurrency-wake".into());
-        let started = tokio::time::Instant::now();
-        let error = rt
-            .wake_author_op(
-                json!({"prose":"remind me to check the build", "callerSession":session}),
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.message, "concurrency_full: routing wait cap reached");
-        assert_ne!(error.code, "wake_author_failed");
-        assert!(started.elapsed() >= Duration::from_secs(120));
-        assert!(!link.calls.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn wake_author_reports_the_selected_route_after_model_failure() {
-        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
-        *recorder.select_result.lock().unwrap() =
-            Some(Ok(crate::routing_cooldown::RouteSelectResult {
-                decision_surface: crate::routing_cooldown::DecisionSurface::Legacy,
-                decision_id: "dec-wake-author".to_string(),
-                selected: SelectedRoute {
-                    model: json!({ "provider": "openai", "model": "gpt-5.4" }),
-                    route_key: "openai/gpt-5.4".to_string(),
-                    capacity_key: "openai".to_string(),
-                    prompt_params: json!({}),
-                },
-            }));
-        let rt = runtime_with_cooldown_recorder(recorder.clone());
-        let session = "ses_wake_author_outcome";
-        seed_wake_author_board(&rt, session, format!("seed-{session}"));
-        let reply = rt
-            .wake_author_op(json!({
-                "prose": "remind me every morning to check the build",
-                "callerSession": session,
-            }))
-            .await;
-        assert!(reply.is_err(), "the test runtime has no Broca runner");
-
-        let outcomes = recorder.outcome_calls.lock().unwrap();
-        assert_eq!(outcomes.len(), 1, "the selected decision is reported once");
-        assert_eq!(outcomes[0].0, "dec-wake-author");
-        assert_eq!(outcomes[0].1, RouteOutcome::Error);
-        assert!(outcomes[0]
-            .2
-            .as_deref()
-            .is_some_and(|error| !error.is_empty()));
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn persona_family_resolution_prefers_routing_and_preserves_transport_fallbacks() {
         fn params(family: &str) -> Value {
@@ -11836,7 +11065,7 @@ pub(crate) mod tests {
         let dispatched = runtime.dispatch_persona(
             crate::persona::wire::OP_CHECK,
             params.clone(),
-            Some("session-a"),
+            AuthenticatedActor::from_route_session(Some("session-a")),
         );
         let expected = Some(crate::persona::ops::ResolvedModelFamily {
             family: "claude".to_string(),
@@ -13034,7 +12263,7 @@ pub(crate) mod tests {
         use subc_client_rs::HealthStatus;
         let rt = runtime();
         rt.refresh_health_store_snapshot(now_ms());
-        let _wake = rt.request_liveness.begin("wake.author", 1, 1);
+        let _wake = rt.request_liveness.begin("tool_call.sidekick:module", 1, 1);
         rt.request_liveness.backdate_all_for_test(60 * 60_000);
         let report = rt.domain_health();
         assert_eq!(report.status, HealthStatus::Ok, "{:?}", report.detail);
@@ -13190,39 +12419,8 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn revival_nudge_delivery_rechecks_live_generation_and_declaration() {
-        let baseline_seq = MessageOrder::from("msg-a");
-        let baseline = (1_000, Some(&baseline_seq));
-        assert_eq!(
-            revival_wake_recheck(
-                HostStatusProbe::Idle,
-                baseline,
-                (1_001, Some(&MessageOrder::from("msg-b"))),
-                false,
-            ),
-            RevivalWakeRecheck::SuppressRecovered,
-            "a generation fresher than the nudge baseline suppresses the stale death claim"
-        );
-        assert_eq!(
-            revival_wake_recheck(HostStatusProbe::Active, baseline, baseline, false),
-            RevivalWakeRecheck::DeferLive,
-            "an active session is rechecked later instead of receiving a death assertion"
-        );
-        assert_eq!(
-            revival_wake_recheck(HostStatusProbe::Idle, baseline, baseline, true),
-            RevivalWakeRecheck::DeferLive,
-            "an idle declaration is left for declaration-first harvest"
-        );
-        assert_eq!(
-            revival_wake_recheck(HostStatusProbe::Idle, baseline, baseline, false),
-            RevivalWakeRecheck::Deliver,
-            "sustained no-generation idle without a declaration retains the fallback wake"
-        );
-    }
-
-    #[test]
     fn handles_only_manager_ops() {
-        assert!(ManagerRuntime::handles("manager.status"));
+        assert!(ManagerRuntime::handles("manager.launch"));
         assert!(!ManagerRuntime::handles("athena.campaign_raw"));
         assert!(!ManagerRuntime::handles("athena.resolve_campaign_decision"));
         assert!(!ManagerRuntime::handles("campaign.evidence_query"));
@@ -13572,7 +12770,8 @@ pub(crate) mod tests {
         record("ses_a", "ask_a_canceled");
         record("ses_a", "ask_a_proceeded");
         AskStore::persist_answer(rt.store.as_ref(), "ask_a_answered", "ans", 2).unwrap();
-        AskStore::mark_canceled_by_request_id(rt.store.as_ref(), "ask_a_canceled", 2).unwrap();
+        AskStore::mark_pending_canceled_by_request_id(rt.store.as_ref(), "ask_a_canceled", 2)
+            .unwrap();
         AskStore::mark_auto_proceeded(rt.store.as_ref(), "ask_a_proceeded", 2).unwrap();
 
         let reply = rt.dispatch("projects.overview", json!({})).await.unwrap();
@@ -14062,10 +13261,10 @@ pub(crate) mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn status_is_readable_on_a_fresh_runtime() {
+    #[test]
+    fn status_is_readable_on_a_fresh_runtime() {
         let rt = runtime();
-        let status = rt.dispatch("manager.status", json!({})).await.unwrap();
+        let status = rt.status().unwrap();
         assert_eq!(status["lastEventSeq"], 0);
         assert_eq!(status["intentCount"], 0);
     }
@@ -14204,7 +13403,7 @@ pub(crate) mod tests {
         assert_eq!(critical_metrics["sentPendingCosmetic"], json!(1));
         assert_eq!(critical_metrics["outcomeUnknownCosmetic"], json!(1));
 
-        let status = rt.dispatch("manager.status", json!({})).await.unwrap();
+        let status = rt.status().unwrap();
         assert_eq!(status["sentPendingCritical"], json!(1));
         assert_eq!(status["sentPendingCosmetic"], json!(1));
         assert_eq!(status["outcomeUnknownCritical"], json!(0));
@@ -14469,6 +13668,10 @@ pub(crate) mod tests {
         }
     }
 
+    fn inbox_of(session: &str) -> prefrontal_core::peer_messages::types::ListInboxInput {
+        serde_json::from_value(json!({ "toSessionID": session })).unwrap()
+    }
+
     #[tokio::test]
     async fn invite_notice_routes_to_invitee_scope_with_valid_id() {
         let rt = runtime();
@@ -14504,8 +13707,9 @@ pub(crate) mod tests {
         );
         let messages = rt
             .store
-            .list_messages_for_project("fixture-project")
-            .unwrap();
+            .list_inbox_for_project_state(&inbox_of("ses_invitee"), "fixture-project", "all")
+            .unwrap()
+            .messages;
         let notice = messages
             .iter()
             .find(|message| message.to_session_id == "ses_invitee")
@@ -14583,8 +13787,9 @@ pub(crate) mod tests {
         );
         assert!(rt
             .store
-            .list_messages_for_project("fixture-project")
+            .list_inbox_for_project_state(&inbox_of("ses_after_rotation"), "fixture-project", "all")
             .unwrap()
+            .messages
             .iter()
             .any(|message| message.to_session_id == "ses_after_rotation"));
     }
@@ -14643,8 +13848,9 @@ pub(crate) mod tests {
         let snapshot = room_snapshot(vec![room_member("chair", RoomMemberRole::Chair, None)]);
         let notices = || {
             rt.store
-                .list_messages_for_project("fixture-project")
+                .list_inbox_for_project_state(&inbox_of("ses_removed"), "fixture-project", "all")
                 .unwrap()
+                .messages
                 .into_iter()
                 .filter(|message| message.to_session_id == "ses_removed")
                 .collect::<Vec<_>>()

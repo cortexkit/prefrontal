@@ -129,16 +129,16 @@ async fn marked_board_routes_bind_owner_authority_to_the_actual_head() {
     let denied = session_state_admit(
         &handler,
         Some(&head),
-        "board.ack",
-        &mut json!({"agentId":"ag_other", "seq":1}),
+        "board.state",
+        &mut json!({"agentId":"ag_other"}),
     )
     .unwrap_err();
     assert_eq!(denied.code, "session_scope_mismatch");
     let denied = session_state_admit(
         &handler,
         Some(&worker),
-        "board.ack",
-        &mut json!({"agentId":"ag_head", "seq":1}),
+        "board.state",
+        &mut json!({"agentId":"ag_head"}),
     )
     .unwrap_err();
     assert_eq!(denied.code, "caller_not_head");
@@ -157,15 +157,6 @@ async fn marked_board_routes_bind_owner_authority_to_the_actual_head() {
         assert_eq!(
             call(route, "board.register_primary", json!({"session":claimed})).unwrap()["applied"],
             false
-        );
-        assert_eq!(
-            call(
-                route,
-                "board.question_leak",
-                json!({"session":claimed,"sendId":"non-head"})
-            )
-            .unwrap(),
-            json!({"seq":0,"questionLeakRecorded":false})
         );
         let post =
             json!({"session":claimed, "lane":"status", "text":"not a head", "sendId":"non-head"});
@@ -200,12 +191,4 @@ async fn marked_board_routes_bind_owner_authority_to_the_actual_head() {
         .unwrap(),
         json!({"seq":2})
     );
-    let ask = json!({"question":"Proceed?","sendId":"ask"});
-    let first = call(&head, "board.ask", ask.clone()).unwrap();
-    assert_eq!(first["seq"], 3);
-    assert_eq!(
-        first["blockId"],
-        format!("ask-{}", first["requestID"].as_str().unwrap())
-    );
-    assert_eq!(call(&head, "board.ask", ask).unwrap(), first);
 }

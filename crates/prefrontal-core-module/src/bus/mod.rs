@@ -1330,7 +1330,7 @@ mod tests {
     async fn outbox_failures_do_not_stop_connected_serve_or_room_consumer() {
         use async_nats::jetstream::consumer::{pull, AckPolicy};
         use cortexkit_bus_trait::StreamCursor;
-        use prefrontal_core::rooms::{store::RoomStore, CreateRoomInput, RoomIdentity};
+        use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity};
         use prefrontal_core_store::bus_outbox::{write_outbox, OutboxRow};
         let server = match prefrontal_bus_rig::ServerDiscovery::discover() {
             prefrontal_bus_rig::ServerDiscovery::Available(server) => server,

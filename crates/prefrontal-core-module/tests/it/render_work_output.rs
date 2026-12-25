@@ -1,8 +1,6 @@
 use crate::render_examples;
 use prefrontal_core_module::work_output_render;
 
-use subc_protocol::manifest::ManagementOperationKind;
-
 const CASES: &[&str] = &[
     "wait_no_resume",
     "wait_bash_notice",
@@ -28,19 +26,4 @@ fn work_wait_and_prompt_examples_render_byte_for_byte() {
             .unwrap_or_else(|error| panic!("{} failed to render: {error:?}", example.id));
         example.check_text(reply["rendered_text"].as_str().unwrap());
     }
-}
-
-#[test]
-fn renderer_owns_both_operations_and_advertises_only_the_wait() {
-    assert!(work_output_render::handles(
-        work_output_render::OP_RENDER_WAIT
-    ));
-    assert!(work_output_render::handles(
-        work_output_render::OP_RENDER_PROMPT
-    ));
-    assert!(!work_output_render::handles("work.show"));
-    let operations = work_output_render::operations();
-    assert_eq!(operations.len(), 1);
-    assert_eq!(operations[0].name, work_output_render::OP_RENDER_WAIT);
-    assert_eq!(operations[0].kind, ManagementOperationKind::Query);
 }

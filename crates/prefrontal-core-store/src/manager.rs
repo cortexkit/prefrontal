@@ -1142,38 +1142,6 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
-    /// Resolve declaration history for a bounded session set in one read so the
-    /// caller-scoped delegation view does not issue one query per worker.
-    pub fn list_task_result_declarations_by_sessions(
-        &self,
-        session_ids: &[String],
-    ) -> Result<Vec<(String, TaskResultRecord)>, ManagerStoreError> {
-        if session_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        self.with_conn(|connection| {
-            let placeholders = std::iter::repeat_n("?", session_ids.len())
-                .collect::<Vec<_>>()
-                .join(",");
-            let sql = format!(
-                "SELECT task.session_id AS task_session_id,result.*
-                 FROM manager_task_result result
-                 JOIN manager_task task
-                   ON task.background_task_id=result.background_task_id
-                 WHERE task.session_id IN ({placeholders})
-                 ORDER BY task.session_id,result.declaration_ordinal ASC"
-            );
-            let mut statement = connection.prepare(&sql)?;
-            let rows = statement
-                .query_map(rusqlite::params_from_iter(session_ids), |row| {
-                    Ok((row.get("task_session_id")?, row_to_result(row)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
-        .map_err(err)
-    }
-
     /// Adopt a previously registered work-item launch before doing any launch planning.
     /// The transaction also repairs a task row from a pre-fix launch whose execution link was lost.
     pub fn adopt_work_item_execution(

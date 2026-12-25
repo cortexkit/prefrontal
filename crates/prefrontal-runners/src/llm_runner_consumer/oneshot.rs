@@ -3,9 +3,6 @@ use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LlmOneshotParams {
-    pub runner: Option<crate::routing_wire::RunnerModel>,
-    /// Routing metadata for internal callers; wire arguments cannot set it.
-    pub service_tier_chosen: Option<String>,
     pub prompt: String,
     /// Internal opt-in for sibling comment-review calls sharing a stable prefix.
     /// Wire llm.oneshot callers cannot enable this via a workload or cache field.
@@ -13,9 +10,6 @@ pub struct LlmOneshotParams {
     pub provider: String,
     pub model: String,
     pub variant: Option<String>,
-    /// Names the short-call policy that chooses reasoning effort.
-    /// Unlike `workload`, this does not select or validate the execution substrate.
-    pub short_call_lane: Option<String>,
     /// Present for one-shot requests associated with a named workload, such as
     /// comment clarity. Internal utility one-shots keep their existing Broca path.
     pub workload: Option<String>,
@@ -24,11 +18,6 @@ pub struct LlmOneshotParams {
     /// worktree path is reclaimed out from under paused runs (the bind triple
     /// is a paused run's only address). Kept so old dists sending it decode.
     pub directory: Option<PathBuf>,
-    /// Internal: the JSON contract this tool-free call answers. Its schema is sent on
-    /// `session.send` when Broca's role.describe lists the structured_output group, and the
-    /// run's enforcement and parse outcome are recorded on the call's `observe_runs` row.
-    /// Callers of the `llm.oneshot` wire op cannot set it ([`LlmOneshotParams::parse`]).
-    pub contract: Option<crate::structured_output::OneshotContract>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,15 +89,11 @@ impl LlmOneshotParams {
         Ok(Self {
             prompt,
             comment_review_prefix: None,
-            runner: None,
-            service_tier_chosen: None,
             provider,
             model: model_id,
             variant,
-            short_call_lane: None,
             workload,
             directory,
-            contract: None,
         })
     }
 }

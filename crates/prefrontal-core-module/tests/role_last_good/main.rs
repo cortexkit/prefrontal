@@ -32,7 +32,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use prefrontal_core::manager::substrate::WorkerSubstrate;
 use prefrontal_core::store::role_good_revision::{RoleGoodRevisionRecord, RoleGoodRevisionStore};
 use prefrontal_core_module::persona::context::v2::PERSONA_CONTEXT_V2;
 use prefrontal_core_module::persona::context::{
@@ -154,6 +153,7 @@ impl TestEnv {
     fn operator_actor(&self) -> AuthenticatedActor {
         AuthenticatedActor {
             session_id: "operator".to_string(),
+            person: true,
         }
     }
 }
@@ -1257,8 +1257,8 @@ fn fail_closed_dispatch_persona_role_unresolved_and_pinned_test() {
             &[PERSONA_CONTEXT_V2]
         };
         for (shape, workload, harness) in [
-            ("host", "mason", WorkerSubstrate::Opencode),
-            ("campaign", "athena", WorkerSubstrate::Broca),
+            ("host", "mason", "opencode"),
+            ("campaign", "athena", "broca"),
         ] {
             for &version in versions {
                 let context = if shape == "host" {

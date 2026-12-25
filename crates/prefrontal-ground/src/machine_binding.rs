@@ -1,11 +1,9 @@
-//! Machine binding and the rebind verb's ordering contract:
+//! Machine binding:
 //! a RE-KEYED machine is a NEW device, not a changed one - the fed keypair
 //! mints as a pair into one file, and a fresh keygen has no continuity
 //! anywhere in the account plane (no roster row, no supersession; the
 //! pairing path treats it as first contact). The operator's pairing ceremony
-//! comes FIRST; agent.rebind_machine is the second step after it, never an
-//! alternative - a rebind that appears to fix a re-keyed machine while the
-//! transport still refuses it is the failure mode this ordering prevents.
+//! admits it.
 //! (Re-enrollment with the same key file changes nothing; both keys survive.)
 
 use std::sync::{Arc, Mutex, PoisonError};

@@ -70,6 +70,7 @@ async fn best_effort_resolve_preserves_workspace_membership_for_policy_and_proje
         request.clone(),
         &store,
         &consumer,
+        false,
     )
     .await
     .unwrap();
@@ -86,10 +87,15 @@ async fn best_effort_resolve_preserves_workspace_membership_for_policy_and_proje
     let mut id_request = request;
     id_request.as_object_mut().unwrap().remove("project_root");
     id_request["project_id"] = json!("pj-workspace-member");
-    let by_id =
-        crate::policy_ops::dispatch(crate::policy_ops::OP_RESOLVE, id_request, &store, &consumer)
-            .await
-            .unwrap();
+    let by_id = crate::policy_ops::dispatch(
+        crate::policy_ops::OP_RESOLVE,
+        id_request,
+        &store,
+        &consumer,
+        false,
+    )
+    .await
+    .unwrap();
     assert_eq!(by_root, by_id);
     *registry.resolve.lock().unwrap() = ScriptedResolve::Answers(json!({
         "result": { "generation": 1, "incarnation": "fixture-process", "gone": false,"projectId": "pj-workspace-member", "via": "root", "workspaceId": "ws-authority"}

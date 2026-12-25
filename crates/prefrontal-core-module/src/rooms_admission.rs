@@ -5,9 +5,6 @@ use subc_protocol::ErrorBody;
 
 use super::{operator_app_authority, RouteContext};
 
-/// Releasing a held room skips its damaged message for everyone; the person using the apps decides.
-pub(crate) const RELEASE_HELD_OPERATOR_ONLY: &str =
-    "Only the person, from the Alfonso apps, can release a room held on a damaged message.";
 pub(crate) const REPAIR_OPERATOR_ONLY: &str =
     "Only the person, from the Alfonso apps, can repair a damaged room.";
 pub(crate) const DISMISS_REJECTED_OPERATOR_ONLY: &str =
@@ -21,7 +18,6 @@ pub(super) fn is_observer_op(method: &str) -> bool {
         "rooms.read_for_user"
             | "rooms.list_for_user"
             | "rooms.mark_read"
-            | "rooms.release_held"
             | "rooms.repair"
             | "rooms.dismiss_rejected"
     )
@@ -82,9 +78,6 @@ pub(super) fn stamp_operator_caller(
     }
     if observer && !operator {
         return Err(match method {
-            "rooms.release_held" => {
-                ErrorBody::new("operator_route_required", RELEASE_HELD_OPERATOR_ONLY)
-            }
             "rooms.repair" => ErrorBody::new("operator_route_required", REPAIR_OPERATOR_ONLY),
             "rooms.dismiss_rejected" => {
                 ErrorBody::new("operator_route_required", DISMISS_REJECTED_OPERATOR_ONLY)

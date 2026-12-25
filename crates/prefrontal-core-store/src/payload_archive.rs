@@ -1073,6 +1073,7 @@ impl crate::AlfonsoCoreStore {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn live_task_projections_updated_since(
         &self,
         since: i64,

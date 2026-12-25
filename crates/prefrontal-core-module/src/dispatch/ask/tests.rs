@@ -2400,14 +2400,10 @@ fn parent_delivery_wire_preserves_decisions_and_claim_identity() {
     assert_eq!(ask["options"], json!([{ "label": "B" }]));
     for (claim, expected) in [("local", true), ("local", true), ("revival", false)] {
         assert_eq!(
-            dispatch(
-                "mark_consumed",
-                json!({"requestID": "ask_wire", "claimID": claim}),
-                &store,
-                None
-            )
-            .unwrap(),
-            json!(expected)
+            store
+                .mark_consumed_by("ask_wire", 200, Some(claim))
+                .unwrap(),
+            expected
         );
     }
 }
@@ -2436,77 +2432,6 @@ fn conflicting_answer_names_the_earlier_answer_and_delivery_state() {
     assert!(
         result["error"].as_str().unwrap().contains("; delivered"),
         "{result}"
-    );
-}
-
-#[test]
-fn delivery_wire_releases_only_the_claimant_and_hides_delivered_rows() {
-    let store = fresh_store("claim-release.db");
-    seed_worker_task(&store, "task", "child", "parent");
-    dispatch("record", json!({"requestID":"ask_release", "recipientKind":"parent_session", "askerSessionID":"child", "taskID":"task", "question":"Proceed?"}), &store, None).unwrap();
-    store.persist_answer("ask_release", "yes", 1).unwrap();
-    assert_eq!(
-        dispatch(
-            "mark_consumed",
-            json!({"requestID":"ask_release", "claimID":"local"}),
-            &store,
-            None
-        )
-        .unwrap(),
-        json!(true)
-    );
-    dispatch(
-        "release_claim",
-        json!({"requestID":"ask_release", "claimID":"peer"}),
-        &store,
-        None,
-    )
-    .unwrap();
-    assert!(store
-        .get("ask_release")
-        .unwrap()
-        .unwrap()
-        .consumed_at
-        .is_some());
-    dispatch(
-        "release_claim",
-        json!({"requestID":"ask_release", "claimID":"local"}),
-        &store,
-        None,
-    )
-    .unwrap();
-    assert!(store
-        .get("ask_release")
-        .unwrap()
-        .unwrap()
-        .consumed_at
-        .is_none());
-    dispatch(
-        "mark_consumed",
-        json!({"requestID":"ask_release", "claimID":"next"}),
-        &store,
-        None,
-    )
-    .unwrap();
-    assert_eq!(
-        dispatch(
-            "mark_answer_delivered",
-            json!({"requestID":"ask_release", "claimID":"local"}),
-            &store,
-            None
-        )
-        .unwrap(),
-        json!(false)
-    );
-    assert_eq!(
-        dispatch(
-            "mark_answer_delivered",
-            json!({"requestID":"ask_release", "claimID":"next"}),
-            &store,
-            None
-        )
-        .unwrap(),
-        json!(true)
     );
 }
 
@@ -2548,37 +2473,25 @@ fn claimed_provider_consent_delivery_is_single_winner_and_suppresses_head_redeli
     assert_eq!(stored.answer.as_deref(), Some("allow"));
     assert!(stored.answered_at.is_some());
     assert_eq!(
-        dispatch(
-            "mark_consumed",
-            json!({"requestID": request.request_id.clone(), "claimID": "carrier-a", "at": 400}),
-            &store,
-            None,
-        )
-        .unwrap(),
-        json!(true)
+        store
+            .mark_consumed_by(&request.request_id, now_ms(), Some("carrier-a"))
+            .unwrap(),
+        true
     );
     assert_eq!(
-        dispatch(
-            "mark_consumed",
-            json!({"requestID": request.request_id.clone(), "claimID": "carrier-b", "at": 400}),
-            &store,
-            None,
-        )
-        .unwrap(),
-        json!(false)
+        store
+            .mark_consumed_by(&request.request_id, now_ms(), Some("carrier-b"))
+            .unwrap(),
+        false
     );
     assert!(AskStore::list_answered_unconsumed(store.as_ref(), None)
         .unwrap()
         .is_empty());
     assert_eq!(
-        dispatch(
-            "mark_answer_delivered",
-            json!({"requestID": request.request_id.clone(), "claimID": "carrier-a", "at": 500}),
-            &store,
-            None,
-        )
-        .unwrap(),
-        json!(true)
+        store
+            .mark_answer_delivered(&request.request_id, now_ms())
+            .unwrap(),
+        true
     );
     assert!(AskStore::list_answered_unconsumed(store.as_ref(), None)
         .unwrap()

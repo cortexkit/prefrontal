@@ -1,6 +1,8 @@
 use super::*;
 use crate::agent_registry::{AgentResidence, AgentRole};
 use crate::board_test_fixture::Fixture;
+use prefrontal_core::ask::store::AskStore;
+use prefrontal_core::ask::types::RecordAskInput;
 
 fn boot(fixture: &Fixture) -> AlfonsoCoreStore {
     AlfonsoCoreStore::open(&fixture.descriptor).unwrap()
@@ -31,89 +33,6 @@ fn state(store: &AlfonsoCoreStore, agent: &str, input: BoardStateInput) -> Agent
         panic!("expected full board")
     };
     state
-}
-
-#[test]
-fn board_agent_ack_clamps_without_touching_board_change_signals() {
-    let fixture = Fixture::fresh();
-    let store = boot(&fixture);
-    seed(&store, "ag_a", "owner", AgentRole::Head);
-    let owner = RoomIdentity::new("opencode", "owner");
-    for send_id in ["first", "second"] {
-        let input =
-            serde_json::from_value(json!({"lane":"status", "text":"Working", "sendId":send_id}))
-                .unwrap();
-        store.board_owner_post(&owner, &input).unwrap();
-    }
-    let changes = store.board_change_snapshot().unwrap();
-    let outbox_and_generation = || {
-        store.with_read(|conn| {
-        let mut query = conn.prepare("SELECT outbox_seq,payload_json FROM bus_outbox WHERE family='board' ORDER BY outbox_seq")?;
-        let rows = query.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok((rows, crate::board_generations::agent_validator(conn, "ag_a")?))
-    }).unwrap()
-    };
-    let writes = outbox_and_generation();
-    assert!(!writes.0.is_empty());
-    let (seq, before) = store
-        .board_agent_state_with_change_seq("ag_a", 100)
-        .unwrap();
-    assert_eq!(before.served_seq, 2);
-    for (requested, expected) in [(1, 1), (100, 2), (100, 2), (0, 2)] {
-        assert_eq!(store.board_agent_ack("ag_a", requested).unwrap(), expected);
-        let health = store.board_agent_health("ag_a").unwrap();
-        assert_eq!((health.head_seq, health.human_seen_seq), (2, expected));
-        let (after_seq, after) = store
-            .board_agent_state_with_change_seq("ag_a", 100)
-            .unwrap();
-        assert_eq!(
-            (after_seq, after.served_seq, &after.version),
-            (seq, 2, &before.version)
-        );
-        assert_eq!(store.board_change_snapshot().unwrap(), changes);
-        assert_eq!(outbox_and_generation(), writes);
-    }
-}
-
-#[test]
-fn board_agent_ack_refuses_invalid_and_missing_targets_without_initializing_heads() {
-    let fixture = Fixture::fresh();
-    let store = boot(&fixture);
-    seed(&store, "ag_empty", "empty", AgentRole::Head);
-    write(&store, |conn| {
-        conn.execute(
-            "INSERT INTO agent_identity_replica_agent (agent_id,name,name_version,name_normalization_version,tag,labels_json,role,workspace_id,created_at_ms,updated_at_ms,generation,row_json)
-             VALUES ('ag_workspace','Workspace',1,1,'test','[]','workspace_head','workspace',1,1,1,'{}')",
-            [],
-        )?;
-        Ok(())
-    });
-    seed(&store, "ag_hired", "hired", AgentRole::Hiree);
-    seed(&store, "ag_assistant", "assistant", AgentRole::Assistant);
-    assert_eq!(
-        store.board_agent_ack("ag_empty", -1).unwrap_err().code,
-        RoomStoreErrorCode::InvalidRequest
-    );
-    for agent in ["ag_empty", "ag_workspace", "ag_hired"] {
-        assert_eq!(store.board_agent_ack(agent, 100).unwrap(), 0);
-    }
-    for agent in ["ag_assistant", "ag_absent"] {
-        assert_eq!(
-            store.board_agent_ack(agent, 100).unwrap_err().code,
-            RoomStoreErrorCode::NotFound
-        );
-    }
-    let rows: i64 = store
-        .with_read(|conn| {
-            conn.query_row(
-                "SELECT (SELECT count(*) FROM board) + (SELECT count(*) FROM board_seen)",
-                [],
-                |r| r.get(0),
-            )
-        })
-        .unwrap();
-    assert_eq!(rows, 0);
 }
 
 fn work(
@@ -233,20 +152,15 @@ fn board_agent_read_follow_head_without_moving_the_board_or_stranding_waits() {
     seed(&store, "ag_a", "old", AgentRole::Head);
     seed(&store, "ag_b", "peer", AgentRole::Head);
     let old = RoomIdentity::new("opencode", "old");
-    let outcome = store
-        .board_owner_ask(
-            &old,
-            &ask("old", "Old question", 100),
-            "old-ask",
-            "old-fingerprint",
-            100,
-        )
-        .unwrap();
-    assert_eq!(
-        store.board_agent_health("ag_a").unwrap().open_asks[0].request_id,
-        outcome.request_id
+    let asked = format!(
+        "ask-{}",
+        store
+            .record(&ask("old", "Old question", 100))
+            .unwrap()
+            .request_id
     );
     write(&store, |conn| {
+        conn.execute("INSERT INTO board(agent) VALUES('ag_a')", [])?;
         work(conn, "wi_old", "old", "/old", 101)?;
         work(conn, "wi_new", "new", "/new", 201)?;
         crate::ask::record_ask_conn(conn, &ask("new", "New question", 200))?;
@@ -276,7 +190,7 @@ fn board_agent_read_follow_head_without_moving_the_board_or_stranding_waits() {
             .iter()
             .map(|b| b.block_id.as_str())
             .collect::<Vec<_>>(),
-        [outcome.block_id.as_str(), "wi_old"]
+        [asked.as_str(), "wi_old"]
     );
     assert!(before.1.work_summary.is_some());
     let old_residence = store
@@ -311,10 +225,6 @@ fn board_agent_read_follow_head_without_moving_the_board_or_stranding_waits() {
     assert_eq!(after.1.lane_blocks, before.1.lane_blocks);
     assert_eq!(after.1.blocks[0].props["question"], "New question");
     assert_eq!(after.1.blocks[1].block_id, "wi_new");
-    assert_eq!(
-        store.board_agent_health("ag_a").unwrap().open_asks[0].asked_at,
-        200
-    );
     let peer_after = state(&store, "ag_b", BoardStateInput::default());
     assert_eq!(peer_after.version, peer_before.version);
     let peer_wire = serde_json::to_value(peer_after).unwrap();
@@ -339,24 +249,6 @@ fn board_agent_read_follow_head_without_moving_the_board_or_stranding_waits() {
     assert_eq!(managed.lane_blocks, before.1.lane_blocks);
     assert!(managed.blocks.is_empty());
     assert!(managed.work_summary.is_none());
-    assert!(store
-        .board_agent_health("ag_a")
-        .unwrap()
-        .open_asks
-        .is_empty());
-    assert_eq!(
-        store
-            .board_agent_detail(
-                "ag_a",
-                &BoardDetailInput {
-                    block_ids: vec!["lane".into()]
-                }
-            )
-            .unwrap()
-            .blocks
-            .len(),
-        1
-    );
     write(&store, |conn| {
         conn.execute("INSERT INTO machine_binding(machine_id,binding_kind,pairing_state) VALUES('remote','remote','paired')", [])?;
         conn.execute("UPDATE agent_residence SET residence_machine_id='remote',residence_epoch=residence_epoch+1 WHERE agent_id='ag_a'", [])?;
@@ -397,7 +289,7 @@ fn board_agent_read_detail_lineage_includes_exactly_one_revision_for_item_patch(
     let input = BoardDetailInput {
         block_ids: vec![id.into(), "absent".into()],
     };
-    let before = store.board_agent_detail("ag_a", &input).unwrap();
+    let before = store.board_agent_show_detail(&owner, &input, 30).unwrap();
     assert_eq!(before.missing, ["absent"]);
     assert_eq!(
         before.blocks[0].revision_lineage,
@@ -411,7 +303,7 @@ fn board_agent_read_detail_lineage_includes_exactly_one_revision_for_item_patch(
         vec![json!({"op":"item","lane":id,"item":item,"state":"active"})],
     );
     assert_eq!(patched.refused_count, 0, "{patched:?}");
-    let detail = store.board_agent_detail("ag_a", &input).unwrap();
+    let detail = store.board_agent_show_detail(&owner, &input, 30).unwrap();
     assert_eq!(detail.blocks[0].block.props["items"][0]["state"], "active");
     assert_eq!(
         detail.blocks[0].revision_lineage,
@@ -427,17 +319,9 @@ fn board_agent_read_bv2_excludes_ask_age_and_rotten_but_hashes_decline() {
     let fixture = Fixture::fresh();
     let store = boot(&fixture);
     seed(&store, "ag_a", "head", AgentRole::Head);
-    let owner = RoomIdentity::new("opencode", "head");
-    store
-        .board_owner_ask(
-            &owner,
-            &ask("head", "Proceed?", 10),
-            "ask",
-            "fingerprint",
-            10,
-        )
-        .unwrap();
+    store.record(&ask("head", "Proceed?", 10)).unwrap();
     write(&store, |conn| {
+        conn.execute("INSERT INTO board(agent) VALUES('ag_a')", [])?;
         conn.execute("INSERT INTO board_lane(agent,id,title,status,rev,position,updated_at,last_seq) VALUES('ag_a','lane','Plan','Ready',1,0,1,1)", [])?;
         conn.execute("INSERT INTO board_item(agent,id,lane_id,position,text,state,changed_at,wait_ref,wait_on,wait_since,wait_declined_by,wait_declined_at) VALUES('ag_a','waiter','lane',0,'Waiting','blocked',11,'peer:ag_b','peer',11,'ag_b',12)", [])?;
         conn.execute("INSERT INTO board_enforcement_state(session_id,last_idle_transition_ms) VALUES ('head',13)", [])?;

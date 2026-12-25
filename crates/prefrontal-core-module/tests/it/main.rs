@@ -13,7 +13,6 @@ mod changed_text;
 mod cli_help;
 mod core_config_startup;
 mod cutover_grep;
-mod delegations_contract;
 mod delivery_compat;
 mod disclaimed_responsibility;
 mod doctor;

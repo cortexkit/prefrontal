@@ -1033,8 +1033,8 @@ impl WorkerQuestion<'_> {
     }
 }
 
-/// Compose the question after the producer has resolved its work and thread.
-/// The renderer also accepts in-memory asks without creating durable requests.
+/// The question a producer composes, rendered from an ask that exists only in memory.
+#[cfg(any(test, feature = "test-support"))]
 pub fn render_worker_question(
     ask: &AskRequest,
     action: &str,

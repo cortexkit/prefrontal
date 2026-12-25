@@ -153,6 +153,7 @@ impl Env {
             params,
             Some(AuthenticatedActor {
                 session_id: actor.into(),
+                person: actor == "operator",
             }),
             &self.store,
             Some(&self.project),
@@ -339,15 +340,6 @@ fn review_replica_hiree_activates_without_losing_workspace_scope() {
         foreign_check["error"]["details"]["subject_class"],
         "agent_self"
     );
-    assert_eq!(
-        prefrontal_core_module::agent_registry_ops::require_primary_operator(
-            &e.store,
-            Some("agent-one-session")
-        )
-        .unwrap_err()
-        .code,
-        "unauthorized"
-    );
     let served = e.dispatch_as(
         OP_MATERIAL,
         request("mason", "call:replica-hiree"),
@@ -467,8 +459,12 @@ async fn review_broca_campaign_without_opencode_catalog_can_start() {
         .unwrap();
     let mut q = request("spec.member", "campaign:ct_broca");
     q["context"]["harness"]["id"] = json!("broca");
-    let r =
-        runtime.dispatch_persona_with_project(OP_MATERIAL, q, Some("operator"), Some(&e.project));
+    let r = runtime.dispatch_persona_with_project(
+        OP_MATERIAL,
+        q,
+        AuthenticatedActor::from_route_session(Some("operator")),
+        Some(&e.project),
+    );
     println!("broca-only campaign material={r}");
     assert!(
         r.get("bytes_utf8").is_some(),
@@ -577,7 +573,7 @@ fn review_global_check_uses_each_registered_project_and_workspace() {
     let project_check = e.dispatch_as(
         OP_CHECK,
         json!({"kind":"agent", "target":"global"}),
-        "head-one-session",
+        "operator",
     );
     assert_eq!(project_check["ok"], false, "{project_check}");
     assert!(project_check["diagnostics"]
@@ -600,7 +596,7 @@ fn review_global_check_uses_each_registered_project_and_workspace() {
     let workspace_check = e.dispatch_as(
         OP_CHECK,
         json!({"kind":"agent", "selector":"global"}),
-        "head-one-session",
+        "operator",
     );
     assert_eq!(workspace_check["ok"], false, "{workspace_check}");
 }
@@ -629,7 +625,7 @@ async fn review_broca_catalog_admits_served_tool_and_refuses_unknown_tool() {
     let r = runtime.dispatch_persona_with_project(
         OP_MATERIAL,
         q.clone(),
-        Some("operator"),
+        AuthenticatedActor::from_route_session(Some("operator")),
         Some(&e.project),
     );
     assert_mason_material(&r, "emit_section");
@@ -637,7 +633,11 @@ async fn review_broca_catalog_admits_served_tool_and_refuses_unknown_tool() {
     q["correlation"]["invocation_id"] = json!("call:broca-unknown-tool");
     // Use a new scope so retained good material cannot mask the invalid declaration.
     q["context"]["agent"]["workspace"] = json!("fresh-scope");
-    let refused =
-        runtime.dispatch_persona_with_project(OP_MATERIAL, q, Some("operator"), Some(&e.project));
+    let refused = runtime.dispatch_persona_with_project(
+        OP_MATERIAL,
+        q,
+        AuthenticatedActor::from_route_session(Some("operator")),
+        Some(&e.project),
+    );
     assert!(refused.get("bytes_utf8").is_none(), "{refused}");
 }

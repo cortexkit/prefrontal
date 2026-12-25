@@ -7,17 +7,16 @@
 
 use std::fmt;
 
-use prefrontal_core::ask::types::{
-    AskAnswerKind, AskOption, AskRecipientKind, AskRequest, AskSilencePolicy, AskUrgency,
-    PersistAnswerResult, RecordAskInput, SilencePolicyMode,
-};
+use prefrontal_core::ask::types::{AskRequest, PersistAnswerResult};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::ask::{
-    answer_revision_conflict_conn, get_ask_conn, persist_answer_by_conn, record_ask_conn,
-    row_to_ask,
-};
+use crate::ask::{answer_revision_conflict_conn, get_ask_conn, persist_answer_by_conn};
 use crate::AlfonsoCoreStore;
+
+#[cfg(any(test, feature = "test-support"))]
+mod parked_fixture;
+#[cfg(any(test, feature = "test-support"))]
+pub use parked_fixture::ParkPolicyAskInput;
 
 /// The resolver has an explicit default for every declared domain. New
 /// consumers must add an arm before they can receive an allow-capable domain.
@@ -131,25 +130,6 @@ pub struct PolicyDomainResolution {
     pub revision: i64,
 }
 
-/// The immutable coordinates needed to create the single user-facing ask that
-/// records a policy gate requiring an attended decision.
-#[derive(Debug, Clone, PartialEq)]
-pub struct ParkPolicyAskInput {
-    pub domain: String,
-    pub gate_id: String,
-    pub subject_agent_id: String,
-    pub subject_session_id: String,
-    pub project_root: String,
-    pub action_summary: String,
-    pub asked_at_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum ParkPolicyAskResult {
-    Open(AskRequest),
-    Existing(AskRequest),
-}
-
 /// The special policy-answer path is deliberately separate from a normal ask
 /// answer: it authors the scoped rule in the same transaction as the answer.
 #[derive(Debug, Clone, PartialEq)]
@@ -238,38 +218,15 @@ fn validate_input(input: &UpsertPolicyDomainRuleInput) -> Result<(), PolicyDomai
     Ok(())
 }
 
-fn validate_park_input(input: &ParkPolicyAskInput) -> Result<(), PolicyDomainStoreError> {
-    if DeclaredPolicyDomain::parse(&input.domain).is_none() {
-        return Err(PolicyDomainStoreError::InvalidDomain);
-    }
-    if input.gate_id.is_empty() {
-        return Err(PolicyDomainStoreError::InvalidGateId);
-    }
-    if input.subject_agent_id.is_empty()
-        || input.subject_session_id.is_empty()
-        || input.project_root.is_empty()
-        || input.action_summary.trim().is_empty()
-    {
-        return Err(PolicyDomainStoreError::InvalidScope);
-    }
-    if input.asked_at_ms < 0 {
-        return Err(PolicyDomainStoreError::InvalidCreatedAt);
-    }
-    Ok(())
-}
-
-const POLICY_ASK_OPTIONS: [(&str, &str); 2] = [
-    ("allow", "Allow this action at the policy gate."),
-    ("deny", "Deny this action at the policy gate."),
-];
+const POLICY_ASK_OPTIONS: [&str; 2] = ["allow", "deny"];
 
 /// An exact offered label wins. For free text, accept only complete, direct
 /// answers, since a verdict mentioned in a question or condition is not a choice.
 pub fn parse_policy_ask_verdict(answer: &str) -> Option<&'static str> {
     let answer = answer.trim();
-    if let Some((label, _)) = POLICY_ASK_OPTIONS
+    if let Some(label) = POLICY_ASK_OPTIONS
         .into_iter()
-        .find(|(label, _)| answer.eq_ignore_ascii_case(label))
+        .find(|label| answer.eq_ignore_ascii_case(label))
     {
         return Some(label);
     }
@@ -397,49 +354,11 @@ fn upsert_rule_conn(
     )
 }
 
-fn delete_rule_conn(
-    conn: &Connection,
-    domain: &str,
-    gate_id: &str,
-    scope: &PolicyScope,
-) -> rusqlite::Result<Option<i64>> {
-    let changed = conn.execute(
-        "DELETE FROM policy_domain_rule
-         WHERE domain = ?1 AND gate_id = ?2 AND scope_kind = ?3
-           AND ((scope_id IS NULL AND ?4 IS NULL) OR scope_id = ?4)",
-        params![domain, gate_id, scope.kind.as_str(), scope.id],
-    )?;
-    if changed == 1 {
-        Ok(Some(bump_policy_revision_conn(conn)?))
-    } else {
-        Ok(None)
-    }
-}
-
 #[derive(Debug, Clone)]
 struct ParkedPolicyAsk {
     domain: String,
     gate_id: String,
     subject_agent_id: String,
-}
-
-fn open_parked_policy_ask(
-    conn: &Connection,
-    gate_id: &str,
-    subject_agent_id: &str,
-) -> rusqlite::Result<Option<AskRequest>> {
-    conn.query_row(
-        "SELECT ask_requests.* FROM policy_parked_ask
-         JOIN ask_requests ON ask_requests.request_id = policy_parked_ask.ask_id
-         WHERE policy_parked_ask.gate_id = ?1
-           AND policy_parked_ask.subject_agent_id = ?2
-           AND ask_requests.answered_at IS NULL
-           AND ask_requests.canceled_at IS NULL
-           AND ask_requests.auto_proceeded_at IS NULL",
-        params![gate_id, subject_agent_id],
-        row_to_ask,
-    )
-    .optional()
 }
 
 fn parked_policy_ask(conn: &Connection, ask_id: &str) -> rusqlite::Result<Option<ParkedPolicyAsk>> {
@@ -476,26 +395,6 @@ pub(crate) fn forget_closed_policy_park_conn(
                 AND (canceled_at IS NOT NULL OR auto_proceeded_at IS NOT NULL))",
     )?
     .execute([request_id])?;
-    Ok(())
-}
-
-fn retire_stale_parked_policy_ask(
-    conn: &Connection,
-    gate_id: &str,
-    subject_agent_id: &str,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "DELETE FROM policy_parked_ask
-         WHERE gate_id = ?1 AND subject_agent_id = ?2
-           AND NOT EXISTS (
-               SELECT 1 FROM ask_requests
-               WHERE ask_requests.request_id = policy_parked_ask.ask_id
-                 AND ask_requests.answered_at IS NULL
-                 AND ask_requests.canceled_at IS NULL
-                 AND ask_requests.auto_proceeded_at IS NULL
-           )",
-        params![gate_id, subject_agent_id],
-    )?;
     Ok(())
 }
 
@@ -550,97 +449,6 @@ impl AlfonsoCoreStore {
             let rule = upsert_rule_conn(&transaction, input)?;
             transaction.commit()?;
             Ok(rule)
-        })
-        .map_err(storage_error)
-    }
-
-    /// Create a user-facing ask for a policy decision. The unique mapping is the
-    /// durable deduplication key: callers may keep their actions blocked, but the
-    /// policy store maintains one unanswered request for each policy gate and agent.
-    pub fn park_policy_ask(
-        &self,
-        input: &ParkPolicyAskInput,
-    ) -> Result<ParkPolicyAskResult, PolicyDomainStoreError> {
-        validate_park_input(input)?;
-        self.with_conn(|conn| {
-            let transaction = crate::board_generations::transaction(conn)?;
-            if let Some(existing) = open_parked_policy_ask(
-                &transaction,
-                &input.gate_id,
-                &input.subject_agent_id,
-            )? {
-                return Ok(ParkPolicyAskResult::Existing(existing));
-            }
-            retire_stale_parked_policy_ask(
-                &transaction,
-                &input.gate_id,
-                &input.subject_agent_id,
-            )?;
-            let request = record_ask_conn(
-                &transaction,
-                &RecordAskInput {
-                    request_id: None,
-                    recipient_kind: AskRecipientKind::User,
-                    asker_session_id: input.subject_session_id.clone(),
-                    task_id: None,
-                    parent_session_id: None,
-                    owner_instance_id: None,
-                    question: input.action_summary.clone(),
-                    context: Some(format!(
-                        "An attended action in policy domain '{}' is waiting at gate '{}' for subject agent '{}'. Reply with allow or deny. Your answer will become the agent-scoped policy decision for this gate.",
-                        input.domain, input.gate_id, input.subject_agent_id
-                    )),
-                    why_it_matters: Some(
-                        "This answer controls the parked action. It remains open until an unambiguous decision is supplied."
-                            .to_owned(),
-                    ),
-                    reversibility: None,
-                    scope: Some(format!("policy gate {}", input.gate_id)),
-                    material_damage: None,
-                    refs: Some(vec![
-                        format!("policy-domain:{}", input.domain),
-                        format!("policy-gate:{}", input.gate_id),
-                        format!("policy-subject:{}", input.subject_agent_id),
-                        input.project_root.clone(),
-                    ]),
-                    default_decision: None,
-                    silence_policy: Some(AskSilencePolicy {
-                        mode: SilencePolicyMode::Block,
-                        wait_until: None,
-                        effective_autonomy: 0.0,
-                    }),
-                    options: Some(
-                        POLICY_ASK_OPTIONS
-                            .into_iter()
-                            .map(|(label, description)| AskOption {
-                                label: label.to_owned(),
-                                description: Some(description.to_owned()),
-                                tradeoff: None,
-                                recommended: None,
-                            })
-                            .collect(),
-                    ),
-                    answer_kind: Some(AskAnswerKind::Single),
-                    urgency: Some(AskUrgency::Normal),
-                    blocking: Some(false),
-                    asked_at: Some(input.asked_at_ms),
-                },
-            )?;
-            transaction.execute(
-                "INSERT INTO policy_parked_ask (
-                    ask_id, domain, gate_id, subject_agent_id, project_root, created_at_ms
-                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    request.request_id,
-                    input.domain,
-                    input.gate_id,
-                    input.subject_agent_id,
-                    input.project_root,
-                    input.asked_at_ms,
-                ],
-            )?;
-            transaction.commit_input()?;
-            Ok(ParkPolicyAskResult::Open(request))
         })
         .map_err(storage_error)
     }
@@ -778,30 +586,6 @@ impl AlfonsoCoreStore {
                 rule,
                 already_answered,
             }))
-        })
-        .map_err(storage_error)
-    }
-
-    /// Delete one exact policy coordinate. A missing row is not a write and
-    /// therefore does not advance the global cache watermark.
-    pub fn delete_policy_domain_rule(
-        &self,
-        domain: &str,
-        gate_id: &str,
-        scope: &PolicyScope,
-    ) -> Result<Option<i64>, PolicyDomainStoreError> {
-        if domain.is_empty() {
-            return Err(PolicyDomainStoreError::InvalidDomain);
-        }
-        if gate_id.is_empty() {
-            return Err(PolicyDomainStoreError::InvalidGateId);
-        }
-        validate_scope(scope)?;
-        self.with_conn(|conn| {
-            let transaction = conn.unchecked_transaction()?;
-            let revision = delete_rule_conn(&transaction, domain, gate_id, scope)?;
-            transaction.commit()?;
-            Ok(revision)
         })
         .map_err(storage_error)
     }
@@ -959,49 +743,28 @@ mod tests {
         let workspace = scope(PolicyScopeKind::Workspace, Some("workspace_1"));
         let project = scope(PolicyScopeKind::Project, Some("project_1"));
         let agent = scope(PolicyScopeKind::Agent, Some("agent_1"));
-        store
-            .upsert_policy_domain_rule(&rule(global.clone(), "deny"))
-            .unwrap();
-        store
-            .upsert_policy_domain_rule(&rule(workspace.clone(), "allow"))
-            .unwrap();
-        store
-            .upsert_policy_domain_rule(&rule(project.clone(), "deny"))
-            .unwrap();
-        store
-            .upsert_policy_domain_rule(&rule(agent.clone(), "allow"))
-            .unwrap();
-
-        assert_eq!(
+        for (rule_scope, verdict, order) in [
+            (global, "deny", "the global rule stands alone"),
+            (workspace, "allow", "workspace scope must beat global"),
+            (
+                project,
+                "deny",
+                "project scope must beat workspace and global",
+            ),
+            (agent, "allow", "agent scope must beat every broader scope"),
+        ] {
             store
-                .resolve_policy_domain("approval", "plexus.github_write", &context())
-                .unwrap()
-                .verdict,
-            "allow",
-            "agent scope must beat every broader scope"
-        );
-        store
-            .delete_policy_domain_rule("approval", "plexus.github_write", &agent)
-            .unwrap();
-        assert_eq!(
-            store
-                .resolve_policy_domain("approval", "plexus.github_write", &context())
-                .unwrap()
-                .verdict,
-            "deny",
-            "project scope must beat workspace and global"
-        );
-        store
-            .delete_policy_domain_rule("approval", "plexus.github_write", &project)
-            .unwrap();
-        assert_eq!(
-            store
-                .resolve_policy_domain("approval", "plexus.github_write", &context())
-                .unwrap()
-                .verdict,
-            "allow",
-            "workspace scope must beat global"
-        );
+                .upsert_policy_domain_rule(&rule(rule_scope, verdict))
+                .unwrap();
+            assert_eq!(
+                store
+                    .resolve_policy_domain("approval", "plexus.github_write", &context())
+                    .unwrap()
+                    .verdict,
+                verdict,
+                "{order}"
+            );
+        }
     }
 
     #[test]
@@ -1056,7 +819,7 @@ mod tests {
     }
 
     fn park_github_write(store: &AlfonsoCoreStore) -> AskRequest {
-        let ParkPolicyAskResult::Open(ask) = store
+        store
             .park_policy_ask(&ParkPolicyAskInput {
                 domain: "approval".to_owned(),
                 gate_id: "plexus.github_write".to_owned(),
@@ -1067,10 +830,6 @@ mod tests {
                 asked_at_ms: 1,
             })
             .unwrap()
-        else {
-            panic!("expected a new parked ask");
-        };
-        ask
     }
 
     #[test]

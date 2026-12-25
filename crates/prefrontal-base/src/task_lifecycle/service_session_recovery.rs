@@ -50,7 +50,7 @@ use crate::task_lifecycle::work_session_items::BrocaNoticeUrgency;
 use crate::task_lifecycle::work_session_items::SubstrateWaitState;
 use crate::task_lifecycle::work_session_items::BROCA_EPISODE_KEY;
 use crate::work_run_state::parse_llm_runner_run_state;
-use crate::work_run_state::worker_substrate;
+use crate::work_run_state::runs_on_llm_runner;
 use crate::worker_liveness::service_items::PendingToolIdleArm;
 use crate::worker_liveness::service_items::SESSION_ERROR_CONTINUATION_PROMPT;
 use prefrontal_core::ask::store::AskStore;
@@ -90,7 +90,7 @@ impl WorkService {
         status: CanonicalStatus,
         now: i64,
     ) {
-        if !worker_substrate(task).is_llm_runner() || !status.is_active() {
+        if !runs_on_llm_runner(task) || !status.is_active() {
             return;
         }
         let mut resume = broca_interrupt_resume_state(task.progress_json.as_deref());
@@ -797,7 +797,7 @@ impl WorkService {
             let Some(task) = task_cache.get(task_id).cloned() else {
                 continue;
             };
-            if !worker_substrate(&task).is_llm_runner() {
+            if !runs_on_llm_runner(&task) {
                 continue;
             }
             // A mason that never confirmed a loaded plan cannot take a send, so
@@ -1545,7 +1545,7 @@ impl WorkService {
             if session_error_auto_resume_state(task.progress_json.as_deref()).response_deadline {
                 format!("worker {task_id}: {RESPONSE_DEADLINE_RESUME_NOTICE}")
             } else {
-                let cut = if worker_substrate(task).is_llm_runner() {
+                let cut = if runs_on_llm_runner(task) {
                     "a provider"
                 } else {
                     "an OpenAI"

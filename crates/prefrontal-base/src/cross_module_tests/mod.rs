@@ -107,6 +107,3 @@ mod scope_owner {
         }
     }
 }
-mod structured_output {
-    mod tests;
-}

@@ -1905,12 +1905,18 @@ async fn wait_cursor(store: &AlfonsoCoreStore, binding: &RunnerHeadBinding, posi
     .expect("head subscription ingests the control cursor");
 }
 
+fn board(
+    store: &AlfonsoCoreStore,
+    binding: &RunnerHeadBinding,
+) -> prefrontal_core_store::AgentBoardState {
+    let (_, board) = store
+        .board_agent_state_with_change_seq(&binding.agent_id, 1)
+        .unwrap();
+    board
+}
+
 fn health(store: &AlfonsoCoreStore, binding: &RunnerHeadBinding) -> Value {
-    store
-        .board_agent_health(&binding.agent_id)
-        .unwrap()
-        .health_block
-        .unwrap()
+    board(store, binding).health.props
 }
 
 const BOUNDARY_A: &str = "run_000000000000000000000001";
@@ -2485,18 +2491,12 @@ async fn runner_head_subscription_tracks_runs_and_preserves_the_native_board() {
         health(&store, &binding)["rung2Counters"]["turnFinalQuestionsWithoutAsk"],
         1
     );
-    let before = store.board_agent_health(&binding.agent_id).unwrap();
+    let before = board(&store, &binding);
     send(&sender, 3, 3, "run_started", "run-two");
     send(&sender, 4, 4, "run_finished", "run-two");
     wait_cursor(&store, &binding, 4).await;
     assert!(store.board_caller_is_primary(&owner).unwrap());
-    assert!(
-        store
-            .board_agent_health(&binding.agent_id)
-            .unwrap()
-            .head_seq
-            >= before.head_seq
-    );
+    assert!(board(&store, &binding).served_seq >= before.served_seq);
     assert_eq!(*port.results.lock().unwrap(), ["run-one", "run-two"]);
     assert!(
         store.list_primary_session_evidence().unwrap().is_empty(),
@@ -3011,11 +3011,5 @@ async fn runner_head_subscription_leaves_a_plugin_head_untouched() {
         None
     );
     assert!(store.list_primary_session_evidence().unwrap().is_empty());
-    assert_eq!(
-        store
-            .board_agent_health(&binding.agent_id)
-            .unwrap()
-            .head_seq,
-        0
-    );
+    assert_eq!(board(&store, &binding).served_seq, 0);
 }

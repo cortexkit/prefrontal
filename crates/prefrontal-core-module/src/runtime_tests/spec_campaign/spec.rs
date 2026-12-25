@@ -15086,7 +15086,6 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         rt: &std::sync::Arc<ManagerRuntime>,
         campaign_id: &str,
     ) -> String {
-        use prefrontal_core::work_graph::store::WorkGraphStore;
 
         let slice_id = seed_spec_dispatch_campaign(rt, campaign_id, &rt.core_ctx.project_root, 1)
             .into_iter()
@@ -19490,145 +19489,6 @@ Read the following references.
         let _ = std::fs::remove_dir_all(&repo);
     }
 
-    #[tokio::test]
-    async fn finalize_settlement_kick_dispatches_newly_ready_dependent_without_cadence() {
-        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
-        *recorder.select_result.lock().unwrap() = Some(Ok(successful_mason_route()));
-        let rt = runtime_with_cooldown_recorder(recorder);
-        let campaign_id = "ct_finalize_settlement_kick";
-        let repo = rt.core_ctx.project_root.join("finalize-settlement-kick-repo");
-        init_git_repo(&repo);
-        std::fs::write(repo.join("Cargo.toml"), "[workspace]\n").unwrap();
-        campaign_root_git(&repo, &["add", "Cargo.toml"]);
-        campaign_root_git(&repo, &["commit", "-m", "workspace manifest"]);
-        let integrated_tip = git_head_for_directory(&repo).unwrap();
-        let now = now_ms();
-        create_test_campaign(&rt, campaign_id, now);
-        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
-        conn.execute(
-            "UPDATE consult SET consult_kind='spec', phase='dispatch', phase_epoch=1, caller_directory=?1 WHERE consult_id=?2",
-            rusqlite::params![repo.to_string_lossy().to_string(), campaign_id],
-        )
-        .unwrap();
-        conn.execute(
-            "UPDATE campaign SET phase='dispatch', phase_epoch=1, spec_rounds_used=1 WHERE campaign_id=?1",
-            rusqlite::params![campaign_id],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO spec_decision
-             (campaign_id,round_index,seq,kind,verdict,trigger,trajectory_json,
-              novelty_rate,chair_supply_ids_json,payload_text,actor,created_at_ms,edition)
-             VALUES (?1,0,0,'verdict','FOLD_AND_MINT',NULL,'[]',NULL,'[]',
-                     'FOLD_AND_MINT','module',?2,'test-edition-000')",
-            rusqlite::params![campaign_id, now],
-        )
-        .unwrap();
-        drop(conn);
-        seed_test_folded_spec_document(&rt, campaign_id);
-        authorize_test_spec_mint(&rt, campaign_id, now);
-        rt.store
-            .mint_graph(&MintGraphInput {
-                campaign_id: campaign_id.to_string(),
-                revision: 1,
-                rigor: RigorLevel::R1,
-                epic_title: "settlement kick coverage".to_string(),
-                spec_document_ref: format!("test://{campaign_id}"),
-                slices: vec![
-                    MintSliceInput {
-                        title: "predecessor".to_string(),
-                        acceptance_criteria: vec!["predecessor settles".to_string()],
-                        dependencies: Vec::new(),
-                        file_fence: vec!["src/predecessor/**".to_string()],
-                        description: None,
-                    },
-                    MintSliceInput {
-                        title: "dependent".to_string(),
-                        acceptance_criteria: vec!["dependent dispatches".to_string()],
-                        dependencies: vec![1],
-                        file_fence: vec!["src/dependent/**".to_string()],
-                        description: None,
-                    },
-                ],
-            })
-            .unwrap();
-
-        let campaign_items = rt.store.list_campaign_items(campaign_id).unwrap();
-        let slice = |role: &str| {
-            campaign_items
-                .iter()
-                .find(|item| item.campaign_role.as_deref() == Some(role))
-                .unwrap()
-                .item
-                .id
-                .clone()
-        };
-        let predecessor = slice("s1");
-        let dependent = slice("s2");
-        let intent = rt
-            .store
-            .claim_dispatch(&ClaimDispatchInput {
-                item_id: predecessor.clone(),
-                revision: 1,
-                launch_payload_json: json!({"agent": "mason"}).to_string(),
-            })
-            .unwrap();
-        record_bound_manager_task(
-            &rt,
-            &intent.bg_task_id,
-            Some("parent"),
-            "settled-predecessor-session",
-            "completed",
-            now,
-        );
-        rt.store
-            .link_execution(&predecessor, &intent.bg_task_id)
-            .unwrap();
-        rt.store.mark_dispatch_launched(&intent.intent_id).unwrap();
-        // This legacy finalize fixture has no worker worktree: record the
-        // zero-change predecessor's integration stamp before the acceptance kick.
-        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
-            "UPDATE work_items SET merged_ref=?2 WHERE id=?1",
-            rusqlite::params![predecessor, integrated_tip],
-        ).unwrap();
-        assert!(
-            rt.store
-                .list_dispatch_attempts(&dependent, 1)
-                .unwrap()
-                .is_empty(),
-            "the dependency must block dispatch before predecessor settlement"
-        );
-
-        let finalized = rt
-            .finalize_op(json!({"backgroundTaskId": intent.bg_task_id}))
-            .await
-            .unwrap();
-        assert_eq!(finalized["ok"], json!(true));
-        // The deadline only bounds a broken kick: this runtime runs no recovery
-        // cadence, so anything that dispatches the dependent here is the kick.
-        // Two seconds was exhausted on loaded runners before the kick's git
-        // work finished.
-        tokio::time::timeout(Duration::from_secs(15), async {
-            loop {
-                if !rt
-                    .store
-                    .list_dispatch_attempts(&dependent, 1)
-                    .unwrap()
-                    .is_empty()
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("finalize settlement kick must dispatch the dependent without a cadence tick");
-
-        let attempts = rt.store.list_dispatch_attempts(&dependent, 1).unwrap();
-        assert_eq!(attempts.len(), 1, "one immediate kick claims the dependent");
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
     fn test_git_output(directory: &str, args: &[&str]) -> String {
         let output = std::process::Command::new("git")
             .arg("-C")
@@ -19985,7 +19845,7 @@ Read the following references.
         let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
         conn.execute("UPDATE work_items SET merged_ref=?2 WHERE id=?1", rusqlite::params![s5, base]).unwrap();
         drop(conn);
-        rt.finalize_op(json!({"backgroundTaskId": task_id})).await.unwrap();
+        assert_eq!(rt.store.mark_finalized_if_terminal(task_id, prefrontal_core::manager::store::FinalizeDisposition::Accept, now_ms()).unwrap().outcome, prefrontal_core::manager::store::FinalizeLatchOutcome::Latched);
         assert_eq!(rt.store.get_item(&s5).unwrap().unwrap().status, WorkItemStatus::Done);
         rt.campaign.spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot).await.unwrap();
         assert_eq!(rt.store.list_dispatch_attempts(&s6, 1).unwrap().len(), 1);

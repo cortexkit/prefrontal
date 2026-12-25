@@ -38,7 +38,7 @@ fn worker_delivery_admission_session(store: &AlfonsoCoreStore, task_id: &str) ->
     let task = store.awaited_worker_candidate(task_id).ok().flatten()?;
     let progress = task.progress_json.as_deref();
     if stored_worker_substrate(task.substrate.as_deref(), task.model_json.as_deref())
-        .is_llm_runner()
+        .is_some_and(prefrontal_core::manager::WorkerSubstrate::is_llm_runner)
         && progress
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
             .is_some_and(|progress| {

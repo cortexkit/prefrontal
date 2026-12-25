@@ -3999,12 +3999,7 @@ async fn program_existing_provider_tools_match_direct_head_results() {
         .join(".cortexkit/skills/program-parity");
     std::fs::create_dir_all(&skill_root).unwrap();
     std::fs::write(skill_root.join("SKILL.md"), "---\nname: Program parity\ndescription: Program tool parity test\n---\nRead the recorded head's skill.\n").unwrap();
-    let expected = knowhow::dispatch(
-        "get",
-        json!({"id":"program-parity"}),
-        Some(&f.head.route_origin_path),
-    )
-    .unwrap();
+    let expected = knowhow::get(Some(&f.head.route_origin_path), "program-parity").unwrap();
     let actual = call(
         &mut module,
         program,
@@ -4012,7 +4007,7 @@ async fn program_existing_provider_tools_match_direct_head_results() {
         json!({"id":"program-parity"}),
     )
     .await;
-    assert_eq!(result_text(&actual), expected.as_str().unwrap());
+    assert_eq!(result_text(&actual), expected);
     let refused = call(
         &mut module,
         program,

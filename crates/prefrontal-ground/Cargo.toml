@@ -75,7 +75,6 @@ serde_jcs = "0.2"
 # Program calls validate the same JSON Schemas the head host publishes.
 jsonschema = { version = "=0.58.6", default-features = false }
 sha2 = { workspace = true }
-zeroize = "1"
 tokio = { workspace = true }
 tracing = { workspace = true }
 toml = { version = "1.1.6", default-features = false, features = ["std", "parse", "serde"] }

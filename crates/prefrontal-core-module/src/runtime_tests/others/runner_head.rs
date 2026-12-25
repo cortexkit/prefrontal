@@ -1881,11 +1881,10 @@ mod fresh_start {
                 .unwrap();
             assert_eq!(board.served_seq, 0, "{harness}");
             assert!(board.blocks.is_empty(), "{harness}");
-            crate::agent_registry_ops::require_primary_operator(
+            assert!(crate::agent_registry_ops::is_primary_board_session(
                 &backend.store,
                 Some(&owner.session_id),
-            )
-            .unwrap();
+            ));
         }
     }
 
@@ -1917,7 +1916,10 @@ mod fresh_start {
                 dir.path().join("store.sqlite").to_string_lossy(),
             ))
             .unwrap();
-        crate::agent_registry_ops::require_primary_operator(&store, Some(session)).unwrap();
+        assert!(crate::agent_registry_ops::is_primary_board_session(
+            &store,
+            Some(session)
+        ));
         let (_, board) = store
             .board_agent_state_with_change_seq(&agent, crate::clock::now_ms())
             .unwrap();
@@ -1985,11 +1987,10 @@ mod fresh_start {
 
     fn assert_claude_code_binding(backend: &Backend, id: &str) {
         let binding = backend.store.runner_head_binding(id).unwrap().unwrap();
-        crate::agent_registry_ops::require_primary_operator(
+        assert!(crate::agent_registry_ops::is_primary_board_session(
             &backend.store,
             Some(&binding.native_session),
-        )
-        .unwrap();
+        ));
         assert_eq!(binding.harness, "claude-code");
         assert_eq!(binding.runner_module, "thalamus-harness");
         assert!(binding.host_started_at_ms.is_some());

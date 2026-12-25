@@ -95,16 +95,6 @@ pub const COMMITTED_IDLE_FINALIZE_ESCALATION_MS: i64 = 15 * 60_000;
 /// durable row clock have been quiet for this long.
 pub const FAILURE_DETAIL_STALE_MS: i64 = 10 * 60_000;
 
-/// Degenerate-output sampling is reserved for sessions that are still generating: a loop streams
-/// continuously, so its activity clock stays fresh. Five minutes tolerates hosts that coalesce
-/// streaming activity events while leaving quiet sessions to the stall arms.
-pub const DEGENERATE_OUTPUT_ACTIVE_WINDOW_MS: i64 = 5 * 60_000;
-
-/// Each generating session's transcript is sampled for a loop at most once a minute. The recorded
-/// loop filled the sample window within about a minute of starting and then ran for four more, so
-/// a minute bounds the waste without turning the drain cadence into continuous transcript reads.
-pub const DEGENERATE_OUTPUT_SAMPLE_INTERVAL_MS: i64 = 60_000;
-
 pub struct UnconditionalCompletionSweepGuard {
     pub in_flight: Arc<AtomicBool>,
 }
@@ -113,37 +103,6 @@ impl Drop for UnconditionalCompletionSweepGuard {
     fn drop(&mut self) {
         self.in_flight.store(false, Ordering::Release);
     }
-}
-
-pub fn completed_undeclared_decision_probe_with<F>(
-    worktree: &crate::worktree::TaskWorktree,
-    run_started_at: i64,
-    mut git_output: F,
-) -> Option<CompletedUndeclaredDecisionProbe>
-where
-    F: FnMut(&crate::worktree::TaskWorktree, &[&str]) -> Option<String>,
-{
-    // Check the path before the first git command. Deleted worktrees are common recovery input,
-    // not git failures worth repeatedly spawning a child process for.
-    if !Path::new(&worktree.path).is_dir() {
-        return None;
-    }
-    let tip_commit_at_ms = git_output(worktree, &["show", "-s", "--format=%ct", "HEAD"])?
-        .parse::<i64>()
-        .ok()?
-        .checked_mul(1_000)?;
-    if tip_commit_at_ms <= run_started_at {
-        return None;
-    }
-    let clean = git_output(
-        worktree,
-        &["status", "--porcelain", "--untracked-files=all"],
-    )?
-    .is_empty();
-    Some(CompletedUndeclaredDecisionProbe {
-        tip_commit_at_ms,
-        clean,
-    })
 }
 
 pub fn completed_undeclared_worktree_observation(
@@ -289,7 +248,6 @@ pub enum PendingToolBusyReason {
     #[cfg(any(test, feature = "test-support"))]
     CurrentHostBoot,
     ProviderBoundaryMissing,
-    ExplicitRunningTool,
 }
 
 impl PendingToolBusyReason {
@@ -298,7 +256,6 @@ impl PendingToolBusyReason {
             #[cfg(any(test, feature = "test-support"))]
             Self::CurrentHostBoot => "current_host_boot",
             Self::ProviderBoundaryMissing => "provider_boundary_missing",
-            Self::ExplicitRunningTool => "explicit_running_tool",
         }
     }
 }
@@ -314,8 +271,6 @@ pub struct PendingToolBusy {
 pub enum PendingToolIdleArm {
     RevivalContinuation,
     SilentStallProbe,
-    DeadOpenDetector,
-    CompletedUndeclared,
     FinalizeNudge,
     /// Keep this sentinel last. Its discriminant makes the test census array fail to compile when a
     /// new arm is added without also adding it to `ALL`.
@@ -328,8 +283,6 @@ impl PendingToolIdleArm {
     pub const ALL: [Self; Self::CensusEnd as usize] = [
         Self::RevivalContinuation,
         Self::SilentStallProbe,
-        Self::DeadOpenDetector,
-        Self::CompletedUndeclared,
         Self::FinalizeNudge,
     ];
 
@@ -338,8 +291,6 @@ impl PendingToolIdleArm {
         match self {
             Self::RevivalContinuation => "RevivalContinuation",
             Self::SilentStallProbe => "SilentStallProbe",
-            Self::DeadOpenDetector => "DeadOpenDetector",
-            Self::CompletedUndeclared => "CompletedUndeclared",
             Self::FinalizeNudge => "FinalizeNudge",
             Self::CensusEnd => unreachable!("census sentinel is not an idle arm"),
         }
@@ -349,8 +300,6 @@ impl PendingToolIdleArm {
         match self {
             Self::RevivalContinuation => "revival_continuation",
             Self::SilentStallProbe => "silent_stall_probe",
-            Self::DeadOpenDetector => "dead_open_detector",
-            Self::CompletedUndeclared => "completed_undeclared",
             Self::FinalizeNudge => "finalize_nudge",
             Self::CensusEnd => unreachable!("census sentinel is not an idle arm"),
         }
@@ -390,13 +339,6 @@ pub enum MasonReportRetryEvent {
 pub enum WorkerUnresponsiveTrigger {
     FinalizeNudge,
     FailureDetail,
-    SilentStall,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CompletedUndeclaredDecisionProbe {
-    pub tip_commit_at_ms: i64,
-    pub clean: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -434,68 +376,6 @@ impl CompletedUndeclaredWorktreeObservation {
             changed_paths: self.changed_paths,
         })
     }
-
-    pub fn decision_probe(&self) -> CompletedUndeclaredDecisionProbe {
-        CompletedUndeclaredDecisionProbe {
-            tip_commit_at_ms: self.tip_commit_at_ms,
-            clean: self.clean,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CompletedUndeclaredAction {
-    None,
-    Nudge,
-    EscalateSuspect,
-}
-
-pub fn completed_undeclared_action(
-    running_opencode: bool,
-    running_transition_at_ms: Option<i64>,
-    worktree: Option<CompletedUndeclaredDecisionProbe>,
-    delivery_exists: Option<bool>,
-    nudged_at: Option<i64>,
-) -> CompletedUndeclaredAction {
-    let Some(running_transition_at_ms) = running_transition_at_ms else {
-        return CompletedUndeclaredAction::None;
-    };
-    let Some(worktree) = worktree else {
-        return CompletedUndeclaredAction::None;
-    };
-    if !running_opencode
-        || worktree.tip_commit_at_ms <= running_transition_at_ms
-        || !worktree.clean
-        || delivery_exists != Some(false)
-    {
-        return CompletedUndeclaredAction::None;
-    }
-    if nudged_at.is_none() {
-        CompletedUndeclaredAction::Nudge
-    } else {
-        CompletedUndeclaredAction::EscalateSuspect
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorkerLivenessConfig {
-    pub stale_after_ms: i64,
-    pub probe_interval_ms: i64,
-    pub consecutive_stale_probes: u32,
-    pub resume_check_ms: i64,
-    pub terminalize_after_ms: i64,
-}
-
-impl Default for WorkerLivenessConfig {
-    fn default() -> Self {
-        Self {
-            stale_after_ms: SILENT_STALL_STALE_AFTER_MS,
-            probe_interval_ms: SILENT_STALL_PROBE_INTERVAL_MS,
-            consecutive_stale_probes: SILENT_STALL_CONSECUTIVE_PROBES,
-            resume_check_ms: SILENT_STALL_RESUME_CHECK_MS,
-            terminalize_after_ms: SILENT_STALL_TERMINALIZE_AFTER_MS,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -516,35 +396,6 @@ pub struct SilentStallState {
     pub resume_sent_at: Option<i64>,
     pub released_at: Option<i64>,
     pub release_reason: Option<String>,
-}
-
-impl SilentStallState {
-    pub fn recorded_checkpoint(&self) -> AssistantCheckpoint {
-        AssistantCheckpoint::baseline(
-            self.last_generated_at.unwrap_or_default(),
-            self.last_generated_seq.as_ref(),
-            self.last_generated_mid.as_deref(),
-        )
-    }
-
-    /// The newest assistant generation this record has seen, as `(created_at, order)` in the
-    /// shape `newest_assistant_recency` reads from a transcript. A record that never saw one
-    /// reads as `(0, None)`, which sorts before every real message.
-    pub fn recorded_generation(&self) -> (i64, Option<MessageOrder>) {
-        (
-            self.last_generated_at.unwrap_or_default(),
-            self.last_generated_seq.clone(),
-        )
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SilentStallAction {
-    None,
-    MarkSuspect,
-    RecordProbe,
-    Resume,
-    Terminalize,
 }
 
 pub fn silent_stall_observation_state(
@@ -581,40 +432,10 @@ pub fn silent_stall_observation_state(
     observed
 }
 
-pub fn released_silent_stall_state(
-    state: &SilentStallState,
-    newest: &(i64, Option<MessageOrder>),
-    now: i64,
-    reason: &str,
-) -> SilentStallState {
-    let mut released = silent_stall_observation_state(state, newest, now, false);
-    released.suspect_since = None;
-    released.consecutive_stale_probes = 0;
-    released.released_at = Some(now);
-    released.release_reason = Some(reason.to_string());
-    released
-}
-
 pub fn silent_stall_release_probe_due(state: &SilentStallState, now: i64) -> bool {
     state.released_at.is_some_and(|released_at| {
         now.saturating_sub(released_at) >= SILENT_STALL_RELEASE_COOLDOWN_MS
     })
-}
-
-pub fn silent_stall_probe_due(
-    config: WorkerLivenessConfig,
-    now: i64,
-    last_activity_ms: i64,
-    state: &SilentStallState,
-    release_probe_due: bool,
-) -> bool {
-    let interval_due = state
-        .last_probe_at
-        .is_none_or(|last| now.saturating_sub(last) >= config.probe_interval_ms);
-    interval_due
-        && (release_probe_due
-            || state.dead_open_since.is_some()
-            || now.saturating_sub(last_activity_ms) >= config.stale_after_ms)
 }
 
 pub fn clear_dead_open_observation(state: &mut SilentStallState) {
@@ -642,102 +463,6 @@ pub fn dead_open_assistant_is_sustained(
         && state
             .dead_open_since
             .is_some_and(|since| now.saturating_sub(since) >= DEAD_OPEN_SUSTAINED_MS)
-}
-
-pub fn observe_dead_open_assistant(
-    state: &mut SilentStallState,
-    messages: &[CanonicalMessage],
-    now: i64,
-) -> bool {
-    let Some(message) =
-        newest_assistant_message(messages).filter(|message| message.completed_at.is_none())
-    else {
-        if state.abort_effect_id.is_none() {
-            clear_dead_open_observation(state);
-        }
-        return false;
-    };
-    let same_watermark = state.dead_open_assistant_at == Some(message.created_at)
-        && state.dead_open_assistant_seq.as_ref() == message.seq.as_ref();
-    if same_watermark {
-        if state.dead_open_last_probe_at != Some(now) {
-            state.consecutive_dead_open_probes =
-                state.consecutive_dead_open_probes.saturating_add(1);
-            state.dead_open_last_probe_at = Some(now);
-        }
-    } else {
-        state.dead_open_since = Some(now);
-        state.dead_open_last_probe_at = Some(now);
-        state.dead_open_assistant_at = Some(message.created_at);
-        state.dead_open_assistant_seq = message.seq.clone();
-        state.consecutive_dead_open_probes = 1;
-    }
-    state.dead_open_parts_count = Some(message.parts.len());
-    dead_open_assistant_is_sustained(state, messages, now)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SilentStallLivenessDisposition {
-    Advancing,
-    Busy(&'static str),
-    Retain,
-}
-
-pub fn silent_stall_liveness_disposition(
-    host_status: HostStatusProbe,
-    generation_resumed: bool,
-    live_tool_call: bool,
-    _dead_open: bool,
-) -> SilentStallLivenessDisposition {
-    if generation_resumed {
-        SilentStallLivenessDisposition::Advancing
-    } else if host_status == HostStatusProbe::Active {
-        SilentStallLivenessDisposition::Busy("host_active_fence")
-    } else if live_tool_call {
-        SilentStallLivenessDisposition::Busy("live_tool_call_fence")
-    } else {
-        SilentStallLivenessDisposition::Retain
-    }
-}
-
-pub fn silent_stall_action_for_observation(
-    config: WorkerLivenessConfig,
-    now: i64,
-    last_activity_ms: i64,
-    state: &SilentStallState,
-    sustained_dead_open: bool,
-) -> SilentStallAction {
-    if state.released_at.is_some() && !silent_stall_release_probe_due(state, now) {
-        return SilentStallAction::None;
-    }
-    if (!sustained_dead_open && now.saturating_sub(last_activity_ms) < config.stale_after_ms)
-        || state
-            .last_probe_at
-            .is_some_and(|last| now.saturating_sub(last) < config.probe_interval_ms)
-    {
-        return SilentStallAction::None;
-    }
-    let Some(_suspect_since) = state.suspect_since else {
-        return if config.consecutive_stale_probes <= 1 {
-            SilentStallAction::Resume
-        } else {
-            SilentStallAction::MarkSuspect
-        };
-    };
-    if let Some(resume_sent_at) = state.resume_sent_at {
-        return if now.saturating_sub(resume_sent_at) >= config.resume_check_ms
-            && now.saturating_sub(last_activity_ms) >= config.terminalize_after_ms
-        {
-            SilentStallAction::Terminalize
-        } else {
-            SilentStallAction::RecordProbe
-        };
-    }
-    if state.consecutive_stale_probes.saturating_add(1) >= config.consecutive_stale_probes {
-        SilentStallAction::Resume
-    } else {
-        SilentStallAction::RecordProbe
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -776,48 +501,6 @@ pub struct RevivalGenerationCheckState {
     pub outcome: Option<RevivalGenerationOutcome>,
     pub outcome_at: Option<i64>,
     pub notified: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RevivalWakeRecheck {
-    SuppressRecovered,
-    DeferLive,
-    Deliver,
-}
-
-pub fn revival_wake_recheck(
-    status: HostStatusProbe,
-    baseline: impl Into<AssistantCheckpoint>,
-    newest: impl Into<AssistantCheckpoint>,
-    declaration_present: bool,
-) -> RevivalWakeRecheck {
-    if newest.into().compare(&baseline.into()).is_gt() {
-        RevivalWakeRecheck::SuppressRecovered
-    } else if status == HostStatusProbe::Active || declaration_present {
-        RevivalWakeRecheck::DeferLive
-    } else {
-        RevivalWakeRecheck::Deliver
-    }
-}
-
-pub fn revival_generation_outcome(
-    now: i64,
-    delivered_at: i64,
-    deadline_ms: i64,
-    baseline: impl Into<AssistantCheckpoint>,
-    newest: impl Into<AssistantCheckpoint>,
-    pending_tool_current_host_boot: bool,
-) -> Option<RevivalGenerationOutcome> {
-    if pending_tool_current_host_boot {
-        return None;
-    }
-    if newest.into().compare(&baseline.into()).is_gt() {
-        Some(RevivalGenerationOutcome::RevivedAndGenerating)
-    } else if now.saturating_sub(delivered_at) >= deadline_ms {
-        Some(RevivalGenerationOutcome::DeliveredButNoGeneration)
-    } else {
-        None
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1018,16 +701,11 @@ pub fn failure_detail_detected_at(task: &ManagerTaskRecord) -> i64 {
 pub fn worker_unresponsive_error(
     task: &ManagerTaskRecord,
     trigger: WorkerUnresponsiveTrigger,
-    silent_stall_detail: Option<&str>,
 ) -> String {
     let marker = match trigger {
         WorkerUnresponsiveTrigger::FinalizeNudge => "worker unresponsive after finalize nudge",
         WorkerUnresponsiveTrigger::FailureDetail => "worker unresponsive after recorded failure",
-        WorkerUnresponsiveTrigger::SilentStall => "worker unresponsive after silent-stall probes",
     };
-    let marker = silent_stall_detail
-        .map(|detail| format!("{marker}: {detail}"))
-        .unwrap_or_else(|| marker.to_string());
     let review = parse_worktree(task).map_or_else(
         || {
             "delivery may exist; review the preserved delivery record before relaunching"
@@ -1218,30 +896,6 @@ pub fn progress_last_message_at(progress_json: Option<&str>) -> Option<i64> {
         .filter(|raw| !raw.is_empty())
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .and_then(|root| root.get("lastMessageAt").and_then(Value::as_i64))
-}
-
-pub fn silent_stall_generation_activity_ms(
-    task: &ManagerTaskRecord,
-    state: &SilentStallState,
-) -> i64 {
-    task.started_at
-        .unwrap_or(task.time_created)
-        .max(progress_last_message_at(task.progress_json.as_deref()).unwrap_or(0))
-        .max(state.last_generated_at.unwrap_or(0))
-}
-
-pub fn silent_stall_generation_resumed(
-    state: &SilentStallState,
-    newest: impl Into<AssistantCheckpoint>,
-    last_activity_ms: i64,
-) -> bool {
-    let newest = newest.into();
-    let observed = AssistantCheckpoint::baseline(
-        state.last_generated_at.unwrap_or(0),
-        state.last_generated_seq.as_ref(),
-        state.last_generated_mid.as_deref(),
-    );
-    newest.compare(&observed).is_gt() && newest.at > 0 && newest.at >= last_activity_ms
 }
 
 pub fn silent_stall_state(progress_json: Option<&str>) -> SilentStallState {
@@ -1495,19 +1149,10 @@ pub fn stored_message_order(value: &str) -> Option<MessageOrder> {
 /// `stalled` after STALL_TERMINALIZE_AFTER_MS.
 pub const STALL_NUDGE_AFTER_MS: i64 = 5 * 60_000;
 
-/// OpenCode sessions get a host-truth probe after ten quiet minutes. The event-fed watermark is
-/// only the cheap trigger; transcript/status observations decide every action.
-pub const SILENT_STALL_STALE_AFTER_MS: i64 = 10 * 60_000;
-
-/// Keep stale probes bounded rather than reading every transcript on the 30-second drains tick.
-pub const SILENT_STALL_PROBE_INTERVAL_MS: i64 = 2 * 60_000;
-
 /// When this cooldown expires, probe the durable running task again even if no new host event has
 /// refreshed its in-memory candidacy. A recovered generation ends the current stall check; it does
 /// not disable monitoring for the rest of the module process.
 pub const SILENT_STALL_RELEASE_COOLDOWN_MS: i64 = 5 * 60_000;
-
-pub const SILENT_STALL_CONSECUTIVE_PROBES: u32 = 2;
 
 /// An unfinished assistant row becomes dead-open only after repeated reads prove its watermark is
 /// frozen. This is independent of the generic stale threshold because a host restart can cut a turn
@@ -1515,13 +1160,6 @@ pub const SILENT_STALL_CONSECUTIVE_PROBES: u32 = 2;
 pub const DEAD_OPEN_CONSECUTIVE_PROBES: u32 = 3;
 
 pub const DEAD_OPEN_SUSTAINED_MS: i64 = 5 * 60_000;
-
-/// A delivered continuation gets a full quiet window to mint a new assistant message.
-pub const SILENT_STALL_RESUME_CHECK_MS: i64 = 10 * 60_000;
-
-/// Terminalization requires at least twenty minutes of host-confirmed quiet and can occur only
-/// after the worker's single in-place continuation attempt fails to produce generation.
-pub const SILENT_STALL_TERMINALIZE_AFTER_MS: i64 = 20 * 60_000;
 
 pub const STALL_TERMINALIZE_AFTER_MS: i64 = 20 * 60_000;
 
@@ -1672,14 +1310,6 @@ pub fn newest_assistant_message(
         .filter(|(_, m)| !m.is_compaction && m.role == "assistant")
         .max_by(|left, right| order.cmp(*left, *right))
         .map(|(_, m)| m)
-}
-
-/// True once the newest assistant message closed at least the worker quiet window
-/// ago (or there is none to wait on). A worker that just closed a tool-call message
-/// is usually opening the next one; only sustained quiet means the turn is over.
-pub fn completed_undeclared_quiet_elapsed(messages: &[CanonicalMessage], now: i64) -> bool {
-    let (newest_at, _) = newest_assistant_recency(messages);
-    newest_at == 0 || now.saturating_sub(newest_at) >= WORKER_POST_PROMPT_QUIET_MS
 }
 
 /// Age bound on open-message deferral: past this, an open message is the dead-open

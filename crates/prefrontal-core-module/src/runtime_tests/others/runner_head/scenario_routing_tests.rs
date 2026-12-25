@@ -99,12 +99,13 @@ fn routing_fixture() -> (crate::manager_runtime::ManagerRuntime, Backend, Value,
     (runtime, backend, params, dir, routing)
 }
 
-/// A paid-key reset as Occipital's trial driver sends it: the model named by the
-/// key pool, with a variant.
-fn paid_reset(agent: &str) -> Value {
-    json!({"agent_id":agent,
-        "model":{"provider":"anthropic-platform","model":"claude-haiku-5-5","variant":"medium"},
-        "auth":{"method":"apikey","account":"robin-example","pool":"anthropic-platform"}})
+fn paid_auth() -> Value {
+    json!({"method":"apikey","account":"robin-example","pool":"anthropic-platform"})
+}
+
+/// A probe that runs on a paid key.
+fn pay(backend: &Backend, agent: &str) {
+    backend.store.set_runner_head_auth(agent, Some(&paid_auth())).unwrap();
 }
 
 fn send_port(backend: &Backend, agent: &str) -> StandInRunner {
@@ -129,135 +130,32 @@ impl RunnerHeadPort for RecordedSendReply {
 }
 
 #[tokio::test]
-async fn send_promote_v2_scenario_and_shared_head_send_acknowledge_pending_without_run_id() {
-    for (host, sample) in crate::send_promote_v2_samples::samples() {
-        let (runtime, backend, params, _dir, _routing) = routing_fixture();
-        let agent = params["agent_id"].as_str().unwrap().to_owned();
-        runtime.runner_head_start_using(params, &backend).await.unwrap();
-        let port = RecordedSendReply {
-            reply: sample["session.send"].clone(),
-            sends: Mutex::default(),
-        };
-        let describe = captured_describe();
-        let runtime_ref = &runtime;
-        let port_ref = &port;
-        let result = runtime.scenario_deliver_using(
-            json!({"agent_id":agent,"kind":"person","fields":{"text":"recorded pending send"}}),
-            true,
-            move |target, send| async move {
-                runtime_ref.runner_head_send_using(&target, send, port_ref, &describe).await
-            },
-        ).await.unwrap();
-        let sends = port.sends.lock().unwrap();
-        assert_eq!(sends.len(), 1, "{host}");
-        assert_eq!(result, json!({"send_id":sends[0]["send_id"]}), "{host}");
-        assert!(sends[0]["send_id"].as_str().unwrap().starts_with("scenario:"));
-        assert!(sends[0]["prompt"].as_str().unwrap().contains("recorded pending send"));
-    }
-}
-
-#[tokio::test]
-async fn send_not_delivered_v1_scenario_01_acknowledges_and_03_refuses() {
-    use crate::llm_runner_consumer::send_terminal_0853_tests::send_not_delivered_v1_tests::sample;
-    for file in ["01", "03"] {
-        let (runtime, backend, params, _dir, _routing) = routing_fixture();
-        let agent = params["agent_id"].as_str().unwrap().to_owned();
-        runtime.runner_head_start_using(params, &backend).await.unwrap();
-        let reply = sample(file);
-        let sends = Arc::new(Mutex::new(Vec::new()));
-        let recorded = sends.clone();
-        let result = runtime
-            .scenario_deliver_using(
-                json!({"agent_id":agent,"kind":"person","fields":{"text":"trial words"}}),
-                true,
-                move |target, send| async move {
-                    recorded.lock().unwrap().push((target, send));
-                    Ok(reply)
-                },
-            )
-            .await;
-        let sends = sends.lock().unwrap();
-        assert_eq!(sends.len(), 1);
-        assert_eq!(sends[0].0, agent);
-        if file == "01" {
-            assert_eq!(result.unwrap(), json!({"send_id":sends[0].1["send_id"]}));
-        } else {
-            let error = result.unwrap_err();
-            assert_eq!(error.code, "scenario_not_delivered");
-            assert_eq!(error.detail.unwrap()["reason"], "handover_failed");
-        }
-    }
-}
-
-#[tokio::test]
-async fn send_terminal_0853_scenario_refuses_final_non_delivery_with_the_runner_reason() {
-    for refusal in crate::llm_runner_consumer::send_terminal_0853_tests::not_delivered_samples().into_iter()
-        .chain(crate::llm_runner_consumer::send_terminal_0853_tests::host_refused_samples()) {
-        let (runtime, backend, params, _dir, _routing) = routing_fixture();
-        let agent = params["agent_id"].as_str().unwrap().to_owned();
-        runtime.runner_head_start_using(params, &backend).await.unwrap();
-        let expected_reason = refusal["reason"].clone();
-        let sends = Arc::new(Mutex::new(Vec::new()));
-        let recorded = sends.clone();
-        let error = runtime
-            .scenario_deliver_using(
-                json!({"agent_id":agent,"kind":"person","fields":{"text":"trial words"}}),
-                true,
-                move |target, send| async move {
-                    recorded.lock().unwrap().push((target, send));
-                    Ok(refusal)
-                },
-            )
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, "scenario_not_delivered");
-        assert_eq!(error.detail.unwrap()["reason"], expected_reason);
-        let sends = sends.lock().unwrap();
-        assert_eq!(sends.len(), 1);
-        assert_eq!(sends[0].0, agent);
-        assert!(sends[0].1["send_id"].as_str().unwrap().starts_with("scenario:"));
-        assert!(sends[0].1["prompt"].as_str().unwrap().contains("trial words"));
-    }
-}
-
-#[tokio::test]
-async fn send_terminal_0853_scenario_pending_allocation_keeps_the_send_id_acknowledgment() {
-    use crate::llm_runner_consumer::send_terminal_0853_tests::{pending_sample, sample};
-    for reply in [pending_sample(), sample("steer joined the running turn")] {
-        let (runtime, backend, params, _dir, _routing) = routing_fixture();
-        let agent = params["agent_id"].as_str().unwrap().to_owned();
-        runtime.runner_head_start_using(params, &backend).await.unwrap();
-        let sends = Arc::new(Mutex::new(Vec::new()));
-        let recorded = sends.clone();
-        let ack = runtime
-            .scenario_deliver_using(
-                json!({"agent_id":agent,"kind":"person","fields":{"text":"trial words"}}),
-                true,
-                move |target, send| async move {
-                    recorded.lock().unwrap().push((target, send));
-                    Ok(reply)
-                },
-            )
-            .await
-            .unwrap();
-        let sends = sends.lock().unwrap();
-        assert_eq!(sends.len(), 1);
-        assert_eq!(sends[0].0, agent);
-        assert_eq!(ack, json!({"send_id":sends[0].1["send_id"]}));
-    }
-}
-
-#[tokio::test]
 async fn paid_probe_decision_is_persisted_reused_refreshed_and_settled_once() {
     let (runtime, mut backend, params, dir, routing) = routing_fixture();
     let agent = params["agent_id"].as_str().unwrap().to_owned();
     runtime.runner_head_start_using(params, &backend).await.unwrap();
-    let reset = runtime.scenario_reset_using(paid_reset(&agent), true, &backend).await.unwrap();
-    // The probe starts on routing's upstream model, keeping the reset's variant, so
-    // the plan core composes and the head persona item it builds from the same
-    // start model both name `anthropic` rather than the pool. Broca refuses a first
-    // send (`plan_model_mismatch`) whose plan and items name different models.
-    assert_eq!(reset["model"], json!({"provider":"anthropic","model":"claude-haiku-5-5","variant":"medium"}));
+    pay(&backend, &agent);
+    let port = send_port(&backend, &agent);
+    for send_id in ["first", "second", "third"] {
+        // Scenario deliveries carry the probe's model as the send's own model, as
+        // `scenario::send` builds them; the first one also carries the plan.
+        let send = json!({"send_id":send_id,"prompt":"Trial",
+            "model":{"provider":"anthropic","model":"claude-haiku-5-5"}});
+        runtime.runner_head_send_using(&agent, send, &port, &captured_describe()).await.unwrap();
+        let calls = backend.calls.lock().unwrap();
+        let sent = &calls.last().unwrap().1;
+        assert_eq!(sent["route_decision_id"], "probe-decision-1");
+        assert_eq!(sent["account_route"], json!({"provider":"anthropic-platform","model":"claude-haiku-5-5"}));
+        assert_eq!(sent["auth"], paid_auth());
+        // Broca declares head selection, so a send never names its own model: the
+        // plan's model decides every run.
+        if send_id == "first" {
+            assert_eq!(sent["plan"]["model"]["provider"], "anthropic");
+            assert_eq!(sent["plan"]["model"]["model"], "claude-haiku-5-5");
+        } else {
+            assert!(sent.get("model").is_none(), "{send_id}: {sent}");
+        }
+    }
     let selected = routing.bodies("route.select");
     assert_eq!(selected.len(), 1);
     assert_eq!(selected[0]["consumer"], prefrontal_core::module_name!(".scenario"));
@@ -265,35 +163,6 @@ async fn paid_probe_decision_is_persisted_reused_refreshed_and_settled_once() {
     assert_eq!(selected[0]["pin_origin"], "user");
     assert!(selected[0].get("pin_fallback").is_none());
     assert!(selected[0].get("runners").is_none());
-    assert_eq!(routing.bodies("route.report").len(), 0);
-    let port = send_port(&backend, &agent);
-    for send_id in ["first", "second", "third"] {
-        // Scenario deliveries carry the probe's model as the send's own model, as
-        // `scenario::send` builds them; the first one also carries the plan.
-        let send = json!({"send_id":send_id,"prompt":"Trial",
-            "model":{"provider":"anthropic-platform","model":"claude-haiku-5-5","variant":"medium"}});
-        runtime.runner_head_send_using(&agent, send, &port, &captured_describe()).await.unwrap();
-        let calls = backend.calls.lock().unwrap();
-        let sent = &calls.last().unwrap().1;
-        assert_eq!(sent["route_decision_id"], "probe-decision-1");
-        assert_eq!(sent["account_route"], json!({"provider":"anthropic-platform","model":"claude-haiku-5-5"}));
-        assert_eq!(sent["auth"], paid_reset(&agent)["auth"]);
-        // Broca declares head selection, so a send never names its own model: the
-        // plan's model, composed from routing's upstream model with the reset's
-        // variant, decides every run. A model written back onto a later send
-        // would carry no variant and silently drop the reasoning setting.
-        if send_id == "first" {
-            assert_eq!(sent["plan"]["model"]["provider"], "anthropic");
-            assert_eq!(sent["plan"]["model"]["model"], "claude-haiku-5-5");
-            assert_eq!(sent["plan"]["model"]["variant"], "medium");
-        } else {
-            assert!(sent.get("model").is_none(), "{send_id}: {sent}");
-        }
-    }
-    let plan_model = backend.store.runner_head_binding(&agent).unwrap().unwrap().plan["model"].clone();
-    assert_eq!(plan_model["provider"], "anthropic");
-    assert_eq!(plan_model["variant"], "medium");
-    assert_eq!(routing.bodies("route.select").len(), 1);
     assert!(routing.bodies("route.report").is_empty());
 
     let path = dir.join("store.sqlite");
@@ -321,39 +190,28 @@ async fn paid_probe_decision_is_persisted_reused_refreshed_and_settled_once() {
     }
     assert_eq!(routing.bodies("route.select").len(), 2);
     assert_eq!(routing.bodies("route.report"), vec![json!({"decision_id":"probe-decision-1","outcome":"completed"})]);
-    restarted.scenario_reset_using(paid_reset(&agent), true, &backend).await.unwrap();
-    assert_eq!(routing.bodies("route.select").len(), 3);
-    assert_eq!(routing.bodies("route.report").len(), 2);
-    assert_eq!(routing.bodies("route.report")[1], json!({"decision_id":"probe-decision-2","outcome":"completed"}));
     backend.store.dispose_agent(&agent, crate::clock::now_ms()).unwrap();
     assert!(backend.store.scenario_route(&agent).unwrap().is_none());
     let recorder = restarted.routing_recorder();
     for _ in 0..2 {
         crate::routing_report::sweep(&backend.store, &recorder, crate::clock::now_ms()).await.unwrap();
     }
-    assert_eq!(routing.bodies("route.report").len(), 3);
-    assert_eq!(routing.bodies("route.report")[2], json!({"decision_id":"probe-decision-3","outcome":"completed"}));
+    assert_eq!(routing.bodies("route.report").len(), 2);
+    assert_eq!(routing.bodies("route.report")[1], json!({"decision_id":"probe-decision-2","outcome":"completed"}));
 }
 
 #[tokio::test]
-async fn refused_paid_probe_pin_refuses_reset_and_expired_send_without_fallback() {
+async fn refused_paid_probe_pin_refuses_an_expired_send_without_fallback() {
     let (runtime, backend, params, dir, routing) = routing_fixture();
     let agent = params["agent_id"].as_str().unwrap().to_owned();
     runtime.runner_head_start_using(params, &backend).await.unwrap();
-    let original = backend.store.runner_head_binding(&agent).unwrap().unwrap();
-    routing.refused.store(true, Ordering::SeqCst);
-    let error = runtime.scenario_reset_using(paid_reset(&agent), true, &backend).await.unwrap_err();
-    assert_eq!(error.code, "pin_unavailable");
-    assert_eq!(error.message, "Pinned route refused");
-    assert_eq!(backend.store.runner_head_binding(&agent).unwrap().unwrap(), original);
-    assert!(backend.store.runner_head_auth(&agent).unwrap().is_none());
-    routing.refused.store(false, Ordering::SeqCst);
-    runtime.scenario_reset_using(paid_reset(&agent), true, &backend).await.unwrap();
+    pay(&backend, &agent);
+    let port = send_port(&backend, &agent);
+    runtime.runner_head_send_using(&agent, json!({"send_id":"first","prompt":"Trial"}), &port, &captured_describe()).await.unwrap();
     rusqlite::Connection::open(dir.join("store.sqlite")).unwrap().execute(
         "UPDATE scenario_route SET routing_json=json_set(routing_json,'$.expires_at_ms',0) WHERE agent_id=?1", [&agent],
     ).unwrap();
     routing.refused.store(true, Ordering::SeqCst);
-    let port = send_port(&backend, &agent);
     let calls_before = backend.calls.lock().unwrap().len();
     let error = runtime.runner_head_send_using(&agent, json!({"send_id":"refused","prompt":"Trial"}), &port, &captured_describe()).await.unwrap_err();
     assert_eq!(error.code, "pin_unavailable");
@@ -372,13 +230,13 @@ async fn expired_catalog_continuation_does_not_select_or_send() {
         ActivityObservation, BytesCommit, ClaimReply, ClaimTrigger, InboxClaim, InboxTarget, RenderedMember,
     };
 
-    let (runtime, backend, params, dir, routing) = routing_fixture();
+    let (runtime, backend, params, _dir, routing) = routing_fixture();
     let agent = params["agent_id"].as_str().unwrap().to_owned();
     runtime.runner_head_start_using(params, &backend).await.unwrap();
-    runtime.scenario_reset_using(paid_reset(&agent), true, &backend).await.unwrap();
-    rusqlite::Connection::open(dir.join("store.sqlite")).unwrap().execute(
-        "UPDATE scenario_route SET routing_json=json_set(routing_json,'$.expires_at_ms',0) WHERE agent_id=?1", [&agent],
-    ).unwrap();
+    pay(&backend, &agent);
+    backend.store.replace_scenario_route(&agent, Some(&json!({
+        "decisionID":"probe-decision-1", "providerID":"anthropic-platform", "modelID":"claude-haiku-5-5", "expires_at_ms":0,
+    })), None, 1).unwrap();
     let binding = backend.store.runner_head_binding(&agent).unwrap().unwrap();
     let target = InboxTarget::Head(agent.clone());
     let epoch = backend.store.inbox_target_residence(&target).unwrap().unwrap().epoch;
@@ -416,84 +274,29 @@ async fn expired_catalog_continuation_does_not_select_or_send() {
     let error = runtime.runner_head_catalog_send_using(&agent, send, &port, &captured_describe()).await.unwrap_err();
     assert_eq!(error.code, "scenario_routing_invalid");
     assert!(port.sends.lock().unwrap().is_empty());
-    assert_eq!(routing.bodies("route.select").len(), 1, "only the original reset selected a route");
-    assert!(routing.bodies("route.report").is_empty());
-}
-
-#[tokio::test]
-async fn no_auth_and_oauth_never_select_but_poolless_paid_auth_refuses_reset() {
-    let (runtime, backend, params, _dir, routing) = routing_fixture();
-    let agent = params["agent_id"].as_str().unwrap().to_owned();
-    runtime.runner_head_start_using(params, &backend).await.unwrap();
-    let port = send_port(&backend, &agent);
-    for auth in [Value::Null, json!({"method":"oauth","account":"subscription"})] {
-        runtime.scenario_reset_using(json!({"agent_id":agent,"auth":auth}), true, &backend).await.unwrap();
-        for send_id in ["first", "later"] {
-            runtime.runner_head_send_using(&agent, json!({"send_id":send_id,"prompt":"Trial"}), &port, &captured_describe()).await.unwrap();
-            assert!(backend.calls.lock().unwrap().last().unwrap().1.get("route_decision_id").is_none());
-        }
-    }
-    let old = backend.store.runner_head_binding(&agent).unwrap();
-    let error = runtime.scenario_reset_using(json!({"agent_id":agent,"auth":{"method":"apikey"}}), true, &backend).await.unwrap_err();
-    assert_eq!(error.code, "scenario_auth_pool_required");
-    assert_eq!(error.detail.unwrap()["field"], "auth.pool");
-    assert_eq!(backend.store.runner_head_binding(&agent).unwrap(), old);
     assert!(routing.bodies("route.select").is_empty());
     assert!(routing.bodies("route.report").is_empty());
 }
 
 #[tokio::test]
-async fn concurrency_full_scenario_reset_refuses_without_replacing_binding() {
-    let (mut runtime, backend, params, _dir, _routing) = routing_fixture();
+async fn no_auth_and_oauth_never_select_but_poolless_paid_auth_refuses_the_send() {
+    let (runtime, backend, params, _dir, routing) = routing_fixture();
     let agent = params["agent_id"].as_str().unwrap().to_owned();
     runtime.runner_head_start_using(params, &backend).await.unwrap();
-    let original = backend.store.runner_head_binding(&agent).unwrap().unwrap();
-    let (recorder, link) = crate::routing_cooldown::concurrency_full_tests::recorder();
-    runtime.use_route_cooldown_recorder_for_test(recorder);
-    let error = runtime.scenario_reset_using(paid_reset(&agent), true, &backend).await.unwrap_err();
-    let refusal = crate::routing_cooldown::concurrency_full_tests::refusal("select");
-    assert_eq!(error.code, "no_route");
-    assert_eq!(error.message, refusal.message);
-    assert_eq!(error.detail, Some(serde_json::to_value(refusal.detail).unwrap()));
-    assert_eq!(backend.store.runner_head_binding(&agent).unwrap().unwrap(), original);
-    assert!(backend.store.scenario_route(&agent).unwrap().is_none());
-    assert_eq!(link.calls.lock().unwrap().iter().filter(|call| call["method"] == "route.select").count(), 1);
-}
-
-#[tokio::test]
-async fn runner_send_early_scenario_acknowledges_send_id_but_refuses_not_delivered() {
-    use crate::runner_send_early_samples::{self as samples, Outcome};
-    for sample in samples::sends() {
-        let (runtime, backend, params, _dir, _routing) = routing_fixture();
-        let agent = params["agent_id"].as_str().unwrap().to_owned();
-        runtime.runner_head_start_using(params, &backend).await.unwrap();
-        let port = RecordedSendReply { reply: sample.value(), sends: Mutex::default() };
-        let describe = captured_describe();
-        let runtime_ref = &runtime;
-        let port_ref = &port;
-        let result = runtime.scenario_deliver_using(
-            json!({"agent_id":agent,"kind":"person","fields":{"text":"recorded send"}}),
-            true,
-            move |target, send| async move {
-                runtime_ref.runner_head_send_using(&target, send, port_ref, &describe).await
-            },
-        ).await;
-        let sends = port.sends.lock().unwrap();
-        assert_eq!(sends.len(), 1, "{}/{}", sample.set, sample.file);
-        if sample.outcome == Outcome::NotDelivered {
-            let error = result.unwrap_err();
-            assert_eq!(error.code, "scenario_not_delivered");
-            assert_eq!(error.detail.unwrap()["reason"], sample.value()["reason"]);
-        } else {
-            assert_eq!(result.unwrap(), json!({"send_id":sends[0]["send_id"]}));
-        }
-        if sample.outcome == Outcome::Pending {
-            let binding = backend.store.runner_head_binding(&agent).unwrap().unwrap();
-            let state = backend.store.typed_runner_head_first_send(&binding).unwrap().unwrap();
-            assert!(state.awaited_identity.is_none());
-            assert_eq!(state.send_id.as_deref(), sends[0]["send_id"].as_str());
-            assert!(backend.store.runner_head_binding(&agent).unwrap().unwrap().adopted_at_ms.is_some());
-            assert_ne!(backend.store.runner_head_observation(&agent).unwrap().busy, Some(true));
+    let port = send_port(&backend, &agent);
+    for (auth, sends) in [(None, ["first", "later"]), (Some(json!({"method":"oauth","account":"subscription"})), ["third", "fourth"])] {
+        backend.store.set_runner_head_auth(&agent, auth.as_ref()).unwrap();
+        for send_id in sends {
+            runtime.runner_head_send_using(&agent, json!({"send_id":send_id,"prompt":"Trial"}), &port, &captured_describe()).await.unwrap();
+            assert!(backend.calls.lock().unwrap().last().unwrap().1.get("route_decision_id").is_none());
         }
     }
+    backend.store.set_runner_head_auth(&agent, Some(&json!({"method":"apikey"}))).unwrap();
+    let sent = backend.calls.lock().unwrap().len();
+    let error = runtime.runner_head_send_using(&agent, json!({"send_id":"poolless","prompt":"Trial"}), &port, &captured_describe()).await.unwrap_err();
+    assert_eq!(error.code, "scenario_auth_pool_required");
+    assert_eq!(error.detail.unwrap()["field"], "auth.pool");
+    assert_eq!(backend.calls.lock().unwrap().len(), sent);
+    assert!(routing.bodies("route.select").is_empty());
+    assert!(routing.bodies("route.report").is_empty());
 }

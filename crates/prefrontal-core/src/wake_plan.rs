@@ -86,8 +86,7 @@ pub enum WakePlanPayloadKind {
     MintWork,
 }
 
-/// The policy half of a plan, in the wake-policy row vocabulary (the
-/// `wake.policy_set` fields). Scope is optional on purpose: agent-authored
+/// The policy half of a plan, in the wake-policy row vocabulary. Scope is optional on purpose: agent-authored
 /// plans leave it absent and the commit op stamps `agent:<self>` from the
 /// caller's transport identity; primary plans declare the scope they mean and
 /// the commit op validates it. A plan that declares a scope its author may
@@ -121,8 +120,7 @@ pub struct WakePlanPolicyRow {
     pub break_through: bool,
 }
 
-/// The schedule half of a plan, in the wake-schedule row vocabulary (the
-/// `wake.schedule_set` fields). Scope is not carried here; the commit op
+/// The schedule half of a plan, in the wake-schedule row vocabulary. Scope is not carried here; the commit op
 /// stamps the policy scope onto the schedule row so the two rows can never
 /// disagree about where they live.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

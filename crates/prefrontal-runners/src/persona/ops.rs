@@ -17,7 +17,7 @@ use prefrontal_core_store::{
 };
 use serde_json::{json, Value};
 
-use super::authz::{authorize_target, classify_subject, PersonaAction};
+use super::authz::{authorize_actor, authorize_target, classify_subject, PersonaAction};
 use super::catalog::{load_catalog_role, CatalogRootInputs};
 use super::revision::{MaterialPayload, StoredTemplateBundle};
 
@@ -763,7 +763,7 @@ fn persona_active_revision(
     store: &AlfonsoCoreStore,
 ) -> Result<Value, WireError> {
     let actor = require_catalog_actor(actor, OP_ACTIVE_REVISION)?;
-    super::ledger::authorize_operator(actor, store, OP_ACTIVE_REVISION)?;
+    super::ledger::authorize_person(actor, store, OP_ACTIVE_REVISION)?;
     let invalid = || {
         WireError::new(
             "invalid_params",
@@ -1549,7 +1549,7 @@ fn persona_material_inner(
         }
     }
     let subject = classify_subject(actor, store)?;
-    authorize_target(&subject, PersonaAction::Material, &request.target)?;
+    authorize_actor(actor, &subject, PersonaAction::Material, &request.target)?;
 
     let correlation = store_correlation(&request.correlation);
 
@@ -2048,7 +2048,7 @@ fn persona_render(
     let mut request = PersonaRenderRequest::parse(params)?;
     apply_runtime_facts(&mut request.context, runtime_facts, store)?;
     let subject = classify_subject(actor, store)?;
-    authorize_target(&subject, PersonaAction::Render, &request.target)?;
+    authorize_actor(actor, &subject, PersonaAction::Render, &request.target)?;
 
     if matches!(request.target, super::PersonaTarget::Role { .. }) {
         if !matches!(request.selector, PersonaRenderSelector::Staged) {
@@ -2123,7 +2123,7 @@ fn persona_render(
             )
         }
         PersonaRenderSelector::SourceRevisionHash(hash) => {
-            historical_templates(store, hash, &request.target, &subject)?
+            historical_templates(store, hash, &request.target, actor)?
         }
         PersonaRenderSelector::ActivationId(activation_id) => {
             let event = store
@@ -2152,7 +2152,7 @@ fn persona_render(
                         "persona activation does not contain the requested target",
                     )
                 })?;
-            historical_templates(store, hash, &request.target, &subject)?
+            historical_templates(store, hash, &request.target, actor)?
         }
     };
     request.context.options = render_options(
@@ -2184,7 +2184,7 @@ fn historical_templates(
     store: &AlfonsoCoreStore,
     source_revision_hash: &str,
     target: &super::PersonaTarget,
-    subject: &super::authz::PersonaSubject,
+    actor: &AuthenticatedActor,
 ) -> Result<
     (
         String,
@@ -2193,7 +2193,7 @@ fn historical_templates(
     ),
     WireError,
 > {
-    if matches!(subject, super::authz::PersonaSubject::AgentSelf { .. }) {
+    if !actor.person {
         super::ledger::require_revision_association(
             store,
             source_revision_hash,
@@ -2482,6 +2482,7 @@ mod catalog_serve_tests {
 
         let actor = AuthenticatedActor {
             session_id: "material-session".into(),
+            person: false,
         };
         let mut context = null_agent_context();
         context["agent"] = json!({"name":"agent-one", "agent_id":"agent-one", "role":"mason", "project":null, "workspace":null});
@@ -2568,6 +2569,8 @@ mod catalog_serve_tests {
         let response = persona_material(
             Some(&AuthenticatedActor {
                 session_id: "session-without-registry-row".into(),
+person: false,
+
             }),
             &json!({
                 "context_version": "persona-context/v1",

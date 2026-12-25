@@ -13,10 +13,9 @@ Machine binding: a local or remote trust row with pairing state and a separate r
 GitHub identity: either an App identity with credential reference and coauthor line or a user token identity with login and credential reference. (`crates/prefrontal-core-store/src/agent_registry.rs`)
 
 ## Surfaces
-- Registry queries are `agent.resolve`, `agent.resolve_name`, `agent.list`, `agent.avatar_read`, `agent.peer_roster`, `agent.flip_status`, and `agent.github_identity`. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
-- Registry mutations are `agent.create`, `agent.deliver`, `agent.rename`, `agent.update_tag`, `agent.set_labels`, `agent.set_avatar`, `agent.set_github_identity`, `agent.wake`, `agent.update_wake_policy`, `agent.dispose`, `agent.merge`, `agent.materialize`, `agent.flip_residence`, `agent.rebind_machine`, `agent.import`, and `agent.adopt_cutover`. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
+- Registry queries are `agent.resolve`, `agent.resolve_name`, `agent.list`, `agent.avatar_read`, `agent.peer_roster`, and `agent.github_identity`. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
+- Registry mutations are `agent.create`, `agent.deliver`, `agent.rename`, `agent.update_tag`, `agent.set_labels`, `agent.set_avatar`, `agent.set_github_identity`, `agent.update_wake_policy`, `agent.dispose`, `agent.merge`, and `agent.import`. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
 - `fleet.status` is a separate manager query, with `fleet.status_watch` for per-field patches. It returns core-owned residence, board, running `work` counts (including campaigns) and pending-user-ask projections, plus each resident session's in-memory `activity` (`busy`/`idle`/`unknown`) and `activityAtMs` from its turn events, with an opaque unchanged token; clients join it to Entorhinal `agent.fleet_identity`. (`crates/prefrontal-base/src/fleet_status.rs`)
-- Machine rebinding requires positive primary-board session evidence. (`crates/prefrontal-runners/src/agent_registry_ops.rs`)
 - The daemon supplies caller identity on bound routes. Prefrontal does not mint signed agent assertions or expose an assertion public-key query.
 
 ## State

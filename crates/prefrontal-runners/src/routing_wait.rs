@@ -895,15 +895,6 @@ pub fn rendered_refusal_codes(error: &str) -> Vec<&str> {
     codes
 }
 
-/// Whether a rendered error names an account refusal
-/// ([`account_refusal_code`], or Broca's account selection refusal) as its
-/// code ([`rendered_refusal_codes`]).
-pub fn account_refusal_text(text: &str) -> bool {
-    rendered_refusal_codes(text)
-        .into_iter()
-        .any(|code| account_refusal_code(code) || code == ACCOUNT_SELECTION_REFUSED)
-}
-
 /// Whether a selection error reports a spent routing wait: it carries the
 /// wait-cap marker and names one of the refusals core waits on (the older
 /// op's quota or cooldown wall, a timed routing/v1 selection refusal, or an
@@ -3319,10 +3310,6 @@ mod tests {
         assert!(error
             .to_string()
             .contains("account_quota_unknown: routing wait cap reached"));
-        assert_eq!(
-            crate::llm_runner_consumer::oneshot_failure_route_outcome(&error.to_string()),
-            crate::routing_wire::RouteOutcome::Interrupted
-        );
     }
 }
 
@@ -3663,7 +3650,6 @@ mod v1_select_refusal_tests {
 #[cfg(test)]
 mod rendered_refusal_code_tests {
     use super::*;
-    use crate::routing_wire::RouteOutcome;
 
     const NOW: i64 = 1_000_000;
     const DEADLINE: i64 = NOW + MAX_ROUTING_WAIT_MS;
@@ -3696,35 +3682,6 @@ mod rendered_refusal_code_tests {
         )
         .unwrap();
         assert_eq!(busy.reason, "selection_unavailable");
-    }
-
-    /// A model call's failure spares its route only when its code is an
-    /// account refusal, wherever the rendering put that code. A provider
-    /// error whose text mentions an account code is still the route's failure.
-    #[test]
-    fn only_an_account_refusal_code_spares_the_route() {
-        for error in [
-            "provider_error: provider openai: upstream said account_hold",
-            "llm_runner_error: provider openai: selection_unavailable in upstream text",
-        ] {
-            assert_eq!(
-                crate::llm_runner_consumer::oneshot_failure_route_outcome(error),
-                RouteOutcome::Error,
-                "{error}"
-            );
-        }
-        for error in [
-            "account_hold: provider openai: the account is resting",
-            "llm_runner_error: provider openai: session.send: handler error account_pool_exhausted: no account",
-            "account_selection_refused: provider openai: the routing module refused to choose a provider account for this send (account_pool_exhausted); retry after 1260 s",
-            "billing_hard_limit: openai: account billing exhausted; account_limit_exhausted: routing wait cap reached; provider evidence: {}",
-        ] {
-            assert_eq!(
-                crate::llm_runner_consumer::oneshot_failure_route_outcome(error),
-                RouteOutcome::Interrupted,
-                "{error}"
-            );
-        }
     }
 
     /// A spent wait is recognised by the code it names, not by an account

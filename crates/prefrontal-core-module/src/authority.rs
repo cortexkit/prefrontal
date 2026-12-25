@@ -52,14 +52,7 @@ pub(super) fn current_taskless_worker<'a>(
 pub(super) fn manager_task<'a>(method: &str, params: &'a Value) -> Option<WorkControlTarget<'a>> {
     if !matches!(
         method,
-        "manager.cancel"
-            | "manager.discard"
-            | "manager.finalize"
-            | "manager.prompt"
-            | "manager.pause"
-            | "manager.resume"
-            | "manager.get_task"
-            | "manager.get_result"
+        "manager.cancel" | "manager.discard" | "manager.resume"
     ) {
         return None;
     }
@@ -168,7 +161,7 @@ pub(super) async fn dispatch_manager(
             .and_then(|route| route.carrier.as_ref());
         return state.manager.dispatch_worker_describe(principal, params);
     }
-    if let Some(actor) = actor.filter(|_| uses_worker_control_admission(method)) {
+    if let Some(actor) = actor.filter(|_| method == "manager.resume") {
         let id = params["backgroundTaskId"]
             .as_str()
             .expect("admitted worker id");
@@ -190,22 +183,12 @@ pub(super) async fn dispatch_manager(
                 }
             }
         }
-        return state
-            .manager
-            .dispatch_admitted_worker_control(method, params)
-            .await;
+        return state.manager.resume_admitted_worker(params).await;
     }
     state
         .manager
         .dispatch_with_scope(route.and_then(|route| route.scope.as_ref()), method, params)
         .await
-}
-
-fn uses_worker_control_admission(method: &str) -> bool {
-    matches!(
-        method,
-        "manager.pause" | "manager.resume" | "manager.prompt"
-    )
 }
 
 pub(super) fn tool_mutation<'a>(method: &str, params: &'a Value) -> Option<WorkControlTarget<'a>> {
@@ -219,9 +202,7 @@ pub(super) fn tool_mutation<'a>(method: &str, params: &'a Value) -> Option<WorkC
         }
     };
     match method {
-        "manager.cancel" | "manager.discard" | "manager.finalize" => {
-            params["backgroundTaskId"].as_str().map(classify)
-        }
+        "manager.cancel" | "manager.discard" => params["backgroundTaskId"].as_str().map(classify),
         "work.settle" | "work.restamp" | "work.rescore" => params["id"].as_str().map(classify),
         "work.cancel_campaign_item" => params["itemID"].as_str().map(WorkControlTarget::Item),
         "work.set_status" if params["unexecutedOnly"] == true => {
