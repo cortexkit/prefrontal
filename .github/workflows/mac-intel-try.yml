@@ -1,0 +1,26 @@
+name: Mac build on an Intel runner
+on:
+  push:
+    branches: [preview/mac-intel]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: 1.100.0
+          targets: aarch64-apple-darwin
+      - run: sysctl hw.ncpu hw.memsize machdep.cpu.brand_string
+      - name: Watch the memory
+        run: (while true; do date -u +%T; sysctl vm.swapusage; memory_pressure -Q | tail -1; uptime; sleep 60; done) > memory.log 2>&1 &
+      - run: cargo build --locked --release -p prefrontal-core-module --bin ck-prefrontal --target aarch64-apple-darwin
+      - run: cat memory.log
+        if: always()
