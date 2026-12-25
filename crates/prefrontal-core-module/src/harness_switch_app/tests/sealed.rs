@@ -231,7 +231,7 @@ async fn a_sealed_move_needs_the_pair_from_the_runners_that_make_it() {
 #[tokio::test]
 async fn thalamus_moves_between_all_its_harnesses_as_it_declares() {
     let describe: Value = serde_json::from_str(include_str!(
-        "../../../../../test-vectors/thalamus-sealed-history-describe-v5.1/with-sealed-history.json"
+        "../../../../../test-vectors/thalamus-sealed-history-describe-v5.2/with-sealed-history.json"
     ))
     .unwrap();
     for source in &HARNESSES[..4] {

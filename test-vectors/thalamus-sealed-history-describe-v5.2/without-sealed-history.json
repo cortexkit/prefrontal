@@ -78,12 +78,15 @@
     "block_order",
     "reply_method",
     "stopped_reply",
+    "hook_plan_id",
+    "hook_structured",
+    "hooks_at_acceptance",
+    "pre_user_replace",
     "serves",
     "agent-data/v1",
     "harness_move",
     "ordered_hook_phases",
-    "service_tier",
-    "sealed_history"
+    "service_tier"
   ],
   "delivery_order_modes": [
     "tool_result",
@@ -96,19 +99,9 @@
   ],
   "fork_idle_s": 600,
   "harness_move": {
-    "exports": [
-      "opencode2",
-      "claude-code",
-      "pi",
-      "antigravity"
-    ],
+    "exports": [],
     "format": "harness-move/v1",
-    "imports": [
-      "opencode2",
-      "claude-code",
-      "pi",
-      "antigravity"
-    ],
+    "imports": [],
     "within": [
       {
         "from": "opencode2",
@@ -125,14 +118,6 @@
       {
         "from": "claude-code",
         "to": "antigravity"
-      },
-      {
-        "from": "opencode2",
-        "to": "pi"
-      },
-      {
-        "from": "claude-code",
-        "to": "pi"
       }
     ]
   },
@@ -174,17 +159,7 @@
         "session.promote",
         "session.fork_prepare",
         "session.fork_ask",
-        "session.fork_end",
-        "harness_move.freeze",
-        "harness_move.export",
-        "harness_move.import",
-        "harness_move.abort",
-        "harness_move.package_page",
-        "harness_move.media_page",
-        "harness_move.release_package",
-        "sealed_history.leave",
-        "sealed_history.release_part",
-        "session.install_view"
+        "session.fork_end"
       ],
       "stability": "alpha",
       "version": "llm-runner/v1"
@@ -197,63 +172,6 @@
   "retention": {
     "delete_within_ms": 300000,
     "max_seconds": 31536000
-  },
-  "sealed_history": {
-    "formats": {
-      "broca": [
-        "record-fields/v1",
-        "record-fields/v2",
-        "record-fields/v3",
-        "record-fields/v4",
-        "record-fields/v5",
-        "record-fields/v6",
-        "record-fields/v7",
-        "record-fields/v8",
-        "record-fields/v9",
-        "record-fields/v10",
-        "record-fields/v11",
-        "record-fields/v12",
-        "record-fields/v13",
-        "record-fields/v14",
-        "record-fields/v15",
-        "record-fields/v16",
-        "record-fields/v17",
-        "record-fields/v18",
-        "sealed-import/v1",
-        "sealed-import/v2",
-        "session-storage/v1",
-        "tool-routes/v1"
-      ],
-      "thalamus-harness": [
-        "record-fields/v1",
-        "record-fields/v2",
-        "record-fields/v3",
-        "record-fields/v4",
-        "record-fields/v5",
-        "record-fields/v6",
-        "record-fields/v7",
-        "record-fields/v8",
-        "record-fields/v9",
-        "record-fields/v10",
-        "record-fields/v11",
-        "record-fields/v12",
-        "record-fields/v13",
-        "record-fields/v14",
-        "record-fields/v15",
-        "record-fields/v16",
-        "record-fields/v17",
-        "record-fields/v18",
-        "sealed-import/v1",
-        "sealed-import/v2",
-        "session-storage/v1",
-        "tool-routes/v1"
-      ]
-    },
-    "reads": [
-      "thalamus-harness",
-      "broca"
-    ],
-    "store": "thalamus-harness"
   },
   "service_tiers": {
     "openai.chatgpt_responses": {
