@@ -25,7 +25,7 @@ jobs:
       - name: Build and check ck-prefrontal
         run: bash scripts/release-build.sh ""
         env:
-          RELEASE_REVISION: 4bde1edc1e6d2011e72a22ed2f4865bab18fb80a
+          RELEASE_REVISION: 27411e7f1f693e18a693bb4a17d4756359068fa1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ck-prefrontal-darwin-arm64-unsigned
