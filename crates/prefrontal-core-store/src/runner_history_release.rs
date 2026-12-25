@@ -105,7 +105,8 @@ pub(crate) struct MovedAway {
 
 /// Record the release of everything a retired agent's chat left behind when it
 /// switched harness. `current` is the harness and session of the chat's current
-/// session, whose own release is recorded already. A chat that was only ever
+/// session, or of its hidden copy when the agent had been archived or had moved
+/// away. The release of that session is recorded already. A chat that was only ever
 /// copied from one harness to the next records nothing here.
 pub(crate) fn record(
     tx: &Transaction<'_>,

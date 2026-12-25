@@ -573,3 +573,108 @@ fn only_sessions_kept_for_nothing_are_recorded_for_release() {
     recorded.sort();
     assert_eq!(recorded, vec!["sidekick-lead", "sidekick-reader"]);
 }
+
+/// The runner's owner allows deleting the hidden copy of an archived or moved
+/// chat from some version on. Older ones refuse for as long as they run.
+#[tokio::test]
+async fn a_hidden_copy_is_asked_for_until_an_updated_runner_deletes_it() {
+    use crate::test_support::runner::ScriptedBroca;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::Arc;
+
+    let store = fresh_store();
+    let placement = WorkerPlacement::new("thalamus", Some("opencode2"));
+    store
+        .record_placed_runner_session_releases(
+            &[("/project".into(), "ses_hidden".into(), placement)],
+            reason::HIDDEN_COPY,
+            1_000,
+        )
+        .unwrap();
+    let updated = Arc::new(AtomicBool::new(false));
+    let runner = ScriptedBroca::new(Arc::new({
+        let updated = Arc::clone(&updated);
+        move |_, request| {
+            assert_eq!(
+                request["method"], OP_SESSION_RELEASE,
+                "a hidden copy runs nothing that could be probed or cancelled"
+            );
+            let updated = updated.load(Ordering::Relaxed);
+            Box::pin(async move {
+                if updated {
+                    Ok(json!({"state": "deleted"}))
+                } else {
+                    Err(json!({"code": "session_held_elsewhere", "message": "held elsewhere"}))
+                }
+            })
+        }
+    }));
+    let consumer = runner.consumer();
+    let pass = |now| {
+        run_placed_release_pass(
+            &store,
+            now,
+            |_, _| false,
+            |_, _, session, run, release, target, _| {
+                assert!(release && run.is_none() && target == ReleaseTarget::LeftSession);
+                let consumer = Arc::clone(&consumer);
+                async move { Some(release_head_session(&consumer, &session).await) }
+            },
+        )
+    };
+    let row = || {
+        store
+            .runner_session_release("/project", "ses_hidden")
+            .unwrap()
+            .unwrap()
+    };
+
+    let mut now = 1_000;
+    let mut pauses = Vec::new();
+    for _ in 0..14 {
+        assert_eq!(pass(now).await.deferred, 1);
+        let row = row();
+        assert_eq!((row.finished_at_ms, row.outcome), (None, None));
+        assert!(row.last_error.unwrap().contains("session_held_elsewhere"));
+        pauses.push(row.next_attempt_at_ms - now);
+        now = row.next_attempt_at_ms;
+    }
+    assert_eq!(pauses[..3], [1_000, 2_000, 4_000]);
+    assert_eq!(pauses[12..], [MAX_RETRY_MS, MAX_RETRY_MS]);
+    now += 2 * GIVE_UP_AFTER_MS;
+    assert_eq!(pass(now).await.deferred, 1, "the row never expires");
+
+    updated.store(true, Ordering::Relaxed);
+    assert_eq!(pass(now + MAX_RETRY_MS).await.released, 1);
+    assert_eq!(row().outcome.as_deref(), Some("deleted"));
+    assert_eq!(pass(i64::MAX / 2).await, ReleasePass::default());
+}
+
+#[tokio::test]
+async fn a_hidden_copy_that_lives_again_is_not_released() {
+    let store = fresh_store();
+    store
+        .record_placed_runner_session_releases(
+            &[(
+                "/project".into(),
+                "ses_hidden".into(),
+                WorkerPlacement::new("broca", Some("broca")),
+            )],
+            reason::HIDDEN_COPY,
+            1_000,
+        )
+        .unwrap();
+    store
+        .register_inbox_test_head("agent_survivor", "broca", "ses_hidden")
+        .unwrap();
+    let pass = run_placed_release_pass(
+        &store,
+        2_000,
+        |_, _| false,
+        |_, _, session, _, _, _, _| async move {
+            panic!("{session} is the chat of a live agent");
+        },
+    )
+    .await;
+    assert_eq!(pass.superseded, 1);
+}

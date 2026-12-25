@@ -39,6 +39,10 @@ pub mod reason {
     pub const LEFT_SESSION: &str = "left_session";
     /// The new session of a harness switch that was undone before it lived there.
     pub const UNUSED_DESTINATION: &str = "unused_destination";
+    /// The copy of a chat that its runner kept hidden here after an archive or a
+    /// move. Recorded only once the agent has ended: until then it is the second
+    /// copy of the chat.
+    pub const HIDDEN_COPY: &str = "hidden_copy";
 }
 
 /// The runner's refusal while a sealed part still holds messages of a session,
@@ -218,8 +222,8 @@ impl AlfonsoCoreStore {
 
     /// Releases due at `now_ms`, oldest due first. An open app move owns its
     /// source until abort thaws it or publication permits switch-source release.
-    /// A chat's current session comes before the ones it left, which the runner
-    /// may keep until the chat is gone.
+    /// A chat's current session, or the hidden copy of it, comes before the ones
+    /// it left, which the runner may keep until the chat is gone.
     pub fn due_runner_session_releases(
         &self,
         now_ms: i64,
@@ -232,7 +236,7 @@ impl AlfonsoCoreStore {
             let mut statement = conn.prepare(&format!(
                 "SELECT {COLUMNS} FROM runner_session_release AS release
                  WHERE finished_at_ms IS NULL AND next_attempt_at_ms <= ?1
-                   AND NOT (reason IN ('agent_terminal','left_session') AND run_id='' AND EXISTS (
+                   AND NOT (reason IN ('agent_terminal','left_session','hidden_copy') AND run_id='' AND EXISTS (
                      SELECT 1 FROM runner_head_harness_switch AS s
                      WHERE s.phase='open' AND s.origin='app' AND {retired}
                        AND json_extract(s.source_binding_json,'$.native_session')=release.session_id

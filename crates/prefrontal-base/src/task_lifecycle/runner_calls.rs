@@ -1149,9 +1149,10 @@ impl WorkService {
                     .llm_runner_consumer_for_placement(&placement)
                     .await
                     .ok()?;
-                // A published move source is already frozen, and a session the
-                // chat left runs nothing. Release them as their owner without
-                // probing or trying to cancel a run.
+                // A published move source is already frozen, and neither a session
+                // the chat left nor the hidden copy of a moved or archived chat
+                // runs anything. Release them as their owner without probing or
+                // trying to cancel a run.
                 if matches!(
                     target,
                     ReleaseTarget::PublishedSwitchSource | ReleaseTarget::LeftSession
