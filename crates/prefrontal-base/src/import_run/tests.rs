@@ -733,7 +733,7 @@ async fn ordered_parallel_rows_wait_for_knowledge_and_head_avatar_with_writer_fr
     assert_eq!(avatar["version"], 2);
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import finished. Ready: 5. Need Try again: 0. Can't be imported: 0."
+        "Import finished. All 5 chats are here. A long chat can take a few minutes to show all its messages."
     );
     assert!(fixture.notice(2).is_none());
 }
@@ -1075,7 +1075,10 @@ async fn owner_unavailable_at_fifteen_minutes_keeps_listing_and_install_attempt_
         head.failure.as_ref().unwrap().detail,
         json!({"gave_up_after": {"calls": 8, "elapsed_ms": 900_000, "last_retry_code": "busy"}})
     );
-    assert!(fixture.notice(1).unwrap().contains("Need Try again: 1."));
+    assert_eq!(
+        fixture.notice(1).unwrap(),
+        "Import stopped. The chat couldn't be brought over. Open the import to see why, and to try again."
+    );
     let now = fixture.clock.now_ms();
     let pending = retry_row(&fixture.store, RUN, "head0", None, None, now)
         .unwrap()
@@ -1457,12 +1460,12 @@ async fn end_notice_counts_a_refused_project_row_as_a_chat() {
     );
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import finished. Ready: 0. Need Try again: 0. Can't be imported: 1."
+        "Import stopped. The chat couldn't be brought over. Open the import to see why."
     );
 }
 
 // After Try again resumes a stopped import and it finishes, the first end
-// notice ("Need Try again: 1") no longer describes the import. It should not
+// notice ("Import stopped") no longer describes the import. It should not
 // stay open beside the new one.
 #[tokio::test]
 async fn a_retried_import_leaves_its_first_end_notice_open() {
@@ -1483,7 +1486,7 @@ async fn a_retried_import_leaves_its_first_end_notice_open() {
     assert_eq!(fixture.run().state, ImportRunState::Stopped);
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import finished. Ready: 0. Need Try again: 1. Can't be imported: 0."
+        "Import stopped. The chat couldn't be brought over. Open the import to see why, and to try again."
     );
 
     recovered.store(true, Ordering::SeqCst);
@@ -1501,7 +1504,7 @@ async fn a_retried_import_leaves_its_first_end_notice_open() {
     assert_eq!(fixture.run().state, ImportRunState::Done);
     assert_eq!(
         fixture.notice(2).unwrap(),
-        "Import finished. Ready: 1. Need Try again: 0. Can't be imported: 0."
+        "Import finished. The chat is here. A long chat can take a few minutes to show all its messages."
     );
     let first = fixture
         .store

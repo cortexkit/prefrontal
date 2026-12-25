@@ -96,3 +96,28 @@ async fn knowledge_only_notices_count_projects_when_several_are_selected() {
         assert!(fixture.relay.sends.lock().unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn an_import_that_ends_mixed_counts_the_chats_and_names_the_rest() {
+    let fixture = Fixture::new(
+        |req| match (req.call, req.row.project_id.as_str()) {
+            // Its chat waits for the project, so only the chat is counted.
+            (OwnerCall::Knowledge, "project-1") => stop("not_found", Value::Null),
+            (OwnerCall::Knowledge, "project-2") => stop("store_unavailable", Value::Null),
+            _ => None,
+        },
+        None,
+    );
+    fixture.start(vec![
+        fixture.project(0, "opencode2", true),
+        fixture.project(1, "opencode2", false),
+        notes(&fixture, 2),
+    ]);
+    fixture.driver().run(RUN).await.unwrap();
+    assert_eq!(
+        fixture.notice(1).as_deref(),
+        Some(
+            "Import finished. 2 of 3 chats are here. The memories and notes of one project couldn't be brought over. Open the import to see why, and to try again. A long chat can take a few minutes to show all its messages."
+        )
+    );
+}

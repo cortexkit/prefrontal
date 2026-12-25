@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 use prefrontal_core_store::import_run::{
     ImportAdvance, ImportFailure, ImportRefusal, ImportRowState, ImportRun, ImportRunState,
     ImportStep,
@@ -466,49 +464,53 @@ pub(super) fn end_notice(run: &ImportRun) -> String {
             _ => format!("Import stopped. The memories and notes of {failed} of {all} projects couldn't be brought over. Open the import to see why."),
         };
     }
-    let mut final_rows: HashSet<_> = run
-        .rows
-        .iter()
-        .filter(|row| {
-            row.failure
-                .as_ref()
-                .is_some_and(|stop| retry_disposition(stop) == Disposition::Final)
-        })
-        .map(|row| row.row_id.as_str())
-        .collect();
-    loop {
-        let before = final_rows.len();
-        for row in &run.rows {
-            if row
-                .waiting_on
-                .as_ref()
-                .is_some_and(|on| final_rows.contains(on.as_str()))
-            {
-                final_rows.insert(row.row_id.as_str());
-            }
-        }
-        if before == final_rows.len() {
-            break;
-        }
-    }
+    let chats = run.rows.iter().filter(|row| row.role.is_some()).count();
     let ready = run
         .rows
         .iter()
         .filter(|row| row.role.is_some() && row.state == ImportRowState::Done)
         .count();
-    let retryable = run
+    // A project whose chats wait for it is already told as those chats.
+    let projects = run
         .rows
         .iter()
-        .filter(|row| {
-            row.failure
-                .as_ref()
-                .is_some_and(|stop| retry_disposition(stop) != Disposition::Final)
+        .filter(|row| row.role.is_none() && row.state == ImportRowState::Failed)
+        .filter(|project| {
+            !run.rows
+                .iter()
+                .any(|row| row.waiting_on.as_deref() == Some(project.row_id.as_str()))
         })
         .count();
-    let cannot_import = run
-        .rows
-        .iter()
-        .filter(|row| row.role.is_some() && final_rows.contains(row.row_id.as_str()))
-        .count();
-    format!("Import finished. Ready: {ready}. Need Try again: {retryable}. Can't be imported: {cannot_import}.")
+    let can_retry = run.rows.iter().any(|row| {
+        row.failure
+            .as_ref()
+            .is_some_and(|stop| retry_disposition(stop) != Disposition::Final)
+    });
+    let mut text = match (ready, chats) {
+        (0, 1) => "Import stopped. The chat couldn't be brought over.".to_owned(),
+        (0, _) => format!("Import stopped. None of the {chats} chats came over."),
+        (1, 1) => "Import finished. The chat is here.".to_owned(),
+        _ if ready == chats => format!("Import finished. All {chats} chats are here."),
+        _ => format!("Import finished. {ready} of {chats} chats are here."),
+    };
+    match projects {
+        0 => {}
+        1 => text.push_str(" The memories and notes of one project couldn't be brought over."),
+        _ => {
+            text.push_str(&format!(
+                " The memories and notes of {projects} projects couldn't be brought over."
+            ));
+        }
+    }
+    if ready < chats || projects > 0 {
+        text.push_str(if can_retry {
+            " Open the import to see why, and to try again."
+        } else {
+            " Open the import to see why."
+        });
+    }
+    if ready > 0 {
+        text.push_str(" A long chat can take a few minutes to show all its messages.");
+    }
+    text
 }
