@@ -13,7 +13,7 @@ use subc_protocol::config::ConfigView;
 use tokio::{sync::Notify, time::Instant};
 
 use super::ConfigRefusal;
-use crate::projects_consumer::{ProjectStampOutcome, SharedProjectsConsumer};
+use crate::projects_consumer::{ProjectStampError, ProjectStampOutcome, SharedProjectsConsumer};
 
 static PROCESS_SETTINGS: OnceLock<Arc<AppliedSettings>> = OnceLock::new();
 
@@ -48,8 +48,45 @@ pub fn process_effective(root: Option<&Path>) -> Result<Value, ConfigRefusal> {
 /// The settings of the project in `root`, or `None` while they aren't known.
 /// [`process_effective`] answers with the user's settings then, which is wrong
 /// for a caller that deletes something the project may ask to keep.
-pub async fn process_delivered(root: &Path) -> Option<Value> {
-    process_settings()?.delivered(root).await
+pub async fn process_delivered(root: &Path, registered: &mut RegisteredRoots) -> Option<Value> {
+    process_settings()?.delivered(root, registered).await
+}
+
+/// The folders of the registered projects. They are asked for once, by the
+/// first folder that doesn't exist any more, so a caller with many such folders
+/// keeps this between its calls. A failure is kept as well: the caller starts
+/// anew with its next round.
+#[derive(Default)]
+pub struct RegisteredRoots(Option<Option<Vec<(PathBuf, String)>>>);
+
+impl RegisteredRoots {
+    /// The project whose folder contains `root`, or `None` inside when no
+    /// project claims it. `None` while the list can't be read.
+    async fn project_of(
+        &mut self,
+        registry: &SharedProjectsConsumer,
+        root: &Path,
+    ) -> Option<Option<String>> {
+        if self.0.is_none() {
+            let census = tokio::time::timeout(VIEW_WAIT, registry.enumerate()).await;
+            self.0 = Some(census.ok().and_then(Result::ok).map(|census| {
+                let folders = census.projects.into_iter().flat_map(|project| {
+                    let id = project.project_id;
+                    let roots = project.roots.into_iter();
+                    roots.map(move |root| (PathBuf::from(root), id.clone()))
+                });
+                folders.collect()
+            }));
+        }
+        let folders = self.0.as_ref()?.as_ref()?;
+        Some(
+            folders
+                .iter()
+                .filter(|(folder, _)| root.starts_with(folder))
+                .max_by_key(|(folder, _)| folder.components().count())
+                .map(|(_, project)| project.clone()),
+        )
+    }
 }
 
 pub async fn refresh_process(root: &Path) -> Result<(), ConfigRefusal> {
@@ -235,7 +272,7 @@ impl AppliedSettings {
 
     /// [`Self::latest`] without its fallback for a project whose view is missing.
     /// A folder that belongs to no project uses the user's settings.
-    pub async fn delivered(&self, root: &Path) -> Option<Value> {
+    pub async fn delivered(&self, root: &Path, registered: &mut RegisteredRoots) -> Option<Value> {
         let root = identity_root(root);
         let project = match (self.project_id(&root), self.registry.get()) {
             (Some(project), _) => Some(project),
@@ -243,6 +280,12 @@ impl AppliedSettings {
             (None, Some(registry)) => {
                 match tokio::time::timeout(VIEW_WAIT, registry.stamp_project_id(&root)).await {
                     Ok(Ok(ProjectStampOutcome::Resolved { project_id, .. })) => Some(project_id),
+                    // The registry places no folder that isn't there: a renamed or
+                    // deleted project, a cleared checkout, or a drive that isn't
+                    // connected, whose project is still registered.
+                    Ok(Err(ProjectStampError::InvalidOrigin)) => {
+                        registered.project_of(registry, &root).await?
+                    }
                     _ => return None,
                 }
             }
@@ -618,3 +661,6 @@ pub mod fixtures {
         view
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -374,10 +374,20 @@ async fn a_refused_project_file_delays_no_call() {
         settings.latest(Some(&root)).unwrap()["autonomy"]["level"],
         json!(0.9)
     );
-    let findings = prefrontal_core_module::diagnostics_findings::refused_project_settings(
-        settings,
-        now_ms() as i64,
+    let findings = || {
+        prefrontal_core_module::diagnostics_findings::refused_project_settings(
+            settings,
+            now_ms() as i64,
+        )
+    };
+    assert!(
+        findings().is_empty(),
+        "a project without a settings file has nothing to correct"
     );
+    let file = prefrontal_core_module::core_config::paths::project_config_path(&root);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "{}").unwrap();
+    let findings = findings();
     assert_eq!(findings.len(), 1);
     assert_eq!(findings[0]["severity"], "warn");
     assert_eq!(findings[0]["samples"][0]["code"], "value_invalid");

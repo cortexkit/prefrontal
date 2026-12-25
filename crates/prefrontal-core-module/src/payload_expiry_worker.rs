@@ -14,7 +14,7 @@ use prefrontal_base::{
     agent_details::title_for_deleted_brief,
     llm_runner_consumer::session_retention::worker_keep_days,
 };
-use prefrontal_core_module::relay_custody::now_ms;
+use prefrontal_core_module::{core_config::applied::RegisteredRoots, relay_custody::now_ms};
 use prefrontal_core_store::{payload_archive::TextCursor, CoreStoreError};
 use tokio::{task::JoinHandle, time};
 
@@ -41,6 +41,8 @@ pub(crate) struct Lap {
     /// Set once every folder was visited: where the search for the briefs of
     /// closed items goes on.
     items: Option<TextCursor>,
+    /// Says which project a folder belonged to that no longer exists.
+    registered: RegisteredRoots,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -113,7 +115,7 @@ pub(crate) async fn step(
                 break;
             };
             // Without a number of days the folder is left for the next lap.
-            lap.page = worker_keep_days(Path::new(&root))
+            lap.page = worker_keep_days(Path::new(&root), &mut lap.registered)
                 .await
                 .map(|days| (days, TextCursor::default()));
             lap.root = Some(root);
@@ -150,7 +152,9 @@ async fn delete_item_briefs(
             };
             let days = match keep_days.entry(root.clone()) {
                 Entry::Occupied(days) => *days.get(),
-                Entry::Vacant(days) => *days.insert(worker_keep_days(Path::new(root)).await),
+                Entry::Vacant(days) => {
+                    *days.insert(worker_keep_days(Path::new(root), &mut lap.registered).await)
+                }
             };
             if days.is_some_and(|days| item.due(days, now)) {
                 due.push(item);

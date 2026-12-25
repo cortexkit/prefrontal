@@ -1310,6 +1310,14 @@ pub fn refused_project_settings(settings: &AppliedSettings, now: i64) -> Vec<Val
                 user.code == refused.refusal.code && user.reason == refused.refusal.reason
             })
         })
+        // The service also refuses the view of a folder that isn't a registered
+        // project. Without a settings file nothing is lost there.
+        .filter(|refused| {
+            refused
+                .root
+                .as_deref()
+                .is_none_or(|root| paths::project_config_path(root).exists())
+        })
         .map(|refused| {
             let path = refused.root.as_deref().map_or_else(
                 || refused.project.clone(),
