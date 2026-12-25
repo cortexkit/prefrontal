@@ -19,11 +19,9 @@ concurrency:
 jobs:
   rust-build:
     runs-on: ubuntu-latest
-    # After a lockfile change the dependency cache misses and building the test
-    # archive alone takes about 48 minutes. Restoring the cache,
-    # listing the archive's tests and saving the cache add about 9 more, so a
-    # 60-minute cap cut the save and the next run missed the cache again. 75
-    # lets that one slow run save the cache.
+    # A run that misses the dependency cache has to end by itself, because only
+    # then it saves the cache. The slowest runner needed 48 minutes for the
+    # archive once, and 75 leaves room for the steps around it.
     timeout-minutes: 75
     # No debug info at all: with line tables the workspace's test binaries
     # fill the runner's disk. Panic messages still name file and line, because those
@@ -66,9 +64,11 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: public-rust-v1
+          prefix-key: public-rust-v2
           shared-key: public-rust
-          cache-workspace-crates: true
+          # The cache holds only finished dependencies. Cargo compiles the
+          # workspace's own crates again in every fresh checkout, so keeping them
+          # helped nobody, and each lockfile change added another copy of them.
           # A pull request's cache is of no use to others and pushes main's out.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fetch --locked
@@ -256,9 +256,8 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          prefix-key: public-rust-v1
+          prefix-key: public-rust-v2
           shared-key: public-rust
-          cache-workspace-crates: true
           # Restore what rust-build saved under the shared key, but don't save:
           # packing this job's doctest and binary build into the cache fills
           # the runner's disk after every check has passed.

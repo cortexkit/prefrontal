@@ -454,9 +454,11 @@ class CIWorkflows(unittest.TestCase):
             job = lanes[name]
             self.assertNotIn("needs:", job)
             cache = step_using(job, "Swatinem/rust-cache@")
-            self.assertIn("prefix-key: public-rust-v1", cache)
-            self.assertIn("shared-key: public-rust", cache)
-            self.assertIn("cache-workspace-crates: true", cache)
+            self.assertIn("prefix-key: public-rust-v2\n", cache)
+            self.assertIn("shared-key: public-rust\n", cache)
+            # With them, each lockfile change added another copy of every test
+            # program, until the cache reached GitHub's limit of 10 GB and was gone.
+            self.assertNotIn("cache-workspace-crates", cache)
             self.assertLess(job.index("dtolnay/rust-toolchain@"), job.index("uses: Swatinem/rust-cache@"))
         self.assertNotIn("save-if: false", step_using(lanes["rust-build"], "Swatinem/rust-cache@"))
         # rust-checks restores rust-build's cache but doesn't save its own: its
