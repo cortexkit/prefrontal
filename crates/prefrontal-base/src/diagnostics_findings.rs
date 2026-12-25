@@ -229,7 +229,7 @@ pub fn hint_for(check: &str) -> &'static str {
              maintenance window, and only when that sentence names store growth."
         }
         "preservation_exhausted" => {
-            "Read the sample's lastError for the exact remaining paths, then clear or preserve \
+            "Read the sample's last_error for the exact remaining paths, then clear or preserve \
              those files by hand and discard the task to remove its worktree."
         }
         _ => "Inspect this check's samples; they name the rows it counted.",

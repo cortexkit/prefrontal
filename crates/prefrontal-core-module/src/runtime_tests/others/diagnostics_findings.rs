@@ -269,10 +269,7 @@ fn exhausted_preservation_is_a_warn_finding_inside_its_window() {
         .as_str()
         .unwrap()
         .contains("kept without further retries"));
-    assert!(finding["hint"]
-        .as_str()
-        .unwrap()
-        .contains("worktreePreservationExhausted"));
+    assert!(finding["hint"].as_str().unwrap().contains("last_error"));
 }
 
 /// Every finding carries the fields an investigator reads: the seven named here
