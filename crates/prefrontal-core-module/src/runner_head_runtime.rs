@@ -4104,10 +4104,11 @@ impl RunnerHeadSubscription {
         // generic display-only signal, hiding run controls from activity intake.
         let event = raw_event.and_then(|raw| match LiveEvent::decode_strict(raw) {
             Ok(event) => Some(event),
-            Err(error) => {
+            // The error can quote the event, and the event can carry message text.
+            Err(_) => {
                 let kind = kind.unwrap_or("<missing type>");
                 if self.unknown_control_kinds.lock().expect("runner control kinds poisoned").insert(kind.to_owned()) {
-                    tracing::warn!(agent_id = %self.binding.agent_id, kind, ?error,
+                    tracing::warn!(agent_id = %self.binding.agent_id, kind,
                         "runner head sent a control event core doesn't recognize; keeping the head's current activity");
                 }
                 None

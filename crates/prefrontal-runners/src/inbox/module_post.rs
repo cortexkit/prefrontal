@@ -179,8 +179,17 @@ pub async fn dispatch(
             // The sender only sees the reply, so record every refusal here too:
             // a module that clears its outbox on a permanent refusal leaves no
             // other trace of why a notice never arrived.
-            let scope = params.get("scope").cloned();
-            let result = post(params, module_id, &services).await;
+            let request: PostRequest = match serde_json::from_value(params) {
+                Ok(request) => request,
+                Err(error) => {
+                    // The decoder's own text can quote the notice.
+                    let place = prefrontal_core::json_error_place(&error);
+                    tracing::warn!(module = %module_id, %place, "inbox.post could not be decoded");
+                    return Err(refusal(Code::InvalidParams, error.to_string()));
+                }
+            };
+            let scope = request.scope.clone();
+            let result = post(request, module_id, &services).await;
             if let Err(refused) = &result {
                 tracing::warn!(module = %module_id, scope = ?scope, refusal = ?refused, "inbox.post refused");
             }
@@ -222,9 +231,11 @@ fn resolve(store: &AlfonsoCoreStore, scope_ref: &str) -> Result<Resolved, Refusa
     Ok(Resolved::Unknown)
 }
 
-async fn post(params: Value, module_id: &str, services: &Services<'_>) -> Result<Value, Refusal> {
-    let request: PostRequest = serde_json::from_value(params)
-        .map_err(|error| refusal(Code::InvalidParams, error.to_string()))?;
+async fn post(
+    request: PostRequest,
+    module_id: &str,
+    services: &Services<'_>,
+) -> Result<Value, Refusal> {
     let scope: Scope = match (&request.scope, &request.flow_id) {
         (Some(scope), None) => scope.clone(),
         // Only Basal holds the reserved owner-notice authority; any other

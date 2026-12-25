@@ -463,7 +463,8 @@ impl CampaignService {
             .map_err(|error| ManagerOpError::store(error.to_string()))?;
         if written {
             eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: spec {campaign_id} ruling application failed; panel and generation held for an owner decision: {reason}"
+                "[{PREFRONTAL_MODULE_ID}] WARN: spec {campaign_id} ruling application failed; panel and generation held for an owner decision: {}",
+                ruling_fallback_log_cause(attempt_id, reason)
             );
         }
         Ok(())
@@ -1423,6 +1424,20 @@ pub enum MintOnlyRulingPass {
     Holding,
     Proceed,
     Failed(String),
+}
+
+/// What a log line says about a ruling application that fell back. The reason of a failed
+/// attempt can quote the model's reply and a guard's reason can quote the owner's ruling,
+/// so the line names only the attempt or the guard. The question that asks the owner how to
+/// go on carries the full reason.
+fn ruling_fallback_log_cause(attempt_id: Option<&str>, reason: &str) -> String {
+    match (attempt_id, reason.split_once(" guard:")) {
+        (Some(id), _) => format!("attempt {id}"),
+        (None, Some((guard, _))) if !guard.contains(char::is_whitespace) => {
+            format!("{guard} guard")
+        }
+        _ => "the question to the owner names the reason".to_string(),
+    }
 }
 
 pub fn spec_ruling_application_park_ask_id(campaign_id: &str) -> String {
@@ -3292,3 +3307,29 @@ pub fn spec_ruling_application_prompt_for_plan(
 }
 
 pub const SPEC_AGGREGATOR_VOLATILE_BOUNDARY: &str = "---- round-varying ----";
+
+#[cfg(test)]
+mod log_content_tests {
+    use super::ruling_fallback_log_cause;
+
+    #[test]
+    fn the_fallback_line_names_the_attempt_or_the_guard_and_quotes_neither_reason() {
+        let guard = "replace_section_occurrence guard: R-1 names `marker words` in `design`";
+        assert_eq!(
+            ruling_fallback_log_cause(None, guard),
+            "replace_section_occurrence guard"
+        );
+        for (attempt, reason) in [
+            (Some("attempt-1"), guard),
+            (None, "marker words in front of a guard: x"),
+            (None, "marker words"),
+        ] {
+            let cause = ruling_fallback_log_cause(attempt, reason);
+            assert!(!cause.contains("marker"), "{cause}");
+        }
+        assert_eq!(
+            ruling_fallback_log_cause(Some("attempt-1"), guard),
+            "attempt attempt-1"
+        );
+    }
+}

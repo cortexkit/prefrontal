@@ -2746,6 +2746,36 @@ fn unsettled_status_logs_once_per_turn_and_level_without_the_wire_dump() {
     assert_eq!(captured.entries().len(), 3);
 }
 
+#[test]
+fn a_run_status_with_the_models_answer_stays_out_of_the_log() {
+    use crate::llm_runner_consumer::LlmRunnerStatusSnapshot;
+    let captured = crate::log_capture::LogCapture::default();
+    let _subscriber = tracing::subscriber::set_default(captured.clone());
+    let status = LlmRunnerStatusSnapshot::default();
+    let wire = json!({"result":{"state":"future_state", "structured_output":{"value":{"answer":"marker words"}}}}).to_string();
+    let mut polls = TurnPolls::default();
+    polls.ended_status(&status, Some(&wire));
+    assert!(polls.ended_observation.contains("marker words"));
+    assert!(polls.ended_log.contains("future_state"));
+    assert!(!polls.ended_log.contains("marker"), "{}", polls.ended_log);
+    let error = polls.failed(
+        "session",
+        "send",
+        "status_unrecognized",
+        &status,
+        Some(&wire),
+    );
+    // The caller still reads the runner's whole answer.
+    assert_eq!(error.message, wire);
+    let entries = captured.entries();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].1.contains("future_state"), "{entries:?}");
+    assert!(!entries[0].1.contains("marker"), "{entries:?}");
+    let line = stage_failure(&error);
+    assert!(line.contains("status_unrecognized"), "{line}");
+    assert!(!line.contains("marker"), "{line}");
+}
+
 impl tracing::Subscriber for Warnings {
     fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
         *metadata.level() == tracing::Level::WARN

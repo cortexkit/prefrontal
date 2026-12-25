@@ -233,8 +233,8 @@ impl CampaignService {
         };
         let error = invalid.attempt_error(code).to_string();
         eprintln!(
-            "[{PREFRONTAL_MODULE_ID}] consult reply refused attempt_id={} code={code}: {}",
-            attempt.attempt_id, invalid.detail
+            "[{PREFRONTAL_MODULE_ID}] consult reply refused attempt_id={} code={code} detail_bytes={}",
+            attempt.attempt_id, invalid.detail.len()
         );
         match ports.store().reject_llm_attempt_reply(
             &attempt.attempt_id,
@@ -2404,8 +2404,8 @@ impl CampaignService {
             }
             let error = error.to_string();
             eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] verdict member reply refused attempt_id={} code={code}: {detail}",
-                attempt.attempt_id
+                "[{PREFRONTAL_MODULE_ID}] verdict member reply refused attempt_id={} code={code} detail_bytes={}",
+                attempt.attempt_id, detail.len()
             );
             let _ = store.reject_llm_attempt_reply(&attempt.attempt_id, &error, rejected_text, now);
             false
@@ -2527,9 +2527,11 @@ impl CampaignService {
         // Synthesize arm). Every exit records why: the model's malformed output
         // as a permanent class, the two internal-state exits as their own codes.
         let record_refusal = |code: &str, class: &str, message: String| {
+            // The message of an unparseable reply quotes the reply; it is on the attempt's row.
             eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] merge attempt {} refused: {code}: {message}",
-                attempt.attempt_id
+                "[{PREFRONTAL_MODULE_ID}] merge attempt {} refused: {code} reply_bytes={}",
+                attempt.attempt_id,
+                text.len()
             );
             let error_json =
                 json!({ "code": code, "class": class, "message": message }).to_string();
@@ -2643,12 +2645,11 @@ impl CampaignService {
         }
         for repair in repairs {
             if let prefrontal_base::gather::reply::GatherReplyRepair::DroppedOmissionField {
-                omission_id,
-                field,
+                ..
             } = repair
             {
                 eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: gather reply for {} carried unknown field `{field}` on omission `{omission_id}`; dropped it instead of refusing the reply",
+                    "[{PREFRONTAL_MODULE_ID}] WARN: gather reply for {} carried an unknown field on an omission; dropped it instead of refusing the reply",
                     attempt.attempt_id
                 );
             }
@@ -2723,8 +2724,8 @@ impl CampaignService {
                 // the frozen payload: a live opus-5 synthesize replayed twelve identical
                 // grace replacements over two hours, each one refused here in silence.
                 eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] synthesize attempt {} refused by the decoder: {reason}",
-                    attempt.attempt_id
+                    "[{PREFRONTAL_MODULE_ID}] synthesize attempt {} refused by the decoder reason_bytes={}",
+                    attempt.attempt_id, reason.len()
                 );
                 let error_json = json!({
                     "code": "synthesizer_output_invalid",
@@ -2767,8 +2768,9 @@ impl CampaignService {
                 // ladder and the record names what was refused instead of
                 // reading as a run that produced nothing.
                 eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: consult gather final JSON was invalid for {}: {error}",
-                    attempt.attempt_id
+                    "[{PREFRONTAL_MODULE_ID}] WARN: consult gather final JSON was invalid for {} reply_bytes={}",
+                    attempt.attempt_id,
+                    text.len()
                 );
                 let error_json = json!({
                     "code": "gather_output_invalid",

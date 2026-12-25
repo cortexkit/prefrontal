@@ -625,8 +625,14 @@ fn scheduled_content(
     due_at_ms: i64,
     now_ms: i64,
 ) -> Result<(String, Value), String> {
-    let mut payload = serde_json::from_str::<Map<String, Value>>(&row.payload_json)
-        .map_err(|error| format!("schedule payload is not an object: {error}"))?;
+    // The payload is a prompt, and the caller logs this error.
+    let mut payload =
+        serde_json::from_str::<Map<String, Value>>(&row.payload_json).map_err(|error| {
+            format!(
+                "schedule payload is not an object: {}",
+                prefrontal_core::json_error_place(&error)
+            )
+        })?;
     let prompt = schedule_prompt(&payload)?.to_owned();
     payload.remove("prompt");
     let user_prose = match row.payload_kind {
@@ -2302,5 +2308,33 @@ mod tests {
         assert!(CronSchedule::parse("0 9 * *").is_err());
         assert!(CronSchedule::parse("61 9 * * *").is_err());
         assert!(CronSchedule::parse("*/0 9 * * *").is_err());
+    }
+
+    #[test]
+    fn an_unreadable_payload_leaves_the_prompt_out_of_the_error_that_is_logged() {
+        let row = WakeScheduleRow {
+            schedule_id: "schedule-1".into(),
+            tz: None,
+            scope_kind: WakeScopeKind::Global,
+            scope_key: "global".into(),
+            when_kind: WakeWhenKind::Interval,
+            when_expr: "60000".into(),
+            condition_ref: None,
+            payload_kind: WakePayloadKind::WakePrompt,
+            payload_json: json!("marker words").to_string(),
+            mint_work_allowed: false,
+            created_by_kind: WakeScheduleCreator::User,
+            one_shot: false,
+            in_flight_slot: None,
+            next_fire_at: None,
+            last_fired_at: None,
+            failed_at: None,
+            created_by: "user".into(),
+            created_at: 0,
+            updated_at: 0,
+        };
+        let error = scheduled_content(&row, 0, 0).unwrap_err();
+        assert!(!error.contains("marker"), "{error}");
+        assert!(error.contains("data error at line 1 column "), "{error}");
     }
 }

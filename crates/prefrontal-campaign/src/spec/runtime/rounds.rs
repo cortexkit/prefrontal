@@ -283,7 +283,8 @@ impl CampaignService {
                 )
                 .map_err(ManagerOpError::store)?;
             eprintln!(
-                    "[spec] WARN: {campaign_id} round {round} proceeds without its targeted gather: {reason}"
+                    "[spec] WARN: {campaign_id} round {round} proceeds without its targeted gather: outcome={outcome} attempt_id={}",
+                    attempt_id.unwrap_or("none")
                 );
             Ok(false)
         };

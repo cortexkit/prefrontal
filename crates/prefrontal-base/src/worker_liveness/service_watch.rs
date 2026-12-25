@@ -1768,8 +1768,8 @@ impl WorkService {
         }
         use crate::worker_liveness::stall_watchdog::{
             due_notice_kinds, notice_effect_id, record_notices, stall_notice_text,
-            stall_watch_state, tripped_kinds, verdict_status, verdict_summary, ProgressProbe,
-            StallEvidence, StallVerdict, VerdictStatus, COMPILE_SLOT_RECHECK_MS,
+            stall_watch_state, tripped_kinds, verdict_log_summary, verdict_status, verdict_summary,
+            ProgressProbe, StallEvidence, StallVerdict, VerdictStatus, COMPILE_SLOT_RECHECK_MS,
             FIRST_SIGHTING_PERSIST_AFTER_MS,
         };
         if !crate::worker_liveness::stall_watchdog::stall_watch_eligible(task) {
@@ -2346,7 +2346,7 @@ impl WorkService {
             if matches!(quiet, Ok(true)) {
                 eprintln!(
                     "[{PREFRONTAL_MODULE_ID}] stall watchdog: {task_id} {status:?}; parent notice held for quiet hours: {}",
-                    verdict.summary
+                    verdict_log_summary(&verdict, now)
                 );
             } else if matches!(quiet, Ok(false)) {
                 let effect_id =
@@ -2391,7 +2391,7 @@ impl WorkService {
                 VerdictStatus::BuildSlotsIdle => "stalled: build slots held by idle processes",
                 VerdictStatus::ToolCallCutOff => "tool call cut off before it ran",
             },
-            verdict.summary
+            verdict_log_summary(&verdict, now)
         );
         if notified.is_none() {
             self.persist_stall_watch(

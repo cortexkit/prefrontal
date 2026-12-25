@@ -1918,11 +1918,13 @@ fn process_clause(process: &ProcessEvidence, now: i64) -> String {
         if let Some(slots) = slots {
             if slots.health == BuildSlotHealth::Idle {
                 for holder in &slots.holders {
-                    clause.push_str(&format!(
-                        "; holder pid {} running `{}`",
-                        holder.pid,
-                        truncate_chars(&holder.command, ARGUMENT_SUMMARY_CHARS)
-                    ));
+                    clause.push_str(&format!("; holder pid {}", holder.pid));
+                    if !holder.command.is_empty() {
+                        clause.push_str(&format!(
+                            " running `{}`",
+                            truncate_chars(&holder.command, ARGUMENT_SUMMARY_CHARS)
+                        ));
+                    }
                 }
             }
             if let Some(gap) = &slots.gap {
@@ -2188,6 +2190,27 @@ pub fn verdict_summary(verdict: &StallVerdict, now: i64) -> String {
             format!("{rules}: {}", clauses.join("; "))
         }
     }
+}
+
+/// [`verdict_summary`] for a log line: without the call's arguments, the command lines of
+/// its process and of the build-slot holders, and the subject of the last commit.
+pub fn verdict_log_summary(verdict: &StallVerdict, now: i64) -> String {
+    let mut verdict = verdict.clone();
+    verdict.evidence.tool_arguments = None;
+    if let Some(commit) = verdict.evidence.last_commit.as_mut() {
+        commit.subject.clear();
+    }
+    if let Some(process) = verdict.evidence.process.as_mut() {
+        process.command.clear();
+        for holder in process
+            .build_slots
+            .iter_mut()
+            .flat_map(|slots| &mut slots.holders)
+        {
+            holder.command.clear();
+        }
+    }
+    verdict_summary(&verdict, now)
 }
 
 pub(crate) fn stall_line_from_value(
@@ -3468,6 +3491,57 @@ mod tests {
         assert!(!notice.contains("looks stalled"), "{notice}");
         assert!(!notice.contains("find and kill"), "{notice}");
         assert!(!still_progressing(&evidence, 59_000 + OUTPUT_QUIET_MS));
+    }
+
+    #[test]
+    fn the_logged_verdict_leaves_out_commands_and_the_commit_subject() {
+        let now = 1_790_000_000_000;
+        let verdict = StallVerdict {
+            status: VerdictStatus::BuildSlotsIdle,
+            kinds: vec![StallKind::ToolCall],
+            tool_key: None,
+            since: now,
+            observed_at: now,
+            evidence: StallEvidence {
+                tool_name: Some("bash".into()),
+                tool_arguments: Some("marker arguments".into()),
+                tool_started_at: Some(now - 60_000),
+                process: Some(ProcessEvidence {
+                    pid: 83924,
+                    command: "marker command".into(),
+                    cpu_percent: 1.0,
+                    elapsed_ms: 60_000,
+                    has_children: true,
+                    output_written_at: None,
+                    waiting_for_compile_slot: true,
+                    build_slots: Some(BuildSlotObservation {
+                        depth: None,
+                        holders: vec![BuildSlotHolder {
+                            pid: 4711,
+                            command: "marker holder".into(),
+                            cpu_time_ms: 1,
+                            elapsed_ms: 1,
+                        }],
+                        health: BuildSlotHealth::Idle,
+                        idle_since: Some(now),
+                        gap: None,
+                    }),
+                }),
+                last_commit: Some(CommitStamp {
+                    at: now - 60_000,
+                    subject: "marker subject".into(),
+                }),
+                ..Default::default()
+            },
+            summary: String::new(),
+        };
+        // The full summary has all four, so the check below can fail.
+        assert_eq!(verdict_summary(&verdict, now).matches("marker").count(), 4);
+        let line = verdict_log_summary(&verdict, now);
+        assert!(!line.contains("marker"), "{line}");
+        for kept in ["`bash`", "pid 83924", "holder pid 4711", "last commit"] {
+            assert!(line.contains(kept), "missing {kept}: {line}");
+        }
     }
 
     #[test]

@@ -91,6 +91,9 @@ pub struct StageError {
     pub transient: Option<Transient>,
 }
 
+/// Separates core's own words from the quoted reply in [`StageError::incomplete_reply`].
+const BEFORE_THE_CUT: &str = "\n\nWhat arrived before the cut";
+
 impl StageError {
     pub fn is_incomplete_reply(&self) -> bool {
         matches!(
@@ -107,7 +110,7 @@ impl StageError {
         if let Some(text) = text.map(str::trim).filter(|text| !text.is_empty()) {
             let excerpt = text.chars().take(240).collect::<String>();
             message.push_str(&format!(
-                "\n\nWhat arrived before the cut (first 240 characters):\n{excerpt}"
+                "{BEFORE_THE_CUT} (first 240 characters):\n{excerpt}"
             ));
         }
         Self {
@@ -115,6 +118,23 @@ impl StageError {
             code: code.into(),
             message,
             transient: None,
+        }
+    }
+
+    /// The message for a log line. The messages of a cut reply, a declined task and an
+    /// unsettled run quote what the model or the runner answered; for these the line gets
+    /// only what core itself says.
+    pub fn log_message(&self) -> std::borrow::Cow<'_, str> {
+        if self.is_incomplete_reply() {
+            let reason = self.message.split(BEFORE_THE_CUT).next();
+            return reason.unwrap_or_default().into();
+        }
+        match self.code.as_str() {
+            reply_declined::ANSWER_DECLINED
+            | "ended_run_unsettled"
+            | "status_unrecognized"
+            | "outcome_unknown" => format!("({} bytes, not logged)", self.message.len()).into(),
+            _ => self.message.as_str().into(),
         }
     }
 
@@ -622,6 +642,35 @@ impl LeadOutcome {
             Self::Refused { error, .. } => &error.message,
             Self::Error { cause, .. } => cause,
         }
+    }
+}
+
+#[cfg(test)]
+mod log_message_tests {
+    use super::*;
+
+    #[test]
+    fn a_quoted_reply_stays_out_of_the_log_message() {
+        let cut = StageError::incomplete_reply(
+            "output_limit",
+            "The reply hit the limit.",
+            Some("marker words"),
+        );
+        assert!(cut.message.contains("marker words"));
+        assert_eq!(cut.log_message(), "The reply hit the limit.");
+
+        let declined = reply_declined::check(Lane::Explore, "I can't help with marker words.")
+            .expect_err("a refusal");
+        assert!(declined.message.contains("marker words"));
+        assert!(!declined.log_message().contains("marker"));
+
+        let refused = StageError {
+            code: "send_failed".into(),
+            message: "session.send: handler error invalid_params".into(),
+            detail: None,
+            transient: None,
+        };
+        assert_eq!(refused.log_message(), refused.message);
     }
 }
 
