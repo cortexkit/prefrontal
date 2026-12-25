@@ -12,6 +12,8 @@ Run only the tests for what you changed, plus format and typecheck. The head run
 - TypeScript: `bun test <path of the test file you touched>`. The only TypeScript left is the operator scripts under `script/` and the test-vector drivers.
 - A bug fix needs one test that would fail without the fix. Don't run it against the unfixed code to prove that unless your brief asks; name in your report the assertion that fails without the fix, and why.
 - A failure that looks unrelated: rerun that one test by its full name on the base commit. Never rerun a whole suite to show it.
+- Never run a whole package, the whole Rust gate, or the E2E suite unless your brief asks for it. A filtered run that takes more than about 15 minutes means the filter is too broad.
+- Keep the normal target directory. A separate `CARGO_TARGET_DIR` per run starts a cold build every time.
 
 ## Which tests to write
 
@@ -25,8 +27,6 @@ On 25 December 2026 we removed 130 tests that proved nothing. These rules keep n
 - **Timings and rehearsals on a copy of a real store are scripts,** never ignored tests.
 - **Each test runs in a process of its own,** so a static variable shares nothing between them. Put the checks on one expensive setup into one test.
 - **Pause the clock only when nothing in the test uses a real socket or process.**
-- Never run a whole package, the whole Rust gate, or the E2E suite unless your brief asks for it. A filtered run that takes more than about 15 minutes means the filter is too broad.
-- Keep the normal target directory. A separate `CARGO_TARGET_DIR` per run starts a cold build every time.
 
 ## Few build servers until 22 January 2027
 
