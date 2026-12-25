@@ -226,7 +226,10 @@ where
         }
     };
     for intent in due {
-        let terminal_agent = intent.reason == reason::AGENT_TERMINAL;
+        let may_live_again = matches!(
+            intent.reason.as_str(),
+            reason::AGENT_TERMINAL | reason::UNUSED_DESTINATION
+        );
         // Calls for earlier rows can take long enough for a chat that had moved
         // away to come back with this session.
         if intent.history_agent_id.is_some()
@@ -238,7 +241,9 @@ where
         }
         let target = match intent.reason.as_str() {
             reason::SWITCH_SOURCE => ReleaseTarget::PublishedSwitchSource,
-            reason::AGENT_TERMINAL | reason::PROBE_REPLACED => ReleaseTarget::FormerHead,
+            reason::AGENT_TERMINAL | reason::PROBE_REPLACED | reason::UNUSED_DESTINATION => {
+                ReleaseTarget::FormerHead
+            }
             reason::LEFT_SESSION => ReleaseTarget::LeftSession,
             _ => ReleaseTarget::Workflow,
         };
@@ -259,7 +264,7 @@ where
             target,
             ReleaseTarget::PublishedSwitchSource | ReleaseTarget::LeftSession
         ) || intent.history_agent_id.is_some();
-        if terminal_agent
+        if may_live_again
             || matches!(
                 target,
                 ReleaseTarget::PublishedSwitchSource | ReleaseTarget::LeftSession

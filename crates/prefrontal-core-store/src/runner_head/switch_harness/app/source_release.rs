@@ -1,4 +1,6 @@
-use crate::{runner_session_release::reason, AlfonsoCoreStore, CoreStoreError};
+use crate::runner_session_release::{insert_placed_release_intent, reason};
+use crate::{AlfonsoCoreStore, CoreStoreError};
+use prefrontal_core::manager::substrate::WorkerPlacement;
 use rusqlite::params;
 
 impl AlfonsoCoreStore {
@@ -55,6 +57,38 @@ impl AlfonsoCoreStore {
             ))?
             .execute(params![now, reason::SWITCH_SOURCE])?;
             Ok(())
+        })
+    }
+
+    /// Hand the unused new chat of a switch that is being undone to the release of
+    /// closed sessions, and count its deletion as answered.
+    pub fn leave_app_runner_head_switch_destination(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.write_app_switch(now, |tx| {
+            let Some(destination) = super::load_app(tx, id)?.and_then(|row| row.destination) else {
+                return Ok(false);
+            };
+            let changed = tx.execute(
+                "UPDATE runner_head_harness_switch
+                 SET call_replies_json=json_set(call_replies_json,'$.release_destination',json('\"Left\"'))
+                 WHERE switch_id=?1 AND origin='app' AND phase='open' AND abort_code IS NOT NULL
+                   AND point_of_no_return_at_ms IS NULL",
+                [id],
+            )?;
+            if changed == 1 {
+                insert_placed_release_intent(
+                    tx,
+                    &destination.project_root,
+                    &destination.native_session,
+                    reason::UNUSED_DESTINATION,
+                    now,
+                    &WorkerPlacement::new(&destination.runner_module, Some(&destination.harness)),
+                )?;
+            }
+            Ok(changed == 1)
         })
     }
 

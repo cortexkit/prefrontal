@@ -37,6 +37,8 @@ pub mod reason {
     pub const TASK_ENDED: &str = "task_ended";
     /// A session that a retired agent's chat left when it switched harness.
     pub const LEFT_SESSION: &str = "left_session";
+    /// The new session of a harness switch that was undone before it lived there.
+    pub const UNUSED_DESTINATION: &str = "unused_destination";
 }
 
 /// The runner's refusal while a sealed part still holds messages of a session,

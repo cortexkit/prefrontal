@@ -62,13 +62,7 @@ impl Driver<'_> {
         if app.attempted_calls.contains(&Import)
             && !app.call_replies.contains_key(&ReleaseDestination)
         {
-            let destination = destination_chat(row)?;
-            if !self
-                .confirm(row, ReleaseDestination, || async {
-                    self.shared.broca.release(self.id, &destination).await
-                })
-                .await?
-            {
+            if !self.release_destination(row).await? {
                 return Ok(());
             }
         }
@@ -93,6 +87,41 @@ impl Driver<'_> {
             self.store().abort_runner_head_switch(self.id, self.now())?;
         }
         Ok(())
+    }
+
+    /// Delete the new chat, once. Nobody uses it: the Fonso never lived there, and
+    /// every import call is answered by now. So an owner that can't delete it must
+    /// not keep the Fonso paused. The release of closed sessions then goes on
+    /// trying in the background.
+    async fn release_destination(&self, row: &HarnessSwitch) -> Result<bool, CoreStoreError> {
+        let call = SwitchCall::ReleaseDestination;
+        if !self.prepare(Path::Abort, call)? {
+            return Ok(false);
+        }
+        let destination = destination_chat(row)?;
+        let answer = self
+            .await_rpc(self.shared.broca.release(self.id, &destination))
+            .await;
+        let failure = match answer {
+            Ok(Answer::Accepted(released)) => {
+                self.save(call, &released)?;
+                return self.active(Path::Abort);
+            }
+            Ok(Answer::Refused(refusal)) => format!("{refusal:?}"),
+            Err(failure) => format!("{failure:?}"),
+        };
+        if self
+            .store()
+            .leave_app_runner_head_switch_destination(self.id, self.now())?
+        {
+            tracing::warn!(
+                switch_id = self.id,
+                session_id = destination.session,
+                failure,
+                "an undone harness switch couldn't delete its new chat; it is tried again in the background"
+            );
+        }
+        self.active(Path::Abort)
     }
 
     pub(super) async fn confirm<

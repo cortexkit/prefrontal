@@ -1,3 +1,5 @@
+use prefrontal_core_store::runner_session_release::reason;
+
 use super::*;
 
 fn refusal() -> CallFailure {
@@ -103,6 +105,47 @@ fn assert_refusal(f: &Fixture, call: SwitchCall, module: &str) {
             "module": module, "call": call, "code": "future_owner_error", "message": "owner's explanation",
         })
     );
+}
+
+/// Model Runner refused a chat's import and then its deletion too, and the Fonso
+/// stayed paused although nothing had moved.
+#[tokio::test(start_paused = true)]
+async fn an_undo_goes_on_when_the_new_chat_cannot_be_deleted() {
+    for answer in [
+        Err(refusal()),
+        Err(transport_lost()),
+        Err(CallFailure::UnreadableReply),
+        Ok(Answer::Refused(Refused {
+            code: "busy".into(),
+            message: "not now".into(),
+        })),
+    ] {
+        let mut f = Fixture::new();
+        let task = f.start("broca");
+        f.freeze(Ok(Freeze::Frozen)).await;
+        f.anchor().await;
+        f.translate("broca").await;
+        let Call::Import(request, reply) = f.call().await else {
+            panic!("import")
+        };
+        refuse(reply);
+        let Call::Release(_, reply) = f.call().await else {
+            panic!("release")
+        };
+        assert!(reply.send(answer).is_ok());
+        f.confirm_abort().await;
+        done(task).await;
+        assert_eq!(f.row().state, SwitchState::Aborted);
+        assert!(!f.held());
+        f.no_call();
+        assert_refusal(&f, SwitchCall::Import, "broca");
+        let left = f.store.list_runner_session_releases().unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].session_id, request.destination.session);
+        assert_eq!(left[0].placement.module, "broca");
+        assert_eq!(left[0].reason, reason::UNUSED_DESTINATION);
+        assert_eq!(left[0].finished_at_ms, None);
+    }
 }
 
 #[tokio::test(start_paused = true)]
