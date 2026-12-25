@@ -127,7 +127,10 @@ impl AlfonsoCoreStore {
             let reason = if archive.is_some() { "agent_archived" } else { "head_moved" };
             crate::ask::supervisor::escalate_all(&tx, agent, now)?;
             crate::head_reader::forget_head(&tx, agent, reason, now)?;
+            // An archive keeps the chat's session here so that it can be brought
+            // back, and that session still reads its parts.
             if archive.is_none() {
+                super::chat_switches::release_left(&tx, &header, now)?;
                 let resolution = "This Fonso moved to another computer.";
                 crate::user_notice::system::close_head_alerts(&tx, agent, resolution, now)?;
             }

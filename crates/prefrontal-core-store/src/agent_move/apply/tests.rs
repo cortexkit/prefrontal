@@ -28,6 +28,7 @@ pub(super) fn header() -> MoveHeader {
         counts: BTreeMap::from([("runner_head_binding".into(), 1)]),
         rooms_told: None,
         head_scope: None,
+        chat_switches: vec![],
     }
 }
 

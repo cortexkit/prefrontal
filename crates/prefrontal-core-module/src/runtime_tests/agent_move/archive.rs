@@ -658,3 +658,63 @@ async fn changing_an_archive_release_target_or_id_is_refused() {
         );
     }
 }
+
+/// The archive's package names the chat's switches like a move's. The archived
+/// chat stays readable here, so its older messages stay too.
+#[tokio::test]
+async fn an_archive_brings_back_where_the_chats_older_messages_are() {
+    let rig = Rig::new();
+    let sealed = json!({
+        "fits": true, "through": {"mid": "m9", "source_entry": 9},
+        "parts": [{"store": "thalamus-harness", "locator": "part", "incarnation": "one",
+            "position": "end", "first": 1, "tag_before": 0,
+            "through": {"ordinal": 5, "mid": "m5", "tag_checkpoint": 5}}],
+    })
+    .to_string();
+    rig.sql(&format!(
+        r#"INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,source_epoch,
+             target_harness,target_model_json,phase,state,history,sealed_json)
+           VALUES('switch','head','{{"agent_id":"head","runner_module":"thalamus-harness",
+             "harness":"opencode2","native_session":"old","project_root":"/fixture","model":null,
+             "plan":null,"plan_identity":"","host_started_at_ms":null,"adopted_at_ms":1}}',
+             2,'pi','{{}}','committed','done','sealed','{sealed}')"#
+    ));
+    let parts = rig.store.runner_head_sealed_parts(AGENT).unwrap();
+    assert_eq!(parts.as_ref().unwrap().len(), 1);
+    let call = request(CUT);
+    assert!(matches!(
+        rig.store
+            .begin_agent_move_with_sealed_parts(AGENT, CUT, &call["refs"], &call, 20)
+            .unwrap(),
+        PrepareSource::Frozen(_)
+    ));
+    let (_, door) = export(&rig, CUT).await;
+    let (header, _) = super::carried_content::package(&door);
+    assert_eq!(
+        header["chat_switches"],
+        json!([{
+            "switch_id": "switch", "history": "sealed", "source_epoch": 2,
+            "from": {"runner_module": "thalamus-harness", "harness": "opencode2", "session": "old"},
+            "to": {"runner_module": "runner", "harness": "pi", "session": "session"},
+            "sealed_json": sealed,
+        }])
+    );
+
+    archived(&rig);
+    release(&rig, &door).await;
+    assert!(rig.store.list_history_part_releases().unwrap().is_empty());
+    assert!(rig.store.list_runner_session_releases().unwrap().is_empty());
+    // Only the package can bring the switch back.
+    rig.sql("DELETE FROM runner_head_harness_switch");
+
+    door.restore(OTHER_CUT, Some(CUT));
+    let receiver = Receiver::new(&rig);
+    import(&rig, &door, &receiver).await;
+    receive(&rig, &door, &receiver, "agent_data.activate", OTHER_CUT)
+        .await
+        .unwrap();
+    assert_eq!(rig.store.runner_head_sealed_parts(AGENT).unwrap(), parts);
+    let left = rig.store.runner_head_left_sessions(AGENT).unwrap();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].native_session, "old");
+}

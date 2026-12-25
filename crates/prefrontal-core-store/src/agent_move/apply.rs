@@ -7,9 +7,9 @@ use rusqlite::{
 use serde_json::Value;
 
 use super::{
-    board, json_error,
+    board, chat_switches, json_error,
     membership::{self, Record, Row, Table, ASK_ROUTING_COLUMNS},
-    rooms, MoveBlob, MoveHeader, FORMAT_V2, FORMAT_V4, READ_FORMATS,
+    rooms, ChatName, ChatSwitch, MoveBlob, MoveHeader, FORMAT_V2, FORMAT_V4, READ_FORMATS,
 };
 use crate::agent_configuration::{replay::StoredConfigurationReceipt, valid_tool_names};
 use crate::local_persona::{self, LocalPersonaBytes};
@@ -44,6 +44,7 @@ pub struct MoveContent {
     origin_machine_id: String,
     cut_id: String,
     inbox_hold_started_at_ms: Option<i64>,
+    chat_switches: Vec<ChatSwitch>,
 }
 
 fn invalid(reason: impl Into<String>) -> rusqlite::Error {
@@ -132,6 +133,7 @@ impl MoveContent {
         if !readable.contains(&header.format.as_str()) {
             return Err(invalid("This build cannot read that agent-data format."));
         }
+        chat_switches::check(&header.chat_switches).map_err(invalid)?;
         let mut rows = Vec::new();
         let mut counts = BTreeMap::new();
         let mut identities = BTreeSet::new();
@@ -418,6 +420,7 @@ impl MoveContent {
             origin_machine_id: header.origin_machine_id.clone(),
             cut_id: header.cut_id.clone(),
             inbox_hold_started_at_ms: header.inbox_hold_started_at_ms,
+            chat_switches: header.chat_switches.clone(),
         })
     }
 
@@ -477,7 +480,17 @@ impl MoveContent {
                 }));
             }
         }
-        Ok(None)
+        self.chat_switch_collision(c)
+    }
+
+    fn chat_switch_collision(&self, c: &Connection) -> rusqlite::Result<Option<MoveCollision>> {
+        let agent = text(self.runner_binding(), "agent_id")?;
+        Ok(
+            chat_switches::collision(c, agent, &self.chat_switches)?.map(|key| MoveCollision {
+                table: chat_switches::SUBJECT,
+                key,
+            }),
+        )
     }
 
     /// Every row that `check_import_collisions` would refuse, instead of only
@@ -533,6 +546,9 @@ impl MoveContent {
             if let Some(reason) = reason {
                 found.push((collision(), reason));
             }
+        }
+        if let Some(collision) = self.chat_switch_collision(c)? {
+            found.push((collision, "another agent's harness switch has this id"));
         }
         Ok(found)
     }
@@ -665,6 +681,13 @@ impl MoveContent {
                 }
             }
         }
+        let binding = self.runner_binding();
+        let current = ChatName {
+            runner_module: text(binding, "runner_module")?.into(),
+            harness: text(binding, "harness")?.into(),
+            session: text(binding, "native_session")?.into(),
+        };
+        chat_switches::arrive(tx, agent, &current, &self.chat_switches, plan.project_root)?;
         for row in self.rows.iter().filter(|r| {
             r.table.name == "ask_requests" && matches(&r.values, "recipient_kind", "supervisor")
         }) {

@@ -17,6 +17,8 @@
 //! released nothing, and the same request cannot succeed when sent again.
 //! `sealed_part_in_use` is a wait, not a failure: the session's messages are in
 //! a sealed part, and it goes once `history_part_release` had the part deleted.
+//! A runner that doesn't know a session the chat left has nothing to delete, so
+//! that ends the row like `absent`.
 //! A crash between the intent and the call, or between the call and marking
 //! the row done, only repeats the call, and a repeated release answers
 //! `absent`. An intent for a session that may not be released (an earlier
@@ -225,6 +227,15 @@ where
     };
     for intent in due {
         let terminal_agent = intent.reason == reason::AGENT_TERMINAL;
+        // Calls for earlier rows can take long enough for a chat that had moved
+        // away to come back with this session.
+        if intent.history_agent_id.is_some()
+            && !store
+                .history_session_release_waits(&intent.project_root, &intent.session_id)
+                .unwrap_or(false)
+        {
+            continue;
+        }
         let target = match intent.reason.as_str() {
             reason::SWITCH_SOURCE => ReleaseTarget::PublishedSwitchSource,
             reason::AGENT_TERMINAL | reason::PROBE_REPLACED => ReleaseTarget::FormerHead,
@@ -350,6 +361,15 @@ where
             )) => {
                 let state: String = state.into();
                 if settle(&state, None).unwrap_or(false) {
+                    pass.released += 1;
+                }
+                continue;
+            }
+            // A chat that moved here brought the record of sessions that only ran
+            // on its earlier computer. A runner that never knew one is done with it.
+            Err(error) if target == ReleaseTarget::LeftSession && session_read_gone(&error) => {
+                let absent: String = ReleaseState::Absent.into();
+                if settle(&absent, None).unwrap_or(false) {
                     pass.released += 1;
                 }
                 continue;

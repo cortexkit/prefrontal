@@ -9,6 +9,10 @@
 //! part. A chat of which nothing was closed when it switched has no parts, but
 //! each session it left still holds its messages.
 //!
+//! A chat that moved to another computer leaves the same things behind here, and
+//! the release of the move records them the same way. It can come back, so its
+//! rows are dropped when it arrives, and none is due while it is arriving.
+//!
 //! Three rules decide the order:
 //! - A part waits until the current session is released: the runner refuses to
 //!   delete a part that one of its chats still names.
@@ -17,6 +21,8 @@
 //! - A part that the stored list of another agent's chat names stays.
 //!
 //! A part row never expires. The runner has no other reason to delete a part.
+
+use std::collections::BTreeSet;
 
 use prefrontal_core::manager::substrate::WorkerPlacement;
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
@@ -85,6 +91,18 @@ fn request_key(part: &HistoryPart) -> String {
 const MOVED: &str = "(s.phase='committed'
     OR (s.history='sealed' AND s.point_of_no_return_at_ms IS NOT NULL))";
 
+/// The moves `i` that are bringing an agent to this computer right now. Its
+/// sessions and parts may already be back at the runners by then.
+pub(crate) const ARRIVING: &str = "SELECT 1 FROM agent_move_incoming AS i WHERE i.phase<>'done'";
+
+/// What the package of a move said about the chat's switches. It is empty when
+/// the package didn't say anything.
+#[derive(Default)]
+pub(crate) struct MovedAway {
+    pub switches: BTreeSet<String>,
+    pub parts: BTreeSet<HistoryPart>,
+}
+
 /// Record the release of everything a retired agent's chat left behind when it
 /// switched harness. `current` is the harness and session of the chat's current
 /// session, whose own release is recorded already. A chat that was only ever
@@ -93,6 +111,30 @@ pub(crate) fn record(
     tx: &Transaction<'_>,
     agent: &str,
     current: Option<(&str, &str)>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    record_left(tx, agent, current, None, now)
+}
+
+/// Record the release of everything the chat left behind on this computer when
+/// it moved to another one. `carried` is what its package named. A part it
+/// didn't name exists only here, so it stays, and so does the session that a
+/// sealed switch left when the package didn't name that switch.
+pub(crate) fn record_moved_away(
+    tx: &Transaction<'_>,
+    agent: &str,
+    current: (&str, &str),
+    carried: &MovedAway,
+    now: i64,
+) -> rusqlite::Result<()> {
+    record_left(tx, agent, Some(current), Some(carried), now)
+}
+
+fn record_left(
+    tx: &Transaction<'_>,
+    agent: &str,
+    current: Option<(&str, &str)>,
+    carried: Option<&MovedAway>,
     now: i64,
 ) -> rusqlite::Result<()> {
     let agents = with_merged_agents(tx, agent)?;
@@ -110,13 +152,36 @@ pub(crate) fn record(
     if let Some((_, session)) = current {
         mark_history_session(tx, session, agent)?;
     }
-    for binding in left {
+    for LeftSession {
+        switch,
+        sealed,
+        binding,
+    } in left
+    {
         if current == Some((&binding.harness, &binding.native_session)) {
+            continue;
+        }
+        if sealed && carried.is_some_and(|carried| !carried.switches.contains(&switch)) {
+            tracing::warn!(
+                agent_id = agent,
+                switch_id = switch,
+                session_id = binding.native_session,
+                "an earlier session of a moved chat stays here: the package of the move didn't name its harness switch"
+            );
             continue;
         }
         record_session(tx, agent, &binding, reason::LEFT_SESSION, now)?;
     }
     for part in parts {
+        if carried.is_some_and(|carried| !carried.parts.contains(&part)) {
+            tracing::warn!(
+                agent_id = agent,
+                store = part.store,
+                locator = part.locator,
+                "a sealed part of a moved chat stays here: the package of the move didn't name it"
+            );
+            continue;
+        }
         if named_by_another_chat(tx, &part, &agents)? {
             continue;
         }
@@ -133,6 +198,47 @@ pub(crate) fn record(
                 now
             ],
         )?;
+    }
+    Ok(())
+}
+
+/// Forget what was still to be deleted, or was deleted, of a chat that arrives on
+/// this computer. `sessions` are the (runner, harness, session) and `parts` the
+/// parts that it brings. This is only safe in the transaction that writes the
+/// agent. Finished rows go too, because one would keep a later departure from
+/// recording the same session or part again.
+///
+/// The rows of the agent itself go even when the package doesn't name them: an
+/// older version on the other computer leaves that out. The chat's switches
+/// stay, so its next departure or its end records whatever is still here.
+pub(crate) fn forget_arrived(
+    tx: &Transaction<'_>,
+    agent: &str,
+    sessions: &[(&str, &str, &str)],
+    parts: &[HistoryPart],
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM runner_history_part_release WHERE agent_id=?1",
+        [agent],
+    )?;
+    tx.execute(
+        "DELETE FROM runner_session_release WHERE history_agent_id=?1 AND run_id=''",
+        [agent],
+    )?;
+    let mut session_rows = tx.prepare_cached(
+        "DELETE FROM runner_session_release
+         WHERE runner=?1 AND harness=?2 AND session_id=?3 AND run_id=''",
+    )?;
+    for (runner, harness, session) in sessions {
+        session_rows.execute([runner, harness, session])?;
+    }
+    // Another agent's row can name the same part.
+    let mut part_rows = tx.prepare_cached(
+        "DELETE FROM runner_history_part_release
+         WHERE store=?1 AND locator=?2 AND incarnation=?3",
+    )?;
+    for part in parts {
+        part_rows.execute([&part.store, &part.locator, &part.incarnation])?;
     }
     Ok(())
 }
@@ -160,7 +266,7 @@ fn record_session(
         tracing::warn!(
             agent_id = agent,
             session_id = binding.native_session,
-            "an earlier session of a retired agent was not released: its record names no folder"
+            "an earlier session of a retired or moved agent was not released: its record names no folder"
         );
         return Ok(());
     }
@@ -223,13 +329,24 @@ fn left_a_session_in_place(c: &Connection, agent: &str) -> rusqlite::Result<bool
     .query_row([agent], |row| row.get(0))
 }
 
-fn left_sessions(c: &Connection, agent: &str) -> rusqlite::Result<Vec<RunnerHeadBinding>> {
+/// A session the chat ran in before, and the switch that took the chat out of it.
+struct LeftSession {
+    switch: String,
+    sealed: bool,
+    binding: RunnerHeadBinding,
+}
+
+fn left_sessions(c: &Connection, agent: &str) -> rusqlite::Result<Vec<LeftSession>> {
     c.prepare_cached(&format!(
-        "SELECT s.source_binding_json FROM runner_head_harness_switch s
+        "SELECT s.switch_id, s.history='sealed', s.source_binding_json FROM runner_head_harness_switch s
          WHERE s.agent_id=?1 AND {MOVED} ORDER BY s.source_epoch, s.rowid"
     ))?
     .query_map([agent], |row| {
-        serde_json::from_str(&row.get::<_, String>(0)?).map_err(json_error)
+        Ok(LeftSession {
+            switch: row.get(0)?,
+            sealed: row.get(1)?,
+            binding: serde_json::from_str(&row.get::<_, String>(2)?).map_err(json_error)?,
+        })
     })?
     .collect()
 }
@@ -287,6 +404,7 @@ fn chat_has_ended(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
     Ok(false)
 }
 
+/// `{arriving}` stands for `ARRIVING`.
 const DUE: &str = "SELECT * FROM runner_history_part_release AS p
     WHERE p.finished_at_ms IS NULL AND p.next_attempt_at_ms<=?1
       AND NOT EXISTS (SELECT 1 FROM runner_session_release r
@@ -294,6 +412,7 @@ const DUE: &str = "SELECT * FROM runner_history_part_release AS p
           AND r.reason<>?3 AND r.last_error IS NOT ?4)
       AND NOT EXISTS (SELECT 1 FROM runner_head_harness_switch s
         WHERE s.agent_id=p.agent_id AND s.phase='open')
+      AND NOT EXISTS ({arriving} AND i.agent_id=p.agent_id)
     ORDER BY p.next_attempt_at_ms, p.requested_at_ms, p.store, p.locator, p.incarnation LIMIT ?2";
 
 impl AlfonsoCoreStore {
@@ -307,7 +426,7 @@ impl AlfonsoCoreStore {
     ) -> Result<Vec<HistoryPartRelease>, CoreStoreError> {
         self.with_read(|c| {
             let due: Vec<HistoryPartRelease> = c
-                .prepare_cached(DUE)?
+                .prepare_cached(&DUE.replace("{arriving}", ARRIVING))?
                 .query_map(
                     params![
                         now,
@@ -326,6 +445,22 @@ impl AlfonsoCoreStore {
                 }
             }
             Ok(free)
+        })
+    }
+
+    /// Whether a part that was due is still to be deleted. A pass takes many
+    /// parts at once and then calls runners for a while, and the chat can come
+    /// back to this computer meanwhile.
+    pub fn history_part_release_waits(&self, part: &HistoryPart) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| {
+            c.prepare_cached(&format!(
+                "SELECT EXISTS(SELECT 1 FROM runner_history_part_release AS p
+                 WHERE p.store=?1 AND p.locator=?2 AND p.incarnation=?3 AND p.finished_at_ms IS NULL
+                   AND NOT EXISTS ({ARRIVING} AND i.agent_id=p.agent_id))"
+            ))?
+            .query_row([&part.store, &part.locator, &part.incarnation], |row| {
+                row.get(0)
+            })
         })
     }
 

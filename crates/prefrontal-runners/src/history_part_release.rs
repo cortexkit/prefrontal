@@ -1,4 +1,5 @@
-//! The pass that has the sealed parts of deleted chats deleted.
+//! The pass that has the sealed parts of deleted chats deleted, and of chats that
+//! moved to another computer.
 //!
 //! A chat that switched harness with its older messages left in place keeps
 //! them in parts that the runner of another harness wrote. The store decides
@@ -56,6 +57,16 @@ where
     };
     for row in due {
         let part = row.part.clone();
+        // Calls for earlier rows can take long enough for a chat that had moved
+        // away to come back with this part.
+        match store.history_part_release_waits(&part) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                tracing::warn!(store = part.store, %error, "could not check whether a sealed part is still to be deleted; the next pass tries again");
+                continue;
+            }
+        }
         let attempts = row.attempts;
         let (reason, first_retry_ms) = match release(row).await {
             Some(Ok(released)) => {

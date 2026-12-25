@@ -517,8 +517,13 @@ impl AlfonsoCoreStore {
         agent: &str,
     ) -> Result<Option<HarnessSwitch>, CoreStoreError> {
         self.with_read(|c| {
+            // Switches that arrived with a move are newer than every one before
+            // them here. What the app showed then says nothing about the chat now.
             c.query_row(
-                "SELECT * FROM runner_head_harness_switch WHERE agent_id=?1 AND origin='app'
+                "SELECT * FROM runner_head_harness_switch AS s WHERE agent_id=?1 AND origin='app'
+               AND NOT EXISTS(SELECT 1 FROM runner_head_harness_switch AS later
+                 WHERE later.agent_id=s.agent_id AND later.rowid>s.rowid AND later.origin='operator'
+                   AND json_extract(later.progress_json,'$.arrived_with_move'))
              ORDER BY rowid DESC LIMIT 1",
                 [agent],
                 read_switch,

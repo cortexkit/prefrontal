@@ -22,6 +22,7 @@
 use prefrontal_core::manager::substrate::WorkerPlacement;
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::runner_history_release::ARRIVING;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 mod startup;
@@ -235,10 +236,32 @@ impl AlfonsoCoreStore {
                        AND json_extract(s.source_binding_json,'$.native_session')=release.session_id
                        AND json_extract(s.source_binding_json,'$.harness')=release.harness
                        AND json_extract(s.source_binding_json,'$.runner_module')=release.runner))
+                   AND NOT EXISTS ({ARRIVING} AND i.agent_id=release.history_agent_id)
                    ORDER BY next_attempt_at_ms, reason='left_session', project_root, session_id, run_id LIMIT ?2"
             ))?;
             let rows = statement.query_map(params![now_ms, limit.clamp(1, 500)], row_to_release)?;
             rows.collect()
+        })
+    }
+
+    /// Whether the release of a session of a deleted or departed chat is still
+    /// wanted. A pass takes many rows at once and then calls runners for a while,
+    /// and the chat can come back to this computer meanwhile.
+    pub fn history_session_release_waits(
+        &self,
+        project_root: &str,
+        session_id: &str,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "SELECT EXISTS(SELECT 1 FROM runner_session_release AS release
+                     WHERE project_root=?1 AND session_id=?2 AND run_id='' AND finished_at_ms IS NULL
+                       AND NOT EXISTS ({ARRIVING} AND i.agent_id=release.history_agent_id))"
+                ),
+                params![project_root, session_id],
+                |row| row.get(0),
+            )
         })
     }
 

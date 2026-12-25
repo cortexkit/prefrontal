@@ -41,6 +41,8 @@ struct Runners {
     /// store of `THALAMUS`.
     parts: BTreeMap<String, Vec<String>>,
     down: BTreeSet<String>,
+    /// Refuse a session the runner doesn't know, instead of answering `absent`.
+    refuses_unknown: bool,
     calls: Vec<String>,
     keys: BTreeMap<String, BTreeSet<String>>,
     stop: Option<(usize, Stop)>,
@@ -66,7 +68,11 @@ impl Runners {
         session: &str,
     ) -> Result<ReleaseState, LlmRunnerConsumerError> {
         let Some((owner, left)) = self.sessions.get(session) else {
-            return Ok(ReleaseState::absent());
+            return if self.refuses_unknown {
+                Err(refused("unknown_session"))
+            } else {
+                Ok(ReleaseState::absent())
+            };
         };
         assert_eq!(owner, module, "{session} was asked of another runner");
         if *left
@@ -504,4 +510,89 @@ fn a_store_is_only_known_from_a_runner_that_declares_the_group() {
     assert_eq!(declared_store(&description), Some(THALAMUS));
     description["capabilities"] = json!([]);
     assert_eq!(declared_store(&description), None);
+}
+
+/// The rows of a chat that arrived with a move name sessions and parts that this
+/// computer never had.
+#[tokio::test(start_paused = true)]
+async fn what_the_runner_never_knew_ends_at_the_first_answer() {
+    let world = World::new();
+    {
+        let mut runners = world.runners.lock().unwrap();
+        runners.refuses_unknown = true;
+        for session in ["ses_a", "ses_b"] {
+            runners.sessions.remove(session);
+        }
+        for part in ["part-1", "part-2"] {
+            runners.parts.remove(part);
+        }
+    }
+    assert!(world.pass(20).await);
+    assert_eq!(
+        world.calls(),
+        ["ses_c", "ses_a", "ses_b", "part-1", "part-2"]
+    );
+    world.assert_only_the_other_chat_is_left();
+    let sessions = world.store().list_runner_session_releases().unwrap();
+    for row in sessions.iter().filter(|row| row.session_id != "ses_c") {
+        assert_eq!(row.outcome.as_deref(), Some("absent"), "{row:?}");
+        assert_eq!(row.last_error, None);
+    }
+    for row in world.store().list_history_part_releases().unwrap() {
+        assert_eq!(row.outcome.as_deref(), Some("absent"), "{row:?}");
+        assert_eq!(row.last_error, None);
+    }
+}
+
+/// A pass reads its rows once and then calls runners for a while. The chat can
+/// start to come back between two of those calls.
+#[tokio::test]
+async fn a_chat_that_starts_to_arrive_during_a_pass_loses_nothing_more() {
+    let arrive = |store: &AlfonsoCoreStore| {
+        store
+            .with_board_write_for_test(|c| {
+                c.execute_batch(&format!(
+                    "INSERT OR IGNORE INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms)
+                     VALUES('cut','{AGENT}','[]','none',1);
+                     INSERT OR IGNORE INTO agent_move_incoming(cut_id,agent_id,phase,plan_json,plan_identity,
+                        project_root,staged_name)
+                     VALUES('cut','{AGENT}','staged','null','','/project','staged');"
+                ))
+            })
+            .unwrap();
+    };
+
+    let world = World::new();
+    let mut asked = Vec::new();
+    run_placed_release_pass(
+        world.store(),
+        20,
+        |_, _| false,
+        |_, _, session, _, _, _, _| {
+            asked.push(session);
+            arrive(world.store());
+            async { Some(Ok(CleanupOutcome::Released(ReleaseState::deleted()))) }
+        },
+    )
+    .await;
+    assert_eq!(asked, ["ses_c"]);
+
+    let world = World::new();
+    assert!(world
+        .store()
+        .finish_runner_session_release("/project", "ses_c", "deleted", 20)
+        .unwrap());
+    let mut asked = Vec::new();
+    let pass = run_part_release_pass(world.store(), 20, |row| {
+        asked.push(row.part.locator);
+        arrive(world.store());
+        async { Some(Ok(true)) }
+    })
+    .await;
+    assert_eq!((asked, pass.released), (vec!["part-1".to_owned()], 1));
+    assert!(world
+        .store()
+        .due_history_part_releases(i64::MAX, 10)
+        .unwrap()
+        .is_empty());
 }
