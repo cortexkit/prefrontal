@@ -1,3 +1,5 @@
+use prefrontal_core_store::import_run::ImportFailure;
+
 use super::*;
 
 const PERSONA: &str = "@cortexkit/hire-persona";
