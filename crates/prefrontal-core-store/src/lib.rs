@@ -948,9 +948,9 @@ pub(crate) fn test_stores_skip_flushes() -> bool {
 /// waits for them longer than it computes. Only a power failure could tell the
 /// difference: what a killed process has written stays in the system's cache.
 ///
-/// SQLite itself calls the hook at each open. So it reaches connections that write
-/// before this crate gets them, as the claim of a store's owner does. A test of
-/// the flush settings opens its store with `AlfonsoCoreStore::open_cut_release`.
+/// SQLite itself calls the hook at each open, because `cortexkit-store` writes the
+/// store's owner into the file before it hands the connection to this crate. A test
+/// of the flush settings opens its store with `AlfonsoCoreStore::open_cut_release`.
 #[cfg(any(test, feature = "test-support"))]
 fn skip_flushes_in_test_stores() {
     use rusqlite::{auto_extension, ffi};

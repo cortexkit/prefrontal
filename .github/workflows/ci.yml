@@ -175,9 +175,10 @@ jobs:
       # reservations are checked against the filesystem's free space, but only
       # written blocks use space. A runner that cannot mount it fails here,
       # naming the step, rather than in forty unrelated tests.
-      # The image lies in memory, because a test that opens a store waits for the
-      # disk 23 times. A whole part has written at most about 3 GB into it, and
-      # `discard` gives the space of deleted files back.
+      # The image lies in memory, because SQLite has its files written to disk
+      # again and again, and the test stands still each time. All tests of one
+      # partition have written at most about 3 GB into it, and `discard` gives the
+      # space of deleted files back.
       - run: |
           command -v mkfs.xfs >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q xfsprogs)
           sudo mkdir -p /mnt/memory /mnt/reflink

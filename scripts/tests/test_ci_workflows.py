@@ -250,7 +250,8 @@ class CIWorkflows(unittest.TestCase):
         for name, before in (("rust-build", "cargo fetch"), ("rust-checks", "uses: Swatinem/rust-cache@"),
                              ("rust-test", "uses: actions/download-artifact@")):
             self.assertLess(lanes[name].index(script), lanes[name].index(before))
-        # A test may use the image's own Python or Node, so the parts never give them up.
+        # A test may use the image's own Python or Node, so the jobs that run the
+        # tests never delete the preinstalled languages.
         self.assertRegex(lanes["rust-test"], re.escape(script) + r" \d+\n")
         languages = {"/opt/hostedtoolcache", "/usr/lib/jvm", "/usr/share/miniconda"}
         for free, extra, sdks, toolchains in ((86, [], False, False), (29, [], True, False),
