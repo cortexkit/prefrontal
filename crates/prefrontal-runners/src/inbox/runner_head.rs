@@ -446,6 +446,15 @@ pub fn refusal_return_cause(reply: &Result<Value, ErrorBody>, now: i64) -> Retur
 }
 
 fn refusal_error_return_cause(body: &ErrorBody, now: i64) -> ReturnCause {
+    if let Some(delay) = restoring_retry_ms(body) {
+        let delay = delay.clamp(
+            REFUSAL_RETRY_MS,
+            crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS,
+        );
+        return ReturnCause::RetryAt {
+            retry_at_ms: now.saturating_add(delay),
+        };
+    }
     if !temporary_refusal(&body.code) {
         return ReturnCause::Backoff;
     }
@@ -474,6 +483,19 @@ fn refusal_error_return_cause(body: &ErrorBody, now: i64) -> ReturnCause {
     ReturnCause::RetryAt { retry_at_ms }
 }
 
+/// When to ask again for a chat that Third-Party Harnesses is still bringing
+/// back from a backup. A brought-back chat that can't go on here yet, because
+/// its folder or its owner is missing, names no time: that stays a refusal, and
+/// the person hears of it.
+fn restoring_retry_ms(body: &ErrorBody) -> Option<i64> {
+    if body.code != "session_restoring" {
+        return None;
+    }
+    body.detail.as_ref()?["retry_after_ms"]
+        .as_i64()
+        .filter(|delay| *delay >= 0)
+}
+
 fn temporary_refusal(code: &str) -> bool {
     retryable_refusal_code(code)
         || daemon_route_refusal("", code)
@@ -489,7 +511,7 @@ pub fn final_refusal(reply: &Result<Value, ErrorBody>) -> Option<&ErrorBody> {
 
 /// The runner took nothing, and the same request may be accepted later.
 fn refused_for_now(body: &ErrorBody) -> bool {
-    is_prewrite(body) || temporary_refusal(&body.code)
+    is_prewrite(body) || temporary_refusal(&body.code) || restoring_retry_ms(body).is_some()
 }
 
 fn session_refusal(body: &ErrorBody) -> bool {
@@ -2467,6 +2489,28 @@ impl InboxAdapter for RunnerHeadAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_chat_that_is_being_brought_back_is_asked_again_when_it_says() {
+        let refused = |detail| {
+            let body = ErrorBody::new("session_restoring", "not yet").with_detail(detail);
+            let answer = Err(body);
+            let again = match refusal_return_cause(&answer, 1_000) {
+                ReturnCause::RetryAt { retry_at_ms } => Some(retry_at_ms),
+                _ => None,
+            };
+            (final_refusal(&answer).is_some(), again)
+        };
+        assert_eq!(
+            refused(json!({"retry_after_ms":60_000})),
+            (false, Some(61_000))
+        );
+        let soon = Some(1_000 + REFUSAL_RETRY_MS);
+        assert_eq!(refused(json!({"retry_after_ms":0})), (false, soon));
+        for reason in ["needs_folder", "needs_owner"] {
+            assert_eq!(refused(json!({"reason":reason})), (true, None), "{reason}");
+        }
+    }
 
     #[test]
     fn prewrite_read_errors_are_transient_only_while_upgrading() {
