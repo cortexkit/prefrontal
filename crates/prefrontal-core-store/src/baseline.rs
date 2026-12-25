@@ -242,10 +242,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "dead_store_tables",
-        &[Migration {
-            version: 3,
-            statements: include_str!("../migrations/921_retired_conversion_tables.sql"),
-        }],
+        &[
+            Migration {
+                version: 3,
+                statements: include_str!("../migrations/921_retired_conversion_tables.sql"),
+            },
+            Migration {
+                version: 4,
+                statements: include_str!("../migrations/922_finished_conversions.sql"),
+            },
+        ],
     ),
 ];
 

@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use super::*;
-use crate::entorhinal_sessions::{request_bytes, runner_reference_advertised, END, REGISTER};
+use crate::entorhinal_sessions::{request_bytes, END, REGISTER};
 
 pub const NOW: i64 = 1_000_000;
 pub const HEAD_SESSION: &str = "ses_head_native";
@@ -76,9 +76,6 @@ pub struct Worker<'a> {
     pub reclaimed: bool,
     pub not_broca: bool,
     pub bind_root: Option<&'a str>,
-    /// The fetch plan the session's first send carried, recorded as the
-    /// request of the run it admitted.
-    pub plan: Option<&'a Value>,
 }
 
 pub fn worker(store: &AlfonsoCoreStore, id: &str, spec: Worker<'_>) {
@@ -113,11 +110,7 @@ pub fn worker(store: &AlfonsoCoreStore, id: &str, spec: Worker<'_>) {
         )
         .unwrap();
     if let Some(root) = spec.bind_root {
-        let mut run = json!({"last_send":{"send_id":"s1","request":{},"project_root":root}});
-        if let Some(plan) = spec.plan {
-            run["run_sends"] =
-                json!({"run-1":{"send_id":"s0","request":{"plan":plan},"project_root":root}});
-        }
+        let run = json!({"last_send":{"send_id":"s1","request":{},"project_root":root}});
         store
             .set_task_substrate_run_json(id, Some(&run.to_string()), NOW - 7)
             .unwrap();
@@ -196,9 +189,6 @@ pub struct Fake {
     pub binding_machine: Option<Value>,
     pub open_advertised: bool,
     pub open_advertisement_reads: std::sync::atomic::AtomicUsize,
-    /// Whether this Entorhinal re-keys a live binding in place (0.1.43 and
-    /// later), the gate on the re-registration pass.
-    pub runner_reference_advertised: bool,
 }
 
 impl Fake {
@@ -311,11 +301,6 @@ impl SessionService for Fake {
     async fn session_role_advertised(&self) -> bool {
         self.session_role_advertised
     }
-
-    async fn runner_reference_advertised(&self) -> bool {
-        self.runner_reference_advertised
-    }
-
     async fn open_sessions_advertised(&self) -> bool {
         self.open_advertisement_reads
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1737,134 +1722,6 @@ async fn nothing_is_sent_or_recorded_before_entorhinal_advertises_session_ends()
     );
 }
 
-#[tokio::test]
-async fn runner_backfill_reregisters_only_revivable_workers_and_runs_once() {
-    let (_scratch, store) = store("entorhinal-sync-backfill");
-    let agent = head_agent(&store);
-    worker(
-        &store,
-        "bg_b1_revivable",
-        Worker {
-            // Failed but unsettled: a follow-up revives it on the same session.
-            state: "error",
-            bind_root: Some(ROOT),
-            ..Default::default()
-        },
-    );
-    worker(
-        &store,
-        "bg_b2_settled",
-        Worker {
-            state: "completed",
-            finalized: true,
-            bind_root: Some(ROOT),
-            ..Default::default()
-        },
-    );
-    worker(
-        &store,
-        "bg_b3_no_root",
-        Worker {
-            state: "running",
-            ..Default::default()
-        },
-    );
-    let fake = Fake::default();
-    let report = run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    let session = "alfonso:bg_b1_revivable";
-    let reference = crate::session_ref::broca("broca", session);
-    assert_eq!(
-        fake.calls(REGISTER),
-        [format!(
-            r#"{{"method":"agent.register_session","params":{{"agent_id":"{agent}","harness":"broca","project_root":"{ROOT}","ref":"{reference}","ref_kind":"broca-session","runner":"broca","session_id":"{session}"}}}}"#
-        )],
-        "a registration reopens an ended binding, so the settled worker is never registered"
-    );
-    // The settled worker is ended instead, and its end request names the runner.
-    assert_eq!(fake.calls(END), [end_request("bg_b2_settled")]);
-    assert_eq!(
-        store
-            .entorhinal_sync_record("bg_b3_no_root", EntorhinalSyncOp::Runner)
-            .unwrap()
-            .unwrap()
-            .detail
-            .as_deref(),
-        Some("no recorded bind root")
-    );
-    assert!(report.runner_backfill_completed);
-
-    // Once complete, later revivable workers register with the runner on their
-    // own sends; the backfill never runs again.
-    worker(
-        &store,
-        "bg_b4_later",
-        Worker {
-            // Failed but unsettled: a follow-up revives it on the same session.
-            state: "error",
-            bind_root: Some(ROOT),
-            ..Default::default()
-        },
-    );
-    let fake = Fake::default();
-    run_pass(&store, &fake, true, NOW + 1, PASS_LIMIT).await;
-    assert!(fake.calls(REGISTER).is_empty());
-}
-
-#[tokio::test]
-async fn runner_backfill_registers_the_recorded_plans_network_reach_once_advertised() {
-    let (_scratch, store) = store("entorhinal-sync-network");
-    head_agent(&store);
-    let granting = json!({"composition":{"providers":[
-        {"provider":"aft","tools":[{"name":"bash","capabilities":["shell.exec/v1"]}]}
-    ]}});
-    let confined = json!({"composition":{"providers":[
-        {"provider":"aft","tools":[{"name":"read","capabilities":["code.read/v1"]}]}
-    ]}});
-    for (id, plan) in [
-        ("bg_n1_shell", Some(&granting)),
-        ("bg_n2_read_only", Some(&confined)),
-        ("bg_n3_no_recorded_plan", None),
-    ] {
-        worker(
-            &store,
-            id,
-            Worker {
-                state: "error",
-                bind_root: Some(ROOT),
-                plan,
-                ..Default::default()
-            },
-        );
-    }
-    let fake = Fake {
-        network_advertised: true,
-        ..Default::default()
-    };
-    run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    let networks: Vec<(String, Value)> = fake
-        .calls(REGISTER)
-        .iter()
-        .map(|bytes| {
-            let wire: Value = serde_json::from_str(bytes).unwrap();
-            (
-                wire["params"]["session_id"].as_str().unwrap().to_owned(),
-                wire["params"]["network"].clone(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        networks,
-        [
-            ("alfonso:bg_n1_shell".to_owned(), json!("yes")),
-            ("alfonso:bg_n2_read_only".to_owned(), json!("no")),
-            (
-                "alfonso:bg_n3_no_recorded_plan".to_owned(),
-                json!("unknown")
-            ),
-        ]
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Short-lived sessions: sidekick, gather and consult seats.
 
@@ -1918,51 +1775,17 @@ async fn sidekick_sessions_end_once_their_run_finishes_or_their_process_is_gone(
 }
 
 #[tokio::test]
-async fn gather_sessions_end_when_their_run_finishes_and_finished_older_gathers_are_backfilled() {
+async fn gather_sessions_end_when_their_run_finishes() {
     let (_scratch, store) = store("entorhinal-sync-gather");
-    // Earlier gathers, known only from their observation rows.
-    store
-        .start_observe_run(
-            "gather",
-            "gather-old-done",
-            "alfonso:gather-old-done",
-            ROOT,
-            "m",
-            1,
-        )
-        .unwrap();
-    store
-        .finish_observe_run("gather", "gather-old-done", "ok", 2, "{}")
-        .unwrap();
-    store
-        .start_observe_run(
-            "gather",
-            "gather-old-running",
-            "alfonso:gather-old-running",
-            ROOT,
-            "m",
-            1,
-        )
-        .unwrap();
     for session in ["gather-running", "gather-finished"] {
         record_registration(&store, "gather", session, NOW - 5);
     }
     mark_run_finished(&store, "alfonso:gather-finished", NOW - 4);
     let fake = Fake::default();
-    let report = run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
+    run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
     assert_eq!(
-        report.ephemeral_backfilled, 1,
-        "only the finished earlier gather"
-    );
-    let mut sent = fake.calls(END);
-    sent.sort();
-    assert_eq!(
-        sent,
-        [
-            end_session_request("alfonso:gather-finished"),
-            end_session_request("alfonso:gather-old-done"),
-        ],
-        "running gathers stay open; an earlier gather still marked running is not guessed finished"
+        fake.calls(END),
+        [end_session_request("alfonso:gather-finished")]
     );
 }
 
@@ -2050,17 +1873,12 @@ async fn consult_seat_sessions_end_only_when_their_consult_is_over() {
     let (_scratch, store) = store("entorhinal-sync-consult");
     consult_with_seat(&store, "consult-live", "consult-live-seat");
     record_registration(&store, "consult", "consult-live-seat", NOW - 5);
-    // An earlier consult that is already over: the backfill takes its seat
-    // session from the attempt row.
     consult_with_seat(&store, "consult-over", "consult-over-seat");
+    record_registration(&store, "consult", "consult-over-seat", NOW - 5);
     finish_consult(&store, "consult-over");
 
     let fake = Fake::default();
-    let report = run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    assert_eq!(
-        report.ephemeral_backfilled, 1,
-        "the live seat was already recorded"
-    );
+    run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
     assert_eq!(
         fake.calls(END),
         [end_session_request("alfonso:consult-over-seat")],
@@ -2411,38 +2229,6 @@ async fn the_ephemeral_end_queue_drains_a_seeded_backlog_at_the_pass_budget() {
         fake.calls(END),
         [end_session_request("alfonso:sidekick-healthy")]
     );
-}
-
-#[tokio::test]
-async fn ephemeral_backfill_only_queues_bind_ids_within_the_byte_limit() {
-    let (_scratch, store) = store("entorhinal-sync-backfill-bytes");
-    let max_seat = "é".repeat(124);
-    let oversize_seat = "é".repeat(125);
-    consult_with_seat(&store, "consult-max", &max_seat);
-    consult_with_seat(&store, "consult-oversize", &oversize_seat);
-    finish_consult(&store, "consult-max");
-    finish_consult(&store, "consult-oversize");
-    let oversize_gather = format!("alfonso:gather-{}", "x".repeat(256));
-    store
-        .start_observe_run("gather", "gather-oversize", &oversize_gather, ROOT, "m", 1)
-        .unwrap();
-    store
-        .finish_observe_run("gather", "gather-oversize", "ok", 2, "{}")
-        .unwrap();
-
-    let fake = Fake::default();
-    let report = run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    assert_eq!(report.ephemeral_backfilled, 1);
-    assert_eq!(
-        fake.calls(END),
-        [end_session_request(&bind_session(&max_seat))]
-    );
-    for session in [bind_session(&oversize_seat), oversize_gather] {
-        assert!(store
-            .entorhinal_ephemeral_record(&session)
-            .unwrap()
-            .is_none());
-    }
 }
 
 fn sampled_pages() -> Vec<Value> {
@@ -3813,14 +3599,7 @@ async fn a_binding_root_changed_since_launch_does_not_use_an_old_empty_head() {
 // Re-registering live bindings under the runner-based session reference.
 // ---------------------------------------------------------------------------
 
-/// The bind root a rekey test's workers record.
-const REKEY_ROOT: &str = test_absolute_path!("/tmp/rekey-project");
-
-fn rekey_worker(store: &AlfonsoCoreStore, id: &str, state: &str) {
-    rekey_placed_worker(store, id, state, None);
-}
-
-fn rekey_placed_worker(
+fn placed_worker(
     store: &AlfonsoCoreStore,
     id: &str,
     state: &str,
@@ -3856,37 +3635,25 @@ fn rekey_placed_worker(
             NOW - 8,
         )
         .unwrap();
-    let run = json!({"last_send":{"send_id":"s1","request":{},"project_root":REKEY_ROOT}});
+    let run = json!({"last_send":{"send_id":"s1","request":{},"project_root":ROOT}});
     store
         .set_task_substrate_run_json(id, Some(&run.to_string()), NOW - 7)
         .unwrap();
 }
 
 #[tokio::test]
-async fn worker_placement_entorhinal_rekeys_and_ends_on_recorded_runner() {
+async fn worker_placement_entorhinal_ends_on_recorded_runner() {
     let (_scratch, store) = store("placed-entorhinal-lifecycle");
     let placement = WorkerPlacement::new("thalamus-harness", Some("claude-code"));
     let id = "bg_placed_lifecycle";
     let session = "alfonso:bg_placed_lifecycle";
     head_agent(&store);
-    rekey_placed_worker(&store, id, "error", Some(&placement));
-    runner_backfill_done(&store);
+    placed_worker(&store, id, "error", Some(&placement));
     let fake = Fake {
-        runner_reference_advertised: true,
-        binding_root: Some(REKEY_ROOT.into()),
+        binding_root: Some(ROOT.into()),
         binding_harness: Some(placement.harness.clone()),
         ..Default::default()
     };
-    let rekey = run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    assert_eq!(rekey.rekeyed, 1, "{rekey:?}");
-    let registrations = fake.calls(REGISTER);
-    let request: Value = serde_json::from_str(&registrations[0]).unwrap();
-    assert_eq!(request["params"]["runner"], placement.module);
-    assert_eq!(request["params"]["harness"], placement.harness);
-    assert_eq!(
-        request["params"]["ref"],
-        crate::session_ref::hosted(&placement.module, &placement.harness, session)
-    );
 
     assert!(store.mark_finalized(id, NOW + 1).unwrap());
     let end = run_pass(&store, &fake, true, NOW + 2, PASS_LIMIT).await;
@@ -3901,200 +3668,4 @@ async fn worker_placement_entorhinal_rekeys_and_ends_on_recorded_runner() {
         request["params"],
         EndSession::placed(&placement, session).params()
     );
-}
-
-/// Mark the one-time runner backfill done, as on a core that finished it
-/// before this release: it registers live sessions too, and a rekey test reads
-/// only what the re-registration sends.
-pub fn runner_backfill_done(store: &AlfonsoCoreStore) {
-    store
-        .mark_entorhinal_sync_pass_completed(RUNNER_BACKFILL_PASS, NOW - 100)
-        .unwrap();
-}
-
-/// The registrations the fake was sent, as `(session_id, ref)`.
-fn registered_refs(fake: &Fake) -> Vec<(String, String)> {
-    fake.calls(REGISTER)
-        .iter()
-        .map(|bytes| {
-            let wire: Value = serde_json::from_str(bytes).unwrap();
-            (
-                wire["params"]["session_id"].as_str().unwrap().to_owned(),
-                wire["params"]["ref"].as_str().unwrap().to_owned(),
-            )
-        })
-        .collect()
-}
-
-#[tokio::test]
-async fn rekey_registers_each_live_session_under_the_runner_reference_once() {
-    let (_scratch, store) = store("entorhinal-rekey-once");
-    head_agent(&store);
-    rekey_worker(&store, "bg_rk_live", "error");
-    runner_backfill_done(&store);
-    let expected = crate::session_ref::broca("broca", "alfonso:bg_rk_live");
-    assert_ne!(
-        expected,
-        crate::session_ref::legacy("broca", REKEY_ROOT, "alfonso:bg_rk_live")
-    );
-    let fake = Fake {
-        runner_reference_advertised: true,
-        session_role_advertised: true,
-        ..Default::default()
-    };
-    let report = run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    assert_eq!(report.rekeyed, 1, "{report:?}");
-    assert_eq!(
-        registered_refs(&fake),
-        [("alfonso:bg_rk_live".to_owned(), expected.clone())],
-        "the live session is registered under the runner-based reference"
-    );
-    let wire: Value = serde_json::from_str(&fake.calls(REGISTER)[0]).unwrap();
-    assert_eq!(wire["params"]["role"], "delegated");
-
-    // The pass is durable: a later pass, in a restarted core too, never
-    // re-registers a settled session.
-    let fake = Fake {
-        runner_reference_advertised: true,
-        ..Default::default()
-    };
-    let report = run_pass(&store, &fake, true, NOW + 3, PASS_LIMIT).await;
-    assert_eq!(report.rekeyed, 0, "{report:?}");
-    assert!(
-        fake.calls(REGISTER).is_empty(),
-        "{:?}",
-        fake.calls(REGISTER)
-    );
-    assert_eq!(
-        store
-            .entorhinal_rekey_record("alfonso:bg_rk_live")
-            .unwrap()
-            .unwrap()
-            .outcome
-            .as_deref(),
-        Some("registered")
-    );
-}
-
-#[tokio::test]
-async fn rekey_sends_nothing_to_an_entorhinal_before_the_runner_reference() {
-    let (_scratch, store) = store("entorhinal-rekey-old");
-    head_agent(&store);
-    rekey_worker(&store, "bg_rk_old", "error");
-    let fake = Fake::default();
-    run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    let calls_before = fake.calls(REGISTER).len();
-    let report = run_pass(&store, &fake, true, NOW + 1, PASS_LIMIT).await;
-    assert_eq!(report.rekeyed, 0, "{report:?}");
-    assert_eq!(
-        fake.calls(REGISTER).len(),
-        calls_before,
-        "an Entorhinal older than 0.1.43 is sent no re-registration"
-    );
-    assert!(store
-        .entorhinal_rekey_record("alfonso:bg_rk_old")
-        .unwrap()
-        .is_none());
-}
-
-#[tokio::test]
-async fn rekey_resumes_a_failed_registration_on_a_later_pass() {
-    struct Flaky {
-        inner: Fake,
-        refusals: Mutex<usize>,
-    }
-    #[async_trait::async_trait]
-    impl SessionService for Flaky {
-        async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, ErrorBody> {
-            if method == REGISTER {
-                let mut left = self.refusals.lock().unwrap();
-                if *left > 0 {
-                    *left -= 1;
-                    self.inner
-                        .calls
-                        .lock()
-                        .unwrap()
-                        .push((method.into(), request_bytes(method, params)));
-                    return Err(ErrorBody::new("entorhinal_unavailable", "try again"));
-                }
-            }
-            self.inner.call(method, params).await
-        }
-        async fn network_advertised(&self) -> bool {
-            self.inner.network_advertised
-        }
-        async fn runner_reference_advertised(&self) -> bool {
-            self.inner.runner_reference_advertised
-        }
-    }
-    let (_scratch, store) = store("entorhinal-rekey-resume");
-    head_agent(&store);
-    rekey_worker(&store, "bg_rk_flaky", "error");
-    runner_backfill_done(&store);
-    let service = Flaky {
-        inner: Fake {
-            runner_reference_advertised: true,
-            ..Default::default()
-        },
-        refusals: Mutex::new(1),
-    };
-    let report = run_pass(&store, &service, true, NOW + 1, PASS_LIMIT).await;
-    assert_eq!(report.rekeyed, 0, "{report:?}");
-    assert_eq!(report.retried, 1, "{report:?}");
-    let record = store
-        .entorhinal_rekey_record("alfonso:bg_rk_flaky")
-        .unwrap()
-        .unwrap();
-    assert!(record.outcome.is_none(), "a failed pass settles nothing");
-    assert!(record.retry_due_at.is_some_and(|due| due > NOW + 1));
-
-    // After the retry delay the session is registered, once: the refused
-    // attempt and the one that landed both carried the runner-based reference.
-    let report = run_pass(&store, &service, true, NOW + 600_000, PASS_LIMIT).await;
-    assert_eq!(report.rekeyed, 1, "{report:?}");
-    let expected = (
-        "alfonso:bg_rk_flaky".to_owned(),
-        crate::session_ref::broca("broca", "alfonso:bg_rk_flaky"),
-    );
-    assert_eq!(
-        registered_refs(&service.inner),
-        [expected.clone(), expected]
-    );
-    let report = run_pass(&store, &service, true, NOW + 1_200_000, PASS_LIMIT).await;
-    assert_eq!(report.rekeyed, 0, "{report:?}");
-    assert_eq!(registered_refs(&service.inner).len(), 2);
-}
-
-#[tokio::test]
-async fn rekey_leaves_ended_sessions_on_their_old_reference() {
-    let (_scratch, store) = store("entorhinal-rekey-ended");
-    head_agent(&store);
-    rekey_worker(&store, "bg_rk_ended", "completed");
-    assert!(store.mark_finalized("bg_rk_ended", NOW - 1).unwrap());
-    let fake = Fake {
-        runner_reference_advertised: true,
-        ..Default::default()
-    };
-    let report = run_pass(&store, &fake, true, NOW, PASS_LIMIT).await;
-    assert_eq!(report.rekeyed, 0, "{report:?}");
-    assert!(
-        fake.calls(REGISTER).is_empty(),
-        "{:?}",
-        fake.calls(REGISTER)
-    );
-}
-
-#[test]
-fn the_rekey_gate_starts_at_the_entorhinal_that_records_the_runner_reference() {
-    let version = |value: &str| vec![json!({"module_id":"entorhinal","module_version":value})];
-    assert!(!runner_reference_advertised(&version("0.1.42")));
-    assert!(runner_reference_advertised(&version("0.1.43")));
-    assert!(runner_reference_advertised(&version("0.2.0")));
-    assert!(!runner_reference_advertised(&version("not a version")));
-    assert!(!runner_reference_advertised(&vec![
-        json!({"module_id":"entorhinal"})
-    ]));
-    assert!(!runner_reference_advertised(&vec![
-        json!({"module_id":"basal","module_version":"9.0.0"})
-    ]));
 }

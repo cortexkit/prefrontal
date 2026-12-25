@@ -72,8 +72,6 @@ fn archive_and_trim_preserve_recorded_plan_root_queue_and_recovery() {
         Ok(())
     }).unwrap();
 
-    let bind_root = &store.entorhinal_rekey_candidates(10, 4).unwrap()[0].project_root;
-    assert_eq!(bind_root, "/recorded/root");
     let before_plan = plan(&store, "task");
     assert_eq!(before_plan, Some(latest["request"]["plan"].to_string()));
     assert_eq!(queued(&store), [true, true, true, false]);
@@ -97,7 +95,7 @@ fn archive_and_trim_preserve_recorded_plan_root_queue_and_recovery() {
     );
     let fresh = scan(&store, "task");
     assert_eq!(fresh["last_send"], latest);
-    assert_eq!(fresh["last_send"]["project_root"], bind_root.as_str());
+    assert_eq!(fresh["last_send"]["project_root"], "/recorded/root");
     for (run, original) in [("earlier", &older), ("latest", &latest)] {
         let mut expected = original.clone();
         expected["request"].as_object_mut().unwrap().remove("plan");
@@ -106,10 +104,6 @@ fn archive_and_trim_preserve_recorded_plan_root_queue_and_recovery() {
     assert_eq!(plan(&store, "task"), before_plan);
     assert_eq!(queued(&store), [true, true, true, false]);
     assert_eq!(store.list_mason_report_recovery_tasks().unwrap(), recovery);
-    assert!(
-        store.entorhinal_rekey_candidates(10, 4).unwrap().is_empty(),
-        "finalized sessions are not rekey candidates"
-    );
 
     store.with_conn(|c| c.execute("UPDATE manager_task SET substrate_run_scan_json=?1 WHERE background_task_id='task'", [legacy_scan.to_string()])).unwrap();
     let archived_body = store

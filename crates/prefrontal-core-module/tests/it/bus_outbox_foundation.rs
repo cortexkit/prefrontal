@@ -1997,22 +1997,11 @@ async fn attribution_facts_round_trip_wire_samples_and_read_recovers_a_dropped_e
     store
         .record_attribution_run_for_session("alfonso:sample-one", "run_sample", 30)
         .unwrap();
-    conn.execute("INSERT INTO observe_runs(kind,run_key,session_id,project_root,model,started_at_ms,state,detail_json) VALUES('oneshot','legacy-sample','alfonso:legacy-sample','/private/root','model',1790812800000,'running','{}')",[]).unwrap();
-    conn.execute("INSERT INTO routing_report_run(decision_id,run_id,task_id) VALUES('legacy-decision','run_legacy_sample','legacy-sample')",[]).unwrap();
-    for _ in 0..10 {
-        if store
-            .attribution_backfill_batch(1790812800100)
-            .unwrap()
-            .completed
-        {
-            break;
-        }
-    }
     let publisher = NatsPublisher(js.clone());
     let account = AccountNames::derive("box_test").unwrap();
     let mut retries = FamilyRetries::default();
     let facts = store.attribution_read(0, 500).unwrap().facts;
-    assert_eq!(facts.len(), 5);
+    assert_eq!(facts.len(), 3);
     let mut delivered = Vec::new();
     for fact in &facts {
         assert_eq!(

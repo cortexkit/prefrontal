@@ -4,24 +4,14 @@ use prefrontal_core::manager::substrate::WorkerPlacement;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-#[path = "attribution_backfill.rs"]
-mod backfill;
-pub use backfill::BackfillBatch;
-pub(crate) use backfill::SINCE as BACKFILL_SINCE;
-#[path = "attribution_campaign_repair.rs"]
-mod campaign_repair;
 #[path = "attribution_jobs.rs"]
 pub(crate) mod jobs;
-#[path = "attribution_project_repair.rs"]
-mod project_repair;
 #[path = "attribution_retention.rs"]
 mod retention;
 pub(crate) use retention::RetentionWalk;
 #[cfg(test)]
 #[path = "attribution_retention_tests.rs"]
 mod retention_tests;
-pub(crate) use project_repair::LOOKBACK_MS as PROJECT_REPAIR_LOOKBACK_MS;
-pub use project_repair::{ProjectRepairBatch, ProjectRepairProgress};
 
 const BROCA_SESSION_PREFIX: &str = "alfonso:";
 /// The start of the own name of a head's session that core created on a runner.

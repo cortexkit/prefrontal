@@ -25,15 +25,6 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let digest = crate::persona_source_content::put(&tx, &record.composed_source_snapshot)?;
-            tx.execute(
-                "DELETE FROM role_good_revision_legacy
-                 WHERE role_id=?1 AND resolution_scope=?2 AND source_revision_hash=?3",
-                params![
-                    record.role_id,
-                    record.resolution_scope,
-                    record.source_revision_hash
-                ],
-            )?;
             // Even a guarded INSERT on the history can advance its AUTOINCREMENT
             // sequence. Check for an unchanged publication before trying the upsert.
             let unchanged_at: Option<i64> = tx
@@ -319,11 +310,6 @@ impl RoleGoodRevisionStore for AlfonsoCoreStore {
             };
             for source_hash in &evicted {
                 tx.execute(
-                    "DELETE FROM role_good_revision_legacy
-                     WHERE role_id = ?1 AND resolution_scope = ?2 AND source_revision_hash = ?3",
-                    params![role_id, resolution_scope, source_hash],
-                )?;
-                tx.execute(
                     "DELETE FROM role_good_revision
                      WHERE role_id = ?1 AND resolution_scope = ?2 AND source_revision_hash = ?3",
                     params![role_id, resolution_scope, source_hash],
@@ -337,7 +323,6 @@ impl RoleGoodRevisionStore for AlfonsoCoreStore {
 
     fn clear_role_good_revisions(&self) -> Result<(), String> {
         self.with_conn(|conn| {
-            conn.execute("DELETE FROM role_good_revision_legacy", [])?;
             conn.execute("DELETE FROM role_good_revision", [])?;
             conn.execute("DELETE FROM role_newest_good", [])?;
             Ok(())

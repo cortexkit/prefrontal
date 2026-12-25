@@ -804,42 +804,18 @@ fn board_render_statements(conn: &Connection, probes: &mut Vec<Probe>) -> Result
 fn sync_statements(conn: &Connection, probes: &mut Vec<Probe>, now: i64) -> Result<()> {
     let ended = prefrontal_core_store::entorhinal_session_sync::SESSION_ENDED_PREDICATE;
     let broca = source_sql(SYNC, "const BROCA_SESSION_TASK", "task.substrate")?;
-    for (op, is_ended) in [("end", true), ("runner", false)] {
-        let state = if is_ended {
-            ended.to_string()
-        } else {
-            format!("NOT {ended}")
-        };
-        let position = if is_ended {
-            source_sql(
-                SYNC,
-                "fn task_candidates_sql(",
-                "CASE WHEN COALESCE(sync.attempts, 0) > 0",
-            )?
-        } else {
-            "COALESCE(task.finalized_at, task.time_updated)".into()
-        };
-        let order = if is_ended {
-            "retried, position"
-        } else {
-            "position"
-        };
-        let sql = source_sql(
+    probes.push(Probe::read(
+        "entorhinal_session_sync",
+        "end_candidates",
+        source_sql(
             SYNC,
-            "fn task_candidates_sql(",
+            "fn end_candidates_sql(",
             "WITH selected AS MATERIALIZED",
         )?
         .replace("{BROCA_SESSION_TASK}", &broca)
-        .replace("{state}", &state)
-        .replace("{position}", &position)
-        .replace("{order}", order);
-        probes.push(Probe::read(
-            "entorhinal_session_sync",
-            "task_candidates",
-            sql,
-            vec![op.to_string().into(), now.into(), 100_i64.into()],
-        ));
-    }
+        .replace("{SESSION_ENDED_PREDICATE}", ended),
+        vec!["end".to_string().into(), now.into(), 100_i64.into()],
+    ));
     probes.push(Probe::read(
         "entorhinal_session_sync",
         "orphan_end_candidates",
@@ -869,19 +845,6 @@ fn sync_statements(conn: &Connection, probes: &mut Vec<Probe>, now: i64) -> Resu
             now.into(),
             100_i64.into(),
         ],
-    ));
-    probes.push(Probe::read(
-        "entorhinal_session_sync",
-        "rekey_candidates",
-        source_sql(
-            SYNC,
-            "fn rekey_candidates_sql(",
-            "WITH selected AS MATERIALIZED",
-        )?
-        .replace("{BROCA_SESSION_TASK}", &broca)
-        .replace("{SESSION_ENDED_PREDICATE}", ended)
-        .replace("{BIND_PREFIX}", "alfonso:"),
-        vec![50_i64.into(), now.into()],
     ));
     let machine: Option<String> = conn
         .query_row(
@@ -933,35 +896,6 @@ fn sync_statements(conn: &Connection, probes: &mut Vec<Probe>, now: i64) -> Resu
     } else {
         println!("SKIP head candidates: no local machine binding on the copy");
     }
-    let gathers = Probe::write(
-        "entorhinal_session_sync",
-        "one_time_ephemeral_backfill_gathers",
-        source_sql(
-            SYNC,
-            "fn backfill_entorhinal_ephemeral_sessions(",
-            "INSERT INTO entorhinal_ephemeral_session",
-        )?,
-        vec![
-            now.into(),
-            prefrontal_core_store::entorhinal_session_sync::MAX_BIND_SESSION_BYTES.into(),
-        ],
-    );
-    let consults = Probe::write(
-        "entorhinal_session_sync",
-        "one_time_ephemeral_backfill_consults",
-        source_sql(
-            SYNC,
-            "let consults = tx.execute(",
-            "INSERT INTO entorhinal_ephemeral_session",
-        )?
-        .replace("{BIND_PREFIX}", "alfonso:"),
-        vec![
-            now.into(),
-            prefrontal_core_store::entorhinal_session_sync::MAX_BIND_SESSION_BYTES.into(),
-        ],
-    )
-    .after(std::slice::from_ref(&gathers));
-    probes.extend([gathers, consults]);
     Ok(())
 }
 

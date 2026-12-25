@@ -231,13 +231,6 @@ pub(crate) const CHECKOUT_ROLE_REVISIONS: StartupIndex = StartupIndex {
     create: include_str!("startup_indexes/823_checkout_role_revision_retention_index.sql"),
     fallback_hint: "",
 };
-pub(crate) const CHECKOUT_ROLE_LEGACY: StartupIndex = StartupIndex {
-    slot: 30,
-    name: "role_good_revision_legacy_checkout_retention_idx",
-    table: "role_good_revision_legacy",
-    create: include_str!("startup_indexes/824_checkout_role_legacy_retention_index.sql"),
-    fallback_hint: "",
-};
 pub(crate) const PENDING_NEXT_STEP_HEADS: StartupIndex = StartupIndex {
     slot: 31,
     name: "inbox_item_pending_next_step_heads",
@@ -384,7 +377,6 @@ const INDEXES: &[StartupIndex] = &[
     SETTLED_EPHEMERAL_SESSIONS,
     CHECKOUT_ROLE_POINTERS,
     CHECKOUT_ROLE_REVISIONS,
-    CHECKOUT_ROLE_LEGACY,
     PENDING_NEXT_STEP_HEADS,
     RUNNER_HEAD_JOURNAL_PENDING,
     UNSETTLED_TASK_EFFECTS,
@@ -624,28 +616,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Retire the obsolete room-post delivery table only after the store is serving.
-    pub fn drop_legacy_room_post_table(&self) -> Result<(), CoreStoreError> {
-        if !self.with_read(|conn| {
-            conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='room_post_obligation')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-        })? {
-            return Ok(());
-        }
-        self.with_conn(|conn| {
-            // SQLite removes the table's indexes, triggers and membership
-            // foreign key with the table. No version record is needed: the
-            // absence of the table is the completion marker.
-            startup_writer_transaction(conn, |tx| {
-                tx.execute_batch("DROP TABLE IF EXISTS room_post_obligation")
-            })?;
-            Ok(())
-        })
-    }
-
     /// Read every inbox item's source once, on a reader connection, before the file
     /// index is built. The build reads the same pages while it holds the writer. On
     /// an inbox of a million rows that takes most of a minute from disk, but only a
@@ -725,75 +695,6 @@ mod readiness_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn drop_legacy_room_post_table_is_deferred_and_removes_rows_and_schema() {
-        use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind};
-
-        let scratch = crate::ScratchDir::new("drop-legacy-room-post-table");
-        let desc = crate::dev_descriptor(
-            "drop-legacy-room-post-table",
-            scratch.join("store.db").to_string_lossy(),
-        );
-        let store = crate::open_migrated_for_tests(&desc).unwrap();
-        let chair = RoomIdentity::new("opencode", "chair");
-        let mut input = CreateRoomInput::meeting("Legacy posts", Vec::new());
-        input.room_id = Some("rm_legacy_post_table".into());
-        input.mode = RoomKind::Channel;
-        input.chair_agent_id = Some("legacy-chair".into());
-        store
-            .register_inbox_test_head("legacy-chair", "opencode", "chair")
-            .unwrap();
-        store.create_room_with_events(&chair, &input).unwrap();
-        store.with_conn(|conn| {
-            assert_eq!(conn.execute(
-                "INSERT INTO room_post_obligation(room_id,seq,agent_id,member_key,harness,session_id,
-                   posted_at,addressed,mention,chair_breakthrough,produced_at)
-                 SELECT room_id,1,agent_id,member_key,harness,session_id,1,1,0,0,2
-                 FROM room_members WHERE room_id='rm_legacy_post_table'",
-                [],
-            )?, 1);
-            Ok(())
-        }).unwrap();
-        drop(store);
-
-        let store = crate::open_migrated_for_tests(&desc).unwrap();
-        assert_eq!(
-            store
-                .with_read(|conn| conn.query_row(
-                    "SELECT COUNT(*) FROM room_post_obligation",
-                    [],
-                    |row| row.get::<_, i64>(0),
-                ))
-                .unwrap(),
-            1,
-            "opening the store must not drop the populated table"
-        );
-        store.drop_legacy_room_post_table().unwrap();
-        drop(store);
-
-        let store = crate::open_migrated_for_tests(&desc).unwrap();
-        store
-            .with_read(|conn| {
-                let references: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM sqlite_schema WHERE tbl_name='room_post_obligation'
-                 OR instr(sql,'room_post_obligation')>0",
-                    [],
-                    |row| row.get(0),
-                )?;
-                assert_eq!(references, 0);
-                let members: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM room_members WHERE room_id='rm_legacy_post_table'",
-                    [],
-                    |row| row.get(0),
-                )?;
-                assert_eq!(members, 1);
-                Ok(())
-            })
-            .unwrap();
-        store.drop_legacy_room_post_table().unwrap();
-        store.inbox_adopt_group_d(3).unwrap();
-    }
 
     #[test]
     fn boot_leaves_migration_indexes_for_the_startup_builder() {

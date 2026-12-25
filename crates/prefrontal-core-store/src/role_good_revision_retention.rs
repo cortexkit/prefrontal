@@ -4,24 +4,15 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 use std::time::Instant;
 
 use crate::retention_writer_budget::{apply_prefix, WRITE_BUDGET};
-use crate::startup_indexes::{
-    CHECKOUT_ROLE_LEGACY, CHECKOUT_ROLE_POINTERS, CHECKOUT_ROLE_REVISIONS,
-};
+use crate::startup_indexes::{CHECKOUT_ROLE_POINTERS, CHECKOUT_ROLE_REVISIONS};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 // Normal resolution scopes are tuples. Only the retired-role fallback, which
 // searches across scopes, should see a row saved under this name.
 const ARCHIVED_SCOPE: &str = "retired-role-fallback";
-const REVISION_TABLES: [&str; 2] = ["role_good_revision", "role_good_revision_legacy"];
-
 const REVISION_PAGE: &str = "
     SELECT publication_order, role_id, resolution_scope, 1
     FROM role_good_revision INDEXED BY role_good_revision_checkout_retention_idx
-    WHERE publication_order > ?1
-      AND resolution_scope GLOB '(base, *, project:*/cortexkit/alfonso/worktrees/*)'
-    UNION ALL
-    SELECT publication_order, role_id, resolution_scope, 1
-    FROM role_good_revision_legacy INDEXED BY role_good_revision_legacy_checkout_retention_idx
     WHERE publication_order > ?1
       AND resolution_scope GLOB '(base, *, project:*/cortexkit/alfonso/worktrees/*)'
     ORDER BY publication_order LIMIT ?2";
@@ -30,10 +21,7 @@ macro_rules! orphan_pointer {
     () => {
         "NOT EXISTS (SELECT 1 FROM role_good_revision r
                      WHERE (r.role_id, r.resolution_scope, r.source_revision_hash) =
-                           (n.role_id, n.resolution_scope, n.source_revision_hash))
-         AND NOT EXISTS (SELECT 1 FROM role_good_revision_legacy r
-                         WHERE (r.role_id, r.resolution_scope, r.source_revision_hash) =
-                               (n.role_id, n.resolution_scope, n.source_revision_hash))"
+                           (n.role_id, n.resolution_scope, n.source_revision_hash))"
     };
 }
 
@@ -103,10 +91,7 @@ impl AlfonsoCoreStore {
         let Some(page) = self.with_read(|conn| {
             // Until the post-startup indexes are ready, skip this maintenance
             // rather than walking retained project history on every tick.
-            if !CHECKOUT_ROLE_POINTERS.present(conn)?
-                || !CHECKOUT_ROLE_REVISIONS.present(conn)?
-                || !CHECKOUT_ROLE_LEGACY.present(conn)?
-            {
+            if !CHECKOUT_ROLE_POINTERS.present(conn)? || !CHECKOUT_ROLE_REVISIONS.present(conn)? {
                 return Ok(None);
             }
             let sql = if revisions {
@@ -184,14 +169,9 @@ impl AlfonsoCoreStore {
 }
 
 fn reclaim_revision(conn: &Connection, entry: &Candidate) -> rusqlite::Result<usize> {
-    // Source backfill can move a row between the read page and this transaction.
-    // Its publication order stays the same, so look for it in both tables.
     let revision: Option<(i64, String)> = conn
         .prepare_cached(
             "SELECT served_at, source_revision_hash FROM role_good_revision
-             WHERE publication_order = ?1 AND role_id = ?2 AND resolution_scope = ?3
-             UNION ALL
-             SELECT served_at, source_revision_hash FROM role_good_revision_legacy
              WHERE publication_order = ?1 AND role_id = ?2 AND resolution_scope = ?3",
         )?
         .query_row(params![entry.row, entry.role, entry.scope], |row| {
@@ -206,9 +186,6 @@ fn reclaim_revision(conn: &Connection, entry: &Candidate) -> rusqlite::Result<us
         .prepare_cached(
             "SELECT served_at, publication_order FROM role_good_revision
              WHERE role_id = ?1 AND resolution_scope = ?2
-             UNION ALL
-             SELECT served_at, publication_order FROM role_good_revision_legacy
-             WHERE role_id = ?1 AND resolution_scope = ?2
              ORDER BY served_at DESC, publication_order DESC LIMIT 1",
         )?
         .query_row(params![entry.role, ARCHIVED_SCOPE], |row| {
@@ -219,24 +196,19 @@ fn reclaim_revision(conn: &Connection, entry: &Candidate) -> rusqlite::Result<us
     // Keep only the newest of the removed revisions per role. Updating the scope
     // in place preserves the exact ordering used by newest_role_good_any_scope.
     let keep = archived.is_none_or(|old| (served_at, entry.row) > old);
-    let mut changed = 0;
-    for table in REVISION_TABLES {
-        if keep {
-            if let Some((_, order)) = archived {
-                conn.prepare_cached(&format!("DELETE FROM {table} WHERE publication_order = ?1"))?
-                    .execute([order])?;
-            }
-            changed += conn
-                .prepare_cached(&format!(
-                    "UPDATE {table} SET resolution_scope = ?2 WHERE publication_order = ?1"
-                ))?
-                .execute(params![entry.row, ARCHIVED_SCOPE])?;
-        } else {
-            changed += conn
-                .prepare_cached(&format!("DELETE FROM {table} WHERE publication_order = ?1"))?
-                .execute([entry.row])?;
+    let mut changed = if keep {
+        if let Some((_, order)) = archived {
+            conn.prepare_cached("DELETE FROM role_good_revision WHERE publication_order = ?1")?
+                .execute([order])?;
         }
-    }
+        conn.prepare_cached(
+            "UPDATE role_good_revision SET resolution_scope = ?2 WHERE publication_order = ?1",
+        )?
+        .execute(params![entry.row, ARCHIVED_SCOPE])?
+    } else {
+        conn.prepare_cached("DELETE FROM role_good_revision WHERE publication_order = ?1")?
+            .execute([entry.row])?
+    };
     // A newer publication can point to a different hash in the same scope.
     // Clear only the pointer that named the retired revision.
     changed += conn

@@ -422,14 +422,13 @@ fn full_and_incremental_readers_merge_observations_before_returning_tasks() {
     tasks.extend(store.list_non_terminal_tasks().unwrap());
     tasks.extend(store.list_unfinalized_worktree_tasks().unwrap());
     tasks.extend(store.list_slot_prompt_tasks().unwrap());
-    tasks.extend(store.entorhinal_runner_candidates(20, 10).unwrap());
     tasks.extend(
         store
             .list_stale_completion_sweep_candidates(10, 10)
             .unwrap(),
     );
     tasks.extend(store.worktree_reclaim_path_owners(worktree.path()).unwrap());
-    assert_eq!(tasks.len(), 16);
+    assert_eq!(tasks.len(), 15);
     for task in tasks {
         assert_eq!(state(&task), raw);
         assert_eq!(task.time_updated, 10);

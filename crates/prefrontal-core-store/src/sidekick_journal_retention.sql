@@ -12,14 +12,6 @@ WITH candidate AS MATERIALIZED (
       -- Boot can mark a detail row lost before resuming the still-open request.
       AND NOT EXISTS (SELECT 1 FROM awaited_work a
                       WHERE a.module_id='prefrontal' AND a.work_key=?1 AND a.state='open')
-      AND (w.agent_id IS NULL OR w.started_at_ms < ?3 OR EXISTS (
-          SELECT 1 FROM attribution_backfill WHERE phase='runs' AND completed=1
-      ))
-      -- Until project repair saves its window, any module row could fall in it.
-      AND (w.module_id IS NULL OR EXISTS (
-          SELECT 1 FROM attribution_project_repair p WHERE p.id=1
-          AND (p.sidekick_completed=1 OR w.started_at_ms NOT BETWEEN p.since_ms AND p.since_ms+?4)
-      ))
       AND NOT EXISTS (SELECT 1 FROM owned_execution_runner o WHERE o.session_id=?2
                       AND o.ended_at_ms IS NULL AND o.state IN ('active','paused','waiting'))
       -- Require a settled session release, not a run cancel, policy expiry,

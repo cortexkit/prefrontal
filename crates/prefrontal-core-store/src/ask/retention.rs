@@ -26,10 +26,6 @@ const DELETE_RESOLVED_ASK_SQL: &str = "DELETE FROM ask_requests
       AND NOT EXISTS (SELECT 1 FROM held_worker_ask h
         WHERE h.request_id=ask_requests.request_id AND h.state='held')";
 
-/// Asks the resolution backfill reads per call. Live rows average about 3 KB,
-/// so a call reads about a megabyte while it holds the writer.
-const RESOLUTION_BACKFILL_PAGE: i64 = 256;
-
 /// Hire decisions are resolved only by their producer.
 const UNRESOLVED_ANSWER: &str = "answered_at IS NOT NULL AND canceled_at IS NULL
     AND resolution_at IS NULL AND COALESCE(purpose,'') <> 'hire_decision'";
@@ -53,37 +49,6 @@ fn finished_asker_at() -> String {
             UNION ALL
             SELECT t.finalized_at FROM manager_task t
             WHERE t.background_task_id=ask_requests.task_id))"
-    )
-}
-
-const RESOLUTION_BACKFILL_END_SQL: &str = "SELECT MAX(rowid) FROM (
-    SELECT rowid FROM ask_requests WHERE rowid>?1 ORDER BY rowid LIMIT ?2)";
-
-/// Resolve the settled unresolved asks in the rowid range (`?1`, `?2`].
-fn resolution_backfill_sql() -> String {
-    let finished = finished_asker_at();
-    // For worker claims, consumption alone is not delivery. Keep the claim
-    // unresolved until finalization makes delivery impossible.
-    format!(
-        "WITH resolutions AS MATERIALIZED (
-            SELECT rowid AS ask_rowid,
-              CASE WHEN purpose='campaign_approval' THEN answered_at
-                   WHEN consumed_at IS NULL THEN MAX(answered_at, {finished})
-                   WHEN recipient_kind='parent_session' AND blocking=1
-                     AND claimed_at IS NOT NULL AND delivered_at IS NULL
-                     AND EXISTS (SELECT 1 FROM manager_task t
-                       WHERE t.background_task_id=ask_requests.task_id)
-                   THEN (SELECT MAX(answered_at, t.finalized_at) FROM manager_task t
-                     WHERE t.background_task_id=ask_requests.task_id)
-                   WHEN NOT EXISTS (SELECT 1 FROM consult c
-                     WHERE c.consult_id IN {ASK_CAMPAIGN_IDS}
-                       AND c.phase NOT IN ('done','failed','superseded')) THEN consumed_at
-              END AS resolved_at
-            FROM ask_requests WHERE rowid>?1 AND rowid<=?2 AND {UNRESOLVED_ANSWER}
-         )
-         UPDATE ask_requests SET resolution_at=resolutions.resolved_at
-         FROM resolutions WHERE ask_requests.rowid=resolutions.ask_rowid
-           AND resolutions.resolved_at IS NOT NULL"
     )
 }
 
@@ -127,59 +92,6 @@ pub(super) fn resolve_late_answer(conn: &Connection, request_id: &str) -> rusqli
 }
 
 impl AlfonsoCoreStore {
-    /// Resolve old campaign approvals, settled consumption, and answers that
-    /// cannot be delivered because their asker ended. One call reads and records
-    /// one bounded rowid range; after reaching the end it does no further work.
-    pub fn backfill_ask_resolutions(&self, now: i64) -> Result<usize, AskStoreError> {
-        if self
-            .ask_resolution_backfill_done
-            .load(std::sync::atomic::Ordering::Acquire)
-        {
-            return Ok(0);
-        }
-        let (resolved, done) = self
-            .with_conn(|conn| {
-                let tx = crate::board_generations::transaction(conn)?;
-                let (after, completed): (i64, Option<i64>) = tx.query_row(
-                    "SELECT after_rowid,completed_at_ms FROM ask_resolution_backfill
-                     WHERE singleton=1",
-                    [],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-                if completed.is_some() {
-                    return Ok((0, true));
-                }
-                let end: Option<i64> = tx.query_row(
-                    RESOLUTION_BACKFILL_END_SQL,
-                    params![after, RESOLUTION_BACKFILL_PAGE],
-                    |row| row.get(0),
-                )?;
-                let Some(end) = end else {
-                    tx.execute(
-                        "UPDATE ask_resolution_backfill SET completed_at_ms=?1 WHERE singleton=1",
-                        [now],
-                    )?;
-                    tx.commit_input()?;
-                    return Ok((0, true));
-                };
-                let resolved = tx
-                    .prepare_cached(&resolution_backfill_sql())?
-                    .execute(params![after, end])?;
-                tx.execute(
-                    "UPDATE ask_resolution_backfill SET after_rowid=?1 WHERE singleton=1",
-                    [end],
-                )?;
-                tx.commit_input()?;
-                Ok((resolved, false))
-            })
-            .map_err(err)?;
-        if done {
-            self.ask_resolution_backfill_done
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
-        Ok(resolved)
-    }
-
     /// Delete one bounded chunk of resolved asks older than the retention
     /// cutoff, with each deleted ask's push bookkeeping (receipts, event stamp
     /// and presence decision), which nothing reads once the ask is gone. Asks
@@ -224,11 +136,9 @@ mod tests {
     use prefrontal_core::manager::{ManagerTaskStore, RecordTaskInput};
 
     fn store() -> AlfonsoCoreStore {
-        let dir = crate::ScratchDir::new("ask-resolution-backfill");
-        let descriptor = crate::dev_descriptor(
-            "ask-resolution-backfill",
-            dir.join("store.db").to_string_lossy(),
-        );
+        let dir = crate::ScratchDir::new("ask-retention");
+        let descriptor =
+            crate::dev_descriptor("ask-retention", dir.join("store.db").to_string_lossy());
         crate::open_migrated_for_tests(&descriptor)
             .unwrap()
             .with_test_scratch(dir)
@@ -283,92 +193,6 @@ mod tests {
         assert!(store
             .mark_answer_delivered_at_revision("delivered", 6, None)
             .unwrap());
-    }
-
-    #[test]
-    fn the_backfill_resolves_settled_asks_outside_running_campaigns_once() {
-        let store = store();
-        store
-            .with_conn(|conn| {
-                for (consult_id, phase) in [("camp_live", "gather"), ("camp_done", "done")] {
-                    conn.execute(
-                        "INSERT INTO consult(consult_id,consult_kind,caller_kind,caller_directory,
-                           prompt_json,resolved_scope_json,phase,created_at,updated_at,
-                           caller_origin_dir,caller_project_id,caller_project_id_provisional)
-                         VALUES(?1,'verdict','test','/private','{}','{}',?2,1,1,'/private','project',0)",
-                        params![consult_id, phase],
-                    )?;
-                }
-                for (request_id, asker, purpose, consumed, canceled, resolved) in [
-                    ("worker-answer", "worker", "general", Some(20), None, None),
-                    ("owner-loop-camp_live-r1", "parent", "general", Some(21), None, None),
-                    ("owner-loop-camp_done-mint-r2", "parent", "general", Some(22), None, None),
-                    ("clarify-live", "camp_live", "general", Some(23), None, None),
-                    ("clarify-done", "camp_done", "general", Some(24), None, None),
-                    ("unconsumed", "worker", "general", None, None, None),
-                    ("owner-loop-camp_done-r3", "parent", "general", None, None, None),
-                    ("unconsumed-live", "camp_live", "general", None, None, None),
-                    ("canceled", "worker", "general", Some(25), Some(26), None),
-                    ("resolved", "worker", "general", Some(28), None, Some(5)),
-                ] {
-                    conn.execute(
-                        "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,
-                           parent_session_id,question,asked_at,answer,answered_at,consumed_at,
-                           canceled_at,resolution_at,purpose)
-                         VALUES(?1,'parent_session',?2,'parent','Continue?',1,'yes',10,?3,?4,?5,?6)",
-                        params![request_id, asker, consumed, canceled, resolved, purpose],
-                    )?;
-                }
-                // Campaign approvals are blocking user decisions (an insert trigger
-                // refuses anything else).
-                conn.execute(
-                    "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,
-                       asked_at,answer,answered_at,consumed_at,purpose,blocking,silence_policy_json)
-                     VALUES('approval','user','camp_done','Approve?',1,'yes',10,27,
-                       'campaign_approval',1,json_object('mode','block'))",
-                    [],
-                )?;
-                Ok(())
-            })
-            .unwrap();
-
-        assert_eq!(store.backfill_ask_resolutions(100).unwrap(), 5);
-        for (request_id, expected) in [
-            ("worker-answer", Some(20)),
-            ("owner-loop-camp_live-r1", None),
-            ("owner-loop-camp_done-mint-r2", Some(22)),
-            ("clarify-live", None),
-            ("clarify-done", Some(24)),
-            ("unconsumed", None),
-            ("owner-loop-camp_done-r3", Some(10)),
-            ("unconsumed-live", None),
-            ("canceled", None),
-            ("approval", Some(10)),
-            ("resolved", Some(5)),
-        ] {
-            assert_eq!(resolution(&store, request_id), expected, "{request_id}");
-        }
-        // The next call finds no rows past the last one read and records that
-        // the backfill is complete.
-        assert_eq!(store.backfill_ask_resolutions(101).unwrap(), 0);
-        let completed: Option<i64> = store
-            .with_read(|conn| {
-                conn.query_row(
-                    "SELECT completed_at_ms FROM ask_resolution_backfill",
-                    [],
-                    |row| row.get(0),
-                )
-            })
-            .unwrap();
-        assert_eq!(completed, Some(101));
-        let writers = store.writer_access_call_count();
-        assert_eq!(store.backfill_ask_resolutions(102).unwrap(), 0);
-        assert_eq!(store.writer_access_call_count(), writers);
-
-        // Every resolved ask above is past the cutoff, but the campaign
-        // approval is an ask to the person, which retention keeps forever.
-        assert_eq!(store.prune_resolved_asks(50, 128).unwrap(), 5);
-        assert_eq!(resolution(&store, "approval"), Some(10));
     }
 
     #[test]
@@ -560,49 +384,5 @@ mod tests {
 
         store.persist_answer("late", "yes", 11).unwrap();
         assert_eq!(resolution(&store, "late"), Some(11));
-    }
-
-    #[test]
-    fn backfill_resolves_only_the_undelivered_claim_of_a_finalized_worker() {
-        let store = store();
-        record_worker(&store, "worker-task", "completed");
-        record_worker(&store, "live-task", "running");
-        assert!(store.mark_finalized("worker-task", 10).unwrap());
-        // Insert after finalization so the trigger never sees these legacy rows.
-        record_claimed_parent_answers(&store);
-        assert_eq!(resolution(&store, "claimed"), None);
-
-        assert_eq!(store.backfill_ask_resolutions(100).unwrap(), 1);
-        assert_eq!(resolution(&store, "claimed"), Some(10));
-        assert_eq!(resolution(&store, "delivered"), Some(6));
-        assert_eq!(resolution(&store, "still-live"), None);
-    }
-
-    #[test]
-    fn ask_resolution_backfill_uses_rowid_ranges_and_owner_keys() {
-        let store = store();
-        store
-            .with_read(|conn| {
-                let plan = |sql: &str| {
-                    conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
-                        .query_map([0, RESOLUTION_BACKFILL_PAGE], |row| row.get::<_, String>(3))?
-                        .collect::<rusqlite::Result<Vec<_>>>()
-                        .map(|lines| lines.join("\n"))
-                };
-                for sql in [RESOLUTION_BACKFILL_END_SQL, &resolution_backfill_sql()] {
-                    let plan = plan(sql)?;
-                    assert!(
-                        plan.contains("SEARCH ask_requests USING INTEGER PRIMARY KEY (rowid>?"),
-                        "{plan}"
-                    );
-                    assert!(!plan.contains("SCAN ask_requests"), "{plan}");
-                    if sql != RESOLUTION_BACKFILL_END_SQL {
-                        assert!(plan.contains("(consult_id=?)"), "{plan}");
-                        assert!(plan.contains("(background_task_id=?)"), "{plan}");
-                    }
-                }
-                Ok(())
-            })
-            .unwrap();
     }
 }

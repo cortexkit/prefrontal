@@ -7,20 +7,6 @@ const RUN_SCOPE_CATALOG_RETENTION_DAYS: i64 = 7;
 const RUN_SCOPE_CATALOG_RETENTION_CHUNK: usize = 1024;
 
 fn maintain_attribution(store: &AlfonsoCoreStore, now: i64) {
-    match store.backfill_attribution_activity() {
-        Ok((count, complete)) => {
-            if count > 0 {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] INFO: retention pass=attribution_backfill indexed={count} complete={complete}");
-            }
-            if !complete {
-                return;
-            }
-        }
-        Err(error) => {
-            eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: retention pass=attribution_backfill failed: {error}");
-            return;
-        }
-    }
     match store.prune_scheduled_attribution_facts(now) {
         Ok(count) if count > 0 => eprintln!("[{PREFRONTAL_MODULE_ID}] INFO: retention pass=attribution_fact deleted={count} days=30"),
         Ok(_) => {}
@@ -208,11 +194,6 @@ impl ManagerRuntime {
             }
         }
         let observe_cutoff = now.saturating_sub(FOURTEEN_DAYS_MS);
-        // One bounded range a pass until the whole table has been read once;
-        // after that the call returns at once.
-        if let Err(e) = self.store.backfill_ask_resolutions(now) {
-            eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: ask resolution backfill failed: {e}");
-        }
         if let Err(e) = self.store.prune_resolved_asks(long_cutoff, RETENTION_CHUNK) {
             eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: ask retention failed: {e}");
         }

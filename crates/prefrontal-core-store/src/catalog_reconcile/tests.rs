@@ -1,57 +1,5 @@
 use super::*;
 
-#[test]
-fn catalog_hire_cutover_adopts_applied_choices_once_and_drops_legacy_generation_table() {
-    let scratch = crate::ScratchDir::new("catalog-cutover-adoption");
-    let store = persona_store(&scratch);
-    let [catalog, builtin] = seed_heads(&store);
-    store.with_conn(|c| {
-        c.execute("INSERT INTO agent_configuration(agent_id,persona_id,revision,updated_at_ms,updated_by,persona_incarnation) VALUES (?1,'@example/old',2,1,'person','old')", [&builtin])?;
-        c.execute("INSERT INTO agent_configuration_item (agent_id,kind,item_id,checked) VALUES (?1,'skill','notes',1)", [&builtin])?;
-        let bundle = crate::local_persona::digest(b"{}");
-        c.execute("INSERT OR IGNORE INTO persona_source_content VALUES (?1,'{}')", [&bundle])?;
-        c.execute("INSERT INTO persona_source_revision VALUES ('applied','role',
-            '{\"catalog_pin\":{\"head\":{\"name\":\"@example/persona\"}}}',?1,1)", [&bundle])?;
-        c.execute("INSERT INTO persona_activation_event VALUES ('cutover','operator','person','agent',1,'old selection')", [])?;
-        c.execute("INSERT INTO persona_active_revision VALUES ('agent:'||?1,'role','applied','cutover',1)", [&catalog])?;
-        Ok(())
-    }).unwrap();
-    store
-        .adopt_catalog_cutover(|_, reference| reference.unwrap_or("alfonso"), 4)
-        .unwrap();
-    let configuration = store.agent_configuration(&catalog).unwrap().unwrap();
-    assert_eq!(
-        (
-            configuration.persona_id.as_str(),
-            configuration.persona_incarnation
-        ),
-        ("@example/persona", None)
-    );
-    let configuration = store.agent_configuration(&builtin).unwrap().unwrap();
-    assert_eq!(
-        (configuration.persona_id.as_str(), configuration.revision),
-        ("alfonso", 3)
-    );
-    assert!(configuration.items.is_empty());
-    store
-        .adopt_catalog_cutover(|_, _| "different-fallback", 5)
-        .unwrap();
-    assert_eq!(
-        store.agent_configuration(&builtin).unwrap().unwrap(),
-        configuration
-    );
-    assert!(
-        store
-            .with_read(|c| c.query_row(
-                "SELECT count(*) FROM sqlite_schema WHERE name='catalog_active_generation'",
-                [],
-                |r| r.get::<_, i64>(0)
-            ))
-            .unwrap()
-            == 0
-    );
-}
-
 /// The computer a Fonso lives on follows the catalog for it. A row changed or
 /// added here would refuse the Fonso's move to this computer.
 #[test]
@@ -109,10 +57,6 @@ fn passes_over_all_fonsos_leave_those_that_live_elsewhere_alone() {
     };
     assert_eq!(persona(&here), SWE_HEAD_CATALOG_PERSONA);
 
-    store
-        .adopt_catalog_cutover(|_, _| "different-fallback", 4)
-        .unwrap();
-    assert_eq!(persona(&here), "different-fallback");
     assert_eq!(
         store.agent_configuration(&elsewhere).unwrap().unwrap(),
         before

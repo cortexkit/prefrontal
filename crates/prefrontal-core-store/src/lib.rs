@@ -28,7 +28,6 @@ mod agent_timeline;
 pub mod catalog_plan;
 pub mod catalog_reconcile;
 pub mod catalog_use;
-mod retired_campaign_tables;
 mod retired_plugin_tables;
 mod work_activity;
 pub use agent_timeline::TimelineRow;
@@ -1179,8 +1178,6 @@ pub struct AlfonsoCoreStore {
     /// open its own connection and a memory report can name its connections.
     /// Holds None for a store without a file (in memory).
     scan_path: std::sync::OnceLock<Option<String>>,
-    // Join the maintenance writer before closing connections or test scratch.
-    persona_source_backfill: Mutex<Option<persona_source_content::Backfill>>,
     runtime_read_only: AtomicBool,
     pub(crate) entorhinal_residence_current: AtomicBool,
     #[cfg(feature = "test-support")]
@@ -1216,7 +1213,6 @@ pub struct AlfonsoCoreStore {
     sidekick_progress_checkpoints: sidekick_progress::SidekickProgressCheckpoints,
     sidekick_journal_cursor: Mutex<Option<sidekick_journal_retention::SessionKey>>,
     sidekick_journal_indexes_ready: AtomicBool,
-    sidekick_journal_backfill_done: AtomicBool,
     /// Distinct for every store handle this process opens (see [`Self::instance_id`]).
     instance_id: u64,
     /// Per-op change journals for the replaying watches.
@@ -1354,9 +1350,6 @@ pub struct AlfonsoCoreStore {
     /// What the retained user inbox items named at the last delivery-pin
     /// sweep; see `releasable_attachment_pins`.
     retained_inbox_attachment_ids: attachments::RetainedInboxAttachmentIds,
-    /// The ask resolution backfill has read the whole table; see
-    /// `backfill_ask_resolutions`.
-    ask_resolution_backfill_done: AtomicBool,
     /// Where the walk over all attribution subjects stands; see
     /// `prune_scheduled_attribution_facts`.
     attribution_walk: Mutex<attribution::RetentionWalk>,
@@ -1563,8 +1556,6 @@ impl AlfonsoCoreStore {
                 .with_conn(|conn| store.checks.check(conn, "open"))
                 .map_err(CoreStoreError::backend)?;
         }
-        *core.persona_source_backfill.lock().unwrap() =
-            core.with_conn(persona_source_content::Backfill::start)?;
         Ok(core)
     }
 
@@ -1635,7 +1626,6 @@ impl AlfonsoCoreStore {
     fn from_connection(store: CoreConnection, identity_cut: bool) -> Self {
         let scan_path = connection_memory::file_of(&store).into();
         Self {
-            persona_source_backfill: Mutex::new(None),
             runtime_read_only: AtomicBool::new(false),
             entorhinal_residence_current: AtomicBool::new(false),
             #[cfg(feature = "test-support")]
@@ -1663,7 +1653,6 @@ impl AlfonsoCoreStore {
             sidekick_progress_checkpoints: Default::default(),
             sidekick_journal_cursor: Default::default(),
             sidekick_journal_indexes_ready: Default::default(),
-            sidekick_journal_backfill_done: Default::default(),
             instance_id: {
                 static NEXT: AtomicU64 = AtomicU64::new(1);
                 NEXT.fetch_add(1, Ordering::Relaxed)
@@ -1765,7 +1754,6 @@ impl AlfonsoCoreStore {
             room_wake_read_cache: Mutex::new(wake_delivery::RoomWakeReadCache::default()),
             fleet_board_status_read_calls: AtomicUsize::new(0),
             retained_inbox_attachment_ids: Default::default(),
-            ask_resolution_backfill_done: AtomicBool::new(false),
             attribution_walk: Mutex::default(),
         }
     }
@@ -1789,11 +1777,9 @@ impl AlfonsoCoreStore {
         &self.change_feed
     }
 
-    /// Drain the maintenance writer and the shared writer before publishing the
-    /// runtime breaker. SQLite then rejects mutations even in legacy callbacks
-    /// that still share the writer connection for reads.
+    /// Drain the shared writer before enabling runtime read-only mode. SQLite
+    /// then rejects mutations even in legacy callbacks that still share it for reads.
     pub fn enter_read_only(&self) -> Result<(), CoreStoreError> {
-        drop(self.persona_source_backfill.lock().unwrap().take());
         let _writer = self.write_ledger_gate.lock().unwrap();
         self.runtime_read_only.store(true, Ordering::Release);
         if let CoreConnection::ReadWrite(store) = &self.store {

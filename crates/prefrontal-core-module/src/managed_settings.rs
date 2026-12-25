@@ -351,8 +351,6 @@ impl CoreHandler {
                     // store is serving and initialization needs no more writes.
                     super::startup::spawn_inbox_delivery_retention_indexes(&state);
                     super::startup::spawn_deferred_migration_indexes(&state);
-                    super::startup::spawn_legacy_room_post_table_drop(&state);
-                    super::startup::spawn_first_send_backfill(&state);
                     super::startup::spawn_persona_render_age_index(&state);
                     super::startup::spawn_payload_archive_indexes(&state);
                     super::startup::spawn_mason_anchor_index(&state);

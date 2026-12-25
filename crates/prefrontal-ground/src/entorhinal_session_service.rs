@@ -200,13 +200,6 @@ pub trait SessionService: Send + Sync {
     async fn session_role_advertised(&self) -> bool {
         false
     }
-
-    /// Whether this Entorhinal re-keys a live binding in place when its
-    /// session registers again under a new reference (0.1.43 and later). A service that cannot read the daemon catalog
-    /// answers false, so no session is registered again for it.
-    async fn runner_reference_advertised(&self) -> bool {
-        false
-    }
 }
 
 pub fn call_error_variant(error: &CallError) -> &'static str {

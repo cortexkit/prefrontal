@@ -2932,11 +2932,6 @@ async fn check_admission_reports_sidekick_settlement(compact_before_report: bool
             assert!(store
                 .finish_runner_session_release(root, &session_id, "deleted", now)
                 .unwrap());
-            for _ in 0..4 {
-                if store.attribution_backfill_batch(now).unwrap().completed {
-                    break;
-                }
-            }
             store.prepare_sidekick_journal_retention_indexes().unwrap();
             // The production pass can yield without compacting anything if the
             // test process loses its time slice. Finish this pass before reporting.

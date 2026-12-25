@@ -158,56 +158,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    pub fn adopt_catalog_cutover(
-        &self,
-        builtin: impl for<'a> Fn(&str, Option<&'a str>) -> &'a str,
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        self.with_conn_mut(|conn| {
-            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if tx.execute("INSERT OR IGNORE INTO catalog_cutover_adopted VALUES (1)", [])? == 0 {
-                return Ok(());
-            }
-            if self.is_agent_identity_cut() {
-                tx.execute("UPDATE catalog_hire_unfinished SET agent_id=(SELECT
-                        json_extract(r.frozen_body_json, '$.agent_id') FROM agent_identity_relay r
-                        WHERE r.request_key='hire:'||catalog_hire_unfinished.request_key)
-                    WHERE agent_id IS NULL", [])?;
-            }
-            let pending_local_hires: i64 = tx.query_row("SELECT count(*) FROM catalog_cutover_pending_local_hire", [], |r| r.get(0))?;
-            tracing::info!(pending_local_hires, "catalog cutover will resume pre-existing built-in and local hires");
-            let rows = {
-                let mut s = tx.prepare("SELECT a.agent_id,a.persona_ref,CASE WHEN c.autonomy_only=0 THEN c.persona_id END,
-                    json_extract(r.payload_json,'$.catalog_pin.head.name'),r.role
-                    FROM agent a LEFT JOIN agent_configuration c USING (agent_id)
-                    LEFT JOIN persona_active_revision p ON p.target='agent:'||a.agent_id
-                    LEFT JOIN persona_source_revision r USING (source_revision_hash)
-                    WHERE a.terminal_reason IS NULL AND a.role IN ('head','workspace_head','hiree')
-                    AND NOT EXISTS (SELECT 1 FROM private_persona_pin l WHERE l.agent_id=a.agent_id)
-                    AND NOT EXISTS (SELECT 1 FROM catalog_hire_unfinished h WHERE h.agent_id=a.agent_id)
-                    AND NOT EXISTS (SELECT 1 FROM entorhinal_residence e
-                        WHERE e.agent_id=a.agent_id AND e.status='held_elsewhere')")?;
-                let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, Option<String>>(4)?)))?;
-                rows.collect::<Result<Vec<_>, _>>()?
-            };
-            for (agent, reference, configured, catalog, applied) in rows {
-                let fallback = builtin(&agent, reference.as_deref());
-                let adopted = catalog.as_deref().unwrap_or_else(|| applied.as_deref().map_or(fallback, |role| builtin(&agent, Some(role))));
-                if adopted == configured.as_deref().unwrap_or(fallback) {
-                    continue;
-                }
-                tx.execute("DELETE FROM agent_configuration_item WHERE agent_id=?1", [&agent])?;
-                tx.execute("INSERT INTO agent_configuration (agent_id,persona_id,revision,updated_at_ms,updated_by,persona_incarnation)
-                    VALUES (?1,?2,1,?3,'system',NULL) ON CONFLICT(agent_id) DO UPDATE SET
-                    persona_id=excluded.persona_id,revision=agent_configuration.revision+1,
-                     updated_at_ms=excluded.updated_at_ms,updated_by='system',persona_incarnation=NULL,autonomy_only=0", params![agent, adopted, now])?;
-            }
-            tx.execute_batch("DROP TABLE IF EXISTS catalog_active_generation")?;
-            tx.commit()
-        })
-    }
-
     pub fn frozen_hire_configuration(
         &self,
         key: &str,

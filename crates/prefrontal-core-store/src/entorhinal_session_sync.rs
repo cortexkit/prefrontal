@@ -1,6 +1,4 @@
-//! What core has told Entorhinal about each Broca worker's session: the end of
-//! a session core can never revive, and the one-time re-registration that
-//! names the runner for sessions registered before Entorhinal accepted it.
+//! What core has told Entorhinal about each Broca worker's session.
 //!
 //! The `end` rows here are the durable queue: the write that makes a task's
 //! session unrevivable adds its open `end` row, and the row stays selected
@@ -129,45 +127,23 @@ mod tests {
             };
             let eligible = "task.substrate IN ('broca','thalamus-opencode')
                 AND task.session_id IS NOT NULL AND task.session_id != ''";
-            for ended in [false, true] {
-                let state = if ended { SESSION_ENDED_PREDICATE.to_string() } else { format!("NOT {SESSION_ENDED_PREDICATE}") };
-                let order = if ended {
-                    "COALESCE(sync.attempts,0)>0, CASE WHEN COALESCE(sync.attempts,0)>0 THEN sync.updated_at ELSE COALESCE(task.finalized_at,task.time_updated) END"
-                } else { "COALESCE(task.finalized_at,task.time_updated)" };
-                let old = format!("SELECT task.* FROM manager_task task
-                    LEFT JOIN entorhinal_session_sync sync ON sync.background_task_id=task.background_task_id AND sync.op=?1
-                    WHERE {eligible} AND {state} AND (sync.background_task_id IS NULL
-                    OR (sync.outcome IS NULL AND COALESCE(sync.retry_due_at,0)<=?2))
-                    ORDER BY {order},task.background_task_id LIMIT ?3");
-                let new = task_candidates_sql(ended);
-                // Only the end op reads the ended page.
-                for &op in if ended { &["end"][..] } else { &["end", "runner"][..] } {
-                    for now in [100, 200] {
-                        for limit in [0, 1, 7, 100] {
-                            assert_eq!(rows(&new, op, now, limit), rows(&old, op, now, limit), "ended={ended} op={op} now={now} limit={limit}");
-                        }
-                    }
+            let old = format!("SELECT task.* FROM manager_task task
+                LEFT JOIN entorhinal_session_sync sync ON sync.background_task_id=task.background_task_id AND sync.op=?1
+                WHERE {eligible} AND {SESSION_ENDED_PREDICATE} AND (sync.background_task_id IS NULL
+                OR (sync.outcome IS NULL AND COALESCE(sync.retry_due_at,0)<=?2))
+                ORDER BY COALESCE(sync.attempts,0)>0, CASE WHEN COALESCE(sync.attempts,0)>0
+                    THEN sync.updated_at ELSE COALESCE(task.finalized_at,task.time_updated) END,
+                    task.background_task_id LIMIT ?3");
+            let new = end_candidates_sql();
+            for now in [100, 200] {
+                for limit in [0, 1, 7, 100] {
+                    assert_eq!(rows(&new, "end", now, limit), rows(&old, "end", now, limit), "now={now} limit={limit}");
                 }
-                let plan = c.prepare(&format!("EXPLAIN QUERY PLAN {new}"))?
-                    .query_map(params!["end",100,7], |r| r.get::<_, String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
-                assert!(plan.iter().any(|p| p.contains("COVERING INDEX manager_task_entorhinal_candidates_idx")), "{plan:?}");
-                assert!(plan.iter().any(|p| p.contains("MATERIALIZE selected")), "{plan:?}");
-            }
-            let new = rekey_candidates_sql();
-            let old = format!("SELECT task.background_task_id,task.session_id,task.substrate_run_json
-                FROM manager_task task LEFT JOIN entorhinal_session_rekey rekey ON rekey.session='{BIND_PREFIX}'||task.session_id
-                WHERE {eligible} AND NOT {SESSION_ENDED_PREDICATE}
-                AND (rekey.session IS NULL OR (rekey.outcome IS NULL AND COALESCE(rekey.retry_due_at,0)<=?2))
-                ORDER BY COALESCE(task.time_updated,0),task.background_task_id LIMIT ?1");
-            for limit in [0,1,7,100] {
-                let query = |sql: &str| c.prepare(sql).unwrap().query_map(params![limit,100], |r| {
-                    Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?))
-                }).unwrap().collect::<rusqlite::Result<Vec<_>>>().unwrap();
-                assert_eq!(query(&new),query(&old));
             }
             let plan = c.prepare(&format!("EXPLAIN QUERY PLAN {new}"))?
-                .query_map(params![7,100], |r| r.get::<_,String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
+                .query_map(params!["end",100,7], |r| r.get::<_, String>(3))?.collect::<rusqlite::Result<Vec<_>>>()?;
             assert!(plan.iter().any(|p| p.contains("COVERING INDEX manager_task_entorhinal_candidates_idx")), "{plan:?}");
+            assert!(plan.iter().any(|p| p.contains("MATERIALIZE selected")), "{plan:?}");
             Ok(())
         }).unwrap();
     }
@@ -360,10 +336,6 @@ mod tests {
     }
 }
 
-/// The pass name recorded once the runner backfill has no unsettled task
-/// left (each revivable Broca task registered with its runner or skipped).
-pub const RUNNER_BACKFILL_PASS: &str = "runner_backfill";
-
 /// SQL over `manager_task task`: the task's session can never be revived, so
 /// its Entorhinal binding may end. Settling, discarding and rejecting stamp
 /// `finalized_at`, which nothing clears. A cancelled task ends here only when
@@ -473,54 +445,24 @@ fn err(error: impl std::fmt::Display) -> CoreStoreError {
 
 fn candidates(
     store: &AlfonsoCoreStore,
-    op: EntorhinalSyncOp,
-    ended: bool,
     now: i64,
     limit: usize,
 ) -> Result<Vec<ManagerTaskRecord>, CoreStoreError> {
     let limit = i64::try_from(limit).map_err(err)?;
-    let sql = task_candidates_sql(ended);
+    let sql = end_candidates_sql();
     store
         .with_read(|conn| {
             let sql = crate::startup_indexes::ENTORHINAL_OPEN_END.sql(conn, &sql)?;
             let tasks = conn
                 .prepare(&sql)?
                 .query_map(
-                    params![op.as_str(), now, limit],
+                    params![EntorhinalSyncOp::End.as_str(), now, limit],
                     crate::manager::row_to_task_projection,
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             crate::task_run_heartbeat::hydrate_many(conn, tasks)
         })
         .map_err(err)
-}
-
-/// The bounded candidate page for `?1` (the sync op), with `?2` now and `?3`
-/// the limit. Ended tasks are read from their open `end` rows (see
-/// [`end_candidates_sql`]); revivable tasks from the bound-task index.
-fn task_candidates_sql(ended: bool) -> String {
-    if ended {
-        return end_candidates_sql();
-    }
-    // Sort only index-resident eligibility fields; task launch bodies are read
-    // after the bounded winners are known, not copied into the sorter.
-    format!(
-        "WITH selected AS MATERIALIZED (
-         SELECT task.background_task_id,
-                COALESCE(task.finalized_at, task.time_updated) AS position FROM manager_task task
-         LEFT JOIN entorhinal_session_sync sync
-           ON sync.background_task_id = task.background_task_id AND sync.op = ?1
-         WHERE {BROCA_SESSION_TASK}
-           AND NOT {SESSION_ENDED_PREDICATE}
-           AND (sync.background_task_id IS NULL
-                OR (sync.outcome IS NULL AND COALESCE(sync.retry_due_at, 0) <= ?2))
-          ORDER BY position ASC,
-                  task.background_task_id ASC
-          LIMIT ?3)
-         SELECT task.* FROM selected
-         JOIN manager_task task ON task.background_task_id=selected.background_task_id
-         ORDER BY position, selected.background_task_id ASC"
-    )
 }
 
 /// Ended tasks whose end is unsettled and due, read from the open `end` rows
@@ -633,16 +575,7 @@ impl AlfonsoCoreStore {
         now: i64,
         limit: usize,
     ) -> Result<Vec<ManagerTaskRecord>, CoreStoreError> {
-        candidates(self, EntorhinalSyncOp::End, true, now, limit)
-    }
-
-    /// Revivable Broca tasks the runner backfill has not settled yet.
-    pub fn entorhinal_runner_candidates(
-        &self,
-        now: i64,
-        limit: usize,
-    ) -> Result<Vec<ManagerTaskRecord>, CoreStoreError> {
-        candidates(self, EntorhinalSyncOp::Runner, false, now, limit)
+        candidates(self, now, limit)
     }
 
     /// Fresh-session replacements can occur after the one-time runner backfill.
@@ -843,35 +776,6 @@ impl AlfonsoCoreStore {
         })
         .map_err(err)
     }
-
-    pub fn entorhinal_sync_pass_completed(&self, name: &str) -> Result<bool, CoreStoreError> {
-        self.with_read(|conn| {
-            conn.query_row(
-                "SELECT 1 FROM entorhinal_session_sync_pass WHERE name = ?1",
-                [name],
-                |_| Ok(()),
-            )
-            .optional()
-            .map(|row| row.is_some())
-        })
-        .map_err(err)
-    }
-
-    pub fn mark_entorhinal_sync_pass_completed(
-        &self,
-        name: &str,
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO entorhinal_session_sync_pass (name, completed_at) VALUES (?1, ?2)
-                 ON CONFLICT(name) DO NOTHING",
-                params![name, now],
-            )
-            .map(|_| ())
-        })
-        .map_err(err)
-    }
 }
 
 /// The short-lived Broca session kinds core registers outside the task table.
@@ -942,27 +846,6 @@ pub const EPHEMERAL_ENDED_PREDICATE: &str = "(
                          AND n.round = a.round + 1 AND n.subject_key = a.subject_key
                          AND n.state = 'replied'))))))
 )";
-
-/// The prefix core's Broca bind puts on every session it registers.
-const BIND_PREFIX: &str = "alfonso:";
-/// Entorhinal's byte limit for registered session IDs, including the bind prefix.
-pub const MAX_BIND_SESSION_BYTES: i64 = 256;
-
-/// The pass name recorded once the ephemeral backfill has added rows from
-/// gather observations and consult attempts.
-pub const EPHEMERAL_BACKFILL_PASS: &str = "ephemeral_backfill";
-
-/// The root a task last sent to its runner under, read from the run state it
-/// records. The store side reads it without the module's run-state types: the
-/// bind root is the `project_root` of the newest recorded send.
-fn recorded_send_root(run_state: Option<&str>) -> Option<String> {
-    let state: serde_json::Value = serde_json::from_str(run_state?).ok()?;
-    let send = state.get("last_send")?;
-    send.get("project_root")?
-        .as_str()
-        .filter(|root| !root.is_empty())
-        .map(str::to_owned)
-}
 
 /// One ephemeral session waiting for its end.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1319,229 +1202,6 @@ impl AlfonsoCoreStore {
                     Ok(EntorhinalSyncRecord {
                         outcome: row.get(0)?,
                         ended_at_ms: row.get(1)?,
-                        detail: row.get(2)?,
-                        attempts: row.get(3)?,
-                        retry_due_at: row.get(4)?,
-                    })
-                },
-            )
-            .optional()
-        })
-        .map_err(err)
-    }
-
-    /// Once, add rows for sessions earlier runs used, from the owner rows that
-    /// name them exactly: finished gather observations (`observe_runs`, whose
-    /// `session_id` is the bind session) and consult attempts
-    /// (`llm_attempt.session_id`, given the `alfonso:` bind prefix when it
-    /// lacks one). These rows do not prove core registered the session, so
-    /// some ends answer `found: false`. A gather still marked running is left
-    /// out rather than guessed finished, and sidekick sessions are left out:
-    /// no store row names them (only the diagnostic trace files do). Rows
-    /// already recorded are kept. Entorhinal limits bind IDs by byte length,
-    /// including the prefix, so longer IDs could not have been registered.
-    /// Returns the number of rows added.
-    pub fn backfill_entorhinal_ephemeral_sessions(
-        &self,
-        now: i64,
-    ) -> Result<usize, CoreStoreError> {
-        self.with_conn(|conn| {
-            let tx = rusqlite::Transaction::new_unchecked(
-                conn,
-                rusqlite::TransactionBehavior::Immediate,
-            )?;
-            let gathers = tx.execute(
-                "INSERT INTO entorhinal_ephemeral_session
-                   (session, kind, incarnation, registered_at, finished_at, updated_at)
-                 SELECT o.session_id, 'gather', 'backfill', o.started_at_ms,
-                        o.finished_at_ms, ?1
-                 FROM observe_runs o
-                 WHERE o.kind = 'gather' AND o.finished_at_ms IS NOT NULL
-                   AND o.session_id LIKE 'alfonso:%'
-                   AND length(CAST(o.session_id AS BLOB)) <= ?2
-                 ON CONFLICT(session) DO NOTHING",
-                [now, MAX_BIND_SESSION_BYTES],
-            )?;
-            let consults = tx.execute(
-                &format!(
-                    "INSERT INTO entorhinal_ephemeral_session
-                       (session, kind, incarnation, registered_at, updated_at)
-                     SELECT bind_session, 'consult', 'backfill', MIN(created_at), ?1
-                     FROM (
-                         SELECT CASE WHEN session_id LIKE '{BIND_PREFIX}%' THEN session_id
-                                     ELSE '{BIND_PREFIX}' || session_id END AS bind_session,
-                                created_at
-                         FROM llm_attempt
-                         WHERE session_id != ''
-                     )
-                     WHERE length(CAST(bind_session AS BLOB)) <= ?2
-                     GROUP BY bind_session
-                     ON CONFLICT(session) DO NOTHING"
-                ),
-                [now, MAX_BIND_SESSION_BYTES],
-            )?;
-            tx.execute(
-                "INSERT INTO entorhinal_session_sync_pass (name, completed_at) VALUES (?1, ?2)
-                 ON CONFLICT(name) DO NOTHING",
-                params![EPHEMERAL_BACKFILL_PASS, now],
-            )?;
-            tx.commit()?;
-            Ok(gathers + consults)
-        })
-        .map_err(err)
-    }
-}
-
-/// One live session waiting to be registered under its runner-based reference.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RekeyCandidate {
-    /// The task whose session this is.
-    pub task: String,
-    /// The bind session (`alfonso:<id>`).
-    pub session: String,
-    /// The root the session was registered under; its reference names no
-    /// folder, but the re-registration still carries this root.
-    pub project_root: String,
-}
-
-fn rekey_candidates_sql() -> String {
-    format!(
-        "WITH selected AS MATERIALIZED (
-         SELECT task.background_task_id, COALESCE(task.time_updated, 0) AS position
-           FROM manager_task task
-           LEFT JOIN entorhinal_session_rekey rekey
-             ON rekey.session = '{BIND_PREFIX}' || task.session_id
-          WHERE {BROCA_SESSION_TASK} AND NOT {SESSION_ENDED_PREDICATE}
-            AND (rekey.session IS NULL
-                 OR (rekey.outcome IS NULL AND COALESCE(rekey.retry_due_at, 0) <= ?2))
-          ORDER BY position, task.background_task_id LIMIT ?1)
-         SELECT task.background_task_id, task.session_id, COALESCE(task.substrate_run_scan_json,task.substrate_run_json)
-           FROM selected JOIN manager_task task ON task.background_task_id=selected.background_task_id
-          ORDER BY selected.position, selected.background_task_id"
-    )
-}
-
-impl AlfonsoCoreStore {
-    /// Live Broca sessions whose registration predates the runner-based
-    /// reference and has no settled re-registration yet, oldest first. Ended
-    /// bindings keep their old reference, so a task that can never be revived
-    /// is not a candidate, and the session sync ends it instead.
-    pub fn entorhinal_rekey_candidates(
-        &self,
-        now: i64,
-        limit: usize,
-    ) -> Result<Vec<RekeyCandidate>, CoreStoreError> {
-        let limit = i64::try_from(limit).map_err(err)?;
-        // The root a session's sends last used is the one its binding names;
-        // a task's bare worktree path may be absent (a managed worker with no
-        // worktree of its own), and it is the bind root, not the worktree, that
-        // the registration carries.
-        let sql = rekey_candidates_sql();
-        let rows = self
-            .with_read(|conn| {
-                conn.prepare(&sql)?
-                    .query_map(params![limit, now], |row| {
-                        Ok((
-                            row.get::<_, String>(0)?,
-                            row.get::<_, String>(1)?,
-                            row.get::<_, Option<String>>(2)?,
-                        ))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()
-            })
-            .map_err(err)?;
-        let mut candidates = Vec::new();
-        for (task, session, run_state) in rows {
-            let Some(root) = recorded_send_root(run_state.as_deref()) else {
-                continue;
-            };
-            candidates.push(RekeyCandidate {
-                task,
-                session: format!("{BIND_PREFIX}{session}"),
-                project_root: root,
-            });
-        }
-        Ok(candidates)
-    }
-
-    /// Record a settled re-registration: the session is never re-registered
-    /// again, whatever the outcome.
-    pub fn record_entorhinal_rekey_outcome(
-        &self,
-        session: &str,
-        reference: &str,
-        outcome: &str,
-        detail: Option<&str>,
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO entorhinal_session_rekey
-                   (session, ref, outcome, detail, attempts, retry_due_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, 1, NULL, ?5)
-                 ON CONFLICT(session) DO UPDATE SET
-                   ref = excluded.ref,
-                   outcome = excluded.outcome,
-                   detail = excluded.detail,
-                   attempts = entorhinal_session_rekey.attempts + 1,
-                   retry_due_at = NULL,
-                   updated_at = excluded.updated_at",
-                params![session, reference, outcome, detail, now],
-            )
-            .map(|_| ())
-        })
-        .map_err(err)
-    }
-
-    /// Record a failed re-registration and when to try again. Never settles it.
-    pub fn record_entorhinal_rekey_retry(
-        &self,
-        session: &str,
-        reference: &str,
-        error: &str,
-        now: i64,
-    ) -> Result<i64, CoreStoreError> {
-        self.with_conn(|conn| {
-            let attempts: i64 = conn
-                .query_row(
-                    "SELECT attempts FROM entorhinal_session_rekey WHERE session = ?1",
-                    [session],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .unwrap_or(0);
-            let due = now.saturating_add(retry_delay(attempts));
-            conn.execute(
-                "INSERT INTO entorhinal_session_rekey
-                   (session, ref, outcome, detail, attempts, retry_due_at, updated_at)
-                 VALUES (?1, ?2, NULL, ?3, 1, ?4, ?5)
-                 ON CONFLICT(session) DO UPDATE SET
-                   ref = excluded.ref,
-                   detail = excluded.detail,
-                   attempts = entorhinal_session_rekey.attempts + 1,
-                   retry_due_at = excluded.retry_due_at,
-                   updated_at = excluded.updated_at
-                 WHERE entorhinal_session_rekey.outcome IS NULL",
-                params![session, reference, error, due, now],
-            )?;
-            Ok(due)
-        })
-        .map_err(err)
-    }
-
-    pub fn entorhinal_rekey_record(
-        &self,
-        session: &str,
-    ) -> Result<Option<EntorhinalSyncRecord>, CoreStoreError> {
-        self.with_read(|conn| {
-            conn.query_row(
-                "SELECT outcome, NULL, detail, attempts, retry_due_at
-                 FROM entorhinal_session_rekey WHERE session = ?1",
-                [session],
-                |row| {
-                    Ok(EntorhinalSyncRecord {
-                        outcome: row.get(0)?,
-                        ended_at_ms: None,
                         detail: row.get(2)?,
                         attempts: row.get(3)?,
                         retry_due_at: row.get(4)?,

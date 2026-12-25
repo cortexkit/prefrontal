@@ -1,6 +1,6 @@
 use super::*;
 
-const SINCE: i64 = crate::attribution::BACKFILL_SINCE;
+const SINCE: i64 = 1790812800000;
 const ROOT: &str = "/sidekick-project";
 const ROUTE: &str = r#"{"runner":{"module":"thalamus-harness","harness":"pi"},"model":{"provider":"example","model":"research"},"decision_id":"route-decision"}"#;
 const PROGRESS: &str = r#"{"steps_finished":7,"last_tool":"read","last_tool_at_ms":1790812800100,"silent_since_ms":1790812800100,"pause":{"reason":"waiting","awaits":[1,2,3]}}"#;
@@ -70,12 +70,7 @@ fn receipt(
             outcome
         ],
     )?;
-    Ok(())
-}
-
-fn attribution_done(conn: &Connection) -> rusqlite::Result<()> {
-    conn.execute("UPDATE attribution_backfill SET completed=1", [])?;
-    Ok(())
+    queue_released_journals(conn, root, id)
 }
 
 #[test]
@@ -98,7 +93,6 @@ fn sidekick_journal_queue_skips_finished_lanes_after_restart_and_retries_pins() 
     let stub = resume_stub();
     store.with_conn(|conn| {
         let tx = conn.unchecked_transaction()?;
-        attribution_done(&tx)?;
         for i in 0..PAGE_SIZE {
             let id = format!("lane-{i:03}");
             if i % 4 == 0 || i == 1 {
@@ -134,9 +128,7 @@ fn sidekick_journal_queue_skips_finished_lanes_after_restart_and_retries_pins() 
     };
     for _ in 0..PAGE_SIZE {
         assert_eq!(store.compact_released_sidekick_journals().unwrap(), 0);
-        if store.sidekick_journal_backfill_done.load(Ordering::Acquire)
-            && count_finished(&store) == (PAGE_SIZE * 3 / 4 - 1) as i64
-        {
+        if count_finished(&store) == (PAGE_SIZE * 3 / 4 - 1) as i64 {
             break;
         }
     }
@@ -145,8 +137,7 @@ fn sidekick_journal_queue_skips_finished_lanes_after_restart_and_retries_pins() 
 
     let store = crate::open_migrated_for_tests(&descriptor).unwrap();
     store.prepare_sidekick_journal_retention_indexes().unwrap();
-    // Measure both restart reads even if the test thread is descheduled after the checkpoint read.
-    for expected_reads in [2, 1] {
+    for _ in 0..2 {
         let before = store.connection_access_call_count();
         let writers = store.writer_access_call_count();
         assert_eq!(
@@ -155,10 +146,7 @@ fn sidekick_journal_queue_skips_finished_lanes_after_restart_and_retries_pins() 
                 .unwrap(),
             0
         );
-        assert_eq!(
-            store.connection_access_call_count() - before,
-            expected_reads
-        );
+        assert_eq!(store.connection_access_call_count() - before, 1);
         assert_eq!(store.writer_access_call_count() - writers, 0);
     }
     let pending = store.with_read(|conn| candidate_chunk(conn, None)).unwrap();
@@ -234,7 +222,6 @@ fn sidekick_queue_keeps_lanes_not_reached_in_a_bounded_pass() {
     store
         .with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            attribution_done(&tx)?;
             for i in 0..due {
                 let id = format!("lane-{i:03}");
                 seed(&tx, &id, true, &raw)?;
@@ -273,7 +260,6 @@ fn completed_released_journals_keep_readback_and_route() {
     let store = fixture();
     store
         .with_conn(|conn| {
-            attribution_done(conn)?;
             seed(conn, "ended", true, &journal(4096))?;
             receipt(conn, "ended", ROOT, "", Some("deleted"))
         })
@@ -324,7 +310,6 @@ fn released_sidekick_lane_compacts_narrow_progress_without_flushing_stale_checkp
     let store = fixture();
     store
         .with_conn(|conn| {
-            attribution_done(conn)?;
             seed(conn, "ended", true, &journal(4096))?;
             receipt(conn, "ended", ROOT, "", Some("deleted"))
         })
@@ -387,7 +372,7 @@ fn released_sidekick_lane_compacts_narrow_progress_without_flushing_stale_checkp
 }
 
 #[test]
-fn unreleased_resumable_and_attribution_journals_stay_intact() {
+fn unreleased_and_resumable_journals_stay_intact() {
     let store = fixture();
     let raw = journal(200);
     let pinned = [
@@ -403,10 +388,10 @@ fn unreleased_resumable_and_attribution_journals_stay_intact() {
         "resume",
     ];
     store.with_conn(|conn| {
-        for id in pinned.into_iter().chain(["backfill"]) {
+        for id in pinned {
             seed(conn, id, id != "active", &raw)?;
         }
-        for id in ["active", "owned", "resume", "backfill"] {
+        for id in ["active", "owned", "resume"] {
             receipt(conn, id, ROOT, "", Some("absent"))?;
         }
         receipt(conn, "queued", ROOT, "", None)?;
@@ -420,21 +405,10 @@ fn unreleased_resumable_and_attribution_journals_stay_intact() {
              VALUES ('owned','run','active',1,'run_seen');
              UPDATE agent_sidekick_work SET status='lost' WHERE request_id='resume';
              INSERT INTO awaited_work(module_id,work_key,owner_kind,owner_id,label,state,instance,opened_at_ms)
-             VALUES ('prefrontal','resume','head','owner','research','open','boot',1);
-             UPDATE attribution_backfill SET completed=1 WHERE phase='sessions';",
+              VALUES ('prefrontal','resume','head','owner','research','open','boot',1);",
         )
     }).unwrap();
     assert_eq!(store.compact_released_sidekick_journals().unwrap(), 0);
-    assert_eq!(
-        payloads(&store, "backfill").0.as_deref(),
-        Some(raw.as_str())
-    );
-    store.with_conn(attribution_done).unwrap();
-    compact_one(&store, "backfill");
-    assert_ne!(
-        payloads(&store, "backfill").0.as_deref(),
-        Some(raw.as_str())
-    );
     for id in pinned {
         assert_eq!(
             payloads(&store, id),
@@ -454,10 +428,8 @@ fn writer_rechecks_recovery_pin_after_reader_selection() {
     };
     store
         .with_conn(|conn| {
-            attribution_done(conn)?;
             seed(conn, "ended", true, &raw)?;
-            receipt(conn, "ended", ROOT, "", Some("deleted"))?;
-            queue_released_journals(conn, ROOT, "ended")
+            receipt(conn, "ended", ROOT, "", Some("deleted"))
         })
         .unwrap();
     assert!(store
@@ -478,45 +450,6 @@ fn writer_rechecks_recovery_pin_after_reader_selection() {
 }
 
 #[test]
-fn module_journals_wait_for_the_project_repair_window() {
-    let store = fixture();
-    let raw = journal(200);
-    store.with_conn(|conn| {
-        for id in ["within", "outside"] {
-            seed(conn, id, true, &raw)?;
-            receipt(conn, id, ROOT, "", Some("absent"))?;
-        }
-        conn.execute_batch("UPDATE agent_sidekick_work
-             SET agent_id=NULL,module_id='example',caller_session='caller';
-             UPDATE agent_sidekick_work SET started_at_ms=started_at_ms-1 WHERE request_id='outside';")
-    }).unwrap();
-    assert_eq!(store.compact_released_sidekick_journals().unwrap(), 0);
-    store.with_conn(|conn| conn.execute(
-        "INSERT INTO attribution_project_repair(id,since_ms,through_seq,completed) VALUES (1,?1,0,1)",
-        [SINCE],
-    )).unwrap();
-    compact_one(&store, "outside");
-    assert_eq!(payloads(&store, "within").0.as_deref(), Some(raw.as_str()));
-    assert_eq!(
-        payloads(&store, "outside").0.as_deref(),
-        Some(resume_stub().as_str())
-    );
-    store
-        .with_conn(|conn| {
-            conn.execute(
-                "UPDATE attribution_project_repair SET sidekick_completed=1",
-                [],
-            )
-        })
-        .unwrap();
-    compact_one(&store, "within");
-    assert_eq!(
-        payloads(&store, "within").0.as_deref(),
-        Some(resume_stub().as_str())
-    );
-}
-
-#[test]
 fn synthetic_sidekick_backlog_drains_across_bounded_passes() {
     const LANES: usize = 20_000;
     const PINNED: usize = PAGE_SIZE + 1;
@@ -525,7 +458,6 @@ fn synthetic_sidekick_backlog_drains_across_bounded_passes() {
     store
         .with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            attribution_done(&tx)?;
             for i in 0..PINNED {
                 seed(&tx, &format!("a-pinned-{i:05}"), true, &raw)?;
             }
@@ -557,10 +489,7 @@ fn synthetic_sidekick_backlog_drains_across_bounded_passes() {
             .access_timing
             .totals_for_probe()
             .into_iter()
-            .filter(|(label, _, _, _)| {
-                label.ends_with("::compact_sidekick_journal_chunk")
-                    || label.ends_with("::backfill_sidekick_journal_queue")
-            })
+            .filter(|(label, _, _, _)| label.ends_with("::compact_sidekick_journal_chunk"))
             .fold((0, Duration::ZERO), |(n, time), (_, count, total, _)| {
                 (n + count, time + total)
             })
@@ -581,7 +510,7 @@ fn synthetic_sidekick_backlog_drains_across_bounded_passes() {
             .unwrap();
         let writer_entries = store.writer_access_call_count() - writers_before;
         total_writer_entries += writer_entries;
-        assert!(removed <= PAGE_SIZE && writer_entries <= 2 * PAGE_SIZE / CHUNK_SIZE + 1);
+        assert!(removed <= PAGE_SIZE && writer_entries <= PAGE_SIZE / CHUNK_SIZE);
         let (samples, hold) = writer_totals();
         assert_eq!(samples, total_writer_entries as u64);
         slowest_pass_hold = slowest_pass_hold.max(hold - previous_hold);

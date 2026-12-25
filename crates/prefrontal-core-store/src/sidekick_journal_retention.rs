@@ -12,7 +12,6 @@ use crate::{
 const PAGE_SIZE: usize = 128;
 const CHUNK_SIZE: usize = 16;
 const PASS_BUDGET: Duration = Duration::from_millis(40);
-const BACKFILL_BUDGET: Duration = Duration::from_millis(20);
 
 pub(crate) struct SessionKey {
     session: String,
@@ -34,13 +33,7 @@ const PAGE_SQL: &str = "SELECT session_id, request_id
     WHERE journal_retention=1 AND (session_id, request_id) > (?1, ?2)
     ORDER BY session_id, request_id LIMIT +?3";
 
-const RELEASE_PAGE_SQL: &str = "SELECT project_root, session_id
-    FROM runner_session_release INDEXED BY sidekick_journal_releases
-    WHERE run_id='' AND reason='request_finished' AND finished_at_ms IS NOT NULL
-      AND outcome IN ('deleted','absent') AND (project_root, session_id) > (?1, ?2)
-    ORDER BY project_root, session_id LIMIT +?3";
-
-/// Called in the same writer transaction as release settlement or backfill checkpointing.
+/// Called in the same writer transaction that records the session release.
 pub(crate) fn queue_released_journals(
     conn: &Connection,
     root: &str,
@@ -103,21 +96,13 @@ struct Projection {
 fn project(conn: &Connection, key: &SessionKey) -> rusqlite::Result<Option<Projection>> {
     let row = conn
         .prepare_cached(PROJECTION_SQL)?
-        .query_row(
-            params![
-                key.request,
-                key.session,
-                crate::attribution::BACKFILL_SINCE,
-                crate::attribution::PROJECT_REPAIR_LOOKBACK_MS,
-            ],
-            |r| {
-                Ok((
-                    r.get(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, bool>(2)?,
-                ))
-            },
-        )
+        .query_row(params![key.request, key.session], |r| {
+            Ok((
+                r.get(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, bool>(2)?,
+            ))
+        })
         .optional()?;
     Ok(row.map(|(resume, raw_progress, same_resume)| {
         let progress = compact_progress(raw_progress.as_deref());
@@ -147,7 +132,7 @@ impl AlfonsoCoreStore {
     }
 
     /// Keep terminal display and placement facts, but discard journals that
-    /// neither crash recovery nor the historical attribution backfill can use.
+    /// crash recovery no longer needs.
     pub fn compact_released_sidekick_journals(&self) -> Result<usize, CoreStoreError> {
         self.compact_released_sidekick_journals_with_budget(PASS_BUDGET)
     }
@@ -171,7 +156,6 @@ impl AlfonsoCoreStore {
         let Ok(mut cursor) = self.sidekick_journal_cursor.try_lock() else {
             return Ok(0);
         };
-        self.backfill_sidekick_journal_queue(started)?;
         let mut changed = 0;
         for _ in 0..PAGE_SIZE / CHUNK_SIZE {
             if started.elapsed() >= pass_budget {
@@ -199,63 +183,6 @@ impl AlfonsoCoreStore {
             }
         }
         Ok(changed)
-    }
-
-    fn backfill_sidekick_journal_queue(&self, started: Instant) -> Result<(), CoreStoreError> {
-        if self.sidekick_journal_backfill_done.load(Ordering::Acquire) {
-            return Ok(());
-        }
-        // The checkpoint and every enqueue commit together, so a restart only
-        // resumes the receipt walk, never a scan of all sidekick lanes.
-        let receipts = self.with_read(legacy_receipt_page)?;
-        let Some(receipts) = receipts else {
-            self.sidekick_journal_backfill_done
-                .store(true, Ordering::Release);
-            return Ok(());
-        };
-        for chunk in receipts.chunks(CHUNK_SIZE) {
-            if started.elapsed() >= BACKFILL_BUDGET {
-                return Ok(());
-            }
-            let processed = self.with_conn(|conn| {
-                if started.elapsed() >= BACKFILL_BUDGET {
-                    return Ok(0);
-                }
-                let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-                let mut processed = 0;
-                for (root, session) in chunk {
-                    if started.elapsed() >= BACKFILL_BUDGET {
-                        break;
-                    }
-                    queue_released_journals(&tx, root, session)?;
-                    processed += 1;
-                }
-                if processed != 0 {
-                    let (root, session) = &chunk[processed - 1];
-                    tx.execute(
-                        "UPDATE sidekick_journal_backfill SET last_root=?1, last_session=?2 WHERE id=1",
-                        params![root, session],
-                    )?;
-                }
-                tx.commit()?;
-                Ok(processed)
-            })?;
-            if processed < chunk.len() {
-                return Ok(());
-            }
-        }
-        if receipts.len() < PAGE_SIZE && started.elapsed() < BACKFILL_BUDGET {
-            let done = self.with_conn(|conn| {
-                if started.elapsed() >= BACKFILL_BUDGET {
-                    return Ok(false);
-                }
-                conn.execute("UPDATE sidekick_journal_backfill SET done=1 WHERE id=1", [])?;
-                Ok(true)
-            })?;
-            self.sidekick_journal_backfill_done
-                .store(done, Ordering::Release);
-        }
-        Ok(())
     }
 
     fn compact_sidekick_journal_chunk(
@@ -308,25 +235,6 @@ impl AlfonsoCoreStore {
             Ok((processed, changed))
         })
     }
-}
-
-fn legacy_receipt_page(conn: &Connection) -> rusqlite::Result<Option<Vec<(String, String)>>> {
-    let after = conn
-        .query_row(
-            "SELECT last_root, last_session FROM sidekick_journal_backfill WHERE id=1 AND done=0",
-            [],
-            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-        )
-        .optional()?;
-    after
-        .map(|(root, session)| {
-            conn.prepare_cached(RELEASE_PAGE_SQL)?
-                .query_map(params![root, session, PAGE_SIZE as i64], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()
-        })
-        .transpose()
 }
 
 fn candidate_chunk(

@@ -12,8 +12,6 @@ pub(super) struct BackgroundTasks {
     pub(super) _handles: Vec<tokio::task::JoinHandle<()>>,
     pub(super) inbox_delivery_retention_indexes: OnceLock<tokio::task::JoinHandle<()>>,
     pub(super) deferred_migration_indexes: OnceLock<tokio::task::JoinHandle<()>>,
-    pub(super) legacy_room_post_table: OnceLock<tokio::task::JoinHandle<()>>,
-    pub(super) first_send_backfill: OnceLock<tokio::task::JoinHandle<()>>,
     pub(super) runner_head_orphan_sweep: OnceLock<tokio::task::JoinHandle<()>>,
     pub(super) persona_render_age_index: OnceLock<tokio::task::JoinHandle<()>>,
     pub(super) payload_archive_indexes: OnceLock<tokio::task::JoinHandle<()>>,
@@ -32,8 +30,6 @@ impl BackgroundTasks {
             .iter()
             .chain(self.inbox_delivery_retention_indexes.get())
             .chain(self.deferred_migration_indexes.get())
-            .chain(self.legacy_room_post_table.get())
-            .chain(self.first_send_backfill.get())
             .chain(self.runner_head_orphan_sweep.get())
             .chain(self.persona_render_age_index.get())
             .chain(self.payload_archive_indexes.get())
@@ -74,31 +70,6 @@ pub(super) fn spawn_deferred_migration_indexes(state: &CoreState) {
                 // the SQLite writer and must run on the blocking pool.
                 .spawn_startup_index_builder("deferred_migration_indexes", move || {
                     store.prepare_deferred_migration_indexes()
-                })
-        });
-}
-
-pub(super) fn spawn_first_send_backfill(state: &CoreState) {
-    state._background_tasks.first_send_backfill.get_or_init(|| {
-        let store = Arc::clone(&state.store);
-        state
-            .manager
-            .spawn_startup_store_worker("first_send_confirmation_backfill", move || {
-                store.backfill_first_send_confirmations()
-            })
-    });
-}
-
-pub(super) fn spawn_legacy_room_post_table_drop(state: &CoreState) {
-    state
-        ._background_tasks
-        .legacy_room_post_table
-        .get_or_init(|| {
-            let store = Arc::clone(&state.store);
-            state
-                .manager
-                .spawn_startup_index_builder("legacy_room_post_table_drop", move || {
-                    store.drop_legacy_room_post_table()
                 })
         });
 }
@@ -317,16 +288,6 @@ impl CoreHandler {
             // Before anything is served, so no reader ever sees the pre-adoption id.
             adopt_daemon_machine_id(&store, acked_machine_id)
                 .map_err(|e| InitializationPhase::MachineIdentity.failure(e))?;
-            store
-                .adopt_catalog_cutover(
-                    |_, reference| {
-                        prefrontal_base::persona::catalog::loader::head_persona_package(reference)
-                    },
-                    crate::now_ms() as i64,
-                )
-                .map_err(|error| {
-                    InitializationPhase::StoreOpen.failure(ModuleError::Message(error.to_string()))
-                })?;
             store
         };
         let mut manager = ManagerRuntime::new_with_sqlite_path(

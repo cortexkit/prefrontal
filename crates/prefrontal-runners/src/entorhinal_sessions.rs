@@ -273,15 +273,6 @@ pub fn catalog_module_version(modules: &[Value]) -> Option<semver::Version> {
         .and_then(|version| semver::Version::parse(version).ok())
 }
 
-/// Whether this Entorhinal re-keys a live binding in place when its session
-/// registers again under a new reference. Separate from [`LifecycleGate`] because it gates by module
-/// version, not by an operation name.
-pub fn runner_reference_advertised(modules: &[Value]) -> bool {
-    catalog_module_version(modules).is_some_and(|version| {
-        version >= crate::entorhinal_session_sync::RUNNER_REFERENCE_ENTORHINAL
-    })
-}
-
 /// How long a catalog reading of Entorhinal's lifecycle support is reused.
 /// Short enough that an Entorhinal upgraded while core runs is noticed soon.
 const LIFECYCLE_ADVERTISEMENT_TTL: Duration = Duration::from_secs(300);
@@ -626,23 +617,6 @@ impl SessionService for SubcSessionService {
             .and_then(|consumer| consumer.watched_catalog())
             .as_deref()
             .is_some_and(session_role_advertised)
-    }
-
-    async fn runner_reference_advertised(&self) -> bool {
-        match crate::catalog_follower::read_daemon_catalog_modules_for(
-            &self.connection_file,
-            &self.catalog_consumer,
-            "",
-            "agent.sessions",
-        )
-        .await
-        {
-            Ok(modules) => runner_reference_advertised(&modules),
-            Err(error) => {
-                tracing::debug!(error = %error.message, "Entorhinal version unreadable");
-                false
-            }
-        }
     }
 }
 

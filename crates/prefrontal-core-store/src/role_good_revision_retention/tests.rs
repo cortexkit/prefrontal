@@ -54,12 +54,8 @@ fn checkout_history_retention_is_bounded_and_preserves_the_any_scope_fallback() 
     publish(&store, "mason", ORPHAN, "gone", 1);
     store
         .with_conn(|conn| {
-            // A pre-content-addressing row can still exist during source backfill.
             conn.execute_batch(
-                "INSERT INTO role_good_revision_legacy
-                 SELECT * FROM role_good_revision_resolved WHERE role_id = 'retired';
-                 DELETE FROM role_good_revision WHERE role_id = 'retired';
-                 DELETE FROM role_good_revision WHERE source_revision_hash = 'gone';",
+                "DELETE FROM role_good_revision WHERE source_revision_hash = 'gone';",
             )
         })
         .unwrap();

@@ -3,20 +3,9 @@
 //! session (see [`SESSION_ENDED_PREDICATE`]); a completed worker that is not
 //! yet settled stays open, because a follow-up revives it on the same session.
 //!
-//! The task rows are a durable queue: each pass selects tasks whose end (or
-//! one-time runner re-registration) has no settled outcome, so a transient
-//! failure is retried on a later pass instead of being dropped. Nothing is
-//! sent until Entorhinal advertises `agent.end_session` (see
-//! [`crate::entorhinal_sessions::LifecycleGate`]).
-//!
-//! The one-time runner backfill re-registers each revivable Broca task with
-//! `runner`, so bindings written before Entorhinal accepted the field gain it;
-//! a task it cannot attribute exactly is settled as skipped instead. Any
-//! `agent.register_session` reopens an ended binding, so the backfill
-//! registers only tasks that are still revivable, whose bindings are open.
-//! Tasks that can never be revived are not registered: their end request
-//! carries `runner`, which Entorhinal records on an open binding in the same
-//! write that ends it.
+//! The durable end queue keeps unsettled tasks eligible for later passes, so
+//! transient failures can retry. Nothing is sent until Entorhinal advertises
+//! `agent.end_session` (see [`crate::entorhinal_sessions::LifecycleGate`]).
 //!
 //! [`SESSION_ENDED_PREDICATE`]: prefrontal_core_store::entorhinal_session_sync::SESSION_ENDED_PREDICATE
 //!
@@ -26,11 +15,8 @@
 //! and gather runs stamp their row finished when they end; a consult seat is
 //! over once no attempt on it is in flight or can be continued by the next
 //! panel round, or once its consult is terminal. The sync ends each through the same
-//! retry rules once its run is over (see [`EPHEMERAL_ENDED_PREDICATE`]). A
-//! one-time backfill adds rows for earlier gathers and consult seats from
-//! their owner rows; those rows do not prove the session was registered, so
-//! some of those ends answer `found: false`. One-shot sessions and Pi workers
-//! are never registered, so they are never ended here.
+//! retry rules once its run is over (see [`EPHEMERAL_ENDED_PREDICATE`]).
+//! One-shot sessions and Pi workers are never registered, so they are not ended here.
 //!
 //! A scan of Entorhinal's paginated session list fills gaps in these
 //! queues, including sidekick registrations from before core recorded them.
@@ -52,12 +38,10 @@
 //! a runner-backed head. A sole runnerless head is checked with its runner
 //! before it is ended or registered with that runner.
 
-use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::substrate::WorkerPlacement;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core_store::entorhinal_session_sync::{
-    EntorhinalSyncOp, EntorhinalSyncOutcome, EphemeralSessionKind, EPHEMERAL_BACKFILL_PASS,
-    RUNNER_BACKFILL_PASS,
+    EntorhinalSyncOp, EntorhinalSyncOutcome, EphemeralSessionKind,
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
@@ -83,17 +67,7 @@ const RUNNERLESS_HEAD_PROBE_COOLDOWN_MS: i64 = 24 * 60 * 60_000;
 /// How long task ends poll a nonterminal head and ephemeral ends retry errors.
 const UNFINISHED_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60_000;
 
-/// How many sessions one pass re-registers under the runner-based reference.
-/// The queue is finite, so the pass drains it a batch at a time.
-pub const REKEY_PASS_LIMIT: usize = 50;
-
 pub const HEAD_REGISTRATION_PASS_LIMIT: usize = 50;
-
-/// The first Entorhinal release that re-keys a live binding in place when the
-/// same session registers again under a new reference. An older one keeps the
-/// binding under its first reference and refuses the new one, so the
-/// re-registration pass sends it nothing.
-pub const RUNNER_REFERENCE_ENTORHINAL: semver::Version = semver::Version::new(0, 1, 43);
 
 /// The harness every Broca worker session is bound under.
 const BROCA_HARNESS: &str = "broca";
@@ -111,11 +85,6 @@ pub struct PassReport {
     pub end_attempts: usize,
     /// Head ends have their own bounded budget, separate from worker ends.
     pub head_end_attempts: usize,
-    /// Live sessions registered again under the runner-based reference.
-    pub rekeyed: usize,
-    /// Sessions whose re-registration is settled without one (a refusal that
-    /// cannot change, a task no longer revivable, or no initiating agent).
-    pub rekey_skipped: usize,
     pub ended: usize,
     pub not_found: usize,
     pub runner_mismatch: usize,
@@ -126,10 +95,6 @@ pub struct PassReport {
     pub head_no_runner: usize,
     pub skipped: usize,
     pub retried: usize,
-    pub runner_backfill_completed: bool,
-    /// Rows the one-time backfill added from gather observations and consult
-    /// attempts.
-    pub ephemeral_backfilled: usize,
 }
 
 /// The session string Entorhinal holds for a Broca task: the bind identity's
@@ -848,9 +813,7 @@ pub async fn run_pass(
         &mut report,
     )
     .await;
-    runner_backfill(store, service, now, limit, &mut report).await;
     sync_revival_sessions(store, service, now, limit, &mut report).await;
-    rekey_live_sessions(store, service, now, REKEY_PASS_LIMIT, &mut report).await;
     sweep_unqueued_ends(store, now);
     let tasks = match store.entorhinal_end_candidates(now, limit) {
         Ok(tasks) => tasks,
@@ -1270,8 +1233,7 @@ pub fn mark_run_finished(store: &AlfonsoCoreStore, session: &str, now: i64) {
     }
 }
 
-/// Run the one-time backfill if it has not run yet, then end up to `limit`
-/// short-lived sessions whose run is over.
+/// End up to `limit` short-lived sessions whose run is over.
 async fn end_ephemeral_sessions(
     store: &AlfonsoCoreStore,
     service: &dyn SessionService,
@@ -1280,20 +1242,6 @@ async fn end_ephemeral_sessions(
     limit: usize,
     report: &mut PassReport,
 ) {
-    match store.entorhinal_sync_pass_completed(EPHEMERAL_BACKFILL_PASS) {
-        Ok(true) => {}
-        Ok(false) => match store.backfill_entorhinal_ephemeral_sessions(now) {
-            Ok(added) => report.ephemeral_backfilled = added,
-            Err(error) => {
-                crate::log_throttle::throttled!(warn, "entorhinal.ephemeral_backfill", error.to_string(); %error, "Entorhinal ephemeral session backfill failed");
-                return;
-            }
-        },
-        Err(error) => {
-            crate::log_throttle::throttled!(warn, "entorhinal.ephemeral_backfill_state", error.to_string(); %error, "Entorhinal ephemeral backfill state unreadable");
-            return;
-        }
-    }
     let candidates = match store.entorhinal_ephemeral_end_candidates(
         process_incarnation(),
         now,
@@ -1340,166 +1288,6 @@ async fn end_ephemeral_sessions(
         } else if expired {
             tracing::warn!(%session, age_start,
                 "Stopped retrying ephemeral session end after seven days; Entorhinal binding may still be open");
-        }
-    }
-}
-
-/// Register each live session again under the runner-based reference, once.
-///
-/// The queue is durable: a session is a candidate until its re-registration
-/// settles, so a core restart resumes the pass and never repeats a settled
-/// session. Because `agent.register_session` reopens an ended binding, only
-/// revivable sessions are candidates; ended rows keep their old reference.
-/// An Entorhinal older than [`RUNNER_REFERENCE_ENTORHINAL`] cannot re-key a
-/// binding in place, so nothing is sent to it.
-async fn rekey_live_sessions(
-    store: &AlfonsoCoreStore,
-    service: &dyn SessionService,
-    now: i64,
-    limit: usize,
-    report: &mut PassReport,
-) {
-    if !service.runner_reference_advertised().await {
-        return;
-    }
-    let candidates = match store.entorhinal_rekey_candidates(now, limit) {
-        Ok(candidates) => candidates,
-        Err(error) => {
-            tracing::warn!(%error, "Entorhinal session rekey candidates unreadable");
-            return;
-        }
-    };
-    for candidate in candidates {
-        rekey_one(store, service, &candidate, now, report).await;
-    }
-}
-
-async fn rekey_one(
-    store: &AlfonsoCoreStore,
-    service: &dyn SessionService,
-    candidate: &prefrontal_core_store::entorhinal_session_sync::RekeyCandidate,
-    now: i64,
-    report: &mut PassReport,
-) {
-    let session = &candidate.session;
-    let root = std::path::Path::new(&candidate.project_root);
-    let placement = match store.task_placement_for_session(&candidate.task) {
-        Ok(Some(placement)) => placement,
-        Ok(None) => WorkerPlacement::default(),
-        Err(_) => return,
-    };
-    let identity = crate::llm_runner_consumer::worker_bind_identity(&placement, root, session);
-    let session_ref =
-        crate::session_ref::hosted(&placement.module, &identity.harness, &identity.session);
-    let settle = |outcome: &str, detail: Option<&str>| {
-        if let Err(error) =
-            store.record_entorhinal_rekey_outcome(session, &session_ref, outcome, detail, now)
-        {
-            tracing::warn!(%session, %error, "Entorhinal session re-registration outcome not recorded");
-        }
-    };
-    // Read the state again just before writing: a registration reopens an
-    // ended binding, so a task that stopped being revivable since the
-    // candidate read keeps its old reference and is left to the end pass.
-    match store.entorhinal_session_revivable(&candidate.task) {
-        Ok(Some(true)) => {}
-        Ok(_) => {
-            report.rekey_skipped += 1;
-            settle("skipped", Some("no longer revivable"));
-            return;
-        }
-        Err(error) => {
-            tracing::warn!(%session, %error, "Entorhinal session revivability unreadable; re-registration waits");
-            return;
-        }
-    }
-    let task = match store.get_task(&candidate.task) {
-        Ok(Some(task)) => task,
-        Ok(None) => {
-            report.rekey_skipped += 1;
-            settle("skipped", Some("task row gone"));
-            return;
-        }
-        Err(error) => {
-            tracing::warn!(%session, %error, "Entorhinal session re-registration task unreadable; it waits");
-            return;
-        }
-    };
-    // The agent and network are read the way the runner backfill reads them,
-    // so the re-registration changes the binding's reference and nothing else.
-    let Some(agent) = task
-        .parent_session_id
-        .as_deref()
-        .and_then(|parent| initiating_agent(store, parent))
-    else {
-        report.rekey_skipped += 1;
-        settle("skipped", Some("no initiating agent"));
-        return;
-    };
-    let request = Registration::worker(
-        &placement.module,
-        &agent,
-        &identity.harness,
-        &root.to_string_lossy(),
-        &identity.session,
-    )
-    .with_network(
-        recorded_plan_network(&task),
-        service.network_advertised().await,
-    );
-    match register(service, &request).await {
-        Ok(()) => {
-            report.rekeyed += 1;
-            settle("registered", None);
-        }
-        Err(error) if SETTLED_REGISTRATION_REFUSALS.contains(&error.code.as_str()) => {
-            report.rekey_skipped += 1;
-            settle("skipped", Some(&describe(&error)));
-        }
-        Err(error) => {
-            report.retried += 1;
-            if let Err(store_error) =
-                store.record_entorhinal_rekey_retry(session, &session_ref, &describe(&error), now)
-            {
-                tracing::warn!(%session, error = %store_error, "Entorhinal session re-registration retry not recorded");
-            }
-        }
-    }
-}
-
-async fn runner_backfill(
-    store: &AlfonsoCoreStore,
-    service: &dyn SessionService,
-    now: i64,
-    limit: usize,
-    report: &mut PassReport,
-) {
-    match store.entorhinal_sync_pass_completed(RUNNER_BACKFILL_PASS) {
-        Ok(false) => {}
-        Ok(true) => return,
-        Err(error) => {
-            crate::log_throttle::throttled!(warn, "entorhinal.runner_backfill_state", error.to_string(); %error, "Entorhinal runner backfill state unreadable");
-            return;
-        }
-    }
-    let tasks = match store.entorhinal_runner_candidates(now, limit) {
-        Ok(tasks) => tasks,
-        Err(error) => {
-            crate::log_throttle::throttled!(warn, "entorhinal.runner_backfill_candidates", error.to_string(); %error, "Entorhinal runner backfill candidates unreadable");
-            return;
-        }
-    };
-    for task in &tasks {
-        register_runner_one(store, service, task, &task.background_task_id, now, report).await;
-    }
-    // Complete only when no task is left unsettled, including those waiting
-    // for a retry.
-    if matches!(store.entorhinal_runner_candidates(i64::MAX, 1), Ok(left) if left.is_empty()) {
-        match store.mark_entorhinal_sync_pass_completed(RUNNER_BACKFILL_PASS, now) {
-            Ok(()) => report.runner_backfill_completed = true,
-            Err(error) => {
-                crate::log_throttle::throttled!(warn, "entorhinal.runner_backfill_mark", error.to_string(); %error, "Entorhinal runner backfill completion not recorded")
-            }
         }
     }
 }
@@ -1556,7 +1344,7 @@ async fn register_runner_one(
             detail,
             now,
         ) {
-            crate::log_throttle::throttled!(warn, "entorhinal.runner_backfill_outcome_record", format!("{id} {error}"); task = %id, %error, "Entorhinal runner backfill outcome not recorded");
+            crate::log_throttle::throttled!(warn, "entorhinal.revival_outcome_record", format!("{id} {error}"); task = %id, %error, "Entorhinal registration of a revived worker: outcome not recorded");
         }
     };
     // Read the state again just before writing: a registration reopens an
@@ -1635,7 +1423,7 @@ async fn register_runner_one(
                 &describe(&error),
                 now,
             ) {
-                crate::log_throttle::throttled!(warn, "entorhinal.runner_backfill_retry_record", format!("{id} {store_error}"); task = %id, error = %store_error, "Entorhinal runner backfill retry not recorded");
+                crate::log_throttle::throttled!(warn, "entorhinal.revival_retry_record", format!("{id} {store_error}"); task = %id, error = %store_error, "Entorhinal registration of a revived worker: retry not recorded");
             }
         }
     }

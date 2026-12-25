@@ -146,8 +146,6 @@ fn a_retention_walk_that_finds_nothing_writes_nothing_and_then_waits_a_day() {
         &store,
         (0..600).map(|n| session(&format!("fresh-{n:03}"), None, NOW)),
     );
-    assert_eq!(store.backfill_attribution_activity().unwrap(), (0, true));
-
     // Another connection's data version changes with every commit to the store.
     let observer = rusqlite::Connection::open(&path).unwrap();
     let before = data_version(&observer);
@@ -158,7 +156,6 @@ fn a_retention_walk_that_finds_nothing_writes_nothing_and_then_waits_a_day() {
             store.walk_attribution_subjects(&mut walk, NOW, 40).unwrap(),
             0
         );
-        assert_eq!(store.backfill_attribution_activity().unwrap(), (0, true));
         passes += 1;
         assert!(passes < 10, "the walk over 600 subjects never ended");
     }
@@ -246,7 +243,6 @@ fn attribution_retention_keeps_a_subject_that_became_active_after_the_read() {
     let cutoff = NOW - 30 * DAY;
     let page = store
         .with_read(|conn| retention::walk_page(conn, "", cutoff, 100))
-        .unwrap()
         .unwrap();
     assert_eq!(page.due.len(), 2);
     write(&store, [session("child", Some(parent), NOW - DAY)]);

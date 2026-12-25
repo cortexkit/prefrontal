@@ -1200,7 +1200,7 @@ impl AlfonsoCoreStore {
                  .is_some_and(|raw| crate::task_run_observation::differs_beyond_terminal_probe(previous, raw)));
              // An observation-only update with unchanged active/latest IDs names no
              // new runs. Missing facts left by another write can be picked up when
-             // the run payload or IDs change, or by attribution_backfill_batch.
+             // the run payload or IDs change.
               let facts_to_record = if payload_changed || observations_changed {
                   let doc: &Value = attribution_doc.get_or_insert_with(|| {
                        observation_attribution(observations)

@@ -1,6 +1,4 @@
-use crate::entorhinal_session_sync::tests::{
-    end_session_request, runner_backfill_done, store, Fake, NOW,
-};
+use crate::entorhinal_session_sync::tests::{end_session_request, store, Fake, NOW};
 use crate::entorhinal_session_sync::*;
 use crate::entorhinal_sessions::{END, REGISTER};
 use prefrontal_core_store::entorhinal_session_sync::{EntorhinalSyncOp, EntorhinalSyncOutcome};
@@ -46,7 +44,6 @@ async fn already_revived_negatively_cached_worker_registers_on_next_sync_and_end
             [test_absolute_path!("/fixture")],
         )
         .unwrap();
-    runner_backfill_done(&store);
     // Reproduce a worker revived before session history and retirement queues
     // were recorded, with a settled runner-backfill receipt for the old task.
     store

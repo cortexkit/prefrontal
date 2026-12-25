@@ -1,13 +1,7 @@
 use prefrontal_core::manager::{ManagerStoreError, ManagerTaskRecord};
-use rusqlite::{params, Connection, Params};
+use rusqlite::Params;
 
-use crate::{
-    manager::row_to_task_projection, startup_indexes::startup_writer_transaction, AlfonsoCoreStore,
-    CoreStoreError,
-};
-
-const FIRST_SEND_BACKFILL_ROWS: i64 = 16;
-const FIRST_SEND_BACKFILL_BYTES: i64 = 8 * 1024 * 1024;
+use crate::{manager::row_to_task_projection, AlfonsoCoreStore};
 
 impl AlfonsoCoreStore {
     /// Full records only for tasks that can need completion recovery on boot.
@@ -59,26 +53,6 @@ impl AlfonsoCoreStore {
         )
     }
 
-    /// Classify at most one batch of pre-migration live runs without delaying startup.
-    /// Returns true once the saved cursor has exhausted the live set.
-    pub fn backfill_first_send_confirmations(&self) -> Result<bool, CoreStoreError> {
-        if self.with_read(|conn| {
-            conn.query_row(
-                "SELECT complete FROM manager_task_first_send_backfill WHERE singleton=1",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-        })? {
-            return Ok(true);
-        }
-        self.with_conn(|conn| {
-            startup_writer_transaction(conn, |tx| {
-                backfill_first_send_batch(tx, FIRST_SEND_BACKFILL_ROWS, FIRST_SEND_BACKFILL_BYTES)
-            })
-            .map(|(complete, _)| complete)
-        })
-    }
-
     fn worker_recovery_tasks(
         &self,
         predicate: &str,
@@ -99,77 +73,11 @@ impl AlfonsoCoreStore {
     }
 }
 
-fn backfill_first_send_batch(
-    conn: &Connection,
-    max_rows: i64,
-    max_bytes: i64,
-) -> rusqlite::Result<bool> {
-    let (created, id): (i64, String) = conn.query_row(
-        "SELECT after_created,after_task_id FROM manager_task_first_send_backfill WHERE singleton=1",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?)),
-    )?;
-    // A stable tie-breaker keeps the cursor valid even if SQLite changes rowids.
-    // octet_length reads the stored size without opening the run's overflow pages.
-    let mut statement = conn.prepare_cached(
-        "SELECT time_created,background_task_id,CASE
-            WHEN first_send_confirmed IS NULL AND substrate_run_archive_sha256 IS NULL
-                 AND substrate NOT IN ('','opencode','pi') THEN octet_length(substrate_run_json)
-          END
-         FROM manager_task INDEXED BY manager_task_live_set_idx
-         WHERE recovery_state != 'terminal'
-           AND task_state NOT IN ('completed','error','cancelled','interrupt')
-           AND time_created>=?1 AND (time_created,background_task_id)>(?1,?2)
-         ORDER BY time_created,background_task_id LIMIT +?3",
-    )?;
-    let mut rows = statement.query(params![created, id, max_rows])?;
-    let mut batch = Vec::new();
-    let mut bytes = 0_i64;
-    while let Some(row) = rows.next()? {
-        let size: Option<i64> = row.get(2)?;
-        bytes = bytes.saturating_add(size.unwrap_or_default());
-        // An oversized legacy document gets a batch of its own.
-        if !batch.is_empty() && bytes > max_bytes {
-            break;
-        }
-        batch.push((
-            row.get::<_, i64>(0)?,
-            row.get::<_, String>(1)?,
-            size.is_some(),
-        ));
-    }
-    drop(rows);
-
-    for (_, id, has_inline_run) in &batch {
-        if *has_inline_run {
-            // Match the first-send selector's JSON interpretation of legacy bytes, including duplicate keys.
-            conn.prepare_cached(
-                "UPDATE manager_task SET first_send_confirmed=1 WHERE background_task_id=?1
-                 AND CASE WHEN json_valid(substrate_run_json)
-                          THEN json_type(substrate_run_json,'$.plan.baseline')='object' END",
-            )?
-            .execute([id])?;
-        }
-    }
-    if let Some((created, id, _)) = batch.last() {
-        conn.execute(
-            "UPDATE manager_task_first_send_backfill SET after_created=?1,after_task_id=?2 WHERE singleton=1",
-            params![created, id],
-        )?;
-        Ok(false)
-    } else {
-        conn.execute(
-            "UPDATE manager_task_first_send_backfill SET complete=1 WHERE singleton=1",
-            [],
-        )?;
-        Ok(true)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use prefrontal_core::manager::{ManagerTaskStore, RecordTaskInput};
+    use rusqlite::params;
     use serde_json::json;
 
     fn setup() -> AlfonsoCoreStore {

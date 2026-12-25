@@ -12,7 +12,6 @@ impl AlfonsoCoreStore {
     pub fn held_memory(&self, report: &mut HeldReport) {
         let Self {
             scan_path: _,
-            persona_source_backfill: _,
             runtime_read_only: _,
             entorhinal_residence_current: _,
             #[cfg(feature = "test-support")]
@@ -40,7 +39,6 @@ impl AlfonsoCoreStore {
             sidekick_progress_checkpoints,
             sidekick_journal_cursor: _,
             sidekick_journal_indexes_ready: _,
-            sidekick_journal_backfill_done: _,
             instance_id: _,
             journals,
             store: _,
@@ -138,7 +136,6 @@ impl AlfonsoCoreStore {
             room_event_rows_read: _,
             room_wake_read_cache,
             retained_inbox_attachment_ids,
-            ask_resolution_backfill_done: _,
             attribution_walk: _,
         } = self;
         report.collection("store.hub_wake_memberships", hub_wake_deletions);

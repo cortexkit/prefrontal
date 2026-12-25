@@ -131,7 +131,6 @@ mod session_tool_control;
 #[cfg(test)]
 #[path = "work_graph_vectors_tests.rs"]
 mod work_graph_vectors;
-mod work_score_report_startup;
 #[cfg(test)]
 mod work_score_report_vectors_tests;
 mod work_tool_runtime;
@@ -1861,8 +1860,7 @@ fn start_background_tasks(
     // wait for it.
     manager.fleet_view().start();
     let (fast, slow, recovery, drains) = manager.spawn_cadence();
-    let attribution_backfill = attribution_startup::spawn(&manager, Arc::clone(&store));
-    let work_score_scorer_backfill = work_score_report_startup::spawn(manager, Arc::clone(&store));
+    let live_head_attribution_repair = attribution_startup::spawn(&manager, Arc::clone(&store));
     let snapshot_index_store = Arc::clone(&store);
     let consult_snapshot_indexes = manager
         .spawn_startup_index_builder("consult_snapshot_indexes", move || {
@@ -1993,8 +1991,7 @@ fn start_background_tasks(
             flow_recovery,
             write_ledger,
             relay_result_retention,
-            attribution_backfill,
-            work_score_scorer_backfill,
+            live_head_attribution_repair,
             consult_snapshot_indexes,
         ]
         .into_iter()

@@ -1,4 +1,3 @@
-use super::*;
 use crate::{dev_descriptor, open_migrated_for_tests, AlfonsoCoreStore, ScratchDir};
 use prefrontal_core::campaign::{CampaignRolePinRecord, CampaignStore};
 use prefrontal_core::store::role_good_revision::{RoleGoodRevisionRecord, RoleGoodRevisionStore};
@@ -223,41 +222,4 @@ fn role_pins_share_the_revision_content_and_refuse_missing_digest() {
         .to_string()
         .contains("missing persona source digest"));
     assert!(store.list_campaign_role_pins("campaign").is_err());
-}
-
-#[test]
-fn writable_open_resumes_background_batches() {
-    let scratch = ScratchDir::new("source-background");
-    let store = store(&scratch);
-    store.with_conn(|conn| {
-        for order in 1..=100 {
-            conn.execute("INSERT INTO role_good_revision_legacy VALUES (?1,'mason','scope',?1,'[]','contract','rendered','legacy bytes',42)", [order])?;
-        }
-        Ok(())
-    }).unwrap();
-    drop(store);
-    let store = self::store(&scratch);
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        let remaining: i64 = store
-            .with_conn(|conn| {
-                conn.query_row("SELECT COUNT(*) FROM role_good_revision_legacy", [], |r| {
-                    r.get(0)
-                })
-            })
-            .unwrap();
-        if remaining == 0 {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "background backfill did not finish"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let records = store.list_role_good_revisions("mason", "scope").unwrap();
-    assert_eq!(records.len(), 100);
-    assert!(records
-        .iter()
-        .all(|r| r.composed_source_snapshot == "legacy bytes"));
 }
