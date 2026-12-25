@@ -39,10 +39,10 @@ step; `status-code-history.json` is the moment of the copy.
 
 A part of CortexKit can refuse a step, not answer for ten minutes, or give an
 answer that this version can't read. `stopped.code` is then `owner_refused`,
-`owner_unreachable` or `owner_reply_unreadable`, `stopped.message` names the part
-and says what becomes of the Fonso, and `stopped.detail` has the part's own words
-in `message`, which are often technical. Show the first, and the second only on
-request.
+`owner_unreachable` or `owner_reply_unreadable`. `stopped.message` names the part
+and says what becomes of the Fonso. `stopped.detail.module` is the part's id, in
+all three codes, for an app that writes its own sentence. `stopped.detail.message`
+has the part's own words, which are often technical: show them only on request.
 
 - `status-aborted-step-refused.json`: refused before anything moved, so the move
   was undone.
