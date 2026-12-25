@@ -49,6 +49,13 @@ MODULE_MANIFEST = Path("crates/prefrontal-core-module/Cargo.toml")
 STORE_CRATE = Path("crates/prefrontal-core-store")
 TRIPLET = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 GLIBC_FLOOR = (2, 28)
+# Texts of two places that only the `test-support` feature compiles in, where a
+# test makes the program fail on purpose. Both are in the loops that every program
+# runs, so a program built with the feature contains them.
+TEST_SEAMS = {
+    b"injected recovery pass panic": Path("crates/prefrontal-core-module/src/manager_runtime.rs"),
+    b"injected run-event wake batch panic": Path("crates/prefrontal-ground/src/manager_runtime/cadence.rs"),
+}
 
 
 def archive_path(directory, target):
@@ -177,11 +184,20 @@ def check_windows(args):
     return main_bytes
 
 
+def check_test_seams(contents, label):
+    """Refuse a program that a test could make behave differently."""
+    found = [text.decode() for text in TEST_SEAMS if text in contents]
+    if found:
+        raise ValueError(f"{label}: contains code that only test builds may have ({', '.join(found)}). "
+                         "Build it without the test-support feature")
+
+
 def check_binary(executable, version, revision, *, label=None):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("expected a full 40-character Git commit SHA")
     label = label or executable
     executable = executable.resolve(strict=True)
+    check_test_seams(executable.read_bytes(), label)
     expected = f"{BINARY} {version} {revision}"
     reported = probe(executable, "--version")
     if reported != expected:

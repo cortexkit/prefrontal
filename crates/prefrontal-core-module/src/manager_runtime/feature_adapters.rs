@@ -257,7 +257,7 @@ impl AftFollowUpClient for DirectAftFollowUpClient<'_> {
 }
 
 impl crate::manager_runtime::ManagerRuntime {
-    pub(crate) async fn execute_deterministic_request(
+    pub async fn execute_deterministic_request(
         &self,
         snapshot: &ConsultSnapshot,
         request: &ResolvedRequest,
@@ -307,17 +307,12 @@ pub fn schedule_reply_push(
 }
 
 use super::ManagerRuntime;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::board_notices::board_notice_text;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl ManagerRuntime {
-    pub(crate) fn board_notice(
-        &self,
-        session: &str,
-        references: &[String],
-        text: String,
-    ) -> String {
+    pub fn board_notice(&self, session: &str, references: &[String], text: String) -> String {
         board_notice_text(&self.store, session, references, text)
     }
 }

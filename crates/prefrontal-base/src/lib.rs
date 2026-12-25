@@ -156,7 +156,6 @@ pub mod knowhow {
     pub use prefrontal_ground::knowhow::*;
 }
 pub mod knowhow_tool_skills;
-pub use prefrontal_ground::launch_nonce;
 /// The runner client, joined by the work service's calls to it.
 pub mod llm_runner_consumer {
     pub use crate::task_lifecycle::runner_calls as llm_runner_service;

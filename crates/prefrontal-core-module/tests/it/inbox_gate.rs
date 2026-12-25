@@ -163,7 +163,13 @@ fn is_live_sql(path: &str) -> bool {
         && !path.starts_with("crates/prefrontal-core-store/src/startup_indexes/")
 }
 
-const TEST_DIRECTORIES: [&str; 4] = ["tests", "test", "__tests__", "runtime_tests"];
+const TEST_DIRECTORIES: [&str; 5] = [
+    "tests",
+    "test",
+    "__tests__",
+    "runtime_tests",
+    "test_runtime",
+];
 
 /// The manifest spells every site's token as a string literal; it is the
 /// table of call sites, not one of them.

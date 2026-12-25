@@ -230,7 +230,14 @@ impl Census {
             // A `<module>_tests/` folder holds the files of a `<module>_tests.rs`
             // test module, so it is test code like that file.
             if file.is_dir()
-                && !["tests", "fixtures", "runtime_tests", "test_support"].contains(&name.as_ref())
+                && ![
+                    "tests",
+                    "fixtures",
+                    "runtime_tests",
+                    "test_runtime",
+                    "test_support",
+                ]
+                .contains(&name.as_ref())
                 && !name.ends_with("_tests")
             {
                 self.scan(&file, root);

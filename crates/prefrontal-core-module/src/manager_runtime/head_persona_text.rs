@@ -1,6 +1,6 @@
 use super::*;
 use crate::runner_head_runtime::option_store_error;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::runner_head_runtime::HeadPersonaOptions;
 use prefrontal_core_store::agent_configuration::PersonaOptionValues;
 
@@ -38,8 +38,8 @@ impl ManagerRuntime {
         ))
     }
 
-    #[cfg(test)]
-    pub(crate) fn head_message_tool(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn head_message_tool(
         &self,
         agent_id: &str,
         activate_if_needed: bool,

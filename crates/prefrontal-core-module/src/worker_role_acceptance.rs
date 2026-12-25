@@ -1,17 +1,19 @@
+#[cfg(test)]
+use prefrontal_base::persona::role::{
+    embedded_base,
+    inventory::{render_fixture_row, rows},
+};
 use prefrontal_base::persona::{
     context::{v2::PERSONA_CONTEXT_V2, PERSONA_CONTEXT_V1},
-    role::{
-        contract::{derive_contract, sections::ContractSection},
-        embedded_base,
-        inventory::{render_fixture_row, rows},
-    },
+    role::contract::{derive_contract, sections::ContractSection},
 };
 use serde_json::json;
 
+#[cfg(test)]
 use crate::catalog_blob::digest;
 
-pub(crate) mod catalog;
-pub(crate) mod provider;
+pub mod catalog;
+pub mod provider;
 
 const MARKER: &str = "Catalog acceptance marker.";
 const CONTEXT_FIELDS: &[&str] = &[
@@ -50,7 +52,7 @@ const CONTEXT_FIELDS: &[&str] = &[
     "contract.submit_tool",
 ];
 
-pub(crate) fn parity_template(contract: &str) -> String {
+pub fn parity_template(contract: &str) -> String {
     let mut fields = CONTEXT_FIELDS.to_vec();
     let mut source = MARKER.to_owned();
     // Both spaces after the last branch are intentional: joining must not trim the role text.
@@ -78,14 +80,14 @@ pub(crate) fn parity_template(contract: &str) -> String {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Mode {
+pub enum Mode {
     Text,
     Submit,
     SubmitResult,
     Structured,
 }
 
-pub(crate) fn assert_material(system: &str, role: &str, harness: &str, mode: Mode) {
+pub fn assert_material(system: &str, role: &str, harness: &str, mode: Mode) {
     let (lane, separator, section_start) = match role {
         "mason" => (None, "\n\n", "## Final result contract"),
         "sidekick.explore" => (Some("explore"), "\n\n", "## Answer\n"),
@@ -177,7 +179,7 @@ pub(crate) fn assert_material(system: &str, role: &str, harness: &str, mode: Mod
     }
 }
 
-pub(crate) fn assert_tools<'a>(names: impl IntoIterator<Item = &'a str>, role: &str, mode: Mode) {
+pub fn assert_tools<'a>(names: impl IntoIterator<Item = &'a str>, role: &str, mode: Mode) {
     let mut expected = vec![
         "acceptance_extra",
         "acceptance_read",

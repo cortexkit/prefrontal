@@ -53,11 +53,11 @@ impl WorktreeMaintenance {
         if schedule.claim_artifact_pass(now, WORKTREE_RECLAIM_INTERVAL_MS) {
             let store = Arc::clone(&runtime.store);
             let root = runtime.core_ctx.project_root.clone();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let probe = Arc::clone(&runtime.recovery_cadence_probe);
             self.artifact_task = Some(tokio::spawn(async move {
                 let started = Instant::now();
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 probe
                     .artifact_passes_started
                     .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -69,7 +69,7 @@ impl WorktreeMaintenance {
                     WORKTREE_MARKER_PRUNE_INTERVAL_MS,
                 )
                 .await;
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 probe.artifact_pass_finished.notify_one();
                 started.elapsed()
             }));
@@ -231,7 +231,7 @@ impl ManagerRuntime {
         (launched, sample, steps)
     }
 
-    pub(crate) async fn recover_worktree_pool_rows(self: &Arc<Self>, now: i64) {
+    pub async fn recover_worktree_pool_rows(self: &Arc<Self>, now: i64) {
         self.worktree_runtime_recover_worktree_pool_rows(now).await
     }
 
@@ -242,7 +242,7 @@ impl ManagerRuntime {
         self.worktree_runtime_maintain_worktree_pool(now).await
     }
 
-    pub(crate) async fn maintain_worktree_pool_with_path_reader<F>(
+    pub async fn maintain_worktree_pool_with_path_reader<F>(
         self: &Arc<Self>,
         now: i64,
         read_paths: F,

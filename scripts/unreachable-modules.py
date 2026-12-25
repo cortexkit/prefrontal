@@ -48,6 +48,11 @@ BINARY_CRATES = {
     "prefrontal-core-module",
 }
 
+# Packages whose test programs share a module tree. Each file directly in the
+# package's tests/ folder is a program; every other one needs a `mod`, or its
+# tests silently never run.
+TEST_PACKAGES = ("prefrontal-runtime-tests",)
+
 CRATE_ALIASES = {
     "prefrontal_core": "prefrontal-core",
     "prefrontal_core_store": "prefrontal-core-store",
@@ -249,8 +254,12 @@ def production_source(text: str) -> str:
     return "".join(chars)
 
 
+def is_test_program(path: Path) -> bool:
+    return path.parent in {ROOT / "crates" / package / "tests" for package in TEST_PACKAGES}
+
+
 def module_directory(path: Path) -> Path:
-    if path.name in {"lib.rs", "main.rs", "mod.rs"}:
+    if path.name in {"lib.rs", "main.rs", "mod.rs"} or is_test_program(path):
         return path.parent
     return path.parent / path.stem
 
@@ -262,7 +271,9 @@ def resolve_declaration(
     inline_modules: tuple[str, ...],
 ) -> Path | None:
     if path_attribute is not None:
-        candidates = [declaring_file.parent / path_attribute]
+        # Inside an inline module the path starts from that module's folder.
+        inline = module_directory(declaring_file).joinpath(*inline_modules)
+        candidates = [declaring_file.parent / path_attribute, inline / path_attribute]
     else:
         base = module_directory(declaring_file).joinpath(*inline_modules)
         candidates = [base / f"{name}.rs", base / name / "mod.rs"]
@@ -416,8 +427,11 @@ def tracked_sources() -> list[Path]:
     # git's `*` spans slashes and `crates/*/src/**` also matched the standalone
     # compile-probe crates under a crate's tests/ directory (tests/.../src/main.rs),
     # which are not modules of anything and were refused as undeclared.
+    # The module trees of TEST_PACKAGES are the exception: they start in tests/.
+    trees = [":(glob)crates/*/src/**/*.rs"]
+    trees += [f":(glob)crates/{package}/tests/**/*.rs" for package in TEST_PACKAGES]
     out = subprocess.run(
-        ["git", "ls-files", ":(glob)crates/*/src/**/*.rs"],
+        ["git", "ls-files", *trees],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -564,7 +578,7 @@ def undeclared_module_files(
             continue
         # Cargo discovers `src/bin/<name>.rs` and `src/bin/<name>/main.rs` as
         # binary targets without a declaration, the same way it finds main.rs.
-        if is_auto_binary_entry(crate_relative):
+        if is_auto_binary_entry(crate_relative) or is_test_program(path):
             continue
         if path.resolve() not in declared_by_crate.get(crate, set()):
             missing.append(str(path.relative_to(ROOT)))

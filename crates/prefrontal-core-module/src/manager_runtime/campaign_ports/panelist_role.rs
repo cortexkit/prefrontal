@@ -133,9 +133,9 @@ impl ManagerRuntime {
                 }
             }
             // Fixtures without catalog transport model a completed read that found no roles.
-            #[cfg(test)]
-            None => None,
-            #[cfg(not(test))]
+            // The built program refuses here even in a test build.
+            #[cfg(any(test, feature = "test-support"))]
+            None if prefrontal_base::test_mode::active() => None,
             None => {
                 return Err(WireError::new(
                     crate::catalog_consumer::CATALOG_ROLES_UNAVAILABLE,
@@ -315,8 +315,8 @@ impl ManagerRuntime {
         &self,
         root: &Path,
     ) -> Result<(Vec<ProviderCatalog>, Vec<Value>), WireError> {
-        #[cfg(test)]
-        if let Some(providers) = tests::recovery::fixture_providers() {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(providers) = crate::test_runtime::panels::fixture_providers() {
             return Ok((providers, Vec::new()));
         }
         let modules = self

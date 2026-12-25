@@ -17,7 +17,10 @@ impl Scanner {
         let text = tokens.to_string();
         let mentions = text.contains("SUBC_LAUNCH_NONCE") || text.contains("SUBC_LAUNCH_NONCE_ENV");
         if mentions && !removal {
-            self.violations.push((line, format!("direct launch nonce environment read; use subc_os::launch_nonce() or crate::launch_nonce::required_launch_nonce()")));
+            self.violations.push((
+                line,
+                format!("direct launch nonce environment read; use subc_os::launch_nonce()"),
+            ));
         }
     }
 }
@@ -57,7 +60,10 @@ impl<'ast> Visit<'ast> for Scanner {
         if text.contains("vars")
             && (text.contains("SUBC_LAUNCH_NONCE") || text.contains("SUBC_LAUNCH_NONCE_ENV"))
         {
-            self.violations.push((node.span().start().line, "direct launch nonce environment read; use subc_os::launch_nonce() or crate::launch_nonce::required_launch_nonce()".into()));
+            self.violations.push((
+                node.span().start().line,
+                "direct launch nonce environment read; use subc_os::launch_nonce()".into(),
+            ));
         }
         syn::visit::visit_expr_method_call(self, node);
     }
@@ -140,8 +146,12 @@ fn launch_nonce_detector_reports_planted_reads() {
             "launch nonce detector missed planted {form} read"
         );
     }
-    assert!(scan_source("fn allowed() { let _ = subc_os::launch_nonce(); let _ = crate::launch_nonce::required_launch_nonce(); }")
-        .unwrap().is_empty(), "launch nonce detector rejected shared accessors");
+    assert!(
+        scan_source("fn allowed() { let _ = subc_os::launch_nonce(); }")
+            .unwrap()
+            .is_empty(),
+        "launch nonce detector rejected the shared accessor"
+    );
 }
 
 #[test]
@@ -161,7 +171,7 @@ fn production_sources_use_launch_nonce_accessor() {
             .strip_prefix(root.join("crates"))
             .unwrap()
             .components()
-            .any(|part| part.as_os_str() == "src")
+            .any(|part| part.as_os_str() == "src" || part.as_os_str() == "prefrontal-runtime-tests")
         {
             continue;
         }

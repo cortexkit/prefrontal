@@ -6,7 +6,7 @@ use super::{ManagerOpError, ManagerRuntime};
 use crate::forwarding_provider::system_text::TextModel;
 use crate::persona::context::{DispatchContextInputs, HeadPersonaAgent};
 
-pub(crate) fn head_persona_context_inputs<'a>(
+pub fn head_persona_context_inputs<'a>(
     role: &'a str,
     model: &'a TextModel,
     tools: &'a [&'a str],

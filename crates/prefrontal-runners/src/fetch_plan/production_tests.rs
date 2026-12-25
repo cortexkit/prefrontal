@@ -2083,8 +2083,7 @@ async fn only_a_programs_catalog_is_read_with_the_executors_reply_formats() {
         scope_epoch: 7,
         attributes: subc_protocol::scope::ScopeAttributes::default(),
     };
-    let mut port = SubcPreflightPort::new(path).with_head_scope(scope.clone());
-    port.launch_nonce_override = Some("nonce-core".into());
+    let port = SubcPreflightPort::new(path).with_head_scope(scope.clone());
     let root = Path::new(prefrontal_test_support::test_absolute_path!("/project"));
     let format = |answer: Value| answer["tools"][0]["result_format"].clone();
     let (program, plan) = tokio::time::timeout(Duration::from_secs(5), async {
@@ -2195,7 +2194,6 @@ async fn shared_preflight_route_keeps_reversed_describe_and_catalog_replies_sepa
                 scope_epoch: 7,
                 attributes: subc_protocol::scope::ScopeAttributes::default(),
             });
-            port.launch_nonce_override = Some("nonce-core".into());
         }
         let (describe, catalog) = tokio::time::timeout(Duration::from_secs(5), async {
             tokio::join!(
@@ -2617,7 +2615,6 @@ async fn worker_launch_plan_retries_a_timed_out_route_open_before_sending() {
                 scope_epoch: 7,
                 attributes: subc_protocol::scope::ScopeAttributes::default(),
             });
-            port.launch_nonce_override = Some("nonce-core".into());
         }
         let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "machine")
             .with_deadline(PREFLIGHT_WATCHDOG);
@@ -3329,8 +3326,7 @@ async fn allow_paths_preflight_is_scoped_on_the_wire() {
         scope_epoch: 7,
         attributes: subc_protocol::scope::ScopeAttributes::default(),
     };
-    let mut port = SubcPreflightPort::new(path).with_head_scope(scope);
-    port.launch_nonce_override = Some("nonce-core".into());
+    let port = SubcPreflightPort::new(path).with_head_scope(scope);
     let answer = tokio::time::timeout(
         Duration::from_secs(5),
         port.catalog(

@@ -3,7 +3,7 @@ use crate::fetch_plan::production::SubcPreflightPort;
 use prefrontal_core_store::{session_scope::SessionScopeRow, CoreStoreError};
 use tokio::time::Instant;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) struct PreflightProbe {
     pub read: Box<dyn Fn(&str) -> Result<Option<SessionScopeRow>, CoreStoreError> + Send + Sync>,
     pub provider_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -20,10 +20,10 @@ impl BrocaLanesBackend {
         let row = if let Some(deadline) = startup_deadline {
             let store = store.clone();
             let scope_ref = scope_ref.clone();
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             let probe = self.shared.preflight_probe.clone();
             retry_scope_read(deadline, move || {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(probe) = &probe {
                     return (probe.read)(&scope_ref);
                 }
@@ -77,7 +77,7 @@ impl BrocaLanesBackend {
     ) -> SubcPreflightPort {
         let port = SubcPreflightPort::new(&self.shared.manager.core_ctx.connection_file)
             .with_startup_deadline(startup_deadline);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(probe) = &self.shared.preflight_probe {
             let calls = probe.provider_calls.clone();
             let mut port = port;

@@ -21,10 +21,11 @@ spec.loader.exec_module(gate)
 
 
 def metadata():
-    names = ("prefrontal-core-module", "prefrontal-ground", "prefrontal-runners", "prefrontal-base", "prefrontal-campaign", "prefrontal-core-store", "prefrontal-build-slot")
+    names = ("prefrontal-core-module", "prefrontal-ground", "prefrontal-runners", "prefrontal-base", "prefrontal-campaign", "prefrontal-core-store", "prefrontal-build-slot", "prefrontal-runtime-tests")
+    kinds = {"prefrontal-build-slot": "bin", "prefrontal-runtime-tests": "test"}
     return {"workspace_members": list(names), "packages": [
         {"id": name, "name": name, "manifest_path": str(ROOT / "crates" / name / "Cargo.toml"),
-         "targets": [{"kind": ["bin" if name == "prefrontal-build-slot" else "lib"]}]}
+         "targets": [{"kind": [kinds.get(name, "lib")]}]}
          for name in names]}
 
 
@@ -91,12 +92,41 @@ class QuickGate(unittest.TestCase):
         selection = gate.plan(metadata(), [gate.GROUND + "src/render/ask/mod.rs"])
         self.assertEqual(selection["targets"], [{"package": "prefrontal-ground", "target": "--lib",
                                                  "filter": "test(/^ask_render::/)"}])
-        selection = gate.plan(metadata(), [gate.CORE + "src/runtime_tests/runner/llm_runner_consumer.rs"])
-        self.assertIn("filter", selection["targets"][0])
-        self.assertIn("test(/^runtime_tests::/)", selection["targets"][0]["filter"])
         selection = gate.plan(metadata(), [gate.CAMPAIGN + "src/consult/commands.rs"])
         self.assertEqual(selection["targets"], [{"package": "prefrontal-campaign", "target": "--lib",
                                                  "filter": "test(/^consult::/)"}])
+
+    def test_a_library_change_selects_every_program_of_the_runtime_tests(self):
+        for path in (gate.CORE + "src/persona.rs", gate.CORE + "src/manager_runtime.rs",
+                     gate.CORE + "src/test_runtime/runtime.rs", "crates/prefrontal-core-store/src/lib.rs"):
+            self.assertTrue((ROOT / path).is_file(), path)
+            selection = gate.plan(metadata(), [path, gate.RUNTIME + "tests/runtime_tests/runner.rs"])
+            self.assertIn({"package": gate.RUNTIME_PACKAGE, "target": "--tests"}, selection["targets"], path)
+        selection = gate.plan(metadata(), [gate.CORE + "tests/it/main.rs"])
+        self.assertNotIn(gate.RUNTIME_PACKAGE, [target["package"] for target in selection["targets"]])
+
+    def test_a_runtime_test_selects_its_program_alone(self):
+        for path, program in [
+            ("runtime_tests/runner/llm_runner_consumer.rs", "runner"),
+            ("manager_runtime/tests.rs", "runner"),
+            ("runtime_tests/spec_campaign.rs", "spec_campaign"),
+            ("runtime_tests/consult_worktree/campaign_consults.rs", "consult_worktree"),
+            ("runtime_tests/agent_move/board.rs", "others"),
+            ("manager_runtime/tests/tool_permission_tests.rs", "others"),
+            ("push_redispatch/tests/user_notice_tests/say.rs", "others"),
+        ]:
+            path = gate.RUNTIME + "tests/" + path
+            self.assertTrue((ROOT / path).is_file(), path)
+            selection = gate.plan(metadata(), [path])
+            self.assertEqual(selection["targets"], [
+                {"package": gate.RUNTIME_PACKAGE, "target": "--tests", "programs": [program]}])
+            with patch.object(gate, "run") as run:
+                gate.execute(selection)
+            self.assertIn(["cargo", "nextest", "run", "--locked", "-p", gate.RUNTIME_PACKAGE, "--test", program,
+                           "--no-fail-fast", "--no-tests=fail"], [call.args[1] for call in run.call_args_list])
+        for shared in ("tests/library/mod.rs", "Cargo.toml"):
+            selection = gate.plan(metadata(), [gate.RUNTIME + shared])
+            self.assertEqual(selection["targets"], [{"package": gate.RUNTIME_PACKAGE, "target": "--tests"}])
 
     def test_shared_and_unknown_files_fall_back_to_whole_core_lib(self):
         for path in (*gate.FULL_CORE, gate.CORE + "personas/alfonso/identity.md", gate.CORE + "src/deleted.rs"):
@@ -119,7 +149,7 @@ class QuickGate(unittest.TestCase):
 
     def test_global_rust_diff_and_binary_only_crate(self):
         selection = gate.plan(metadata(), ["Cargo.lock"])
-        self.assertEqual(len(selection["targets"]), 7)
+        self.assertEqual(len(selection["targets"]), 8)
         self.assertIn({"package": "prefrontal-build-slot", "target": "--bins"}, selection["targets"])
         self.assertTrue(all("filter" not in target for target in selection["targets"]))
 
@@ -184,6 +214,7 @@ class QuickGate(unittest.TestCase):
             "census-drift.py",
             "private-state-boundary.py",
             "test-support-boundary.py",
+            "test-package-features.py",
         )
         self.assertEqual([command for _, command in gate.LOCAL_CHECKS], [
             ["python3", "scripts/harness-boundary.py", "--lane", "rust"],

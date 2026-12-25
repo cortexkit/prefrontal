@@ -269,8 +269,10 @@ async fn register_inner(
         // is still a real scope, and the stand-in runner does not ask the daemon
         // whether it holds it. Production still refuses to send until the daemon
         // has applied the scope.
-        #[cfg(test)]
-        if matches!(error, crate::scope_owner::ScopeWaitError::NoOwner) {
+        #[cfg(any(test, feature = "test-support"))]
+        if prefrontal_base::test_mode::active()
+            && matches!(error, crate::scope_owner::ScopeWaitError::NoOwner)
+        {
             return Some(SessionScope {
                 _registered: registered,
                 selector,

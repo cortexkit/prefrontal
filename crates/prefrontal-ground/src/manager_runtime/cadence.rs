@@ -36,7 +36,7 @@ macro_rules! cadence_methods {
         loop {
             self.core_ctx.broca_run_events.workers_woken().await;
             let batch = async {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if self.take_injected_run_event_batch_panic() {
                     panic!("injected run-event wake batch panic");
                 }

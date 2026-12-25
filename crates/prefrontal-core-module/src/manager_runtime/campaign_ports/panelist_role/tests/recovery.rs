@@ -1,5 +1,3 @@
-use std::cell::RefCell;
-
 use prefrontal_base::llm_runner_consumer::LlmRunnerLineageRunState;
 use prefrontal_campaign::consult::runtime::{
     capture_consult_scripted_sends_for_test, take_consult_scripted_sends_for_test,
@@ -11,15 +9,7 @@ use prefrontal_core::consult::{
 
 use super::*;
 use crate::runtime_tests::spec_campaign::campaign_scaffolding::install_cancel_probe_script;
-
-thread_local! {
-    // Both runtimes in a restart test discover the providers available on the test's thread.
-    static PROVIDERS: RefCell<Option<Vec<ProviderCatalog>>> = const { RefCell::new(None) };
-}
-
-pub(in super::super) fn fixture_providers() -> Option<Vec<ProviderCatalog>> {
-    PROVIDERS.with(|providers| providers.borrow().clone())
-}
+use crate::test_runtime::panels::PROVIDERS;
 
 pub(super) struct Providers;
 

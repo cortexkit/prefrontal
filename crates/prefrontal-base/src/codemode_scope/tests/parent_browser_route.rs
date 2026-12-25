@@ -325,7 +325,7 @@ impl Daemon {
             })
         };
         let port = Arc::new(DaemonPort {
-            transport: SubcPort::new(path).with_launch_nonce("test-nonce"),
+            transport: SubcPort::new(path),
             browser_tagged,
         });
         let tools = Arc::new(HeadTools::with_port(f.store.clone(), port));

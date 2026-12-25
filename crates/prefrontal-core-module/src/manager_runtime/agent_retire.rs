@@ -90,7 +90,7 @@ impl ManagerRuntime {
         }
     }
 
-    pub(crate) async fn sweep_retired_agents(
+    pub async fn sweep_retired_agents(
         self: &Arc<Self>,
         drivers: &DriverRegistry,
     ) -> Option<Vec<String>> {
@@ -115,7 +115,7 @@ impl ManagerRuntime {
         Some(self.cleanup_retired_agents(agents, drivers).await)
     }
 
-    pub(crate) async fn cleanup_retired_agents(
+    pub async fn cleanup_retired_agents(
         self: &Arc<Self>,
         agents: Vec<String>,
         drivers: &DriverRegistry,

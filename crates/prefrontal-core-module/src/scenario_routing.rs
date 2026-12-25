@@ -28,7 +28,7 @@ fn refuse(code: &str) -> ErrorBody {
 // Serializes reading, selecting and replacing a probe's stored decision, so two
 // sends never select two decisions for one probe at once. It is held only around
 // that bookkeeping, never across a runner send.
-pub(crate) static ROUTING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub static ROUTING_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn scenario_route_input(
     agent: &str,

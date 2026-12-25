@@ -3478,7 +3478,6 @@ async fn program_room_and_work_reads_match_the_plugin_op_path() {
 
 #[tokio::test]
 async fn work_tool_list_and_show_label_a_spend_limit_pause() {
-    use prefrontal_base::task_lifecycle::work_ports::RunnerStatusPort;
     let f = Fixture::new().await;
     let now = now_ms() as i64;
     let task_id = "bg_program_spend_pause";

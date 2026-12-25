@@ -50,12 +50,12 @@ struct Outbox {
     records: BTreeMap<String, Disposition>,
 }
 
-pub(crate) struct ConsentRuntime {
+pub struct ConsentRuntime {
     pub(crate) client: Arc<ConsentClient>,
     gate: tokio::sync::Mutex<()>,
     unavailable: std::sync::Mutex<bool>,
-    #[cfg(test)]
-    pub(crate) log_lines: std::sync::Mutex<Vec<String>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub log_lines: std::sync::Mutex<Vec<String>>,
 }
 
 impl ConsentRuntime {
@@ -79,7 +79,7 @@ impl ConsentRuntime {
             client,
             gate: tokio::sync::Mutex::new(()),
             unavailable: std::sync::Mutex::new(false),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             log_lines: std::sync::Mutex::new(Vec::new()),
         })
     }
@@ -126,7 +126,7 @@ impl ConsentRuntime {
 
     fn emit_log(&self, line: String) {
         eprintln!("{line}");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.log_lines
             .lock()
             .expect("consent log capture poisoned")
@@ -570,15 +570,15 @@ impl ManagerRuntime {
             .map(|runtime| Arc::clone(&runtime.client))
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_consent_transport(&mut self, transport: Arc<dyn ConsentTransport>) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_consent_transport(&mut self, transport: Arc<dyn ConsentTransport>) {
         self.consent = Some(Arc::new(
             ConsentRuntime::new(Arc::clone(&self.store), transport).unwrap(),
         ));
     }
 
-    #[cfg(test)]
-    pub(crate) async fn poll_consent_outcomes(&self, now: i64) -> Result<(), ErrorBody> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn poll_consent_outcomes(&self, now: i64) -> Result<(), ErrorBody> {
         let runtime = self.consent.as_ref().unwrap();
         let _gate = runtime.gate.lock().await;
         let result = runtime.poll(self, now).await;
@@ -586,8 +586,8 @@ impl ManagerRuntime {
         result
     }
 
-    #[cfg(test)]
-    pub(crate) fn refresh_consent_work_for_tests(&self, now: i64) -> Result<(), ErrorBody> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn refresh_consent_work_for_tests(&self, now: i64) -> Result<(), ErrorBody> {
         let runtime = self
             .consent
             .as_ref()
@@ -617,13 +617,13 @@ impl ManagerRuntime {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod fixtures {
+#[cfg(any(test, feature = "test-support"))]
+pub mod fixtures {
     use super::*;
     use crate::consent_client::ConsentCatalog;
     use std::sync::Mutex;
     #[derive(Default)]
-    pub(crate) struct Wire {
+    pub struct Wire {
         pub records: Mutex<Vec<Value>>,
         pub outcomes_reply: Mutex<Option<Value>>,
         pub cursor: Mutex<u64>,
@@ -690,14 +690,14 @@ pub(crate) mod fixtures {
             Ok(json!({"result":result}))
         }
     }
-    pub(crate) fn outcome(agent: &str) -> Value {
+    pub fn outcome(agent: &str) -> Value {
         json!({"elicitation_id":"provider-card","requester":"reserved:cerebellum","kind":"consent",
             "subject":{"agent_id":agent,"label":"ALF"},"session_ref":"ses_head",
             "state":"answered","answered_choice_id":"allow","title":"Capture login?",
             "target":{"kind":"site","label":"example.com"},"late_execution":"notify_only",
             "options":[{"id":"allow","label":"Allow once","effect":"grant"},{"id":"deny","label":"Don't allow","effect":"decline"}]})
     }
-    pub(crate) fn outcome_vector(name: &str) -> Value {
+    pub fn outcome_vector(name: &str) -> Value {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-vectors/consent-outcomes-refs-v1")
             .join(name);

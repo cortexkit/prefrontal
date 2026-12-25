@@ -84,11 +84,11 @@ Use `athena(action="list")` for recent consults and `athena(action="show", consu
 
 ## Test evidence
 
-- `refire_inherits_predecessor_plan_facts_without_a_classify_llm_leg` proves that explicit spec refire intake does not spend an LLM classify leg. (`crates/prefrontal-core-module/src/runtime_tests/consult_worktree/consult.rs`)
-- `fanout_canceling_within_grace_is_untouched_by_the_sweep` and `mutation_proof_fanout_canceling_past_grace_resolves_and_rearms_its_slot_in_one_sweep_pass` pin the cancellation boundary. (`crates/prefrontal-core-module/src/runtime_tests/consult_worktree/consult.rs`)
-- `two_identical_deterministic_drive_failures_still_terminalize` proves exact-repeat termination, while `audit_two_identical_known_transients_must_not_terminalize` proves its environmental exclusion. (`crates/prefrontal-core-module/src/runtime_tests/consult_worktree/consult.rs`)
-- `drive_failure_without_tool_catalog_is_an_environment_wait` proves classification of the missing-tool condition into the wait lane. (`crates/prefrontal-core-module/src/runtime_tests/consult_worktree/consult.rs`)
-- `consult_driver_forwards_a_finite_budget_through_its_narrow_recovery_seam` and `drive_cap_cooldown_skips_the_hot_consult_and_clears_after_a_healthy_pass` pin recovery and drive fairness. (`crates/prefrontal-core-module/src/runtime_tests/consult_worktree/consult.rs`)
+- `refire_inherits_predecessor_plan_facts_without_a_classify_llm_leg` proves that explicit spec refire intake does not spend an LLM classify leg. (`crates/prefrontal-runtime-tests/tests/runtime_tests/consult_worktree/consult.rs`)
+- `fanout_canceling_within_grace_is_untouched_by_the_sweep` and `mutation_proof_fanout_canceling_past_grace_resolves_and_rearms_its_slot_in_one_sweep_pass` pin the cancellation boundary. (`crates/prefrontal-runtime-tests/tests/runtime_tests/consult_worktree/consult.rs`)
+- `two_identical_deterministic_drive_failures_still_terminalize` proves exact-repeat termination, while `audit_two_identical_known_transients_must_not_terminalize` proves its environmental exclusion. (`crates/prefrontal-runtime-tests/tests/runtime_tests/consult_worktree/consult.rs`)
+- `drive_failure_without_tool_catalog_is_an_environment_wait` proves classification of the missing-tool condition into the wait lane. (`crates/prefrontal-runtime-tests/tests/runtime_tests/consult_worktree/consult.rs`)
+- `consult_driver_forwards_a_finite_budget_through_its_narrow_recovery_seam` and `drive_cap_cooldown_skips_the_hot_consult_and_clears_after_a_healthy_pass` pin recovery and drive fairness. (`crates/prefrontal-runtime-tests/tests/runtime_tests/consult_worktree/consult.rs`)
 - `invalid_retention_config_is_retried_on_later_pass` proves an invalid configuration skips pruning and is read again on a later maintenance pass. (`crates/prefrontal-campaign/src/consult/state.rs`)
 
 ## Operational notes

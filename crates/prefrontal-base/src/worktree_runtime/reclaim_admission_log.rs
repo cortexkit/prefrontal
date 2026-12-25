@@ -2,21 +2,21 @@
 macro_rules! worktree_reclaim_admission_log_items {
     () => {
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static WORKTREE_ADMISSION_LOGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static WORKTREE_RECLAIM_SETTLEMENT_LOGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static WORKTREE_RECLAIM_DEFERRED_LOGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub static WORKTREE_RECLAIM_STOP_LOGS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn log_worktree_reclaim_admission(message: String) {
     eprintln!("[{PREFRONTAL_MODULE_ID}] INFO: {message}");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     WORKTREE_ADMISSION_LOGS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

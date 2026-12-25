@@ -1930,7 +1930,6 @@ fn seed_spend_limit_status(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     card: bool,
 ) -> Value {
-    use prefrontal_base::task_lifecycle::work_ports::RunnerStatusPort;
     use prefrontal_core::manager::ManagerTaskStore;
     let task_id = "bg_broca";
     prefrontal_core_store::agent_details_fixtures::seed_run_state(store, task_id, "running", 750)

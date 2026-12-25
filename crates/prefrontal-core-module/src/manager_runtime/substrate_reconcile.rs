@@ -1,8 +1,8 @@
 use super::*;
 
 impl ManagerRuntime {
-    #[cfg(test)]
-    pub(crate) async fn reconcile_substrate_intent_for_test(&self, intent: &EffectIntent) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn reconcile_substrate_intent_for_test(&self, intent: &EffectIntent) {
         self.reconcile_substrate_intent(intent, now_ms(), &ReconcileBackoff::default())
             .await;
     }
@@ -23,7 +23,7 @@ impl ManagerRuntime {
         let _ = self.store.reschedule_reconcile(&intent.effect_id, next);
     }
 
-    pub(crate) fn reconcile_substrate_intent<'a>(
+    pub fn reconcile_substrate_intent<'a>(
         &'a self,
         intent: &'a EffectIntent,
         now: i64,

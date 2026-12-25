@@ -25,6 +25,7 @@ members = [
     "crates/prefrontal-base",
     "crates/prefrontal-campaign",
     "crates/prefrontal-core-module",
+    "crates/prefrontal-runtime-tests",
     "crates/prefrontal-bus-rig",
 ]
 
@@ -36,6 +37,7 @@ members = [
 warm-commands = [
     "cargo nextest run --workspace --no-run",
     "cargo nextest run -p prefrontal-core-module --lib --bins --no-run",
+    "cargo nextest run -p prefrontal-runtime-tests --no-run",
     "cargo nextest run -p prefrontal-core-store --no-run",
     "cargo nextest run -p prefrontal-core-module --test persona_material_contract --test it --no-run",
 ]

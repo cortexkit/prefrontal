@@ -511,6 +511,35 @@ class ProcessCratePlan(unittest.TestCase):
         self.assertIn("no_fork", integration)
 
 
+class RuntimeTestsPlan(unittest.TestCase):
+    """The core library's tests in prefrontal-runtime-tests run in the library lanes, once."""
+
+    PROGRAMS = ["consult_worktree", "lifecycle", "others", "runner", "spec_campaign"]
+
+    def programs(self, selection):
+        words = selection.split()
+        return sorted(name for flag, name in zip(words, words[1:]) if flag == "--test")
+
+    def test_a_library_change_runs_all_programs_on_the_runner(self):
+        output = plan(scope="prefrontal-core-module", GATE_REMOTE="1")
+        remote = selections(output, r"^remote lane \[([^]]+)\]: cargo nextest run (.*)$")
+        self.assertIn("-p prefrontal-core-module -p prefrontal-runtime-tests", remote[0][1])
+        self.assertIn("--lib", remote[0][1].split())
+        self.assertEqual(self.programs(remote[0][1]), self.PROGRAMS)
+        lanes = dict(local_lanes(output))
+        self.assertNotIn("prefrontal-runtime-tests", lanes["default integration tests"])
+        # The tests that mean something only on macOS still run on this machine.
+        self.assertIn("darwin-only test: prefrontal-runtime-tests\t", output)
+        self.assertEqual(self.programs(lanes["Darwin-only library tests"]), self.PROGRAMS)
+        self.assertIn("package(=prefrontal-runtime-tests)", output)
+
+    def test_the_programs_alone_ask_for_no_library(self):
+        lanes = dict(local_lanes(plan(scope="prefrontal-runtime-tests", GATE_LOCAL="1")))
+        self.assertEqual(list(lanes), ["library tests"])
+        self.assertNotIn("--lib", lanes["library tests"].split())
+        self.assertEqual(self.programs(lanes["library tests"]), self.PROGRAMS)
+
+
 def events(path):
     rows = {}
     for line in Path(path).read_text().splitlines():

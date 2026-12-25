@@ -168,7 +168,10 @@ fn walk(path: &Path, files: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(path).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            if path.file_name().is_some_and(|name| name != "runtime_tests") {
+            if path
+                .file_name()
+                .is_some_and(|name| name != "runtime_tests" && name != "test_runtime")
+            {
                 walk(&path, files);
             }
         } else if path.extension().is_some_and(|e| e == "rs") {
@@ -305,11 +308,14 @@ fn runtime_process_constructors_use_disclaimed_helper() {
 fn disclaimed_test_binaries_are_staged_before_launch() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut files = Vec::new();
-    walk_test_sources(&crates.join("prefrontal-core-module/tests"), &mut files);
-    assert!(
-        !files.is_empty(),
-        "spawn source scan must inspect test files"
-    );
+    for package in ["prefrontal-core-module", "prefrontal-runtime-tests"] {
+        let before = files.len();
+        walk_test_sources(&crates.join(package).join("tests"), &mut files);
+        assert!(
+            files.len() > before,
+            "spawn source scan must inspect the test files of {package}"
+        );
+    }
 
     let mut failures = Vec::new();
     for file in files {

@@ -36,8 +36,8 @@ fn age_run_scope_catalogs(
 
 impl ManagerRuntime {
     /// Exercise a steady-state pass, including the receipt cleanup skipped at startup.
-    #[cfg(test)]
-    pub(crate) fn run_retention_maintenance(&self, now: i64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn run_retention_maintenance(&self, now: i64) {
         self.run_retention_passes(now, true);
     }
 

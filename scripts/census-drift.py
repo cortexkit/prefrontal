@@ -37,6 +37,7 @@ SCAN_GLOBS = [
     "crates/prefrontal-core-store/src/**/*.rs",
     "crates/prefrontal-core-store/migrations/**/*.sql",
     "crates/prefrontal-core-module/src/**/*.rs",
+    "crates/prefrontal-runtime-tests/tests/**/*.rs",
     "crates/prefrontal-ground/src/**/*.rs",
     "crates/prefrontal-runners/src/**/*.rs",
     "crates/prefrontal-base/src/**/*.rs",

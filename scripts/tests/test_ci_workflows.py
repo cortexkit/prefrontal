@@ -499,6 +499,8 @@ class CIWorkflows(unittest.TestCase):
             "python3 scripts/census-drift.py",
             "python3 scripts/shell-exit-guard.py",
             "bash scripts/shell-exit-guard.test.sh",
+            "python3 -m unittest scripts/tests/test_test_package_features.py",
+            "python3 scripts/test-package-features.py",
         ])
         boundary = next(step for step in steps(ci) if "name: Test self-exec boundary" in step)
         commands = [line.strip() for line in boundary.split("run: |\n", 1)[1].splitlines()]

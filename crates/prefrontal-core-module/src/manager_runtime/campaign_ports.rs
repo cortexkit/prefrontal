@@ -1,5 +1,5 @@
 use super::*;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::campaign::OwnedCampaignCx;
 use crate::campaign::{CampaignPass, CampaignPorts, PanelistMaterial};
 use crate::persona::{role::RoleMaterial, ToolCatalog};
@@ -20,8 +20,8 @@ impl ManagerRuntime {
         self.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn owned_campaign_context(self: &Arc<Self>) -> OwnedCampaignCx {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn owned_campaign_context(self: &Arc<Self>) -> OwnedCampaignCx {
         OwnedCampaignCx {
             service: Arc::clone(&self.campaign),
             ports: self.owned_campaign_ports(),

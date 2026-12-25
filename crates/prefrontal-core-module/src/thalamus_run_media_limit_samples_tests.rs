@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-pub(crate) struct Sample {
+pub struct Sample {
     pub harness: &'static str,
     pub status: &'static [u8],
     pub result: &'static [u8],
@@ -30,14 +30,14 @@ macro_rules! sample {
     };
 }
 
-pub(crate) const SAMPLES: &[Sample] =
-    &[sample!("opencode2"), sample!("pi"), sample!("claude-code")];
+pub const SAMPLES: &[Sample] = &[sample!("opencode2"), sample!("pi"), sample!("claude-code")];
 
-pub(crate) const CODE: &str = "media_limit_exceeded";
+pub const CODE: &str = "media_limit_exceeded";
+#[cfg(test)]
 pub(crate) const MESSAGE: &str = "the model request exceeds a media limit";
 
 impl Sample {
-    pub(crate) fn body(&self, kind: &str, bytes: &[u8]) -> Value {
+    pub fn body(&self, kind: &str, bytes: &[u8]) -> Value {
         serde_json::from_slice(bytes)
             .unwrap_or_else(|e| panic!("{}-run-{kind}.json: {e}", self.harness))
     }

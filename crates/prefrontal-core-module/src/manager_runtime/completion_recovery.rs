@@ -6,10 +6,7 @@ use prefrontal_core::write_ledger::store_labelled;
 use super::{now_ms, ManagerRuntime};
 
 impl ManagerRuntime {
-    pub(super) fn launch_completion_recovery(
-        self: &Arc<Self>,
-        tasks: Option<&[ManagerTaskRecord]>,
-    ) {
+    pub fn launch_completion_recovery(self: &Arc<Self>, tasks: Option<&[ManagerTaskRecord]>) {
         if let Some(tasks) = tasks {
             self.work.seed_completion_retries(tasks);
         }

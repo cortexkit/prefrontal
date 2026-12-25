@@ -108,11 +108,12 @@ impl BrocaLanesBackend {
                                 .add_allowed_modules(&preflighter, modules, root, deadline)
                                 .await
                         }
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         ToolModules::Fixed(_) => {
-                            let preflighter = lane_tests::lane_catalog_preflighter()
-                                .with_hook_policy(policy)
-                                .with_runner(&runner, runner_groups);
+                            let preflighter =
+                                crate::test_runtime::sidekick_lanes::lane_catalog_preflighter()
+                                    .with_hook_policy(policy)
+                                    .with_runner(&runner, runner_groups);
                             draft
                                 .add_allowed_modules(&preflighter, modules, root, deadline)
                                 .await

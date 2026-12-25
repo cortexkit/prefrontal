@@ -283,10 +283,14 @@ macro_rules! session_notice_manager_tests {
             use super::*;
             use crate::session_notice::{auth::OP, Notice};
             use crate::consent_client::tests::{FixtureTransport, provider};
-            use subc_protocol::{Principal, scope::{ScopeAttributes, ScopeKind, ScopeStamp}};
+            use subc_protocol::Principal;
             use sha2::Digest;
             use crate::callosum_consumer::{PushTargetsLookup, PushTargetsLookupFuture, PushDeviceReadResult, PushDeviceRoute, PushRouteEnvironment, PushTarget};
             use crate::push_sender::{PushFuture, PushKind, PushSubmission, PushTransport};
+            use crate::test_runtime::permission_notices::{
+                HEAD_ASK, cingulate, fixture, fixture_with_runtime, fixture_with_worktree_json,
+                head_stamp, notice, value,
+            };
 
             const PUSH_PUBLIC: &str = "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a";
             const PUSH_TARGET: &str = "1111111111111111111111111111111111111111111111111111111111111111";
@@ -370,17 +374,11 @@ macro_rules! session_notice_manager_tests {
                 ).unwrap()).unwrap()
             }
 
-            // Notices address daemon scopes, not native session IDs: the worker
-            // is at epoch 3 and its head at epoch 7. When the head itself asks for
-            // permission, the notice has no separate "head" field.
-            // These scope/recipient rules follow Cingulate's permission-ask contract.
-            const HEAD_ASK: &str = r#"{"elicitation_id":"acc_example","purpose":"head_ask","asker":{"scope_ref":"22222222222222222222222222222222","scope_epoch":3},"head":{"scope_ref":"11111111111111111111111111111111","scope_epoch":7},"fields":{"tool":"read","operation":"read","paths":["/tmp/result"],"reason":"Read the result","head_policy":"allow","answers":["allow_once","allow_scope","deny","escalate"]}}"#;
             const USER_ASK: &str = r#"{"elicitation_id":"acc_head","purpose":"user_ask","asker":{"scope_ref":"11111111111111111111111111111111","scope_epoch":7},"fields":{"tool":"read","operation":"read","paths":["/tmp/result"],"reason":"Read the result","answers":["allow_once","allow_scope","deny"]}}"#;
             const SETTLED: &str = r#"{"elicitation_id":"acc_example","purpose":"settled","asker":{"scope_ref":"22222222222222222222222222222222","scope_epoch":3},"head":{"scope_ref":"11111111111111111111111111111111","scope_epoch":7},"fields":{"outcome":"allow_once","answered_by":"head","note":"Use the result"}}"#;
             const ESCALATED: &str = r#"{"elicitation_id":"acc_example","purpose":"escalated","asker":{"scope_ref":"22222222222222222222222222222222","scope_epoch":3},"head":{"scope_ref":"11111111111111111111111111111111","scope_epoch":7},"fields":{"note":"Needs user approval"}}"#;
             const WITHDRAWN: &str = r#"{"elicitation_id":"acc_example","purpose":"withdrawn","asker":{"scope_ref":"22222222222222222222222222222222","scope_epoch":3},"head":{"scope_ref":"11111111111111111111111111111111","scope_epoch":7},"fields":{}}"#;
 
-            fn cingulate() -> Principal { Principal::Reserved { module_id: "cingulate".into() } }
             #[derive(Clone, Default)]
             struct PermissionLog(Arc<Mutex<Vec<String>>>);
             impl tracing::Subscriber for PermissionLog {
@@ -407,7 +405,6 @@ macro_rules! session_notice_manager_tests {
                     self.0.lock().unwrap().push(fields.0);
                 }
             }
-            fn value(raw: &str) -> Value { serde_json::from_str(raw).unwrap() }
             fn source_notice(purpose: &str) -> Value {
                 let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/tool-permission-notices-v1").join(format!("notice-{purpose}.json"));
                 serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
@@ -424,12 +421,6 @@ macro_rules! session_notice_manager_tests {
                     }
                 }
                 notice
-            }
-            fn head_stamp(reference: &str, agent: &str) -> ScopeStamp {
-                ScopeStamp::new(Principal::Reserved { module_id: prefrontal_core::MODULE_ID.into() }, reference, 7, ScopeKind::Head).with_attributes(ScopeAttributes::new().with_agent_id(Some(agent.into())).with_delegates(true)).with_owner_authorized(true)
-            }
-            fn fixture() -> (Arc<ManagerRuntime>, Arc<FixtureTransport>) {
-                fixture_with_worktree_json(None)
             }
             fn seat_fixture() -> (Arc<ManagerRuntime>, Arc<FixtureTransport>, prefrontal_core_store::session_scope::SessionScopeRow) {
                 use prefrontal_core::consult::types::{ConsultPhase, CreateConsultInput, PrepareLlmAttemptInput};
@@ -552,37 +543,6 @@ macro_rules! session_notice_manager_tests {
                     "baseSha": "HEAD"
                 }).to_string()))
             }
-            fn fixture_with_worktree_json(
-                worktree_json: Option<String>,
-            ) -> (Arc<ManagerRuntime>, Arc<FixtureTransport>) {
-                fixture_with_runtime(runtime(), worktree_json)
-            }
-            fn fixture_with_runtime(
-                mut rt: Arc<ManagerRuntime>, worktree_json: Option<String>,
-            ) -> (Arc<ManagerRuntime>, Arc<FixtureTransport>) {
-                let wire = Arc::new(FixtureTransport::default());
-                *wire.catalog.lock().unwrap() = Ok(vec![provider("cingulate")]);
-                *wire.reply.lock().unwrap() = Ok(json!({"result":{"ok":true}}));
-                Arc::get_mut(&mut rt).unwrap().set_consent_transport(wire.clone());
-                let machine = rt.store.ensure_local_machine_binding().unwrap().machine_id;
-                let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
-                for (agent, session) in [("head-agent", "ses_head"), ("other-agent", "ses_other")] {
-                    conn.execute("INSERT INTO agent(agent_id,name,tag,role,project_id,residence_machine_id,residence_harness,residence_address_json,residence_epoch,residence_state,created_at_ms,updated_at_ms) VALUES (?1,?1,?1,'head',?1,?2,'opencode',?3,0,'live',1,1)",rusqlite::params![agent,machine,json!({"version":1,"server":"local","session":session}).to_string()]).unwrap();
-                }
-                rt.store.reconcile_session_scopes(now_ms(),60_000).unwrap();
-                conn.execute("UPDATE session_scope SET scope_ref='11111111111111111111111111111111',scope_epoch=7 WHERE agent_id='head-agent'",[]).unwrap();
-                conn.execute("UPDATE session_scope SET scope_ref='33333333333333333333333333333333',scope_epoch=7 WHERE agent_id='other-agent'",[]).unwrap();
-                rt.store.record_task(&RecordTaskInput {
-                    background_task_id:"bg_permission".into(),parent_session_id:Some("ses_head".into()),
-                    parent_directory:Some(rt.core_ctx.project_root.to_string_lossy().into_owned()),
-                    owner_provider_id:Some("prov".into()),status_snapshot:"running".into(),task_state:Some("running".into()),
-                    agent:Some("mason".into()), worktree_json, ..Default::default()
-                },now_ms()).unwrap();
-                let task = rt.store.get_task("bg_permission").unwrap().unwrap();
-                rt.store.set_task_session("bg_permission","ses_worker",task.row_version,now_ms()).unwrap();
-                conn.execute("UPDATE session_scope SET scope_ref='22222222222222222222222222222222',scope_epoch=3 WHERE task_id='bg_permission'",[]).unwrap();
-                (rt, wire)
-            }
             fn reminders(rt: &ManagerRuntime) -> Vec<(String,String)> {
                 let conn=rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
                 let ids=conn.prepare("SELECT item_id FROM inbox_item WHERE family IN ('ask_wake','parent_question_reminder') ORDER BY insert_seq").unwrap().query_map([],|row|row.get::<_,String>(0)).unwrap().collect::<Result<Vec<_>,_>>().unwrap();
@@ -597,9 +557,6 @@ macro_rules! session_notice_manager_tests {
             }
             fn permission_result(rt:&ManagerRuntime,id:&str)->Option<prefrontal_core_store::inbox::InboxItem> {
                 ["user_answer","parent_answer_to_worker","ask_auto_resolved"].into_iter().find_map(|family|rt.store.inbox_core_item_by_source(family,"key",id).unwrap())
-            }
-            async fn notice(rt: &Arc<ManagerRuntime>, raw: &str) -> Value {
-                rt.dispatch_session_notice(Some(&cingulate()),value(raw)).await.unwrap()
             }
 
             fn card_notice(card_kind: &str) -> Value {
@@ -2131,8 +2088,6 @@ macro_rules! session_notice_manager_tests {
                 }
                 assert!(AskStore::get_active_for_task(rt.store.as_ref(),"bg_permission").unwrap().is_some(),"relay alone cannot release the worker");
             }
-
-            include!("runtime_tests/others/permission_authority.rs");
 
             #[tokio::test]
             async fn acc_prompt_refuses_non_parent_bad_answer_and_permission_not_held() {

@@ -12,7 +12,7 @@
 //! feature and `PREFRONTAL_CORE_DIAGNOSTICS=1`. Only the e2e harness uses them.
 
 use crate::consult::service_items::is_consult_owned_clarification_ask;
-pub(crate) use crate::gather_evidence::service_items::gather_wire_session;
+pub use crate::gather_evidence::service_items::gather_wire_session;
 use crate::gather_evidence::service_items::lineage_usage;
 use crate::worktree_runtime::timing as worktree_timing;
 use crate::{athena_render, flow_reconcile::FlowReconciler, work_view_render};
@@ -34,7 +34,7 @@ mod findings_op;
 mod harness_delivery;
 #[cfg(test)]
 mod harness_projection_tests;
-pub(crate) mod head_persona_identity;
+pub mod head_persona_identity;
 mod head_persona_text;
 mod health;
 mod hire_catalog;
@@ -71,7 +71,7 @@ mod worktree_maintenance;
 pub(crate) use prefrontal_base::task_lifecycle::quota_wait_notice;
 use wake_owner_hold::owner_hold_bound_for;
 #[path = "user_notice_push.rs"]
-mod user_notice_push;
+pub mod user_notice_push;
 pub use crate::runner_head_runtime::spawn_watcher;
 pub use feature_adapters::schedule_reply_push;
 #[doc(hidden)]
@@ -84,7 +84,7 @@ pub fn spec_spend_breakdown(
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
@@ -113,10 +113,6 @@ use crate::schedule_driver_contract::RecoveryRearmSite;
 use crate::status_line::StatusLineHolder;
 use crate::subscription_hub;
 use crate::system_reminder::system_reminder;
-#[cfg(test)]
-use crate::task_lifecycle::broca_provider_retry::*;
-#[cfg(test)]
-use crate::task_lifecycle::broca_resume::*;
 use crate::wake_external_events::produce_room_posts;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::worktree::task_checkout::parse_worktree;
@@ -151,42 +147,23 @@ use prefrontal_core::consult::types::ResolvedRequest;
 use prefrontal_core::consult::types::WriteOnceOutcome;
 use prefrontal_core::effects::dispatch::DispatchOutcome;
 use prefrontal_core::effects::store::EffectStore;
-#[cfg(test)]
-use prefrontal_core::effects::store::RecordOutcome;
 use prefrontal_core::effects::types::EffectIntent;
 use prefrontal_core::effects::types::EffectStatus;
 use prefrontal_core::effects::types::IntentOutcome;
 #[cfg(test)]
 use prefrontal_core::effects::types::RecordIntentInput;
-use prefrontal_core::effects::{decide_reconcile, ReconcileBackoff};
 #[cfg(test)]
-use prefrontal_core::effects::{ReconcileAction, ReconcileProbe};
+use prefrontal_core::effects::ReconcileProbe;
+use prefrontal_core::effects::{decide_reconcile, ReconcileBackoff};
 use prefrontal_core::failure_detail::render_failure_detail;
 use prefrontal_core::harness::{
     ArtifactPointerEvent, HarnessRunObservation, ProjectionObservation, PublicEvent,
 };
 use prefrontal_core::manager::candidacy::apply_event_to_candidacy;
-#[cfg(test)]
-use prefrontal_core::manager::candidacy::CandidateReason;
 use prefrontal_core::manager::candidacy::SessionCandidacy;
 use prefrontal_core::manager::canonical::CanonicalEvent;
-#[cfg(test)]
-use prefrontal_core::manager::canonical::CanonicalPart;
-#[cfg(test)]
-use prefrontal_core::manager::canonical::MessageOrder;
-#[cfg(test)]
-#[cfg(test)]
-use prefrontal_core::manager::completion_gate::CompletionDecision;
-#[cfg(test)]
-use prefrontal_core::manager::rate_limit::capture_rate_limit_signal;
-#[cfg(test)]
-use prefrontal_core::manager::rate_limit::ProviderWallClass;
-#[cfg(test)]
-use prefrontal_core::manager::rate_limit::RateLimitKind;
 use prefrontal_core::manager::session_status::CanonicalStatus;
 use prefrontal_core::manager::session_status::TerminalKind;
-#[cfg(test)]
-use prefrontal_core::manager::session_status::WaitingOn;
 use prefrontal_core::manager::store::FinalizeDisposition;
 use prefrontal_core::manager::store::ManagerStoreResult;
 use prefrontal_core::manager::store::ManagerTaskStore;
@@ -203,10 +180,12 @@ use prefrontal_core::manager::task_record::FinalizationIntentSpec;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 #[cfg(test)]
 use prefrontal_core::manager::task_record::RecordTaskInput;
-use prefrontal_core::manager::task_state::TaskTransitionEvent;
-use prefrontal_core::manager::{is_substrate_owner, WorkerSubstrate};
 #[cfg(test)]
-use prefrontal_core::manager::{task_record::SnapshotTaskResultInput, BROCA_SUBSTRATE_OWNER};
+use prefrontal_core::manager::task_record::SnapshotTaskResultInput;
+use prefrontal_core::manager::task_state::TaskTransitionEvent;
+#[cfg(test)]
+use prefrontal_core::manager::BROCA_SUBSTRATE_OWNER;
+use prefrontal_core::manager::{is_substrate_owner, WorkerSubstrate};
 use prefrontal_core::peer_messages::types::DEFAULT_HARNESS;
 #[cfg(test)]
 use prefrontal_core::peer_messages::types::{PeerMessageRecord, PeerMessageUrgency};
@@ -223,8 +202,6 @@ use prefrontal_core::rooms::types::{
 use prefrontal_core::work_graph::store::WorkGraphStore;
 use prefrontal_core::work_graph::types::RescoreWorkItemInput;
 #[cfg(test)]
-use prefrontal_core::work_graph::types::WorkItemType;
-#[cfg(test)]
 use prefrontal_core_store::agent_registry::AgentRole;
 use prefrontal_core_store::agent_registry::AgentRow;
 #[cfg(test)]
@@ -234,20 +211,14 @@ use prefrontal_core_store::work_graph_fixtures::spec_test::SeedSpecCampaign as _
 #[cfg(test)]
 use prefrontal_core_store::ProjectIdentitySnapshot;
 use prefrontal_core_store::{AlfonsoCoreStore, PersonaRetentionConfig};
-#[cfg(test)]
-use prefrontal_process::Command;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 #[path = "consent_outcomes.rs"]
-pub(crate) mod consent_outcomes;
+pub mod consent_outcomes;
 
-#[cfg(test)]
-use subc_protocol::{Flags, Frame, FrameType, Priority};
-#[cfg(test)]
-use subc_transport::{read_frame, write_frame};
 use tokio::sync::Mutex as AsyncMutex;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use tokio::sync::Notify;
 
 use crate::effect_dispatch::EffectDispatchInput;
@@ -256,16 +227,10 @@ use crate::harness_attach::{harness_v1_event_body, SessionProjection};
 use crate::harness_display::{DisplayChunk, DisplayDeltaIngress};
 #[cfg(test)]
 use crate::harness_display::{DisplayPartType, DisplayStreamFrame, HarnessV1StreamEvent};
-#[cfg(test)]
-use crate::llm_runner_consumer::parse_subscription_event;
 use crate::llm_runner_consumer::BrocaUsage;
 use crate::llm_runner_consumer::LlmRunnerConsumer;
 use crate::llm_runner_consumer::LlmRunnerDisplayEvent;
 use crate::llm_runner_consumer::LlmRunnerLineageRunState;
-#[cfg(test)]
-use crate::llm_runner_consumer::LlmRunnerReadPage;
-#[cfg(test)]
-use crate::llm_runner_consumer::LlmRunnerReadPagePart;
 #[cfg(test)]
 use crate::llm_runner_consumer::LlmRunnerReadSnapshot;
 use crate::llm_runner_consumer::LlmRunnerRunState;
@@ -278,18 +243,14 @@ use crate::projects_consumer::{
     ProjectsRegistryConfig, SessionLivenessEmitter, SessionLivenessState, SharedProjectsConsumer,
 };
 use crate::routing_cooldown::LazyRoutingCooldownRecorder;
-#[cfg(test)]
-use crate::routing_cooldown::PanelMember;
 use crate::routing_cooldown::RouteCooldownRecorder;
-#[cfg(test)]
-use crate::routing_cooldown::RouteCooldownUpdate;
 use crate::routing_cooldown::RouteModelFact;
 use crate::routing_cooldown::SelectedRoute;
 #[path = "manager_oneshot.rs"]
 mod oneshot;
 
 #[path = "repository_session.rs"]
-pub(crate) mod repository_session;
+pub mod repository_session;
 use crate::consult::repository_session_error::RepositorySessionPayloadError;
 use crate::schedule_driver_contract;
 
@@ -315,15 +276,15 @@ mod worker_status;
 mod subscription_hub_runtime_tests;
 
 #[path = "manager_runtime/work_ports.rs"]
-pub(crate) mod work_port_impls;
+pub mod work_port_impls;
 pub use prefrontal_base::task_lifecycle::work_delivery_items;
-pub(crate) use prefrontal_base::task_lifecycle::work_launch_items;
+pub use prefrontal_base::task_lifecycle::work_launch_items;
 use prefrontal_base::task_lifecycle::work_ports;
-pub(crate) use prefrontal_base::task_lifecycle::work_prompt_items;
-pub(crate) use prefrontal_base::task_lifecycle::work_recovery_items;
-pub(crate) use prefrontal_base::task_lifecycle::work_service;
-pub(crate) use prefrontal_base::task_lifecycle::work_session_items;
-pub(crate) use prefrontal_base::task_lifecycle::work_settlement_items;
+pub use prefrontal_base::task_lifecycle::work_prompt_items;
+pub use prefrontal_base::task_lifecycle::work_recovery_items;
+pub use prefrontal_base::task_lifecycle::work_service;
+pub use prefrontal_base::task_lifecycle::work_session_items;
+pub use prefrontal_base::task_lifecycle::work_settlement_items;
 use work_delivery_items::*;
 use work_launch_items::*;
 pub use work_ports::{OwnedWorkCx, WorkCx};
@@ -333,31 +294,29 @@ use work_session_items::*;
 use work_settlement_items::*;
 #[path = "worker_background_gate.rs"]
 mod worker_background_gate;
-#[cfg(test)]
-pub(crate) use prefrontal_base::test_support::worker_pause;
+#[cfg(any(test, feature = "test-support"))]
+pub use prefrontal_base::test_support::worker_pause;
 #[path = "worker_scope_kill.rs"]
 mod worker_scope_kill;
-pub(crate) use crate::campaign::CampaignService;
+pub use crate::campaign::CampaignService;
 use crate::llm_runner_consumer::llm_runner_service::truncate_wire_preview;
 #[cfg(test)]
 use crate::task_lifecycle::work_params::opt_i64_fence;
 use crate::task_lifecycle::work_params::opt_str;
 use crate::task_lifecycle::work_params::req_str;
 use crate::task_lifecycle::work_params::string_param;
-#[cfg(test)]
-pub(crate) use crate::task_lifecycle::work_service_completion::BLOCK_TERMINAL_ABORT_INTENT;
-#[cfg(test)]
-pub(crate) use crate::task_lifecycle::work_service_launch::LAUNCHES_HELD;
-pub(crate) use crate::task_lifecycle::work_service_queries::DELIVERY_BACKFILL_BACKSTOP_MS;
-#[cfg(test)]
-pub(crate) use crate::task_lifecycle::work_service_status_poll::PROVIDER_HOSTLESS_HOLD_MS;
-#[cfg(test)]
-pub(crate) use crate::task_lifecycle::work_service_status_poll::PROVIDER_UNREADABLE_DEADLINE_MS;
-#[cfg(test)]
-use crate::worker_liveness::worker_liveness_service_stalls::update_stall_soft_gate;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::task_lifecycle::work_service_completion::BLOCK_TERMINAL_ABORT_INTENT;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::task_lifecycle::work_service_launch::LAUNCHES_HELD;
+pub use crate::task_lifecycle::work_service_queries::DELIVERY_BACKFILL_BACKSTOP_MS;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::task_lifecycle::work_service_status_poll::PROVIDER_HOSTLESS_HOLD_MS;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::task_lifecycle::work_service_status_poll::PROVIDER_UNREADABLE_DEADLINE_MS;
 use crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_for_directory;
-#[cfg(test)]
-pub(crate) use crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_from_paths;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_from_paths;
 use crate::worker_liveness::worker_liveness_service_watch::quiet_hours_contains_now;
 use work_service::WorkService;
 
@@ -381,7 +340,7 @@ crate::worker_liveness::worker_liveness_items!();
 
 /// The file in core's data dir whose presence holds new worker launches; see
 /// [`ManagerRuntime::launch_hold_since`].
-pub(crate) const LAUNCH_HOLD_FILE: &str = "launch-hold";
+pub const LAUNCH_HOLD_FILE: &str = "launch-hold";
 
 /// Max `outcome_unknown` intents resolved per reconcile pass (bounds the work per tick).
 const RECONCILE_PASS_LIMIT: i64 = 32;
@@ -398,7 +357,7 @@ const BOARD_STATUS_TTL_MS: u64 = 15 * 60 * 1_000;
 /// How long a SETTLED intent (completed/terminal/not_sent/superseded) is retained before the
 /// slow-cadence GC prunes it. Long enough that a late redrive still finds the stored result
 /// (idempotent dedup), short enough to keep the effect_intent table bounded.
-pub(crate) const SETTLED_INTENT_RETENTION_MS: i64 = 60 * 60_000;
+pub const SETTLED_INTENT_RETENTION_MS: i64 = 60 * 60_000;
 /// The health snapshot's settled-throughput window: intents settled in the last 10 minutes.
 /// Comfortably inside SETTLED_INTENT_RETENTION_MS, so the rows it counts are never pruned
 /// before they are counted.
@@ -427,10 +386,10 @@ const HOST_QUEUED_FRESH_MS: i64 = 3 * 60_000;
 /// minute turns) but surfaces multi-hour starvation even if the host stays busy.
 /// Never anchor this ceiling to the refreshable queue stamp or reconcile time.
 const HOST_QUEUED_MAX_WAIT_MS: i64 = 2 * 60 * 60_000;
-pub(crate) const THIRTY_DAYS_MS: i64 = 30 * 24 * 60 * 60_000;
+pub const THIRTY_DAYS_MS: i64 = 30 * 24 * 60 * 60_000;
 const FOURTEEN_DAYS_MS: i64 = 14 * 24 * 60 * 60_000;
 const RETENTION_AGING_INTERVAL_MS: i64 = 10 * 60_000;
-pub(crate) const RETENTION_CHUNK: usize = 128;
+pub const RETENTION_CHUNK: usize = 128;
 
 /// Age past which an accepted-but-unreplied data request is WARN-logged by the recovery
 /// cadence ticker (named by method). Half the clients' 10s call budget: the warn fires
@@ -448,7 +407,7 @@ const FAST_TICK_MS: u64 = 1_000;
 /// attempt: copied onto the notice after a Pi reload, the generation bound the notice to the
 /// retired registration, so it could never be routed to the session's current one.
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 const UNDELIVERED_NOTICE_ROUTING_FIELDS: &[&str] = &[
     "transport",
     "target_is_subagent",
@@ -461,12 +420,8 @@ const UNDELIVERED_NOTICE_ROUTING_FIELDS: &[&str] = &[
     "system",
 ];
 
-#[cfg(test)]
-pub(crate) fn undelivered_notice_payload(
-    wake_payload_json: &str,
-    target: &str,
-    body: &str,
-) -> Value {
+#[cfg(any(test, feature = "test-support"))]
+pub fn undelivered_notice_payload(wake_payload_json: &str, target: &str, body: &str) -> Value {
     let wake = serde_json::from_str::<Value>(wake_payload_json).unwrap_or(Value::Null);
     let mut payload = serde_json::Map::new();
     for field in UNDELIVERED_NOTICE_ROUTING_FIELDS {
@@ -527,13 +482,13 @@ struct RecoveryPhaseTiming {
 }
 
 #[derive(Debug)]
-pub(crate) struct RecoveryIterationTelemetry {
+pub struct RecoveryIterationTelemetry {
     started_at: Instant,
     phases: Vec<RecoveryPhaseTiming>,
 }
 
 impl RecoveryIterationTelemetry {
-    pub(crate) fn begin() -> Self {
+    pub fn begin() -> Self {
         Self {
             started_at: Instant::now(),
             phases: Vec::new(),
@@ -556,7 +511,7 @@ impl RecoveryIterationTelemetry {
         self.record_measure(name, duration_ms, bytes, "bytes");
     }
 
-    pub(crate) fn record_worktree_steps(&mut self, steps: Vec<worktree_timing::StepTiming>) {
+    pub fn record_worktree_steps(&mut self, steps: Vec<worktree_timing::StepTiming>) {
         // Substeps are inclusive diagnostics, not additional recovery phases. Counts
         // are invocations, so repeated root/row checks remain visible even below 1 ms.
         for step in steps {
@@ -591,7 +546,7 @@ impl RecoveryIterationTelemetry {
             .min(u128::from(u64::MAX)) as u64
     }
 
-    pub(crate) fn summary_line(&self) -> String {
+    pub fn summary_line(&self) -> String {
         let phases = self
             .phases
             .iter()
@@ -735,7 +690,7 @@ impl Drop for AbortOnDrop {
 }
 
 /// Test-only controls for the recovery cadence. See `ManagerRuntime::recovery_cadence_probe`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 struct RecoveryCadenceProbe {
     /// The product owner that must never finish, standing in for an owner stuck on I/O.
@@ -754,17 +709,17 @@ struct RecoveryCadenceProbe {
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct WorktreePoolTickTelemetry {
+pub struct WorktreePoolTickTelemetry {
     discovery_duration_ms: u64,
-    pub(crate) discovery_population: usize,
+    pub discovery_population: usize,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
-pub(crate) struct WorktreeReclaimTickTelemetry {
+pub struct WorktreeReclaimTickTelemetry {
     evidence_reclaim_duration_ms: u64,
-    pub(crate) evidence_reclaim_rows: usize,
+    pub evidence_reclaim_rows: usize,
     terminal_cache_purge_duration_ms: u64,
-    pub(crate) terminal_cache_purge_bytes: u64,
+    pub terminal_cache_purge_bytes: u64,
 }
 
 /// The shortest gap between two Entorhinal session-sync passes. Ends need not
@@ -803,7 +758,7 @@ const RECOVERY_LOOP_TELEMETRY_PHASES: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ReconcileOwnerPreparation {
+pub enum ReconcileOwnerPreparation {
     Ready,
     LostRace,
 }
@@ -814,7 +769,7 @@ pub(crate) enum ReconcileOwnerPreparation {
 /// observe overlap (two same-provider rows in the body, a third waiting on the
 /// cap, another provider overlapping) and prove the tick does not return until
 /// every row is released.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 struct ReconcileTickHold {
     enabled: AtomicBool,
     released: AtomicBool,
@@ -980,10 +935,10 @@ impl crate::agent_registry_ops::AuthorityAgreement for RuntimeAuthorityAgreement
 /// the store stays a direct field of the manager. Effects and reconciliation remain fields of the residual manager core;
 /// future domains receive narrow traits instead of this container.
 #[derive(Clone)]
-pub(crate) struct SharedCtx {
+pub struct SharedCtx {
     route_client: Arc<dyn RouteCooldownRecorder>,
-    pub(crate) clock: Arc<dyn schedule_driver_contract::RecoveryClock>,
-    pub(crate) configuration: Arc<Mutex<ModuleConfig>>,
+    pub clock: Arc<dyn schedule_driver_contract::RecoveryClock>,
+    pub configuration: Arc<Mutex<ModuleConfig>>,
 }
 
 impl SharedCtx {
@@ -1139,7 +1094,7 @@ impl schedule_driver_contract::DomainDriver for ProductRecoveryDriver {
             owner.telemetry_name(),
             std::time::Duration::from_millis(RECOVERY_OWNER_OVERRUN_WARN_MS),
             async move {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     let probe = &runtime.recovery_cadence_probe;
                     if *probe.hung_owner.lock().expect("cadence probe poisoned") == Some(owner) {
@@ -1177,7 +1132,7 @@ impl schedule_driver_contract::DomainDriver for ProductRecoveryDriver {
     }
 }
 
-pub(crate) struct BrocaStatusObservation {
+pub struct BrocaStatusObservation {
     task_id: String,
     started_at: i64,
     observed_at: i64,
@@ -1186,26 +1141,25 @@ pub(crate) struct BrocaStatusObservation {
 
 #[derive(Clone)]
 pub struct ManagerRuntime {
-    pub(crate) core_ctx: Arc<crate::core_context::CoreContext>,
+    pub core_ctx: Arc<crate::core_context::CoreContext>,
     pub work: Arc<WorkService>,
-    pub(crate) campaign: Arc<CampaignService>,
+    pub campaign: Arc<CampaignService>,
     pub inbox: Arc<crate::inbox_service::InboxService>,
     pub(crate) catalog_policy: inbox_wakes::SharedCatalogPolicy,
     pub rooms: Arc<crate::room_service::RoomService>,
     pub flows: Arc<crate::flow_service::FlowService>,
     pub persona: Arc<crate::persona_service::PersonaService>,
     hydration_enrichment: Option<Arc<dyn crate::worktree_runtime::HydrationEnrichment>>,
-    #[cfg(test)]
-    pub(crate) test_head_sender: Arc<
-        Mutex<Option<Arc<crate::runtime_tests::others::inbox_runner_head_queue::CapturedSender>>>,
-    >,
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) test_head_sender:
+        Arc<Mutex<Option<Arc<crate::test_runtime::runner_heads::CapturedSender>>>>,
     scope_kills: worker_scope_kill::ScopeKills,
     background_completion: worker_background_gate::BackgroundCompletion,
     /// Reaches the module that collects a session's HTML page for `page.bundle`.
     /// Shared, so a test can install a fake provider on every clone at once.
     page_provider: Arc<Mutex<Arc<dyn crate::page_bundle::PageProviderPort>>>,
-    pub(crate) consent: Option<Arc<consent_outcomes::ConsentRuntime>>,
-    pub(crate) store: Arc<AlfonsoCoreStore>,
+    pub consent: Option<Arc<consent_outcomes::ConsentRuntime>>,
+    pub store: Arc<AlfonsoCoreStore>,
     #[cfg(any(test, feature = "test-support"))]
     work_view_test_clock: Arc<std::sync::atomic::AtomicI64>,
     user_notice_attention_gate: Arc<AsyncMutex<Option<i64>>>,
@@ -1216,13 +1170,13 @@ pub struct ManagerRuntime {
     /// reuses the ensured local binding on later dispatches while the local
     /// row keeps that id, and ensures again when it changes.
     established_local_machine: crate::machine_binding::EstablishedLocalMachine,
-    pub(crate) shared_ctx: SharedCtx,
+    pub shared_ctx: SharedCtx,
     identity_relay: Arc<std::sync::RwLock<Arc<dyn crate::agent_identity_relay::IdentityRelay>>>,
     sidekick_artifact_sweep: sidekick_detach::artifact_retention::ArtifactSweep,
     operator_root: Arc<Mutex<PathBuf>>,
     /// Last authoritative host permission catalog. Internal persona producers
     /// read this synchronously and fail closed until a host refresh succeeds.
-    pub(crate) live_tool_catalog: Arc<Mutex<Option<crate::persona::ToolCatalog>>>,
+    pub live_tool_catalog: Arc<Mutex<Option<crate::persona::ToolCatalog>>>,
     tool_catalog_unavailable_logged: Arc<AtomicBool>,
     agent_details_runner_harnesses: Arc<crate::agent_details::RunnerHarnessCache>,
     pub(crate) runner_head_catalog_cache: Arc<crate::forwarding_provider::CatalogRenderCache>,
@@ -1234,20 +1188,20 @@ pub struct ManagerRuntime {
     pub(crate) runner_head_ports: Arc<
         crate::runner_head_runtime::RunnerHeadPortCache<crate::catalog_follower::CatalogConsumer>,
     >,
-    #[cfg(test)]
-    pub(crate) runner_head_history_factory:
+    #[cfg(any(test, feature = "test-support"))]
+    pub runner_head_history_factory:
         Option<Arc<dyn crate::runner_head_runtime::HistoryPortFactory>>,
     /// In-memory display projections are pinned until the session lifetime ends.
     harness_sessions: Arc<Mutex<HashMap<String, PinnedHarnessSession>>>,
     /// Latest in-flight step returned by the Broca runner's `run.status`, keyed by task. This
     /// process-local cache is temporary and never written to task storage.
-    broca_run_steps:
+    pub broca_run_steps:
         Arc<Mutex<HashMap<String, (String, crate::llm_runner_consumer::LlmRunnerStepStatus)>>>,
     /// Last model-content persistence attempt per task. Reserve before entering
     /// storage so concurrent status readers and retries cost at most one write a minute.
-    broca_model_content_persisted_at: Arc<Mutex<HashMap<String, i64>>>,
+    pub broca_model_content_persisted_at: Arc<Mutex<HashMap<String, i64>>>,
     /// Accepted worker status observations let watchdog guards share an existing poll.
-    pub(crate) broca_run_status: Arc<Mutex<HashMap<String, BrocaStatusObservation>>>,
+    pub broca_run_status: Arc<Mutex<HashMap<String, BrocaStatusObservation>>>,
     /// The fleet view `fleet.status` and its watch serve, built on first use.
     fleet_view: std::sync::OnceLock<Arc<crate::fleet_status::FleetView>>,
     /// Woken per session when its display projection is created or removed, so
@@ -1263,32 +1217,31 @@ pub struct ManagerRuntime {
     /// Tracks the sidekick calls running in this process, so a
     /// background call can be waited on, cancelled, or stopped with its
     /// caller's turn.
-    pub(crate) sidekick_inflight: Arc<crate::sidekick::inflight::SidekickInflight>,
+    pub sidekick_inflight: Arc<crate::sidekick::inflight::SidekickInflight>,
     /// Scripted `host.session_exists` answers keyed by (provider, session), so a
     /// test can state which host owns a session without a live plugin.
-    #[cfg(test)]
-    pub(crate) scripted_session_ownership: Arc<Mutex<HashMap<(String, String), bool>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub scripted_session_ownership: Arc<Mutex<HashMap<(String, String), bool>>>,
     /// Test-only capture of Broca sends re-sent to resume a paused run. When Some, a re-send is
     /// recorded here instead of going to an engine.
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) llm_runner_resend_log:
-        Arc<Mutex<Option<Vec<crate::llm_runner_consumer::RecordedSend>>>>,
+    pub llm_runner_resend_log: Arc<Mutex<Option<Vec<crate::llm_runner_consumer::RecordedSend>>>>,
     /// Test-only bound on an OpenCode instance bring-up, in milliseconds; zero
     /// keeps the production bound.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     /// Test-only launch reply budget, in milliseconds; zero keeps the production budget.
     /// Tests whose subject is what a launch records, not how fast it replies, raise it so
     /// slow git on a loaded machine cannot turn their launch into a budget refusal.
-    #[cfg(test)]
-    pub(crate) launch_reply_budget_ms: Arc<AtomicU64>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub launch_reply_budget_ms: Arc<AtomicU64>,
     /// Counts fallback ownership reads so tests can prove durable lineage avoids them.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     prompt_target_store_read_count: Arc<AtomicUsize>,
     /// Captures cadence deferrals that must remain observable while a store read is retried.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     prompt_target_classification_skips: Arc<Mutex<Vec<String>>>,
     /// Parks ready reconcile rows in tests so overlap and join-before-return are observable.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     reconcile_tick_hold: Arc<ReconcileTickHold>,
     pub(crate) push_sender:
         Arc<crate::push_sender::PushSender<crate::push_sender::SharedPushTransport>>,
@@ -1317,7 +1270,7 @@ pub struct ManagerRuntime {
     /// Heads' `flow` calls, relayed to basal on routes opened under each
     /// head's session scope.
     /// Terminal-payload retention periods stay separate from consult compaction because they govern different data and cleanup policies.
-    pub(crate) aging_retention_config: Arc<Mutex<RetentionAgingConfig>>,
+    pub aging_retention_config: Arc<Mutex<RetentionAgingConfig>>,
     last_retention_enabled: Arc<AtomicBool>,
     /// The first recovery tick runs payload/blob aging immediately; later ticks wait ten minutes
     /// so these day-scale scans do not run on the 30-second recovery cadence.
@@ -1333,11 +1286,11 @@ pub struct ManagerRuntime {
     pool_fill_lane: Arc<tokio::sync::Semaphore>,
     /// Per-repository orphan-audit cadence and mutation triggers. This is process-local because every
     /// daemon boot intentionally audits once before switching to the ten-minute backstop.
-    pub(crate) pool_audit_state: Arc<Mutex<HashMap<String, PoolAuditState>>>,
+    pub pool_audit_state: Arc<Mutex<HashMap<String, PoolAuditState>>>,
     /// Repository discovery and launch ranking shared by pool maintenance passes.
     pool_maintenance: Arc<crate::worktree_runtime::pool_ranking::PoolMaintenanceState>,
     /// Bound for a launch that never bound a session. Default five minutes.
-    pub(crate) unbound_launch_timeout_ms: Arc<AtomicI64>,
+    pub unbound_launch_timeout_ms: Arc<AtomicI64>,
     /// Accepted-but-unreplied request tracking: every data request registers here for its
     /// handler's lifetime; a recovery-cadence ticker WARNs (with the method name) for any
     /// request unreplied past the threshold, and `manager.status` exposes the gauge. Exists
@@ -1350,10 +1303,10 @@ pub struct ManagerRuntime {
     model_fact_cache: Arc<Mutex<HashMap<(String, String), CachedModelFact>>>,
     /// Tracks session busy/idle/gone transitions for the session-liveness KV writer.
     /// Behind a Mutex so boot rehydration can install the emitter with its store.
-    pub(crate) session_liveness_emitter: Arc<Mutex<Arc<SessionLivenessEmitter>>>,
+    pub session_liveness_emitter: Arc<Mutex<Arc<SessionLivenessEmitter>>>,
     pub(crate) window_canaries: crate::runner_head_runtime::window_check::CanarySlots,
     /// Effective registry config, frozen at boot rather than changed by config writes.
-    pub(crate) projects_registry_config: Arc<Mutex<ProjectsRegistryConfig>>,
+    pub projects_registry_config: Arc<Mutex<ProjectsRegistryConfig>>,
     startup_projects_registry_config: std::sync::OnceLock<ProjectsRegistryConfig>,
     /// Wake delivery and external-event process state is private to its domain
     /// component. Transitional manager methods reach it only through named ports.
@@ -1377,14 +1330,14 @@ pub struct ManagerRuntime {
     first_recovery_pass: tokio::sync::watch::Sender<bool>,
     /// Test-only controls for the recovery cadence: a product owner forced to never finish, and
     /// counters for the phases a test must see keep running while that owner hangs.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     recovery_cadence_probe: Arc<RecoveryCadenceProbe>,
     /// Last run of the worktree inactivity-reclaim pass (ms): the pass walks every unfinalized
     /// worktree row and stats directories, so it runs at most once per WORKTREE_RECLAIM_INTERVAL_MS
     /// rather than on every recovery tick.
-    pub(crate) last_worktree_reclaim_at: Arc<AtomicI64>,
+    pub last_worktree_reclaim_at: Arc<AtomicI64>,
     artifact_prune_schedule: Arc<crate::worktree_runtime::janitor::ArtifactPruneSchedule>,
-    pub(crate) terminal_cache_state: crate::worktree_runtime::cache_timer::TerminalCacheState,
+    pub terminal_cache_state: crate::worktree_runtime::cache_timer::TerminalCacheState,
     /// Set when the next completed-delivery backfill pass must scan the whole window: at
     /// boot, and after a pass that left more work than its batch.
     delivery_backfill_due: Arc<AtomicBool>,
@@ -1395,7 +1348,7 @@ pub struct ManagerRuntime {
     /// boot has not run yet and must be eager.
     last_delivery_backfill_at: Arc<AtomicI64>,
     /// Single-flight owner for the timeout-heavy delivery-backfill host lane.
-    pub(crate) delivery_backfill_in_flight: Arc<AtomicBool>,
+    pub delivery_backfill_in_flight: Arc<AtomicBool>,
     /// Hourly throttle for the gate-off-with-pending-work WARN in `run_ask_silence_pass`.
     last_gate_off_warn_at: Arc<std::sync::atomic::AtomicI64>,
     /// In-memory throttle for the informational log after repeated idle nudges. The nudge
@@ -1404,7 +1357,7 @@ pub struct ManagerRuntime {
     /// Serializes the inactivity reclaim against a concurrent `ensure_worktree_ready`: without
     /// this, a revival could re-materialize the directory between the reclaim's staleness check
     /// and its delete, and the running worker would lose its tree.
-    pub(crate) worktree_ops_in_flight: Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
+    pub worktree_ops_in_flight: Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
     #[cfg(windows)]
     pool_load_probe: Arc<Mutex<prefrontal_process::WindowsLoadProbe>>,
     /// Per task: when worktree preparation for its first prompt started in this process and
@@ -1419,7 +1372,7 @@ pub struct ManagerRuntime {
     /// THIS instead of the store: the supervisor's probe has a hard 5s deadline and kills the
     /// module on a miss, so a health answer must never queue behind the busy single-writer store
     ///: a CPU-loaded machine turned that exact queueing into supervisor kill + reconnect storm.
-    pub(crate) health_store_snapshot: Arc<Mutex<HealthStoreSnapshot>>,
+    pub health_store_snapshot: Arc<Mutex<HealthStoreSnapshot>>,
     unshipped_settled_work_in_flight: Arc<AtomicBool>,
     /// Campaign-owned factory state stays private to its domain component.
     credential_resolver: Arc<dyn cortexkit_claustrum_client::CredentialResolver>,
@@ -1468,7 +1421,7 @@ impl ManagerRuntime {
     /// Reuse a status only while its task, session, start time and run id match,
     /// and its age is less than `TERMINAL_BACKSTOP_SILENCE_MS`.
     /// Exact optional-id equality prevents a missing id from matching a known run.
-    fn cached_broca_status(
+    pub fn cached_broca_status(
         &self,
         task: &ManagerTaskRecord,
         session_id: &str,
@@ -1501,7 +1454,7 @@ impl ManagerRuntime {
         None
     }
 
-    pub(crate) fn remember_broca_step(
+    pub fn remember_broca_step(
         &self,
         task_id: &str,
         run_id: Option<&str>,
@@ -1562,7 +1515,7 @@ impl ManagerRuntime {
         readings.remove(task_id);
     }
 
-    pub(crate) fn broca_step_for_task(
+    pub fn broca_step_for_task(
         &self,
         task_id: &str,
         run_id: Option<&str>,
@@ -2189,8 +2142,8 @@ impl ManagerRuntime {
 /// Terminal task and attempt metadata is kept; LLM attempt payloads and
 /// manager-task prompt blobs are limited. Tests change it to drive the passes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct RetentionAgingConfig {
-    pub(crate) enabled: bool,
+pub struct RetentionAgingConfig {
+    pub enabled: bool,
     pub(crate) llm_attempt_payload_days: Option<i64>,
     pub(crate) task_blob_days: Option<i64>,
     pub(crate) wake_fire_days: Option<i64>,
@@ -2232,7 +2185,7 @@ impl CoreConfigBlock {
 }
 
 /// Project the daemon-managed settings into the internal module config.
-pub(crate) fn core_module_config(config: &Value) -> Value {
+pub fn core_module_config(config: &Value) -> Value {
     let mut module_config = serde_json::Map::new();
     if let Some(remote_exec) = config.get("remote_exec").and_then(Value::as_object) {
         let forwarded: serde_json::Map<String, Value> = ["enabled", "default_demand"]
@@ -2258,7 +2211,7 @@ fn managed_module_config(view: &subc_protocol::config::ConfigView) -> Value {
     value
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn retention_aging_config_from_json(params: &Value) -> Result<RetentionAgingConfig, String> {
     let config = params.get("retention").unwrap_or(params);
     let object = config
@@ -2341,52 +2294,52 @@ fn host_queued_waiting(
 /// from SQLite). `computed_at == 0` means "no pass has run yet" (boot): report Ok with a note
 /// rather than blocking boot health on a store read.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct HealthStoreSnapshot {
-    pub(crate) writes_top: String,
-    pub(crate) waiting_on_run: i64,
-    pub(crate) computed_at: i64,
+pub struct HealthStoreSnapshot {
+    pub writes_top: String,
+    pub waiting_on_run: i64,
+    pub computed_at: i64,
     // Total counters are retained for compatibility with existing status readers.
-    pub(crate) sent_pending: i64,
-    pub(crate) outcome_unknown: i64,
-    pub(crate) sent_pending_critical: i64,
-    pub(crate) outcome_unknown_critical: i64,
-    pub(crate) sent_pending_cosmetic: i64,
-    pub(crate) outcome_unknown_cosmetic: i64,
+    pub sent_pending: i64,
+    pub outcome_unknown: i64,
+    pub sent_pending_critical: i64,
+    pub outcome_unknown_critical: i64,
+    pub sent_pending_cosmetic: i64,
+    pub outcome_unknown_cosmetic: i64,
     /// The unsettled critical intents behind the counters, with each intent's mint time: the
     /// health surface renders per-intent id + age from these (age is always computed against
     /// `created_at`, never against the snapshot time).
-    pub(crate) critical_unsettled: Vec<prefrontal_core::effects::store::UnsettledCriticalIntentRow>,
+    pub critical_unsettled: Vec<prefrontal_core::effects::store::UnsettledCriticalIntentRow>,
     /// Wakes held because their owner died and no live host serves their directory. Excluded
     /// from `critical_unsettled`: they are waiting on a host to exist, not a delivery backlog.
-    pub(crate) owner_held: Vec<prefrontal_core_store::OwnerHeldIntent>,
+    pub owner_held: Vec<prefrontal_core_store::OwnerHeldIntent>,
     /// Pi deliveries the plugin has reported as held in Pi's own queue behind a
     /// running turn. A fresh report within `HOST_QUEUED_MAX_WAIT_MS` waits for
     /// that turn, not a delivery fault, unless the recipient is now known idle.
-    pub(crate) host_queued: Vec<prefrontal_core_store::HostQueuedIntent>,
+    pub host_queued: Vec<prefrontal_core_store::HostQueuedIntent>,
     /// Intents settled within the last 10 minutes: the throughput sibling that pairs with the
     /// unsettled gauges (a gauge designed to read zero needs a neighbour that does not, else
     /// "0 critical" and "counter never wired" render identically).
-    pub(crate) settled_recent: i64,
-    pub(crate) completing: usize,
-    pub(crate) active_rooms: i64,
-    pub(crate) quarantined_rooms_24h: i64,
-    pub(crate) quarantined_pool_slots: usize,
-    pub(crate) quarantined_pending_guard_pool_slots: usize,
+    pub settled_recent: i64,
+    pub completing: usize,
+    pub active_rooms: i64,
+    pub quarantined_rooms_24h: i64,
+    pub quarantined_pool_slots: usize,
+    pub quarantined_pending_guard_pool_slots: usize,
     // The phase-entry timestamp is the durable blocked-since anchor for unsettled teardown.
-    pub(crate) memory_store_divergence_total: u64,
-    pub(crate) memory_store_divergence_active: u64,
-    pub(crate) memory_store_divergence_latest: Option<String>,
+    pub memory_store_divergence_total: u64,
+    pub memory_store_divergence_active: u64,
+    pub memory_store_divergence_latest: Option<String>,
     // The task that stayed diverged across consecutive passes, which is what
     // degrades health; `latest` may be a one-pass transient.
-    pub(crate) memory_store_divergence_persistent: Option<String>,
-    pub(crate) worktree_preservation_failures: Vec<WorktreePreservationFailureRow>,
+    pub memory_store_divergence_persistent: Option<String>,
+    pub worktree_preservation_failures: Vec<WorktreePreservationFailureRow>,
     // Owner-controlled scratch refusals are notifications, never degraded-health failures.
-    pub(crate) worktree_retention_notices: HashMap<String, String>,
-    pub(crate) worktree_skipped_untracked_notices: HashMap<String, String>,
+    pub worktree_retention_notices: HashMap<String, String>,
+    pub worktree_skipped_untracked_notices: HashMap<String, String>,
     // Terminal preservation failures to tell the owning head about once: the checkout
     // is kept without further retries, so these never degrade health either.
-    pub(crate) worktree_exhausted_notices: HashMap<String, String>,
-    pub(crate) store_error: Option<String>,
+    pub worktree_exhausted_notices: HashMap<String, String>,
+    pub store_error: Option<String>,
 }
 
 fn selected_route_model(selected: &SelectedRoute) -> Option<(String, String, Option<String>)> {
@@ -2529,7 +2482,7 @@ impl ManagerRuntime {
     }
 
     /// Full constructor with injectable consumers (test seam + config-driven wiring).
-    fn new_with_consumers(
+    pub(crate) fn new_with_consumers(
         store: Arc<AlfonsoCoreStore>,
         connection_file: PathBuf,
         sqlite_path: PathBuf,
@@ -2680,7 +2633,7 @@ impl ManagerRuntime {
                 crate::spec::hydration_enrichment::SliceHydrationEnrichment,
             )),
             consent,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             test_head_sender: Arc::new(Mutex::new(None)),
             scope_kills: worker_scope_kill::ScopeKills::new(
                 connection_file.clone(),
@@ -2726,7 +2679,7 @@ impl ManagerRuntime {
             remote_providers,
             runner_head_history_routes: Arc::new(Default::default()),
             runner_head_ports: Arc::new(Default::default()),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             runner_head_history_factory: None,
             harness_sessions: Arc::new(Mutex::new(HashMap::new())),
             broca_run_steps: Arc::new(Mutex::new(HashMap::new())),
@@ -2737,18 +2690,18 @@ impl ManagerRuntime {
             facts_boot_at: now_ms(),
             wake_probe_failures: Arc::new(Mutex::new(HashMap::new())),
             sidekick_inflight,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             scripted_session_ownership: Arc::new(Mutex::new(HashMap::new())),
             #[cfg(any(test, feature = "test-support"))]
             llm_runner_resend_log: Arc::new(Mutex::new(None)),
-            #[cfg(test)]
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
+            #[cfg(any(test, feature = "test-support"))]
             launch_reply_budget_ms: Arc::new(AtomicU64::new(0)),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             prompt_target_store_read_count: Arc::new(AtomicUsize::new(0)),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             prompt_target_classification_skips: Arc::new(Mutex::new(Vec::new())),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             reconcile_tick_hold: Arc::new(ReconcileTickHold {
                 enabled: AtomicBool::new(false),
                 released: AtomicBool::new(false),
@@ -2795,7 +2748,7 @@ impl ManagerRuntime {
             product_recovery_completed: Arc::new(Mutex::new(Vec::new())),
             cadence_panics: Arc::new(schedule_driver_contract::CadencePanicLedger::default()),
             first_recovery_pass: tokio::sync::watch::Sender::new(false),
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             recovery_cadence_probe: Arc::new(RecoveryCadenceProbe::default()),
             last_worktree_reclaim_at: Arc::new(AtomicI64::new(0)),
             artifact_prune_schedule: Arc::default(),
@@ -2817,7 +2770,7 @@ impl ManagerRuntime {
 
     // An alternate store for work-show or a fixture override belongs only to this
     // runtime view. The work state, including its locks, stays shared with the original.
-    pub(crate) fn update_core_context(
+    pub fn update_core_context(
         &mut self,
         update: impl FnOnce(&mut crate::core_context::CoreContext),
     ) {
@@ -2872,7 +2825,7 @@ impl ManagerRuntime {
         let target_is_subagent = match lineage_classification {
             Some(classification) => classification,
             None => {
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 self.prompt_target_store_read_count
                     .fetch_add(1, Ordering::Relaxed);
                 self.store
@@ -2902,7 +2855,7 @@ impl ManagerRuntime {
             error.message
         );
         eprintln!("{line}");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.prompt_target_classification_skips
             .lock()
             .expect("prompt target classification skip log poisoned")
@@ -3147,7 +3100,7 @@ impl ManagerRuntime {
         Ok(())
     }
 
-    pub(crate) async fn stamp_provider_identity(
+    pub async fn stamp_provider_identity(
         &self,
         origin_dir: &str,
     ) -> Result<ProjectStampOutcome, ManagerOpError> {
@@ -3171,7 +3124,7 @@ impl ManagerRuntime {
             })
     }
 
-    pub(crate) fn prepare_reconcile_intent_owner(
+    pub fn prepare_reconcile_intent_owner(
         &self,
         intent: &mut EffectIntent,
         now: i64,
@@ -3208,8 +3161,8 @@ impl ManagerRuntime {
 
     /// Refresh the store-derived health counters (recovery cadence). Failures are captured INTO
     /// the snapshot (surfacing as Degraded on the next probe) instead of failing the pass.
-    #[cfg(test)]
-    pub(crate) fn refresh_health_store_snapshot(&self, now: i64) {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn refresh_health_store_snapshot(&self, now: i64) {
         let tasks = self.store.list_non_terminal_tasks().ok();
         self.refresh_health_store_snapshot_from(now, tasks.as_deref());
     }
@@ -3451,7 +3404,7 @@ impl ManagerRuntime {
     }
 
     /// Persist the host-owned attachment ceiling used by `attachment.begin`.
-    pub(crate) fn set_attachments_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn set_attachments_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.attachments_runtime_set_config(params)
     }
 
@@ -4007,19 +3960,19 @@ impl ManagerRuntime {
     /// Persist and apply the operator-facing substrate routing block. Persist the
     /// unwrapped effective object so restart rehydration cannot silently parse an
     /// enveloped request as defaults.
-    pub(crate) fn set_substrate_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn set_substrate_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.llm_runner_consumer_runtime_set_substrate_config(params)
     }
 
     /// Apply the managed settings used by launches that run in a worktree.
-    pub(crate) fn set_worktrees_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn set_worktrees_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.worktree_runtime_set_worktrees_config_op(params)
     }
 
     /// Replace the retention values for a test, in the shape the removed
     /// `retention` settings block had.
-    #[cfg(test)]
-    pub(crate) fn set_retention_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_retention_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         let config = retention_aging_config_from_json(&params).map_err(ManagerOpError::invalid)?;
         *self
             .aging_retention_config
@@ -4252,7 +4205,7 @@ impl ManagerRuntime {
             .await
     }
 
-    pub(crate) fn routing_recorder(&self) -> Arc<dyn RouteCooldownRecorder> {
+    pub fn routing_recorder(&self) -> Arc<dyn RouteCooldownRecorder> {
         Arc::clone(&self.core_ctx.route_cooldown_recorder)
     }
 
@@ -4992,7 +4945,7 @@ impl ManagerRuntime {
 
     /// Core's data dir: the directory holding the store file. Prepared
     /// runner-head plans are recorded beside the store, never in a project.
-    pub(crate) fn data_dir(&self) -> Option<&std::path::Path> {
+    pub fn data_dir(&self) -> Option<&std::path::Path> {
         self.core_ctx
             .sqlite_path
             .parent()
@@ -5033,7 +4986,7 @@ impl ManagerRuntime {
         Arc::clone(&self.core_ctx.catalog_consumer)
     }
 
-    pub(crate) fn subscription_hub(&self) -> &subscription_hub::SubscriptionHub {
+    pub fn subscription_hub(&self) -> &subscription_hub::SubscriptionHub {
         &self.core_ctx.subscription_hub
     }
 
@@ -5051,7 +5004,7 @@ impl ManagerRuntime {
         report
     }
 
-    pub(crate) fn status(&self) -> Result<Value, ManagerOpError> {
+    pub fn status(&self) -> Result<Value, ManagerOpError> {
         let obs = self
             .core_ctx
             .observable
@@ -5159,7 +5112,7 @@ impl ManagerRuntime {
     /// from inside its tree), so a topology projection that only filters temp
     /// paths can list them as projects. A worktree is a checkout of a project,
     /// not a separate project.
-    pub(crate) fn is_worker_worktree_dir(directory: &str) -> bool {
+    pub fn is_worker_worktree_dir(directory: &str) -> bool {
         let normalized = directory.trim_end_matches('/');
         normalized.contains("/cortexkit/alfonso/worktrees/")
     }
@@ -5417,19 +5370,12 @@ impl ManagerRuntime {
         Ok(reply)
     }
 
-    pub(crate) fn work_surface_op(
-        &self,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
+    pub fn work_surface_op(&self, method: &str, params: Value) -> Result<Value, ManagerOpError> {
         self.work
             .task_lifecycle_work_surface_op(self.work_context().ports, method, params)
     }
 
-    pub(crate) async fn adopt_operator_launch_op(
-        &self,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
+    pub async fn adopt_operator_launch_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work.task_lifecycle_adopt_operator_launch(params).await
     }
 
@@ -5437,7 +5383,7 @@ impl ManagerRuntime {
     /// `create_session` effect to the owning provider → on a resolved sessionId, bind
     /// it (CAS) and mark the task running. The create-reconcile lost-ack
     /// recovery (session.list fallback) is the reconcile loop's job, not this op.
-    pub(crate) async fn launch(self: &Arc<Self>, params: Value) -> Result<Value, ManagerOpError> {
+    pub async fn launch(self: &Arc<Self>, params: Value) -> Result<Value, ManagerOpError> {
         let lane_id = opt_str(&params, "lane");
         let work_item_id = opt_str(&params, "workItemId")
             .or_else(|| opt_str(&params, "workItemID"))
@@ -5462,7 +5408,7 @@ impl ManagerRuntime {
         Ok(result)
     }
 
-    pub(crate) async fn materialize_pending_worktree(
+    pub async fn materialize_pending_worktree(
         &self,
         task_id: &str,
     ) -> Result<WorktreeMaterialization, WorktreeMaterializeError> {
@@ -5481,7 +5427,7 @@ impl ManagerRuntime {
     /// Diagnostic seam (e2e): force a task's persisted state token directly (simulates a
     /// crash that left a row mid-flight, e.g. `completing`, so a restart test can prove the
     /// rehydration normalization). Uses the same force_task_state recovery write.
-    pub(crate) fn force_state_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn force_state_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work.task_lifecycle_force_state_op(params)
     }
 
@@ -5511,7 +5457,7 @@ impl ManagerRuntime {
     /// `manager.get_task` returns the complete task record and can include
     /// `awaitingParent` for a blocking ask. An unknown ID returns
     /// `{ "found": false }` rather than an operation error.
-    pub(crate) fn get_task_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn get_task_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work
             .task_lifecycle_get_task_op(self.work_context().ports, params)
     }
@@ -5519,7 +5465,7 @@ impl ManagerRuntime {
     /// List tasks parented under `parentSessionId`. A paramless request preserves the original
     /// bare-array wire reply for old plugins. Supplying any list option selects the bounded envelope
     /// protocol; filtering and paging happen in SQLite before ask decoration and serialization.
-    pub(crate) fn list_tasks_for_parent_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn list_tasks_for_parent_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work.task_lifecycle_list_tasks_for_parent_op(params)
     }
 
@@ -5546,16 +5492,13 @@ impl ManagerRuntime {
     /// aborts the runner + wakes the parent), then its worktree+branch are force-removed. Mirrors
     /// TS `cancelTask({discardWorktree})` + `cancelDetachedTask` + the terminal→discard routing the
     /// consolidated `background_finalize` does.
-    pub(crate) async fn cancel_op(
-        self: &Arc<Self>,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
+    pub async fn cancel_op(self: &Arc<Self>, params: Value) -> Result<Value, ManagerOpError> {
         self.work
             .task_lifecycle_cancel_op(self.owned_work_ports(), params)
             .await
     }
 
-    async fn read_work_transcript(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub async fn read_work_transcript(&self, params: Value) -> Result<Value, ManagerOpError> {
         let session = req_str(&params, "session")?;
         let mut reply = self.work.read_session_transcript(params).await?;
         self.link_and_decorate_phone_message_turns(&session, &mut reply)?;
@@ -5568,16 +5511,13 @@ impl ManagerRuntime {
     /// detached-pending / FOLLOW-UP a terminal one. A per-task `prompts_in_flight` RAII guard rejects
     /// a concurrent second prompt. The running-claim + prompt-intent are written in ONE store tx
     /// (claim_resume / claim_follow_up) so a crash cannot leave a running task with no prompt.
-    pub(crate) async fn prompt_op(
-        self: &Arc<Self>,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
+    pub async fn prompt_op(self: &Arc<Self>, params: Value) -> Result<Value, ManagerOpError> {
         self.work
             .task_lifecycle_prompt_op(self.owned_work_ports(), params)
             .await
     }
 
-    pub(crate) fn projects_consumer(&self) -> Arc<dyn ProjectsConsumer> {
+    pub fn projects_consumer(&self) -> Arc<dyn ProjectsConsumer> {
         self.core_ctx.projects_consumer.load()
     }
 
@@ -5637,13 +5577,13 @@ impl ManagerRuntime {
         )
     }
 
-    pub(crate) fn continue_cancel_worktree_cleanup_after_abort(&self, intent: &EffectIntent) {
+    pub fn continue_cancel_worktree_cleanup_after_abort(&self, intent: &EffectIntent) {
         self.worktree_runtime_continue_cancel_worktree_cleanup_after_abort(intent)
     }
 
     /// Remove a finalized/discarded worktree off the async worker pool. The intent and result are
     /// stored in `worktree_json`, allowing the reclaim cadence to retry crashes and partial cleanup.
-    pub(crate) fn schedule_worktree_removal(
+    pub fn schedule_worktree_removal(
         &self,
         task_id: &str,
         wt: crate::worktree::TaskWorktree,
@@ -5723,18 +5663,18 @@ impl ManagerRuntime {
         self.campaign.consult.run_retention_maintenance(self, now);
     }
 
-    pub(crate) fn schedule_terminal_worktree_cache_purge(&self, task_id: &str) {
+    pub fn schedule_terminal_worktree_cache_purge(&self, task_id: &str) {
         self.worktree_runtime_schedule_terminal_worktree_cache_purge(task_id);
     }
 
-    #[cfg(test)]
-    pub(crate) async fn run_worktree_reclaim(&self, now: i64) -> WorktreeReclaimTickTelemetry {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn run_worktree_reclaim(&self, now: i64) -> WorktreeReclaimTickTelemetry {
         self.worktree_runtime_run_worktree_reclaim(now).await
     }
 
     /// Apply the user's `workers` settings. Silent-stall, unbound-launch and
     /// no-edit timers are fixed values now and keep their code defaults.
-    pub(crate) fn apply_worker_settings(&self, params: &Value) {
+    pub fn apply_worker_settings(&self, params: &Value) {
         self.work.max_depth.store(
             params["max_depth"]
                 .as_i64()
@@ -5832,7 +5772,7 @@ impl ManagerRuntime {
 
     /// Pin every task-targeted prompt, including producers that resolve recipient context
     /// independently and redrives of older recorded intents. Primary prompts stay untouched.
-    pub(crate) fn apply_worker_prompt_context(
+    pub fn apply_worker_prompt_context(
         &self,
         effect_type: &str,
         payload: &mut Value,
@@ -5856,7 +5796,7 @@ impl ManagerRuntime {
         Ok(())
     }
 
-    pub(crate) fn apply_recorded_worker_prompt_context(
+    pub fn apply_recorded_worker_prompt_context(
         &self,
         intent: &mut EffectIntent,
     ) -> Result<(), crate::effect_dispatch::DispatchError> {
@@ -5875,7 +5815,7 @@ impl ManagerRuntime {
     }
 
     /// Dispatch a durable worker effect unless its target is paused.
-    pub(crate) async fn dispatch_effect(
+    pub async fn dispatch_effect(
         &self,
         provider_id: &str,
         input: EffectDispatchInput,
@@ -5917,7 +5857,7 @@ impl ManagerRuntime {
     }
 
     /// Stores a terminal run's accumulated usage with the worker's existing durable run state.
-    pub(crate) async fn record_llm_runner_substrate_usage(
+    pub async fn record_llm_runner_substrate_usage(
         &self,
         session_id: &str,
         run_id: Option<&str>,
@@ -6129,7 +6069,7 @@ impl ManagerRuntime {
         Ok(materialized)
     }
 
-    async fn dispatch_recorded_intent_by_owner(&self, intent: &EffectIntent) {
+    pub async fn dispatch_recorded_intent_by_owner(&self, intent: &EffectIntent) {
         let mut intent = intent.clone();
         if !self.recheck_due_ask_reminder(&mut intent, now_ms(), &ReconcileBackoff::default()) {
             return;
@@ -6172,8 +6112,8 @@ impl ManagerRuntime {
         }
     }
 
-    #[cfg(test)]
-    async fn record_broca_error_cooldown(
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn record_broca_error_cooldown(
         &self,
         attempt: &LlmAttemptRecord,
         error: &Value,
@@ -6348,7 +6288,7 @@ impl ManagerRuntime {
     /// Test-only: whether the Broca run-event wake batch about to run should panic, consuming
     /// one armed panic. Only the single wake loop calls this, so the load and the decrement
     /// cannot race.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn take_injected_run_event_batch_panic(&self) -> bool {
         let armed = &self.recovery_cadence_probe.panicking_run_event_batches;
         if armed.load(Ordering::SeqCst) == 0 {
@@ -6407,7 +6347,7 @@ impl ManagerRuntime {
 
     /// The recovery cadence period: SLOW_SWEEP_MS in production, shortened by tests.
     fn recovery_cadence(&self) -> std::time::Duration {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         {
             let override_ms = self
                 .recovery_cadence_probe
@@ -6911,7 +6851,7 @@ impl ManagerRuntime {
                 );
                 phase_watch.idle();
                 let phase_started = phase_watch.enter("room_deadline_recovery");
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 {
                     let probe = &recovery_rt.recovery_cadence_probe;
                     // Only this loop decrements, so the load and the decrement cannot race.
@@ -7015,7 +6955,7 @@ impl ManagerRuntime {
                     .cadence_panics
                     .record_completed(RECOVERY_LOOP_PASS);
                 recovery_rt.first_recovery_pass.send_replace(true);
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 recovery_rt
                     .recovery_cadence_probe
                     .recovery_pass_finished
@@ -7075,7 +7015,7 @@ impl ManagerRuntime {
     /// reminder must not go out on this pass: every ask it names is resolved (it was retired),
     /// or the asks could not be read (it is retried after a backoff). A reminder that still
     /// names a pending ask is narrowed to those asks in `intent` and in the store.
-    pub(crate) fn recheck_due_ask_reminder(
+    pub fn recheck_due_ask_reminder(
         &self,
         intent: &mut EffectIntent,
         now: i64,
@@ -7207,12 +7147,12 @@ impl ManagerRuntime {
 
     /// Process one bounded page of due `sent_pending`/`outcome_unknown` intents.
     /// Route and owner checks stay serial; ready rows run under a per-provider cap.
-    pub(crate) async fn run_reconcile_tick(self: &Arc<Self>) -> usize {
+    pub async fn run_reconcile_tick(self: &Arc<Self>) -> usize {
         self.core_ctx
             .subscription_hub
             .prune_terminal_send_evidence()
             .await;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.recovery_cadence_probe
             .reconcile_ticks
             .fetch_add(1, Ordering::SeqCst);
@@ -7357,7 +7297,7 @@ impl ManagerRuntime {
                 .await;
             return 1;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         self.await_reconcile_tick_hold(&intent.owner_provider).await;
         if self
             .apply_recorded_worker_prompt_context(&mut intent)
@@ -7384,7 +7324,7 @@ impl ManagerRuntime {
     /// Park this ready row until the test releases the hold. Subscribe before
     /// counting the entry so a release cannot be missed, then re-check the flag
     /// in case the release won the race.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     async fn await_reconcile_tick_hold(&self, provider_id: &str) {
         let hold = &self.reconcile_tick_hold;
         if !hold.enabled.load(Ordering::SeqCst) {
@@ -7414,7 +7354,7 @@ impl ManagerRuntime {
     /// serving the parent session: a live Pi head registration, else the task's recorded parent
     /// host, else a live provider on the task's parent directory. With no better answer the
     /// wake's owner is kept.
-    pub(crate) fn undelivered_notice_owner(
+    pub fn undelivered_notice_owner(
         &self,
         wake: &EffectIntent,
         target: &str,
@@ -7561,7 +7501,7 @@ impl ManagerRuntime {
         let runner_sender: Arc<dyn crate::inbox::runner_head::RunnerHeadSender> = Arc::new(
             crate::runner_head_runtime::RuntimeRunnerHeadSender(Arc::clone(self)),
         );
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let runner_sender = self
             .test_head_sender
             .lock()
@@ -7717,7 +7657,7 @@ impl ManagerRuntime {
         let at = now_ms();
         // Unit fixtures can change activity within one millisecond. A refused
         // busy attempt needs a strictly newer idle observation before retry.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let at = self
             .core_ctx
             .session_activity
@@ -7734,7 +7674,7 @@ impl ManagerRuntime {
         );
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn prepare_pi_runner_head_for_tests(&self, session: &str, root: &Path) {
         use prefrontal_core_store::agent_registry::{
             AgentResidence, ResidenceHarness, ResidenceState,
@@ -7809,7 +7749,7 @@ impl ManagerRuntime {
                 native_session: session.into(),
                 project_root: root.to_string_lossy().into_owned(),
                 model: json!({"provider":"test","model":"test"}),
-                plan: crate::runtime_tests::others::inbox_runner_head_queue::builtin_head_plan(),
+                plan: crate::test_runtime::runner_heads::builtin_head_plan(),
                 plan_identity: format!("plan-{session}"),
                 host_started_at_ms: None,
                 adopted_at_ms: None,
@@ -7841,7 +7781,7 @@ impl ManagerRuntime {
             rusqlite::params![session, root.to_string_lossy(), now_ms(), candidate_project]).unwrap();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn elapse_runner_quiet_window_for_tests(&self, session: &str) {
         let head = self
             .store
@@ -7958,7 +7898,7 @@ impl ManagerRuntime {
     /// records the host's real `CanonicalStatus::Active` transition as `("busy", at)` in
     /// `session_activity_states`; a busy sample uses that time when it is available, so the
     /// durable busy clock dates the turn from when it began rather than from this pass's poll.
-    pub(crate) fn board_idle_observation_at(
+    pub fn board_idle_observation_at(
         &self,
         session_id: &str,
         is_idle: bool,
@@ -8138,7 +8078,7 @@ impl ManagerRuntime {
             .await
     }
 
-    pub(crate) async fn run_unconditional_completion_sweep(&self, now: i64) -> usize {
+    pub async fn run_unconditional_completion_sweep(&self, now: i64) -> usize {
         self.work
             .worker_liveness_run_unconditional_completion_sweep(self.work_context().ports, now)
             .await
@@ -8177,7 +8117,7 @@ impl ManagerRuntime {
     /// nudges (a `prompt_session` effect re-prompting the worker to finish); past
     /// STALL_TERMINALIZE_AFTER_MS soft-gated, terminalize it `stalled` (resumeAllowed).
     /// Activity clears the soft-gate (handled in the candidacy fold), resetting the ladder.
-    async fn run_stall_ladder(self: &Arc<Self>, now: i64) {
+    pub async fn run_stall_ladder(self: &Arc<Self>, now: i64) {
         heap_future(|| {
             self.work
                 .worker_liveness_run_stall_ladder(self.work_context().ports, now)
@@ -8191,7 +8131,7 @@ fn ask_settled(ask: &AskRequest) -> bool {
     ask.answered_at.is_some() || ask.canceled_at.is_some() || ask.auto_proceeded_at.is_some()
 }
 
-pub(crate) fn observe_run_row(run: &prefrontal_core_store::ObserveRunRecord) -> Value {
+pub fn observe_run_row(run: &prefrontal_core_store::ObserveRunRecord) -> Value {
     let detail = serde_json::from_str::<Value>(&run.detail_json).unwrap_or(Value::Null);
     let mut row = json!({
         "ordinal": run.ordinal,
@@ -8385,8 +8325,7 @@ pub(crate) mod tests {
         room_hint_resolution_probe, RetiredRoomHint, RoomHintKey, RoomHintMemberKey,
     };
     use crate::runtime_tests::consult_worktree::consult::{
-        create_runtime_consult, merge_round_with_slug_identical_subjects_fixture,
-        FakeRouteCooldownRecorder,
+        merge_round_with_slug_identical_subjects_fixture, FakeRouteCooldownRecorder,
     };
     #[test]
     fn template_datetime_notice_is_not_linked_to_phone_messages() {
@@ -8690,7 +8629,6 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::projects_consumer::ProjectsResolveResult;
-    use crate::runtime_tests::spec_campaign::gather_evidence::{assistant_message, init_git_repo};
 
     /// A CAS fence supplied as an integer string is that integer; a fence that
     /// is present but not an integer refuses by name instead of reading as
@@ -8908,17 +8846,17 @@ pub(crate) mod tests {
     }
 
     use crate::runtime_tests::lifecycle::task_lifecycle::{
-        acknowledge_inbox_notice, completion_notice, enqueue_operation_runtime, flush_inbox,
-        group_b_count, group_b_notice, group_b_text, land_group_b_notice,
-        mark_session_error_resume_delivered, mason_plan_spec, next_inbox_notice,
-        operational_notice, parent_notices, provider_retry_fixture, rearm_pending_error,
-        record_answered_parent_ask, record_pending_user_clarification_ask, register_parent_head,
-        register_parent_heads, seed_admitted_mason_plan, seed_finalize_rejection_campaign,
-        seed_running_routed_session, set_pi_head_idle, subscribe_runner_head, task_with_parent,
-        unconditional_sweep_declaration, unconditional_sweep_message, BrocaWorkerTest,
-        ACCESS_DENIED_SESSION_ERROR, CAPACITY_SESSION_ERROR, GENERIC_SESSION_ERROR,
-        WEBSOCKET_1006_SESSION_ERROR,
+        acknowledge_inbox_notice, enqueue_operation_runtime, flush_inbox, group_b_count,
+        group_b_notice, group_b_text, land_group_b_notice, next_inbox_notice,
+        record_pending_user_clarification_ask, register_parent_heads, set_pi_head_idle,
+        subscribe_runner_head,
     };
+
+    pub(crate) use crate::test_runtime::projects::{
+        runtime_with_projects_consumer, FakeProjectsConsumer,
+    };
+    pub(crate) use crate::test_runtime::runtime::{runtime, runtime_with_cooldown_recorder};
+
     crate::session_notice::session_notice_manager_tests!();
     include!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -9382,8 +9320,6 @@ pub(crate) mod tests {
     crate::bus::wake_consumer::wake_consumer_manager_tests_items!();
     crate::bus::peer_consumer::peer_consumer_manager_tests_items!();
 
-    crate::runtime_tests::runner::llm_runner_consumer::llm_runner_consumer_manager_tests_items!();
-
     fn census_effect_intent(task_id: Option<&str>, target_session: Option<&str>) -> EffectIntent {
         EffectIntent {
             effect_id: "read-collapse-census".into(),
@@ -9655,49 +9591,13 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    crate::runtime_tests::runner::worker_liveness::worker_liveness_manager_tests_helpers!();
-    crate::runtime_tests::runner::worker_liveness::worker_liveness_manager_tests_items!();
+    pub(crate) use crate::test_runtime::worker_liveness::record_worker_parent_wait_ask;
+    use crate::test_runtime::worker_liveness::{owned_runner_stall_fixture, STALL_WATCH_NOW};
 
     mod board_primary_tests;
     mod identity_read_tests;
     mod open_wait_tests;
     include!("manager_runtime/registry_placement_fixture.rs");
-
-    pub(crate) fn usage_attempt(
-        id: &str,
-        registry_context_json: Option<Value>,
-        model: Value,
-        usage_json: Option<Value>,
-    ) -> LlmAttemptRecord {
-        LlmAttemptRecord {
-            attempt_id: id.to_string(),
-            consult_id: "consult-usage".to_string(),
-            phase: ConsultPhase::Fanout,
-            round: 0,
-            subject_key: id.to_string(),
-            attempt_n: 1,
-            phase_epoch: 0,
-            input_evidence_watermark: 0,
-            send_payload_json: json!({ "model": model }).to_string(),
-            payload_digest: "digest".to_string(),
-            registry_context_json: registry_context_json.map(|value| value.to_string()),
-            usage_json: usage_json.map(|value| value.to_string()),
-            session_id: format!("session-{id}"),
-            send_id: format!("send-{id}"),
-            state: LlmAttemptState::Replied,
-            next_action_at: 0,
-            probe_attempts: 0,
-            cancel_requested_at: None,
-            cancel_grace_at: None,
-            result_ref: None,
-            rejected_text: None,
-            error_json: None,
-            late_recovery_status: None,
-            created_at: 0,
-            sent_at: Some(0),
-            settled_at: Some(1),
-        }
-    }
 
     #[test]
     fn observe_wire_previews_truncate_on_character_boundaries() {
@@ -9733,10 +9633,7 @@ pub(crate) mod tests {
         );
     }
 
-    use crate::llm_runner_consumer::LlmRunnerLineageState;
-    use prefrontal_core::manager::canonical::{
-        CanonicalMessage, CanonicalPart, StopReason, ToolCallState,
-    };
+    use prefrontal_core::manager::canonical::{CanonicalMessage, CanonicalPart, StopReason};
     use prefrontal_core_store::dev_descriptor;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -9769,61 +9666,6 @@ pub(crate) mod tests {
             findings.iter().any(|finding| finding.label == "drains"),
             "store work outside a step keeps the enclosing drains label: {findings:?}"
         );
-    }
-
-    pub(crate) fn runtime() -> Arc<ManagerRuntime> {
-        let scratch = prefrontal_test_support::ScratchDir::new("alfonso-mgr");
-        let dir = scratch.path().to_path_buf();
-        let desc = dev_descriptor(
-            "alfonso-mgr-test",
-            dir.join("store.db").to_string_lossy().to_string(),
-        );
-        let store = Arc::new(
-            prefrontal_core_store::open_migrated_for_tests(&desc)
-                .expect("open store")
-                .with_test_scratch(scratch),
-        );
-        let runtime = Arc::new(ManagerRuntime::new_with_cooldown_for_tests(
-            store,
-            dir.join("conn.json"),
-            dir.join("store.db"),
-            dir,
-            Arc::new(FakeRouteCooldownRecorder::default()),
-        ));
-        runtime.core_ctx.projects_consumer.store(Arc::new(
-            crate::task_lifecycle::launch_admission::tests::SingleRootAuthority,
-        ));
-        runtime
-    }
-
-    /// Hold the running budget of the fake project authorities used by launch fixtures.
-    pub(crate) fn hold_fixture_project_pools(
-        rt: &ManagerRuntime,
-    ) -> Vec<crate::project_worker_slots::ProjectSlot> {
-        rt.core_config_files()
-            .publish(crate::core_config::applied::fixtures::view(
-                Some(json!({"workers":{"max_running":1}})),
-                None,
-            ));
-        ["pj-single-fixture", "pj-openai-auth", "pj-foreign"]
-            .into_iter()
-            .map(|project| rt.work.project_slots.reserve(project, None).unwrap())
-            .collect()
-    }
-
-    pub(crate) fn hold_task_project_pool(
-        rt: &ManagerRuntime,
-        task: &ManagerTaskRecord,
-    ) -> crate::project_worker_slots::ProjectSlot {
-        rt.core_config_files()
-            .publish(crate::core_config::applied::fixtures::view(
-                Some(json!({"workers":{"max_running":1}})),
-                None,
-            ));
-        let project = crate::task_lifecycle::work_delivery_items::QueuedTask::from_record(task, 0)
-            .project
-            .unwrap();
-        rt.work.project_slots.reserve(&project, Some(1)).unwrap()
     }
 
     fn runtime_with_core_config(scratch: &Path) -> Arc<ManagerRuntime> {
@@ -11178,274 +11020,6 @@ pub(crate) mod tests {
                 module_ids: vec!["entorhinal".to_string()],
             })));
         assert_eq!(recorder.module_catalog_calls.load(Ordering::Relaxed), 2);
-    }
-
-    pub(crate) fn runtime_with_cooldown_recorder(
-        recorder: Arc<dyn RouteCooldownRecorder>,
-    ) -> Arc<ManagerRuntime> {
-        let scratch = prefrontal_test_support::ScratchDir::new("mgr-cd");
-        let dir = scratch.path().to_path_buf();
-        let desc = dev_descriptor(
-            "alfonso-mgr-cooldown-test",
-            dir.join("store.db").to_string_lossy().to_string(),
-        );
-        let store = Arc::new(
-            prefrontal_core_store::open_migrated_for_tests(&desc)
-                .expect("open store")
-                .with_test_scratch(scratch),
-        );
-        let runtime = Arc::new(ManagerRuntime::new_with_cooldown_for_tests(
-            store,
-            dir.join("conn.json"),
-            dir.join("store.db"),
-            dir,
-            recorder,
-        ));
-        runtime.core_ctx.projects_consumer.store(Arc::new(
-            crate::task_lifecycle::launch_admission::tests::SingleRootAuthority,
-        ));
-        runtime
-    }
-
-    /// A runtime whose routing seats `members` (route key, context window) on every
-    /// panel selection and describes each by its own catalog fact, so a consult can
-    /// select its panel and size its evidence package without a routing module.
-    pub(crate) fn runtime_with_seated_panel(
-        members: &[(&str, Option<u64>)],
-    ) -> (Arc<ManagerRuntime>, Arc<FakeRouteCooldownRecorder>) {
-        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
-        *recorder.panel_select_result.lock().unwrap() =
-            Some(Ok(crate::routing_cooldown::RouteSelectPanelResult {
-                members: members
-                    .iter()
-                    .map(|(route_key, context_window)| PanelMember {
-                        seat_variant: None,
-                        route_key: (*route_key).to_string(),
-                        prompt_params: json!({}),
-                        family: None,
-                        temperature: None,
-                        max_output_tokens: Some(64_000),
-                        context_window: *context_window,
-                    })
-                    .collect(),
-                runner_up: Vec::new(),
-                shortfall: None,
-                policy: None,
-                decision_id: "dec-test-panel".to_string(),
-            }));
-        {
-            let mut facts = recorder.model_facts_by_route.lock().unwrap();
-            for (route_key, context_window) in members {
-                facts.insert(
-                    (*route_key).to_string(),
-                    RouteModelFact {
-                        known: true,
-                        supports_vision: None,
-                        family: None,
-                        family_source: None,
-                        max_output_tokens: Some(64_000),
-                        context_window: *context_window,
-                    },
-                );
-            }
-        }
-        let runtime = runtime_with_cooldown_recorder(recorder.clone());
-        let worktree_root = runtime.core_ctx.project_root.join("worktrees");
-        std::fs::create_dir_all(&worktree_root).unwrap();
-        runtime.core_ctx.worktrees.lock().unwrap().root =
-            Some(worktree_root.to_string_lossy().into_owned());
-        (runtime, recorder)
-    }
-
-    /// A fake projects consumer used by tests for project identity, provider liveness,
-    /// and provider-stamping behavior. It records every authority entry point so
-    /// read-only projections can prove
-    /// that they did not derive an identity from retained origin metadata.
-    #[derive(Clone)]
-    pub(crate) struct FakeProjectsConsumer {
-        pub(crate) enumerate_calls: Arc<std::sync::atomic::AtomicUsize>,
-        pub(crate) resolve_calls: Arc<Mutex<Vec<String>>>,
-        pub(crate) resolve_result: Arc<Mutex<Option<ProjectsResolveResult>>>,
-        pub(crate) enumerate_result: Arc<
-            Mutex<
-                Result<
-                    crate::projects_consumer::ProjectsEnumerateResult,
-                    crate::projects_consumer::UnavailableCause,
-                >,
-            >,
-        >,
-        pub(super) stamp_calls: Arc<Mutex<Vec<PathBuf>>>,
-        pub(super) stamp_result: Arc<Mutex<ProjectStampOutcome>>,
-        /// When set, each stamp signals the first `Notify` and waits on the second before
-        /// answering, so a test can act while a registration is stamping.
-        pub(super) stamp_gate: Arc<Mutex<Option<(Arc<Notify>, Arc<Notify>)>>>,
-        pub(crate) hang_resolve: Arc<AtomicBool>,
-        pub(super) connected: Arc<AtomicBool>,
-        /// Every revalidation request: the stored id and the origin it names.
-        pub(super) revalidate_calls: Arc<Mutex<Vec<(String, Option<PathBuf>)>>>,
-        /// The answer to every revalidation request.
-        pub(super) revalidate_result:
-            Arc<Mutex<crate::projects_consumer::ProjectRevalidationOutcome>>,
-    }
-
-    impl Default for FakeProjectsConsumer {
-        fn default() -> Self {
-            Self {
-                enumerate_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
-                resolve_calls: Arc::new(Mutex::new(Vec::new())),
-                resolve_result: Arc::new(Mutex::new(None)),
-                enumerate_result: Arc::new(Mutex::new(Err(
-                    crate::projects_consumer::UnavailableCause::TargetUnavailable,
-                ))),
-                stamp_calls: Arc::new(Mutex::new(Vec::new())),
-                stamp_result: Arc::new(Mutex::new(ProjectStampOutcome::Disabled {
-                    project_id: "fake-project".to_string(),
-                })),
-                stamp_gate: Arc::new(Mutex::new(None)),
-                hang_resolve: Arc::new(AtomicBool::new(false)),
-                connected: Arc::new(AtomicBool::new(true)),
-                revalidate_calls: Arc::new(Mutex::new(Vec::new())),
-                revalidate_result: Arc::new(Mutex::new(
-                    crate::projects_consumer::ProjectRevalidationOutcome::Disabled,
-                )),
-            }
-        }
-    }
-
-    impl crate::projects_consumer::ProjectsConsumer for FakeProjectsConsumer {
-        fn enumerate<'a>(
-            &'a self,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<
-                        Output = Result<
-                            crate::projects_consumer::ProjectsEnumerateResult,
-                            crate::projects_consumer::UnavailableCause,
-                        >,
-                    > + Send
-                    + 'a,
-            >,
-        > {
-            self.enumerate_calls.fetch_add(1, Ordering::SeqCst);
-            let result = Arc::clone(&self.enumerate_result);
-            Box::pin(async move { result.lock().expect("enumerate result poisoned").clone() })
-        }
-
-        fn resolve<'a>(
-            &'a self,
-            canonical_root: &'a str,
-        ) -> std::pin::Pin<
-            Box<dyn std::future::Future<Output = Option<ProjectsResolveResult>> + Send + 'a>,
-        > {
-            let calls = Arc::clone(&self.resolve_calls);
-            let result = Arc::clone(&self.resolve_result);
-            let hang = Arc::clone(&self.hang_resolve);
-            let root = canonical_root.to_string();
-            Box::pin(async move {
-                calls.lock().expect("resolve calls poisoned").push(root);
-                if hang.load(std::sync::atomic::Ordering::Relaxed) {
-                    // Simulate a hanging consumer: sleep past the 3s budget.
-                    tokio::time::sleep(Duration::from_secs(10)).await;
-                    return None;
-                }
-                result.lock().expect("resolve result poisoned").clone()
-            })
-        }
-
-        fn stamp_project_id<'a>(
-            &'a self,
-            input_path: &'a Path,
-            _deadline: &'a crate::projects_consumer::ProjectDeadlineContext,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Result<ProjectStampOutcome, ProjectStampError>>
-                    + Send
-                    + 'a,
-            >,
-        > {
-            let calls = Arc::clone(&self.stamp_calls);
-            let outcome = self
-                .stamp_result
-                .lock()
-                .expect("stamp result poisoned")
-                .clone();
-            let path = input_path.to_path_buf();
-            let gate = self.stamp_gate.lock().expect("stamp gate poisoned").clone();
-            Box::pin(async move {
-                calls.lock().expect("stamp calls poisoned").push(path);
-                if let Some((entered, release)) = gate {
-                    entered.notify_one();
-                    release.notified().await;
-                }
-                Ok(outcome)
-            })
-        }
-
-        fn revalidate_project_id<'a>(
-            &'a self,
-            stored_project_id: &'a str,
-            origin: Option<&'a Path>,
-            _deadline: &'a crate::projects_consumer::ProjectDeadlineContext,
-        ) -> std::pin::Pin<
-            Box<
-                dyn std::future::Future<
-                        Output = crate::projects_consumer::ProjectRevalidationOutcome,
-                    > + Send
-                    + 'a,
-            >,
-        > {
-            self.revalidate_calls
-                .lock()
-                .expect("revalidate calls poisoned")
-                .push((stored_project_id.to_string(), origin.map(Path::to_path_buf)));
-            let outcome = self
-                .revalidate_result
-                .lock()
-                .expect("revalidate result poisoned")
-                .clone();
-            Box::pin(async move { outcome })
-        }
-
-        fn is_connected(&self) -> bool {
-            self.connected.load(std::sync::atomic::Ordering::Relaxed)
-        }
-    }
-
-    /// Build a runtime with a fake projects consumer injected (test seam).
-    pub(crate) fn runtime_with_projects_consumer(
-        consumer: Arc<FakeProjectsConsumer>,
-    ) -> Arc<ManagerRuntime> {
-        let scratch = prefrontal_test_support::ScratchDir::new("alfonso-mgr-projects");
-        let dir = scratch.path().to_path_buf();
-        let desc = dev_descriptor(
-            "alfonso-mgr-projects-test",
-            dir.join("store.db").to_string_lossy().to_string(),
-        );
-        let store = Arc::new(
-            prefrontal_core_store::open_migrated_for_tests(&desc)
-                .expect("open store")
-                .with_test_scratch(scratch),
-        );
-        let consumer_dyn: Arc<dyn crate::projects_consumer::ProjectsConsumer> = consumer;
-        let emitter = Arc::new(
-            crate::projects_consumer::SessionLivenessEmitter::new()
-                .with_residence_store(Arc::clone(&store)),
-        );
-        Arc::new(
-            ManagerRuntime::new_with_consumers(
-                store,
-                dir.join("conn.json"),
-                dir.join("store.db"),
-                dir,
-                Arc::new(FakeRouteCooldownRecorder::default()),
-                SharedProjectsConsumer::new(consumer_dyn),
-                Arc::new(Mutex::new(emitter)),
-                Arc::new(Mutex::new(
-                    crate::projects_consumer::ProjectsRegistryConfig::default(),
-                )),
-            )
-            .fenced_for_tests(),
-        )
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -12878,30 +12452,6 @@ pub(crate) mod tests {
 
         assert!(reply["projects"][0]["projectId"].is_null());
         assert!(consumer.resolve_calls.lock().unwrap().is_empty());
-    }
-
-    fn sqlite_total_rows(path: &Path) -> i64 {
-        let connection = rusqlite::Connection::open(path).unwrap();
-        let tables = connection
-            .prepare(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
-            )
-            .unwrap()
-            .query_map([], |row| row.get::<_, String>(0))
-            .unwrap()
-            .collect::<rusqlite::Result<Vec<_>>>()
-            .unwrap();
-        tables
-            .into_iter()
-            .map(|table| {
-                let escaped = table.replace('"', "\"\"");
-                connection
-                    .query_row(&format!("SELECT COUNT(*) FROM \"{escaped}\""), [], |row| {
-                        row.get::<_, i64>(0)
-                    })
-                    .unwrap()
-            })
-            .sum()
     }
 
     #[derive(Debug, serde::Deserialize)]
@@ -14491,95 +14041,6 @@ pub(crate) mod tests {
             );
         }
     }
-
-    /// Serves a one-module AFT tool catalog over a loopback subc socket and
-    /// points the runtime's connection file at it, so merge-gather prepares can
-    /// pass the read-tool catalog check that normally requires a live daemon.
-    pub(crate) async fn spawn_fake_aft_catalog_daemon(runtime: &ManagerRuntime) {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let key = [0x5au8; 32];
-        let daemon_id = [0x2cu8; 16];
-        let conn_json = serde_json::to_vec(&json!({
-            "schema": 1,
-            "endpoints": [{ "host": "127.0.0.1", "port": address.port() }],
-            "key": key.to_vec(),
-            "daemon_id": daemon_id.to_vec(),
-            "pid": std::process::id(),
-            "daemon_ver": "0.46.0",
-        }))
-        .unwrap();
-        std::fs::write(&runtime.core_ctx.connection_file, &conn_json).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(
-                &runtime.core_ctx.connection_file,
-                std::fs::Permissions::from_mode(0o600),
-            )
-            .unwrap();
-        }
-        tokio::spawn(async move {
-            loop {
-                let Ok((mut stream, _)) = listener.accept().await else {
-                    return;
-                };
-                tokio::spawn(async move {
-                    if subc_transport::authenticate_server(
-                        &mut stream,
-                        &key,
-                        &daemon_id,
-                        "test",
-                        Duration::from_secs(5),
-                    )
-                    .await
-                    .is_err()
-                    {
-                        return;
-                    }
-                    let modules = json!([{
-                        "module_id": "aft-fake-catalog",
-                        "control_ops": [],
-                        "roles": [{
-                            "role": "tool_provider",
-                            "identity_scope": [],
-                            "concurrency": "module_managed",
-                            "emits_push": false,
-                            "sub_supervises": false,
-                            "tools": [
-                                { "name": "read", "description": "read", "execution_mode":"pure", "schema": {"type": "object"} },
-                                { "name": "search", "description": "search", "execution_mode":"pure", "schema": {"type": "object"} },
-                            ],
-                        }],
-                    }]);
-                    let body = serde_json::to_vec(&json!({ "op":"catalog.list", "generation":1, "subc_ops":["catalog.list"], "modules": modules })).unwrap();
-                    loop {
-                        let Ok(Some(frame)) = read_frame(&mut stream).await else {
-                            return;
-                        };
-                        if frame.header.ty != FrameType::Request {
-                            continue;
-                        }
-                        let Ok(response) = Frame::build(
-                            FrameType::Response,
-                            Flags::new(false, Priority::Passive, false),
-                            0,
-                            0,
-                            frame.header.corr,
-                            body.clone(),
-                        ) else {
-                            return;
-                        };
-                        if write_frame(&mut stream, &response).await.is_err() {
-                            return;
-                        }
-                    }
-                });
-            }
-        });
-    }
 }
 
 /// The `work show` line for a consult or campaign whose drive is holding a
@@ -14649,13 +14110,6 @@ mod provider_message_tests {
 #[cfg(test)]
 mod host_scope_registration_tests;
 
-#[cfg(test)]
-mod runner_transcript_page_tests {
-    use super::*;
-
-    crate::runtime_tests::runner::llm_runner_consumer::llm_runner_consumer_manager_runner_transcript_page_tests_helpers!();
-    crate::runtime_tests::runner::llm_runner_consumer::llm_runner_consumer_manager_runner_transcript_page_tests_items!();
-}
 use prefrontal_base::manager_runtime::cadence;
 pub mod tool_provider;
 #[cfg(test)]
@@ -14751,10 +14205,10 @@ mod lock_recovery_tests {
     }
 }
 
-#[cfg(test)]
-pub(crate) use crate::spec::SPEC_DRAFT_MAX_BYTES;
-#[cfg(test)]
-pub(crate) use crate::spec::SPEC_REFIRE_RULINGS_SECTION;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::spec::SPEC_DRAFT_MAX_BYTES;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::spec::SPEC_REFIRE_RULINGS_SECTION;
 
 use crate::schedule_driver_contract::DerivedRecoveryDriver;
 
@@ -15016,7 +14470,7 @@ use prefrontal_campaign::spec::runtime::{
     SPEC_SUPERSESSION_CORRECTION_KEY,
 };
 
-#[cfg(test)]
-pub(crate) use crate::llm_runner_consumer::service_items::route_metadata_json;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::llm_runner_consumer::service_items::route_metadata_json;
 
 use crate::llm_runner_consumer::service_items::mint_uuid_like;

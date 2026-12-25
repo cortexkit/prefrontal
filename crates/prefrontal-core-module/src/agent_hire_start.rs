@@ -24,7 +24,7 @@ use crate::runner_head::PROVIDER_LATE;
 use crate::runner_head_runtime::start_plan::CONFIGURATION_CHANGED;
 use crate::runner_head_runtime::RunnerHeadStartBackend;
 
-pub(crate) const SUPERVISOR_NOTICE_FAMILY: &str = "hire_supervisor";
+pub const SUPERVISOR_NOTICE_FAMILY: &str = "hire_supervisor";
 
 mod default_pack;
 mod workspace;
@@ -99,7 +99,7 @@ impl ManagerRuntime {
         .await
     }
 
-    pub(crate) async fn finish_hire_using<F, Fut>(
+    pub async fn finish_hire_using<F, Fut>(
         &self,
         mut request: HireRequest,
         checks: &dyn HireChecks,
@@ -658,7 +658,7 @@ impl ManagerRuntime {
         }
     }
 
-    pub(crate) fn notice_hire_supervisor(
+    pub fn notice_hire_supervisor(
         &self,
         request: &HireRequest,
         agent: &str,

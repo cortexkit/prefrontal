@@ -1,12 +1,10 @@
 use super::*;
 use crate::callosum_consumer::{decode_targets_reply, PushDeviceReadResult};
-use crate::push_auth::OP_SENDER_KEY_ACK;
 use crate::push_sender::{PushFuture, PushSubmission, PushTransport};
 use crate::runtime_tests::others::push_auth::{
-    lab_phone, open_v2, test_store, Capture, ClientVaultTarget, LabVault, Roster,
-    MAC_SENDER_KEY_ID, MAC_SENDER_PK,
+    lab_phone, open_v2, Capture, ClientVaultTarget, Roster, MAC_SENDER_KEY_ID, MAC_SENDER_PK,
 };
-use prefrontal_core_store::ScratchDir;
+use crate::test_runtime::push_redispatch::{acknowledge, rig, target_of, Rig};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
@@ -15,105 +13,6 @@ mod user_notice_tests;
 
 const ASK_ID: &str = "ask_redispatch";
 const DELIVERY_KEY: &str = "ask_redispatch:revision:1:round:1";
-
-/// Refuses submissions to the targets in `refused` with a terminal error, and
-/// accepts the rest.
-#[derive(Default)]
-struct Transport {
-    capture: Capture,
-    refused: Mutex<HashSet<String>>,
-    retryable: Mutex<HashSet<String>>,
-    retryable_reply: Mutex<Option<Value>>,
-    refuse_notice_kind: std::sync::atomic::AtomicBool,
-}
-
-impl PushTransport for Transport {
-    fn submit<'a>(&'a self, submission: PushSubmission) -> PushFuture<'a, Value> {
-        let refused = self
-            .refused
-            .lock()
-            .unwrap()
-            .contains(&submission.target_x25519_pubkey_hex);
-        let retryable = self
-            .retryable
-            .lock()
-            .unwrap()
-            .contains(&submission.target_x25519_pubkey_hex);
-        let refused_kind = matches!(submission.kind, PushKind::Notice | PushKind::NoticeSummary)
-            && self.refuse_notice_kind.load(Ordering::SeqCst);
-        let retryable_reply = self.retryable_reply.lock().unwrap().clone();
-        self.capture.0.lock().unwrap().push(submission);
-        Box::pin(async move {
-            tokio::task::yield_now().await;
-            if refused_kind {
-                json!({"code":"fed_bad_request","message":"params.kind is unknown"})
-            } else if retryable {
-                retryable_reply
-                    .unwrap_or_else(|| json!({"ok":false,"retryable":true,"error":"unavailable"}))
-            } else if refused {
-                json!({"ok": false, "retryable": false, "error": "fed_bad_request"})
-            } else {
-                json!({"ok": true})
-            }
-        })
-    }
-}
-
-impl Transport {
-    fn take(&self) -> Vec<PushSubmission> {
-        std::mem::take(&mut *self.capture.0.lock().unwrap())
-    }
-}
-
-struct Rig {
-    _dir: ScratchDir,
-    manager: ManagerRuntime,
-    vault: Arc<LabVault>,
-    transport: Arc<Transport>,
-    roster: Arc<Roster>,
-}
-
-fn target_of(fingerprint: &str) -> String {
-    lab_phone(fingerprint, "", 1).target_x25519_pubkey_hex
-}
-
-async fn rig(name: &str, phones: &[(&str, &str)]) -> Rig {
-    let (dir, store) = test_store(name);
-    let path = dir.join("store.sqlite");
-    let mut manager =
-        ManagerRuntime::new_for_tests(store, dir.join("subc.json"), path, dir.join("project"));
-    let vault = LabVault::new();
-    manager.push_auth().replace_vault_for_test(vault.clone());
-    let transport = Arc::new(Transport::default());
-    // Both phones share one Callosum peer name; only fingerprints tell them apart.
-    let roster = Arc::new(Roster(Mutex::new(
-        phones
-            .iter()
-            .map(|(fingerprint, name)| lab_phone(fingerprint, name, 1))
-            .collect(),
-    )));
-    manager.configure_push_sender_transport_for_test(roster.clone(), transport.clone());
-    Rig {
-        _dir: dir,
-        manager,
-        vault,
-        transport,
-        roster,
-    }
-}
-
-async fn acknowledge(rig: &Rig, phone: &str) {
-    rig.manager
-        .push_auth()
-        .serve_phone_op(
-            OP_SENDER_KEY_ACK,
-            &json!({"keyIds": [MAC_SENDER_KEY_ID]}),
-            Some(phone),
-            1,
-        )
-        .await
-        .unwrap();
-}
 
 fn record_ask(rig: &Rig) -> prefrontal_core::ask::types::AskRequest {
     record_ask_with_urgency(rig, "normal", true)

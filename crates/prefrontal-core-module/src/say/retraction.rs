@@ -32,7 +32,7 @@ impl ManagerRuntime {
         Ok(())
     }
 
-    pub(crate) async fn dispatch_say_retractions(&self, now: i64) -> usize {
+    pub async fn dispatch_say_retractions(&self, now: i64) -> usize {
         let jobs = match self.store.due_say_retractions(now, DUE_BATCH) {
             Ok(jobs) => jobs,
             Err(error) => {

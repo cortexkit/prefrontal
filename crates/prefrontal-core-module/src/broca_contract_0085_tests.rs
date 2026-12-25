@@ -1,31 +1,8 @@
 //! Byte-for-byte serve replies from Broca's llm-runner 0.8.4 / 0.8.5 rollout.
 
+pub(crate) use crate::test_runtime::broca::contract_0085::pair;
+use crate::test_runtime::broca::contract_0085::PAIRS;
 use serde_json::Value;
-
-macro_rules! pairs {
-    ($($name:literal),+ $(,)?) => {
-        const PAIRS: &[(&str, &[u8], &[u8])] = &[$((
-            $name,
-            include_bytes!(concat!("../../../test-vectors/broca-contract-0085-v1/before/", $name)),
-            include_bytes!(concat!("../../../test-vectors/broca-contract-0085-v1/after/", $name)),
-        )),+];
-    };
-}
-
-pairs!(
-    "runner-role.describe.jsonl",
-    "runner-session.head.known-limits.jsonl",
-    "runner-session.head.unknown-limits.jsonl",
-    "runner-photo-only.send.jsonl",
-    "runner-photo-only.stored-message.jsonl",
-    "runner-media_too_large.dimension.jsonl",
-    "runner-media_too_large.bytes.jsonl",
-    "runner-media_too_large.both.jsonl",
-    "plan.senders.send.json",
-    "plan.senders.refresh.json",
-    "session.read.created_at.json",
-    "session.read.display_facts.json",
-);
 
 fn check_checksums() {
     use sha2::{Digest, Sha256};
@@ -53,11 +30,6 @@ fn check_checksums() {
 
 fn result(bytes: &[u8]) -> Value {
     cortexkit_role_llm_runner::wire::read_reply(bytes).unwrap()
-}
-
-pub(crate) fn pair(name: &str) -> (&'static [u8], &'static [u8]) {
-    let (_, before, after) = PAIRS.iter().find(|(file, _, _)| *file == name).unwrap();
-    (before, after)
 }
 
 fn check_display_facts() {

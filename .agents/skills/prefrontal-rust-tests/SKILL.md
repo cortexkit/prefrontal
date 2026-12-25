@@ -1,52 +1,50 @@
 ---
 name: Running prefrontal Rust tests
-description: How to run the right Rust tests in the prefrontal workspace from a mason worktree (targeted filters, serialized module lib, the consolidated e2e binary, fmt and census gates) and what never to run locally.
-keywords: rust test gate, cargo test, nextest, test-threads, e2e, census-drift, fmt, prefrontal-ground, prefrontal-runners, prefrontal-base, prefrontal-campaign, prefrontal-core-module, prefrontal-core-store
+description: How to run the right Rust tests in the prefrontal workspace from a mason worktree (which package holds a test, nextest filters, the end-to-end tests, format and census checks), and how to read the result.
+keywords: rust test gate, cargo test, nextest, runtime tests, prefrontal-runtime-tests, e2e, census-drift, fmt, prefrontal-ground, prefrontal-runners, prefrontal-base, prefrontal-campaign, prefrontal-core-module, prefrontal-core-store
 ---
 
 # Running prefrontal Rust tests
 
-Use this when a brief asks for "tests green" in this repo. Run the tests of what you changed; CI runs the whole suite. `README.md` lists the commands that work in a public clone and says which tests need more than that.
+Run the tests of what you changed; CI runs the whole suite. `README.md` lists the commands that work in a public clone and says which tests need more than that.
 
-## Running tests
+## Always `cargo nextest run`
 
-Use the workspace toolchain and a checkout-local target directory. Keep Cargo invocations serial.
-
-## What to run
-
-Targeted, always serialized for the module crate (its lib tests share storage):
+It starts a process per test, as CI does. With `cargo test` all tests of a program share one process, and some then fail each other over a shared folder or variable: failures that CI never sees. Run one Cargo command at a time.
 
 ```
-cargo test -q -p prefrontal-core-module --lib <filter> -- --test-threads=1
-cargo test -q -p prefrontal-core-store --lib <filter>
-cargo test -q -p prefrontal-core --lib <filter>
-cargo test -q -p prefrontal-ground --lib <filter>
-cargo test -q -p prefrontal-runners --lib <filter>
-cargo test -q -p prefrontal-base --lib <filter>
-cargo test -q -p prefrontal-campaign --lib <filter>
+cargo nextest run -p prefrontal-core-store --lib -E 'test(/inbox::/)'
 ```
 
-Whole module lib when your change is wide (about 5 minutes):
+A name in the filter is a part of the test's path; `test(/^a::b::/)` anchors it.
+
+## Which package holds the test
+
+| You changed | Run |
+|---|---|
+| `prefrontal-core`, `-core-store`, `-ground`, `-runners`, `-base` or `-campaign` | `-p <that crate> --lib` |
+| `prefrontal-core-module`, code beside its test | `-p prefrontal-core-module --lib` |
+| the program (`main.rs` and what only it holds) | `-p prefrontal-core-module --bin ck-prefrontal` |
+| anything that a test drives through a whole `ManagerRuntime` | `-p prefrontal-runtime-tests --test <group>` |
+| an operation as another program calls it | `-p prefrontal-core-module --test it` |
+
+**The runtime tests are a package of their own,** `crates/prefrontal-runtime-tests`, with one program per group: `runner`, `lifecycle`, `spec_campaign`, `consult_worktree` and `others`. Name the group, and only that one is built:
 
 ```
-cargo test -q -p prefrontal-core-module --lib -- --test-threads=1
+cargo nextest run -p prefrontal-runtime-tests --test lifecycle -E 'test(/task_lifecycle/)'
 ```
 
-Integration tests use `tests/it/main.rs`, with a module per former binary. Select a
-former suite by its module prefix rather than passing its old name to `--test`:
+In them `crate::` means the library's own module tree (`tests/library/mod.rs` explains it), so a test reads as if it stood inside `prefrontal-core-module`. A fixture that such a test shares belongs in the library's `test_runtime`. A new test goes there only if it needs the whole runtime; every other test stands beside its code.
+
+`tests/it` has a module per former test program: select it by its path, `--test it -E 'test(/^role_migration_host_prompts::/)'`. Suites that change `HOME` keep programs of their own.
+
+The end-to-end tests start a real service. Run one by name:
 
 ```
-cargo nextest run -p prefrontal-core-module --test it -E 'test(/^role_migration_host_prompts::/)'
+cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all -E 'test(<name>)'
 ```
 
-The module's real-daemon suite remains `e2e`; HOME-mutating persona and role suites
-also retain separate binaries for process isolation. Run a daemon scenario by name:
-
-```
-cargo test -q -p prefrontal-core-module --test e2e <name> -- --ignored --test-threads=1
-```
-
-Before declaring, also:
+Before you declare the work done, also:
 
 ```
 cargo fmt --all --check
@@ -55,19 +53,12 @@ python3 scripts/census-drift.py
 
 ## Reading results
 
-Gate on the `test result:` line text, not on a pipe exit code (`cargo test | grep` exits 0
-under `set -e` even when tests fail). A filter that matches zero tests prints
-`0 passed; 0 failed`: that is not green, it is a wrong filter. Filter by function name or by
-part of the module path; tests that need the whole runtime live under `runtime_tests::<group>::`.
+Green is the line `Summary [...] N tests run: N passed` with N above 0 and neither `failed` nor `timed out`. Don't judge by the exit code of a pipe. A filter that matches nothing ran nothing.
 
 ## Test stores
 
-Test helpers open SQLite through `open_migrated_for_tests` (per-binary migrated template,
-copied per test). Never call bare `AlfonsoCoreStore::open` in a test helper; it runs the
-full migration ladder (about 500 ms) per test.
+Test helpers open SQLite through `open_migrated_for_tests`, which copies a ready store. Never call bare `AlfonsoCoreStore::open` in a test helper: it runs every migration, about half a second per test.
 
-## Wire ops
+## New operations
 
-A new module wire op needs three registrations or the dispatcher answers `unknown_method`:
-the dispatch match arm, `manifest_operations` in `main.rs`, and the `ManagerRuntime::handles()`
-allowlist for manager-domain ops.
+A new operation needs three registrations, or the dispatcher answers `unknown_method`: the arm that dispatches it, `manifest_operations` in `main.rs`, and the `ManagerRuntime::handles()` list for operations of the manager.

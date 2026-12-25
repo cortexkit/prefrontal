@@ -8,7 +8,8 @@ Run every command from the worktree root. On your own computer, run one cargo co
 
 Run only the tests for what you changed, plus format and typecheck. The head runs the full suites once over several merged deliveries.
 
-- Rust: filter by test name, for example `cargo nextest run -p prefrontal-core-module --lib --bins -E 'test(/inbox::/)'`.
+- Rust: filter by test name, for example `cargo nextest run -p prefrontal-core-module --lib --bins -E 'test(/inbox::/)'`. Never `cargo test`: its tests share one process and fail each other in ways that CI never sees.
+- **The runtime tests are a package of their own,** `prefrontal-runtime-tests`, with five programs: `runner`, `lifecycle`, `spec_campaign`, `consult_worktree` and `others`. Build only the one you need: `cargo nextest run -p prefrontal-runtime-tests --test lifecycle -E 'test(/task_lifecycle/)'`. The skill `prefrontal-rust-tests` says which test lives where.
 - TypeScript: `bun test <path of the test file you touched>`. The only TypeScript left is the operator scripts under `script/` and the test-vector drivers.
 - A bug fix needs one test that would fail without the fix. Don't run it against the unfixed code to prove that unless your brief asks; name in your report the assertion that fails without the fix, and why.
 - A failure that looks unrelated: rerun that one test by its full name on the base commit. Never rerun a whole suite to show it.
@@ -50,7 +51,7 @@ A command you run on a remote Linux build server can't write, delete or rename a
 
 Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size each job by what it builds:
 
-- A job that builds the tests of `prefrontal-core-module` needs up to 20 GiB, because its compilers run side by side. Use `runon: "linux,6c,22gb"` and filter to the tests you need. With 12 GiB such a build runs out of memory, stands still, and is stopped by its time limit before the first test.
+- A job that builds the tests of `prefrontal-core-module` or `prefrontal-runtime-tests` needs up to 20 GiB, because its compilers run side by side. Use `runon: "linux,6c,22gb"` and filter to the tests you need. With 12 GiB such a build runs out of memory, stands still, and is stopped by its time limit before the first test.
 - Tests of only `prefrontal-core-store`, `prefrontal-ground`, `prefrontal-runners`, `prefrontal-base` or `prefrontal-campaign`: `runon: "linux,6c,16gb"`, all of them in one job if you changed several. Add them to a `prefrontal-core-module` job only if you need that one anyway.
 - Give every job that compiles Rust `timeout: 7200000`. A job with 12 GiB or less and a limit of an hour or less may be sent to a small overflow machine, where our builds hit the memory limit and crawl for hours.
 - Everything else (scripts, TypeScript, the small crates) fits in `runon: "linux,4c,12gb"`.
@@ -64,7 +65,7 @@ Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size 
 
 The head's batch gates. Run one only when your brief names it.
 
-- Rust unit tests: `cargo nextest run -p prefrontal-core-module --lib --bins` and `cargo nextest run -p prefrontal-core-store`. Ran when: the last line is `Summary [...] N tests run: N passed` with N > 0 and no `failed` or `timed out`.
+- Rust unit tests: `cargo nextest run -p prefrontal-core-module --lib --bins`, `cargo nextest run -p prefrontal-runtime-tests` and `cargo nextest run -p prefrontal-core-store`. Ran when: the last line is `Summary [...] N tests run: N passed` with N > 0 and no `failed` or `timed out`.
 - Persona: `cargo nextest run -p prefrontal-core-module --test persona_material_contract --test it -E 'binary(=persona_material_contract) | test(/^role_migration_host_prompts::/)'`. Ran when: a `Summary` line with N > 0 passed and none failed.
 - Core E2E (slow): `cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all --no-fail-fast`. Tests run in parallel by default; `.config/nextest.toml` keeps the few timing- and process-sensitive files serial, so don't add `-j 1`. Ran when: a `Summary` line with N > 0 passed and no `failed` or `timed out`.
 - Whole Rust gate: `bash scripts/rust-test-gate.sh` (holds a lock; one at a time). Ran when: it exits 0 and prints `gate summary: phases run=N memoized=M failed=0` with N + M > 0.

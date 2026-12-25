@@ -11,12 +11,12 @@ use crate::fetch_plan::{
 };
 use crate::manager_runtime::ManagerRuntime;
 
-pub(crate) const GUARD: &str = "key-guard";
+pub const GUARD: &str = "key-guard";
 /// Never answers what it would do.
-pub(crate) const SILENT: &str = "silent-guard";
+pub const SILENT: &str = "silent-guard";
 /// Declares the hooks of [`GUARD`] and needs [`NEEDED_GROUP`] for them.
-pub(crate) const NEEDY: &str = "needy-guard";
-pub(crate) const NEEDED_GROUP: &str = "needed_by_a_test";
+pub const NEEDY: &str = "needy-guard";
+pub const NEEDED_GROUP: &str = "needed_by_a_test";
 
 /// What both manifests ask for, and what a yes covers.
 fn hooks() -> Value {
@@ -24,7 +24,7 @@ fn hooks() -> Value {
 }
 
 /// Have the service list these modules in these states, and `others`.
-pub(crate) fn list(rt: &ManagerRuntime, modules: &[(&str, &str)], others: &[Value]) {
+pub fn list(rt: &ManagerRuntime, modules: &[(&str, &str)], others: &[Value]) {
     let entry = |(module, state): &(&str, &str)| {
         json!({"module_id":module,"state":state,"configured_enabled":*state != "disabled",
             "nonce_verified":*state == "running","hooks":hooks(),
@@ -42,7 +42,7 @@ pub(crate) fn list(rt: &ManagerRuntime, modules: &[(&str, &str)], others: &[Valu
 }
 
 /// The person allows `module` what its manifest asks for.
-pub(crate) fn allow(rt: &ManagerRuntime, module: &str) {
+pub fn allow(rt: &ManagerRuntime, module: &str) {
     rt.store
         .save_module_hook_card(module, "card", &hooks().to_string())
         .unwrap();
@@ -76,7 +76,7 @@ pub(crate) fn declare(module: &str) -> Result<StepDeclaration, PreflightError> {
 }
 
 /// Let a scripted runner run every hook the modules ask for.
-pub(crate) fn runs_hooks(description: &mut Value) {
+pub fn runs_hooks(description: &mut Value) {
     description["step_hooks"] = json!(["pre_user", "pre_tool", "post_tool", "post_assistant"]);
     description["capabilities"]
         .as_array_mut()
@@ -86,7 +86,7 @@ pub(crate) fn runs_hooks(description: &mut Value) {
 
 /// The plan has the subscriptions of the yes to [`GUARD`] and no other, and
 /// lets it replace the results of every tool of the plan.
-pub(crate) fn assert_guarded(plan: &Value) {
+pub fn assert_guarded(plan: &Value) {
     let [item] = plan["step_transform_items"].as_array().unwrap().as_slice() else {
         panic!("one module works in this session: {plan}");
     };

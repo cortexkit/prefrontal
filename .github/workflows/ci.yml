@@ -300,6 +300,8 @@ jobs:
           python3 scripts/census-drift.py
           python3 scripts/shell-exit-guard.py
           bash scripts/shell-exit-guard.test.sh
+          python3 -m unittest scripts/tests/test_test_package_features.py
+          python3 scripts/test-package-features.py
       - name: Test self-exec boundary
         run: |
           python3 -m unittest scripts/tests/test_test_self_exec.py

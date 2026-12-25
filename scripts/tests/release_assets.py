@@ -171,6 +171,26 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
             assets.verify_target(self.args(MACOS_TARGET))
         self.assertEqual(list(self.built.glob("*.sha256")), [])
 
+    def test_check_binary_refuses_a_program_built_with_test_support(self):
+        self.write_program()
+        program = self.source / BINARY
+        assets.check_binary(program, VERSION, REVISION)
+        contents = program.read_bytes()
+        for text in assets.TEST_SEAMS:
+            with self.subTest(text):
+                program.write_bytes(contents + b"# \0" + text + b"\0\n")
+                with self.assertRaisesRegex(ValueError, f"only test builds may have .{re.escape(text.decode())}"):
+                    assets.check_binary(program, VERSION, REVISION)
+
+    def test_every_test_seam_is_in_its_source_behind_the_feature(self):
+        # A reworded or removed seam would leave the check looking for nothing.
+        gate = '#[cfg(any(test, feature = "test-support"))]'
+        for text, source in assets.TEST_SEAMS.items():
+            with self.subTest(text):
+                lines = (assets.ROOT / source).read_text(encoding="utf-8").splitlines()
+                at = next(i for i, line in enumerate(lines) if f'panic!("{text.decode()}")' in line)
+                self.assertIn(gate, [line.strip() for line in lines[at - 10:at]])
+
     def test_verify_refuses_a_macos_zip_that_is_not_exactly_the_app(self):
         self.write_program()
         contents = "CortexKit.app/Contents"

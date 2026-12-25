@@ -11,14 +11,14 @@ macro_rules! worktree_removal_test_seam_items {
         /// scheduling call returns, so a test that polls the task row for a fixed number of
         /// iterations races that work and fails whenever the machine is slow. Awaiting the removal
         /// task itself waits for its real outcome, however long it takes, without a time bound.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         type WatchedWorktreeRemovals = HashMap<String, Vec<tokio::task::JoinHandle<()>>>;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         static WATCHED_WORKTREE_REMOVALS: std::sync::LazyLock<Mutex<WatchedWorktreeRemovals>> =
             std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
         /// Start collecting the removal tasks scheduled for `task_id` from now on.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub fn watch_worktree_removals_for_test(task_id: &str) {
             WATCHED_WORKTREE_REMOVALS
                 .lock()
@@ -28,7 +28,7 @@ macro_rules! worktree_removal_test_seam_items {
 
         /// Keep a scheduled removal task's handle when a test watches its task; otherwise it stays
         /// detached, exactly as in production.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         fn record_scheduled_worktree_removal(task_id: &str, removal: tokio::task::JoinHandle<()>) {
             if let Some(removals) = WATCHED_WORKTREE_REMOVALS
                 .lock()
@@ -39,14 +39,14 @@ macro_rules! worktree_removal_test_seam_items {
             }
         }
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         type TerminalCachePassHook = Arc<dyn Fn() + Send + Sync>;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub static TERMINAL_CACHE_PASS_HOOKS: std::sync::LazyLock<
             Mutex<HashMap<String, TerminalCachePassHook>>,
         > = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         fn observe_terminal_cache_pass(config: &crate::worktree::WorktreesConfig) {
             let hook = config
                 .root
@@ -57,7 +57,7 @@ macro_rules! worktree_removal_test_seam_items {
             }
         }
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         #[derive(Clone, Copy, PartialEq, Eq)]
         pub enum TerminalCachePurgeStage {
             BeforeClaim,
@@ -65,14 +65,14 @@ macro_rules! worktree_removal_test_seam_items {
             Finished,
         }
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         type TerminalCachePurgeHook = Arc<dyn Fn(TerminalCachePurgeStage) + Send + Sync>;
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub static TERMINAL_CACHE_PURGE_HOOKS: std::sync::LazyLock<
             Mutex<HashMap<String, TerminalCachePurgeHook>>,
         > = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         fn observe_terminal_cache_purge(task_id: &str, stage: TerminalCachePurgeStage) {
             let hook = TERMINAL_CACHE_PURGE_HOOKS
                 .lock()
@@ -87,7 +87,7 @@ macro_rules! worktree_removal_test_seam_items {
         /// Stop watching `task_id`, wait for every removal task scheduled for it since
         /// `watch_worktree_removals_for_test`, and return how many there were. A removal task that
         /// panicked fails the calling test.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub async fn join_watched_worktree_removals_for_test(task_id: &str) -> usize {
             let removals = WATCHED_WORKTREE_REMOVALS
                 .lock()
@@ -104,7 +104,7 @@ macro_rules! worktree_removal_test_seam_items {
         }
 
         /// Claim a task's worktree-op slot in `ops`; None when another operation holds it.
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         pub fn claim_worktree_op_slot(
             ops: &Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
             task_id: &str,

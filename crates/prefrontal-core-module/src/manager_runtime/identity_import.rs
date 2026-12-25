@@ -39,7 +39,7 @@ pub async fn run_agent_identity_zero_import(
     store: &AlfonsoCoreStore,
     relay: &dyn crate::agent_identity_relay::IdentityRelay,
 ) -> Result<(), crate::agent_registry_ops::RegistryOpError> {
-    #[cfg(any(test, feature = "fault-seams"))]
+    #[cfg(any(test, feature = "test-support", feature = "fault-seams"))]
     if !store.is_agent_identity_cut() {
         return Ok(());
     }

@@ -71,7 +71,7 @@ async fn quarantine<C: StreamCursor>(
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub(crate) static CRASH_AFTER_PLAN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -190,7 +190,7 @@ pub(crate) async fn consume_one_at<C: StreamCursor>(
         } else {
             WakeDisposition::Blocked
         };
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     if CRASH_AFTER_PLAN.with(|crash| crash.replace(false)) {
         return Err(BusError::unavailable(
             "simulated crash after wake claim before ack",

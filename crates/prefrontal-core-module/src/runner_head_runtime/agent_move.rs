@@ -198,7 +198,7 @@ pub(crate) fn new_runner_session_id() -> Result<String, rand_core::Error> {
 /// A `scope_owner_mismatch` naming a scope this module froze on the source
 /// computer is answered as [`MoveAdoption::ScopeFrozenElsewhere`], whichever
 /// of the two calls the runner refused; every other refusal fails.
-pub(crate) async fn send_moved_plan(
+pub async fn send_moved_plan(
     port: &dyn crate::runner_head::RunnerHeadPort,
     binding: &RunnerHeadBinding,
 ) -> Result<MoveAdoption, MoveError> {
@@ -466,7 +466,7 @@ impl MoveReceiver for ManagerRuntime {
     }
 }
 
-pub(crate) fn check_move_providers(
+pub fn check_move_providers(
     header: &MoveHeader,
     modules: &[Value],
 ) -> Result<std::collections::BTreeSet<String>, MoveError> {

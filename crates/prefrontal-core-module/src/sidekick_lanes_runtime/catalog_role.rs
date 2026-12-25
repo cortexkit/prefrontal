@@ -98,10 +98,10 @@ impl BrocaLanesBackend {
                         )
                         .await
                     }
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     ToolModules::Fixed(_) => {
                         lane_plan::catalog::compose(
-                            &lane_tests::lane_catalog_preflighter(),
+                            &crate::test_runtime::sidekick_lanes::lane_catalog_preflighter(),
                             &modules,
                             root,
                             lane,

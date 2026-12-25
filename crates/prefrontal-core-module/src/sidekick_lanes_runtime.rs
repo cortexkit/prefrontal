@@ -685,8 +685,9 @@ pub(crate) enum ToolModules {
     /// The daemon's `catalog.list`, read once per call.
     Daemon,
     /// A fixed module list, for tests that run without a daemon. No public
-    /// search provider is discovered.
-    #[cfg(test)]
+    /// search provider is discovered. Only this library's own tests make one.
+    #[cfg(any(test, feature = "test-support"))]
+    #[cfg_attr(not(test), allow(dead_code))]
     Fixed(Vec<Value>),
 }
 
@@ -749,7 +750,7 @@ pub(crate) struct Shared {
     suspension: Arc<std::sync::atomic::AtomicBool>,
     recovery: Result<lane_resume::Recovery, String>,
     recovering_detached: bool,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     preflight_probe: Option<Arc<recovery_read::PreflightProbe>>,
     progress: Arc<SidekickProgress>,
     initiating_agent: Option<String>,
@@ -846,7 +847,7 @@ impl BrocaLanesBackend {
                 held: catalog_hold::HeldReaders::from_recovery(&recovery),
                 recovery,
                 recovering_detached,
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 preflight_probe: None,
                 suspension,
                 routes: EphemeralRoutes::default(),
@@ -896,7 +897,7 @@ impl BrocaLanesBackend {
                         })
                         .await
                         .map_err(stage)?,
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         ToolModules::Fixed(modules) => modules.clone(),
                     };
                     let providers = match &shared.modules {
@@ -973,7 +974,7 @@ impl BrocaLanesBackend {
                             )
                             .await
                         }
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         ToolModules::Fixed(_) => Vec::new(),
                     };
                     let reader = tools_with_search(
@@ -1649,10 +1650,10 @@ impl BrocaLanesBackend {
                 )
                 .await
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             ToolModules::Fixed(_) => {
                 lane_plan::provider_items(
-                    &lane_tests::lane_catalog_preflighter(),
+                    &crate::test_runtime::sidekick_lanes::lane_catalog_preflighter(),
                     &modules,
                     root,
                     lane == Lane::Explore,
@@ -1690,7 +1691,7 @@ impl BrocaLanesBackend {
                 })
                 .await
             }
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             ToolModules::Fixed(modules) => Ok(modules.clone()),
         }
     }
@@ -2456,8 +2457,8 @@ impl SidekickReadWindow {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn check_contract_0085_head_completeness(head: &Value) {
+#[cfg(any(test, feature = "test-support"))]
+pub fn check_contract_0085_head_completeness(head: &Value) {
     let window = SidekickReadWindow {
         first: Some(1),
         next: None,

@@ -2,9 +2,9 @@
 
 mod door;
 mod files;
-pub(crate) mod incoming;
+pub mod incoming;
 mod source_prepare;
-mod source_scope;
+pub mod source_scope;
 mod stream;
 
 use std::collections::BTreeMap;
@@ -35,7 +35,7 @@ use serde_json::{json, Value};
 pub use cortexkit_role_agent_data::SERVICE_ID;
 pub use door::{EngramDoor, MoveDoor, SealedReadError};
 pub use incoming::MoveReceiver;
-pub(crate) use source_scope::MoveScopeSync;
+pub use source_scope::MoveScopeSync;
 
 // Prefrontal's participant keys data by agent ID, not by a runner session.
 const REF_KIND: &str = "agent";
@@ -190,7 +190,7 @@ pub async fn handle(
     .await
 }
 
-pub(crate) async fn handle_with_scope_sync(
+pub async fn handle_with_scope_sync(
     store: Arc<AlfonsoCoreStore>,
     door: &dyn MoveDoor,
     receiver: Option<&dyn MoveReceiver>,

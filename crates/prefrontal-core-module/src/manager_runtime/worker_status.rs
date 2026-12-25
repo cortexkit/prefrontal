@@ -5,7 +5,7 @@ use serde_json::Value;
 use std::sync::Arc;
 
 impl ManagerRuntime {
-    pub(crate) fn remember_broca_status(
+    pub fn remember_broca_status(
         &self,
         task: &ManagerTaskRecord,
         snapshot: &LlmRunnerStatusSnapshot,

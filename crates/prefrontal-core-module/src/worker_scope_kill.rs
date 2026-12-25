@@ -76,7 +76,7 @@ impl ScopeKills {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(super) fn unsupported_for_tests() -> Self {
         Self {
             port: Arc::new(Unsupported),
@@ -85,9 +85,9 @@ impl ScopeKills {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 struct Unsupported;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[async_trait::async_trait]
 impl KillScopePort for Unsupported {
     async fn catalog(&self) -> Result<Vec<Value>, String> {

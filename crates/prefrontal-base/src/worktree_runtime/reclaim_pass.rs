@@ -3,7 +3,7 @@
 #[macro_export]
 macro_rules! worktree_reclaim_pass_methods {
     () => {
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub async fn worktree_runtime_run_worktree_reclaim(&self, now: i64) -> WorktreeReclaimTickTelemetry {
         let config = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
         self.worktree_runtime_prune_container_markers(now, config).await;
@@ -164,9 +164,9 @@ pub async fn worktree_runtime_run_worktree_reclaim(&self, now: i64) -> WorktreeR
 
         log_reclaim_sweep_diagnostics(diagnostics, now);
 
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         inject_post_cache_purge_edit(&candidates);
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         inject_post_witness_transient_entry(&candidates);
 
         // One snapshot of the pool slot paths serves the first pool check of every candidate in

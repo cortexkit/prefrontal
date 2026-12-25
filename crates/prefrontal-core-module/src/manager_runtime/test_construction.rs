@@ -10,15 +10,12 @@ impl ManagerRuntime {
     pub fn fenced_for_tests(self) -> Self {
         // Unit fixtures without an AFT daemon model the pre-command-stop catalog.
         // Scope-stop tests explicitly install their advertised transport.
-        #[cfg(test)]
         let runtime = Self {
             scope_kills: worker_scope_kill::ScopeKills::unsupported_for_tests(),
             background_completion:
                 worker_background_gate::BackgroundCompletion::unsupported_for_tests(),
             ..self
         };
-        #[cfg(not(test))]
-        let runtime = self;
         let scratch = prefrontal_core_store::enable_test_ambient_root();
         let parent = runtime
             .core_ctx
@@ -48,8 +45,8 @@ impl ManagerRuntime {
             .fenced_for_tests()
     }
 
-    #[cfg(test)]
-    pub(crate) fn new_with_cooldown_for_tests(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn new_with_cooldown_for_tests(
         store: Arc<AlfonsoCoreStore>,
         connection_file: PathBuf,
         sqlite_path: PathBuf,

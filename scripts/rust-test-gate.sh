@@ -1820,7 +1820,9 @@ def module_base(path):
 roots = {}
 for package in json.load(sys.stdin)["packages"]:
     if package["name"] in packages:
-        roots[package["name"]] = Path(package["manifest_path"]).parent / "src"
+        folder = Path(package["manifest_path"]).parent
+        # A package without a library holds its tests in programs of their own.
+        roots[package["name"]] = folder / ("src" if (folder / "src").is_dir() else "tests")
 
 INNER_CFG = re.compile(r"^\s*#!\[cfg\((.*)\)\]\s*$")
 
@@ -1988,6 +1990,7 @@ lib_lane_packages=(
   prefrontal-base
   prefrontal-campaign
   prefrontal-core-module
+  prefrontal-runtime-tests
 )
 integration_lane_packages=(
   prefrontal-bus-rig
@@ -2000,6 +2003,22 @@ e2e_lane_packages=(
   prefrontal-core-module
 )
 
+# Append the target selection of the library lanes for the given packages. The
+# tests of prefrontal-runtime-tests are prefrontal-core-module's library tests
+# that need its whole runtime: five programs in a package without a library.
+append_lib_target_args() {
+  local package lib=0
+  for package in "$@"; do
+    if [ "$package" = prefrontal-runtime-tests ]; then
+      collect_nextest_test_args all "$package"
+      if [ "${#nextest_test_args[@]}" -gt 0 ]; then lane_args+=("${nextest_test_args[@]}"); fi
+    else
+      lib=1
+    fi
+  done
+  if [ "$lib" -eq 1 ]; then lane_args+=(--lib); fi
+}
+
 # Each select_*_lane sets lane_args to that lane's Cargo package and target
 # selection (the arguments its build and its run share) and fails when the
 # scope selects nothing for the lane.
@@ -2009,7 +2028,7 @@ select_lib_lane() {
   [ "${#selected_gate_packages[@]}" -gt 0 ] || return 1
   append_package_args "${selected_gate_packages[@]}"
   lane_args=("${nextest_package_args[@]}")
-  lane_args+=(--lib)
+  append_lib_target_args "${selected_gate_packages[@]}"
 }
 
 # The library tests this machine still runs when the library lane runs on the
@@ -2042,7 +2061,7 @@ select_darwin_lib_lane() {
   done
   append_package_args "${darwin_packages[@]}"
   lane_args=("${nextest_package_args[@]}")
-  lane_args+=(--lib)
+  append_lib_target_args "${darwin_packages[@]}"
 }
 
 select_integration_lane() {

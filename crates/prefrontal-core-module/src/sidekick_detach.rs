@@ -23,7 +23,7 @@ use crate::sidekick_answers::Checkout;
 use prefrontal_core_store::awaited_work::DELIVERED_RETENTION_MS;
 
 use crate::sidekick::inflight::{DetachOutcome, InflightSidekick};
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::sidekick::SIDEKICK_MAX_INLINE_TOKENS;
 
 #[path = "sidekick_artifact_retention.rs"]
@@ -279,7 +279,7 @@ pub fn sidekick_request_id_from_work_handle(handle: &str) -> Option<String> {
 }
 
 /// Cut `text` to at most `max_bytes` on a line boundary where one is near.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn leading_portion(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
         return text;
@@ -297,16 +297,12 @@ fn leading_portion(text: &str, max_bytes: usize) -> &str {
 /// The answer as the notice carries it. One over the inline ceiling is saved
 /// whole under `answer_directory` and the notice carries its beginning (where
 /// the answer states its conclusions) and the saved file's path.
-#[cfg(all(test, unix))]
-pub(crate) fn inline_or_saved_answer(
-    request_id: &str,
-    answer: &str,
-    answer_directory: &Path,
-) -> String {
+#[cfg(all(any(test, feature = "test-support"), unix))]
+pub fn inline_or_saved_answer(request_id: &str, answer: &str, answer_directory: &Path) -> String {
     inline_or_saved_answer_in_checkout(request_id, answer, answer_directory, None)
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn inline_or_saved_answer_in_checkout(
     request_id: &str,
     answer: &str,

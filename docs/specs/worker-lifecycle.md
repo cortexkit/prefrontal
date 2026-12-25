@@ -177,21 +177,21 @@ without an owner hold refuses `task_not_paused`.
 
 - A task is recorded before a create-session effect is dispatched. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
 - Events establish candidacy but do not replace fresh transcript and todo reads at completion time. (`crates/prefrontal-base/src/task_lifecycle/runtime.rs`)
-- A task cannot become completed before the current run's result snapshot is durably written. Pinned by `models_the_happy_path_through_completion_snapshot` and `specimen_a_carried_artifacts_complete_commitless_report_mutation_proof`. (`crates/prefrontal-core/src/manager/task_state.rs`, `crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
+- A task cannot become completed before the current run's result snapshot is durably written. Pinned by `models_the_happy_path_through_completion_snapshot` and `specimen_a_carried_artifacts_complete_commitless_report_mutation_proof`. (`crates/prefrontal-core/src/manager/task_state.rs`, `crates/prefrontal-runtime-tests/tests/manager_runtime/tests.rs`)
 - A follow-up run cannot reuse a prior run's result, finalize nudge, or declaration as current-run evidence. Pinned by `claim_follow_up_clears_terminal_fields_and_preserves_delivery_history` and `prior_run_cascade_is_fenced_from_follow_up_children`. (`crates/prefrontal-core-store/tests/it/manager_store.rs`)
 - Terminalization and terminal effects are one atomic store decision, and host dispatch occurs only after that decision. Pinned by `terminalize_with_intents_commits_terminal_and_intents_atomically` and `terminalize_with_intents_lost_cas_writes_no_intents`. (`crates/prefrontal-core-store/tests/it/manager_store.rs`)
 
 ### Test pins
 
 - `models_the_happy_path_through_completion_snapshot` checks pending through completed transitions, and `distinguishes_detached_pending_from_detached_running_during_recovery` checks crash states. (`crates/prefrontal-core/src/manager/task_state.rs`)
-- `dead_open_revival_remains_single_shot_per_stall_cycle` checks that a resume attempt is single-shot before terminalization. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
-- `bg_fa4e0005_completed_undeclared_shape_gets_finalize_nudge_mutation_proof` checks the committed but undeclared nudge arm. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
-- `committed_undeclared_holds_the_nudge_while_the_declaration_streams` checks sustained quiet before finalization nudging. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
-- `specimen_a_carried_artifacts_complete_commitless_report_mutation_proof` checks commitless completion for changes under settlement-carried roots. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
+- `dead_open_revival_remains_single_shot_per_stall_cycle` checks that a resume attempt is single-shot before terminalization. (`crates/prefrontal-runtime-tests/tests/manager_runtime/tests.rs`)
+- `bg_fa4e0005_completed_undeclared_shape_gets_finalize_nudge_mutation_proof` checks the committed but undeclared nudge arm. (`crates/prefrontal-runtime-tests/tests/manager_runtime/tests.rs`)
+- `committed_undeclared_holds_the_nudge_while_the_declaration_streams` checks sustained quiet before finalization nudging. (`crates/prefrontal-runtime-tests/tests/manager_runtime/tests.rs`)
+- `specimen_a_carried_artifacts_complete_commitless_report_mutation_proof` checks commitless completion for changes under settlement-carried roots. (`crates/prefrontal-runtime-tests/tests/manager_runtime/tests.rs`)
 - `carried_artifacts_with_tracked_dirt_still_require_a_commit` checks that carried artifacts combined with tracked source dirt still require a commit. (`crates/prefrontal-runners/src/finalization_contract.rs`)
-- `specimen_b_explore_terminal_output_observed_completes_with_final_text_mutation_proof` checks terminal-output completion for an explore worker. (`crates/prefrontal-core-module/src/runtime_tests/runner/worker_liveness.rs`)
-- `renudge_groups_by_parent_and_debounces` checks parent-question reminder grouping. `renudge_keeps_the_stored_parent_worker_pending_until_receipt` checks durable delivery tracking until receipt. (`crates/prefrontal-core-module/src/runtime_tests/lifecycle/task_lifecycle.rs`, named tests)
-- `websocket_1006_session_error_auto_resumes_in_place` and `transport_errors_exhaust_after_two_resumes_and_wake_honestly` check transport auto-resume and its bound. (`crates/prefrontal-core-module/src/runtime_tests/lifecycle/task_lifecycle.rs`)
+- `specimen_b_explore_terminal_output_observed_completes_with_final_text_mutation_proof` checks terminal-output completion for an explore worker. (`crates/prefrontal-runtime-tests/tests/manager_runtime/tests.rs`)
+- `renudge_groups_by_parent_and_debounces` checks parent-question reminder grouping. `renudge_keeps_the_stored_parent_worker_pending_until_receipt` checks durable delivery tracking until receipt. (`crates/prefrontal-runtime-tests/tests/runtime_tests/lifecycle/task_lifecycle.rs`, named tests)
+- `websocket_1006_session_error_auto_resumes_in_place` and `transport_errors_exhaust_after_two_resumes_and_wake_honestly` check transport auto-resume and its bound. (`crates/prefrontal-runtime-tests/tests/runtime_tests/lifecycle/task_lifecycle.rs`)
 - `claim_follow_up_clears_terminal_fields_and_preserves_delivery_history` checks terminal revival, and `prior_run_cascade_is_fenced_from_follow_up_children` checks run-scoped child ownership. (`crates/prefrontal-core-store/tests/it/manager_store.rs`)
 - `terminalize_with_intents_commits_terminal_and_intents_atomically` and `terminalize_with_intents_lost_cas_writes_no_intents` check the terminal effect-intent transaction. (`crates/prefrontal-core-store/tests/it/manager_store.rs`)
 

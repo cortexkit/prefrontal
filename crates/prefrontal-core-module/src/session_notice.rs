@@ -1024,7 +1024,7 @@ impl ManagerRuntime {
         })
     }
 
-    pub(crate) async fn deliver_tool_permission_notices(self: &Arc<Self>) {
+    pub async fn deliver_tool_permission_notices(self: &Arc<Self>) {
         // The periodic drains also retain failed-stream recovery futures.
         // Heap-allocate permission delivery so adding another drain cannot push
         // their combined poll frames past a Tokio worker's stack limit.
