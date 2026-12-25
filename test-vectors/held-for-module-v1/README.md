@@ -28,3 +28,5 @@ Record the samples again:
 ```sh
 UPDATE_HELD_FOR_MODULE_VECTORS=1 cargo nextest run --locked -p prefrontal-core-module --bin ck-prefrontal -E 'test(a_fonso_held_for_a_module_shows_it_in_the_fleet_and_in_the_details)'
 ```
+
+Then renew the checksum here with `shasum -a 256 samples.json > SHA256SUMS`.
