@@ -128,6 +128,9 @@ jobs:
             runner: windows-11-arm
             rust_target: aarch64-pc-windows-msvc
     env:
+      # The Mac runner has 7 GB of memory, and three of our large crates together
+      # need 11: with a compiler per processor it swaps for half an hour.
+      CARGO_BUILD_JOBS: ${{ matrix.target == 'darwin-arm64' && '2' || '4' }}
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
       RELEASE_VERSION: ${{ needs.verify.outputs.version }}
