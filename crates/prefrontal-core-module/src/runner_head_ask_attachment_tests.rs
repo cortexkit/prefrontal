@@ -310,6 +310,7 @@ async fn attachment_other_types_and_unreadable_pictures_are_refused() {
             "only text and images can be read here.",
         ),
         ("png", "image/png", "it couldn't be read as a picture."),
+        ("webp", "image/webp", "it couldn't be read as a picture."),
     ] {
         let path = f.head.route_origin_path.join(format!("draft.{extension}"));
         std::fs::write(&path, b"broken").unwrap();
@@ -331,27 +332,103 @@ async fn attachment_other_types_and_unreadable_pictures_are_refused() {
 }
 
 #[tokio::test]
-async fn attachment_gif_and_webp_pass_through_only_inside_the_picture_budget() {
+async fn attachment_gif_passes_through_only_inside_the_picture_budget() {
     use base64::engine::general_purpose::STANDARD;
 
     let f = Fixture::new(&["ask"]).await;
     let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
     let route = f.bind(&mut module, RUNNER, 960).await;
-    for (extension, fixture) in [
-        (
-            "gif",
-            "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
-        ),
-        (
-            "webp",
-            "UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA",
-        ),
+    let extension = "gif";
+    let mime = format!("image/{extension}");
+    let path = f.head.route_origin_path.join(format!("draft.{extension}"));
+    let mut bytes = STANDARD
+        .decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+        .unwrap();
+    std::fs::write(&path, &bytes).unwrap();
+    let ask = file_ask(&mut module, route, &path).await;
+    let (_, result) = call(
+        &mut module,
+        route,
+        "ask",
+        read_args(&ask, &current(&f, &ask)),
+    )
+    .await;
+    let image = image_part(&result);
+    assert_eq!(image["mimeType"], mime);
+    assert_eq!(image["data"], STANDARD.encode(&bytes));
+
+    bytes.resize(2 * 1024 * 1024 + 1, 0);
+    std::fs::write(&path, &bytes).unwrap();
+    let (_, updated) = call(
+        &mut module,
+        route,
+        "ask",
+        json!({
+            "action":"update", "id":ask, "attachments":[{"title":"Draft", "path":path}]
+        }),
+    )
+    .await;
+    assert_eq!(updated["isError"], false, "{updated}");
+    let (_, result) = call(
+        &mut module,
+        route,
+        "ask",
+        read_args(&ask, &current(&f, &ask)),
+    )
+    .await;
+    assert_eq!(result["errorCode"], "invalid_request", "{result}");
+    assert_eq!(
+        result["structuredContent"]["message"],
+        format!(
+            "Draft is a {mime} file of {} bytes; that's too large to read here.",
+            bytes.len(),
+        )
+    );
+    module.shutdown().await;
+}
+
+fn webp_image(width: u32, height: u32, with_alpha: bool) -> Vec<u8> {
+    use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
+    let image = if with_alpha {
+        DynamicImage::ImageRgba8(ImageBuffer::from_fn(width, height, |x, _| {
+            if x < width / 2 {
+                Rgba([0, 0, 0, 0])
+            } else {
+                Rgba([200, 40, 40, 255])
+            }
+        }))
+    } else {
+        DynamicImage::ImageRgb8(ImageBuffer::from_fn(width, height, |x, y| {
+            Rgb([(x % 251) as u8, (y % 239) as u8, ((x + y) % 233) as u8])
+        }))
+    };
+    let mut bytes = Vec::new();
+    image
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::WebP,
+        )
+        .unwrap();
+    bytes
+}
+
+#[tokio::test]
+async fn webp_attachments_read_as_images_and_large_webp_is_shown_smaller() {
+    use base64::engine::general_purpose::STANDARD;
+
+    let f = Fixture::new(&["ask"]).await;
+    let path = f.head.route_origin_path.join("shot.webp");
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, RUNNER, 960).await;
+
+    // Small WebP with and without alpha passes through unchanged with image/webp.
+    for (file_name, original) in [
+        ("shot.webp", webp_image(64, 32, false)),
+        ("alpha-shot.webp", webp_image(48, 24, true)),
     ] {
-        let mime = format!("image/{extension}");
-        let path = f.head.route_origin_path.join(format!("draft.{extension}"));
-        let mut bytes = STANDARD.decode(fixture).unwrap();
-        std::fs::write(&path, &bytes).unwrap();
-        let ask = file_ask(&mut module, route, &path).await;
+        let shot_path = f.head.route_origin_path.join(file_name);
+        std::fs::write(&shot_path, &original).unwrap();
+        let ask = file_ask(&mut module, route, &shot_path).await;
         let (_, result) = call(
             &mut module,
             route,
@@ -360,36 +437,95 @@ async fn attachment_gif_and_webp_pass_through_only_inside_the_picture_budget() {
         )
         .await;
         let image = image_part(&result);
-        assert_eq!(image["mimeType"], mime);
-        assert_eq!(image["data"], fixture);
-
-        bytes.resize(2 * 1024 * 1024 + 1, 0);
-        std::fs::write(&path, &bytes).unwrap();
-        let (_, updated) = call(
-            &mut module,
-            route,
-            "ask",
-            json!({
-                "action":"update", "id":ask, "attachments":[{"title":"Draft", "path":path}]
-            }),
-        )
-        .await;
-        assert_eq!(updated["isError"], false, "{updated}");
-        let (_, result) = call(
-            &mut module,
-            route,
-            "ask",
-            read_args(&ask, &current(&f, &ask)),
-        )
-        .await;
-        assert_eq!(result["errorCode"], "invalid_request", "{result}");
+        assert_eq!(image["mimeType"], "image/webp");
+        assert_eq!(image["data"], STANDARD.encode(&original));
         assert_eq!(
-            result["structuredContent"]["message"],
-            format!(
-                "Draft is a {mime} file of {} bytes; that's too large to read here.",
-                bytes.len(),
-            )
+            reply_text(&result),
+            format!("Draft · image/webp · {} bytes", original.len())
         );
     }
+
+    // A large WebP over the 2 MiB picture budget is decoded and shown smaller.
+    let mut pattern = 7u32;
+    let rgb: Vec<u8> = (0..1_200 * 1_100 * 3)
+        .map(|_| {
+            pattern = pattern.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (pattern >> 24) as u8
+        })
+        .collect();
+    let large = {
+        let image = image::DynamicImage::ImageRgb8(
+            image::ImageBuffer::from_raw(1_200, 1_100, rgb).unwrap(),
+        );
+        let mut bytes = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut bytes),
+                image::ImageFormat::WebP,
+            )
+            .unwrap();
+        bytes
+    };
+    assert!(large.len() > 2 * 1024 * 1024, "{}", large.len());
+    std::fs::write(&path, &large).unwrap();
+    let ask = file_ask(&mut module, route, &path).await;
+    let (_, result) = call(
+        &mut module,
+        route,
+        "ask",
+        read_args(&ask, &current(&f, &ask)),
+    )
+    .await;
+    let image = image_part(&result);
+    assert_eq!(image["mimeType"], "image/jpeg");
+    let rendered = STANDARD.decode(image["data"].as_str().unwrap()).unwrap();
+    assert!(rendered.len() <= 2 * 1024 * 1024);
+    assert_eq!(
+        image::guess_format(&rendered).ok(),
+        Some(image::ImageFormat::Jpeg)
+    );
+    let rendered = image::load_from_memory(&rendered).unwrap();
+    assert!(rendered.width() < 1_200 && rendered.height() < 1_100);
+    assert!(!rendered.color().has_alpha());
+    assert_eq!(
+        reply_text(&result),
+        format!(
+            "Draft · image/webp · {} bytes. Shown smaller: {}×{} instead of 1200×1100.",
+            large.len(),
+            rendered.width(),
+            rendered.height(),
+        )
+    );
+
+    // A truncated WebP with a valid-looking RIFF/WEBP header is refused cleanly.
+    let truncated = &large[..32];
+    std::fs::write(&path, truncated).unwrap();
+    let (_, updated) = call(
+        &mut module,
+        route,
+        "ask",
+        json!({
+            "action":"update", "id":ask, "attachments":[{"title":"Draft", "path":path}]
+        }),
+    )
+    .await;
+    assert_eq!(updated["isError"], false, "{updated}");
+    let (_, refused) = call(
+        &mut module,
+        route,
+        "ask",
+        read_args(&ask, &current(&f, &ask)),
+    )
+    .await;
+    assert_eq!(refused["errorCode"], "invalid_request", "{refused}");
+    let mime = "image/webp";
+    assert_eq!(
+        refused["structuredContent"]["message"],
+        format!(
+            "Draft is a {mime} file of {} bytes; it couldn't be read as a picture.",
+            truncated.len()
+        )
+    );
+
     module.shutdown().await;
 }

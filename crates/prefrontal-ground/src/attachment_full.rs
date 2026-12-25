@@ -1,7 +1,9 @@
 use std::io::{BufRead, Cursor, Seek};
 use std::path::{Path, PathBuf};
 
-use image::{codecs::jpeg::JpegEncoder, imageops::FilterType, ImageFormat, ImageReader};
+use image::{
+    codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, ImageFormat, ImageReader,
+};
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 
@@ -9,7 +11,7 @@ pub const MAX_LONG_EDGE: u32 = 2048;
 // Fed accepts a 16 MiB logical call-frame body and splits it across Noise records. Keeping raw
 // bytes below 11 MiB leaves base64 and the JSON envelope safely inside that logical-frame policy.
 pub const MAX_OUTPUT_BYTES: usize = 11 * 1024 * 1024;
-/// JPEG quality for oversized non-PNG originals that must be re-encoded to fit the byte cap.
+/// JPEG quality for re-encoded originals that do not keep PNG and must fit the byte cap.
 const BOUNDED_JPEG_QUALITY: u8 = 88;
 /// Safety margin applied on top of the byte-ratio estimate when an encode is still over the cap.
 /// Encoded size only roughly follows pixel count, so each retry aims 10% below the estimate; an
@@ -88,13 +90,19 @@ pub fn parse_reference(params: &Value) -> Result<AttachmentReference, String> {
     })
 }
 
+/// Format for a re-encoded image: a PNG stays lossless PNG, and any picture with an alpha
+/// channel becomes PNG so transparency survives and the JPEG encoder never sees alpha.
+pub(crate) fn keeps_png(format: ImageFormat, image: &DynamicImage) -> bool {
+    format == ImageFormat::Png || image.color().has_alpha()
+}
+
 /// Bound an original for deliberate full-resolution viewing. Small images pass through byte-for-byte
 /// unless their base64 form would exceed the Fed logical-frame policy. The reported MIME and the
 /// output codec follow the format detected from the bytes, never the caller's label or file name:
-/// a provider rejects an image whose declared media type disagrees with its bytes. Oversized PNGs
-/// remain PNG because replacing a lossless source with JPEG would irreversibly add artifacts (and
-/// PNG is the only enabled decoder that carries alpha, so the JPEG encoder never sees an alpha
-/// channel); other supported raster sources are resized and JPEG-encoded.
+/// a provider rejects an image whose declared media type disagrees with its bytes. A fitting WebP
+/// passes through as `image/webp`. An original that must shrink becomes PNG when it is a PNG or has
+/// alpha (lossless for PNG, and JPEG never receives an alpha channel); other supported raster
+/// sources such as JPEG and non-alpha WebP are resized and JPEG-encoded.
 pub fn encode_full(
     bytes: &[u8],
     source_mime: Option<&str>,
@@ -174,13 +182,13 @@ fn encode(
     } else {
         decoded.thumbnail(MAX_LONG_EDGE, MAX_LONG_EDGE)
     };
-    let preserve_png = detected_format == ImageFormat::Png;
+    let keep_png = keeps_png(detected_format, &decoded);
     // Every retry resamples the long-edge-bounded image once, so quality does not degrade
     // through a chain of repeated Lanczos passes.
     let mut resized: Option<image::DynamicImage> = None;
     loop {
         let candidate = resized.as_ref().unwrap_or(&bounded);
-        let (encoded, mime) = if preserve_png {
+        let (encoded, mime) = if keep_png {
             let mut encoded = Vec::new();
             candidate
                 .write_to(&mut Cursor::new(&mut encoded), ImageFormat::Png)
@@ -188,8 +196,9 @@ fn encode(
             (encoded, "image/png")
         } else {
             let mut encoded = Vec::new();
+            let rgb = candidate.to_rgb8();
             JpegEncoder::new_with_quality(&mut encoded, BOUNDED_JPEG_QUALITY)
-                .encode_image(candidate)
+                .encode_image(&rgb)
                 .map_err(|error| format!("could not encode bounded JPEG: {error}"))?;
             (encoded, "image/jpeg")
         };
@@ -334,7 +343,7 @@ fn format_hint(source_mime: Option<&str>, source_name: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{DynamicImage, ImageBuffer, Rgb};
+    use image::{DynamicImage, ImageBuffer, Rgb, Rgba};
     use prefrontal_core_store::CreateAttachmentUpload;
     use sha2::{Digest, Sha256};
 
@@ -444,27 +453,188 @@ mod tests {
             let result = encode_full(&diagram, label, None).unwrap();
             assert_eq!(result.mime, "image/png", "label {label:?}");
         }
-
-        // GIF and WebP magic bytes are recognised, but no decoder for them is built in, so such
-        // originals are refused rather than passed through under an unknown media type.
-        for bytes in [
-            &b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"[..],
-            b"RIFF\x1a\x00\x00\x00WEBPVP8L",
-        ] {
-            let error = encode_full(bytes, None, None).unwrap_err();
-            assert!(error.contains("unsupported image format"), "{error}");
+        for webp in [webp_rgb(64, 32), webp_rgba(64, 32)] {
+            for (label, name) in [
+                (Some("image/png"), Some("shot.png")),
+                (Some("image/jpeg"), Some("shot.jpg")),
+                (None, None),
+            ] {
+                let result = encode_full(&webp, label, name).unwrap();
+                assert_eq!(result.mime, "image/webp", "label {label:?}");
+                assert_eq!(result.bytes, webp);
+                assert!(!result.bounded);
+                assert_eq!((result.width, result.height), (64, 32));
+            }
         }
+
+        // GIF magic is recognised, but no GIF decoder is built in, so GIF originals
+        // are refused rather than decoded or passed through.
+        let gif = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;";
+        let error = encode_full(gif, None, None).unwrap_err();
+        assert!(error.contains("unsupported image format"), "{error}");
     }
 
-    /// The output policy assumes only PNG and JPEG can be decoded: PNG is then the only source
-    /// with alpha (and stays PNG), and every decoded format has a provider-accepted media type.
-    /// Enabling another decoder (GIF, WebP, ...) must revisit alpha handling before JPEG encoding.
+    /// Built-in decoders are PNG, JPEG and WebP. Alpha routing keeps PNG and any
+    /// alpha-carrying source on PNG, so the JPEG encoder never sees alpha.
     #[test]
-    fn only_png_and_jpeg_decoders_are_enabled() {
+    fn png_jpeg_and_webp_decoders_are_enabled() {
         let readable: Vec<ImageFormat> = ImageFormat::all()
             .filter(|format| format.reading_enabled())
             .collect();
-        assert_eq!(readable, vec![ImageFormat::Jpeg, ImageFormat::Png]);
+        assert_eq!(
+            readable,
+            vec![ImageFormat::Jpeg, ImageFormat::Png, ImageFormat::WebP]
+        );
+    }
+
+    fn webp_rgb(width: u32, height: u32) -> Vec<u8> {
+        let image = DynamicImage::ImageRgb8(ImageBuffer::from_fn(width, height, |x, y| {
+            Rgb([(x % 251) as u8, (y % 239) as u8, ((x + y) % 233) as u8])
+        }));
+        let mut bytes = Vec::new();
+        image
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::WebP)
+            .unwrap();
+        bytes
+    }
+
+    fn webp_rgba(width: u32, height: u32) -> Vec<u8> {
+        let image = DynamicImage::ImageRgba8(ImageBuffer::from_fn(width, height, |x, _| {
+            if x < width / 2 {
+                Rgba([0, 0, 0, 0])
+            } else {
+                Rgba([200, 40, 40, 255])
+            }
+        }));
+        let mut bytes = Vec::new();
+        image
+            .write_to(&mut Cursor::new(&mut bytes), ImageFormat::WebP)
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn webp_full_view_resizes_by_alpha_and_format() {
+        let opaque = webp_rgb(2_400, 1_200);
+        let result = encode_full(&opaque, Some("image/webp"), Some("wide.webp")).unwrap();
+        assert!(result.bounded);
+        assert_eq!((result.width, result.height), (2_048, 1_024));
+        assert_eq!(result.mime, "image/jpeg");
+        assert!(result.bytes.len() <= MAX_OUTPUT_BYTES);
+        let decoded = image::load_from_memory(&result.bytes).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (2_048, 1_024));
+        assert!(!decoded.color().has_alpha());
+
+        let alpha = webp_rgba(2_400, 1_200);
+        for (label, name) in [
+            (Some("image/webp"), Some("wide.webp")),
+            (Some("image/jpeg"), Some("misleading.jpg")),
+        ] {
+            let result = encode_full(&alpha, label, name).unwrap();
+            assert!(result.bounded);
+            assert_eq!((result.width, result.height), (2_048, 1_024));
+            assert_eq!(result.mime, "image/png");
+            assert!(result.bytes.len() <= MAX_OUTPUT_BYTES);
+            let decoded = image::load_from_memory(&result.bytes).unwrap().to_rgba8();
+            assert_eq!(decoded.get_pixel(0, 0)[3], 0, "transparent pixel kept");
+            assert_eq!(decoded.get_pixel(decoded.width() - 1, 0)[3], 255);
+        }
+    }
+
+    #[test]
+    fn webp_byte_budget_shrinks_without_sending_alpha_to_jpeg() {
+        let noisy_rgb = DynamicImage::ImageRgb8(ImageBuffer::from_fn(600, 500, |x, y| {
+            let noise = ((x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) >> 8) as u8;
+            Rgb([noise, noise.wrapping_mul(31), noise.wrapping_add(97)])
+        }));
+        let mut opaque = Vec::new();
+        noisy_rgb
+            .write_to(&mut Cursor::new(&mut opaque), ImageFormat::WebP)
+            .unwrap();
+        let cap = 32 * 1024;
+        assert!(opaque.len() > cap, "byte-heavy WebP exceeds cap");
+        let (encoded, source_dims) =
+            encode_with_byte_budget(Cursor::new(&opaque), opaque.len(), cap).unwrap();
+        assert!(encoded.bounded);
+        assert_eq!(source_dims, (600, 500));
+        assert_eq!(encoded.mime, "image/jpeg");
+        assert!(encoded.bytes.len() <= cap);
+        let decoded = image::load_from_memory(&encoded.bytes).unwrap();
+        assert!(!decoded.color().has_alpha());
+
+        let alpha_image = DynamicImage::ImageRgba8(ImageBuffer::from_fn(600, 500, |x, y| {
+            let noise = ((x.wrapping_mul(73_856_093) ^ y.wrapping_mul(19_349_663)) >> 8) as u8;
+            Rgba([
+                noise,
+                noise.wrapping_mul(31),
+                noise.wrapping_add(97),
+                if x % 3 == 0 { 128 } else { 255 },
+            ])
+        }));
+        let mut alpha = Vec::new();
+        alpha_image
+            .write_to(&mut Cursor::new(&mut alpha), ImageFormat::WebP)
+            .unwrap();
+        assert!(alpha.len() > cap, "byte-heavy alpha WebP exceeds cap");
+        let (encoded, _) = encode_with_byte_budget(Cursor::new(&alpha), alpha.len(), cap).unwrap();
+        assert!(encoded.bounded);
+        assert_eq!(encoded.mime, "image/png");
+        assert!(encoded.bytes.len() <= cap);
+        assert!(image::load_from_memory(&encoded.bytes)
+            .unwrap()
+            .color()
+            .has_alpha());
+    }
+
+    #[test]
+    fn broken_and_truncated_webp_full_view_are_refused_not_passed_through() {
+        let source = webp_rgb(128, 96);
+        let truncated = &source[..32];
+        let inputs: [&[u8]; 5] = [
+            b"RIFF\x04\x00\x00\x00WEBP",
+            b"RIFF\xff\xff\xff\xffWEBP",
+            b"RIFF\x1a\x00\x00\x00WEBPVP8L\x2f\xff",
+            b"RIFF\x1a\x00\x00\x00WEBPVP8 \x00\x00\x00",
+            truncated,
+        ];
+        for input in inputs {
+            let error = encode_full(input, Some("image/webp"), Some("bad.webp")).unwrap_err();
+            assert!(error.contains("unsupported image format"), "{error}");
+            assert!(encode_with_byte_budget(Cursor::new(input), input.len(), 1024).is_err());
+        }
+    }
+
+    #[test]
+    fn animated_webp_full_view_passes_through_or_shrinks_first_frame() {
+        let small_first =
+            DynamicImage::ImageRgb8(ImageBuffer::from_pixel(64, 40, Rgb([10, 30, 200])));
+        let small_second =
+            DynamicImage::ImageRgb8(ImageBuffer::from_pixel(64, 40, Rgb([240, 10, 10])));
+        let small_animated =
+            crate::attachment_thumbnail::animated_webp_fixture(&small_first, &small_second);
+        let passthrough =
+            encode_full(&small_animated, Some("image/webp"), Some("anim.webp")).unwrap();
+        assert!(!passthrough.bounded);
+        assert_eq!(passthrough.mime, "image/webp");
+        assert_eq!(passthrough.bytes, small_animated);
+
+        let first =
+            DynamicImage::ImageRgb8(ImageBuffer::from_pixel(2_400, 1_200, Rgb([10, 30, 200])));
+        let second =
+            DynamicImage::ImageRgb8(ImageBuffer::from_pixel(2_400, 1_200, Rgb([240, 10, 10])));
+        let animated = crate::attachment_thumbnail::animated_webp_fixture(&first, &second);
+        let bounded = encode_full(&animated, Some("image/webp"), Some("anim.webp")).unwrap();
+        assert!(bounded.bounded);
+        assert_eq!(bounded.mime, "image/jpeg");
+        assert_eq!((bounded.width, bounded.height), (2_048, 1_024));
+        let decoded = image::load_from_memory(&bounded.bytes).unwrap().to_rgb8();
+        let pixel = decoded
+            .get_pixel(decoded.width() / 2, decoded.height() / 2)
+            .0;
+        assert!(
+            pixel[2] > 150 && pixel[0] < 80,
+            "first frame colour {pixel:?}"
+        );
     }
 
     #[test]

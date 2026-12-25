@@ -152,7 +152,7 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "prefer-post-quantum"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["std", "fast"] }
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
 async-nats = { version = "0.50", default-features = false }
 async-trait = "0.1"

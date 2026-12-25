@@ -48,7 +48,7 @@ fn render(record: &ArtifactRecord, args: &Value) -> Result<ProgramReply, ErrorBo
         return Err(unsupported());
     }
     let (text, attachment) = match media.as_str() {
-        "image/png" | "image/jpeg" => {
+        "image/png" | "image/jpeg" | "image/webp" => {
             let file = artifacts_v2::open_authorized_file(record).map_err(|_| bad_picture())?;
             let (encoded, (width, height)) =
                 attachment_full::encode_with_byte_budget(BufReader::new(file), size, IMAGE_BYTES)
@@ -69,7 +69,7 @@ fn render(record: &ArtifactRecord, args: &Value) -> Result<ProgramReply, ErrorBo
                 },
             )
         }
-        "image/gif" | "image/webp" => {
+        "image/gif" => {
             if size > IMAGE_BYTES {
                 return Err(invalid(format!(
                     "{description}; that's too large to read here."

@@ -304,8 +304,10 @@ impl Format {
         let invalid = || SayError::InvalidImage {
             source: source.into(),
         };
-        if let Ok(format @ (image::ImageFormat::Png | image::ImageFormat::Jpeg)) =
-            image::guess_format(bytes)
+        if let Ok(
+            format
+            @ (image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP),
+        ) = image::guess_format(bytes)
         {
             let (width, height) = image::ImageReader::with_format(Cursor::new(bytes), format)
                 .into_dimensions()
@@ -431,5 +433,53 @@ mod tests {
             result["structuredContent"],
             serde_json::json!({"path":"large.txt","limit":4})
         );
+    }
+
+    #[test]
+    fn webp_media_goes_out_as_webp_image_with_dimensions() {
+        let image = image::DynamicImage::ImageRgb8(image::ImageBuffer::from_fn(37, 19, |x, y| {
+            image::Rgb([(x % 251) as u8, (y % 239) as u8, ((x + y) % 233) as u8])
+        }));
+        let mut webp = Vec::new();
+        image
+            .write_to(
+                &mut std::io::Cursor::new(&mut webp),
+                image::ImageFormat::WebP,
+            )
+            .unwrap();
+
+        for path in ["shot.webp", "misleading.png"] {
+            let format = Format::detect(Path::new(path), &webp, path).unwrap();
+            assert_eq!(format.mime(), "image/webp");
+            let artifact = Artifact {
+                artifact_id: "art_0123456789abcdef".to_owned(),
+                mime: format.mime().to_owned(),
+                byte_count: webp.len() as u64,
+            };
+            match format.resolve(artifact, path.to_owned()) {
+                MessageMedia::Image {
+                    mime,
+                    byte_count,
+                    width,
+                    height,
+                    ..
+                } => {
+                    assert_eq!(mime, "image/webp");
+                    assert_eq!(byte_count, webp.len() as u64);
+                    assert_eq!((width, height), (37, 19));
+                }
+                _ => panic!("WebP media should resolve as an image"),
+            }
+        }
+
+        let broken = Format::detect(
+            Path::new("broken.webp"),
+            b"RIFF\x04\x00\x00\x00WEBP",
+            "broken.webp",
+        );
+        assert!(matches!(
+            broken,
+            Err(SayError::InvalidImage { source }) if source == "broken.webp"
+        ));
     }
 }

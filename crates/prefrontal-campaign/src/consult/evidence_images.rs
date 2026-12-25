@@ -14,10 +14,7 @@ pub(crate) const IMAGE_TOO_LARGE: &str = "skipped (too large)";
 pub(crate) const IMAGE_BUDGET_EXHAUSTED: &str = "skipped (campaign image budget)";
 
 pub(crate) fn has_image_signature(bytes: &[u8]) -> bool {
-    picture_mime(bytes).is_some()
-        || bytes.starts_with(b"GIF87a")
-        || bytes.starts_with(b"GIF89a")
-        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+    picture_mime(bytes).is_some() || bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
 }
 
 fn picture_mime(bytes: &[u8]) -> Option<&'static str> {
@@ -25,6 +22,8 @@ fn picture_mime(bytes: &[u8]) -> Option<&'static str> {
         Some("image/png")
     } else if bytes.starts_with(b"\xff\xd8\xff") {
         Some("image/jpeg")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("image/webp")
     } else {
         None
     }
@@ -34,8 +33,9 @@ fn picture_mime(bytes: &[u8]) -> Option<&'static str> {
 /// digest verification belong at delivery, not in every routing estimate.
 pub(crate) fn frozen_picture_mime(image: &ImageIncludeEvidence) -> Option<&'static str> {
     let encoded = image.base64_bytes.as_bytes();
-    let encoded = &encoded[..encoded.len().min(12)];
-    let mut prefix = [0; 9];
+    // 16 base64 characters decode to 12 bytes, enough for WebP's RIFF....WEBP tag.
+    let encoded = &encoded[..encoded.len().min(16)];
+    let mut prefix = [0; 12];
     let length = STANDARD.decode_slice(encoded, &mut prefix).ok()?;
     picture_mime(&prefix[..length])
 }
@@ -146,7 +146,9 @@ mod tests {
     }
 
     #[test]
-    fn frozen_picture_mime_prefers_only_png_and_jpeg_by_bytes() {
+    fn frozen_picture_mime_reads_png_jpeg_and_webp_by_bytes() {
+        let mut webp_with_payload = b"RIFF\x40\x00\x00\x00WEBPVP8L\x2f".to_vec();
+        webp_with_payload.extend_from_slice(&[7_u8; 80]);
         for (path, bytes, expected) in [
             (
                 "misleading.gif",
@@ -154,8 +156,11 @@ mod tests {
                 Some("image/png"),
             ),
             ("no-extension", b"\xff\xd8\xff", Some("image/jpeg")),
+            ("webp.jpeg", b"RIFF\x00\x00\x00\x00WEBP", Some("image/webp")),
+            ("shot.png", webp_with_payload.as_slice(), Some("image/webp")),
+            ("short-webp.png", b"RIFF\x00\x00\x00\x00WEB", None),
+            ("wave.png", b"RIFF\x00\x00\x00\x00WAVE", None),
             ("gif.png", b"GIF89a", None),
-            ("webp.jpeg", b"RIFF\x00\x00\x00\x00WEBP", None),
             ("not-a-picture.png", b"text", None),
         ] {
             let image = ImageIncludeEvidence {
