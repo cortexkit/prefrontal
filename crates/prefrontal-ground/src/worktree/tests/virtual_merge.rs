@@ -493,13 +493,8 @@ fn a_merge_in_an_index_starts_no_program_of_the_repository() {
 
     // An ordinary checkout and merge start them, so the marks could have appeared.
     fixture_git(&fixture.repo, &["checkout", "-qf", &ours]);
-    let merged = prefrontal_process::native_git_command()
-        .args(["-c", "user.name=t", "-c", "user.email=t@t.t"])
-        .args(["merge", "-q", "-m", "merge", &theirs])
-        .current_dir(&fixture.repo)
-        .output()
-        .unwrap();
+    fixture_git(&fixture.repo, &["merge", "-q", "-m", "merge", &theirs]);
     for name in ["driver", "smudge", "hook"] {
-        assert!(ran().contains(&name), "{name}: {merged:?}");
+        assert!(ran().contains(&name), "{name}");
     }
 }

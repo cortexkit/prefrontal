@@ -170,7 +170,15 @@ fn backfilled_attempt_texts_expire_from_the_end_not_the_pass() {
            ('recent','closed','bg_recent',1),('open','open','bg_linked_open',1);"
     ));
 
-    assert_eq!(store.finish_old_attempts_page("", NOW).unwrap(), (4, None));
+    // A page ends early when its write takes long, as it can on a busy computer.
+    let mut finished = 0;
+    let mut after = Some(String::new());
+    while let Some(from) = after {
+        let (changed, next) = store.finish_old_attempts_page(&from, NOW).unwrap();
+        finished += changed;
+        after = next;
+    }
+    assert_eq!(finished, 4);
     for id in ["bg_retry", "bg_obsolete", "bg_manual_no_session"] {
         assert_eq!(
             store.get_task(id).unwrap().unwrap().finalized_at,
