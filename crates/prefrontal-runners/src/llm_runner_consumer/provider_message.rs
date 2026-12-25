@@ -1,3 +1,4 @@
+use super::LlmRunnerLineageRunState;
 use crate::text_bounds::truncate_utf8_bytes;
 use prefrontal_core::consult::types::LlmAttemptRecord;
 use prefrontal_core::wakes::render::sanitize_wake_value;
@@ -18,10 +19,36 @@ pub fn is_runner_resume_refusal(error: &Value) -> bool {
         })
 }
 
-/// The runner itself ended the run: its process ended unsealed, or it refused to
-/// resume the run. No provider answered, so the run counts as interrupted.
+/// The runner itself ended the run: its process ended unsealed, it refused to
+/// resume the run, or the session's scope stayed ended. No provider answered, so
+/// the run counts as interrupted.
 pub fn is_runner_ending(error: &Value) -> bool {
-    is_previous_process_ended_unsealed(error) || is_runner_resume_refusal(error)
+    is_previous_process_ended_unsealed(error)
+        || is_runner_resume_refusal(error)
+        || is_scope_end(error)
+}
+
+/// Names the end of a run whose tools could no longer be called, because the
+/// session's scope had ended and didn't come back.
+pub const SCOPE_ENDED: &str = "scope_ended";
+
+pub fn is_scope_end(error: &Value) -> bool {
+    error.get("provider_code").and_then(Value::as_str) == Some(SCOPE_ENDED)
+}
+
+/// Model Runner before 0.4.287 reported such an end as an interruption with this
+/// reason, and stored chats still do. Newer releases report an error, which reads
+/// like a provider's. Give both the older form, so nobody blames the model.
+pub(super) fn scope_end_as_interruption(
+    state: &mut Option<LlmRunnerLineageRunState>,
+    reason: &mut Option<String>,
+    error: &mut Option<Value>,
+) {
+    if *state == Some(LlmRunnerLineageRunState::Error) && error.as_ref().is_some_and(is_scope_end) {
+        *state = Some(LlmRunnerLineageRunState::Interrupted);
+        *reason = Some(SCOPE_ENDED.into());
+        *error = None;
+    }
 }
 
 /// Model Runner ended the old run because its process ended before the run was

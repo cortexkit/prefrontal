@@ -57,6 +57,13 @@ pub(super) fn decode_run_result(
     let mut result: LlmRunnerRunResult = serde_json::from_value(answer)
         .map_err(|error| msg(format!("{OP_RUN_RESULT}: unusable reply: {error}")))?;
     result.finish_member = finish_member;
+    let mut state = Some(result.state);
+    super::provider_message::scope_end_as_interruption(
+        &mut state,
+        &mut result.reason,
+        &mut result.error,
+    );
+    result.state = state.unwrap_or(result.state);
     Ok(LlmRunnerRunResultWithAwaits { result, awaits })
 }
 

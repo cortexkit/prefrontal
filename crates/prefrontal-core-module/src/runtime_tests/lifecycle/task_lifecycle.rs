@@ -37631,6 +37631,42 @@ fn record_runtime_form(rt: &Arc<ManagerRuntime>, id: &str, policy: Option<prefro
         assert!(parent_notices(&rt, "").is_empty());
     }
 
+    /// The recorded end of a run whose scope stayed ended: the worker goes on
+    /// once, as after any interruption, and no provider or account is blamed.
+    #[tokio::test]
+    async fn a_run_that_ended_with_its_scope_goes_on_and_blames_no_provider() {
+        macro_rules! recorded {
+            ($name:literal) => {
+                include_str!(concat!("../../../../../test-vectors/broca-scope-ended-v1/now.", $name))
+                    .replace("sample-scope-ended-run", "run-sid-paused")
+            };
+        }
+        let rt = runtime();
+        let (task_id, session_id) = ("bg_scope_ended", "ses_scope_ended");
+        seed_noticed_broca_task(&rt, task_id, session_id);
+        rt.work.unconditional_completion_sweep_transcripts.lock().unwrap().insert(session_id.into(), Vec::new());
+        let mut status: Value = serde_json::from_str(&recorded!("run.status.reply.json")).unwrap();
+        status["result"]["run_id"] = json!("run-sid-paused");
+        script_broca_status(&rt, status["result"].take());
+        for frame in recorded!("session.subscribe.frames.jsonl").lines().rev().take(2).collect::<Vec<_>>().into_iter().rev() {
+            let frame: Value = serde_json::from_str(frame).unwrap();
+            for event in crate::llm_runner_consumer::map_control_unit_to_canonical_events(session_id, &frame["unit"], false) {
+                rt.ingest_canonical_event(event, HarnessIngressSource::LlmRunner).await.unwrap();
+            }
+            rt.work.drain_pending_errors(rt.work_context().ports).await;
+        }
+        poll_broca(&rt, session_id).await;
+        poll_broca(&rt, session_id).await;
+
+        let task = rt.store.get_task(task_id).unwrap().unwrap();
+        assert_eq!(task.task_state.as_deref(), Some("running"), "{:?}", task.last_error);
+        assert_eq!(broca_interrupt_resume_state(task.progress_json.as_deref()).resumes.len(), 1);
+        assert_eq!(worker_prompts(&rt, "broca-interrupt-resume-").len(), 1);
+        let retry = broca_provider_retry(&task);
+        assert!(retry.terminal_provider_outcome.is_none() && retry.terminal_model_refusal.is_none());
+        assert!(parent_notices(&rt, "").is_empty());
+    }
+
     #[tokio::test]
     async fn broca_errorless_interruption_still_spends_worker_budget() {
         let rt = runtime();

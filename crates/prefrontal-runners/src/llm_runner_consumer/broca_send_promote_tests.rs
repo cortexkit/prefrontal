@@ -147,3 +147,32 @@ fn a_receipt_that_names_the_stored_message_leaves_the_run_and_the_delivery_as_th
         assert_eq!(status.undelivered_steers, Some(Vec::new()), "{name}");
     }
 }
+
+/// Model Runner's two ways to say that a run ended because the chat's scope
+/// stayed ended. Both read as an interruption with that reason.
+#[test]
+fn a_run_that_ended_with_its_scope_reads_the_same_in_both_forms() {
+    use super::super::LlmRunnerLineageRunState as State;
+    const SET: &str = "broca-scope-ended-v1";
+    let statuses = recorded_in(SET, ".run.status.reply.json");
+    let results = recorded_in(SET, ".run.result.reply.json");
+    assert_eq!((statuses.len(), results.len()), (2, 2));
+    for (name, bytes) in statuses {
+        let status = super::super::status_snapshot_from_envelope(
+            parse_envelope("run.status", &bytes).unwrap_or_else(|e| panic!("{name}: {e}")),
+        );
+        assert_eq!(status.state, Some(State::Interrupted), "{name}");
+        assert_eq!(status.reason.as_deref(), Some("scope_ended"), "{name}");
+        assert_eq!(status.error, None, "{name}");
+    }
+    for (name, bytes) in results {
+        let result = super::super::run_awaits::decode_run_result(
+            parse_envelope("run.result", &bytes).unwrap_or_else(|e| panic!("{name}: {e}")),
+        )
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .result;
+        assert_eq!(result.state, State::Interrupted, "{name}");
+        assert_eq!(result.reason.as_deref(), Some("scope_ended"), "{name}");
+        assert_eq!(result.error, None, "{name}");
+    }
+}

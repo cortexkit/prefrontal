@@ -5429,9 +5429,10 @@ fn step_status_from_value(value: Option<&Value>) -> Option<LlmRunnerStepStatus> 
 }
 
 pub fn status_snapshot_from_advertised_envelope(
-    wire: RunStatusEnvelope,
+    mut wire: RunStatusEnvelope,
     held_calls_advertised: bool,
 ) -> LlmRunnerStatusSnapshot {
+    provider_message::scope_end_as_interruption(&mut wire.state, &mut wire.reason, &mut wire.error);
     let pause_reason = if wire.state == Some(LlmRunnerLineageRunState::Paused) {
         Some(wire_pause_reason(
             wire.pause_reason.as_deref(),
@@ -5462,8 +5463,7 @@ pub fn status_snapshot_from_advertised_envelope(
         auth: (wire.state == Some(LlmRunnerLineageRunState::Paused))
             .then(|| wire.auth.as_ref().and_then(decode_paused_auth))
             .flatten(),
-        // Broca sends the frozen credential id as a string; an object form is read
-        // through its `credential_id`.
+        // The frozen credential's id, as a string or as an object's `credential_id`.
         auth_selection: wire
             .auth_selection
             .as_ref()

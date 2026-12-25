@@ -1375,10 +1375,12 @@ impl WorkService {
             // Infrastructure endings own their recovery, not the generic provider retry
             // budget. In particular an admission refusal may have no recorded send to replay.
             if (snapshot.state == Some(LlmRunnerLineageRunState::Interrupted)
-                && snapshot
+                && (snapshot
                     .error
                     .as_ref()
                     .is_some_and(crate::llm_runner_consumer::is_previous_process_ended_unsealed)
+                    || snapshot.reason.as_deref()
+                        == Some(crate::llm_runner_consumer::provider_message::SCOPE_ENDED))
                 || snapshot.state == Some(LlmRunnerLineageRunState::Error)
                     && (broca_admission_refusal(snapshot).is_some()
                         || snapshot.error.as_ref().is_some_and(

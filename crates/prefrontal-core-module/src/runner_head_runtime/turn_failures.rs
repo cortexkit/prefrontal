@@ -51,9 +51,14 @@ fn at_or_before(
 fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
     match state {
         "context_ceiling" => true,
-        "error" => !error
-            .and_then(|error| error["provider_code"].as_str())
-            .is_some_and(cortexkit_role_llm_runner::errors::is_wait),
+        // An ended scope stops the turn, not the model: `run.result` gives it as
+        // an interruption, while a head read still names the error.
+        "error" => !error.is_some_and(|error| {
+            crate::llm_runner_consumer::provider_message::is_scope_end(error)
+                || error["provider_code"]
+                    .as_str()
+                    .is_some_and(cortexkit_role_llm_runner::errors::is_wait)
+        }),
         _ => false,
     }
 }
@@ -440,5 +445,27 @@ impl RunnerHeadSubscription {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cortexkit_role_llm_runner::{read::HeadMeta, wire::read_reply};
+
+    #[test]
+    fn a_turn_that_ended_with_its_scope_is_no_failed_turn() {
+        let head: HeadMeta = read_reply(include_bytes!(
+            "../../../../test-vectors/broca-scope-ended-v1/now.session.head.reply.json"
+        ))
+        .unwrap();
+        let state = head.last_run_state.unwrap().state;
+        let error = serde_json::to_value(head.last_run_error.unwrap()).unwrap();
+        assert_eq!(state, "error");
+        assert!(!counts_as_failure(&state, Some(&error)));
+        assert!(counts_as_failure(
+            &state,
+            Some(&serde_json::json!({"provider_code": "content_filter"}))
+        ));
     }
 }
