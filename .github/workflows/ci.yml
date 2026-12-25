@@ -166,14 +166,19 @@ jobs:
       # image with reflink and point TMPDIR at it. The image is sparse: it is
       # sized for the bus rig's parallel NATS servers, whose JetStream storage
       # reservations are checked against the filesystem's free space, but only
-      # written blocks use disk. A runner that cannot mount it fails here,
+      # written blocks use space. A runner that cannot mount it fails here,
       # naming the step, rather than in forty unrelated tests.
+      # The image lies in memory, because a test that opens a store waits for the
+      # disk 23 times. A whole part has written at most about 3 GB into it, and
+      # `discard` gives the space of deleted files back.
       - run: |
           command -v mkfs.xfs >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q xfsprogs)
-          truncate -s 64G "$RUNNER_TEMP/reflink.img"
-          mkfs.xfs -q -m reflink=1 "$RUNNER_TEMP/reflink.img"
-          sudo mkdir -p /mnt/reflink
-          sudo mount -o loop "$RUNNER_TEMP/reflink.img" /mnt/reflink
+          sudo mkdir -p /mnt/memory /mnt/reflink
+          sudo mount -t tmpfs -o size=8G tmpfs /mnt/memory
+          sudo truncate -s 64G /mnt/memory/reflink.img
+          loop=$(sudo losetup --find --show /mnt/memory/reflink.img)
+          sudo mkfs.xfs -q -m reflink=1 "$loop"
+          sudo mount -o discard "$loop" /mnt/reflink
           sudo chown "$(id -u):$(id -g)" /mnt/reflink
           echo "TMPDIR=/mnt/reflink" >> "$GITHUB_ENV"
       # The bus rig spawns isolated JetStream servers via CK_NATS_SERVER_BIN;
@@ -202,11 +207,11 @@ jobs:
         env:
           NEXTEST_EXPERIMENTAL_LIBTEST_JSON: 1
         run: |
-          # Report the backing disk as well as the sparse scratch filesystem,
+          # Report the disk and the memory behind the sparse scratch filesystem,
           # including when nextest fails; free space inside XFS alone can hide
-          # an exhausted backing disk.
-          trap 'df -h / "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$TMPDIR"' EXIT
-          df -h / "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$TMPDIR"
+          # that either is exhausted.
+          trap 'df -h / "$GITHUB_WORKSPACE" /mnt/memory "$TMPDIR"; free -m || true' EXIT
+          df -h / "$GITHUB_WORKSPACE" /mnt/memory "$TMPDIR"
           public_filter=$(python3 scripts/ci/public-tests.py filter)
           /usr/bin/time -p cargo nextest run --profile default --archive-file "$RUNNER_TEMP/ci-rust-tests.tar.zst" --workspace-remap "$GITHUB_WORKSPACE" --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --no-fail-fast --partition hash:${{ matrix.partition }}/8 --message-format libtest-json-plus -E "$public_filter" > "$RUNNER_TEMP/partition-${{ matrix.partition }}.jsonl"
       - name: Upload partition completions

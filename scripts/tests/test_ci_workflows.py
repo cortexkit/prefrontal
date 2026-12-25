@@ -155,7 +155,7 @@ class CIWorkflows(unittest.TestCase):
         self.assertIn("fallocate -l 8G /ci-swapfile", build)
         self.assertIn("free -m", build)
         self.assertIn("sleep 60", build)
-        for fixture in ("mkfs.xfs", 'echo "TMPDIR=/mnt/reflink"', "scripts/ci/install-nats-server.sh", "bun install --frozen-lockfile"):
+        for fixture in ("mkfs.xfs -q -m reflink=1", 'echo "TMPDIR=/mnt/reflink"', "scripts/ci/install-nats-server.sh", "bun install --frozen-lockfile"):
             self.assertIn(fixture, run)
         for check in ("cargo fmt --all -- --check", "scripts/unreachable-modules.py", "cargo test --locked --workspace --doc", "scripts/tests/test_deploy_config.py", "scripts/harness-boundary.py --lane rust"):
             self.assertIn(check, checks)
@@ -276,7 +276,7 @@ class CIWorkflows(unittest.TestCase):
         script = partition.split("        run: |\n", 1)[1]
         script = "\n".join(line[10:] for line in script.splitlines())
         script = script.replace("${{ matrix.partition }}", "1")
-        self.assertEqual(script.count('df -h / "$RUNNER_TEMP" "$GITHUB_WORKSPACE" "$TMPDIR"'), 2)
+        self.assertEqual(script.count('df -h / "$GITHUB_WORKSPACE" /mnt/memory "$TMPDIR"'), 2)
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             tools = root / "bin"
