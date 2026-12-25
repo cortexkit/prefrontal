@@ -50,4 +50,11 @@ What must come back:
 
 The word must not be in the chat's record either. The program's own text holds it, so look at the results only.
 
-Then stop the module in the middle of a check: run `run("stopped", "echo slow-check")`, and within ten seconds `ck module stop word-guard`. The call must end with an error, `pre_tool_unavailable`, and the program must go on.
+Then take the module away in the middle of a check. Run `run("stopped", "echo slow-check")`, and within ten seconds do one of these:
+
+| You do | What must come back |
+| --- | --- |
+| Kill its process with `kill -9` | an error, `pre_tool_unavailable`, at once. The command didn't run |
+| `ck module stop word-guard` | The module still answers the check that it has, so the command runs. Then its result is withheld with `post_tool_unavailable`, because nobody checked it |
+
+The program must go on in both cases.
