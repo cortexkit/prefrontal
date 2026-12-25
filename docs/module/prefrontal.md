@@ -10,9 +10,11 @@ Prefrontal does these jobs for you:
 - **Holds deliveries when you ask it to.** Do-not-disturb holds routine notices for an agent; your own messages, your answers and news about its delegated work still reach it. Sleep holds all of an agent's deliveries, including those, until you wake it or the end time you chose passes.
 - **Runs delegated work.** Through the `work` tool a Fonso launches masons, each in its own git worktree (a separate checkout of the repository on its own branch), then reviews what the mason delivers and either merges it and settles the task, or sends it back. Prefrontal watches running workers and tells their Fonso when one looks stuck.
 - **Runs sidekick, Athena and spec campaigns.** These read-only research, review and specification workers run the same way as masons, without a checkout of their own.
-- **Carries asks to you.** When an agent needs your decision it files an ask, which reaches you in the CortexKit desktop app and the CortexKit phone app. Prefrontal reminds you when an ask has waited a long time and delivers your answer back to the agent.
+- **Carries asks to you.** When an agent needs your decision it files an ask, which reaches you in Alfonso, the CortexKit app, on your computer and on your phone. Prefrontal reminds you when an ask has waited a long time and delivers your answer back to the agent.
 - **Keeps boards, rooms and reviews.** A board is an agent's own running record of what it is working on. A room is a shared conversation between agents, and rooms can be shared by your agents on several computers.
 - **Sends notices and phone pushes.** Notices from agents and from Prefrontal itself appear in the apps. Phone pushes are sealed (encrypted for your phone) and handed to Connected Devices to send; Prefrontal never holds the push key.
+- **Makes new Fonsos and brings your chats in.** You make a Fonso in Alfonso, or a Fonso proposes one and you decide. You can also import the chats you have in OpenCode or Pi, with what Magic Context remembers about them. Each imported chat goes on as a Fonso.
+- **Runs quick sessions.** A quick session is a chat without a Fonso: it has no name, inbox, board or memory, and you delete it when you're done.
 - **Composes each Fonso's system prompt.** Prefrontal keeps the persona catalog (the text that makes up a Fonso's prompt) and decides which tools, prompt text and context steps each session gets.
 - **Takes part in agent moves and archives.** When a Fonso moves to another of your computers, Prefrontal exports its state on the old computer, then checks and imports it on the new one. When a Fonso is archived, Prefrontal exports its state and then removes its own copy.
 
@@ -20,21 +22,23 @@ Prefrontal does not own these jobs, and asks the module that does:
 
 - AI Model Routing chooses the model and account for every session.
 - Model Runner and Third-Party Harnesses run the sessions and call the models.
-- Agents and Projects owns agent identity, projects and workspaces; Prefrontal keeps a copy.
+- Fonsos and Projects owns agent identity, projects and workspaces; Prefrontal keeps a copy.
 - Agent Foundational Toolkit, Context and Memory Manager and other tool providers serve their own tools, such as edit, bash and search.
 - Automations decides flow approvals, and Approvals shows tool-permission cards.
 
-The CortexKit desktop app and the CortexKit phone app read agents, delegated work, asks, notices and rooms from Prefrontal. Agents and Projects calls it to move an agent; Connected Devices sends its phone pushes and carries the phone's requests to it.
+Alfonso reads agents, delegated work, asks, notices and rooms from Prefrontal, on your computer and on your phone. Fonsos and Projects calls it to move an agent; Connected Devices sends its phone pushes and carries the phone's requests to it.
 
 ## How to use it
 
-You use Prefrontal through your Fonsos and the CortexKit apps; it has no screen of its own.
+You use Prefrontal through your Fonsos and Alfonso; it has no screen of its own.
 
-**Hand work to a mason.** Ask your Fonso to have the change made. It launches a mason with the `work` tool, and Prefrontal cuts a new worker checkout from the project's last commit (uncommitted changes in your own checkout are not included; the launch reply names them). When the mason delivers, your Fonso reviews the change and either merges it and settles the task, or sends it back. You can follow running and finished work in the CortexKit desktop app. The mason's commits carry the name and address that Git has for this project. If Git has none on this computer, they say "Alfonso worker"; Git's own settings stay as they are.
+**Hand work to a mason.** Ask your Fonso to have the change made. It launches a mason with the `work` tool, and Prefrontal cuts a new worker checkout from the project's last commit (uncommitted changes in your own checkout are not included; the launch reply names them). When the mason delivers, your Fonso reviews the change and either merges it and settles the task, or sends it back. You can follow running and finished work in Alfonso. The mason's commits carry the name and address that Git has for this project. If Git has none on this computer, they say "Alfonso worker"; Git's own settings stay as they are.
 
-**Answer an ask.** When an agent needs your decision, the ask appears in the CortexKit desktop app and, if you have paired a phone, as a push on the CortexKit phone app. Answer it there; the answer goes into the agent's inbox. If an ask waits three hours (see `/notices/decision_wait_minutes`), Prefrontal reminds you. How long an agent waits before going ahead on its own is set by `/autonomy`.
+**Answer an ask.** When an agent needs your decision, the ask appears in Alfonso and, if you have paired a phone, as a push there. Answer it in either place; the answer goes into the agent's inbox. If an ask waits three hours (see `/notices/decision_wait_minutes`), Prefrontal reminds you. How long an agent waits before going ahead on its own is set by `/autonomy`.
 
-**Pause a Fonso.** Use do-not-disturb or Sleep for that Fonso in the CortexKit desktop or phone app. Do-not-disturb holds routine notices; Sleep holds everything until you wake it or its end time passes. A Sleep with no end time can only be set from the CortexKit desktop or phone app.
+**Pause a Fonso.** Use do-not-disturb or Sleep for that Fonso in Alfonso. Do-not-disturb holds routine notices; Sleep holds everything until you wake it or its end time passes. A Sleep with no end time can only be set in Alfonso, not by an agent.
+
+**Start a quick session.** Pick a persona and a model in Alfonso and write your first message. Without a project the session works in a new empty folder of its own, which is deleted with it, or in a folder you pick, which stays untouched when you delete the session.
 
 **Limit how many masons run at once.** Set `/workers/max_running`, for example `{ "workers": { "max_running": 3 } }` in a project's `.cortexkit/prefrontal.jsonc`. Extra launches wait in a queue and start by themselves.
 
@@ -42,7 +46,7 @@ You use Prefrontal through your Fonsos and the CortexKit apps; it has no screen 
 
 **Let agents run builds on a build server.** Set `{ "remote_exec": { "enabled": true } }` in your user file. Agents then get the `runon` option on `bash` and can send builds and tests to Remote Builds. A project can turn this off for itself.
 
-**Move a Fonso to another computer.** Start the move from Agents and Projects. While the Fonso moves, Prefrontal holds its deliveries and then delivers them on the new computer.
+**Move a Fonso to another computer.** Start the move in Alfonso. While the Fonso moves, Prefrontal holds its deliveries and then delivers them on the new computer.
 
 **Check your settings file.** Run `ck-prefrontal --check-config` to check the user settings file and get a fix for each problem.
 
@@ -55,7 +59,7 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 - When an ask's waiting time runs out, Prefrontal checks whether you have used the keyboard or mouse in the last 90 seconds. If you have, the agent keeps waiting, because you are at the computer and can answer. Prefrontal reads this idle time from the system; it reads nothing else about your input.
 - Worker checkouts get their untracked inputs, such as `node_modules`, as copy-on-write clones on APFS, which take almost no extra disk space.
 - The optional Rust compiler limit uses a wrapper that Prefrontal signs locally so macOS can run it.
-- Stall notices include evidence about the stuck process: its CPU time, how long it has run, whether it has child processes and whether it has written output in the last 10 minutes.
+- Stall notices include evidence about the stuck process: how much of the processor it uses, how long it has run, whether it has child processes and whether it has written output in the last 10 minutes.
 
 **Linux**
 
@@ -74,7 +78,7 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 
 ## Security
 
-**What it can reach.** Prefrontal reads and writes its own store, the repositories of your registered projects (to make, prepare, inspect and clean up worker checkouts), the settings files listed under Settings, and skills: the ones in a project's `.agents/skills/` and in your own `~/.agents/skills/` (and `.cortexkit/skills/` in both places, an older location). It places the skills you install from the Catalog or from GitHub in `~/.agents/skills/`. It reads the chats that the CortexKit runners keep for your Fonsos and their workers, through those runners. It runs the preparation commands for worker checkouts: the ones you list in `/worktrees/prepare`, or the install command it detects from the repository's lockfile. It talks to other CortexKit modules through the CortexKit service and the CortexKit message bus on your computer, and asks the OpenCode server on this computer whether a session is busy. It runs no model and calls no model provider; the model runners do that.
+**What it can reach.** Prefrontal reads and writes its own store, the repositories of your registered projects (to make, prepare, inspect and clean up worker checkouts), the settings files listed under Settings, and skills: the ones in a project's `.agents/skills/` and in your own `~/.agents/skills/` (and `.cortexkit/skills/` in both places, an older location). It places the skills you install from the Catalog or from GitHub in `~/.agents/skills/`. It reads the chats that the CortexKit runners keep for your Fonsos and their workers, through those runners. It runs the preparation commands for worker checkouts: the ones you list in `/worktrees/prepare`, or the install command it detects from the repository's lockfile. It talks to other CortexKit modules through the CortexKit service and the CortexKit message bus on your computer. It runs no model and calls no model provider; the model runners do that.
 
 **What it stores and where.** Its main store is one SQLite file, `store.db`, in its data folder:
 
@@ -107,14 +111,16 @@ When an agent or an automation asks Prefrontal for its self-diagnosis, it looks 
 
 These are git-level guards. Someone deliberately pushing to an explicit address with hooks skipped could get past them; stopping that needs operating-system isolation, such as the sandbox of the Agent Foundational Toolkit.
 
-**Who may call it.** The CortexKit phone app, and the CortexKit desktop app on another computer, reach Prefrontal only through Connected Devices, which vouches for each paired device. A paired phone and a paired desktop app can also read files on this computer, read-only and up to 64 MiB each, so you can open a file an agent links to. This read acts as you: it isn't limited to your projects. Refused are the places where CortexKit keeps credentials, keys and pairing secrets, and the usual places and file types of others: `.ssh`, `.gnupg`, keychains, OpenCode's sign-in file, and files ending in `.pem`, `.key` or `.p8`. Sign-in files of other programs can be read. Agents and other modules can't read files this way, and only a paired phone may acknowledge push keys. The CortexKit desktop app on this computer can read and send only when the CortexKit service confirms it is the CortexKit desktop app. Today that is possible only on macOS, where a development build must first be trusted with `ck app trust`. Requests that widen what agents may do still need a confirmation step, whoever sends them.
+**Who may call it.** Alfonso on your phone, and Alfonso on another computer, reach Prefrontal only through Connected Devices, which vouches for each paired device. Both can also read files on this computer, read-only and up to 64 MiB each, so you can open a file an agent links to. This read acts as you: it isn't limited to your projects. Refused are the places where CortexKit keeps credentials, keys and pairing secrets, and the usual places and file types of others: `.ssh`, `.gnupg`, keychains, OpenCode's sign-in file, and files ending in `.pem`, `.key` or `.p8`. Sign-in files of other programs can be read. Agents and other modules can't read files this way, and only a paired phone may acknowledge push keys. Alfonso on this computer can read and send only when the CortexKit service confirms that it's the real Alfonso. A build you made yourself must first be trusted with `ck app trust`. Requests that widen what agents may do still need a confirmation step, whoever sends them.
+
+**Modules from others in your chats.** A module can check your messages and your Fonsos' tool calls, change them, or change the results that a model gets. CortexKit's own memory module does this. A module that isn't CortexKit's own is in no chat until you allow it on a card, which names what it wants to do. You can take the permission back at any time under Computers in Alfonso. The checks also apply to the tool calls of the code programs that a Fonso writes. A check that hides a secret in a tool's result keeps it from the model and out of the chat, not off the computer: the tool may already have written its output to its own files.
 
 **What it asks your approval for.** Agents ask you before acting, as `/autonomy` decides. Source code leaves the computer for a build server only when your user settings turn on `/remote_exec/enabled`; from then on, every new worker checkout is copied there, as described below. Agents use your other computers' tools only when your user settings turn on `/remote_tools/enabled`; a project can't turn either on by itself. Tool-permission cards belong to Approvals, and flow approvals to Automations.
 
 **What it sends off the computer.**
 
 - Builds on a build server (when switched on): Prefrontal has Remote Builds copy each new worker checkout right away, before the worker runs anything, so that the first build can start sooner. The copy includes the neighbouring repositories the project builds against and the ignored files its `.worktreeinclude` lists, which can be credential files such as `.env`.
-- Skills from GitHub: Prefrontal downloads a skill you install from its public repository. GitHub sees the request, and nothing of yours is sent.
+- Skills from GitHub: Prefrontal downloads a skill you install from its public repository. GitHub sees the request, and nothing of yours is sent. This download and the skill search below use the proxy and the certificates that this computer is set up with.
 - Your project's Git remote: starting a spec campaign fetches the project's upstream branch, with the Git credentials you already use. Prefrontal never pushes on its own.
 - Phone pushes: the content is sealed for your phone before Prefrontal hands it to Connected Devices; the push service sees only routing details such as the target phone, the kind of push and its urgency. Prefrontal never holds the push service's key.
 - Shared rooms (when switched on): each room record is sealed with your computers' shared vault key; only identifiers and sequence numbers stay readable.
@@ -127,12 +133,12 @@ These are git-level guards. Someone deliberately pushing to an explicit address 
 - The git guards on worker checkouts can be bypassed on purpose, as described above.
 - On Windows, stall notices can't include process details.
 - A Fonso can change its harness between OpenCode 2 and Claude Code, and from either of them to Antigravity, and takes its whole chat along. Changing to or from Model Runner or Pi, and back from Antigravity, isn't offered yet.
-- A paired phone or desktop app can read any file you can read on this computer, apart from the places named under "Who may call it".
+- Alfonso on a paired phone or computer can read any file you can read on this computer, apart from the places named under "Who may call it".
 - A registered project's own `.cortexkit/prefrontal.jsonc` is trusted like its build scripts. It can list commands that run in every new worker checkout (`/worktrees/prepare`) and decide how long an agent waits for your answer (`/autonomy`). Read that file before you register a repository from somebody else.
 
 ## Settings
 
-You can change Prefrontal's settings on the Settings screen of the CortexKit desktop app, or by editing a `prefrontal.jsonc` file. There are three file layers:
+You can change Prefrontal's settings on the Settings screen of Alfonso, or by editing a `prefrontal.jsonc` file. There are three file layers:
 
 - **User:** `~/.config/cortexkit/prefrontal.jsonc`, or `$XDG_CONFIG_HOME/cortexkit/prefrontal.jsonc` when that variable is set. On Windows the file sits under `%APPDATA%\cortexkit\` unless `XDG_CONFIG_HOME` is set.
 - **Workspace:** `.cortexkit/prefrontal.jsonc` in a registered workspace's root folder.
@@ -578,8 +584,8 @@ Prefrontal adds no `ck` commands of its own. Its program, `ck-prefrontal`, has o
 
 **A worker is waiting on a sidekick answer.** While a sidekick request the worker started is still open, Prefrontal holds that worker's stall notices. The answer arrives in the worker's inbox when the sidekick finishes, and a timed-out sidekick ends the wait with "Research exceeded its deadline.". If the sidekick's runner stops, the worker gets `Error (runner_error): the sidekick runner stopped before it produced an answer` and can ask again.
 
-**An agent can't read an inbox item: `held_by_user_dnd`.** Your do-not-disturb or Sleep for that agent is holding the item. It stays listed and is delivered when the hold ends; end the do-not-disturb or wake the agent from the CortexKit desktop or phone app to release it.
+**An agent can't read an inbox item: `held_by_user_dnd`.** Your do-not-disturb or Sleep for that agent is holding the item. It stays listed and is delivered when the hold ends; end the do-not-disturb or wake the agent in Alfonso to release it.
 
-**Setting Sleep fails with `person_route_required`.** A Sleep with no end time can only be set from the CortexKit desktop or phone app. Give it an end time, or set it from the app.
+**Setting Sleep fails with `person_route_required`.** A Sleep with no end time can only be set in Alfonso. Give it an end time, or set it there.
 
 **Settings don't seem to apply.** A key the schema doesn't know, a wrong type or an out-of-range value refuses the whole file, and the last good settings stay in force. After a restart, a project whose file is still refused runs on your own settings. Run `ck-prefrontal --check-config` for the user file, and check a project's `.cortexkit/prefrontal.jsonc` for keys that layer may not set.

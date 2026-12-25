@@ -1365,7 +1365,7 @@ fn agents_not_imported(store: &AlfonsoCoreStore, now: i64) -> Result<Option<Valu
         "count": 1,
         "first_seen_ms": now,
         "last_seen_ms": now,
-        "summary": format!("Agents and Projects refused to hand over its list of Fonsos ({code}), so no Fonso can be shown or started. This answer isn't one that passes by itself."),
+        "summary": format!("Fonsos and Projects refused to hand over its list of Fonsos ({code}), so no Fonso can be shown or started. This answer isn't one that passes by itself."),
         "hint": "Read `detail` for its reason and repair it there, then restart prefrontal.",
         "samples": [{"code": code, "detail": enrollment["outcome"]["message"]}],
     })))
