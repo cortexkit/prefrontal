@@ -225,20 +225,21 @@ fn trim_parent_links(conn: &Connection, subject: &str) -> rusqlite::Result<()> {
 
 impl AlfonsoCoreStore {
     /// Note how far the Spending Tracker has read. A position beyond the last
-    /// fact is ignored: a store restored from a backup numbers its new facts
-    /// below what the tracker read before, and those would count as read.
+    /// fact counts as nothing read: a store restored from a backup numbers its
+    /// new facts below what the tracker read before.
     pub fn acknowledge_attribution_cursor(&self, after: i64) -> Result<(), CoreStoreError> {
         // Replays, snapshot restores and empty polls often repeat a previous
         // cursor. They don't need the writer. Recheck on the writer for races.
-        if self.with_read(|conn| {
+        let (last, known) = self.with_read(|conn| {
             conn.query_row(
-                "SELECT COALESCE(acknowledged_seq>=?1,0)
-                OR ?1>(SELECT COALESCE(MAX(seq),0) FROM attribution_fact)
-             FROM attribution_retention WHERE singleton=1",
-                [after],
-                |r| r.get::<_, bool>(0),
+                "SELECT (SELECT COALESCE(MAX(seq),0) FROM attribution_fact), acknowledged_seq
+                 FROM attribution_retention WHERE singleton=1",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?)),
             )
-        })? {
+        })?;
+        let after = if after > last { 0 } else { after };
+        if known.is_some_and(|known| known >= after) {
             return Ok(());
         }
         self.with_conn(|conn| {
