@@ -14,9 +14,11 @@ What the second one adds:
 - the pairs to Pi in `harness_move.within`, which exist only with sealed files.
 - the operations of these moves, and the group `sealed_history`.
 
-New since v5.1, in both answers: the groups `hook_plan_id`, `hook_structured`, `hooks_at_acceptance` and `pre_user_replace`. A module that the person allowed may replace text in their messages, and what the person allows or takes away counts from the moment the plan is accepted.
+New since v5.3, in both answers: the group `scope_end_wait`. A run that waits while its scope has ended for good ends with the reason `scope_ended`, not before the scope's owner had a minute to come back.
 
-Also new since v5.1, in `with-sealed-history.json`: this module reads `record-fields/v19`, `v20` and `v21`, three formats that Model Runner writes since 0.4.285.
+New since v5.2, in both answers: the group `saved_output`. The whole text of a tool result that was cut is kept in a file for up to seven days, and the note in the result names it.
+
+New since v5.1, in both answers: the groups `hook_plan_id`, `hook_structured`, `hooks_at_acceptance` and `pre_user_replace`. A module that the person allowed may replace text in their messages, and what the person allows or takes away counts from the moment the plan is accepted.
 
 New since v5, in both answers: the group `stopped_reply`. The unfinished part of a stopped answer isn't kept, and the model never gets it.
 
