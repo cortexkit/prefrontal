@@ -361,9 +361,7 @@ impl AppSwitchOps<'_> {
         }
 
         let model_check = async {
-            if (matches!(harness, Harness::ClaudeCode) && model.provider != "anthropic")
-                || !checked(reads.head_choices(harness, &model)).await?
-            {
+            if !checked(reads.head_choices(harness, &model)).await? {
                 return Err(Refusal("model_not_served", None));
             }
             Ok(())
