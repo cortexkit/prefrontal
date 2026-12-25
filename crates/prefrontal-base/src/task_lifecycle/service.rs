@@ -1,4 +1,5 @@
 use prefrontal_core::held_memory::HeldBytes;
+use std::borrow::Borrow;
 #[cfg(any(test, feature = "test-support"))]
 use std::collections::BTreeMap;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -316,6 +317,7 @@ impl WorkService {
         self.completion_retries.held_memory(report);
         self.working_set.held_memory(report);
         self.first_send_plans.held_memory(report);
+        report.collection("work.task_census", &self.task_census);
     }
 }
 
@@ -2317,17 +2319,20 @@ impl WorkService {
         self.reconcile_orphaned_pending_from(&tasks)
     }
 
-    pub fn reconcile_orphaned_pending_from(&self, tasks: &[ManagerTaskRecord]) -> usize {
+    pub fn reconcile_orphaned_pending_from(
+        &self,
+        tasks: &[impl Borrow<ManagerTaskRecord>],
+    ) -> usize {
         self.reconcile_orphaned_pending_with_observer(tasks, || {})
     }
 
     pub fn reconcile_orphaned_pending_with_observer(
         &self,
-        tasks: &[ManagerTaskRecord],
+        tasks: &[impl Borrow<ManagerTaskRecord>],
         mut before_queue: impl FnMut(),
     ) -> usize {
         let mut requeued = 0;
-        for t in tasks.iter().filter(|t| {
+        for t in tasks.iter().map(Borrow::borrow).filter(|t| {
             t.task_state.as_deref() == Some("pending")
                 && t.session_id.as_deref().is_none_or(str::is_empty)
         }) {

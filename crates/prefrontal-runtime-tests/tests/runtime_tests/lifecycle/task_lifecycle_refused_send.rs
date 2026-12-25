@@ -2579,7 +2579,11 @@ async fn a_later_step_sees_the_task_an_earlier_step_ended() {
         !later.iter().any(|task| task.background_task_id == id),
         "the later step must see the task as ended"
     );
-    assert_eq!(later, rt.store.list_non_terminal_tasks().unwrap());
+    let stored = || {
+        let tasks = rt.store.list_non_terminal_tasks().unwrap();
+        tasks.into_iter().map(Arc::new).collect::<Vec<_>>()
+    };
+    assert_eq!(later, stored());
     assert_eq!(reads.counts().0, 1, "one full census for both steps");
     rt.work.worker_liveness_non_terminal_tasks().await.unwrap();
     assert_eq!(reads.counts().0, 1, "the census survives between passes");
@@ -2599,9 +2603,13 @@ async fn recovery_drains_and_quota_wait_share_one_census_between_passes() {
         rt.work
             .non_terminal_tasks_off_runtime("recovery.store_snapshot")
     };
+    let stored = || {
+        let tasks = rt.store.list_non_terminal_tasks().unwrap();
+        tasks.into_iter().map(Arc::new).collect::<Vec<_>>()
+    };
     let first = recovery().await.unwrap();
     let drains = rt.work.worker_liveness_non_terminal_tasks().await.unwrap();
-    assert_eq!(first, rt.store.list_non_terminal_tasks().unwrap());
+    assert_eq!(first, stored());
     assert_eq!(drains, first);
     rt.run_user_notice_push_pass_when_due(|| 900_100).await;
     assert_eq!(recovery().await.unwrap(), first);
@@ -2613,7 +2621,7 @@ async fn recovery_drains_and_quota_wait_share_one_census_between_passes() {
     .unwrap();
     let moved = recovery().await.unwrap();
     assert_ne!(moved, first);
-    assert_eq!(moved, rt.store.list_non_terminal_tasks().unwrap());
+    assert_eq!(moved, stored());
     assert_eq!(reads.counts().0, 1);
     let rows = reads.census_reads();
     assert_eq!(

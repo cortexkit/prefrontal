@@ -2893,13 +2893,12 @@ impl WorkService {
             crate::bus::broca_run_events::read_caller().unwrap_or("liveness_other"),
             async {
                 let purpose = crate::bus::broca_run_events::read_caller();
-                if matches!(
-                    purpose,
-                    Some("delivery_review" | "watchdog" | "stall_ladder")
-                ) {
+                if matches!(purpose, Some("delivery_review" | "stall_ladder")) {
                     consumer
                         .observed_transcript(&project_root, session_id)
                         .await
+                } else if purpose == Some("watchdog") {
+                    consumer.observed_outline(&project_root, session_id).await
                 } else {
                     crate::llm_runner_consumer::observation::fresh(
                         consumer.read_with_diagnostics(&project_root, session_id),

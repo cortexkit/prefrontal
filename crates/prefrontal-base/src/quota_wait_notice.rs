@@ -7,6 +7,7 @@ use prefrontal_core_store::{
     AlfonsoCoreStore, CoreStoreError,
 };
 use serde_json::Value;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 
@@ -93,10 +94,10 @@ fn run_state(task: &ManagerTaskRecord) -> crate::llm_runner_consumer::LlmRunnerR
 
 /// Read durable waits on the existing notice cadence. No process-local episode
 /// state is needed, so a restarted core compares the same facts to the same keys.
-pub async fn scan(
+pub async fn scan<T: Borrow<ManagerTaskRecord>>(
     store: &AlfonsoCoreStore,
     now: i64,
-    read_tasks: impl Future<Output = ManagerStoreResult<Vec<ManagerTaskRecord>>>,
+    read_tasks: impl Future<Output = ManagerStoreResult<Vec<T>>>,
 ) -> Result<(), CoreStoreError> {
     let inputs = store.quota_wait_inputs(quota_reason)?;
     let tasks = read_tasks
@@ -111,8 +112,8 @@ pub async fn scan(
     let mut waits = Vec::new();
     let mut task_routes = BTreeMap::new();
     let mut task_records = BTreeMap::new();
-    for projection in tasks {
-        if projection.finalized_at.is_some() || !may_hold_quota_wait(&projection, &named) {
+    for projection in tasks.iter().map(Borrow::borrow) {
+        if projection.finalized_at.is_some() || !may_hold_quota_wait(projection, &named) {
             continue;
         }
         let Some(task) = store

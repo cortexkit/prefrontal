@@ -4,7 +4,8 @@ use prefrontal_core::held_bytes;
 use prefrontal_core::held_memory::{serialized_bytes, Collection, HeldBytes, Meter};
 
 use super::{
-    ChangedLines, CommitKeyedCache, Refusal, SettlementReceiptIndex, WorktreeDeliveryFacts,
+    delivery_diff::ManifestNoise, ChangedLines, CommitKeyedCache, Refusal, SettlementReceiptIndex,
+    WorktreeDeliveryFacts,
 };
 
 held_bytes!(WorktreeDeliveryFacts {
@@ -13,10 +14,10 @@ held_bytes!(WorktreeDeliveryFacts {
 });
 held_bytes!(SettlementReceiptIndex { tip, receipts });
 held_bytes!(ChangedLines {
-    exact,
-    substantive,
+    substantive_manifests,
     noise
 });
+held_bytes!(ManifestNoise { path, description });
 
 impl HeldBytes for Refusal {
     fn held_bytes(&self, meter: &mut Meter) -> usize {

@@ -1471,6 +1471,7 @@ impl WorkService {
             {
                 continue;
             }
+            drop(messages);
             // Absence in a shared observation is not proof that delivery failed.
             let Some(messages) = crate::llm_runner_consumer::observation::fresh(Box::pin(
                 self.liveness_transcript_as(&task, "delivery_review"),

@@ -215,6 +215,7 @@ impl WorkService {
                     }
                     if crate::worker_liveness::newest_assistant_provider_quota(&messages).is_some()
                     {
+                        drop(messages);
                         if let Some(fresh_messages) =
                             crate::llm_runner_consumer::observation::fresh(
                                 self.liveness_transcript_as(&task, "stall_ladder"),
@@ -2154,6 +2155,7 @@ impl WorkService {
         let mut kinds = tripped_kinds(config, now, tool_started_at, activity_anchor(&progress));
         if !kinds.is_empty() && reused {
             // Never report a stall from a reused transcript or run step: look again.
+            drop(messages);
             return Box::pin(self.observe_worker_stall_reading(ports, task, config, now, true))
                 .await;
         }

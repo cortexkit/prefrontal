@@ -27,6 +27,7 @@ use prefrontal_core::manager::task_state::TaskTransitionEvent;
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_core_store::AlfonsoCoreStore;
+use std::borrow::Borrow;
 use std::sync::Arc;
 
 impl WorkService {
@@ -64,6 +65,7 @@ impl WorkService {
         else {
             return 0;
         };
+        let tasks: Vec<_> = tasks.into_iter().map(Arc::new).collect();
         self.run_completing_recovery_inner(ports, true, Some(&tasks))
             .await
     }
@@ -100,7 +102,7 @@ impl WorkService {
         self: &Arc<Self>,
         ports: Arc<dyn WorkPorts>,
         on_boot: bool,
-        shared_tasks: Option<&[ManagerTaskRecord]>,
+        shared_tasks: Option<&[Arc<ManagerTaskRecord>]>,
     ) -> usize {
         let owned_tasks;
         let tasks = match shared_tasks {
@@ -434,10 +436,10 @@ impl WorkService {
     pub async fn run_settled_create_recovery_from(
         self: &Arc<Self>,
         ports: Arc<dyn WorkPorts>,
-        tasks: &[ManagerTaskRecord],
+        tasks: &[impl Borrow<ManagerTaskRecord>],
     ) -> usize {
         let mut recovered = 0;
-        for task in tasks {
+        for task in tasks.iter().map(Borrow::borrow) {
             if task.task_state.as_deref() != Some("starting") {
                 continue;
             }

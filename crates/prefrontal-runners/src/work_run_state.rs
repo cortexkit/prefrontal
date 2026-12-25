@@ -152,7 +152,9 @@ pub fn decode_run_state(raw: Option<&str>) -> Option<LlmRunnerRunState> {
     let raw = raw?;
     #[cfg(any(test, feature = "test-support"))]
     RUN_STATE_PARSES.with(|count| count.set(count.get() + 1));
-    serde_json::from_str(raw).ok()
+    let mut state: LlmRunnerRunState = serde_json::from_str(raw).ok()?;
+    state.share_repeated_requests();
+    Some(state)
 }
 
 #[cfg(any(test, feature = "test-support"))]

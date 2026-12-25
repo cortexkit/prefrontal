@@ -1,4 +1,5 @@
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Bound;
 use std::sync::Mutex;
@@ -343,7 +344,7 @@ impl NonTerminalTaskWorkingSet {
     pub fn reconcile(
         &self,
         mark: WriteMark,
-        durable: &[ManagerTaskRecord],
+        durable: &[impl Borrow<ManagerTaskRecord>],
         ledger: &mut DetectionLedger,
     ) {
         // Each reconcile pass opens a fresh ACTIVE window and compares its
@@ -359,6 +360,7 @@ impl NonTerminalTaskWorkingSet {
         }
         let durable = durable
             .iter()
+            .map(Borrow::borrow)
             .map(|t| {
                 (
                     t.background_task_id.clone(),
@@ -547,6 +549,8 @@ mod tests {
     use super::{NonTerminalTaskWorkingSet, WorkingSetEntry};
     use prefrontal_core::manager::task_record::ManagerTaskRecord;
 
+    const NO_TASKS: [ManagerTaskRecord; 0] = [];
+
     fn task(id: &str, state: &str) -> ManagerTaskRecord {
         ManagerTaskRecord {
             background_task_id: id.to_owned(),
@@ -716,8 +720,8 @@ mod tests {
         set.hydrate(&[task("memory_only", "running")]);
         let mut ledger = set.begin_detection();
 
-        set.reconcile(set.write_mark(), &[], &mut ledger);
-        set.reconcile(set.write_mark(), &[], &mut ledger);
+        set.reconcile(set.write_mark(), &NO_TASKS, &mut ledger);
+        set.reconcile(set.write_mark(), &NO_TASKS, &mut ledger);
 
         assert_eq!(set.divergence_snapshot().total, 1);
         assert!(!set.contains_current(&WorkingSetEntry::from_record(&task(
@@ -796,7 +800,7 @@ mod tests {
         let set = NonTerminalTaskWorkingSet::default();
         set.hydrate(&[task("old", "running")]);
         let mut ledger = set.begin_detection();
-        set.reconcile(set.write_mark(), &[], &mut ledger);
+        set.reconcile(set.write_mark(), &NO_TASKS, &mut ledger);
         assert_eq!(set.divergence_snapshot().total, 1);
 
         set.hydrate(&[task("new", "running")]);
@@ -890,7 +894,7 @@ mod tests {
 
         // The store copy lacks the memory-only task, so the pass has a
         // divergence to note, which is where the racing write lands.
-        set.reconcile(set.write_mark(), &[], &mut ledger);
+        set.reconcile(set.write_mark(), &NO_TASKS, &mut ledger);
 
         assert_eq!(
             set.entry_state_for_test("launched_during_pass"),

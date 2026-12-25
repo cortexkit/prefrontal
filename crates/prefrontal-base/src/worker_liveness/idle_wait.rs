@@ -37,7 +37,7 @@ macro_rules! idle_wait_methods {
         /// The idle-Mason pass. The recovery loop passes the census it took for
         /// its store snapshot, so a pass lists every live task once; without
         /// one (the snapshot read failed, or a test) the pass takes its own.
-        pub async fn recover_idle_masons(self: &Arc<Self>, now: i64, census: Option<&[ManagerTaskRecord]>) {
+        pub async fn recover_idle_masons(self: &Arc<Self>, now: i64, census: Option<&[Arc<ManagerTaskRecord>]>) {
             if let Some(tasks) = census {
                 return self.recover_idle_masons_from(now, tasks).await;
             }
@@ -46,8 +46,8 @@ macro_rules! idle_wait_methods {
         }
 
         /// The idle-Mason pass over a census the caller already holds.
-        pub async fn recover_idle_masons_from(self: &Arc<Self>, now: i64, tasks: &[ManagerTaskRecord]) {
-            for task in tasks {
+        pub async fn recover_idle_masons_from(self: &Arc<Self>, now: i64, tasks: &[impl std::borrow::Borrow<ManagerTaskRecord>]) {
+            for task in tasks.iter().map(std::borrow::Borrow::borrow) {
                 if !matches!(task.substrate.as_deref(), Some("broca" | "thalamus-opencode"))
                     || task.task_state.as_deref() != Some("running")
                     || self.work.worker_is_paused(&task.background_task_id) {

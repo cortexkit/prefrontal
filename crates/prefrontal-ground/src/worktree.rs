@@ -32,6 +32,7 @@ pub mod cache_diagnostics;
 mod campaign_branch;
 mod campaign_settlement;
 pub mod checkout_processes;
+mod delivery_diff;
 mod delivery_tree;
 mod evidence_overlay;
 mod held_memory;
@@ -60,6 +61,7 @@ pub use campaign_branch::{
 #[cfg(test)]
 use campaign_settlement::resolve_campaign_landing_refs;
 pub use campaign_settlement::{check_campaign_settlement, CampaignSettlementInput};
+use delivery_diff::{changed_lines, ChangedLines};
 use delivery_tree::*;
 use repository_ref::resolve_task_base_sha;
 pub use repository_ref::{
@@ -10925,15 +10927,15 @@ fn combined_line_evidence(
         changed_lines(repo_path, from, to)
     };
     let delivery = compare(&base, branch_tip)?;
-    if delivery.exact.is_empty() {
+    if delivery.exact.lines == 0 {
         return Ok(None);
     }
-    if delivery.substantive.is_empty() {
+    if delivery.substantive.lines == 0 {
         return Ok(Some(
             delivery
                 .noise
                 .iter()
-                .map(|(_, description)| description.clone())
+                .map(|noise| noise.description.clone())
                 .collect(),
         ));
     }
@@ -11055,50 +11057,14 @@ fn combined_line_evidence(
                     delivery
                         .noise
                         .iter()
-                        .filter(|(bytes, _)| !target.noise.iter().any(|(other, _)| other == bytes))
-                        .map(|(_, description)| description.clone())
+                        .filter(|noise| !target.noise.iter().any(|other| other.same_edits(noise)))
+                        .map(|noise| noise.description.clone())
                         .collect(),
                 ));
             }
         }
     }
     Ok(None)
-}
-
-#[derive(Default, Clone)]
-struct ChangedLines {
-    exact: Vec<Vec<u8>>,
-    substantive: Vec<Vec<u8>>,
-    noise: Vec<(Vec<Vec<u8>>, String)>,
-}
-
-/// Keep byte-exact ordered edits and file metadata, but not textual blob IDs or
-/// hunk coordinates. Binary blob IDs remain exact: binary changes have no lines.
-fn changed_lines(repo_path: &str, base: &str, tip: &str) -> Result<Arc<ChangedLines>, Refusal> {
-    #[cfg(test)]
-    LINE_EQUIVALENCE_DIFF_CALLS.with(|calls| calls.set(calls.get() + 1));
-    static CACHE: OnceLock<Mutex<CommitKeyedCache<Arc<ChangedLines>>>> = OnceLock::new();
-    let key = commit_cache_key(repo_path, &[base, tip]);
-    if let Some(key) = &key {
-        if let Some(lines) = CommitKeyedCache::get(&CACHE, key) {
-            return Ok(lines);
-        }
-    }
-    // Immutable commit diffs can be shared by concurrent comparisons instead of cloning
-    // every normalized line on both cache insertion and each cache hit.
-    let lines = Arc::new(changed_lines_uncached(repo_path, base, tip)?);
-    if let Some(key) = key {
-        let bytes = [&lines.exact, &lines.substantive]
-            .into_iter()
-            .flatten()
-            .map(Vec::len)
-            .chain(lines.noise.iter().flat_map(|(edits, description)| {
-                edits.iter().map(Vec::len).chain([description.len()])
-            }))
-            .sum();
-        CommitKeyedCache::put(&CACHE, key, lines.clone(), bytes);
-    }
-    Ok(lines)
 }
 
 /// Results of reading immutable commits, shared by reclaim and interactive callers.
@@ -11236,270 +11202,6 @@ fn commit_cache_key(repo_path: &str, revisions: &[&str]) -> Option<Vec<String>> 
                 .map(str::to_string)
                 .collect()
         })
-}
-
-fn changed_lines_uncached(repo_path: &str, base: &str, tip: &str) -> Result<ChangedLines, Refusal> {
-    #[cfg(test)]
-    LINE_EQUIVALENCE_GIT_READS.with(|reads| reads.set(reads.get() + 1));
-    let output = git_raw(
-        repo_path,
-        &[
-            "-c",
-            "diff.noprefix=false",
-            "-c",
-            "core.quotePath=true",
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--binary",
-            "--full-index",
-            "--no-color",
-            "--unified=0",
-            "--inter-hunk-context=0",
-            "--diff-algorithm=myers",
-            "--no-indent-heuristic",
-            "--find-renames=50%",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            base,
-            tip,
-            "--",
-        ],
-    )?;
-    if !output.status.success() {
-        return Err(Refusal::new(
-            "patch_equivalence_check_failed",
-            git_failure(&output),
-        ));
-    }
-    if output.stdout.is_empty() {
-        return Ok(ChangedLines::default());
-    }
-    let lines: Vec<&[u8]> = output.stdout.split(|byte| *byte == b'\n').collect();
-    let normalized = normalize_diff(&lines);
-    let (substantive, noise) = strip_manifest_noise(repo_path, base, tip, &lines)?;
-    Ok(ChangedLines {
-        exact: normalized,
-        substantive,
-        noise,
-    })
-}
-
-fn normalize_diff(lines: &[&[u8]]) -> Vec<Vec<u8>> {
-    let mut normalized = Vec::new();
-    let mut start = 0;
-    while start < lines.len() {
-        let end = (start + 1..lines.len())
-            .find(|index| lines[*index].starts_with(b"diff --git "))
-            .unwrap_or(lines.len());
-        let binary = lines[start..end].contains(&b"GIT binary patch".as_slice());
-        for line in &lines[start..end] {
-            if line.is_empty() {
-                continue;
-            }
-            if line.starts_with(b"@@") || line.starts_with(b"similarity index ") {
-                continue;
-            }
-            if line.starts_with(b"index ") && !binary {
-                // The optional mode on an index line matters even when unchanged.
-                normalized.push(
-                    line.rsplit(|byte| *byte == b' ')
-                        .next()
-                        .filter(|part| !part.contains(&b'.'))
-                        .unwrap_or_default()
-                        .to_vec(),
-                );
-            } else {
-                normalized.push(line.to_vec());
-            }
-        }
-        start = end;
-    }
-    normalized
-}
-
-/// Strip only version-only own-package hunks and lockfile contents. File modes,
-/// renames and binary metadata stay strict even for a manifest.
-fn strip_manifest_noise(
-    repo: &str,
-    base: &str,
-    tip: &str,
-    lines: &[&[u8]],
-) -> Result<(Vec<Vec<u8>>, Vec<(Vec<Vec<u8>>, String)>), Refusal> {
-    let mut manifests = BTreeSet::new();
-    for block in lines.split(|line| line.starts_with(b"diff --git ")) {
-        if let Some(path) = diff_block_path(block) {
-            if matches!(path.rsplit('/').next(), Some("Cargo.toml" | "package.json")) {
-                manifests.insert(path);
-            }
-        }
-    }
-    let manifests: Vec<_> = manifests.into_iter().collect();
-    let old_manifests = show_files_at_revision(repo, base, &manifests)?;
-    let new_manifests = show_files_at_revision(repo, tip, &manifests)?;
-    let mut retained = Vec::new();
-    let mut noise = Vec::new();
-    let mut start = 0;
-    while start < lines.len() {
-        let end = (start + 1..lines.len())
-            .find(|i| lines[*i].starts_with(b"diff --git "))
-            .unwrap_or(lines.len());
-        let block = &lines[start..end];
-        let path = diff_block_path(block);
-        let name = path.and_then(|p| p.rsplit('/').next()).unwrap_or("");
-        if matches!(
-            name,
-            "Cargo.lock" | "bun.lock" | "package-lock.json" | "yarn.lock" | "pnpm-lock.yaml"
-        ) {
-            let hunks: Vec<_> = block
-                .iter()
-                .enumerate()
-                .filter_map(|(i, l)| l.starts_with(b"@@").then_some(i))
-                .collect();
-            if hunks.is_empty() {
-                noise.push((
-                    normalize_diff(block),
-                    format!(
-                        "{}: {}",
-                        path.unwrap(),
-                        block
-                            .iter()
-                            .map(|l| String::from_utf8_lossy(l).into_owned())
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                    ),
-                ));
-            } else {
-                for (index, h) in hunks.iter().enumerate() {
-                    let next = hunks.get(index + 1).copied().unwrap_or(block.len());
-                    let edits: Vec<_> = block[h + 1..next]
-                        .iter()
-                        .filter(|l| !l.is_empty())
-                        .map(|l| l.to_vec())
-                        .collect();
-                    noise.push((
-                        std::iter::once(path.unwrap().as_bytes().to_vec())
-                            .chain(edits)
-                            .collect(),
-                        format!(
-                            "{}: {}",
-                            path.unwrap(),
-                            block[*h..next]
-                                .iter()
-                                .filter(|l| !l.is_empty())
-                                .map(|l| String::from_utf8_lossy(l).into_owned())
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        ),
-                    ));
-                }
-            }
-            start = end;
-            continue;
-        }
-        let first_hunk = block.iter().position(|l| l.starts_with(b"@@"));
-        let mut body = Vec::new();
-        if let (Some(path), Some(first)) = (path, first_hunk) {
-            let mut h = first;
-            while h < block.len() {
-                let next = (h + 1..block.len())
-                    .find(|i| block[*i].starts_with(b"@@"))
-                    .unwrap_or(block.len());
-                let header = String::from_utf8_lossy(block[h]);
-                let coordinates: Vec<_> = header.split_whitespace().collect();
-                let old = coordinates
-                    .get(1)
-                    .and_then(|s| {
-                        s.trim_start_matches('-')
-                            .split(',')
-                            .next()?
-                            .parse::<usize>()
-                            .ok()
-                    })
-                    .unwrap_or(0);
-                let new = coordinates
-                    .get(2)
-                    .and_then(|s| {
-                        s.trim_start_matches('+')
-                            .split(',')
-                            .next()?
-                            .parse::<usize>()
-                            .ok()
-                    })
-                    .unwrap_or(0);
-                let edits: Vec<_> = block[h + 1..next]
-                    .iter()
-                    .filter(|l| l.starts_with(b"+") || l.starts_with(b"-"))
-                    .collect();
-                let version_only = edits.len() == 2
-                    && edits[0].starts_with(b"-")
-                    && edits[1].starts_with(b"+")
-                    && own_version_line(
-                        old_manifests.get(path).map(String::as_str),
-                        old,
-                        name,
-                        &edits[0][1..],
-                    )
-                    && own_version_line(
-                        new_manifests.get(path).map(String::as_str),
-                        new,
-                        name,
-                        &edits[1][1..],
-                    );
-                if version_only {
-                    noise.push((
-                        std::iter::once(path.as_bytes().to_vec())
-                            .chain(edits.iter().map(|l| l.to_vec()))
-                            .collect(),
-                        format!(
-                            "{path}: {header}\n{}",
-                            edits
-                                .iter()
-                                .map(|l| String::from_utf8_lossy(l).into_owned())
-                                .collect::<Vec<_>>()
-                                .join("\n")
-                        ),
-                    ));
-                } else {
-                    body.extend_from_slice(&block[h..next]);
-                }
-                h = next;
-            }
-            let metadata_change = block[..first].iter().any(|l| {
-                l.starts_with(b"old mode")
-                    || l.starts_with(b"new mode")
-                    || l.starts_with(b"new file")
-                    || l.starts_with(b"deleted file")
-                    || l.starts_with(b"rename ")
-            });
-            if !body.is_empty() || metadata_change {
-                retained.extend_from_slice(&block[..first]);
-                retained.extend(body);
-            }
-        } else {
-            retained.extend_from_slice(block);
-        }
-        start = end;
-    }
-    Ok((normalize_diff(&retained), noise))
-}
-
-fn diff_block_path<'a>(block: &[&'a [u8]]) -> Option<&'a str> {
-    block
-        .iter()
-        .find_map(|line| {
-            line.strip_prefix(b"+++ b/")
-                .or_else(|| line.strip_prefix(b"--- a/"))
-        })
-        .or_else(|| {
-            block
-                .first()?
-                .strip_prefix(b"diff --git ")?
-                .windows(3)
-                .position(|w| w == b" b/")
-                .map(|i| &block[0][11 + i + 3..])
-        })
-        .and_then(|path| std::str::from_utf8(path).ok())
 }
 
 /// Read manifests in bounded argument batches. Resolve blob sizes first so a

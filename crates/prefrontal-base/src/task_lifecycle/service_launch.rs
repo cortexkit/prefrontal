@@ -3229,14 +3229,14 @@ impl WorkService {
     pub async fn run_unbound_launch_timeout_from(
         self: &Arc<Self>,
         ports: Arc<dyn WorkPorts>,
-        tasks: &[ManagerTaskRecord],
+        tasks: &[impl std::borrow::Borrow<ManagerTaskRecord>],
         now: i64,
     ) -> usize {
         let timeout_ms = ports
             .unbound_launch_timeout_ms()
             .load(std::sync::atomic::Ordering::Relaxed);
         let mut timed_out = 0;
-        for task in tasks {
+        for task in tasks.iter().map(std::borrow::Borrow::borrow) {
             if task.session_id.as_deref().is_some_and(|id| !id.is_empty()) {
                 continue;
             }

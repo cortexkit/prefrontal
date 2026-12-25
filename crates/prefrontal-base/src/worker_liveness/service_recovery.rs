@@ -54,6 +54,7 @@ use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_core_store::awaited_work::LandedWorkerResult;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::borrow::Borrow;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -194,11 +195,11 @@ impl WorkService {
     pub fn seed_liveness_probe_population_from(
         &self,
         ports: &dyn WorkPorts,
-        tasks: &[ManagerTaskRecord],
+        tasks: &[impl Borrow<ManagerTaskRecord>],
         now: i64,
     ) -> usize {
         let mut seeded = 0;
-        for task in tasks {
+        for task in tasks.iter().map(Borrow::borrow) {
             self.working_set.remember(task);
             if task.recovery_state == "terminal"
                 || task.recovery_state == "detached"
@@ -290,7 +291,7 @@ impl WorkService {
     /// panicked; a read cancelled by runtime shutdown reports as a store error.
     pub async fn worker_liveness_non_terminal_tasks(
         &self,
-    ) -> ManagerStoreResult<Vec<ManagerTaskRecord>> {
+    ) -> ManagerStoreResult<Vec<Arc<ManagerTaskRecord>>> {
         self.non_terminal_tasks_off_runtime("worker_liveness.non_terminal_tasks")
             .await
     }
@@ -302,7 +303,7 @@ impl WorkService {
     pub async fn non_terminal_tasks_off_runtime(
         &self,
         default_label: &'static str,
-    ) -> ManagerStoreResult<Vec<ManagerTaskRecord>> {
+    ) -> ManagerStoreResult<Vec<Arc<ManagerTaskRecord>>> {
         let mut held = self.task_census.lock().await;
         let previous = held.take();
         #[cfg(any(test, feature = "test-support"))]
@@ -855,7 +856,9 @@ impl WorkService {
 
     /// The running Broca Masons whose terminal report may still need recovering, oldest
     /// retry attempt first, selected from a hydrated task list or recovery projection.
-    pub fn mason_report_recovery_candidates(tasks: &[ManagerTaskRecord]) -> Vec<ManagerTaskRecord> {
+    pub fn mason_report_recovery_candidates(
+        tasks: &[impl Borrow<ManagerTaskRecord>],
+    ) -> Vec<ManagerTaskRecord> {
         Self::mason_report_recovery_select(tasks, |task| {
             Self::mason_report_candidate_key(task, &parse_llm_runner_run_state(task))
         })
@@ -877,11 +880,12 @@ impl WorkService {
     }
 
     fn mason_report_recovery_select(
-        tasks: &[ManagerTaskRecord],
+        tasks: &[impl Borrow<ManagerTaskRecord>],
         key: impl Fn(&ManagerTaskRecord) -> Option<i64>,
     ) -> Vec<ManagerTaskRecord> {
         let mut keyed: Vec<_> = tasks
             .iter()
+            .map(Borrow::borrow)
             .filter(|task| Self::can_recover_mason_reports(task))
             .filter_map(|task| key(task).map(|key| (key, task)))
             .collect();
@@ -2103,7 +2107,7 @@ impl WorkService {
     /// the pass's initial consistency point; each action still checks current truth.
     pub fn worker_liveness_refresh_completion_sweep_tasks(
         &self,
-        tasks: &mut Vec<ManagerTaskRecord>,
+        tasks: &mut Vec<Arc<ManagerTaskRecord>>,
         task_ids: &[String],
     ) -> ManagerStoreResult<()> {
         for task_id in task_ids {
@@ -2122,7 +2126,7 @@ impl WorkService {
                             None | Some("completed" | "error" | "cancelled" | "interrupt")
                         ) =>
                 {
-                    tasks[index] = task;
+                    tasks[index] = Arc::new(task);
                 }
                 _ => {
                     tasks.remove(index);
@@ -2136,7 +2140,7 @@ impl WorkService {
         &self,
         ports: &dyn WorkPorts,
         now: i64,
-    ) -> (usize, ManagerStoreResult<Vec<ManagerTaskRecord>>) {
+    ) -> (usize, ManagerStoreResult<Vec<Arc<ManagerTaskRecord>>>) {
         // An ambiguous first-send receipt can move a Mason to running without a run ID
         // or loaded-plan baseline. The terminal backstop requires a run ID, and the
         // transcript sweep cannot recover a worker that never produced a message.
@@ -2151,7 +2155,7 @@ impl WorkService {
         if let Err(error) = &shared_tasks {
             eprintln!("[{PREFRONTAL_MODULE_ID}] unconfirmed-mason-plan task_list_error={error}");
         }
-        let mut unconfirmed: Vec<ManagerTaskRecord> = shared_tasks
+        let mut unconfirmed: Vec<Arc<ManagerTaskRecord>> = shared_tasks
             .iter()
             .flatten()
             .filter(|task| Self::broca_mason_plan_confirmation_expired(task, now))

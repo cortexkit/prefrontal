@@ -35,13 +35,18 @@ fn store() -> AlfonsoCoreStore {
     store
 }
 
+fn listed(store: &AlfonsoCoreStore) -> Vec<Arc<ManagerTaskRecord>> {
+    let tasks = store.list_non_terminal_tasks().unwrap();
+    tasks.into_iter().map(Arc::new).collect()
+}
+
 /// After each write, a census refreshed from the previous one equals a fresh
 /// `list_non_terminal_tasks`, and reads in full only the rows the write moved.
 #[test]
 fn a_refreshed_census_equals_a_fresh_list_and_rereads_only_moved_rows() {
     let store = store();
     let (mut census, reads) = store.non_terminal_census(None).unwrap();
-    assert_eq!(census.tasks(), store.list_non_terminal_tasks().unwrap());
+    assert_eq!(census.tasks(), listed(&store));
     assert_eq!(
         reads,
         CensusReads {
@@ -86,7 +91,7 @@ fn a_refreshed_census_equals_a_fresh_list_and_rereads_only_moved_rows() {
         let (next, reads) = store.non_terminal_census(Some(census)).unwrap();
         assert_eq!(
             next.tasks(),
-            store.list_non_terminal_tasks().unwrap(),
+            listed(&store),
             "a refreshed census must equal a fresh list: {sql}"
         );
         assert_eq!(reads, expected, "{sql}");
@@ -108,7 +113,7 @@ fn a_refreshed_census_equals_a_fresh_list_and_rereads_only_moved_rows() {
         )
         .unwrap();
     let (next, reads) = store.non_terminal_census(Some(census)).unwrap();
-    assert_eq!(next.tasks(), store.list_non_terminal_tasks().unwrap());
+    assert_eq!(next.tasks(), listed(&store));
     assert_eq!(
         reads,
         CensusReads {
@@ -145,6 +150,6 @@ fn active_at_only_census_refresh_moves_the_cached_run() {
             reused: 2
         }
     );
-    assert_eq!(next.tasks(), store.list_non_terminal_tasks().unwrap());
+    assert_eq!(next.tasks(), listed(&store));
     assert_eq!(run_address(&next), old_address, "keep the owned run buffer");
 }

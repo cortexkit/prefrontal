@@ -35,6 +35,39 @@ pub enum LlmRunnerReadPagePart {
 }
 
 impl LlmRunnerReadPagePart {
+    /// The bytes of the texts and JSON strings in this part, apart from names and ids.
+    pub(super) fn payload_bytes(&self) -> usize {
+        match self {
+            Self::Canonical(CanonicalPart::Text { text } | CanonicalPart::Reasoning { text })
+            | Self::Host { text, .. }
+            | Self::Injected { text } => text.len(),
+            Self::Canonical(
+                CanonicalPart::ToolCall { input: value, .. }
+                | CanonicalPart::ToolResult { content: value, .. },
+            )
+            | Self::File { raw: value, .. }
+            | Self::Unknown { raw: value, .. } => string_bytes(value),
+            Self::Canonical(CanonicalPart::TurnEnd { .. }) | Self::ToolNotExecuted { .. } => 0,
+        }
+    }
+
+    /// Empty what [`Self::payload_bytes`] counts. The kind of the part, its ids,
+    /// states and times stay.
+    pub(super) fn drop_payload(&mut self) {
+        match self {
+            Self::Canonical(CanonicalPart::Text { text } | CanonicalPart::Reasoning { text })
+            | Self::Host { text, .. }
+            | Self::Injected { text } => *text = String::new(),
+            Self::Canonical(
+                CanonicalPart::ToolCall { input: value, .. }
+                | CanonicalPart::ToolResult { content: value, .. },
+            )
+            | Self::File { raw: value, .. }
+            | Self::Unknown { raw: value, .. } => *value = Value::Null,
+            Self::Canonical(CanonicalPart::TurnEnd { .. }) | Self::ToolNotExecuted { .. } => {}
+        }
+    }
+
     pub(super) fn into_canonical(self) -> Option<CanonicalPart> {
         match self {
             Self::Canonical(part) => Some(part),
@@ -44,6 +77,15 @@ impl LlmRunnerReadPagePart {
             | Self::Unknown { .. }
             | Self::ToolNotExecuted { .. } => None,
         }
+    }
+}
+
+fn string_bytes(value: &Value) -> usize {
+    match value {
+        Value::String(text) => text.len(),
+        Value::Array(values) => values.iter().map(string_bytes).sum(),
+        Value::Object(fields) => fields.values().map(string_bytes).sum(),
+        Value::Null | Value::Bool(_) | Value::Number(_) => 0,
     }
 }
 

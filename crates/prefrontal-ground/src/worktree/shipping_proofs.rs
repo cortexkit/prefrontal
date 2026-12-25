@@ -4,6 +4,8 @@ use super::{
     git_failure, git_raw_until, is_ancestor_of_any, is_full_sha, resolve_commit_ref,
     CommitKeyedCache, Refusal, CORE_GIT_TIMEOUT,
 };
+use prefrontal_core::held_bytes;
+use prefrontal_core::held_memory::{HeldBytes, Meter};
 use std::collections::{hash_map::DefaultHasher, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::{Mutex, OnceLock};
@@ -12,6 +14,8 @@ use std::time::{Duration, Instant};
 mod batch;
 mod squash;
 mod subject;
+#[cfg(test)]
+mod tests;
 
 use batch::{DispatchBatch, Range};
 
@@ -60,26 +64,114 @@ impl Headers {
     }
 
     fn may_match(&self, patch: &Header) -> bool {
-        self.exact.contains(&patch.signature)
-            || if patch.paths.is_empty() {
-                self.uncertain.contains(&None)
-            } else {
-                patch
-                    .paths
-                    .iter()
-                    .any(|path| self.uncertain.contains(&Some(*path)))
-            }
+        patch.may_match(
+            |signature| self.exact.contains(&signature),
+            |path| self.uncertain.contains(&path),
+        )
+    }
+}
+
+/// Numbers the headers that some tip has beyond the seed. Branches of one
+/// repository mostly share the commits that the seed lacks, so a header is kept
+/// here once and each tip keeps only which numbers it has.
+#[derive(Default)]
+struct HeaderNumbers {
+    exact: HashMap<u64, u32>,
+    uncertain: HashMap<Option<u64>, u32>,
+}
+
+#[derive(Default)]
+struct TipHeaders {
+    exact: NumberSet,
+    uncertain: NumberSet,
+}
+
+impl HeaderNumbers {
+    /// A tip is only asked about patches the seed can't match, so a header that
+    /// the seed has too can never decide such a question and isn't kept.
+    fn add(&mut self, tip: &mut TipHeaders, delta: Headers, seed: &Headers) {
+        tip.exact.extend(numbers(
+            &mut self.exact,
+            delta.exact.difference(&seed.exact).copied(),
+        ));
+        tip.uncertain.extend(numbers(
+            &mut self.uncertain,
+            delta.uncertain.difference(&seed.uncertain).copied(),
+        ));
     }
 
-    fn extend(&mut self, delta: Self) {
-        self.exact.extend(delta.exact);
-        self.uncertain.extend(delta.uncertain);
+    fn may_match(&self, tip: &TipHeaders, patch: &Header) -> bool {
+        patch.may_match(
+            |signature| {
+                self.exact
+                    .get(&signature)
+                    .is_some_and(|number| tip.exact.contains(*number))
+            },
+            |path| {
+                self.uncertain
+                    .get(&path)
+                    .is_some_and(|number| tip.uncertain.contains(*number))
+            },
+        )
+    }
+}
+
+fn numbers<K: Eq + Hash>(
+    known: &mut HashMap<K, u32>,
+    headers: impl Iterator<Item = K>,
+) -> Vec<u32> {
+    headers
+        .map(|header| {
+            let next = known.len() as u32;
+            *known.entry(header).or_insert(next)
+        })
+        .collect()
+}
+
+/// A set of numbers as sorted 64-bit blocks, without the empty ones. Numbers are
+/// given out in order, so the headers of one history lie next to each other: a
+/// long shared history takes a few blocks, and a branch's own commits one or two.
+#[derive(Default)]
+struct NumberSet(Vec<(u32, u64)>);
+
+impl NumberSet {
+    fn extend(&mut self, mut numbers: Vec<u32>) {
+        numbers.sort_unstable();
+        for number in numbers {
+            let (block, bit) = (number / 64, 1 << (number % 64));
+            match self.0.binary_search_by_key(&block, |(block, _)| *block) {
+                Ok(at) => self.0[at].1 |= bit,
+                Err(at) => self.0.insert(at, (block, bit)),
+            }
+        }
+        self.0.shrink_to_fit();
+    }
+
+    fn contains(&self, number: u32) -> bool {
+        self.0
+            .binary_search_by_key(&(number / 64), |(block, _)| *block)
+            .is_ok_and(|at| self.0[at].1 & (1 << (number % 64)) != 0)
     }
 }
 
 struct Header {
     signature: u64,
     paths: Vec<u64>,
+}
+
+impl Header {
+    fn may_match(
+        &self,
+        exact: impl Fn(u64) -> bool,
+        uncertain: impl Fn(Option<u64>) -> bool,
+    ) -> bool {
+        exact(self.signature)
+            || if self.paths.is_empty() {
+                uncertain(None)
+            } else {
+                self.paths.iter().any(|path| uncertain(Some(*path)))
+            }
+    }
 }
 
 #[derive(Default)]
@@ -106,7 +198,7 @@ impl PatchPaths {
 
 struct IndexedTip {
     commit: String,
-    headers: Option<Headers>,
+    headers: Option<TipHeaders>,
 }
 
 #[derive(Default)]
@@ -160,10 +252,35 @@ pub struct ShippingProofs {
     remapped_graph: bool,
     seed: Seed,
     tips: HashMap<String, IndexedTip>,
+    numbers: HeaderNumbers,
     deliveries: HashMap<Range, Delivery>,
     base_times: HashMap<String, i64>,
     squash: squash::SquashProofs,
     subject: subject::SubjectProofs,
+}
+
+held_bytes!(Headers { exact, uncertain });
+held_bytes!(HeaderNumbers { exact, uncertain });
+held_bytes!(TipHeaders { exact, uncertain });
+held_bytes!(NumberSet { 0 });
+held_bytes!(IndexedTip { commit, headers });
+held_bytes!(Header { paths });
+held_bytes!(Delivery { headers });
+held_bytes!(ShippingProofs {
+    seed,
+    tips,
+    numbers,
+    deliveries,
+    base_times
+});
+
+impl HeldBytes for Seed {
+    fn held_bytes(&self, meter: &mut Meter) -> usize {
+        match self {
+            Self::Ready { commit, headers } => commit.held_bytes(meter) + headers.held_bytes(meter),
+            _ => 0,
+        }
+    }
 }
 
 impl ShippingProofs {
@@ -293,7 +410,7 @@ impl ShippingProofs {
                 }
                 let indexed = self.tips.entry(name.clone()).or_insert_with(|| IndexedTip {
                     commit: seed_commit.to_owned(),
-                    headers: Some(Headers::default()),
+                    headers: Some(TipHeaders::default()),
                 });
                 if indexed.commit != *tip {
                     let mut exclude = vec![seed_commit];
@@ -302,15 +419,16 @@ impl ShippingProofs {
                     }
                     indexed.headers = index_headers(repo, tip, &exclude).ok().map(|delta| {
                         let mut accumulated = indexed.headers.take().unwrap_or_default();
-                        accumulated.extend(delta);
+                        self.numbers.add(&mut accumulated, delta, common);
                         accumulated
                     });
                     indexed.commit.clone_from(tip);
                 }
-                indexed
-                    .headers
-                    .as_ref()
-                    .is_none_or(|delta| missing.iter().all(|header| delta.may_match(header)))
+                indexed.headers.as_ref().is_none_or(|delta| {
+                    missing
+                        .iter()
+                        .all(|header| self.numbers.may_match(delta, header))
+                })
             })
             .cloned()
             .collect();

@@ -1,5 +1,10 @@
 //! What one runner's client keeps between calls.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use serde_json::Value;
+
 use prefrontal_core::held_bytes;
 use prefrontal_core::held_memory::{HeldBytes, HeldReport, Meter};
 
@@ -62,5 +67,28 @@ impl LlmRunnerRunState {
             .chain(&self.last_send)
             .chain(self.auth_pause_recoveries.values())
             .chain(self.inbox_queued_sends.values())
+    }
+
+    /// Keep a request once that the state records several times, as when the latest
+    /// send also admitted the run. The stored document spells each of them out, so
+    /// decoding it makes a copy of every tool schema for each record.
+    pub fn share_repeated_requests(&mut self) {
+        let mut known: BTreeMap<String, Arc<Value>> = BTreeMap::new();
+        let sends = self
+            .send_requests
+            .values_mut()
+            .chain(self.run_sends.values_mut())
+            .chain(&mut self.last_send)
+            .chain(self.auth_pause_recoveries.values_mut())
+            .chain(self.inbox_queued_sends.values_mut());
+        for send in sends {
+            match known.get(&send.send_id) {
+                Some(request) if *request == send.request => send.request = Arc::clone(request),
+                Some(_) => {}
+                None => {
+                    known.insert(send.send_id.clone(), Arc::clone(&send.request));
+                }
+            }
+        }
     }
 }

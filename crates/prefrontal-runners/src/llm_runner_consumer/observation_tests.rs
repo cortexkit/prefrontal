@@ -517,6 +517,23 @@ async fn shared_run_view_terminal_last_lease_entry_cap_and_byte_cap() {
 }
 
 #[tokio::test]
+async fn shared_run_view_gives_an_outline_to_nobody_else() {
+    let views = RunViews::default();
+    views.control("s", &event(1, "r", "run_started", "inc"));
+    let lease = views.lease("s", "r").unwrap();
+    let outline = || async { Ok::<_, ()>((messages("outline".into()), None, false)) };
+    assert!(!lease.transcript_or_outline(outline).await.unwrap().1);
+    let ((read, _), reused) = lease
+        .transcript(|| async { Ok::<_, ()>((messages("full".into()), None)) })
+        .await
+        .unwrap();
+    assert!(!reused);
+    assert_eq!(*read, messages("full".into()));
+    let ((shared, _), reused) = lease.transcript_or_outline(outline).await.unwrap();
+    assert!(reused && Arc::ptr_eq(&read, &shared));
+}
+
+#[tokio::test]
 async fn shared_run_view_backstop_and_request_parameters_do_not_reuse_stale_pages() {
     let views = RunViews::default();
     views.control("s", &event(1, "r", "run_started", "inc"));

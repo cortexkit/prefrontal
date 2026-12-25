@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::sync::Arc;
 
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
@@ -6,7 +7,10 @@ use prefrontal_core::write_ledger::store_labelled;
 use super::{now_ms, ManagerRuntime};
 
 impl ManagerRuntime {
-    pub fn launch_completion_recovery(self: &Arc<Self>, tasks: Option<&[ManagerTaskRecord]>) {
+    pub fn launch_completion_recovery(
+        self: &Arc<Self>,
+        tasks: Option<&[impl Borrow<ManagerTaskRecord>]>,
+    ) {
         if let Some(tasks) = tasks {
             self.work.seed_completion_retries(tasks);
         }

@@ -248,6 +248,7 @@ impl State {
                 (containment.len(), content + containment.capacity() * each)
             },
         );
+        report.collection("diagnostics.shipping_proofs", &self.proofs);
         report.collection("diagnostics.unshipped", &self.snapshot);
         report.collection(
             "diagnostics.missing_release_log",

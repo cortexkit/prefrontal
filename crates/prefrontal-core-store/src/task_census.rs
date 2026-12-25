@@ -12,17 +12,20 @@
 //! re-reads in full just the rows whose markers moved and the rows that became
 //! live, so every step sees what a fresh `list_non_terminal_tasks` returns.
 
-use std::{borrow::Cow, collections::HashMap};
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
+use prefrontal_core::held_memory::{Collection, HeldBytes, Meter};
 use prefrontal_core::manager::ManagerTaskRecord;
 
 use crate::task_read::{TaskReadRevision, REVISION_COLUMNS};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
-/// Every non-terminal task, each with the markers it was read under.
+/// Every non-terminal task, each with the markers it was read under. Passes hold the
+/// tasks for as long as they run and several run at once, so a task is shared: its run
+/// document alone can take a megabyte.
 #[derive(Default)]
 pub struct NonTerminalCensus {
-    rows: Vec<(TaskReadRevision, ManagerTaskRecord)>,
+    rows: Vec<(TaskReadRevision, Arc<ManagerTaskRecord>)>,
 }
 
 /// How one census read got its rows.
@@ -38,8 +41,22 @@ pub struct CensusReads {
 
 impl NonTerminalCensus {
     /// The tasks, in census order.
-    pub fn tasks(&self) -> Vec<ManagerTaskRecord> {
-        self.rows.iter().map(|(_, task)| task.clone()).collect()
+    pub fn tasks(&self) -> Vec<Arc<ManagerTaskRecord>> {
+        self.rows.iter().map(|(_, task)| Arc::clone(task)).collect()
+    }
+}
+
+impl HeldBytes for NonTerminalCensus {
+    fn held_bytes(&self, meter: &mut Meter) -> usize {
+        let revisions = self.rows.iter().map(|(at, _)| at.payload_capacity());
+        let tasks = self.rows.iter().map(|(_, task)| task.held_bytes(meter));
+        tasks.chain(revisions).sum()
+    }
+}
+
+impl Collection for NonTerminalCensus {
+    fn entries(&self) -> usize {
+        self.rows.len()
     }
 }
 
@@ -53,7 +70,7 @@ impl AlfonsoCoreStore {
         &self,
         previous: Option<NonTerminalCensus>,
     ) -> Result<(NonTerminalCensus, CensusReads), CoreStoreError> {
-        let mut previous: HashMap<String, (TaskReadRevision, ManagerTaskRecord)> = previous
+        let mut previous: HashMap<String, (TaskReadRevision, Arc<ManagerTaskRecord>)> = previous
             .map(|census| {
                 census
                     .rows
@@ -82,7 +99,7 @@ impl AlfonsoCoreStore {
                 }
             }
             let mut reads = CensusReads::default();
-            let mut census: Vec<(TaskReadRevision, Option<ManagerTaskRecord>)> =
+            let mut census: Vec<(TaskReadRevision, Option<Arc<ManagerTaskRecord>>)> =
                 Vec::with_capacity(markers.len());
             for marker in markers {
                 let task = match previous.remove(&marker.task_id) {
@@ -90,11 +107,15 @@ impl AlfonsoCoreStore {
                         reads.reused += 1;
                         Some(task)
                     }
-                    Some((before, task)) => before
-                        .rehydrate_clocks(Cow::Owned(task), &marker)
-                        .inspect(|_| {
-                            reads.clocks += 1;
-                        }),
+                    Some((before, task)) => match Arc::try_unwrap(task) {
+                        Ok(task) => before.rehydrate_clocks(Cow::Owned(task), &marker),
+                        // A pass still works on the earlier state of the task.
+                        Err(task) => before.rehydrate_clocks(Cow::Borrowed(&task), &marker),
+                    }
+                    .map(|task| {
+                        reads.clocks += 1;
+                        Arc::new(task)
+                    }),
                     None => None,
                 };
                 census.push((marker, task));
@@ -109,7 +130,7 @@ impl AlfonsoCoreStore {
             let rows = census
                 .into_iter()
                 .filter_map(|(marker, task)| {
-                    let task = task.or_else(|| fresh.remove(&marker.task_id))?;
+                    let task = task.or_else(|| fresh.remove(&marker.task_id).map(Arc::new))?;
                     Some((marker, task))
                 })
                 .collect();

@@ -6551,63 +6551,55 @@ fn wire_content_to_page_part_at(value: Value, part_index: usize) -> Option<LlmRu
     };
     match value {
         Value::String(text) => injected_or_text(text),
-        Value::Object(map) => {
+        // Texts, arguments and results are taken out of the map, not copied: a
+        // page of them can be several megabytes.
+        Value::Object(mut map) => {
             let kind = map
                 .get("type")
                 .or_else(|| map.get("kind"))
                 .and_then(Value::as_str)
                 .map(str::to_string);
+            let take_text = |map: &mut serde_json::Map<String, Value>| match map.get_mut("text") {
+                Some(Value::String(text)) => Some(std::mem::take(text)),
+                _ => None,
+            };
             match kind.as_deref() {
-                Some("text" | "text_with_state") => map
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .and_then(injected_or_text)
-                    .or_else(|| {
-                        Some(LlmRunnerReadPagePart::Unknown {
-                            raw_kind: "text".to_string(),
-                            raw: Value::Object(map.clone()),
-                        })
+                Some("text" | "text_with_state") => match take_text(&mut map) {
+                    Some(text) => injected_or_text(text),
+                    None => Some(LlmRunnerReadPagePart::Unknown {
+                        raw_kind: "text".to_string(),
+                        raw: Value::Object(map),
                     }),
-                Some("reasoning") => map
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(|text| CanonicalPart::Reasoning {
-                        text: text.to_string(),
-                    })
-                    .map(LlmRunnerReadPagePart::Canonical)
-                    .or_else(|| {
+                },
+                Some("reasoning") => match take_text(&mut map) {
+                    Some(text) => canonical(CanonicalPart::Reasoning { text }),
+                    None => {
                         // Only the provider can read a reasoning block's signature
                         // or encrypted data, so drop them before the unknown-part
                         // renderer prints this block as JSON text.
-                        let mut raw = map.clone();
-                        raw.remove("signature");
-                        raw.remove("data");
+                        map.remove("signature");
+                        map.remove("data");
                         Some(LlmRunnerReadPagePart::Unknown {
                             raw_kind: "reasoning".to_string(),
-                            raw: Value::Object(raw),
+                            raw: Value::Object(map),
                         })
-                    }),
+                    }
+                },
                 // Encrypted reasoning, provider handoffs and media references are not
                 // model-facing text. Keep them out of the unknown-part JSON renderer.
                 Some("redacted_reasoning" | "provider_fallback" | "media") => None,
-                None => map
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .map(str::to_string)
-                    .and_then(injected_or_text)
-                    .or_else(|| {
-                        Some(LlmRunnerReadPagePart::Unknown {
-                            raw_kind: "<missing>".to_string(),
-                            raw: Value::Object(map.clone()),
-                        })
+                None => match take_text(&mut map) {
+                    Some(text) => injected_or_text(text),
+                    None => Some(LlmRunnerReadPagePart::Unknown {
+                        raw_kind: "<missing>".to_string(),
+                        raw: Value::Object(map),
                     }),
+                },
                 Some("injected" | "system-reminder") => {
-                    let text = map
-                        .get("text")
-                        .or_else(|| map.get("content"))
-                        .map(runner_wire_part_text)
-                        .unwrap_or_else(|| runner_wire_part_text(&Value::Object(map.clone())));
+                    let text = match map.get("text").or_else(|| map.get("content")) {
+                        Some(text) => runner_wire_part_text(text),
+                        None => runner_wire_part_text(&Value::Object(map)),
+                    };
                     Some(LlmRunnerReadPagePart::Injected { text })
                 }
                 Some("file" | "artifact") => Some(LlmRunnerReadPagePart::File {
@@ -6622,7 +6614,7 @@ fn wire_content_to_page_part_at(value: Value, part_index: usize) -> Option<LlmRu
                         .and_then(Value::as_str)
                         .unwrap_or_default()
                         .to_string(),
-                    input: map.get("input").cloned().unwrap_or(Value::Null),
+                    input: map.remove("input").unwrap_or(Value::Null),
                     state: map.get("state").and_then(Value::as_str).and_then(|state| {
                         Some(match state {
                             "pending" => ToolCallState::Pending,
@@ -6651,9 +6643,8 @@ fn wire_content_to_page_part_at(value: Value, part_index: usize) -> Option<LlmRu
                         .filter(|id| !id.is_empty())
                         .map(str::to_string),
                     content: map
-                        .get("content")
-                        .or_else(|| map.get("output"))
-                        .cloned()
+                        .remove("content")
+                        .or_else(|| map.remove("output"))
                         .unwrap_or(Value::Null),
                     is_error: map
                         .get("is_error")

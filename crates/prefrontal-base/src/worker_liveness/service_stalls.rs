@@ -1163,7 +1163,7 @@ impl WorkService {
                         .get_task(&task.background_task_id)
                         .ok()
                         .flatten()
-                        .unwrap_or_else(|| task.clone());
+                        .unwrap_or_else(|| (*task).clone());
                     let progress = write_session_error_auto_resume_state(
                         current.progress_json.as_deref(),
                         &cleared,

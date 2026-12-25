@@ -897,6 +897,7 @@ pub trait StallProbe: Send + Sync {
         now: i64,
         deadline: std::time::Instant,
     ) -> ProcessProbe;
+    fn held_memory(&self, _: &mut prefrontal_core::held_memory::HeldReport) {}
 }
 
 /// Longest the watchdog waits for one worktree probe.
@@ -950,6 +951,7 @@ impl StallWatchdogRuntime {
         report.collection("work.status_reads", &self.status_reads);
         report.collection("work.tool_sightings", &self.sightings);
         self.tool_wait_diagnostics.held_memory(report);
+        self.probe().held_memory(report);
     }
 }
 
@@ -1178,6 +1180,10 @@ pub struct SystemStallProbe {
 }
 
 impl StallProbe for SystemStallProbe {
+    fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
+        report.collection("work.progress_files", &self.progress_files);
+    }
+
     fn progress(
         &self,
         worktree: &Path,

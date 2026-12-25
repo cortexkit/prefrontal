@@ -6,7 +6,10 @@
 //! here does. A page ends where the form changes, and paging goes on across it.
 
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
+};
 
 use cortexkit_role_llm_runner::{
     capabilities::{READ_DISPLAY_FACTS, SEALED_HISTORY},
@@ -21,9 +24,10 @@ use serde_json::{json, Value};
 use super::{
     before_lineage_start, capability_retry::mode3_capability_advertised,
     contract_read_page_with_host_facts, contract_read_reply, discard_undecodable_host_frame, msg,
-    read_complete_transcript, read_envelope_to_page_with_frames, read_message, read_params,
-    runner_server_fallback_part, verified_host_frames, LlmRunnerConsumer, LlmRunnerConsumerError,
-    LlmRunnerReadEnvelope, LlmRunnerReadPage, OP_SESSION_READ,
+    observation, read_complete_transcript, read_envelope_to_page_with_frames, read_message,
+    read_params, runner_server_fallback_part, verified_host_frames, LlmRunnerConsumer,
+    LlmRunnerConsumerError, LlmRunnerReadEnvelope, LlmRunnerReadPage, LlmRunnerReadPagePart,
+    OP_SESSION_READ, READ_LIMIT,
 };
 
 /// Only a runner that declares the group knows the members and calls of sealed
@@ -181,6 +185,81 @@ where
     ))
 }
 
+/// How much text of a transcript an outline still holds in full. A complete
+/// transcript above it is too large to be shared between readers anyway.
+const OUTLINE_AFTER_BYTES: usize = observation::MAX_OBSERVATION_BYTES / 2;
+
+/// [`read_complete_transcript_observed`] for a reader that looks through all
+/// messages, but at the contents of the newest step only: its calls and what came
+/// after them. A long worker chat is mostly old tool results, over 100 MB of them.
+/// So once the text passes [`OUTLINE_AFTER_BYTES`], the pages lose the contents of
+/// every message before their last assistant message. The flag says whether the
+/// transcript stayed below that and is complete.
+pub async fn read_transcript_outline<F, Fut>(
+    mut read_page: F,
+) -> Result<(Vec<CanonicalMessage>, Option<String>, bool), LlmRunnerConsumerError>
+where
+    F: FnMut(u64) -> Fut,
+    Fut: std::future::Future<Output = Result<LlmRunnerReadPage, LlmRunnerConsumerError>>,
+{
+    let read = AtomicUsize::new(0);
+    let (messages, gap) = read_complete_transcript_observed(|from| {
+        let (page, read) = (read_page(from), &read);
+        async move {
+            let mut page = page.await?;
+            let parts = page.messages.iter().flat_map(|message| &message.parts);
+            let bytes: usize = parts.map(LlmRunnerReadPagePart::payload_bytes).sum();
+            if read.fetch_add(bytes, Ordering::Relaxed) + bytes > OUTLINE_AFTER_BYTES {
+                drop_older_payloads(&mut page);
+            }
+            Ok(page)
+        }
+    })
+    .await?;
+    Ok((messages, gap, read.into_inner() <= OUTLINE_AFTER_BYTES))
+}
+
+impl LlmRunnerConsumer {
+    /// [`Self::observed_transcript`] for a reader that needs the contents of the newest
+    /// step only. Of a long transcript it gets an outline, see
+    /// [`read_transcript_outline`]. No other reader is ever given that one.
+    pub async fn observed_outline(
+        &self,
+        root: &Path,
+        session: &str,
+    ) -> Result<(Arc<Vec<CanonicalMessage>>, Option<String>, bool), LlmRunnerConsumerError> {
+        let read = || {
+            self.note_view_read("transcript", false);
+            read_transcript_outline(|from| self.read_page(root, session, Some(from), READ_LIMIT))
+        };
+        let Some(lease) = self.observation_lease(root, session, None) else {
+            return read()
+                .await
+                .map(|(messages, gap, _)| (Arc::new(messages), gap, false));
+        };
+        let (transcript, reused) = lease.transcript_or_outline(read).await?;
+        if reused {
+            self.note_view_read("transcript", true);
+        }
+        Ok((transcript.0, transcript.1, reused))
+    }
+}
+
+fn drop_older_payloads(page: &mut LlmRunnerReadPage) {
+    let assistants = page.messages.iter().filter(|m| m.role == "assistant");
+    let Some(newest) = assistants.map(|message| message.ordinal).max() else {
+        return;
+    };
+    for message in &mut page.messages {
+        if message.ordinal < newest {
+            message
+                .parts
+                .iter_mut()
+                .for_each(LlmRunnerReadPagePart::drop_payload);
+        }
+    }
+}
+
 #[cfg(test)]
 mod sealed_tests;
 #[cfg(test)]
@@ -261,6 +340,14 @@ pub fn decode_read_page(mut value: Value) -> Result<LlmRunnerReadPage, serde_jso
         .as_array_mut()
         .expect("typed read page has messages")
         .retain(|_| accepted.next().unwrap_or(false));
+    // The projection of opaque bodies needs these two. They are read here because
+    // the inline decoder below takes the page apart: with the typed page beside it,
+    // a third copy of all bodies would be the peak of a transcript read.
+    let host_facts = Vec::deserialize(&value["messages"]);
+    let state = value
+        .get("lineage_state")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     // Preserve the runner's inline timestamp and terminal extensions when its
     // message schema is familiar; other hosts still use the contract projection.
     // A gemini-steps body has a `role` but keeps its parts under `parts`, so the
@@ -269,18 +356,14 @@ pub fn decode_read_page(mut value: Value) -> Result<LlmRunnerReadPage, serde_jso
     if !typed.messages.iter().any(|entry| {
         entry.message["type"] == "synthetic" || read_message::gemini_step(&entry.message)
     }) {
-        if let Ok(envelope) = LlmRunnerReadEnvelope::deserialize(&value) {
+        if let Ok(envelope) = LlmRunnerReadEnvelope::deserialize(value) {
+            drop(typed);
             return Ok(read_envelope_to_page_with_frames(envelope, frames));
         }
     }
     // Preserve wire host facts alongside the pinned contract's opaque-body
     // projection, including entries whose familiar body still decodes.
-    let host_facts = serde_json::from_value(value["messages"].take())?;
-    let state = value
-        .get_mut("lineage_state")
-        .map(Value::take)
-        .unwrap_or_else(|| json!({}));
-    let mut page = contract_read_page_with_host_facts(typed, host_facts, frames);
+    let mut page = contract_read_page_with_host_facts(typed, host_facts?, frames);
     page.lineage_state = serde_json::from_value(state)?;
     Ok(page)
 }

@@ -8,7 +8,7 @@ use prefrontal_core_store::{
     AlfonsoCoreStore, CoreStoreError,
 };
 use std::{
-    collections::VecDeque,
+    collections::{HashSet, VecDeque},
     mem::size_of,
     ops::Deref,
     sync::{Arc, Mutex},
@@ -148,25 +148,57 @@ fn task_payload_capacity(task: &ManagerTaskRecord) -> usize {
 /// text is charged separately. The estimate is calibrated against cached readings with
 /// sends that carry prompts and tool schemas.
 fn decoded_charge(raw: Option<&str>) -> usize {
-    let Some(raw) = raw else { return 0 };
-    let mut charge = raw.len().saturating_mul(2);
-    let mut quoted = false;
-    let mut escaped = false;
-    for byte in raw.bytes() {
-        if escaped {
-            escaped = false;
-        } else if quoted && byte == b'\\' {
-            escaped = true;
-        } else if byte == b'"' {
-            quoted = !quoted;
-        } else if !quoted && matches!(byte, b'{' | b'[' | b':' | b',') {
-            charge = charge.saturating_add(DECODED_BYTES_PER_TOKEN);
-        }
-        if charge >= MAX_RETAINED_BYTES {
-            break;
+    let mut charge = DecodedCharge::default();
+    charge.add(raw.unwrap_or_default().as_bytes());
+    charge.bytes
+}
+
+/// [`decoded_charge`] of a decoded run, which holds a request once that its document
+/// spells out several times.
+fn shared_decoded_charge(raw: Option<&str>, state: &LlmRunnerRunState) -> usize {
+    let mut held = HashSet::new();
+    let mut repeated = DecodedCharge::default();
+    for send in state.recorded_sends() {
+        if !held.insert(Arc::as_ptr(&send.request)) {
+            serde_json::to_writer(&mut repeated, &*send.request).expect("counting can't fail");
         }
     }
-    charge
+    decoded_charge(raw).saturating_sub(repeated.bytes)
+}
+
+#[derive(Default)]
+struct DecodedCharge {
+    bytes: usize,
+    quoted: bool,
+    escaped: bool,
+}
+
+impl DecodedCharge {
+    fn add(&mut self, json: &[u8]) {
+        self.bytes += 2 * json.len();
+        for byte in json {
+            if self.escaped {
+                self.escaped = false;
+            } else if self.quoted && *byte == b'\\' {
+                self.escaped = true;
+            } else if *byte == b'"' {
+                self.quoted = !self.quoted;
+            } else if !self.quoted && matches!(byte, b'{' | b'[' | b':' | b',') {
+                self.bytes += DECODED_BYTES_PER_TOKEN;
+            }
+        }
+    }
+}
+
+impl std::io::Write for DecodedCharge {
+    fn write(&mut self, json: &[u8]) -> std::io::Result<usize> {
+        self.add(json);
+        Ok(json.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 impl Deref for WorkerReading {
@@ -381,7 +413,9 @@ impl WorkerReads {
                 // a `serde_json::Value` of the whole run does.
                 let raw = snapshot.task.substrate_run_json.as_deref();
                 let decoded = super::decode_run_state(raw);
-                let charge = decoded.as_ref().map_or(0, |_| decoded_charge(raw));
+                let charge = decoded
+                    .as_ref()
+                    .map_or(0, |state| shared_decoded_charge(raw, state));
                 Arc::new(WorkerReading::new(
                     snapshot.revision,
                     snapshot.task,
@@ -401,7 +435,9 @@ impl WorkerReads {
                 } else {
                     let raw = snapshot.task.substrate_run_json.as_deref();
                     let decoded = super::decode_run_state(raw);
-                    let charge = decoded.as_ref().map_or(0, |_| decoded_charge(raw));
+                    let charge = decoded
+                        .as_ref()
+                        .map_or(0, |state| shared_decoded_charge(raw, state));
                     (decoded, charge)
                 };
                 Arc::new(WorkerReading::new(
@@ -745,6 +781,41 @@ mod tests {
             miss.state.control_tool_calls.iter().collect::<Vec<_>>(),
             ["call-1", "call-2"],
             "the overlay replaces the stored observations"
+        );
+    }
+
+    /// The stored document repeats a request for every record of it. The decoded run
+    /// holds it once, and never puts one request in the place of another.
+    #[test]
+    fn a_decoded_run_shares_the_requests_it_records_several_times() {
+        let send = |id: &str, prompt: &str| json!({"send_id": id, "request": {"send_id": id, "prompt": prompt}});
+        let run = json!({"latest_run_id": "run-1",
+            "send_requests": {"first": send("first", "x"), "changed": send("changed", "x")},
+            "run_sends": {"run-0": send("first", "x"), "run-1": send("last", "x")},
+            "last_send": send("last", "x"),
+            "inbox_queued_sends": {"changed": send("changed", "y")}})
+        .to_string();
+        let state = super::super::decode_run_state(Some(&run)).unwrap();
+        let shared = |a: &str, b: &str| {
+            let request = |at: &str| match at.split_once('/') {
+                Some(("send_requests", id)) => &state.send_requests[id].request,
+                Some(("run_sends", run)) => &state.run_sends[run].request,
+                Some(("inbox_queued_sends", id)) => &state.inbox_queued_sends[id].request,
+                _ => &state.last_send.as_ref().unwrap().request,
+            };
+            Arc::ptr_eq(request(a), request(b))
+        };
+        assert!(shared("send_requests/first", "run_sends/run-0"));
+        assert!(shared("run_sends/run-1", "last_send"));
+        assert!(!shared("run_sends/run-0", "last_send"));
+        assert!(!shared(
+            "send_requests/changed",
+            "inbox_queued_sends/changed"
+        ));
+        let copied: LlmRunnerRunState = serde_json::from_str(&run).unwrap();
+        assert_eq!(
+            serde_json::to_value(&state).unwrap(),
+            serde_json::to_value(&copied).unwrap()
         );
     }
 

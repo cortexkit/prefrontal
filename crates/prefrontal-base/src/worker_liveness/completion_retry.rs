@@ -1,4 +1,5 @@
 use prefrontal_core::held_memory::HeldBytes;
+use std::borrow::Borrow;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -119,9 +120,9 @@ impl WorkService {
     }
 
     /// Recover accepted submissions even if the process restarted after the hold cleared.
-    pub fn seed_completion_retries(&self, tasks: &[ManagerTaskRecord]) {
+    pub fn seed_completion_retries(&self, tasks: &[impl Borrow<ManagerTaskRecord>]) {
         if !self.completion_retries.seeded.swap(true, Ordering::AcqRel) {
-            for task in tasks {
+            for task in tasks.iter().map(Borrow::borrow) {
                 if mason_submission_report(task)
                     .is_some_and(|report| report.submitted_reply().is_some())
                 {

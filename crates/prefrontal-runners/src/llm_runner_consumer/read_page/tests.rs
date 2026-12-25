@@ -275,6 +275,71 @@ fn assert_same_error(wire: Value) {
     assert_eq!(after.to_string(), before.to_string());
 }
 
+/// `rows` messages of `bytes` each, forty to a page.
+async fn transcript_page(
+    from: u64,
+    rows: u64,
+    bytes: usize,
+) -> Result<LlmRunnerReadPage, LlmRunnerConsumerError> {
+    let end = (from + 40).min(rows);
+    let messages = (from..end).map(|row| {
+        let mut message = transcript_message(row, bytes);
+        message["written_at"] = json!(row + 1);
+        message
+    });
+    let mut wire = wire_page(messages.collect());
+    if end < rows {
+        wire["next_from_ordinal"] = json!(end);
+    }
+    contract_read_reply(wire)
+}
+
+#[tokio::test]
+async fn an_outline_lacks_only_the_contents_before_the_newest_step() {
+    use prefrontal_core::manager::canonical::CanonicalPart;
+
+    let without_contents = |mut messages: Vec<CanonicalMessage>| {
+        for part in messages.iter_mut().flat_map(|message| &mut message.parts) {
+            match part {
+                CanonicalPart::Text { text } | CanonicalPart::Reasoning { text } => text.clear(),
+                CanonicalPart::ToolCall { input: value, .. }
+                | CanonicalPart::ToolResult { content: value, .. } => *value = Value::Null,
+                CanonicalPart::TurnEnd { .. } => {}
+            }
+        }
+        messages
+    };
+    // Even rows are calls and odd ones their results, so these end inside a call
+    // and after one.
+    for rows in [101, 102] {
+        let (full, _) =
+            read_complete_transcript_observed(|from| transcript_page(from, rows, 20_000))
+                .await
+                .unwrap();
+        let (outline, gap, complete) =
+            read_transcript_outline(|from| transcript_page(from, rows, 20_000))
+                .await
+                .unwrap();
+        assert!(gap.is_none() && !complete);
+        assert_eq!(outline[100..], full[100..]);
+        let CanonicalPart::ToolResult { content, .. } = &outline[51].parts[0] else {
+            panic!("a result follows each call");
+        };
+        assert!(content.is_null());
+        assert_eq!(without_contents(outline), without_contents(full));
+    }
+}
+
+#[tokio::test]
+async fn a_short_transcript_is_read_in_full_for_an_outline() {
+    let read = |from| transcript_page(from, 60, 200);
+    let (full, _) = read_complete_transcript_observed(read).await.unwrap();
+    assert_eq!(
+        read_transcript_outline(read).await.unwrap(),
+        (full, None, true)
+    );
+}
+
 #[test]
 fn malformed_read_entries_fail_as_in_original_decoder() {
     assert_same_error(wire_page(vec![transcript_message(1, 200), Value::Null]));

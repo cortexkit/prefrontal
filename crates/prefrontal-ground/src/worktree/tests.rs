@@ -8351,26 +8351,44 @@ fn settle_accepts_absorbed_manifest_noise_and_reports_lines() {
 }
 
 #[test]
-fn cached_line_equivalence_diffs_share_normalized_payloads() {
+fn cached_line_equivalence_diffs_are_shared() {
     let repo = unique_tmp("shared-line-diff");
     std::fs::create_dir_all(&repo).unwrap();
     fixture_git(&repo, &["init", "-q", "-b", "main"]);
     let base = fixture_commit(&repo, "large.txt", &format!("{}\n", "a".repeat(128 * 1024)));
     let tip = fixture_commit(&repo, "large.txt", &format!("{}\n", "b".repeat(128 * 1024)));
     let first = changed_lines(&repo.to_string_lossy(), &base, &tip).unwrap();
-    assert!(!first.exact.is_empty());
+    assert_ne!(first.exact.lines, 0);
     let readers = (0..7)
         .map(|_| changed_lines(&repo.to_string_lossy(), &base, &tip).unwrap())
         .collect::<Vec<_>>();
     assert!(readers.iter().all(|reader| Arc::ptr_eq(&first, reader)));
-    let bytes = first
-        .exact
-        .iter()
-        .chain(&first.substantive)
-        .map(Vec::capacity)
-        .sum::<usize>();
-    eprintln!("line diff cache measurement: 8 concurrent owners, normalized line capacities; cloned payload={} B, shared payload={bytes} B", bytes * 8);
     std::fs::remove_dir_all(repo).unwrap();
+}
+
+#[test]
+fn digests_of_normalized_diffs_differ_where_the_lines_differ() {
+    let digest =
+        |diff: &str| normalized_digest(&diff.split('\n').map(str::as_bytes).collect::<Vec<_>>());
+    let text = |index: &str, hunk: &str, lines: &str| {
+        format!("diff --git a/f b/f\nindex {index}\n--- a/f\n+++ b/f\n@@ {hunk} @@\n{lines}\n")
+    };
+    let first = digest(&text("1111..2222 100644", "-1 +1", "-ab\n+c"));
+    assert_eq!(first.lines, 6);
+    // Blob IDs, positions and empty lines are left out.
+    let moved = digest(&text("3333..4444 100644", "-9 +9", "-ab\n\n+c"));
+    assert_eq!(first, moved);
+    for other in [
+        text("1111..2222 100755", "-1 +1", "-ab\n+c"),
+        text("1111..2222 100644", "-1 +1", "-a\nb+c"),
+        text("1111..2222 100644", "-1 +1", "+c\n-ab"),
+        text("1111..2222 100644", "-1 +1", "-ab"),
+    ] {
+        assert_ne!(first, digest(&other), "{other}");
+    }
+    let binary = "diff --git a/f b/f\nindex 1111..2222 100644\nGIT binary patch\n";
+    assert_ne!(digest(binary), digest(&binary.replace("2222", "3333")));
+    assert_eq!(digest("\n@@ -1 +1 @@\n"), LinesDigest::default());
 }
 
 #[test]

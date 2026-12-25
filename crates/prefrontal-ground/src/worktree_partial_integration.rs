@@ -518,18 +518,15 @@ fn manifest_version_only_conflicts(
     }
     let delivery = changed_lines(repo_path, base, tip)?;
     let target = changed_lines(repo_path, base, merged)?;
-    let substantive: Vec<_> = delivery.substantive.iter().map(Vec::as_slice).collect();
     Ok(conflicts.iter().all(|(path, _)| {
         let version_changed = |diff: &ChangedLines| {
             diff.noise
                 .iter()
-                .any(|(edits, _)| edits.first().is_some_and(|entry| entry == path.as_bytes()))
+                .any(|noise| noise.path.as_ref() == Some(path))
         };
         version_changed(&delivery)
             && version_changed(&target)
-            && !substantive
-                .chunk_by(|_, next| !next.starts_with(b"diff --git "))
-                .any(|block| diff_block_path(block) == Some(path.as_str()))
+            && !delivery.substantive_manifests.contains(*path)
     }))
 }
 
