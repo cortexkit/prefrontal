@@ -354,7 +354,11 @@ async fn assert_shown_as_operator_paused(state: &Arc<CoreState>) {
     )
     .await
     .unwrap();
-    assert!(shown.text.contains("person paused"), "{}", shown.text);
+    assert!(
+        shown.text.contains("paused by the user at "),
+        "{}",
+        shown.text
+    );
 }
 
 async fn record_resuming(state: &CoreState, recorder: &mut Recorder<'_>) {

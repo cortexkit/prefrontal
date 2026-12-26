@@ -221,6 +221,11 @@ pub struct PlanSpec {
     /// apps use to hide that closing line; the runner never shows it to the
     /// model. Only head composition sets it, through [`say_turn_end_word`].
     pub turn_end_word: Option<String>,
+    /// How the plan's guidance tells the model to reach the person (llm-runner
+    /// §9.28). Display data too: the runner stamps it on every reply it stores, so
+    /// the apps show an old reply by the plan it was written under. Only head
+    /// composition sets it, through [`head_reply_method`].
+    pub reply_method: Option<cortexkit_role_llm_runner::reply_method::ReplyMethod>,
 }
 
 impl PlanSpec {
@@ -380,6 +385,9 @@ pub struct RunnerCapabilities {
     /// serves it on `session.plan_view` (llm-runner §9.27). A runner without
     /// the group refuses any plan carrying the member.
     pub declares_turn_end_word: bool,
+    /// The runner accepts the display-only `reply_method` plan member and stamps it on
+    /// each reply (llm-runner §9.28). A runner without the group refuses it.
+    pub declares_reply_method: bool,
     /// The runner takes a grant to replace a person's message, and hooks that
     /// only read ([`super::module_hooks::PRE_USER_REPLACE`]).
     pub declares_pre_user_replace: bool,
@@ -474,15 +482,33 @@ pub const SAY_TURN_END_WORD: &str = "sent";
 /// group, otherwise none. A runner without the group refuses the whole plan
 /// when the member is present, so it never gets one.
 pub fn say_turn_end_word(spec: &PlanSpec) -> Option<String> {
-    let offers_say = spec.tool_items.iter().any(|item| {
+    (spec.runner_capabilities.declares_turn_end_word && offers_say(spec))
+        .then(|| SAY_TURN_END_WORD.to_owned())
+}
+
+/// The `reply_method` a head plan carries on a runner that declares the group: a head
+/// that has core's `say` answers with it, any other with its closing text.
+pub fn head_reply_method(
+    spec: &PlanSpec,
+) -> Option<cortexkit_role_llm_runner::reply_method::ReplyMethod> {
+    use cortexkit_role_llm_runner::reply_method::ReplyMethod;
+    spec.runner_capabilities.declares_reply_method.then(|| {
+        if offers_say(spec) {
+            ReplyMethod::Say
+        } else {
+            ReplyMethod::Text
+        }
+    })
+}
+
+fn offers_say(spec: &PlanSpec) -> bool {
+    spec.tool_items.iter().any(|item| {
         prefrontal_core::is_self(&item.item.provider)
             && item
                 .tools
                 .iter()
                 .any(|tool| tool.name == crate::say::tool::NAME)
-    });
-    (spec.runner_capabilities.declares_turn_end_word && offers_say)
-        .then(|| SAY_TURN_END_WORD.to_owned())
+    })
 }
 
 /// Why core refuses to build a plan. Each is a bug or a configuration core
@@ -867,6 +893,9 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     if let Some(word) = &spec.turn_end_word {
         value[cortexkit_role_llm_runner::turn_end_word::PLAN_TURN_END_WORD] = json!(word);
     }
+    if let Some(method) = spec.reply_method {
+        value[cortexkit_role_llm_runner::reply_method::PLAN_REPLY_METHOD] = json!(method);
+    }
     if !spec.fork_callers.is_empty() {
         if !spec.runner_capabilities.declares_fork_answer {
             return Err(PlanError::Mode3Field("plan.fork_callers"));
@@ -919,6 +948,9 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     if spec.runner_capabilities.declares_turn_end_word {
         declared.push(cortexkit_role_llm_runner::capabilities::TURN_END_WORD);
     }
+    if spec.runner_capabilities.declares_reply_method {
+        declared.push(cortexkit_role_llm_runner::capabilities::REPLY_METHOD);
+    }
     let object = value.as_object().expect("plan object");
     cortexkit_role_llm_runner::call_yield::check_plan_for_owner(
         object,
@@ -943,6 +975,8 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     cortexkit_role_llm_runner::delivery_order::check_plan(object, &declared)
         .map_err(PlanError::Mode3Field)?;
     cortexkit_role_llm_runner::turn_end_word::check_plan(object, &declared)
+        .map_err(PlanError::Mode3Field)?;
+    cortexkit_role_llm_runner::reply_method::check_plan(object, &declared)
         .map_err(PlanError::Mode3Field)?;
     value["step_transform_items"] = Value::Array(
         spec.step_transform_items
@@ -1323,6 +1357,30 @@ mod turn_end_word_tests {
             build_plan(&forced).unwrap_err(),
             PlanError::Mode3Field("plan.turn_end_word")
         );
+    }
+
+    #[test]
+    fn a_head_plan_names_how_the_person_is_answered_where_the_runner_stamps_it() {
+        for (tools, method) in [(&["ask", "say"][..], "say"), (&["ask"][..], "text")] {
+            let mut spec = head_spec(tools, true);
+            assert_eq!(head_reply_method(&spec), None);
+            spec.runner_capabilities.declares_reply_method = true;
+            spec.reply_method = head_reply_method(&spec);
+            let plan = build_plan(&spec).unwrap();
+            assert_eq!(plan.value["reply_method"], json!(method));
+            let without = PlanSpec {
+                reply_method: None,
+                ..spec.clone()
+            };
+            let without = build_plan(&without).unwrap();
+            assert_eq!(plan.composition_digest, without.composition_digest);
+            // A runner without the group refuses the whole plan.
+            spec.runner_capabilities.declares_reply_method = false;
+            assert_eq!(
+                build_plan(&spec).unwrap_err(),
+                PlanError::Mode3Field("plan.reply_method")
+            );
+        }
     }
 
     #[test]

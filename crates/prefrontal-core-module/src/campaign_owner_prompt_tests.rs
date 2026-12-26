@@ -46,7 +46,10 @@ mod campaign_owner_prompt {
             expected_residence_epoch: residence.epoch, observation: ActivityObservation { boot_id: "owner-test".into(), sequence: 1, idle: true, capabilities: json!({}) },
             ride_only_ids: vec![], now_ms: AT,
         }).unwrap();
-        let ClaimReply::Claimed(claimed) = reply else { panic!("the owner's ask notice must be claimable: {reply:?}") };
+        let ClaimReply::Claimed(claimed) = reply else {
+            let left = store.inbox_core_item_by_source("ask_wake", "key", id).unwrap();
+            panic!("the owner's ask notice must be claimable: {reply:?}, offered {item:?}, left {left:?}")
+        };
         let templates = CoreTemplates::new(store.clone());
         let mode = render::RenderMode::Idle;
         let prepared = render::PreparedItem::prepare(&item, None, mode, &templates, None).unwrap();

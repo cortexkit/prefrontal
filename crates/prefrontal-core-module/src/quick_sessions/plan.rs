@@ -215,6 +215,7 @@ fn assemble(
             step_hooks: StepHooks::from_describe(describe),
             declares_pre_user_replace: group(PRE_USER_REPLACE),
             declares_hook_structured: group(HOOK_STRUCTURED),
+            declares_reply_method: group(capabilities::REPLY_METHOD),
             ..Default::default()
         },
         ..Default::default()
@@ -223,6 +224,7 @@ fn assemble(
     // these the model never hears that its background command has finished.
     spec.add_session_notice_senders(notices);
     spec.keep_renderable_templates();
+    spec.reply_method = crate::fetch_plan::plan::head_reply_method(&spec);
     spec
 }
 

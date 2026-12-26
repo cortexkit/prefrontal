@@ -44,6 +44,7 @@ fn title(item: &InboxItem) -> String {
         "review" => "Review notes",
         "worker_queue" => "Worker queued",
         "worker_scope_stop" => "Worker stopped",
+        "delegated_worker_control" => "Worker paused or resumed",
         "worker_notice" | "broca_worker_notice" | "worktree_include_copy_notice" => "Worker notice",
         "worker_stall_notice" | "owned_execution_stall" => "Stuck work",
         "worker_finalize_nudge" => "Reminder to finish",

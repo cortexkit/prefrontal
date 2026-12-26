@@ -148,6 +148,7 @@ fn records(family: &str) -> Vec<WakeItem> {
 
 const NOTICE_FAMILIES: &[&str] = &[
     "worker_queue",
+    "delegated_worker_control",
     "worker_scope_stop",
     "consult_completion",
     "campaign_notice",

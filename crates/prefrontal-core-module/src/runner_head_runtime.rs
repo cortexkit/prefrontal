@@ -692,6 +692,10 @@ pub fn runner_capabilities(describe: &Value) -> RunnerCapabilities {
             describe,
             cortexkit_role_llm_runner::capabilities::TURN_END_WORD,
         ),
+        declares_reply_method: declares_group(
+            describe,
+            cortexkit_role_llm_runner::capabilities::REPLY_METHOD,
+        ),
         declares_system_text_default:
             crate::fetch_plan::admission::describe_advertises_system_text_default(describe),
         declares_tool_upfront: crate::fetch_plan::admission::describe_advertises_tool_upfront(

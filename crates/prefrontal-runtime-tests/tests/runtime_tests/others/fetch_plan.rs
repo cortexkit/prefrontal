@@ -382,6 +382,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
             declares_fork_answer: false,
             declares_sender_succession: false,
             declares_turn_end_word: plan["turn_end_word"].is_string(),
+            declares_reply_method: plan["reply_method"].is_string(),
             declares_pre_user_replace: false,
             declares_hook_structured: false,
         },
@@ -393,6 +394,7 @@ pub(crate) fn spec_of(plan: &Value) -> PlanSpec {
         provider_fingerprints: Default::default(),
         tool_definitions: Default::default(),
         turn_end_word: plan["turn_end_word"].as_str().map(str::to_owned),
+        reply_method: serde_json::from_value(plan["reply_method"].clone()).ok(),
     }
 }
 
