@@ -971,7 +971,7 @@ fn person_wrote_matches_only_a_local_fonsos_current_chat() {
     // A Fonso whose residence is on a non-local machine is not here.
     pw_fonso(&store, "remote", "broca", "ses_remote");
     store
-        .with_conn(|c| {
+        .with_board_write_for_test(|c| {
             c.execute(
                 "INSERT INTO machine_binding(machine_id,binding_kind,pairing_state)
                  VALUES('other-machine','remote','paired')",
