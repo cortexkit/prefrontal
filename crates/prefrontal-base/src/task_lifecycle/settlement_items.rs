@@ -149,15 +149,10 @@ pub(super) fn campaign_restamp_error(
         code: "restamp_refused",
         message,
     };
-    // Keep the `work-graph store:` prefixes: this text is what agents and apps read.
-    match &refusal {
-        CampaignRestampRefusal::UnreadableDeliveries { .. } => {
-            RestampError::with_remedy(refused(refusal.to_string()))
-        }
-        CampaignRestampRefusal::AmbiguousDelivery(text) => {
-            refused(format!("work-graph store: Invalid parameter name: {text}")).into()
-        }
-        _ => refused(format!("work-graph store: {refusal}")).into(),
+    let error = refused(refusal.to_string());
+    match refusal {
+        CampaignRestampRefusal::UnreadableDeliveries { .. } => RestampError::with_remedy(error),
+        _ => error.into(),
     }
 }
 

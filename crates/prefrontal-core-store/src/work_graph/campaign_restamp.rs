@@ -76,28 +76,32 @@ pub enum CampaignRestampRefusal {
 
 impl std::fmt::Display for CampaignRestampRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Campaign restamp refused: ")?;
+        f.write_str("The campaign can't be restamped: ")?;
         match self {
-            Self::KeyRequired => f.write_str("idempotency key is required"),
-            Self::Incomplete => f.write_str("merged_ref and notes are required"),
-            Self::UnknownCampaign => f.write_str("unknown campaign"),
-            Self::NotOwner => f.write_str("caller is not the campaign owner"),
-            Self::NoSlices => f.write_str("campaign has no slices"),
+            Self::KeyRequired => f.write_str("the call carries no idempotency key."),
+            Self::Incomplete => f.write_str("merged_ref and notes are required."),
+            Self::UnknownCampaign => f.write_str("no campaign has this id."),
+            Self::NotOwner => f.write_str("only the Fonso that owns the campaign can do it."),
+            Self::NoSlices => f.write_str("it has no slices."),
             Self::OpenSlice { id, status } => {
-                write!(f, "slice {id} is still open ({})", status.as_str())
+                write!(
+                    f,
+                    "slice {id} is still open ({}). Settle or cancel it first.",
+                    status.as_str()
+                )
             }
-            Self::NoSettledDelivery { id } => write!(f, "slice {id} has no settled delivery"),
+            Self::NoSettledDelivery { id } => write!(f, "slice {id} has no settled delivery."),
             Self::AmbiguousDelivery(text) | Self::NotVerified(text) => f.write_str(text),
             Self::UnreadableDeliveries { branch, ids } => write!(
                 f,
                 "the integration branch {branch} no longer exists, and the deliveries of {} can't be read any more. Restamp these slices one by one, with notes and left_out or unintegrated: true.",
                 ids.join(", ")
             ),
-            Self::UnresolvedCommit => f.write_str("verified merged_ref is not a full commit SHA"),
+            Self::UnresolvedCommit => f.write_str("merged_ref didn't resolve to a full commit id."),
             Self::CampaignChanged => f.write_str(
-                "the campaign changed while it was being verified; run the restamp again",
+                "it changed while it was being verified. Run the restamp again.",
             ),
-            Self::KeyReused => f.write_str("idempotency key reused with another correction"),
+            Self::KeyReused => f.write_str("this idempotency key already belongs to another correction."),
         }
     }
 }

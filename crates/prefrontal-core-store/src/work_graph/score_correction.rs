@@ -30,16 +30,20 @@ pub enum RescoreRefusal {
 impl std::fmt::Display for RescoreRefusal {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let reason = match self {
-            Self::Incomplete => "score 0-100, notes, caller and idempotency_key are required",
-            Self::UnknownItem => "unknown work item",
-            Self::NotSettled => "item is not settled",
-            Self::NoScoredSettlement => "no scored settlement",
-            Self::DeliveryNotAccepted => "rejected or discarded delivery",
-            Self::NotOwner => "not_owner",
-            Self::KeyReused => "idempotency key reused with different correction",
+            Self::Incomplete => {
+                "a score from 0 to 100, notes, the caller and an idempotency key are required."
+            }
+            Self::UnknownItem => "no work item has this id.",
+            Self::NotSettled => "the item isn't settled yet. Give the score with settle or reject.",
+            Self::NoScoredSettlement => {
+                "the item was settled without a score, so there is none to correct."
+            }
+            Self::DeliveryNotAccepted => "the delivery was rejected or discarded.",
+            Self::NotOwner => "only the Fonso that owns the item can do it.",
+            Self::KeyReused => "this idempotency key already belongs to another correction.",
             Self::AmbiguousDelivery(text) => return f.write_str(text),
         };
-        write!(f, "rescore_refused: {reason}")
+        write!(f, "The score can't be corrected: {reason}")
     }
 }
 

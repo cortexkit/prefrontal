@@ -1030,7 +1030,7 @@ async fn campaign_restamp_records_landing_changes_per_slice() {
         .await
         .unwrap_err();
     assert!(
-        error.message.contains("idempotency key reused"),
+        error.message.contains("idempotency key already belongs"),
         "{error:?}"
     );
 }
@@ -1169,7 +1169,7 @@ async fn campaign_restamp_refuses_a_non_owner_even_on_replay() {
     let fixture = Fixture::new();
     let error = fixture.restamp("other-head").await.unwrap_err();
     assert_eq!(error.code, "restamp_refused");
-    assert_eq!(error.message, "restamp_refused: work-graph store: Campaign restamp refused: caller is not the campaign owner\nReview work(action=\"show\", id=...) and correct the request or repository state before retrying restamp.");
+    assert_eq!(error.message, "restamp_refused: The campaign can't be restamped: only the Fonso that owns the campaign can do it.\nReview work(action=\"show\", id=...) and correct the request or repository state before retrying restamp.");
     fixture.assert_unchanged();
     fixture.restamp("owner").await.unwrap();
     assert!(fixture
@@ -1177,7 +1177,7 @@ async fn campaign_restamp_refuses_a_non_owner_even_on_replay() {
         .await
         .unwrap_err()
         .message
-        .contains("not the campaign owner"));
+        .contains("only the Fonso that owns the campaign"));
 }
 
 #[tokio::test]
@@ -1204,7 +1204,7 @@ async fn campaign_restamp_uses_last_settled_merge_after_the_branch_is_deleted() 
 
     fixture.prune_integration_merges();
     let error = fixture.restamp("owner").await.unwrap_err();
-    assert_eq!(error.message, "Campaign restamp refused: the integration branch campaign/stack no longer exists, and the deliveries of s1, s2 can't be read any more. Restamp these slices one by one, with notes and left_out or unintegrated: true.");
+    assert_eq!(error.message, "The campaign can't be restamped: the integration branch campaign/stack no longer exists, and the deliveries of s1, s2 can't be read any more. Restamp these slices one by one, with notes and left_out or unintegrated: true.");
 }
 
 #[tokio::test]
@@ -1341,7 +1341,10 @@ async fn a_failed_score_correction_is_a_store_error_whatever_its_text_says() {
     };
     let refusal = rescore("other-head").await.unwrap_err();
     assert_eq!(refusal.code, "permission_denied");
-    assert_eq!(refusal.message, "work-graph store: prefrontal store: storage backend: Invalid parameter name: rescore_refused: not_owner");
+    assert_eq!(
+        refusal.message,
+        "The score can't be corrected: only the Fonso that owns the item can do it."
+    );
 
     conn.execute_batch(
         "CREATE TRIGGER fail_score_correction BEFORE INSERT ON work_score_correction

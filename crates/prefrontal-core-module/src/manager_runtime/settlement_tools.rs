@@ -7,22 +7,12 @@ fn rescore_error(error: CorrectionError<RescoreRefusal>) -> ManagerOpError {
         CorrectionError::Refused(refusal) => refusal,
         fault @ CorrectionError::Fault(_) => return ManagerOpError::store(fault),
     };
-    // Keep the `work-graph store:` prefixes: this text is what agents and apps read.
-    let message = match &refusal {
-        RescoreRefusal::Incomplete => format!("work-graph store: {refusal}"),
-        RescoreRefusal::UnknownItem => {
-            "work-graph store: prefrontal store: storage backend: Query returned no rows".into()
-        }
-        _ => format!(
-            "work-graph store: prefrontal store: storage backend: Invalid parameter name: {refusal}"
-        ),
-    };
     ManagerOpError {
+        message: refusal.to_string(),
         code: match refusal {
             RescoreRefusal::NotOwner => "permission_denied",
             _ => "rescore_refused",
         },
-        message,
     }
 }
 

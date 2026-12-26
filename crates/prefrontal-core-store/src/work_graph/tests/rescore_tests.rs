@@ -166,15 +166,15 @@ fn an_agent_recorded_for_a_slice_cannot_correct_another_owners_campaign() {
         notes: "a defect turned up later".into(),
         caller_session_id: "ses_slice_agent".into(),
     };
-    for refusal in [
-        store.rescore_work_item(&input).unwrap_err().to_string(),
-        store
-            .require_restamp_owner(&slice, "ses_slice_agent")
-            .unwrap_err()
-            .to_string(),
-    ] {
-        assert!(refusal.contains("not_owner"), "{refusal}");
-    }
+    assert_eq!(
+        store.rescore_work_item(&input).unwrap_err(),
+        CorrectionError::Refused(RescoreRefusal::NotOwner)
+    );
+    let refusal = store
+        .require_restamp_owner(&slice, "ses_slice_agent")
+        .unwrap_err()
+        .to_string();
+    assert!(refusal.contains("not_owner"), "{refusal}");
     // The same agent is accepted once the item stands outside a campaign, so
     // the campaign is what refused it.
     store
