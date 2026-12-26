@@ -3962,7 +3962,16 @@ async fn program_room_mutations_and_peer_discard_reach_the_direct_handlers() {
         )
         .unwrap();
         let reply = call_keyed(&mut module, route, "room", args, &key).await;
-        assert_eq!(result_text(&reply), expected.text, "{reply}");
+        // The id of a shared room's event holds the time of the call.
+        let without_event = |text: &str| match text.split_once(" (event ") {
+            Some((before, after)) => format!("{before}{}", after.split_once(')').unwrap().1),
+            None => text.to_owned(),
+        };
+        assert_eq!(
+            without_event(result_text(&reply)),
+            without_event(&expected.text),
+            "{reply}"
+        );
         assert_ne!(reply["errorCode"], "codemode_action_unavailable", "{reply}");
     }
     for fixture in [&f, &direct] {

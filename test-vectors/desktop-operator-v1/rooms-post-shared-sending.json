@@ -2,7 +2,7 @@
   "frame": "response",
   "reply": {
     "result": {
-      "eventId": "ev:17:rm_shared_release:32:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1:l:1:2",
+      "eventId": "ev:17:rm_shared_release:32:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:1:l:13:1800000004000",
       "roomId": "rm_shared_release",
       "state": "sending"
     }

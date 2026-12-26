@@ -1,6 +1,6 @@
 {
   "reply": {
-    "eventId": "ev:19:<refused-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:6",
+    "eventId": "ev:19:<refused-room-id>:32:0123456789abcdef0123456789abcdef:1:l:13:1800000004000",
     "reason": "already_exists",
     "roomId": "<refused-room-id>",
     "state": "rejected"

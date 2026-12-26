@@ -14,7 +14,7 @@
           "createFingerprint": "{\"adjournDeadlineMs\":1800000,\"agendaJson\":null,\"chairDisplayName\":\"Robin\",\"entryGraceMs\":600000,\"invitees\":[{\"agentId\":\"<scout-agent-id>\",\"displayName\":\"Scout\",\"identity\":{\"harness\":\"opencode\",\"sessionId\":\"ses_vector_scout\"},\"lastRoute\":null,\"role\":\"member\"}],\"joinPolicy\":\"invite_only\",\"maxMeetingLifetimeMs\":7200000,\"minQuorum\":1,\"mode\":\"channel\",\"stageTimeoutMs\":300000,\"startDeadlineMs\":1800000,\"startPolicy\":\"start_without\",\"title\":\"Fleet with agents\"}"
         },
         "createdAt": 1800000003000,
-        "eventId": "ev:19:<invited-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2",
+        "eventId": "ev:19:<invited-room-id>:32:0123456789abcdef0123456789abcdef:1:l:13:1800000003000",
         "kind": "enter",
         "roomId": "<invited-room-id>",
         "seq": 1
@@ -34,7 +34,7 @@
           }
         },
         "createdAt": 1800000003000,
-        "eventId": "ev:69:ev:19:<invited-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2:1:1",
+        "eventId": "ev:82:ev:19:<invited-room-id>:32:0123456789abcdef0123456789abcdef:1:l:13:1800000003000:1:1",
         "kind": "invite",
         "roomId": "<invited-room-id>",
         "seq": 2
@@ -53,7 +53,7 @@
           }
         },
         "createdAt": 1800000003000,
-        "eventId": "ev:69:ev:19:<invited-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2:1:2",
+        "eventId": "ev:82:ev:19:<invited-room-id>:32:0123456789abcdef0123456789abcdef:1:l:13:1800000003000:1:2",
         "kind": "enter",
         "roomId": "<invited-room-id>",
         "seq": 3

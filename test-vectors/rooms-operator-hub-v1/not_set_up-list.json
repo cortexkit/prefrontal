@@ -6,7 +6,7 @@
       },
       "pending": [
         {
-          "eventId": "ev:19:<pending-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:2",
+          "eventId": "ev:19:<pending-room-id>:32:0123456789abcdef0123456789abcdef:1:l:13:1800000000001",
           "kind": "channel",
           "roomId": "<pending-room-id>",
           "sendId": "hub-state-create",

@@ -151,10 +151,10 @@ async fn native_board_wire_samples_match_live_replies() {
             ("versions.json", versions),
         ],
     );
-    let first_read = wire_sample_board_read(store, &board);
+    let first_read = wire_sample_board_read(store, &board, 7);
     capture_wire_sample_timeline(&mut rig, phone).await;
     let pushed = capture_wire_sample_watch(&mut rig, phone, targets).await;
-    let pushed_read = wire_sample_board_read(store, &pushed);
+    let pushed_read = wire_sample_board_read(store, &pushed, 11);
     capture_wire_sample_versions(&mut rig, phone, pushed).await;
     let unreadable_ask = wire_sample_unreadable_ask_read(store);
     check_board_wire_samples(
@@ -224,7 +224,8 @@ fn wire_sample_unreadable_ask_read(store: &SharedStore) -> Value {
     reply
 }
 
-fn wire_sample_board_read(store: &SharedStore, board: &Value) -> Value {
+/// The change number comes from the clock, so the sample holds `seq` instead.
+fn wire_sample_board_read(store: &SharedStore, board: &Value, seq: i64) -> Value {
     use prefrontal_core_module::{
         flow_sinks::{dispatch_test, BOARD_READ_OP},
         status_line::StatusLineHolder,
@@ -233,7 +234,7 @@ fn wire_sample_board_read(store: &SharedStore, board: &Value) -> Value {
     let hash = "0".repeat(64);
     let request =
         json!({"stamp":{"flow_id":"sample-board-reader","flow_version":1,"code_hash":hash}});
-    let reply = dispatch_test(
+    let mut reply = dispatch_test(
         store,
         &Arc::new(StatusLineHolder::default()),
         Some("reserved:basal"),
@@ -242,6 +243,8 @@ fn wire_sample_board_read(store: &SharedStore, board: &Value) -> Value {
         SAMPLE_NOW as u64,
     )
     .unwrap();
+    assert!(reply["seq"].is_i64(), "{reply}");
+    reply["seq"] = json!(seq);
     assert_eq!(
         reply["boards"],
         json!([{"agent_id": SAMPLE_AGENT, "name": SAMPLE_AGENT, "board": board}])

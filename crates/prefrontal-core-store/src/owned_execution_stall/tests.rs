@@ -226,6 +226,8 @@ fn board_deadline_snapshot_tracks_movement_without_rewriting_unchanged_rows() {
 
 #[test]
 fn moving_worker_deadlines_share_one_writer_and_board_invalidation() {
+    // Under a stopped clock, a change takes the next number.
+    std::mem::forget(crate::InjectedClock::set(crate::now_ms()));
     use prefrontal_core::rooms::{BoardUpdateInput, RoomIdentity};
 
     const WORKERS: i64 = 18;

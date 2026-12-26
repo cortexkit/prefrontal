@@ -6,7 +6,7 @@
     "pending": [
       {
         "createdAt": 1800000004000,
-        "eventId": "ev:19:<forged-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:8",
+        "eventId": "ev:19:<forged-room-id>:32:0123456789abcdef0123456789abcdef:1:l:13:1800000004002",
         "invitee": {
           "agentId": "<scout-agent-id>",
           "displayName": "Scout"
@@ -18,7 +18,7 @@
       },
       {
         "createdAt": 1800000004000,
-        "eventId": "ev:19:<forged-room-id>:32:0123456789abcdef0123456789abcdef:1:l:1:9",
+        "eventId": "ev:19:<forged-room-id>:32:0123456789abcdef0123456789abcdef:1:l:13:1800000004003",
         "kind": "leave",
         "reason": "terminal",
         "sendId": "leave-refused",
