@@ -50,9 +50,9 @@ pub const MAX_CONCURRENT_STATUS_POLLS: usize = 8;
 /// with many children, or a bulk teardown) so cascades do not pile up on the single store Mutex.
 pub const MAX_CONCURRENT_DELETE_CASCADES: usize = 4;
 
-/// Per-provider sub-cap on concurrent status polls (< MAX_CONCURRENT_STATUS_POLLS) so one down
-/// provider cannot monopolize the global poll budget and starve healthy providers.
-pub const MAX_POLLS_PER_PROVIDER: usize = 4;
+/// Per-runner sub-cap on concurrent status polls (< MAX_CONCURRENT_STATUS_POLLS) so one down
+/// runner cannot monopolize the global poll budget and starve healthy runners.
+pub const MAX_POLLS_PER_RUNNER: usize = 4;
 
 /// How long after a terminal a finalization intent (notify/abort) waits before the
 /// finalization reconciler will redrive it. The eager in-process dispatch settles it well

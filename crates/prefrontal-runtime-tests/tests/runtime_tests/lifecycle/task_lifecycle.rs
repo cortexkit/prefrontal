@@ -1701,6 +1701,16 @@ async fn concurrency_full_mason_launch_is_held_and_asks_again_before_a_distant_r
     );
 }
 
+mod ask_pass_pages_tests {
+    use super::*;
+    include!("task_lifecycle/ask_pass_pages_tests.rs");
+}
+
+mod runner_poll_permits_tests {
+    use super::*;
+    include!("task_lifecycle/runner_poll_permits_tests.rs");
+}
+
 mod routing_outage_tests {
     include!("task_lifecycle/routing_outage_tests.rs");
 }

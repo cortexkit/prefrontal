@@ -99,6 +99,8 @@ impl AlfonsoCoreStore {
             #[cfg(feature = "test-support")]
                 board_build_delay_ms: _,
             ask_revival_cursor: _,
+            ask_reminder_cursor: _,
+            user_veto_cursor: _,
             stranded_repair_cursor: _,
             raw_attempt_prune_cursor: _,
             raw_attempt_diagnostics_at: _,

@@ -48,6 +48,7 @@ mod tool_completion;
 pub use tool_completion::{AskCompletionCall, AskCompletionOrigin, AskToolCompletion};
 pub(crate) mod lineage;
 pub(crate) mod list;
+mod parent_reminder;
 pub(crate) mod response_photos;
 mod retention;
 pub mod supervisor;

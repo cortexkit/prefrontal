@@ -14,10 +14,10 @@ Accepting work isn't finishing it. A queued worker, an Athena consult or a spec 
 | Rust compilers in worker checkouts | `workers.build_jobs`, off by default | `crates/prefrontal-ground/src/build_budget.rs` |
 | Removing a worker checkout | 1 | `crates/prefrontal-base/src/worktree_runtime/runtime.rs`, `WORKTREE_REMOVAL_CONCURRENCY` |
 | Checks of prepared checkouts | 4 | same file, `POOL_AUDIT_CONCURRENCY` |
-| Reading workers' status | 8, at most 4 for one provider | `crates/prefrontal-base/src/task_lifecycle/launch_items.rs`, `MAX_CONCURRENT_STATUS_POLLS`, `MAX_POLLS_PER_PROVIDER` |
+| Reading workers' status | 8, at most 4 for one runner | `crates/prefrontal-base/src/task_lifecycle/launch_items.rs`, `MAX_CONCURRENT_STATUS_POLLS`, `MAX_POLLS_PER_RUNNER` |
 | Gate evaluations, and cleaning up deleted sessions | 4 each | same file, `MAX_CONCURRENT_GATE_EVALS`, `MAX_CONCURRENT_DELETE_CASCADES` |
 | Driving one consult | One pass at a time per consult; there is no limit on the number of consults. A pass makes at most 32 steps, and after 3 such full passes the consult pauses for 30 seconds. | `crates/prefrontal-campaign/src/consult/state.rs`, `CONSULT_DRIVE_CAP_COOLDOWN_MS` |
-| Ask deliveries in one pass | 128; the rest waits for the next pass | `crates/prefrontal-base/src/task_lifecycle/launch_items.rs`, `ASK_DELIVERY_PASS_LIMIT` |
+| Asks looked at in one delivery, reminder or silence pass | 128. The next reminder or silence pass goes on after them and starts again at the end. | `crates/prefrontal-base/src/task_lifecycle/launch_items.rs`, `ASK_DELIVERY_PASS_LIMIT` |
 
 The limits on checkout removal and compilers count for the whole computer, so one busy project can take all places.
 

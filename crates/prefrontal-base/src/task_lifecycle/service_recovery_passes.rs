@@ -912,7 +912,7 @@ impl WorkService {
             let rt = Arc::clone(self);
             let rt_ports = ports.clone();
             let global = Arc::clone(&self.status_poll_semaphore);
-            let per_provider = self.per_provider_poll_sem(&provider_id);
+            let per_runner = self.runner_poll_sem(&session_id, &provider_id);
             let poll_ids = (target.task_id.clone(), session_id.clone());
             handles.push((
                 poll_ids,
@@ -926,10 +926,10 @@ impl WorkService {
                             rt.drain_startup_steers(rt_ports.as_ref(), &target.task_id)
                                 .await;
                         }
-                        // Acquire the PER-PROVIDER permit FIRST, then the global one: a down provider can
-                        // hold at most MAX_POLLS_PER_PROVIDER global permits, so it cannot starve healthy
-                        // providers' status updates (head-of-line blocking). Both held for the poll lifetime.
-                        let _pp = per_provider.acquire_owned().await;
+                        // Acquire the PER-RUNNER permit FIRST, then the global one: a down runner can
+                        // hold at most MAX_POLLS_PER_RUNNER global permits, so it cannot starve healthy
+                        // runners' status updates (head-of-line blocking). Both held for the poll lifetime.
+                        let _runner = per_runner.acquire_owned().await;
                         let _permit = global.acquire_owned().await;
                         if rt.working_set.contains_current(&target) {
                             crate::bus::broca_run_events::read_as(

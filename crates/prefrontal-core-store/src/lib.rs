@@ -1345,6 +1345,10 @@ pub struct AlfonsoCoreStore {
     #[cfg(feature = "test-support")]
     board_build_delay_ms: AtomicU64,
     ask_revival_cursor: Mutex<Option<(i64, String)>>,
+    /// Where the next page of open questions to parent sessions starts, by asking time and id.
+    ask_reminder_cursor: Mutex<Option<(i64, String)>>,
+    /// Where the next page of elapsed user vetoes starts, by asking time and row.
+    user_veto_cursor: Mutex<Option<(i64, i64)>>,
     stranded_repair_cursor: Mutex<Option<String>>,
     /// The last consult id the raw-attempt prune examined. The next pass starts
     /// after it, so consults that stay ineligible (an invalid usage summary)
@@ -1772,6 +1776,8 @@ impl AlfonsoCoreStore {
             #[cfg(feature = "test-support")]
             board_build_delay_ms: AtomicU64::new(0),
             ask_revival_cursor: Mutex::new(None),
+            ask_reminder_cursor: Mutex::new(None),
+            user_veto_cursor: Mutex::new(None),
             stranded_repair_cursor: Mutex::new(None),
             raw_attempt_prune_cursor: Mutex::new(None),
             raw_attempt_diagnostics_at: Mutex::new(None),

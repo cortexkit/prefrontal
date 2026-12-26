@@ -1,0 +1,109 @@
+use crate::manager_runtime::work_launch_items::ASK_DELIVERY_PASS_LIMIT;
+
+/// Add a whole page of open asks, older than every ask the tests record through the store.
+fn fill_a_page(rt: &Arc<ManagerRuntime>, kind: &str, task: Option<&str>, policy: Option<&str>) {
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,
+                 parent_session_id,question,blocking,asked_at,silence_policy_json)
+             SELECT 'stuck-'||i,?2,'ses_stuck',?3,
+                 CASE ?2 WHEN 'parent_session' THEN 'ses_a_head' END,'Which?',1,1,?4 FROM n",
+            rusqlite::params![ASK_DELIVERY_PASS_LIMIT as i64, kind, task, policy],
+        )
+        .unwrap();
+}
+
+fn stuck_asks_touched(rt: &Arc<ManagerRuntime>) -> i64 {
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM ask_requests WHERE request_id LIKE 'stuck-%'
+               AND (canceled_at IS NOT NULL OR auto_proceeded_at IS NOT NULL
+                    OR last_reminded_at IS NOT NULL OR last_renudged_at IS NOT NULL)",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// Questions of detached workers can't move. A full page of them must not keep a later
+/// question from its turn: here one whose worker is gone, which the pass closes.
+#[tokio::test]
+async fn a_page_of_stuck_parent_questions_does_not_hide_a_later_one() {
+    let rt = runtime();
+    let now = now_ms();
+    rt.store
+        .record_task(
+            &RecordTaskInput {
+                background_task_id: "bg_detached".into(),
+                parent_session_id: Some("ses_a_head".into()),
+                status_snapshot: "running".into(),
+                task_state: Some("detached_running".into()),
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+    fill_a_page(&rt, "parent_session", Some("bg_detached"), None);
+    record_pi_head_ask(&rt, "ask-later", "bg_gone", "ses_z_head", "Continue?", now);
+    let closed = || {
+        AskStore::get(rt.store.as_ref(), "ask-later")
+            .unwrap()
+            .unwrap()
+            .canceled_at
+            .is_some()
+    };
+
+    let reads = prefrontal_core_store::AlfonsoCoreStore::ask_body_reads_for_test();
+    rt.work
+        .run_parent_renudge(rt.work_context().ports, now)
+        .await;
+    assert_eq!(
+        prefrontal_core_store::AlfonsoCoreStore::ask_body_reads_for_test() - reads,
+        ASK_DELIVERY_PASS_LIMIT,
+        "a pass reads one page of questions, not all of them"
+    );
+    assert!(!closed(), "the first page ends before the later question");
+    rt.work
+        .run_parent_renudge(rt.work_context().ports, now)
+        .await;
+    assert!(closed(), "the next pass goes on after the first page");
+    assert_eq!(stuck_asks_touched(&rt), 0);
+}
+
+/// The store can't tell whether an asker's project folder is known, so the pass has to move on
+/// over the asks without one.
+#[tokio::test]
+async fn a_page_of_vetoes_without_a_project_does_not_hide_a_later_one() {
+    use prefrontal_core::ask::AskSilencePolicy;
+    let (rt, _stream) = runner_enqueue_operation_runtime("ses_answered_user");
+    let now = now_ms();
+    let policy = AskSilencePolicy {
+        mode: SilencePolicyMode::VetoWindow,
+        wait_until: Some(now - 1),
+        effective_autonomy: 0.5,
+    };
+    fill_a_page(
+        &rt,
+        "user",
+        None,
+        Some(&serde_json::to_string(&policy).unwrap()),
+    );
+    record_runtime_form(&rt, "veto-later", Some(policy));
+    let proceeded = || {
+        rt.store
+            .get("veto-later")
+            .unwrap()
+            .unwrap()
+            .auto_proceeded_at
+            .is_some()
+    };
+
+    rt.proceed_elapsed_user_asks(now).await;
+    assert!(!proceeded(), "the first page ends before the later request");
+    rt.proceed_elapsed_user_asks(now).await;
+    assert!(proceeded(), "the next pass goes on after the first page");
+    assert_eq!(stuck_asks_touched(&rt), 0);
+}

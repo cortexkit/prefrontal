@@ -839,10 +839,19 @@ impl WorkService {
     /// Ask clocks advance only outside the target head's DND intervals. A held
     /// reminder is a replaceable edition, not another delivered reminder attempt.
     pub async fn run_parent_renudge(&self, ports: &dyn WorkPorts, now: i64) {
-        let Ok(mut asks) = AskStore::list_pending_for_parent(self.ctx.store.as_ref(), None) else {
-            return;
+        // The page leaves out paused workers and moves on over every other question that can't
+        // move yet, so none of them keeps a later one from its reminder or deadline.
+        let asks = match self
+            .ctx
+            .store
+            .next_parent_reminder_page(ASK_DELIVERY_PASS_LIMIT)
+        {
+            Ok(asks) => asks,
+            Err(error) => {
+                eprintln!("[ask] parent reminder page failed: {error}");
+                return;
+            }
         };
-        asks.truncate(ASK_DELIVERY_PASS_LIMIT);
         for ask in asks {
             if ask
                 .task_id

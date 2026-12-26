@@ -75,7 +75,7 @@ use crate::task_lifecycle::work_launch_items::FINALIZE_RECONCILE_DEADLINE_MS;
 use crate::task_lifecycle::work_launch_items::MAX_CONCURRENT_DELETE_CASCADES;
 use crate::task_lifecycle::work_launch_items::MAX_CONCURRENT_GATE_EVALS;
 use crate::task_lifecycle::work_launch_items::MAX_CONCURRENT_STATUS_POLLS;
-use crate::task_lifecycle::work_launch_items::MAX_POLLS_PER_PROVIDER;
+use crate::task_lifecycle::work_launch_items::MAX_POLLS_PER_RUNNER;
 use crate::task_lifecycle::work_params::opt_str;
 use crate::task_lifecycle::work_params::req_str;
 use crate::task_lifecycle::work_prompt_items::adopted_launch_reply;
@@ -243,14 +243,13 @@ pub struct WorkService {
     pub status_poll_semaphore: Arc<tokio::sync::Semaphore>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) startup_steer_progress_reads: Arc<AtomicUsize>,
-    /// PER-PROVIDER sub-cap on concurrent status polls, acquired BEFORE the global
-    /// status_poll_semaphore. Without it, one DOWN provider's polls (each parked up to CALL_TIMEOUT)
-    /// could consume ALL global permits and starve status updates to HEALTHY providers (head-of-line
-    /// blocking). Capping each provider to MAX_POLLS_PER_PROVIDER means a down provider holds at most
-    /// that many global permits, leaving the rest for healthy ones. Providers are few + long-lived
-    /// (one per host process), so the map needs no cleanup.
-    pub per_provider_poll_semaphores:
-        Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>>,
+    /// PER-RUNNER sub-cap on concurrent status polls, acquired BEFORE the global
+    /// status_poll_semaphore. Without it, one DOWN runner's polls (each parked up to CALL_TIMEOUT)
+    /// could consume ALL global permits and starve status updates to HEALTHY runners (head-of-line
+    /// blocking). Capping each runner to MAX_POLLS_PER_RUNNER means a down runner holds at most
+    /// that many global permits, leaving the rest for healthy ones. Runners are few + long-lived,
+    /// so the map needs no cleanup.
+    runner_poll_semaphores: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>>,
     /// caps concurrent session.deleted cascades. ingest_event offloads each cascade to a spawned
     /// task (so the event sink returns immediately); without a bound a delete STORM (a parent with
     /// many children, or a bulk teardown) could spawn arbitrarily many cascades all contending on
@@ -414,7 +413,7 @@ impl WorkService {
             )),
             #[cfg(any(test, feature = "test-support"))]
             startup_steer_progress_reads: Arc::new(AtomicUsize::new(0)),
-            per_provider_poll_semaphores: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            runner_poll_semaphores: Arc::new(std::sync::Mutex::new(HashMap::new())),
             cascade_semaphore: Arc::new(tokio::sync::Semaphore::new(
                 MAX_CONCURRENT_DELETE_CASCADES,
             )),
@@ -3933,16 +3932,23 @@ impl WorkService {
         Ok(matches!(outcome, TaskCasOutcome::Applied { .. }))
     }
 
-    /// Get-or-create the per-provider poll semaphore (MAX_POLLS_PER_PROVIDER permits). Providers are
-    /// few + long-lived, so the map grows by at most the provider count and needs no cleanup.
-    pub fn per_provider_poll_sem(&self, provider_id: &str) -> Arc<tokio::sync::Semaphore> {
-        let mut map = self
-            .per_provider_poll_semaphores
-            .lock()
-            .expect("per_provider_poll_semaphores poisoned");
+    /// The status-poll permits of the module that runs this worker (MAX_POLLS_PER_RUNNER). The
+    /// stored owner can't name it: workers on every runner share one owner id. A row that names
+    /// no runner, or can't be read, takes the permits of its owner.
+    pub fn runner_poll_sem(&self, session_id: &str, owner: &str) -> Arc<tokio::sync::Semaphore> {
+        let runner = self
+            .ctx
+            .store
+            .task_placement_for_session(session_id)
+            .ok()
+            .flatten()
+            .map_or_else(|| owner.to_string(), |placement| placement.module);
         Arc::clone(
-            map.entry(provider_id.to_string())
-                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_POLLS_PER_PROVIDER))),
+            self.runner_poll_semaphores
+                .lock()
+                .expect("runner_poll_semaphores poisoned")
+                .entry(runner)
+                .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_POLLS_PER_RUNNER))),
         )
     }
 

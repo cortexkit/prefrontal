@@ -47,9 +47,9 @@ macro_rules! cadence_methods {
                 for (session_id, provider_id) in polls {
                     let rt = Arc::clone(self);
                     let global = Arc::clone(&self.work.status_poll_semaphore);
-                    let per_provider = self.work.per_provider_poll_sem(&provider_id);
+                    let per_runner = self.work.runner_poll_sem(&session_id, &provider_id);
                     tokio::spawn(prefrontal_core::write_ledger::store_labelled("manager.broca_run_event", async move {
-                        let _pp = per_provider.acquire_owned().await;
+                        let _runner = per_runner.acquire_owned().await;
                         let _permit = global.acquire_owned().await;
                         crate::bus::broca_run_events::read_as("worker_event",
                             rt.work.poll_one_session(rt.owned_work_ports(), &session_id, &provider_id)).await;
