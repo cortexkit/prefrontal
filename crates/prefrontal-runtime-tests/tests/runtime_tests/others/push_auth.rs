@@ -929,9 +929,10 @@ async fn room_mention_intents_survive_roster_outage_and_push_refusal() {
     struct FlakyRoster(AtomicUsize);
     impl PushTargetsLookup for FlakyRoster {
         fn read(&self) -> PushTargetsLookupFuture<'_> {
-            let first = self.0.fetch_add(1, Ordering::SeqCst) == 0;
+            // Both reads for the first mention: one for its place, one to seal it.
+            let outage = self.0.fetch_add(1, Ordering::SeqCst) < 2;
             Box::pin(async move {
-                if first {
+                if outage {
                     Err("temporary roster failure".into())
                 } else {
                     Ok(vec![lab_phone("lab-phone", "Lab iPhone", 1)])
@@ -1029,7 +1030,7 @@ async fn room_mention_intents_survive_roster_outage_and_push_refusal() {
         !dispatch(now + 1).await.unwrap(),
         "early pass must respect backoff"
     );
-    assert_eq!(roster.0.load(Ordering::SeqCst), 2);
+    assert_eq!(roster.0.load(Ordering::SeqCst), 4);
     assert!(dispatch(now + 61_000).await.unwrap());
     assert_eq!(
         *transport.0.lock().unwrap(),

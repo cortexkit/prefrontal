@@ -1119,15 +1119,18 @@ async fn notice_sealing_runs_outside_the_push_gate() {
     let id = notice(&rig, "agent-a", "job", "urgent", "old", 1_000);
     let send = rig.manager.after_user_notice_send(id, 1_000);
     tokio::pin!(send);
-    tokio::select! {
-        _ = &mut send => panic!("the send finished without reading the roster"),
-        _ = started.notified() => {}
+    // The phones are read once to choose the place, and again to seal.
+    for _ in 0..2 {
+        tokio::select! {
+            _ = &mut send => panic!("the send finished without reading the roster"),
+            _ = started.notified() => {}
+        }
+        assert!(
+            rig.manager.ask_push_delivery_lock.try_lock().is_ok(),
+            "other pushes must not wait while a notice is sealed"
+        );
+        release.notify_one();
     }
-    assert!(
-        rig.manager.ask_push_delivery_lock.try_lock().is_ok(),
-        "other pushes must not wait while a notice is sealed"
-    );
-    release.notify_one();
     send.await;
     assert_eq!(rig.transport.take().len(), 1);
 }
