@@ -1,10 +1,12 @@
 #[cfg(unix)]
 use super::test_hooks;
-use crate::internal_docs::{
-    capture, content_hash, set_copy_before_write_hook_for_test, CopiedDocs, PreparedDocs, FILE_CAP,
-};
+#[cfg(unix)]
+use crate::internal_docs::set_copy_before_write_hook_for_test;
+use crate::internal_docs::{capture, content_hash, CopiedDocs, PreparedDocs, FILE_CAP};
 use prefrontal_test_support::ScratchDir;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 

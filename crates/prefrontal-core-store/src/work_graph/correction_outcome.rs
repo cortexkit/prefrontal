@@ -24,7 +24,7 @@ impl<R: std::fmt::Display> std::fmt::Display for CorrectionError<R> {
             Self::Refused(refusal) => refusal.fmt(f),
             // The same rendering as every other work-graph fault, so the reply
             // layer recognizes one that is safe to retry.
-            Self::Fault(error) => WorkGraphStoreError(error.to_string()).fmt(f),
+            Self::Fault(error) => write!(f, "{}", WorkGraphStoreError(error.to_string())),
         }
     }
 }
