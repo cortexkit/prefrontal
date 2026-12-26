@@ -53707,9 +53707,14 @@ async fn owner_prompt_waits_for_a_project_place_before_resending_the_auth_paused
     rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
         .unwrap()
         .execute(
-            "UPDATE manager_task SET agent='mason', concurrency_group='pj-auth-full', parent_directory=?2
+            "UPDATE manager_task SET agent='mason', concurrency_group='pj-auth-full', parent_directory=?2,
+                    substrate_run_json=json_set(substrate_run_json,'$.plan',json(?3))
              WHERE background_task_id=?1",
-            rusqlite::params![task_id, rt.core_ctx.project_root.to_string_lossy()],
+            rusqlite::params![
+                task_id,
+                rt.core_ctx.project_root.to_string_lossy(),
+                r#"{"identity":"loaded","composition_digest":"composition","send_id":"initial","baseline":{}}"#
+            ],
         )
         .unwrap();
     poll_broca(&rt, session_id).await;

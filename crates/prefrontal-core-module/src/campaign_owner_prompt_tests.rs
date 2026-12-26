@@ -351,7 +351,9 @@ mod campaign_owner_prompt {
                 let reply = dispatch("prompt_campaign", json!({
                     "taskID": CAMPAIGN, "prompt": "fold and mint as-is", "callerSession": OWNER,
                 }), &store, None).unwrap();
-                assert!(reply["rendered_text"].as_str().unwrap().contains(notice), "{reply}");
+                // The campaign's own id leads the head to the one that took over.
+                let text = reply["rendered_text"].as_str().unwrap();
+                assert!(text.contains("already has live successor spec-owner-prompt-successor"), "{reply}");
             } else {
                 assert!(notice.starts_with("Minting the current fold."), "{notice}");
             }
@@ -1101,6 +1103,9 @@ mod campaign_owner_prompt {
     #[tokio::test]
     async fn work_prompt_answers_one_of_two_campaign_questions_by_its_id() {
         let store = fresh_store("campaign-two-provider-waits");
+        let folder = prefrontal_test_support::ScratchDir::new("campaign-two-provider-waits");
+        // Such a question only counts while its campaign goes on.
+        seed_prompt_spec_campaign(&store, folder.path());
         let [first, second] = ["a", "b"].map(|seat| format!("owner-loop-wall-{CAMPAIGN}-seat-{seat}"));
         for (at, id) in [&first, &second].into_iter().enumerate() {
             let mut input = owner_ask_input(&store, id, CAMPAIGN);
@@ -1114,11 +1119,6 @@ mod campaign_owner_prompt {
             register_owner_head(&store);
             store.record(&input).unwrap();
         }
-        // Such a question only counts while its campaign goes on.
-        store.with_board_write_for_test(|conn| conn.execute(
-            "INSERT INTO campaign(campaign_id,phase,created_at,updated_at) VALUES(?1,'gather',?2,?2)",
-            rusqlite::params![CAMPAIGN, AT],
-        )).unwrap();
         let answer = "continue with the seats available";
         let unseen = prompt_text_through_work(&store, &first, OWNER, answer).await;
         assert!(unseen.contains(&format!("Not taken as an answer: ask {first}")), "{unseen}");

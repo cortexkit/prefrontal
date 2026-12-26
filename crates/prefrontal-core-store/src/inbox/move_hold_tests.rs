@@ -906,7 +906,7 @@ fn person_wrote_matches_only_a_local_fonsos_current_chat() {
     // A non-Fonso agent role with a residence chat and a Sleep claim is not a Fonso.
     pw_fonso(&store, "asst", "broca", "ses_asst");
     store
-        .with_conn(|c| {
+        .with_board_write_for_test(|c| {
             c.execute(
                 "UPDATE agent SET role='assistant' WHERE agent_id='asst'",
                 [],

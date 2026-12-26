@@ -137,6 +137,18 @@ fn retry_at(f: &Fixture, item: &str) -> i64 {
         .unwrap()
 }
 
+/// When a head whose account has no room is tried again. The wait belongs to the head, not to
+/// one of its items.
+fn account_retry_at(f: &Fixture, agent: &str) -> i64 {
+    f.conn
+        .query_row(
+            "SELECT account_retry_at_ms FROM runner_head_delivery_refusals WHERE agent_id=?1",
+            [agent],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
 fn streak(f: &Fixture, agent: &str) -> Option<(i64, i64)> {
     use rusqlite::OptionalExtension;
     f.conn.query_row("SELECT consecutive_refusals,first_refused_at_ms FROM runner_head_delivery_refusals WHERE agent_id=?1", [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional().unwrap()
@@ -762,15 +774,7 @@ async fn retryable_refusals_stay_fast_except_for_provider_account_hints() {
         let item = f.sibling();
         send_at(&f, &clock, "head", 10).await.unwrap();
         assert_eq!(f.item(&item).state, ItemState::Pending);
-        let account_retry_at: i64 = f
-            .conn
-            .query_row(
-                "SELECT account_retry_at_ms FROM runner_head_delivery_refusals WHERE agent_id='head'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(account_retry_at, 99_999);
+        assert_eq!(account_retry_at(&f, "head"), 99_999);
         scan_refusals(&f, 300_009);
         assert_eq!(notice_count(&f), 0, "{code}");
         scan_refusals(&f, 300_010);
@@ -1220,7 +1224,7 @@ async fn a_queued_message_without_an_account_waits_alike_under_both_replies() {
                 assert_eq!(f.item(&item).state, ItemState::Pending, "{case}");
                 assert!(f.item(&item).attempt_id.is_none(), "{case}");
                 assert_eq!(notice_count(&f), 0, "{case}");
-                waits.push((retry_at(&f, &item), streak(&f, "head")));
+                waits.push((account_retry_at(&f, "head"), streak(&f, "head")));
             }
             waits
         };

@@ -1114,11 +1114,6 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "\"prompt_session\"",
             ),
             site(
-                "crates/prefrontal-base/src/task_lifecycle/service_status_poll.rs",
-                "WorkService::observe_substrate_wait",
-                "send_for_run",
-            ),
-            site(
                 "crates/prefrontal-base/src/task_lifecycle/service_session_recovery.rs",
                 "WorkService::resend_paused_substrate_send",
                 "send_for_run",

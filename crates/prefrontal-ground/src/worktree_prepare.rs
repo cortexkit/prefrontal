@@ -2515,6 +2515,8 @@ mod tests {
         wt.path = worker.to_string_lossy().into_owned();
         wt.repo_root = primary.to_string_lossy().into_owned();
         wt.branch = "alfonso/task/worker".into();
+        let base = prepare_git(&primary, ["rev-parse", "HEAD"]).unwrap();
+        wt.base_sha = String::from_utf8(base).unwrap().trim().into();
         let view = serde_json::json!({"worktrees": {"prepare": ["printf ready > prepared"]}});
         let launch = || {
             let config = super::super::WorktreesConfig::default()

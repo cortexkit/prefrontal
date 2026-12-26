@@ -218,6 +218,10 @@ async fn consult_pause_quiet_partition_does_not_rearm_the_owner_or_check_childre
             .run_consult_owner_pass(rt.owned_campaign_ports()))
         .await
         .unwrap());
+    // The pass starts the check of recently ended consults' reports beside itself.
+    for _ in 0..8 {
+        tokio::task::yield_now().await;
+    }
     let reads = rt.store.connection_access_call_count();
     tokio::time::advance(Duration::from_secs(61)).await;
     assert!(!loop_
