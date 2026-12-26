@@ -2565,6 +2565,11 @@ mod tests {
 
     #[test]
     fn cargo_steps_get_the_only_compile_slot_and_still_wait_for_it() {
+        // A computer without a default toolchain needs the name of the one in use.
+        let cargo = match std::env::var("RUSTUP_TOOLCHAIN") {
+            Ok(toolchain) => format!("cargo +{toolchain} check --offline"),
+            Err(_) => "cargo check --offline".to_owned(),
+        };
         // These variables would replace the installed launcher for Cargo.
         for name in [
             "RUSTC_WRAPPER",
@@ -2599,7 +2604,7 @@ mod tests {
         let wt = super::super::TaskWorktree::new(
             checkout.to_str().unwrap().into(),
             "task".into(),
-            String::new(),
+            super::super::git(repo.to_str().unwrap(), &["rev-parse", "HEAD"]).unwrap(),
             repo.to_str().unwrap().into(),
             false,
             false,
@@ -2610,7 +2615,7 @@ mod tests {
         );
         let cfg = super::super::WorktreesConfig {
             root: Some(worktrees.to_str().unwrap().into()),
-            prepare: Some(vec!["cargo check --offline".into()]),
+            prepare: Some(vec![cargo]),
             ..Default::default()
         };
         super::super::ensure_worktree_build_budget(&wt, &cfg).unwrap();

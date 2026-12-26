@@ -574,6 +574,17 @@ fn an_older_build_reads_a_flow_post_as_an_ordinary_one() {
 #[test]
 fn an_agents_own_post_right_after_its_flows_post_counts_on_every_computer() {
     let mut fleet = Fleet::new("flow-post-then-agent");
+    // The author's own post names its agent, which this computer knows by the session.
+    fleet.stores[0]
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE agent SET residence_machine_id=?2,residence_harness=?3,
+                    residence_address_json=json_object('session',?4),residence_epoch=1,
+                    residence_state='live' WHERE agent_id=?1",
+                [AUTHOR, HERE, &author().harness, &author().session_id],
+            )
+        })
+        .unwrap();
     fleet.command(HubRoomCommand::Enter {
         caller: author(),
         input: EnterRoomInput {

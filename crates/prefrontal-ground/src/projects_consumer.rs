@@ -2840,7 +2840,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn liveness_kv_receives_snapshot_then_every_transition_and_gone_in_caller_order() {
+    async fn liveness_kv_receives_snapshot_then_each_transition_and_gone() {
         #[derive(Default)]
         struct RecordingKv {
             events: Mutex<Vec<String>>,
@@ -2881,47 +2881,40 @@ mod tests {
         );
         let emitter = Arc::new(SessionLivenessEmitter::new().with_residence_store(store));
         let kv = Arc::new(RecordingKv::default());
-        drop(emitter.observe_transition(
-            "s1",
-            "broca",
-            None,
-            "/repo".into(),
-            SessionLivenessState::Active,
-            1,
-        ));
+        // Observations that wait together are folded into the newest one, so each
+        // step waits until the one before it is written.
+        let written = |count: usize| {
+            let kv = Arc::clone(&kv);
+            async move {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    loop {
+                        let changed = kv.changed.notified();
+                        if kv.events.lock().unwrap().len() >= count {
+                            break;
+                        }
+                        changed.await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
+        };
+        let observe = |state, at_ms| {
+            drop(emitter.observe_transition("s1", "broca", None, "/repo".into(), state, at_ms));
+        };
+        observe(SessionLivenessState::Active, 1);
         drop(emitter.enqueue_observation(LivenessObservation::KvConnect {
             kv: kv.clone(),
             placement_changed: Arc::new(tokio::sync::Notify::new()),
         }));
-        drop(emitter.observe_transition(
-            "s1",
-            "broca",
-            None,
-            "/repo".into(),
-            SessionLivenessState::Idle,
-            2,
-        ));
-        drop(emitter.observe_transition(
-            "s1",
-            "broca",
-            None,
-            "/repo".into(),
-            SessionLivenessState::Active,
-            3,
-        ));
+        written(1).await;
+        observe(SessionLivenessState::Idle, 2);
+        written(2).await;
+        observe(SessionLivenessState::Active, 3);
+        written(3).await;
         drop(emitter.observe_gone("s1"));
         assert!(emitter.snapshot_sessions().await.is_empty());
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                let changed = kv.changed.notified();
-                if kv.events.lock().unwrap().len() >= 4 {
-                    break;
-                }
-                changed.await;
-            }
-        })
-        .await
-        .unwrap();
+        written(4).await;
         assert_eq!(
             *kv.events.lock().unwrap(),
             ["active:1", "idle:2", "active:3", "gone"]

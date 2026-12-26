@@ -1856,9 +1856,9 @@ fn item_op_with_an_items_id_finds_it_in_any_live_lane() {
             request["lane"] = json!(lane);
         }
         applied(op(&store, &head, at, request));
-        let there = items(&store, "owner", lane_id(&other));
+        let there = items(&store, "ag_owner", lane_id(&other));
         assert_eq!(json!(there[0].state), state);
-        let here = items(&store, "owner", lane_id(&named));
+        let here = items(&store, "ag_owner", lane_id(&named));
         assert_eq!(
             json!(here[0].state),
             "active",

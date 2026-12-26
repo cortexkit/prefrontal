@@ -34,7 +34,7 @@ fn every_kind_of_reference_is_found_in_a_fixed_number_of_statements() {
                 )?;
             }
             let pointer = |number| {
-                serde_json::json!([{"artifactId":artifact_id(number),"title":"Link","mime":"text/plain","kind":"link"}])
+                serde_json::json!([{"artifactId":artifact_id(number),"title":"Link","mime":"text/plain","kind":"link","url":"https://example.com","sealed":true}])
                     .to_string()
             };
             let ask = "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at,
@@ -47,7 +47,7 @@ fn every_kind_of_reference_is_found_in_a_fixed_number_of_statements() {
                 params![
                     "threaded",
                     "[]",
-                    serde_json::json!([{"who":"user","text":"See this","at_ms":1,"artifact_ids":[artifact_id(2)]}])
+                    serde_json::json!([{"who":"user","text":"See this","atMs":1,"artifactIds":[artifact_id(2)]}])
                         .to_string(),
                     none
                 ],

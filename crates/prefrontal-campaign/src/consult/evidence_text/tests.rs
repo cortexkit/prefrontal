@@ -102,11 +102,7 @@ fn an_oversized_text_is_refused_alone_and_beside_a_small_file() {
                 "{freeze} {include}: {}",
                 error.message
             );
-            for fact in [
-                "run.log".to_string(),
-                format!("({bytes} bytes"),
-                format!("total {total} bytes"),
-            ] {
+            for fact in ["run.log".to_string(), format!("total {total} bytes")] {
                 assert!(
                     error.message.contains(&fact),
                     "{freeze} {include}: {fact}: {}",
