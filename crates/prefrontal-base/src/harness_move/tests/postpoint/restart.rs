@@ -70,7 +70,49 @@ async fn restart_after_move_failed_try_again_replays_check_before_run() {
     assert!(f.alfonso().await.send(Ok(())).is_ok());
     tokio::task::yield_now().await;
     f.assert_finished("thalamus-harness");
-    assert_eq!(f.app().retry_deadline_ms, deadline);
+    assert_eq!(
+        f.app().retry_deadline_ms,
+        deadline.map(|deadline| deadline + 5_000),
+        "the hour starts again once the memory has moved"
+    );
+}
+
+/// The memory takes 55 minutes to move. The steps after it still have a whole
+/// hour, also when the driver restarts in between.
+#[tokio::test(start_paused = true)]
+async fn the_last_steps_have_an_hour_from_when_the_memory_moved() {
+    const MINUTE: u64 = 60_000;
+    let mut f = Fixture::new();
+    let (task, request) = f.enter_move_memory("claude-code").await;
+    assert!(f
+        .move_run(&request)
+        .await
+        .send(Ok(MoveRun::Running {
+            retry_after_ms: 55 * MINUTE
+        }))
+        .is_ok());
+    tokio::task::yield_now().await;
+    advance(55 * MINUTE).await;
+    assert!(f.move_run(&request).await.send(Ok(moved(false))).is_ok());
+    let moved_at = f.now();
+    let lost = f.view(&request).await;
+    let deadline = moved_at + 60 * MINUTE as i64;
+    assert_eq!(f.app().retry_deadline_ms, Some(deadline));
+
+    advance(10 * MINUTE).await;
+    let task = restart(&f, task).await;
+    assert!(lost.is_closed());
+    let replay = f.view(&request).await;
+    assert_eq!(f.app().retry_deadline_ms, Some(deadline));
+    advance(49 * MINUTE).await;
+    assert_eq!(f.row().state, SwitchState::Running);
+    assert!(replay.send(Ok(Answer::Accepted(()))).is_ok());
+    let commit = f.commit().await;
+    f.apply_thalamus_commit();
+    assert!(commit.send(Ok(())).is_ok());
+    assert!(f.alfonso().await.send(Ok(())).is_ok());
+    done(task).await;
+    f.assert_finished("thalamus-harness");
 }
 
 #[tokio::test(start_paused = true)]

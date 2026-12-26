@@ -831,6 +831,9 @@ impl AlfonsoCoreStore {
 
     /// Change the current step, completing the previous step when advancing.
     /// The point-of-no-return write, not this method, advances to `code_history`.
+    ///
+    /// Moving the memory can take most of its hour. The steps after it get an hour
+    /// of their own, saved in the write that completes the memory step.
     pub fn set_app_runner_head_switch_step(
         &self,
         id: &str,
@@ -872,6 +875,7 @@ impl AlfonsoCoreStore {
               progress_json=CASE WHEN step<>?3 THEN nullif(json_remove(progress_json,'$.owner_transport','$._wrap_up_stall_deadline_ms',
                   '$._seal_best_done','$._seal_stall_deadline_ms'),'{}') ELSE progress_json END,
               retry_deadline_ms=CASE WHEN step<>?3 AND ?3='check' THEN ?9
+                  WHEN step<>?3 AND ?3='first_view' THEN ?10
                   WHEN step IN ('hold','wrap_up','export') AND step<>?3 THEN NULL ELSE retry_deadline_ms END,
               stopped_code=CASE WHEN ?8 AND stopped_code='view_rejected' THEN NULL ELSE stopped_code END,
               stopped_message=CASE WHEN ?8 AND stopped_code='view_rejected' THEN NULL ELSE stopped_message END,
@@ -882,7 +886,7 @@ impl AlfonsoCoreStore {
               AND NOT (target_harness='broca' AND step='translate' AND ?3='check')
               AND NOT (step='code_history' AND ?3='start' AND json_type(step_states_json,'$.move_memory') IS NOT NULL)
               AND (step<>?3 OR until_ms IS NOT ?7 OR json_extract(step_states_json,?5)<>?6)",
-             params![id, expected.as_str(), step.as_str(), step_key(expected), step_key(step), state.as_str(), until_ms, installed_view, now.saturating_add(STALL_WINDOW_MS)],
+             params![id, expected.as_str(), step.as_str(), step_key(expected), step_key(step), state.as_str(), until_ms, installed_view, now.saturating_add(STALL_WINDOW_MS), retry_deadline(now)],
         )? == 1))
     }
 

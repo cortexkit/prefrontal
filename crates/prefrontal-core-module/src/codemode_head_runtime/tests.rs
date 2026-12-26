@@ -2525,13 +2525,65 @@ async fn work_tool_ask_other_head_read_does_not_authorize_answer() {
 }
 
 #[tokio::test]
-async fn work_tool_ask_option_answers_before_read_or_notice() {
+async fn work_tool_ask_option_to_the_worker_answers_only_after_a_read() {
+    for execution_target in [false, true] {
+        let f = Fixture::new().await;
+        let item = seed_work_tool_ask(&f, true);
+        let target = if execution_target {
+            "bg_program_starting"
+        } else {
+            &item
+        };
+        let args = json!({"action":"prompt","id":target,"prompt":"Plan A"});
+        let unseen = crate::work_tool_runtime::execute(
+            &f.state,
+            &f.head,
+            &args,
+            "unseen-option",
+            now_ms() as i64,
+        )
+        .await
+        .unwrap();
+        assert!(
+            unseen.text.contains("you haven't seen this question yet"),
+            "{}",
+            unseen.text
+        );
+        let wire = work_tool_ask_wire(&f);
+        assert!(wire["answeredAt"].is_null(), "{wire}");
+        assert!(wire["answer"].is_null(), "{wire}");
+
+        crate::work_tool_runtime::execute(
+            &f.state,
+            &f.head,
+            &json!({"action":"show","id":target}),
+            "read-question",
+            now_ms() as i64,
+        )
+        .await
+        .unwrap();
+        let seen = work_tool_ask_wire(&f)["ownerSeenAtMs"].as_i64().unwrap();
+        let answered =
+            crate::work_tool_runtime::execute(&f.state, &f.head, &args, "seen-option", seen + 1)
+                .await
+                .unwrap();
+        assert!(
+            answered.text.starts_with("Answered parked ask"),
+            "{}",
+            answered.text
+        );
+        assert_eq!(work_tool_ask_wire(&f)["answer"], "Plan A");
+    }
+}
+
+#[tokio::test]
+async fn work_tool_ask_option_to_the_question_needs_no_receipt() {
     let f = Fixture::new().await;
-    let item = seed_work_tool_ask(&f, true);
+    seed_work_tool_ask(&f, true);
     let reply = crate::work_tool_runtime::execute(
         &f.state,
         &f.head,
-        &json!({"action":"prompt","id":item,"prompt":"Plan A"}),
+        &json!({"action":"prompt","id":"ask_work_tool_seen","prompt":"Plan A"}),
         "option-answer",
         now_ms() as i64,
     )

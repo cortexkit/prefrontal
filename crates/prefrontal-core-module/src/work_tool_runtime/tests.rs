@@ -1349,7 +1349,7 @@ async fn work_prompt_parked_ask_copies_new_named_doc_and_script() {
     fixture.write(false, script, "exit 0\n");
 
     let answer = format!("Use them: read `{doc}` and run `{script}`.");
-    let reply = fixture.prompt(&answer).await;
+    let reply = fixture.prompt_to(&request_id, &answer).await;
     assert!(reply.starts_with("Answered parked ask"), "{reply}");
     assert!(
         reply.contains("\nCopied into the worker's checkout: 2 files"),
@@ -1511,7 +1511,7 @@ async fn work_prompt_parked_ask_hydration_failure_leaves_ask_unanswered() {
     let error = execute(
         &fixture.state,
         &fixture.head,
-        &json!({"action":"prompt", "id":"bg_prompt_context", "prompt":format!("Use them: read `{doc}`.")}),
+        &json!({"action":"prompt", "id":request_id, "prompt":format!("Use them: read `{doc}`.")}),
         "invalid-parked-ask-checkout",
         crate::now_ms() as i64,
     )

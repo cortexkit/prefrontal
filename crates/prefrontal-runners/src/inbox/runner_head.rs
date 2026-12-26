@@ -556,6 +556,23 @@ fn creating_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeCo
     }
 }
 
+fn account_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
+    prefrontal_core_store::user_notice::UserNoticeContent {
+        title: "{name} can't run: no model account is available".into(),
+        body: Some("None of the accounts that {name} can use is free: {reason} ({code}). {name}'s messages are kept and tried again at least every 15 minutes. They go out as soon as an account is free or you change {name}'s model. This notice clears when {name} runs again.".into()),
+        ..refusal_notice()
+    }
+}
+
+/// The texts that `scan_user_notice_delivery_refusals` fills.
+pub fn delivery_refusal_notices() -> prefrontal_core_store::user_notice::DeliveryRefusalNotices {
+    prefrontal_core_store::user_notice::DeliveryRefusalNotices {
+        creating: creating_refusal_notice(),
+        owner_hold: owner_hold_notice(),
+        account: account_refusal_notice(),
+    }
+}
+
 /// The `session.send` request for one delivery to a runner-hosted head.
 ///
 /// In Pi the person picks the model, and the runner records each switch as the
@@ -1571,12 +1588,12 @@ impl RunnerHeadAdapter {
                         .or_else(|| detail["provider_code"].as_str())
                 })
                 .filter(|code| *code != body.code);
-            return self.store.inbox_runner_head_account_refusal(id, (&body.code, nested), retry_at_ms, now,
-                &prefrontal_core_store::user_notice::UserNoticeContent {
-                    title: "{name} can't run: no model account is available".into(),
-                    body: Some("None of the accounts that {name} can use is free: {reason} ({code}). {name}'s messages are kept and tried again at least every 15 minutes. They go out as soon as an account is free or you change {name}'s model. This notice clears when {name} runs again.".into()),
-                    ..refusal_notice()
-                },
+            return self.store.inbox_runner_head_account_refusal(
+                id,
+                (&body.code, nested),
+                retry_at_ms,
+                now,
+                &account_refusal_notice(),
             );
         }
         let details = match reply {

@@ -378,12 +378,14 @@ async fn all_three_postpoint_steps_back_off_and_expire_at_the_stored_deadline() 
         assert_eq!(f.app().retry_deadline_ms, Some(deadline));
 
         advance(3_600_000).await;
-        let resumed_deadline = f.try_again("claude-code");
+        let mut resumed_deadline = f.try_again("claude-code");
         fail_step(&mut f, step, &request).await;
         tokio::task::yield_now().await;
         advance(5_000).await;
         if step == SwitchStep::MoveMemory {
             assert!(f.move_run(&request).await.send(Ok(moved(false))).is_ok());
+            // The memory moved after 5 seconds, and the steps after it have a new hour.
+            resumed_deadline += 5_000;
         }
         if step != SwitchStep::Start {
             assert!(f

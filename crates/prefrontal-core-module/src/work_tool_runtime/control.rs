@@ -353,7 +353,8 @@ fn prompt_after_ended_ask(
 ///
 /// `question_id` is the question's own id when the call named that. Only then
 /// is text for a worker its answer: text to the worker's or the item's id is a
-/// message, unless it starts with one of the offered options.
+/// message, unless it starts with one of the offered options and the caller had
+/// received or read the question before sending it.
 async fn prompt_parked_ask(
     work: &Work<'_>,
     target: &str,
@@ -615,7 +616,10 @@ async fn prompt_parked_ask(
             json!(question)
         ))));
     }
-    if !names_option(&ask, &text) {
+    // Only a caller who has read the question knows its id. Words that match an
+    // option but went to the worker or its item can be a message written before
+    // the question arrived, so they need the same proof as free text.
+    if question_id.is_none() || !names_option(&ask, &text) {
         let read_target = work
             .item(target)
             .await?

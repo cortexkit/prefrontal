@@ -1297,7 +1297,7 @@ pub(super) async fn deferred_details_status(f: &Fixture, agent: &str) -> Value {
 }
 
 #[tokio::test]
-async fn catalog_hire_release_detaches_removed_reinstalled_or_moved_persona_with_one_notice() {
+async fn catalog_hire_fails_when_its_persona_was_removed_reinstalled_or_moved_before_the_start() {
     use prefrontal_core_store::catalog_reconcile::Selections;
     for (incarnation, version) in [
         (None, None),
@@ -1337,25 +1337,76 @@ async fn catalog_hire_release_detaches_removed_reinstalled_or_moved_persona_with
         let reply = run().await;
         let agent = reply["agent_id"]
             .as_str()
-            .expect("catalog hire completed with a fallback");
-        let row = f.store().agent_configuration(agent).unwrap().unwrap();
-        assert_eq!(row.persona_id, DEFAULT_HEAD_PERSONA);
+            .expect("the failed hire names its agent");
+        assert_eq!(
+            reply,
+            json!({"state":"failed","step":"d","code":"persona_retracted",
+                "detail":PERSONA_RETRACTED,"agent_id":agent})
+        );
+        assert!(f.store().runner_head_binding(agent).unwrap().is_none());
         assert!(!f.store().agent_hire_in_progress(agent).unwrap());
+        assert_eq!(
+            deferred_details_status(&f, agent).await,
+            persona_retracted_status()
+        );
+        // The apps can send the same request again. That must not start it either.
         assert_eq!(run().await, reply);
-        assert_eq!(f.store().agent_configuration(agent).unwrap().unwrap(), row);
-        let (total, fallback): (i64, i64) = f
+        assert!(f.store().runner_head_binding(agent).unwrap().is_none());
+        let notices: i64 = f
             .store()
             .with_board_write_for_test(|c| {
                 c.query_row(
-                    "SELECT count(*),sum(instr(notice_json,'default persona')>0)
-             FROM inbox_item WHERE idempotency_key='hire-notice:detached-catalog-app'",
+                    "SELECT count(*) FROM inbox_item WHERE idempotency_key='hire-notice:detached-catalog-app'",
                     [],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
+                    |r| r.get(0),
                 )
             })
             .unwrap();
-        assert_eq!((total, fallback), (1, 1));
+        assert_eq!(notices, 0, "the supervisor isn't told of a start");
     }
+}
+
+const PERSONA_RETRACTED: &str =
+    "Its persona @cortexkit/hire-persona was removed or changed before it could start.";
+
+fn persona_retracted_status() -> Value {
+    json!({"state":"failed","code":"persona_retracted","retrying":false,"detail":PERSONA_RETRACTED,
+        "text":format!("Couldn't start its chat. {PERSONA_RETRACTED} Retire this Fonso and hire it again.")})
+}
+
+#[tokio::test]
+async fn deferred_catalog_hire_fails_when_its_persona_is_removed_while_it_waits() {
+    let (f, agent, _publish) = deferred_operator_hire("claude-opus-4-7").await;
+    f.store()
+        .reconcile_catalog_selections(
+            prefrontal_core_store::catalog_reconcile::Selections {
+                generation: 14,
+                ..Default::default()
+            },
+            AT,
+        )
+        .unwrap();
+    let checks = f.checks("unready-catalog-app");
+    let mut retries = Default::default();
+    assert_eq!(
+        sample_runner::resume_deferred(f.manager(), &checks, RunnerReply::Accept, &mut retries, AT)
+            .await,
+        None
+    );
+    assert!(f.store().runner_head_binding(&agent).unwrap().is_none());
+    let request = f
+        .store()
+        .hire_request("unready-catalog-app")
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        request.terminal_reply(),
+        Some(HireReply::Failed { code, .. }) if code == "persona_retracted"
+    ));
+    assert_eq!(
+        deferred_details_status(&f, &agent).await,
+        persona_retracted_status()
+    );
 }
 
 async fn setup(scenario: Scenario) -> (Fixture, RouteContext, String, Arc<CatalogRelay>) {

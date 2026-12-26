@@ -7,6 +7,7 @@ mod head_turn_failures;
 mod outage;
 mod quota_wait;
 mod stall;
+pub use head_delivery_refusals::DeliveryRefusalNotices;
 pub use quota_wait::{QuotaWait, QuotaWaitInputs};
 
 // Producers build keys through this registry so each prefix has a label.

@@ -32,7 +32,10 @@ pub use push::UserNoticePush;
 pub use retraction::SayRetraction;
 pub use say::{SayNotice, SayNoticeDelivery};
 pub use send::{UserNoticeContent, UserNoticeResolveReply, UserNoticeSendReply, UserNoticeSender};
-pub use system::{system_notice_prefix_label, valid_system_notice_key, QuotaWait, QuotaWaitInputs};
+pub use system::{
+    system_notice_prefix_label, valid_system_notice_key, DeliveryRefusalNotices, QuotaWait,
+    QuotaWaitInputs,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UserNotice {

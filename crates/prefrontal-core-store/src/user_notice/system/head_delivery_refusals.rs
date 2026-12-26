@@ -1,7 +1,160 @@
 use super::*;
 use crate::inbox::REFUSAL_RETRY_MS;
 
+/// How long an agent's messages have to be refused before the person hears of
+/// it. A restarting runner refuses them for less, and most of the other causes
+/// end by themselves as well.
 const REFUSAL_NOTICE_DELAY_MS: i64 = 5 * 60_000;
+
+fn notice_is_due(first_refused_at: i64, now: i64) -> bool {
+    now.saturating_sub(first_refused_at) >= REFUSAL_NOTICE_DELAY_MS
+}
+
+/// The texts for the refusals that hold an agent's messages for longer than the
+/// delay. No further refusal comes at its end, so a scan sends the notice.
+pub struct DeliveryRefusalNotices {
+    pub creating: UserNoticeContent,
+    pub owner_hold: UserNoticeContent,
+    pub account: UserNoticeContent,
+}
+
+/// Agents (`?1`: refused since then) whose messages are held without an open
+/// notice, with the last refusal of one of them. An accepted message doesn't
+/// end an account wait, but the wait only matters while a refused one is left.
+/// A hold for a module sends its own notice. `?2` is the notice key's prefix.
+const DUE_HOLDS: &str = "SELECT r.agent_id,r.host_refused,r.creating_plan_identity IS NOT NULL,
+        r.first_refused_at_ms,r.consecutive_refusals,t.reason
+    FROM runner_head_delivery_refusals r
+    JOIN inbox_target_refusal t ON t.item_id=(
+        SELECT i.item_id FROM inbox_item i JOIN inbox_target_refusal l ON l.item_id=i.item_id
+        WHERE i.target_kind='head' AND i.target_id=r.agent_id
+          AND (i.state='pending' OR r.host_refused=1 OR r.creating_plan_identity IS NOT NULL)
+        ORDER BY l.created_at_ms DESC,i.insert_seq DESC LIMIT 1)
+    WHERE r.first_refused_at_ms<=?1 AND r.module_hold IS NULL
+      AND (r.host_refused=1 OR r.creating_plan_identity IS NOT NULL OR r.account_epoch IS NOT NULL)
+      AND NOT EXISTS(SELECT 1 FROM user_notice n WHERE n.sender_kind='system'
+        AND n.sender_id='system' AND n.key=?2||r.agent_id AND n.resolved_at IS NULL)";
+
+struct DueHold {
+    agent: String,
+    owner_hold: bool,
+    creating: bool,
+    first: i64,
+    count: i64,
+    /// `code: message`, except for a refused first message, whose reason is
+    /// shown as it is.
+    reason: String,
+}
+
+fn due_holds(conn: &Connection, now: i64) -> rusqlite::Result<Vec<DueHold>> {
+    let prefix = SystemNoticePrefix::HeadDeliveryRefusals.key("");
+    let refused_by = now.saturating_sub(REFUSAL_NOTICE_DELAY_MS);
+    let mut query = conn.prepare_cached(DUE_HOLDS)?;
+    let rows = query.query_map(params![refused_by, prefix], |row| {
+        Ok(DueHold {
+            agent: row.get(0)?,
+            owner_hold: row.get(1)?,
+            creating: row.get(2)?,
+            first: row.get(3)?,
+            count: row.get(4)?,
+            reason: row.get(5)?,
+        })
+    })?;
+    rows.collect()
+}
+
+impl AlfonsoCoreStore {
+    /// Tell the person about the agents whose messages are still held five
+    /// minutes after the first refusal, although nothing is sent meanwhile.
+    pub fn scan_user_notice_delivery_refusals(
+        &self,
+        now: i64,
+        notices: &DeliveryRefusalNotices,
+    ) -> Result<(), CoreStoreError> {
+        if self.with_read(|conn| due_holds(conn, now))?.is_empty() {
+            return Ok(());
+        }
+        self.with_conn(|conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            for hold in due_holds(&tx, now)? {
+                let agent = &hold.agent;
+                let (code, message) = hold
+                    .reason
+                    .split_once(": ")
+                    .unwrap_or((hold.reason.as_str(), hold.reason.as_str()));
+                let content = if hold.owner_hold {
+                    refusal_content(
+                        &tx,
+                        agent,
+                        (code, message),
+                        (hold.first, hold.count),
+                        &notices.owner_hold,
+                    )?
+                } else if hold.creating {
+                    creating_content(&tx, agent, &hold.reason, &notices.creating)?
+                } else {
+                    account_content(&tx, agent, (code, message), &notices.account)?
+                };
+                let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
+                reconcile_conn(&tx, &key, Some(agent), true, &content, now)?;
+            }
+            tx.commit()
+        })
+    }
+}
+
+fn creating_content(
+    conn: &Connection,
+    agent: &str,
+    reason: &str,
+    content: &UserNoticeContent,
+) -> rusqlite::Result<UserNoticeContent> {
+    let name = agent_name(conn, agent)?;
+    Ok(fill(
+        content,
+        &[("name", &name), ("reason", &clip(reason, 300))],
+    ))
+}
+
+fn account_content(
+    conn: &Connection,
+    agent: &str,
+    (code, reason): (&str, &str),
+    content: &UserNoticeContent,
+) -> rusqlite::Result<UserNoticeContent> {
+    let name = agent_name(conn, agent)?;
+    Ok(fill(
+        content,
+        &[("name", &name), ("code", code), ("reason", reason)],
+    ))
+}
+
+fn refusal_content(
+    conn: &Connection,
+    agent: &str,
+    (code, message): (&str, &str),
+    (first, count): (i64, i64),
+    content: &UserNoticeContent,
+) -> rusqlite::Result<UserNoticeContent> {
+    let waiting: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM inbox_item WHERE target_kind='head' AND target_id=?1
+         AND state IN ('pending','in_flight','unconfirmed')",
+        [agent],
+        |row| row.get(0),
+    )?;
+    let name = agent_name(conn, agent)?;
+    Ok(fill(
+        content,
+        &[
+            ("name", &name),
+            ("code", code),
+            ("message", &clip(message, 300)),
+            ("waiting", &waiting.to_string()),
+            ("first_refused_at", &first.to_string()),
+            ("count", &count.to_string()),
+        ],
+    ))
+}
 
 pub(crate) fn backoff_ms(count: i64) -> i64 {
     (REFUSAL_RETRY_MS << count.saturating_sub(1).clamp(0, 9)).min(30 * 60_000)
@@ -15,24 +168,27 @@ pub(crate) fn creating_refused(
     now: i64,
     content: &UserNoticeContent,
 ) -> rusqlite::Result<()> {
-    let already_reported: bool = conn.query_row(
+    let already_refused: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runner_head_delivery_refusals
            WHERE agent_id=?1 AND creating_plan_identity=?2)",
         params![agent, plan_identity],
         |row| row.get(0),
     )?;
-    conn.execute(
+    let first: i64 = conn.query_row(
         "INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,retry_at_ms,creating_plan_identity)
          VALUES (?1,1,?2,?3,?4) ON CONFLICT(agent_id) DO UPDATE SET
-         retry_at_ms=excluded.retry_at_ms,creating_plan_identity=excluded.creating_plan_identity",
+         retry_at_ms=excluded.retry_at_ms,creating_plan_identity=excluded.creating_plan_identity
+         RETURNING first_refused_at_ms",
         params![agent, now, now.saturating_add(60 * 60_000), plan_identity],
+        |row| row.get(0),
     )?;
-    if !already_reported {
-        let name = agent_name(conn, agent)?;
-        let content = fill(content, &[("name", &name), ("reason", &clip(reason, 300))]);
-        let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
+    let content = creating_content(conn, agent, reason, content)?;
+    let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
+    if !already_refused {
         // Replace any short-backoff notice with the first creating-send alert.
         reconcile_conn(conn, &key, Some(agent), false, &content, now)?;
+    }
+    if notice_is_due(first, now) {
         reconcile_conn(conn, &key, Some(agent), true, &content, now)?;
     }
     Ok(())
@@ -76,31 +232,11 @@ pub(crate) fn refused(
             params![agent, retry_at],
         )?;
     }
-    // A terminal host refusal may never be retried, so report it immediately.
-    if !owner_hold
-        && (creating
-            || (code != "host_refused" && now.saturating_sub(first) < REFUSAL_NOTICE_DELAY_MS))
-    {
+    // Waiting doesn't end a terminal host refusal, so report it immediately.
+    if (creating && !owner_hold) || (code != "host_refused" && !notice_is_due(first, now)) {
         return Ok(retry_at);
     }
-    let waiting: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM inbox_item WHERE target_kind='head' AND target_id=?1
-         AND state IN ('pending','in_flight','unconfirmed')",
-        [agent],
-        |row| row.get(0),
-    )?;
-    let name = agent_name(conn, agent)?;
-    let content = fill(
-        content,
-        &[
-            ("name", &name),
-            ("code", code),
-            ("message", &clip(message, 300)),
-            ("waiting", &waiting.to_string()),
-            ("first_refused_at", &first.to_string()),
-            ("count", &count.to_string()),
-        ],
-    );
+    let content = refusal_content(conn, agent, (code, message), (first, count), content)?;
     let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
     if let Some(mut row) =
         get_by_key_conn(conn, "system", "system", &key)?.filter(|row| row.resolved_at.is_none())
@@ -152,27 +288,21 @@ pub(crate) fn account_refused(
         "SELECT NOT EXISTS(SELECT 1 FROM runner_head_delivery_refusals WHERE agent_id=?1 AND account_epoch IS NOT NULL)",
         [agent], |r| r.get(0),
     )?;
-    conn.execute(
+    let first: i64 = conn.query_row(
         "INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,
              account_epoch,account_model_json,account_retry_at_ms,account_prior_run,account_binding_json)
          VALUES (?1,1,?2,?3,?4,?5,(SELECT json_extract(observation_json,'$.latest_started_run')
              FROM runner_head_observation WHERE agent_id=?1),?6) ON CONFLICT(agent_id) DO UPDATE SET
              account_epoch=excluded.account_epoch,account_model_json=excluded.account_model_json,
              account_retry_at_ms=excluded.account_retry_at_ms,
-             account_prior_run=excluded.account_prior_run,account_binding_json=excluded.account_binding_json",
+             account_prior_run=excluded.account_prior_run,account_binding_json=excluded.account_binding_json
+         RETURNING first_refused_at_ms",
         params![agent, now, epoch, model, retry_at, binding],
+        |row| row.get(0),
     )?;
+    let content = account_content(conn, agent, (code, nested.unwrap_or(code)), content)?;
+    let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
     if new_episode {
-        let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
-        let name = agent_name(conn, agent)?;
-        let content = fill(
-            content,
-            &[
-                ("name", &name),
-                ("code", code),
-                ("reason", nested.unwrap_or(code)),
-            ],
-        );
         reconcile_conn(conn, &key, Some(agent), false, &content, now)?;
         reconcile_conn(
             conn,
@@ -182,6 +312,8 @@ pub(crate) fn account_refused(
             &content,
             now,
         )?;
+    }
+    if notice_is_due(first, now) {
         reconcile_conn(conn, &key, Some(agent), true, &content, now)?;
     }
     Ok(())
@@ -209,6 +341,12 @@ pub(super) fn account_recovered(
             [agent],
         )?;
         let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
+        // A wait that ended before its notice was due has nothing to take back.
+        if get_by_key_conn(conn, "system", "system", &key)?
+            .is_none_or(|row| row.resolved_at.is_some())
+        {
+            return Ok(());
+        }
         let name = agent_name(conn, agent)?;
         let content = fill(
             &UserNoticeContent {

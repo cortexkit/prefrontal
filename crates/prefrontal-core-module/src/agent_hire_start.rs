@@ -27,6 +27,7 @@ use crate::runner_head_runtime::RunnerHeadStartBackend;
 pub const SUPERVISOR_NOTICE_FAMILY: &str = "hire_supervisor";
 
 mod default_pack;
+mod persona;
 mod workspace;
 
 #[cfg(feature = "test-support")]
@@ -126,6 +127,12 @@ impl ManagerRuntime {
                 .pointer("/persona/package")
                 .and_then(Value::as_str)
                 .is_some_and(|package| !package.starts_with("local:"))
+            // The catalog took the approved persona away and left the default one in
+            // the configuration. Don't wait for that one: step D refuses to start it.
+            && !matches!(
+                self.store.replaced_hire_persona(&request.request_key),
+                Ok(Some(_))
+            )
         {
             let unready = self
                 .check_configured_head_ready(&agent)
@@ -352,32 +359,42 @@ impl ManagerRuntime {
         let Ok(configuration) = self.store.agent_configuration(agent) else {
             return true;
         };
-        if configuration.is_none_or(|row| row.persona_id != package)
-            || self
-                .store
-                .get_agent_row(agent)
-                .is_ok_and(|row| row.is_none_or(|row| row.terminal.is_some()))
+        if self
+            .store
+            .get_agent_row(agent)
+            .is_ok_and(|row| row.is_none_or(|row| row.terminal.is_some()))
         {
             return self.store.finish_deferred_catalog_hire(key, true).is_err();
         }
-        let result = match self.check_configured_head_ready(agent) {
-            // Catalog changes wake deferred hires when the fence clears or the persona is published.
-            Err(error) => {
-                return !matches!(
-                    error.code.as_str(),
-                    "hire_in_progress" | "persona_not_ready"
-                )
-            }
-            Ok(()) => match self
-                .start_hire(request, agent, launch, checks, backend)
-                .await
-            {
-                Err(failure) => Err((HireStep::D, failure)),
-                Ok(()) => self
-                    .send_hire_note(request, agent, launch, checks, proposer, send)
+        let replaced = configuration.is_none_or(|row| row.persona_id != package);
+        // A chat that already runs goes on with the persona that replaced its own.
+        let started = self.store.runner_head_binding(agent).is_ok_and(|binding| {
+            binding.is_some_and(|binding| {
+                binding.host_started_at_ms.is_some() || binding.adopted_at_ms.is_some()
+            })
+        });
+        let result = if replaced && !started {
+            Err((HireStep::D, persona::persona_retracted(package)))
+        } else {
+            match self.check_configured_head_ready(agent) {
+                // Catalog changes wake deferred hires when the fence clears or the persona is published.
+                Err(error) => {
+                    return !matches!(
+                        error.code.as_str(),
+                        "hire_in_progress" | "persona_not_ready"
+                    )
+                }
+                Ok(()) => match self
+                    .start_hire(request, agent, launch, checks, backend)
                     .await
-                    .map_err(|failure| (HireStep::E, failure)),
-            },
+                {
+                    Err(failure) => Err((HireStep::D, failure)),
+                    Ok(()) => self
+                        .send_hire_note(request, agent, launch, checks, proposer, send)
+                        .await
+                        .map_err(|failure| (HireStep::E, failure)),
+                },
+            }
         };
         let Err((step, failure)) = result else {
             let saved = self.store.finish_deferred_catalog_hire(key, false).is_ok();
@@ -443,6 +460,7 @@ impl ManagerRuntime {
         }
         self.recheck_hire_folder(request, launch, "start_failed", checks)
             .await?;
+        self.require_hire_persona(request, "start_failed")?;
         let result = self
             .runner_head_start_inner(
                 json!({
@@ -646,6 +664,9 @@ impl ManagerRuntime {
             // the session, so recheck the folder before recording that send.
             self.recheck_hire_folder(request, launch, "note_failed", checks)
                 .await?;
+            if binding.is_pending_broca_start() {
+                self.require_hire_persona(request, "note_failed")?;
+            }
         }
         let prompt = hire_note(proposer, request.supervisor_agent_id.as_deref());
         let reply = send(

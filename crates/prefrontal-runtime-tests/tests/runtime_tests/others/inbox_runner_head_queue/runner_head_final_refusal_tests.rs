@@ -107,6 +107,16 @@ fn notice(f: &Fixture, agent: &str) -> Option<UserNotice> {
         .unwrap()
 }
 
+/// What the notice pass does every minute. The first refusal in these tests is at 10.
+fn scan_refusals(f: &Fixture, now: i64) {
+    f.store
+        .scan_user_notice_delivery_refusals(
+            now,
+            &crate::inbox::runner_head::delivery_refusal_notices(),
+        )
+        .unwrap();
+}
+
 fn notice_count(f: &Fixture) -> i64 {
     f.conn
         .query_row(
@@ -733,8 +743,64 @@ async fn retryable_refusals_stay_fast_except_for_provider_account_hints() {
             )
             .unwrap();
         assert_eq!(account_retry_at, 99_999);
-        assert_eq!(notice_count(&f), 1);
+        scan_refusals(&f, 300_009);
+        assert_eq!(notice_count(&f), 0, "{code}");
+        scan_refusals(&f, 300_010);
+        let raised = notice(&f, "head").unwrap();
+        assert!(raised.body.unwrap().contains(code));
+        scan_refusals(&f, 360_010);
+        assert_eq!(notice(&f, "head").unwrap().update_count, 1);
     }
+}
+
+/// An account that is free again within five minutes sends the person nothing,
+/// neither about the wait nor about its end.
+#[tokio::test]
+async fn an_account_wait_that_ends_within_five_minutes_raises_no_notice() {
+    let (f, sender, clock) = setup();
+    let mut error = ErrorBody::new("account_limit_exhausted", "waiting for account");
+    error.detail = Some(json!({"resets_at_ms":99_999}));
+    *sender.reply.lock().unwrap() = Err(error);
+    let item = f.sibling();
+    send_at(&f, &clock, "head", 10).await.unwrap();
+    *sender.reply.lock().unwrap() = Ok(json!({"state":"active"}));
+    send_at(&f, &clock, "head", 99_999).await.unwrap();
+    assert_eq!(f.item(&item).state, ItemState::Landed);
+    // The run hasn't ended yet, so the account wait itself isn't over.
+    assert_eq!(streak(&f, "head"), Some((1, 10)));
+    scan_refusals(&f, 300_010);
+    assert_eq!(notice_count(&f), 0);
+
+    let binding = f.store.runner_head_binding("head").unwrap().unwrap();
+    assert!(f
+        .store
+        .record_runner_head_observation(
+            &binding,
+            &prefrontal_core_store::runner_head::RunnerHeadObservation {
+                latest_started_run: Some("recovered-run".into()),
+                ..Default::default()
+            }
+        )
+        .unwrap());
+    let failed_turn = prefrontal_core_store::user_notice::UserNoticeContent {
+        title: "turn failed".into(),
+        severity: "attention".into(),
+        key: None,
+        body: None,
+        attachments: None,
+    };
+    f.store
+        .observe_runner_head_turn_end(
+            &binding,
+            "recovered-run",
+            None,
+            300_020,
+            &failed_turn,
+            "recovered",
+        )
+        .unwrap();
+    assert_eq!(streak(&f, "head"), None);
+    assert_eq!(notice_count(&f), 0);
 }
 
 #[tokio::test]
@@ -911,6 +977,8 @@ async fn runner_head_inbox_treats_queued_start_account_refusal_like_an_error_fra
         if !directly_refused {
             assert_eq!(*sender.run_status_ids.lock().unwrap(), [run_id]);
         }
+        assert_eq!(notice_count(&f), 0);
+        scan_refusals(&f, 300_010);
         let opening = notice(&f, "head").unwrap();
         let body = opening.body.as_ref().unwrap();
         assert!(body.contains(outer_code) && body.contains("account_pool_exhausted"));
@@ -1024,6 +1092,8 @@ async fn thalamus_session_retention_inbox_retries_once_at_deletion() {
     assert!(send_at(&f, &clock, "head", delete_after + 600_000)
         .await
         .is_none());
+    assert_eq!(notice_count(&f), 0);
+    scan_refusals(&f, 300_010);
     assert!(notice(&f, "head")
         .unwrap()
         .body
@@ -1054,7 +1124,14 @@ async fn thalamus_session_retention_inbox_permanent_refusals_wait_for_the_owner(
             send_at(&f, &clock, "head", 10_000_000).await.is_none(),
             "{code}"
         );
-        assert!(notice(&f, "head").unwrap().body.unwrap().contains(&code));
+        // Nothing is sent while the owner has to act, so only the scan can tell
+        // the person.
+        scan_refusals(&f, 300_009);
+        assert_eq!(notice_count(&f), 0, "{code}");
+        scan_refusals(&f, 300_010);
+        let raised = notice(&f, "head").unwrap();
+        assert!(raised.title.contains("on hold"), "{}", raised.title);
+        assert!(raised.body.unwrap().contains(&code));
 
         // A start tries a head refused over its scope once more, because core
         // can take that scope over. The other two still wait for the owner.
@@ -1091,6 +1168,7 @@ async fn session_retention_head_send_refusals_distinguish_final_and_retryable() 
             assert_eq!(f.item(&item).state, ItemState::Landed);
         } else {
             assert!(send_at(&f, &clock, "head", 600_010).await.is_none());
+            scan_refusals(&f, 600_010);
             assert_eq!(notice_count(&f), 1);
         }
     }

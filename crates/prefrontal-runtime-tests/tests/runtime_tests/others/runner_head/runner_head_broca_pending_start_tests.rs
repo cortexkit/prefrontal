@@ -142,6 +142,12 @@ impl Fixture {
         self.store().get_user_notice_by_key("system", "system", &format!("head-delivery-refusals:{}", self.agent())).unwrap()
     }
 
+    fn scan_refusals(&self, now: i64) {
+        self.store()
+            .scan_user_notice_delivery_refusals(now, &crate::inbox::runner_head::delivery_refusal_notices())
+            .unwrap();
+    }
+
     fn claim_at(&self, now_ms: i64) -> InboxClaim {
         let mut claim = self.claim.clone();
         claim.now_ms = now_ms;
@@ -189,10 +195,14 @@ async fn broca_first_send_uses_replacement_model_and_root_after_refusal() {
 }
 
 #[tokio::test]
-async fn broca_first_send_permanent_refusal_alerts_once_and_retries_hourly_until_plan_changes() {
+async fn broca_first_send_refusal_alerts_once_after_five_minutes_and_retries_hourly_until_plan_changes() {
     let f = Fixture::new(unsupported_model()).await;
     f.deliver(NOW).await;
-    let first = f.notice().expect("first permanent refusal alerts immediately");
+    assert!(f.notice().is_none());
+    f.scan_refusals(NOW + 5 * 60_000 - 1);
+    assert!(f.notice().is_none());
+    f.scan_refusals(NOW + 5 * 60_000);
+    let first = f.notice().expect("five minutes after the refusal the person hears of it");
     assert!(first.body.as_ref().unwrap().contains(MODEL_REFUSAL));
     assert_eq!(f.store().inbox_scheduler_next_action_at(NOW).unwrap(), Some(NOW + HOUR));
     f.held_at(NOW + HOUR - 1);

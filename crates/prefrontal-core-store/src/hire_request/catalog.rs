@@ -252,6 +252,25 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The catalog persona that this hire was approved with, once the catalog has
+    /// replaced it with the default persona in the agent's configuration.
+    pub fn replaced_hire_persona(&self, key: &str) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|c| {
+            c.query_row(
+                "SELECT h.approved FROM (
+                    SELECT agent_id, coalesce(json_extract(params_json,'$.persona.package'),
+                        json_extract(initial_configuration_json,'$.persona_id')) AS approved
+                    FROM hire_requests WHERE request_key=?1) h
+                 JOIN agent_configuration a ON a.agent_id=h.agent_id
+                 WHERE h.approved LIKE '@%' AND h.approved<>?2
+                   AND a.persona_id=?2 AND a.autonomy_only=0",
+                params![key, catalog_reconcile::SWE_HEAD_CATALOG_PERSONA],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
     pub fn checkpoint_catalog_hire(
         &self,
         key: &str,
