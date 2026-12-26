@@ -268,18 +268,19 @@ fn only_checkouts_whose_cargo_runs_the_launcher_take_their_own_slots() {
         "the checkout's wrapper wins"
     );
 
-    // The same setting counts in a small regular file, but not in a huge one or behind a link.
-    let launcher = fs::read_to_string(fixture.cargo(CONFIG)).unwrap();
-    fs::write(own.join(CONFIG), &launcher).unwrap();
-    assert!(compilers_take_slots(checkout));
-    let huge = format!("{launcher}\n# {}\n", "x".repeat(1024 * 1024));
+    // The same setting is not read from a huge file or through a link, so the container's
+    // configuration decides.
+    let other = fs::read_to_string(own.join(CONFIG)).unwrap();
+    let huge = format!("{other}# {}\n", "x".repeat(1024 * 1024));
     fs::write(own.join(CONFIG), huge).unwrap();
-    assert!(!compilers_take_slots(checkout), "too large to read");
+    assert!(compilers_take_slots(checkout), "too large to read");
     #[cfg(unix)]
     {
+        let target = fixture.scratch.path().join("linked.toml");
+        fs::write(&target, &other).unwrap();
         fs::remove_file(own.join(CONFIG)).unwrap();
-        std::os::unix::fs::symlink(fixture.cargo(CONFIG), own.join(CONFIG)).unwrap();
-        assert!(!compilers_take_slots(checkout), "a link is not followed");
+        std::os::unix::fs::symlink(target, own.join(CONFIG)).unwrap();
+        assert!(compilers_take_slots(checkout), "a link is not followed");
     }
     fs::remove_dir_all(own).unwrap();
     assert!(compilers_take_slots(checkout));

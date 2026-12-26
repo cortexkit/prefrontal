@@ -60,7 +60,7 @@ pub fn cargo_config_wrapper(contents: &str) -> Option<String> {
 /// This follows Cargo's order: the environment, the checkout's own configuration, then the
 /// one of its container. An empty wrapper means that Cargo uses none. The checkout's files
 /// come from the project, so a configuration that is a link, no regular file or too large
-/// isn't read and counts as one without the launcher.
+/// isn't read and counts as one that sets no wrapper.
 pub(super) fn compilers_take_slots(checkout: &Path) -> bool {
     let Ok(launcher) = build_budget::launcher_path() else {
         return false;
@@ -75,12 +75,11 @@ pub(super) fn compilers_take_slots(checkout: &Path) -> bool {
         return false;
     };
     for directory in checkout.ancestors().take(2) {
-        match configured_wrapper(directory) {
-            Ok(None) => {}
-            Ok(Some(wrapper)) => {
-                return wrapper.as_str().map(Path::new) == Some(launcher.as_path());
-            }
-            Err(_) => return false,
+        // Cargo may well read a file that is refused here, and most often it sets no wrapper.
+        // Assuming the launcher then costs one place too many at worst. Assuming none could make
+        // the compilers wait for the slot of the command that started them.
+        if let Ok(Some(wrapper)) = configured_wrapper(directory) {
+            return wrapper.as_str().map(Path::new) == Some(launcher.as_path());
         }
     }
     false
