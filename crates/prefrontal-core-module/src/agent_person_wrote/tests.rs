@@ -288,9 +288,6 @@ async fn agent_person_wrote_store_failure_is_an_error_not_a_negative_reply() {
     .await;
     assert_eq!(answer["frame"], "error", "{answer}");
     assert_eq!(answer["reply"]["code"], "store_unavailable", "{answer}");
-    assert!(answer["reply"]["message"]
-        .as_str()
-        .is_some_and(|message| message.contains("TODO(ALF)")));
     module.shutdown().await;
 }
 
