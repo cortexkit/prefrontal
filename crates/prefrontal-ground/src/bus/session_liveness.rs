@@ -139,9 +139,10 @@ async fn receive(
 /// Takes everything that is in the queue and keeps only the newest observation
 /// of each session, so that a slow bus can't make the queue grow without end.
 ///
-/// An ended session and a new connection are borders: an observation before one
-/// never replaces, or is replaced by, one after it. The newest observation takes
-/// the place of the first, so a session that reports often still gets its turn.
+/// The end of a session is a border for that session, and a new connection is one
+/// for all: an observation before it never replaces, or is replaced by, one after
+/// it. The newest observation takes the place of the first, so a session that
+/// reports often still gets its turn.
 fn take_all(receiver: &mut mpsc::UnboundedReceiver<Command>, waiting: &mut Vec<Command>) {
     while let Ok(command) = receiver.try_recv() {
         waiting.push(command);
@@ -157,7 +158,13 @@ fn take_all(receiver: &mut mpsc::UnboundedReceiver<Command>, waiting: &mut Vec<C
                 }
                 places.insert(entry.session_id.clone(), kept.len());
             }
-            _ => places.clear(),
+            Command::Observe(entry) => {
+                places.remove(&entry.session_id);
+            }
+            Command::Gone(session) => {
+                places.remove(session);
+            }
+            Command::Connect { .. } => places.clear(),
         }
         kept.push(command);
     }
@@ -1451,7 +1458,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn what_waits_behind_a_slow_put_is_folded_between_gone_and_connect() {
+    async fn what_waits_behind_a_slow_put_is_folded_up_to_a_new_connection() {
         let (_root, store) = store();
         let kv = Arc::new(MemoryKv::default());
         let (sender, receiver) = mpsc::unbounded_channel();
@@ -1498,8 +1505,6 @@ mod tests {
                 "put:broca.b",
                 "put:broca.c",
                 "delete:broca.b",
-                "put:broca.c",
-                "put:broca.a",
                 "delete:_reconciled",
                 "keys",
                 "delete:broca.slow",

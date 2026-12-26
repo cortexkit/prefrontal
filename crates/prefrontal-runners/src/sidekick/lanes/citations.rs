@@ -128,6 +128,8 @@ fn without_link_labels(text: &str) -> String {
     out
 }
 
+/// The contents of each code span, as offsets. Markdown doesn't count one space on
+/// each side, which writers add when the contents start or end with a backtick.
 fn code_spans(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     let mut runs = text.match_indices('`').peekable();
     let mut open = None;
@@ -141,8 +143,16 @@ fn code_spans(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
             match open {
                 Some((body, opening_width)) if opening_width == width => {
                     open = None;
-                    if !text[body..start].contains('\n') {
-                        return Some((body, start));
+                    let contents = &text[body..start];
+                    if !contents.contains('\n') {
+                        let padded = contents.starts_with(' ')
+                            && contents.ends_with(' ')
+                            && !contents.trim().is_empty();
+                        return Some(if padded {
+                            (body + 1, start - 1)
+                        } else {
+                            (body, start)
+                        });
                     }
                 }
                 None => open = Some((end, width)),
@@ -407,7 +417,7 @@ mod tests {
     #[test]
     fn a_code_span_citation_requires_evidence_for_the_full_filename() {
         let root = Path::new("/repo");
-        let answer = "See `notes/Design Review.md:4` and ``notes/Design Review.md:7-8``.";
+        let answer = "See `notes/Design Review.md:4` and `` notes/Design Review.md:7-8 ``.";
         let intended = read("/repo/notes/Design Review.md", &[(4, 8)]);
         assert!(check(answer, root, &[intended]).is_empty());
         let unrelated = read("/repo/Review.md", &[(4, 8)]);
