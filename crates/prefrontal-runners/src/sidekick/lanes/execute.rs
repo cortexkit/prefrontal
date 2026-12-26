@@ -1168,6 +1168,8 @@ async fn review_part<B: LaneBackend + ?Sized>(
                             continue;
                         }
                         if in_group && verified(&flag.path, &flag) {
+                            let targets = &review_files[flag.path.as_str()].1;
+                            super::review::forget_repeated_suggestion(targets, &mut flag);
                             report.flags.push(flag);
                             continue;
                         }
