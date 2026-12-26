@@ -3,6 +3,7 @@
 Birch filed the questions. Ada is Birch's supervisor.
 An app sends `with_recipient: true` only where `ask-recipient/v1` is declared.
 The flag lets the person read a question and its attachments without letting them answer it on Ada's behalf.
+`artifact.stat` and `artifact.read_range` serve such a question's files without the flag, and refuse members they don't know.
 
 - `get-open.json` shows a question waiting for Ada's answer.
 - `get-answered.json` shows Ada's answer.
