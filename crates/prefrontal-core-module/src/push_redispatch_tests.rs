@@ -1284,6 +1284,42 @@ async fn a_card_that_told_nobody_is_pushed_once_after_a_start_even_a_day_later()
 }
 
 #[tokio::test]
+async fn a_card_that_opens_again_owes_its_own_first_alert() {
+    let name = "push-card-reopened";
+    let rig = rig(name, &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let opened_at = crate::clock::now_ms() - 25 * HOUR_MS;
+    record_card(&rig, "escalated", 0, opened_at);
+    rig.manager
+        .store
+        .record_presence_delivery("card", "el_first_send", "", "desktop", opened_at, None)
+        .unwrap();
+    record_card(&rig, "settled", 0, opened_at);
+    // Prefrontal stops before it decides where round one is announced.
+    record_card(&rig, "escalated", 1, opened_at);
+
+    let rig = rig.restart(name);
+    for sent in [1, 0] {
+        let retry = crate::clock::now_ms() + 30_000;
+        assert_eq!(rig.manager.redispatch_due_pushes(retry).await, sent);
+        assert_eq!(rig.transport.take().len(), sent);
+    }
+    let key = crate::session_notice::elicitation_push_key_in_round(
+        "el_first_send",
+        PushKind::Delivery,
+        1,
+    );
+    assert_eq!(
+        rig.manager
+            .store
+            .ask_accepted_push_devices_for_key("el_first_send", &key)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn a_card_the_computer_announced_a_day_ago_does_not_ring_on_the_phone() {
     let rig = rig("push-card-announced", &[("phone-a", "iPhone")]).await;
     acknowledge(&rig, "phone-a").await;

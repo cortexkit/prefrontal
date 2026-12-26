@@ -103,6 +103,17 @@ pub enum ToolPermissionNoticeReceipt {
 /// How many cards one search gives. The next one goes on after them.
 const CARD_PAGE: usize = 64;
 
+/// The first opening notice of a higher round takes back where the card was
+/// announced before. Nobody was told about the new round yet, and a stop before
+/// its own decision must leave it as a card without one. A second opening notice
+/// of the round, or a late one of an earlier round, takes nothing back.
+const FORGET_EARLIER_ROUNDS_DECISION_SQL: &str = "DELETE FROM push_presence_delivery
+     WHERE kind='card' AND item_id=?1 AND COALESCE(json_extract(?3,'$.round'),0)>0
+       AND NOT EXISTS (SELECT 1 FROM tool_permission_notice AS other
+         WHERE other.elicitation_id=?1 AND other.purpose IN ('head_ask','user_ask','escalated')
+           AND (other.round>json_extract(?3,'$.round')
+             OR other.round=json_extract(?3,'$.round') AND other.purpose!=?2))";
+
 /// The end of both card searches: only cards that still wait, one page of them.
 /// A card that opened again counts by its newest round.
 macro_rules! still_open_page_sql {
@@ -553,6 +564,9 @@ impl AlfonsoCoreStore {
             if inserted == 0 {
                 tx.commit_input()?;
                 return Ok(ToolPermissionNoticeReceipt::AlreadyRecorded);
+            }
+            if matches!(purpose, "head_ask" | "user_ask" | "escalated") {
+                tx.execute(FORGET_EARLIER_ROUNDS_DECISION_SQL, params![id,purpose,body])?;
             }
             let closed: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tool_permission_notice

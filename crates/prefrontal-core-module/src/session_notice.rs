@@ -883,20 +883,27 @@ impl ManagerRuntime {
             .map(|agent| agent.agent_id.as_str())
             .unwrap_or_default();
         if kind == PushKind::Delivery {
+            let round = prefrontal_core_store::presence_delivery::AskPresenceTarget::CardRound(
+                notice.round,
+            );
             if card.is_some() && phone_only_card(&notice.fields) && !self.no_phone_rings(now).await
             {
                 // Presence would send this card to the desktop when the person is at
                 // the computer. Record the phone as its place, so that the desktop
                 // doesn't announce it, too.
-                if let Err(error) = self
-                    .store
-                    .record_presence_delivery("card", id, agent_id, "phone", now, None)
-                {
+                if let Err(error) = self.store.record_presence_delivery(
+                    "card",
+                    id,
+                    agent_id,
+                    "phone",
+                    now,
+                    Some(&round),
+                ) {
                     tracing::warn!(%error, item = id, "Cannot record presence push decision");
                 }
                 self.status_line_holder().presence_changed();
             } else if !self
-                .presence_push_decision(id, "card", agent_id, now, None)
+                .presence_push_decision(id, "card", agent_id, now, Some(&round))
                 .await
                 .1
             {

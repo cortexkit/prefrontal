@@ -537,6 +537,44 @@ fn new_run_permission_wait_index_preserves_release_predicates() {
 }
 
 #[test]
+fn a_new_round_forgets_the_earlier_decision_and_refuses_it_when_it_comes_late() {
+    let (_directory, store) = store();
+    let id = "el_rounds";
+    let open = |purpose: &str, round: u32| {
+        let body = format!(r#"{{"elicitation_id":"{id}","purpose":"{purpose}","round":{round}}}"#);
+        store
+            .record_tool_permission_notice(id, purpose, &body, None, None, &[], 1)
+            .unwrap();
+    };
+    let decide = |round: u32, deliver: &str| {
+        let round = crate::presence_delivery::AskPresenceTarget::CardRound(round);
+        store
+            .record_presence_delivery("card", id, "", deliver, 2, Some(&round))
+            .unwrap();
+    };
+    let decided = || {
+        store
+            .presence_deliveries("card", &[id.to_owned()])
+            .unwrap()
+            .pop()
+            .map(|row| row.deliver)
+    };
+    open("escalated", 0);
+    decide(0, "desktop");
+    assert_eq!(decided().as_deref(), Some("desktop"));
+
+    open("escalated", 1);
+    assert_eq!(decided(), None, "round one opened");
+    decide(0, "desktop");
+    assert_eq!(decided(), None, "a late decision of round zero");
+    decide(1, "phone");
+    // Neither a late notice of round zero nor a second one of round one is a new round.
+    open("user_ask", 0);
+    open("user_ask", 1);
+    assert_eq!(decided().as_deref(), Some("phone"));
+}
+
+#[test]
 fn undecided_cards_are_found_within_their_window_by_the_notice_index() {
     let (_directory, store) = store();
     let steps = store

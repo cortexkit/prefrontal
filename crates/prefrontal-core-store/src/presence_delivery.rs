@@ -19,6 +19,9 @@ pub struct PresenceDelivery {
 pub enum AskPresenceTarget {
     ThreadEntry(usize),
     Revision(i64),
+    /// The round of a card that the decision is for. A decision for an earlier
+    /// round than the card's newest one comes too late and isn't recorded.
+    CardRound(u32),
 }
 
 const ASK_OWNER: &str = "SELECT COALESCE(q.head_agent_id, (
@@ -133,6 +136,17 @@ impl AlfonsoCoreStore {
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
+            if let Some(AskPresenceTarget::CardRound(round)) = ask_target {
+                let late: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM tool_permission_notice
+                     WHERE elicitation_id=?1 AND round>?2)",
+                    params![item, round],
+                    |row| row.get(0),
+                )?;
+                if late {
+                    return Ok(());
+                }
+            }
             tx.execute(
                 "INSERT INTO push_presence_delivery(kind,item_id,agent_id,deliver,decided_at_ms)
                  VALUES (?1,?2,?3,?4,?5) ON CONFLICT(kind,item_id) DO UPDATE SET
@@ -162,7 +176,7 @@ impl AlfonsoCoreStore {
                             params![item, revision, deliver],
                         )?;
                     }
-                    None => {}
+                    Some(AskPresenceTarget::CardRound(_)) | None => {}
                 }
             }
             tx.commit_input()
