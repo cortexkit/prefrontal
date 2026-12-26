@@ -116,6 +116,7 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
         | "room_lifecycle"
         | "worker_queue"
         | "worker_scope_stop"
+        | crate::worker_pause::operator_notice::FAMILY
         | "worker_completion"
         | "consult_completion"
         | "campaign_notice"

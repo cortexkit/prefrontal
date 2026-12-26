@@ -42,8 +42,8 @@ to match on, so use `refs.family` for logic.
 To regenerate from the repository root:
 
 ```sh
-cargo test --locked -p prefrontal-core-module --lib \
-  inbox::wake::builder::tests::record_local_samples -- --ignored --exact --nocapture
+cargo nextest run --locked -p prefrontal-runners --lib --run-ignored only \
+  -E 'test(=inbox::wake::builder::tests::record_local_samples)'
 (cd test-vectors/wake-records-v1 && shasum -a 256 -c SHA256SUMS)
 ```
 

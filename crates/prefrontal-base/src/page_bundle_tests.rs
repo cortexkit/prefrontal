@@ -678,13 +678,16 @@ async fn an_ask_bundles_after_its_head_moved_to_another_harness_and_session() {
             json!({"harness": harness, "session": session})
         );
     }
+    // A worker follows its head, and its page keeps the worker's own session.
     let worker = rig
         .bundle(&fake, ask_request(&worker_ask, "0"), NOW)
         .await
-        .unwrap_err();
+        .unwrap();
+    let manifest = rig.manifest(worker["bundle"].as_str().unwrap());
+    assert_eq!(manifest["agent"], "head-a");
     assert_eq!(
-        worker.code, "session_unknown",
-        "a worker's ask is never taken for its head's own"
+        manifest["session"],
+        json!({"harness": "broca", "session": "ses-worker"})
     );
     // Without a stored agent, and with no record that ties the filing session
     // to one, nothing says whose page this is.
