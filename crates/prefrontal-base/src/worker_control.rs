@@ -30,6 +30,16 @@ pub enum State {
     Finished,
 }
 
+/// Who holds a paused worker.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PausedBy {
+    Person,
+    Fonso,
+    /// Core itself, until a model account is free.
+    Account,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
     NotFound,
@@ -62,6 +72,7 @@ impl From<ManagerOpError> for Refusal {
 pub struct ControlState {
     pub task: ManagerTaskRecord,
     pub state: State,
+    pub paused_by: Option<PausedBy>,
     campaign: Option<String>,
     campaign_held: bool,
     /// Core holds the worker until a model account is free, and then continues it. A
@@ -120,6 +131,14 @@ impl ControlState {
             .filter(|&action| matches!(self.admit(action), Ok(Admission::Change)))
             .collect()
     }
+
+    /// Why a live worker takes no action now.
+    pub fn refusal(&self) -> Option<Refusal> {
+        if matches!(self.state, State::Cancelled | State::Finished) || !self.actions().is_empty() {
+            return None;
+        }
+        self.admit(Action::Cancel).err()
+    }
 }
 
 impl WorkService {
@@ -168,6 +187,19 @@ impl WorkService {
             store.task_hold(id).map_err(|_| Refusal::Busy)?,
             Some(TaskHold::Automatic { .. })
         );
+        let paused_by = if parked || state != State::Paused {
+            None
+        } else if automatic_hold {
+            Some(PausedBy::Account)
+        } else {
+            store
+                .get_task_pause(id)
+                .map_err(|_| Refusal::Busy)?
+                .map(|pause| match pause.operator_paused {
+                    true => PausedBy::Person,
+                    false => PausedBy::Fonso,
+                })
+        };
         let busy = checkout_busy || self.prompts_in_flight.lock().unwrap().contains(id);
         let can_pause = task
             .parent_session_id
@@ -179,6 +211,7 @@ impl WorkService {
         Ok(ControlState {
             task,
             state,
+            paused_by,
             campaign,
             campaign_held,
             automatic_hold,

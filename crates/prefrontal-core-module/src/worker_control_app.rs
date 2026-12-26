@@ -109,6 +109,13 @@ async fn perform(
     }
     let actions = control.actions();
     let mut reply = json!({"worker":worker,"state":control.state,"actions":actions});
+    if let Some(by) = control.paused_by {
+        reply["paused_by"] = json!(by);
+    }
+    if let Some(refusal) = control.refusal() {
+        let (code, message) = refusal_words(refusal);
+        reply["refusal"] = json!({"code":code,"message":message});
+    }
     if actions.contains(&Action::Cancel) {
         if let Some(worktree) = parse_worktree(&control.task) {
             let probe = tokio::task::spawn_blocking(move || cancel_loss(&worktree));
@@ -120,8 +127,8 @@ async fn perform(
     Ok(reply)
 }
 
-fn refusal_outcome(refusal: Refusal) -> HandlerOutcome {
-    let (code, message) = match refusal {
+fn refusal_words(refusal: Refusal) -> (&'static str, &'static str) {
+    match refusal {
         Refusal::NotFound => ("worker_not_found", "This worker isn't on this computer."),
         Refusal::Finished => (
             "worker_finished",
@@ -147,14 +154,22 @@ fn refusal_outcome(refusal: Refusal) -> HandlerOutcome {
             "worker_busy",
             "Only its Fonso can start this worker again. Ask it in its chat.",
         ),
-        Refusal::Busy => {
-            return HandlerOutcome::ErrorWithDetail {
-                code: "worker_busy".into(),
-                message: "This worker is in the middle of another change. Try again in a moment.".into(),
-                detail: json!({"retry_after_ms":1000}),
-            }
-        }
-    };
+        Refusal::Busy => (
+            "worker_busy",
+            "This worker is in the middle of another change. Try again in a moment.",
+        ),
+    }
+}
+
+fn refusal_outcome(refusal: Refusal) -> HandlerOutcome {
+    let (code, message) = refusal_words(refusal);
+    if refusal == Refusal::Busy {
+        return HandlerOutcome::ErrorWithDetail {
+            code: code.into(),
+            message: message.into(),
+            detail: json!({"retry_after_ms":1000}),
+        };
+    }
     error_outcome(code, message)
 }
 

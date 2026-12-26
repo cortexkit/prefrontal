@@ -214,7 +214,8 @@ async fn worker_control_vectors_match_serving_handler() {
     assert!(items[0].passes_dnd());
     assert_eq!(
         recorder.read(Some("paused.json"), WORKER).await,
-        json!({"worker":WORKER,"state":"paused","actions":["resume","cancel"]})
+        json!({"worker":WORKER,"state":"paused","actions":["resume","cancel"],
+            "paused_by":"person"})
     );
     assert_shown_as_operator_paused(&state).await;
 
@@ -324,7 +325,8 @@ async fn worker_control_vectors_match_serving_handler() {
     );
     assert_eq!(
         recorder.read(Some("campaign-slice.json"), slice).await,
-        json!({"worker":slice,"state":"running","actions":[]})
+        json!({"worker":slice,"state":"running","actions":[], "refusal":{"code":"campaign_worker",
+            "message":"This worker is one step of a larger plan. Its Fonso can pause or stop the whole plan."}})
     );
 
     record_resuming(&state, &mut recorder).await;

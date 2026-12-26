@@ -6,6 +6,7 @@
         "resume",
         "cancel"
       ],
+      "paused_by": "person",
       "state": "paused",
       "worker": "bg_worker_control"
     }

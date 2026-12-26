@@ -3,6 +3,10 @@
   "reply": {
     "result": {
       "actions": [],
+      "refusal": {
+        "code": "campaign_worker",
+        "message": "This worker is one step of a larger plan. Its Fonso can pause or stop the whole plan."
+      },
       "state": "running",
       "worker": "bg_campaign_slice"
     }
