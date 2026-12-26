@@ -15,6 +15,7 @@ pub const CHECKOUT_RECLAIMED: &str = "checkout_reclaimed";
 /// task is not running, carries no `idleWait` record, or a spend limit or a
 /// substrate wait for its current run supersedes that record. Both the idle
 /// labels and the self-check's idle-mason finding read `idleWait.since` here.
+/// A paused worker's row can't change, so its record can be of before the pause.
 pub fn idle_since(task: &prefrontal_core::manager::ManagerTaskRecord) -> Option<i64> {
     if task.task_state.as_deref() != Some("running") || task.finalized_at.is_some() {
         return None;
@@ -58,14 +59,8 @@ macro_rules! idle_wait_methods {
         pub async fn recover_idle_masons_from(self: &Arc<Self>, now: i64, tasks: &[impl std::borrow::Borrow<ManagerTaskRecord>]) {
             for task in tasks.iter().map(std::borrow::Borrow::borrow) {
                 if !matches!(task.substrate.as_deref(), Some("broca" | "thalamus-opencode"))
-                    || task.task_state.as_deref() != Some("running") {
-                    continue;
-                }
-                if self.work.worker_is_paused(&task.background_task_id) {
-                    // A paused Mason must not keep an idle episode it no longer
-                    // has: skipping it here used to bypass recover_idle_mason's
-                    // pause branch and leave `idleWait` in place.
-                    self.clear_idle_wait(&task.background_task_id, now);
+                    || task.task_state.as_deref() != Some("running")
+                    || self.work.worker_is_paused(&task.background_task_id) {
                     continue;
                 }
                 if self.settle_running_worker_without_checkout(task).await {
@@ -278,10 +273,7 @@ macro_rules! idle_wait_methods {
                 if let Some(reason) = refusal { body.push_str(&format!("\n{reason}")); }
                 outcome = self.work.send_worker_stall_notice(self.work_context().ports, task, format!("idle-mason:{id}:{since}:{attempts}"), &body, &[]).await;
             }
-            if self.work.worker_is_paused(id) {
-                self.clear_idle_wait(id, now);
-                return;
-            }
+            if self.work.worker_is_paused(id) { return; }
             let state = json!({"since":since,"idleMinutes":now.saturating_sub(since)/60_000,
                 "held":held_names,"notices":attempts + u64::from(outcome == StallNoticeOutcome::Sent),
                 "nextNoticeAt":if outcome != StallNoticeOutcome::Failed { now.saturating_add(crate::worker_liveness::idle_wait::notice_delay(attempts)) } else { next }});

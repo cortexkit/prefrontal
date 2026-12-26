@@ -11390,8 +11390,7 @@ async fn idle_mason_clears_from_fresh_progress_without_loading_the_run() {
 #[tokio::test]
 async fn idle_mason_paused_or_own_open_ask_does_not_notify() {
     let (paused, _) = idle_mason_fixture();
-    // An idle episode recorded before the owner paused the worker is cleared by
-    // the pass, not left behind for idle displays and findings to read.
+    // An idle episode of before the pause stays in the row, which a pause freezes.
     paused
         .work
         .edit_running_task_progress("bg_idle_notice", 1_999, |progress| {
@@ -11404,10 +11403,11 @@ async fn idle_mason_paused_or_own_open_ask_does_not_notify() {
         .unwrap());
     paused.recover_idle_masons(3_000_000, None).await;
     assert!(idle_mason_notices(&paused).is_empty());
-    let task = paused.store.get_task("bg_idle_notice").unwrap().unwrap();
-    assert!(crate::worker_liveness::idle_wait::display(&task, 3_000_000).is_none());
-    let progress: Value = serde_json::from_str(task.progress_json.as_deref().unwrap()).unwrap();
-    assert!(progress.get("idleWait").is_none(), "{progress}");
+    let findings = paused
+        .dispatch("diagnostics.findings", json!({}))
+        .await
+        .unwrap();
+    assert!(!findings.to_string().contains("idle_masons"), "{findings}");
     let (asking, _) = idle_mason_fixture();
     record_worker_parent_wait_ask(
         &asking,
@@ -19283,8 +19283,16 @@ async fn held_worker_ask_protects_liveness_until_ack_not_just_answer() {
         rt.work.session_awaiting_parent(session),
         AwaitingCheck::NotAwaiting
     ));
-    // The finding reports what the idle pass records: once the ask no longer
-    // holds the worker, a pass must record `idleWait` before it is reported.
+    // The finding reports what the idle pass records, and that pass also counts
+    // from the final message.
+    rt.work
+        .unconditional_completion_sweep_transcripts
+        .lock()
+        .unwrap()
+        .insert(
+            session.into(),
+            vec![unconditional_sweep_message("Done.", 3_000, true)],
+        );
     rt.recover_idle_masons(now, None).await;
     let findings = rt
         .dispatch("diagnostics.findings", json!({}))

@@ -698,6 +698,9 @@ fn idle_masons(store: &AlfonsoCoreStore, rows: Vec<DiagnosticsTaskRow>, now: i64
         let Ok(Some(fresh)) = store.get_task(&row.task_id) else {
             continue;
         };
+        if store.is_task_paused(&row.task_id).unwrap_or(true) {
+            continue;
+        }
         let Some(since) = idle_wait::idle_since(&fresh) else {
             continue;
         };
