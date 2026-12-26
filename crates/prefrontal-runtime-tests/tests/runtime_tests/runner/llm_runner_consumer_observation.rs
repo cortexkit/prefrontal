@@ -123,7 +123,8 @@ async fn shared_run_view_production_readers_report_each_read_and_reuse_by_purpos
     }
     assert!(Arc::ptr_eq(&transcripts[0], &transcripts[1]));
     assert_eq!(transport.calls.lock().unwrap()["session.read"], 1);
-    // These two read only the end of the chat, which no other reader may be given.
+    // These two read only the end of the chat. Each reads it for itself, so that no
+    // reader of whole chats is ever given that part instead.
     for purpose in ["delivery_review", "watchdog"] {
         rt.work
             .liveness_transcript_as(&task, purpose)
