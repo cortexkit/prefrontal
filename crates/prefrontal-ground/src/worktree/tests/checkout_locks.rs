@@ -333,3 +333,22 @@ fn launch_retry_does_not_reset_a_changed_branch_tip() {
         "Git writes its in-flight marker with one trailing newline"
     );
 }
+
+#[test]
+fn a_checkout_has_many_readers_or_one_operation() {
+    let scratch = prefrontal_test_support::ScratchDir::new("checkout-readers");
+    let checkout = scratch.path().join("checkout");
+    let path = checkout.to_str().unwrap();
+    let first = hold_checkout(path).unwrap();
+    let second = hold_checkout(path).unwrap();
+    drop(first);
+    assert!(
+        checkout_lock::CheckoutOperation::claim_path(&checkout).is_err(),
+        "one reader is left"
+    );
+    drop(second);
+    let removal = checkout_lock::CheckoutOperation::claim_path(&checkout).unwrap();
+    assert!(hold_checkout(path).is_none());
+    drop(removal);
+    assert!(hold_checkout(path).is_some());
+}

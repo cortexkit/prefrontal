@@ -3,7 +3,7 @@ use super::{
     WorktreeError,
 };
 use crate::internal_docs::{inspect_child, names, open_directory, open_root};
-use std::collections::HashSet;
+use std::collections::hash_map::{Entry, HashMap};
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -52,9 +52,19 @@ pub(super) fn repair_pending_checkout(
     Ok(operation)
 }
 
-fn operations() -> &'static Mutex<HashSet<PathBuf>> {
-    static PATHS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+/// The checkouts in use, with how many read them. Zero stands for the one operation
+/// that creates, repairs or removes the checkout.
+fn operations() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    static PATHS: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
     PATHS.get_or_init(Mutex::default)
+}
+
+fn operation_key(path: &Path) -> PathBuf {
+    // Resolve the parent, not the checkout, so the key stays the same as Git creates it.
+    path.parent()
+        .zip(path.file_name())
+        .and_then(|(parent, leaf)| Some(parent.canonicalize().ok()?.join(leaf)))
+        .unwrap_or_else(|| path.to_path_buf())
 }
 
 /// Share a guard with `git worktree add` so repair cannot mistake an active add for a dead one.
@@ -66,23 +76,20 @@ impl CheckoutOperation {
     }
 
     pub(crate) fn claim_path(path: &Path) -> Result<Self, String> {
-        // Resolve the parent, not the checkout, so the key stays the same as Git creates it.
-        let key = path
-            .parent()
-            .zip(path.file_name())
-            .and_then(|(parent, leaf)| Some(parent.canonicalize().ok()?.join(leaf)))
-            .unwrap_or_else(|| path.to_path_buf());
-        if !operations()
+        let key = operation_key(path);
+        let mut operations = operations()
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(key.clone())
-        {
-            return Err(format!(
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match operations.entry(key.clone()) {
+            Entry::Occupied(_) => Err(format!(
                 "worktree operation in progress for {}",
                 key.display()
-            ));
+            )),
+            Entry::Vacant(entry) => {
+                entry.insert(0);
+                Ok(Self(key))
+            }
         }
-        Ok(Self(key))
     }
 
     pub(super) fn is_initializing(&self, repo: &str) -> Result<bool, String> {
@@ -140,14 +147,35 @@ impl Drop for CheckoutOperation {
 }
 
 /// Keeps a finished worker's checkout from being removed while its files are read.
-pub struct CheckoutHold {
-    _operation: CheckoutOperation,
-}
+/// Several can hold the same checkout.
+pub struct CheckoutHold(PathBuf);
 
 /// `None` while the checkout is being created or removed.
 pub fn hold_checkout(path: &str) -> Option<CheckoutHold> {
-    let _operation = CheckoutOperation::claim(path).ok()?;
-    Some(CheckoutHold { _operation })
+    let key = operation_key(&prefrontal_core::stored_path::resolve_stored_path(path));
+    let mut operations = operations()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let readers = operations.entry(key.clone());
+    if matches!(&readers, Entry::Occupied(readers) if *readers.get() == 0) {
+        return None;
+    }
+    *readers.or_insert(0) += 1;
+    Some(CheckoutHold(key))
+}
+
+impl Drop for CheckoutHold {
+    fn drop(&mut self) {
+        let mut operations = operations()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Entry::Occupied(mut readers) = operations.entry(self.0.clone()) {
+            *readers.get_mut() -= 1;
+            if *readers.get() == 0 {
+                readers.remove();
+            }
+        }
+    }
 }
 
 fn registration_admin(repo: &str, path: &Path) -> io::Result<Option<File>> {
