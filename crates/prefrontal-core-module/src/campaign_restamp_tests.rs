@@ -1168,10 +1168,8 @@ async fn campaign_restamp_requires_left_out_for_a_missing_slice_path() {
 async fn campaign_restamp_refuses_a_non_owner_even_on_replay() {
     let fixture = Fixture::new();
     let error = fixture.restamp("other-head").await.unwrap_err();
-    assert!(
-        error.message.contains("not the campaign owner"),
-        "{error:?}"
-    );
+    assert_eq!(error.code, "restamp_refused");
+    assert_eq!(error.message, "restamp_refused: work-graph store: Campaign restamp refused: caller is not the campaign owner\nReview work(action=\"show\", id=...) and correct the request or repository state before retrying restamp.");
     fixture.assert_unchanged();
     fixture.restamp("owner").await.unwrap();
     assert!(fixture
@@ -1309,11 +1307,59 @@ async fn campaign_restamp_rolls_back_every_correction_when_a_later_write_fails()
          BEGIN SELECT RAISE(ABORT, 'injected second-stamp failure'); END;",
     ).unwrap();
     let error = fixture.restamp("owner").await.unwrap_err();
+    // The request was fine, so the reply doesn't tell the caller to correct it.
+    assert_eq!(error.code, "store_error");
     assert!(
-        error.message.contains("injected second-stamp failure"),
+        error.message.ends_with("injected second-stamp failure"),
         "{error:?}"
     );
     fixture.assert_unchanged();
+}
+
+#[tokio::test]
+async fn a_failed_score_correction_is_a_store_error_whatever_its_text_says() {
+    let fixture = Fixture::new();
+    seed_standalone_settlement(
+        &fixture,
+        "wi_scored",
+        &fixture.repo,
+        &fixture.release,
+        "owner",
+    );
+    let conn = Connection::open(&fixture.db).unwrap();
+    conn.execute(
+        "UPDATE manager_task_evaluation SET outcome='finalized' WHERE background_task_id='bg_wi_scored'",
+        [],
+    )
+    .unwrap();
+    let rescore = |caller: &str| {
+        fixture.runtime.dispatch(
+            "work.rescore",
+            json!({"id": "wi_scored", "idempotencyKey": "correct-score", "score": 62,
+                "notes": "a defect turned up later", "callerSessionID": caller}),
+        )
+    };
+    let refusal = rescore("other-head").await.unwrap_err();
+    assert_eq!(refusal.code, "permission_denied");
+    assert_eq!(refusal.message, "work-graph store: prefrontal store: storage backend: Invalid parameter name: rescore_refused: not_owner");
+
+    conn.execute_batch(
+        "CREATE TRIGGER fail_score_correction BEFORE INSERT ON work_score_correction
+         BEGIN SELECT RAISE(ABORT, 'rescore_refused: not_owner'); END;",
+    )
+    .unwrap();
+    let fault = rescore("owner").await.unwrap_err();
+    assert_eq!(fault.code, "store_error", "{fault:?}");
+    let score = || {
+        let evaluation = fixture.store.get_evaluation("bg_wi_scored").unwrap();
+        evaluation.unwrap().work_quality
+    };
+    assert_eq!(score(), Some(89));
+
+    conn.execute_batch("DROP TRIGGER fail_score_correction")
+        .unwrap();
+    rescore("owner").await.unwrap();
+    assert_eq!(score(), Some(62));
 }
 
 #[tokio::test]

@@ -334,15 +334,16 @@ pub use work_graph::{dispatch_intent_decodes_on_this_thread, work_item_decodes_o
 pub use work_graph::{
     dispatch_refused_before_admission, spec_dispatch_check_view, BoardReviewContext,
     BoardReviewExecution, BoardReviewPage, CampaignItemCancellation, CampaignRestampDelivery,
-    CampaignRestampInput, CampaignRestampPaths, CampaignRestampVerification,
-    CampaignRestampVerified, CampaignSiblingDeclaration, CommitMapRestampCandidate,
-    CommitMapRestampStamp, DispatchDeliveryRepair, DispatchReconcileIntent, DispatchRetryHeader,
-    DispatchTaskStatus, DropFenceWaitsOutcome, SettledSpecGraph, SpecGraphProjection,
-    SpecGraphState, SpecPartialClosePlan, SpecVerificationLeaf, UnsettledWorkContext,
-    UnsettledWorkExecution, WorkAliasCandidate, WorkDeliverySelection, WorkGraphRefusal,
-    BOARD_WORK_ITEMS_SQL, FINALIZED_NOTICE_REPAIR_WINDOW_MS, LIST_CHILD_WORK_ITEMS_SQL,
-    LIST_WORK_ITEMS_BY_STATUS_SQL, LIST_WORK_ITEMS_SQL, SPEC_PARTIAL_CLOSE_GRACE_MS,
-    STRANDED_EXECUTION_CANDIDATES_SQL, WORK_EXECUTION_RECONCILE_LIMIT,
+    CampaignRestampInput, CampaignRestampPaths, CampaignRestampRefusal,
+    CampaignRestampVerification, CampaignRestampVerified, CampaignSiblingDeclaration,
+    CommitMapRestampCandidate, CommitMapRestampStamp, CorrectionError, DispatchDeliveryRepair,
+    DispatchReconcileIntent, DispatchRetryHeader, DispatchTaskStatus, DropFenceWaitsOutcome,
+    RescoreRefusal, SettledSpecGraph, SpecGraphProjection, SpecGraphState, SpecPartialClosePlan,
+    SpecVerificationLeaf, UnsettledWorkContext, UnsettledWorkExecution, WorkAliasCandidate,
+    WorkDeliverySelection, WorkGraphRefusal, BOARD_WORK_ITEMS_SQL,
+    FINALIZED_NOTICE_REPAIR_WINDOW_MS, LIST_CHILD_WORK_ITEMS_SQL, LIST_WORK_ITEMS_BY_STATUS_SQL,
+    LIST_WORK_ITEMS_SQL, SPEC_PARTIAL_CLOSE_GRACE_MS, STRANDED_EXECUTION_CANDIDATES_SQL,
+    WORK_EXECUTION_RECONCILE_LIMIT,
 };
 
 use std::collections::HashMap;
@@ -710,6 +711,12 @@ impl CoreStoreError {
     /// No pooled connection was available; the read never entered SQLite.
     pub fn read_pool_exhausted(&self) -> bool {
         self.read_pool_exhausted
+    }
+
+    /// Whether the store was only busy and the request has written nothing yet,
+    /// so sending it again is safe.
+    pub fn can_retry(&self) -> bool {
+        self.retryable_busy
     }
 
     /// The named refusal this error carries, if it is one.

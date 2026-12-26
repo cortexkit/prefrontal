@@ -2,14 +2,13 @@ use super::partial_integration::{
     changed_comparison, partial_entry_matches, PartialListingPreview,
 };
 use super::*;
-use prefrontal_core::work_graph::store::WorkGraphStoreError;
 use prefrontal_core_store::{
-    CampaignRestampDelivery, CampaignRestampPaths, CampaignRestampVerification,
-    CampaignRestampVerified,
+    CampaignRestampDelivery, CampaignRestampPaths, CampaignRestampRefusal,
+    CampaignRestampVerification, CampaignRestampVerified,
 };
 
-fn refused(condition: impl std::fmt::Display) -> WorkGraphStoreError {
-    WorkGraphStoreError(format!("Campaign restamp refused: {condition}"))
+fn refused(condition: impl std::fmt::Display) -> CampaignRestampRefusal {
+    CampaignRestampRefusal::NotVerified(condition.to_string())
 }
 
 pub fn verify_campaign_restamp(
@@ -18,7 +17,7 @@ pub fn verify_campaign_restamp(
     merged_ref: &str,
     paths_to_record: &CampaignRestampPaths,
     comparison: Option<&str>,
-) -> Result<CampaignRestampVerified, WorkGraphStoreError> {
+) -> Result<CampaignRestampVerified, CampaignRestampRefusal> {
     let repo = &context.repo_path;
     let integration = campaign_branch(repo, context.integration_ref.as_deref())
         .and_then(|branch| resolve_campaign_integration_branch(repo, &branch));
@@ -235,7 +234,7 @@ fn last_settled_tip(repo: &str, deliveries: &[CampaignRestampDelivery]) -> Optio
 fn delivered_paths(
     repo: &str,
     delivery: &CampaignRestampDelivery,
-) -> Result<Vec<String>, WorkGraphStoreError> {
+) -> Result<Vec<String>, CampaignRestampRefusal> {
     // A frozen declaration survives squashing and object pruning. Older
     // deliveries without a declaration need their Git diff.
     match &delivery.declared_paths {
@@ -255,7 +254,7 @@ fn delivered_paths(
     }
 }
 
-fn safe_paths(mut paths: Vec<String>) -> Result<Vec<String>, WorkGraphStoreError> {
+fn safe_paths(mut paths: Vec<String>) -> Result<Vec<String>, CampaignRestampRefusal> {
     paths.retain(|path| !crate::internal_docs::is_carried_path(path));
     if let Some(path) = paths.iter().find(|path| !is_safe_relative_path(path)) {
         return Err(refused(format!("invalid delivered path {path:?}")));
@@ -274,7 +273,7 @@ fn compare_campaign_tip(
     tip: &str,
     merged: &str,
     deliveries: &[CampaignRestampDelivery],
-) -> Result<CampaignComparison, WorkGraphStoreError> {
+) -> Result<CampaignComparison, CampaignRestampRefusal> {
     let mut paths = BTreeSet::new();
     let mut slices = Vec::new();
     for delivery in deliveries {
@@ -299,7 +298,7 @@ fn compare_slice_tips(
     merged: &str,
     deliveries: &[CampaignRestampDelivery],
     reference: &str,
-) -> Result<CampaignComparison, WorkGraphStoreError> {
+) -> Result<CampaignComparison, CampaignRestampRefusal> {
     let mut differences = ContentDifferences::default();
     let mut unreadable = Vec::new();
     let mut slices = Vec::new();
@@ -326,8 +325,10 @@ fn compare_slice_tips(
         slices.push((delivery.item_id.clone(), paths, slice.differing));
     }
     if !unreadable.is_empty() {
-        let ids = unreadable.join(", ");
-        return Err(refused(format!("the integration branch {reference} no longer exists, and the deliveries of {ids} can't be read any more. Restamp these slices one by one, with notes and left_out or unintegrated: true.")));
+        return Err(CampaignRestampRefusal::UnreadableDeliveries {
+            branch: reference.to_owned(),
+            ids: unreadable.into_iter().map(str::to_owned).collect(),
+        });
     }
     Ok(CampaignComparison {
         deliveries: slices
@@ -357,7 +358,7 @@ fn compare_content(
     tip: &str,
     merged: &str,
     paths: &[String],
-) -> Result<ContentDifferences, WorkGraphStoreError> {
+) -> Result<ContentDifferences, CampaignRestampRefusal> {
     let mut differences = ContentDifferences::default();
     // Literal pathspecs compare the exact delivered names, including deletions,
     // mode changes and names containing Git pathspec metacharacters.
@@ -399,7 +400,7 @@ fn compare_content(
 fn save_comparison(
     campaign_id: &str,
     compared: &ComparedDelivery,
-) -> Result<PathBuf, WorkGraphStoreError> {
+) -> Result<PathBuf, CampaignRestampRefusal> {
     integration_comparison::save_comparison_file(
         &format!("{campaign_id}-{}", compared.id(campaign_id)),
         &serde_json::json!({ "campaign": campaign_id, "detail": compared.detail() }),
@@ -411,7 +412,7 @@ fn long_refusal(
     message: &str,
     campaign_id: &str,
     compared: &ComparedDelivery,
-) -> Result<String, WorkGraphStoreError> {
+) -> Result<String, CampaignRestampRefusal> {
     let report = save_comparison(campaign_id, compared)?;
     let summary = compared.bounded_summary(message, "at merged_ref", None, &report);
     Ok(format!(

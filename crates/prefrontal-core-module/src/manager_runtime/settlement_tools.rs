@@ -1,4 +1,30 @@
 use super::*;
+use prefrontal_core_store::{CorrectionError, RescoreRefusal};
+
+/// The reply code and text for a score correction that recorded nothing.
+fn rescore_error(error: CorrectionError<RescoreRefusal>) -> ManagerOpError {
+    let refusal = match error {
+        CorrectionError::Refused(refusal) => refusal,
+        fault @ CorrectionError::Fault(_) => return ManagerOpError::store(fault),
+    };
+    // Keep the `work-graph store:` prefixes: this text is what agents and apps read.
+    let message = match &refusal {
+        RescoreRefusal::Incomplete => format!("work-graph store: {refusal}"),
+        RescoreRefusal::UnknownItem => {
+            "work-graph store: prefrontal store: storage backend: Query returned no rows".into()
+        }
+        _ => format!(
+            "work-graph store: prefrontal store: storage backend: Invalid parameter name: {refusal}"
+        ),
+    };
+    ManagerOpError {
+        code: match refusal {
+            RescoreRefusal::NotOwner => "permission_denied",
+            _ => "rescore_refused",
+        },
+        message,
+    }
+}
 
 impl ManagerRuntime {
     /// Explicitly FINALIZE a terminal task (the primary declares no further continuation): the
@@ -76,14 +102,7 @@ impl ManagerRuntime {
                 notes,
                 caller_session_id,
             })
-            .map_err(|error| ManagerOpError {
-                code: if error.to_string().contains("not_owner") {
-                    "permission_denied"
-                } else {
-                    "rescore_refused"
-                },
-                message: error.to_string(),
-            })?;
+            .map_err(rescore_error)?;
         serde_json::to_value(correction).map_err(ManagerOpError::store)
     }
 
@@ -108,19 +127,11 @@ impl ManagerRuntime {
         self.work
             .task_lifecycle_work_restamp_op(self.work_context().ports, params)
             .await
-            .map_err(|error| {
-                // These refusals already tell the caller how to retry the restamp.
-                if [
-                    "Restamp refused:",
-                    "The campaign's integration branch ",
-                    "Campaign restamp refused: the integration branch ",
-                ]
-                .into_iter()
-                .any(|prefix| error.message.starts_with(prefix))
-                {
-                    error
+            .map_err(|failure| {
+                if failure.advise_review {
+                    failure.error.work_refusal("restamp")
                 } else {
-                    error.work_refusal("restamp")
+                    failure.error
                 }
             })
     }

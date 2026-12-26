@@ -5,10 +5,10 @@
 use super::types::{
     CampaignWorkItem, ClaimDispatchSuccessorInput, ClaimResult, CreateWorkItemInput,
     DispatchFailureOutcome, RearmContinuation, RearmSliceInput, RearmSliceOutcome,
-    RescoreWorkItemInput, RestampWorkItemInput, RestampWorkItemOutcome, SettleWorkItemInput,
-    SettleWorkItemOutcome, SliceWorkerDemand, StampMergedInput, WorkDispatchIntent,
-    WorkEpicFailure, WorkItemDepRecord, WorkItemDepType, WorkItemRecord, WorkItemStatus,
-    WorkScoreCorrection, WorkSettlementContext, WorkStampCorrection,
+    RestampWorkItemInput, RestampWorkItemOutcome, SettleWorkItemInput, SettleWorkItemOutcome,
+    SliceWorkerDemand, StampMergedInput, WorkDispatchIntent, WorkEpicFailure, WorkItemDepRecord,
+    WorkItemDepType, WorkItemRecord, WorkItemStatus, WorkScoreCorrection, WorkSettlementContext,
+    WorkStampCorrection,
 };
 
 /// A domain-level store error (the backend stringifies its driver error into this).
@@ -147,11 +147,6 @@ pub trait WorkGraphStore {
         &self,
         item_id: &str,
     ) -> WorkGraphStoreResult<Vec<WorkStampCorrection>>;
-    /// Correct the current evaluation while retaining the original review and an audit row.
-    fn rescore_work_item(
-        &self,
-        input: &RescoreWorkItemInput,
-    ) -> WorkGraphStoreResult<WorkScoreCorrection>;
     fn list_work_score_corrections(
         &self,
         item_id: &str,

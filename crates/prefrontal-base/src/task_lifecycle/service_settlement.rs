@@ -16,6 +16,7 @@ use crate::task_lifecycle::work_prompt_items::finalize_precondition;
 use crate::task_lifecycle::work_prompt_items::git_probe_off_runtime;
 use crate::task_lifecycle::work_prompt_items::is_terminal_state_token;
 use crate::task_lifecycle::work_service::WorkService;
+use crate::task_lifecycle::work_settlement_items::campaign_restamp_error;
 use crate::task_lifecycle::work_settlement_items::require_settlement_repository;
 use crate::task_lifecycle::work_settlement_items::restamp_integration_head;
 use crate::task_lifecycle::work_settlement_items::settlement_claim_owner_is_live;
@@ -23,6 +24,7 @@ use crate::task_lifecycle::work_settlement_items::settlement_effect_evidence;
 use crate::task_lifecycle::work_settlement_items::settlement_store_refusal;
 #[cfg(any(test, feature = "test-support"))]
 use crate::task_lifecycle::work_settlement_items::settlement_threads;
+use crate::task_lifecycle::work_settlement_items::RestampError;
 use crate::task_lifecycle::work_settlement_items::SettlementGitInput;
 use crate::task_lifecycle::work_settlement_items::SettlementGitPlan;
 use crate::task_lifecycle::work_settlement_items::UndeclaredExecutionAttestation;
@@ -1712,9 +1714,9 @@ impl WorkService {
         &self,
         ports: &dyn WorkPorts,
         params: Value,
-    ) -> Result<Value, ManagerOpError> {
+    ) -> Result<Value, RestampError> {
         if params.get("commit_map").is_some() || params.get("root").is_some() {
-            return self.restamp_commit_map(ports, &params).await;
+            return Ok(self.restamp_commit_map(ports, &params).await?);
         }
         let work_id = string_param(&params, &["work_id", "workID", "workId", "id"])?;
         let raw_idempotency_key = string_param(&params, &["idempotency_key", "idempotencyKey"])?;
@@ -1733,9 +1735,7 @@ impl WorkService {
             None => false,
             Some(Value::Bool(value)) => *value,
             Some(_) => {
-                return Err(ManagerOpError::invalid(
-                    "unintegrated must be true or false.",
-                ))
+                return Err(ManagerOpError::invalid("unintegrated must be true or false.").into())
             }
         };
         let changed_paths: Option<Vec<String>> = params
@@ -1761,7 +1761,7 @@ impl WorkService {
                 || changed_paths.is_some()
                 || omitted_paths.is_some())
         {
-            return Err(ManagerOpError::invalid("A restamp with unintegrated=true takes no merged_ref, merged_with_changes or left_out; it records the delivery as accepted without integration."));
+            return Err(ManagerOpError::invalid("A restamp with unintegrated=true takes no merged_ref, merged_with_changes or left_out; it records the delivery as accepted without integration.").into());
         }
         let merged_ref = if unintegrated {
             String::new()
@@ -1792,7 +1792,7 @@ impl WorkService {
             .is_some()
         {
             if unintegrated {
-                return Err(ManagerOpError::invalid("A campaign-wide restamp requires merged_ref; restamp each slice by its own id to record it as unintegrated."));
+                return Err(ManagerOpError::invalid("A campaign-wide restamp requires merged_ref; restamp each slice by its own id to record it as unintegrated.").into());
             }
             let comparison = comparison.map(str::to_owned);
             let input = prefrontal_core_store::CampaignRestampInput {
@@ -1834,17 +1834,7 @@ impl WorkService {
             )
             .await
             .map_err(ManagerOpError::store)?
-            .map_err(|error| ManagerOpError {
-                code: "restamp_refused",
-                message: if error
-                    .0
-                    .starts_with("Campaign restamp refused: the integration branch ")
-                {
-                    error.0
-                } else {
-                    error.to_string()
-                },
-            })?;
+            .map_err(campaign_restamp_error)?;
             return Ok(json!({
                 "outcome": "restamped", "phase": "store_completed",
                 "resolvedMergedRef": resolved,
@@ -1870,7 +1860,8 @@ impl WorkService {
             if context.status != WorkItemStatus::Done {
                 return Err(ManagerOpError::invalid(
                     "Only a settled item can have its integration record corrected.",
-                ));
+                )
+                .into());
             }
             self.ctx
                 .store
@@ -1889,7 +1880,7 @@ impl WorkService {
                 message: "restamp requires captured execution provenance".into(),
             })?;
         if context.repo_path != worktree.repo_root {
-            return Err(ManagerOpError::invalid("settlement_repository_mismatch"));
+            return Err(ManagerOpError::invalid("settlement_repository_mismatch").into());
         }
         crate::execution_binding::verify(
             ports.projects_consumer().as_ref(),
@@ -1897,17 +1888,19 @@ impl WorkService {
             &worktree,
             true,
         )
-        .await?;
+        .await
+        .map_err(ManagerOpError::from)?;
         let (integration_ref, expected_integration_head) = if unintegrated {
             (None, String::new())
         } else {
             restamp_integration_head(&self.ctx.store, &context, expected_integration_head_param)?
         };
-        crate::execution_binding::recheck_local(&worktree)?;
+        crate::execution_binding::recheck_local(&worktree).map_err(ManagerOpError::from)?;
         if acceptance_correction && recorded.is_none() {
             return Err(ManagerOpError::invalid(
                 "This item has no completed settlement to correct.",
-            ));
+            )
+            .into());
         }
         let declared_delivery_paths = context
             .execution_task_id
@@ -2099,10 +2092,10 @@ impl WorkService {
             // A refusal the store names (stale version, downstream effects)
             // is the caller's to act on, not a storage failure.
             if error.0.starts_with("Restamp refused:") {
-                return ManagerOpError {
+                return RestampError::with_remedy(ManagerOpError {
                     code: "restamp_refused",
                     message: error.0,
-                };
+                });
             }
             let message = error.to_string();
             ManagerOpError {
@@ -2113,6 +2106,7 @@ impl WorkService {
                 },
                 message,
             }
+            .into()
         })?;
         self.unshipped_settled_work.request_if_settlement_in_window(
             &self.ctx.store,

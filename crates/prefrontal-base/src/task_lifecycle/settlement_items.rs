@@ -2,7 +2,7 @@ use crate::op_error::ManagerOpError;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::work_graph::types::WorkSettlementContext;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
-use prefrontal_core_store::AlfonsoCoreStore;
+use prefrontal_core_store::{AlfonsoCoreStore, CampaignRestampRefusal, CorrectionError};
 use serde_json::json;
 use serde_json::Value;
 use std::sync::Arc;
@@ -102,11 +102,70 @@ pub fn settlement_effect_evidence(recovery: &Value, reason: &str) -> Value {
     evidence
 }
 
+/// A failed restamp, and whether the reply should tell the caller to review the
+/// work item before retrying.
+#[derive(Debug)]
+pub struct RestampError {
+    pub error: ManagerOpError,
+    pub advise_review: bool,
+}
+
+impl RestampError {
+    /// The message already says what to do next, so general advice would only
+    /// distract from it.
+    pub(super) fn with_remedy(error: ManagerOpError) -> Self {
+        Self {
+            error,
+            advise_review: false,
+        }
+    }
+}
+
+impl From<ManagerOpError> for RestampError {
+    fn from(error: ManagerOpError) -> Self {
+        Self {
+            error,
+            advise_review: true,
+        }
+    }
+}
+
+/// The reply code and text for a campaign restamp that recorded nothing.
+pub(super) fn campaign_restamp_error(
+    error: CorrectionError<CampaignRestampRefusal>,
+) -> RestampError {
+    let refusal = match error {
+        CorrectionError::Refused(refusal) => refusal,
+        // Reviewing the item can't repair a store fault, and text added around
+        // the message would hide that the store was only busy.
+        fault @ CorrectionError::Fault(_) => {
+            return RestampError {
+                error: ManagerOpError::store(fault),
+                advise_review: false,
+            }
+        }
+    };
+    let refused = |message| ManagerOpError {
+        code: "restamp_refused",
+        message,
+    };
+    // Keep the `work-graph store:` prefixes: this text is what agents and apps read.
+    match &refusal {
+        CampaignRestampRefusal::UnreadableDeliveries { .. } => {
+            RestampError::with_remedy(refused(refusal.to_string()))
+        }
+        CampaignRestampRefusal::AmbiguousDelivery(text) => {
+            refused(format!("work-graph store: Invalid parameter name: {text}")).into()
+        }
+        _ => refused(format!("work-graph store: {refusal}")).into(),
+    }
+}
+
 pub(super) fn restamp_integration_head<'a>(
     store: &AlfonsoCoreStore,
     context: &'a WorkSettlementContext,
     expected: Option<String>,
-) -> Result<(Option<&'a str>, String), ManagerOpError> {
+) -> Result<(Option<&'a str>, String), RestampError> {
     let repo = &context.repo_path;
     if let Some(reference) = context.integration_ref.as_deref() {
         let branch = reference.strip_prefix("refs/heads/").unwrap_or(reference);
@@ -124,9 +183,9 @@ pub(super) fn restamp_integration_head<'a>(
                     .map_err(ManagerOpError::store)?;
                 if !open.is_empty() {
                     let ids = open.join(", ");
-                    return Err(ManagerOpError::invalid(format!(
+                    return Err(RestampError::with_remedy(ManagerOpError::invalid(format!(
                         "The campaign's integration branch {reference} no longer exists in {repo}, and these items are still open: {ids}. Set an existing branch with work(action=\"integrate\", id=\"{campaign}\", integration_ref=\"…\"), then restamp."
-                    )));
+                    ))));
                 }
             }
         }

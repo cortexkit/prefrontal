@@ -10,4 +10,4 @@ crates/prefrontal-core-module/src/main.rs 8341 wires the core module and admits 
 crates/prefrontal-core-module/src/manager_runtime.rs 14337 holds ManagerRuntime's fields, constructors and manager-op dispatch
 crates/prefrontal-core-store/src/consult.rs 6376 stores consult attempts, validation runs, and snapshots
 crates/prefrontal-core-store/src/rooms.rs 9791 persists room mutations, deadlines, and flow boards
-crates/prefrontal-core-store/src/work_graph.rs 7319 stores work dependencies, execution state, and campaign dispatch
+crates/prefrontal-core-store/src/work_graph.rs 7315 stores work dependencies, execution state, and campaign dispatch

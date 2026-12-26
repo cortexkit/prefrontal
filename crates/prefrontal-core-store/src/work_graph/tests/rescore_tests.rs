@@ -1,4 +1,5 @@
 use super::*;
+use prefrontal_core::work_graph::types::RescoreWorkItemInput;
 
 #[test]
 fn rescore_owner_preserves_original_review_and_audits_every_correction() {
@@ -25,11 +26,10 @@ fn rescore_owner_preserves_original_review_and_audits_every_correction() {
     assert!(first.corrected_at > 0);
     assert_eq!(store.rescore_work_item(&input).unwrap(), first);
     input.score = 70;
-    assert!(store
-        .rescore_work_item(&input)
-        .unwrap_err()
-        .to_string()
-        .contains("idempotency key reused"));
+    assert_eq!(
+        store.rescore_work_item(&input).unwrap_err(),
+        CorrectionError::Refused(RescoreRefusal::KeyReused)
+    );
     input.idempotency_key = "rescore-second".into();
     input.notes = "reviewed the remaining issues".into();
     let second = store.rescore_work_item(&input).unwrap();
@@ -69,34 +69,29 @@ fn rescore_refuses_non_owner_unsettled_unscored_and_rejected_deliveries() {
         notes: "correction".into(),
         caller_session_id: "ses_owner".into(),
     };
-    assert!(store
-        .rescore_work_item(&input)
-        .unwrap_err()
-        .to_string()
-        .contains("not settled"));
+    let refused = |input: &RescoreWorkItemInput, refusal| {
+        assert_eq!(
+            store.rescore_work_item(input).unwrap_err(),
+            CorrectionError::Refused(refusal)
+        );
+    };
+    refused(&input, RescoreRefusal::NotSettled);
     settle.evaluator_session_id = Some("ses_owner".into());
     store.settle_work_item(&settle).unwrap();
     input.caller_session_id = "ses_other".into();
-    assert!(store
-        .rescore_work_item(&input)
-        .unwrap_err()
-        .to_string()
-        .contains("not_owner"));
+    refused(&input, RescoreRefusal::NotOwner);
     input.caller_session_id = "ses_owner".into();
     for outcome in ["rejected", "discarded"] {
         store.with_conn(|c| c.execute("UPDATE manager_task_evaluation SET outcome=?1 WHERE background_task_id='bg_rescore_refusals'", [outcome])).unwrap();
-        assert!(store
-            .rescore_work_item(&input)
-            .unwrap_err()
-            .to_string()
-            .contains("rejected or discarded"));
+        refused(&input, RescoreRefusal::DeliveryNotAccepted);
     }
     store.with_conn(|c| c.execute("DELETE FROM manager_task_evaluation WHERE background_task_id='bg_rescore_refusals'", [])).unwrap();
-    assert!(store
-        .rescore_work_item(&input)
-        .unwrap_err()
-        .to_string()
-        .contains("no scored settlement"));
+    refused(&input, RescoreRefusal::NoScoredSettlement);
+    let mut unknown = input.clone();
+    unknown.item_id = "wi_unknown".into();
+    refused(&unknown, RescoreRefusal::UnknownItem);
+    input.notes = " ".into();
+    refused(&input, RescoreRefusal::Incomplete);
     assert!(store
         .list_work_score_corrections(&settle.item_id)
         .unwrap()
@@ -128,11 +123,10 @@ fn rescore_campaign_slice_requires_campaign_owner_even_after_campaign_closes() {
         notes: "two silent catalog default changes".into(),
         caller_session_id: "other".into(),
     };
-    assert!(store
-        .rescore_work_item(&input)
-        .unwrap_err()
-        .to_string()
-        .contains("not_owner"));
+    assert_eq!(
+        store.rescore_work_item(&input).unwrap_err(),
+        CorrectionError::Refused(RescoreRefusal::NotOwner)
+    );
     input.caller_session_id = "parent".into();
     assert_eq!(store.rescore_work_item(&input).unwrap().new_score, 70);
     drop(store);
@@ -173,12 +167,13 @@ fn an_agent_recorded_for_a_slice_cannot_correct_another_owners_campaign() {
         caller_session_id: "ses_slice_agent".into(),
     };
     for refusal in [
-        store.rescore_work_item(&input).unwrap_err(),
+        store.rescore_work_item(&input).unwrap_err().to_string(),
         store
             .require_restamp_owner(&slice, "ses_slice_agent")
-            .unwrap_err(),
+            .unwrap_err()
+            .to_string(),
     ] {
-        assert!(refusal.to_string().contains("not_owner"), "{refusal}");
+        assert!(refusal.contains("not_owner"), "{refusal}");
     }
     // The same agent is accepted once the item stands outside a campaign, so
     // the campaign is what refused it.
@@ -217,6 +212,63 @@ fn an_agent_recorded_for_a_slice_cannot_correct_another_owners_campaign() {
     claim("opencode2", serde_json::json!({"session":"ses_other"}));
     input.idempotency_key = "rescore-standalone".into();
     assert_eq!(store.rescore_work_item(&input).unwrap().new_score, 70);
+    drop(store);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_store_fault_during_a_rescore_is_not_a_refusal_and_says_whether_to_retry() {
+    let (dir, store, mut settle) = settle_fixture("bg_rescore_fault");
+    settle.work_quality = Some(80);
+    settle.evaluator_session_id = Some("ses_owner".into());
+    store.settle_work_item(&settle).unwrap();
+    let input = RescoreWorkItemInput {
+        scorer_agent_id: None,
+        item_id: settle.item_id.clone(),
+        idempotency_key: "rescore-fault".into(),
+        score: 62,
+        notes: "a defect turned up later".into(),
+        caller_session_id: "ses_owner".into(),
+    };
+    let fault = || match store.rescore_work_item(&input).unwrap_err() {
+        CorrectionError::Fault(error) => error,
+        refused => panic!("a store fault was reported as a refusal: {refused}"),
+    };
+    let unchanged = || {
+        let evaluation = store.get_evaluation("bg_rescore_fault").unwrap().unwrap();
+        assert_eq!(evaluation.work_quality, Some(80));
+        assert!(store
+            .list_work_score_corrections(&settle.item_id)
+            .unwrap()
+            .is_empty());
+    };
+
+    // The second write fails, so the first must roll back too.
+    store
+        .with_conn(|c| {
+            c.busy_timeout(std::time::Duration::from_millis(10))?;
+            c.execute_batch(
+                "CREATE TRIGGER fail_rescore BEFORE UPDATE OF work_quality ON manager_task_evaluation
+                 BEGIN SELECT RAISE(ABORT, 'rescore_refused: not_owner'); END;",
+            )
+        })
+        .unwrap();
+    assert!(!fault().can_retry());
+    unchanged();
+    store
+        .with_conn(|c| c.execute_batch("DROP TRIGGER fail_rescore"))
+        .unwrap();
+
+    let other = Connection::open(dir.join("wg.db")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    crate::request::tests::ready(crate::request::scope(async {
+        let error = fault();
+        assert_eq!(error.kind(), crate::CoreStoreErrorKind::Busy);
+        assert!(error.can_retry(), "{error}");
+    }));
+    other.execute_batch("ROLLBACK").unwrap();
+    unchanged();
+    assert_eq!(store.rescore_work_item(&input).unwrap().new_score, 62);
     drop(store);
     std::fs::remove_dir_all(dir).unwrap();
 }

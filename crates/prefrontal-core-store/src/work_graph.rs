@@ -13,11 +13,11 @@ use prefrontal_core::work_graph::types::{
     dispatch_intent_id_for_rearm, dispatch_task_id, CampaignDeliveryRejectionOutcome,
     CampaignWorkItem, ClaimDispatchSuccessorInput, ClaimResult, CreateWorkItemInput,
     DispatchFailureOutcome, DispatchIntentState, FenceWaitRecord, MintFenceWait, MintGraphInput,
-    MintGraphResult, RearmContinuation, RearmSliceInput, RearmSliceOutcome, RescoreWorkItemInput,
-    RestampWorkItemInput, RestampWorkItemOutcome, RigorLevel, SettleWorkItemInput,
-    SettleWorkItemOutcome, StampMergedInput, WorkDispatchIntent, WorkEpicFailure,
-    WorkItemDepRecord, WorkItemDepType, WorkItemRecord, WorkItemStatus, WorkItemType,
-    WorkScoreCorrection, WorkSettlementContext, WorkStampCorrection, MAX_DISPATCH_ATTEMPTS,
+    MintGraphResult, RearmContinuation, RearmSliceInput, RearmSliceOutcome, RestampWorkItemInput,
+    RestampWorkItemOutcome, RigorLevel, SettleWorkItemInput, SettleWorkItemOutcome,
+    StampMergedInput, WorkDispatchIntent, WorkEpicFailure, WorkItemDepRecord, WorkItemDepType,
+    WorkItemRecord, WorkItemStatus, WorkItemType, WorkScoreCorrection, WorkSettlementContext,
+    WorkStampCorrection, MAX_DISPATCH_ATTEMPTS,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use sha2::{Digest, Sha256};
@@ -55,7 +55,10 @@ use owner_notices::{
     ensure_awaiting_verification_wake_tx, ensure_spec_owner_notice_tx, spec_owner_notice_exists,
 };
 mod commit_map_restamp;
+mod correction_outcome;
+pub use correction_outcome::CorrectionError;
 mod score_correction;
+pub use score_correction::RescoreRefusal;
 mod set_status;
 mod settlement_corrector;
 use crate::manager::attempt_finalization::finish_item_attempts_tx;
@@ -6267,13 +6270,6 @@ impl WorkGraphStore for AlfonsoCoreStore {
             rows
         })
         .map_err(err)
-    }
-
-    fn rescore_work_item(
-        &self,
-        input: &RescoreWorkItemInput,
-    ) -> Result<WorkScoreCorrection, WorkGraphStoreError> {
-        score_correction::rescore_work_item(self, input)
     }
 
     fn list_work_score_corrections(
