@@ -636,8 +636,9 @@ impl WorkService {
         self.promote_queued_for(ports, None).await
     }
 
-    /// Run a pass and wait for the answers that `task_id`, or an earlier task of its project,
-    /// needs; `None` waits for all. A task needs up to three passes: one that asks for its
+    /// Run a pass and wait for the answers that keep `task_id` from starting: its own, and those
+    /// about earlier tasks that go first. It returns as soon as the task has left the queue.
+    /// `None` waits for all answers. A task needs up to three passes: one that asks for its
     /// project's settings, one that asks Routing, and one that starts it. No task is asked
     /// about twice, so a new refusal is not followed by another question right away.
     pub(super) async fn promote_queued_for(
@@ -645,21 +646,27 @@ impl WorkService {
         ports: Arc<dyn WorkPorts>,
         task_id: Option<&str>,
     ) -> usize {
-        let project = task_id.and_then(|id| {
-            let queued = self.queued.lock().expect("queued poisoned");
-            queued.get(id)?.project.clone()
-        });
-        let wanted = task_id.map(|id| (id, project.as_deref()));
+        let has_left = || {
+            task_id.is_some_and(|id| {
+                let queue = self.queued.lock().expect("queued poisoned");
+                !queue.contains_key(id)
+            })
+        };
         let mut started = self.launch_asks.started();
         let mut promoted = self.promote_queued_now(ports.clone()).await;
         let mut asked = std::collections::HashSet::new();
         for _ in 0..2 {
             let before = std::mem::replace(&mut started, self.launch_asks.started());
-            if started == before && !self.launch_asks.is_open(wanted) {
+            if started == before && !self.question_holds_up(task_id, false) {
                 break;
             }
             self.launch_asks.add_open(&mut asked);
-            self.launch_asks.answered(wanted).await;
+            self.launch_asks
+                .wait_until(|| !self.question_holds_up(task_id, true))
+                .await;
+            if has_left() {
+                break;
+            }
             promoted += self
                 .promote_queued_inner(
                     ports.clone(),
@@ -1058,6 +1065,7 @@ impl WorkService {
             });
             promoted += 1;
         }
+        self.launch_asks.pass_ended();
         promoted
     }
 }

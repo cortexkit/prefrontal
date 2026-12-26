@@ -33,13 +33,11 @@ const MAX_LAUNCH_QUESTIONS: usize = 4;
 /// because the route it chose may be full by then.
 const LAUNCH_ANSWER_LIFETIME: Duration = Duration::from_secs(60);
 
-/// A task and its project, to look only at the questions that they wait for.
-type Wanted<'a> = Option<(&'a str, Option<&'a str>)>;
-
 /// The questions about queued tasks that are open: asked, or answered and not used yet.
 pub(super) struct LaunchAsks {
     open: Mutex<OpenAsks>,
-    ended: Notify,
+    /// An answer came, or a pass over the queue ended.
+    changed: Notify,
     places: Arc<Semaphore>,
 }
 
@@ -47,7 +45,7 @@ impl Default for LaunchAsks {
     fn default() -> Self {
         Self {
             open: Mutex::default(),
-            ended: Notify::new(),
+            changed: Notify::new(),
             places: Arc::new(Semaphore::new(MAX_LAUNCH_QUESTIONS)),
         }
     }
@@ -116,22 +114,40 @@ impl LaunchAsks {
         tasks.extend(self.open().launches.keys().cloned());
     }
 
-    pub(super) fn is_open(&self, wanted: Wanted<'_>) -> bool {
-        self.open().has(wanted, |_| true)
+    /// Whether any question is open, or with `unanswered` any without its answer.
+    fn any(&self, unanswered: bool) -> bool {
+        let open = self.open();
+        !open.settings.is_empty() || open.launches.values().any(|ask| ask.counts(unanswered))
     }
 
-    /// Wait until no wanted question is without its answer.
-    pub(super) async fn answered(&self, wanted: Wanted<'_>) {
+    /// The same for the settings of `project` and the questions about `tasks`.
+    fn any_of(&self, project: Option<&str>, tasks: &[String], unanswered: bool) -> bool {
+        let open = self.open();
+        project.is_some_and(|project| open.settings.contains(project))
+            || tasks.iter().any(|task_id| {
+                open.launches
+                    .get(task_id)
+                    .is_some_and(|ask| ask.counts(unanswered))
+            })
+    }
+
+    /// Wait until `done`. It is looked at again after each answer and each pass over the queue.
+    pub(super) async fn wait_until(&self, done: impl Fn() -> bool) {
         loop {
-            let ended = self.ended.notified();
-            tokio::pin!(ended);
-            // Listen before looking, so an answer in between is not missed.
-            ended.as_mut().enable();
-            if !self.open().has(wanted, |ask| ask.answer.is_none()) {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            // Listen before looking, so a change in between is not missed.
+            changed.as_mut().enable();
+            if done() {
                 return;
             }
-            ended.await;
+            changed.await;
         }
+    }
+
+    /// A pass over the queue has ended, and tasks may have left it.
+    pub(super) fn pass_ended(&self) {
+        self.changed.notify_waiters();
     }
 
     fn take(&self, task_id: &str) -> TakenAsk {
@@ -151,17 +167,9 @@ impl LaunchAsks {
     }
 }
 
-impl OpenAsks {
-    fn has(&self, wanted: Wanted<'_>, counts: impl Fn(&LaunchAsk) -> bool) -> bool {
-        let Some((task_id, project)) = wanted else {
-            return !self.settings.is_empty() || self.launches.values().any(counts);
-        };
-        project.is_some_and(|project| self.settings.contains(project))
-            || self.launches.iter().any(|(id, ask)| {
-                (id == task_id
-                    || project.is_some() && ask.about.queued.project.as_deref() == project)
-                    && counts(ask)
-            })
+impl LaunchAsk {
+    fn counts(&self, unanswered: bool) -> bool {
+        !unanswered || self.answer.is_none()
     }
 }
 
@@ -184,7 +192,7 @@ impl Drop for Asking {
                 }
             }
         }
-        self.asks.ended.notify_waiters();
+        self.asks.changed.notify_waiters();
     }
 }
 
@@ -199,7 +207,7 @@ impl Drop for Fetching {
         if let Ok(mut open) = self.asks.open.lock() {
             open.settings.remove(&self.project);
         }
-        self.asks.ended.notify_waiters();
+        self.asks.changed.notify_waiters();
     }
 }
 
@@ -226,6 +234,35 @@ pub(super) fn queued_campaign_paused(
 }
 
 impl WorkService {
+    /// Whether an open question keeps the queued task `task_id` from starting, or with `None`
+    /// whether any is open. `unanswered` counts only questions without their answer. A task that
+    /// has left the queue waits for nothing.
+    pub(super) fn question_holds_up(&self, task_id: Option<&str>, unanswered: bool) -> bool {
+        let Some(task_id) = task_id else {
+            return self.launch_asks.any(unanswered);
+        };
+        let queued = {
+            let queue = self.queued.lock().expect("queued poisoned");
+            queue.get(task_id).cloned()
+        };
+        let Some(queued) = queued else {
+            return false;
+        };
+        let mut tasks = vec![task_id.to_owned()];
+        if let (Some(project), Some(root)) =
+            (queued.project.as_deref(), queued.project_root.as_deref())
+        {
+            // Earlier tasks go first only under a worker limit. While no place is free, their
+            // answers can't let this task start either.
+            let limit = self.project_worker_limit(project, root).ok().flatten();
+            if limit.is_some_and(|limit| self.project_slots.project_running(project) < limit) {
+                tasks.extend(self.earlier_ready(task_id, &queued));
+            }
+        }
+        self.launch_asks
+            .any_of(queued.project.as_deref(), &tasks, unanswered)
+    }
+
     /// Whether the settings of the task's project are there. If not, they are fetched in the
     /// background, once per project.
     pub(super) fn queued_settings_ready(self: &Arc<Self>, queued: &QueuedTask) -> bool {

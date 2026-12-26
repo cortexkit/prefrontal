@@ -541,7 +541,7 @@ impl WorkService {
         };
         let root = queued.project_root.as_deref().ok_or(())?;
         let limit = self.project_worker_limit(project, root).map_err(|_| ())?;
-        if limit.is_some() && self.earlier_ready(task_id, queued) > 0 {
+        if limit.is_some() && !self.earlier_ready(task_id, queued).is_empty() {
             return Err(());
         }
         self.project_slots
@@ -551,7 +551,7 @@ impl WorkService {
     }
 
     /// The project's queued tasks that take a place before this one.
-    fn earlier_ready(&self, task_id: &str, queued: &QueuedTask) -> usize {
+    pub(super) fn earlier_ready(&self, task_id: &str, queued: &QueuedTask) -> Vec<String> {
         self.queued
             .lock()
             .expect("queued poisoned")
@@ -563,7 +563,8 @@ impl WorkService {
                     && older.account_retry_at.is_none_or(|at| now_ms() >= at)
                     && (older.queued_at, id.as_str()) < (queued.queued_at, task_id)
             })
-            .count()
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Whether a place is left for this task once the earlier ones have theirs. Takes none.
@@ -578,7 +579,7 @@ impl WorkService {
             Ok(None) => true,
             Ok(Some(limit)) => {
                 let taken = self.project_slots.project_running(project) as usize;
-                taken + self.earlier_ready(task_id, queued) < limit as usize
+                taken + self.earlier_ready(task_id, queued).len() < limit as usize
             }
             Err(_) => false,
         }

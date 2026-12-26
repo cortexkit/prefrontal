@@ -157,6 +157,34 @@ impl Rig {
         .expect("a pass over the queue waited for Routing")
     }
 
+    /// An explicit retry of the launch that has its route.
+    fn retry_ready(&self) -> impl std::future::Future<Output = Value> + '_ {
+        let item = self
+            .rt
+            .store
+            .create_item(
+                &prefrontal_core::work_graph::types::CreateWorkItemInput::new(
+                    WorkItemType::Task,
+                    "Queued launch",
+                ),
+            )
+            .unwrap();
+        self.rt.store.link_execution(&item.id, READY).unwrap();
+        async move {
+            self.rt
+                .dispatch(
+                    "manager.retry_queued_launch",
+                    json!({
+                        "parentSessionId": "parent",
+                        "callerDirectory": self.fixture.home,
+                        "workItemId": item.id,
+                    }),
+                )
+                .await
+                .unwrap()
+        }
+    }
+
     async fn until_asked(&self) {
         tokio::time::timeout(Duration::from_secs(10), async {
             while self.routing.selects.load(Ordering::SeqCst) == 0 {
@@ -258,4 +286,71 @@ async fn an_answer_for_a_cancelled_launch_starts_nothing() {
     assert_eq!(cancelled.task_state.as_deref(), Some("cancelled"));
     assert_eq!(cancelled.terminal_reason.as_deref(), Some("cancelled"));
     assert!(cancelled.session_id.is_none());
+}
+
+/// The retried launch is the earlier one and has a place. Routing's answer about the later one
+/// can't change anything for it.
+#[tokio::test]
+async fn an_explicit_retry_does_not_wait_for_a_later_launch() {
+    for cap in [None, Some(2)] {
+        let rig = Rig::new(cap).await;
+        rig.rt
+            .work
+            .queued
+            .lock()
+            .unwrap()
+            .get_mut(READY)
+            .unwrap()
+            .queued_at = 0;
+        let reply = tokio::time::timeout(Duration::from_secs(10), rig.retry_ready())
+            .await
+            .expect("the retry waited for the later launch's route");
+        assert_eq!(reply["retried"], true, "{reply}");
+        assert_ne!(reply["state"], "queued", "{reply}");
+        wait_project_cap_running(&rig.rt, READY).await;
+        rig.until_asked().await;
+        assert_eq!(rig.state(HELD), "pending", "its answer is still kept back");
+    }
+}
+
+/// Under a worker limit the earlier launch goes first, so the retry waits for its answer, but no
+/// longer than it stands in the way.
+#[tokio::test]
+async fn an_explicit_retry_waits_for_an_earlier_launch_only_while_it_stands_in_the_way() {
+    let rig = Rig::new(Some(1)).await;
+    let retry = rig.retry_ready();
+    tokio::pin!(retry);
+    tokio::select! {
+        reply = &mut retry => panic!("the retry overtook the earlier launch: {reply}"),
+        () = rig.until_asked() => {}
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut retry)
+            .await
+            .is_err(),
+        "the earlier launch may still take the only place"
+    );
+    assert_eq!(rig.state(READY), "pending");
+
+    let earlier = rig.rt.store.get_task(HELD).unwrap().unwrap();
+    assert!(rig
+        .rt
+        .work
+        .finalize_terminal(
+            rig.rt.work_context().ports,
+            &earlier,
+            TaskTransitionEvent::CancelTask,
+            "cancelled",
+            None,
+            false
+        )
+        .await
+        .unwrap());
+    // The timer's next pass starts the retried launch. Routing still hasn't answered.
+    assert_eq!(rig.pass().await, 1);
+    let reply = tokio::time::timeout(Duration::from_secs(10), retry)
+        .await
+        .expect("the retry waited for the cancelled launch's route");
+    assert_ne!(reply["state"], "queued", "{reply}");
+    wait_project_cap_running(&rig.rt, READY).await;
 }
