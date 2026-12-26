@@ -2326,6 +2326,26 @@ fn peer_expiry_counts_only_available_hours_after_sleep_and_account_wait() {
     assert_eq!(store.expire_agent_deliveries(available).unwrap().len(), 1);
 }
 
+/// A laptop that is opened for half an hour at a time is always "just awake".
+#[test]
+fn a_message_expires_on_a_computer_that_is_never_awake_for_an_hour() {
+    let (store, sender, recipient) = registry_peer_fixture();
+    let id = "pm_short_wakes";
+    let queued = queue_registry_peer(&store, &sender, &recipient, id);
+    let sleeps = (0..100)
+        .map(|hour| {
+            let slept = queued + hour * HOUR_MS + HOUR_MS / 2;
+            (slept, slept + HOUR_MS / 2)
+        })
+        .collect::<Vec<_>>();
+    let now = queued + 100 * HOUR_MS + HOUR_MS / 4;
+    store.record_head_awake_clock(Some(queued), now, &sleeps);
+    assert!(store
+        .agent_delivery_due_for_expiry(&recipient.agent_id, id, now)
+        .unwrap());
+    assert_eq!(store.expire_agent_deliveries(now).unwrap().len(), 1);
+}
+
 /// The person's do-not-disturb holds peer messages, and the inbox tells the
 /// recipient a held item can be read once the hold ends. The message's 48-hour
 /// clock must not run out under the hold, and only the time it was deliverable

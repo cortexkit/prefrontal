@@ -1164,6 +1164,64 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
     }
 }
 
+/// Model Runner's recordings of a queued message that Model Routing refused an account when
+/// its turn came, from before and after the runner says outright that it wasn't delivered.
+#[tokio::test]
+async fn a_queued_message_without_an_account_waits_alike_under_both_replies() {
+    macro_rules! recorded {
+        ($reply:literal, $case:literal) => {
+            [
+                include_bytes!(concat!(
+                    "../../../../../../test-vectors/broca-refused-start-v1/",
+                    $reply,
+                    "/",
+                    $case,
+                    ".session.send_status.json"
+                )) as &[u8],
+                include_bytes!(concat!(
+                    "../../../../../../test-vectors/broca-refused-start-v1/",
+                    $reply,
+                    "/",
+                    $case,
+                    ".run.status.json"
+                )) as &[u8],
+            ]
+        };
+    }
+    for (case, replies) in [
+        (
+            "empty",
+            [recorded!("old", "empty"), recorded!("new", "empty")],
+        ),
+        ("held", [recorded!("old", "held"), recorded!("new", "held")]),
+        ("busy", [recorded!("old", "busy"), recorded!("new", "busy")]),
+        (
+            "cooldown",
+            [recorded!("old", "cooldown"), recorded!("new", "cooldown")],
+        ),
+    ] {
+        let waits = {
+            let mut waits = vec![];
+            for [sent, run] in replies {
+                let (f, sender, clock) = setup_on_runner("broca", "broca");
+                let item = f.sibling();
+                *sender.reply.lock().unwrap() =
+                    Ok(json!({"state":"pending","submission_id":"sub-sample-m1"}));
+                *sender.status.lock().unwrap() = Some(queued_refusal_sample(sent));
+                *sender.result.lock().unwrap() = Ok(queued_refusal_sample(run));
+                send_at(&f, &clock, "head", 10).await.unwrap();
+                assert_eq!(f.item(&item).state, ItemState::Pending, "{case}");
+                assert!(f.item(&item).attempt_id.is_none(), "{case}");
+                assert_eq!(notice_count(&f), 0, "{case}");
+                waits.push((retry_at(&f, &item), streak(&f, "head")));
+            }
+            waits
+        };
+        assert_eq!(waits[0], waits[1], "{case}");
+        assert!(waits[0].0 > 10, "{case}");
+    }
+}
+
 #[tokio::test]
 async fn runner_head_inbox_does_not_resend_an_account_error_after_the_run_worked() {
     let (f, sender, clock) = setup_on_runner("broca", "broca");

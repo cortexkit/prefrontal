@@ -4,6 +4,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{inbox::dnd, AlfonsoCoreStore, CoreStoreError};
 
+/// The time that a message whose deadline passes soon after a start or a wake still gets, so
+/// that its Fonso can take it. Counted awake, and only once: on a laptop that is never awake
+/// for a whole hour, a grace after every wake would keep such a message forever.
 const PEER_WAKE_GRACE_MS: i64 = 60 * 60_000;
 const KEPT_SLEEPS: usize = 16;
 pub const LONGEST_AWAKE_PASS_GAP_MS: i64 = 3 * 60_000;
@@ -26,36 +29,32 @@ impl Availability {
         });
     }
 
-    fn sleeps(&self, now: i64, peer: bool) -> Option<Vec<(i64, i64)>> {
+    /// The sleeps up to `now`, and whether the computer started or woke less than an hour ago.
+    fn sleeps(&self, now: i64) -> Option<(Vec<(i64, i64)>, bool)> {
         let state = self.0.read().unwrap();
         let awake = state.as_ref()?;
         let unnoted = awake
             .last_pass
             .filter(|last| now.saturating_sub(*last) > LONGEST_AWAKE_PASS_GAP_MS);
-        if peer {
-            let last_wake = awake
-                .sleeps
-                .iter()
-                .rev()
-                .find(|(_, end)| *end <= now)
-                .map(|(_, end)| *end);
-            let grace = unnoted.is_some()
-                || awake
-                    .started
-                    .into_iter()
-                    .chain(last_wake)
-                    .any(|start| now.saturating_sub(start) < PEER_WAKE_GRACE_MS);
-            if grace {
-                return None;
-            }
-        }
+        let last_wake = awake
+            .sleeps
+            .iter()
+            .rev()
+            .find(|(_, end)| *end <= now)
+            .map(|(_, end)| *end);
+        let just_awake = unnoted.is_some()
+            || awake
+                .started
+                .into_iter()
+                .chain(last_wake)
+                .any(|start| now.saturating_sub(start) < PEER_WAKE_GRACE_MS);
         let mut sleeps = awake.sleeps.clone();
         sleeps.extend(unnoted.map(|start| (start, now)));
-        Some(sleeps)
+        Some((sleeps, just_awake))
     }
 
     fn elapsed(&self, c: &Connection, head: &str, since: i64, now: i64) -> rusqlite::Result<i64> {
-        let Some(mut spans) = self.sleeps(now, false) else {
+        let Some((mut spans, _)) = self.sleeps(now) else {
             return Ok(0);
         };
         spans.extend(dnd::dnd_spans(c, head, since, now)?);
@@ -84,7 +83,7 @@ impl Availability {
         if deadline > until {
             return Ok(false);
         }
-        let Some(mut extra) = self.sleeps(now, true) else {
+        let Some((mut extra, just_awake)) = self.sleeps(now) else {
             return Ok(false);
         };
         let mut credited = Vec::new();
@@ -104,7 +103,9 @@ impl Availability {
         let awake_outside_holds = dnd::age_outside(credited.clone(), since, until);
         credited.extend(extra);
         let available = dnd::age_outside(credited, since, until);
-        Ok(until.saturating_sub(awake_outside_holds.saturating_sub(available)) >= deadline)
+        let grace = if just_awake { PEER_WAKE_GRACE_MS } else { 0 };
+        let reached = until.saturating_sub(awake_outside_holds.saturating_sub(available));
+        Ok(reached >= deadline.saturating_add(grace))
     }
 }
 
