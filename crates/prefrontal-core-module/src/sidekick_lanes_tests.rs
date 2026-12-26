@@ -4216,13 +4216,16 @@ async fn submit_lane_task(task: Task, structured: bool, rejected: bool) {
             TaskContext {
                 position: 1,
                 task,
-                binding: root,
+                binding: root.clone(),
                 limits: LEAD_LIMITS,
             },
         ),
         legacy_submit
     );
     assert!(result.answered, "{}", result.text);
+    if legacy_explore {
+        assert_eq!(backend.sibling_root_hint(1, &root).await, None);
+    }
     assert_eq!(result.report.sessions_opened, 1);
     let count = if rejected { 2 } else { 1 };
     let journals = manager
@@ -4249,8 +4252,8 @@ async fn submit_lane_task(task: Task, structured: bool, rejected: bool) {
             .collect();
         assert_eq!(
             evidence_cursors,
-            [0, 2],
-            "completion must not reread ordinal zero"
+            [0, 2, 2],
+            "neither completion nor the root note may reread ordinal zero"
         );
     }
     let sends: Vec<_> = requests

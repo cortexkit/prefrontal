@@ -5650,6 +5650,7 @@ fn quote_heavy_full_delivery_fits_the_serialized_tool_reply() {
 #[cfg(unix)]
 mod diff_patch_tests;
 mod rebased_delivery_tests;
+mod requested_paths_tests;
 
 #[test]
 fn mutation_evidence_paths_accept_every_source_language() {

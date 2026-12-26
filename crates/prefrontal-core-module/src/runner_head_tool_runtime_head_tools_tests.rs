@@ -830,12 +830,49 @@ async fn a_runner_heads_athena_controls_consults() {
 }
 
 #[tokio::test]
+async fn a_runner_heads_athena_show_loads_the_evidence_once() {
+    let f = Fixture::new(&["athena"]).await;
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, 971).await;
+    let id = "ct_shown";
+    f.seed_consult(id, &f.head_route(route).session);
+    let evidence_reads = || f.state.store.verdict_basis_reads_for_test()[2];
+    let before = evidence_reads();
+    let (shown, is_error, _) = call(
+        &mut module,
+        route,
+        "athena",
+        json!({"action":"show","consult_id":id}),
+    )
+    .await;
+    assert!(!is_error, "{shown}");
+    assert!(
+        shown.starts_with(&format!("Athena consult: {id}\n")),
+        "{shown}"
+    );
+    assert_eq!(evidence_reads(), before + 1);
+
+    let (missing, is_error, _) = call(
+        &mut module,
+        route,
+        "athena",
+        json!({"action":"show","consult_id":"ct_missing"}),
+    )
+    .await;
+    assert!(!is_error, "{missing}");
+    assert_eq!(missing, "Athena consult ct_missing was not found.");
+    module.shutdown().await;
+}
+
+#[tokio::test]
 async fn a_runner_heads_athena_cannot_control_another_heads_consult() {
     let f = Fixture::new(&["athena"]).await;
     let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
     let route = f.bind(&mut module, 971).await;
     let id = "ct_other_head";
     f.seed_consult(id, "ses_other_head");
+    let evidence_reads = || f.state.store.verdict_basis_reads_for_test()[2];
+    let before = evidence_reads();
     for action in ["pause", "resume", "cancel"] {
         let (text, is_error, code) = call(
             &mut module,
@@ -847,6 +884,11 @@ async fn a_runner_heads_athena_cannot_control_another_heads_consult() {
         assert!(is_error, "{action}: {text}");
         assert_eq!(code, "not_work_owner", "{action}: {text}");
     }
+    assert_eq!(
+        evidence_reads(),
+        before,
+        "a control needs only the consult's kind, never its evidence"
+    );
     assert!(!f.state.store.is_consult_paused(id).unwrap());
     let row = ConsultStore::get_consult(f.state.store.as_ref(), id)
         .unwrap()

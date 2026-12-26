@@ -59,9 +59,7 @@ pub(super) async fn athena(
         ("list", None) if args.get("consult_id").is_none() => {
             view(state, route, action, None, now).await?.page_read(args)
         }
-        ("show", Some(id)) => view(state, route, action, Some(id), now)
-            .await?
-            .page_read(args),
+        ("show", Some(id)) => show(state, route, id, now).await?.page_read(args),
         ("pause" | "resume" | "cancel", Some(id)) => {
             view(state, route, action, Some(id), now).await
         }
@@ -126,6 +124,49 @@ async fn start(
     })
 }
 
+/// One consult's page. A single `athena.get_consult` reply both tells a spec campaign
+/// from a consult and supplies the page: building it loads the consult's whole evidence.
+async fn show(
+    state: &CoreState,
+    route: &RouteContext,
+    id: &str,
+    now: i64,
+) -> Result<ProgramReply, ErrorBody> {
+    use prefrontal_base::athena_render;
+
+    let detail = match crate::core_op(state, route, "athena.get_consult", json!({"consultId": id}))
+        .await
+    {
+        Ok(detail) => detail,
+        Err(error)
+            if error.message.contains("consult ") && error.message.contains(" was not found") =>
+        {
+            return Ok(ProgramReply::text(athena_render::render_not_found(id)));
+        }
+        Err(error) => return Err(error),
+    };
+    // Before its request is classified a spec's `kind` reads "unclassified", but only
+    // specs carry `validationOnly`.
+    if detail["kind"] == "spec" || detail["validationOnly"].is_boolean() {
+        return Err(spec_not_consult(id, "show"));
+    }
+    athena_render::render_view(&json!({
+        "operation": "detail",
+        "now_ms": now,
+        "consult_id": id,
+        "reply": detail,
+    }))
+    .map(ProgramReply::text)
+    .map_err(|error| ErrorBody::new(error.code, error.message))
+}
+
+fn spec_not_consult(id: &str, action: &str) -> ErrorBody {
+    invalid_argument(&format!(
+        "{id} is a spec campaign, not a consult; use work(action=\"{action}\", id=\"{id}\") for it."
+    ))
+}
+
+/// The caller's consult list, or a pause, resume or cancel of one consult.
 async fn view(
     state: &CoreState,
     route: &RouteContext,
@@ -137,24 +178,22 @@ async fn view(
         |method: &'static str, params: Value| crate::core_op(state, route, method, params);
     if let Some(id) = consult_id {
         // Specs have ct_ ids too; only the stored kind tells them apart.
-        match manager("athena.get_consult", json!({"consultId": id})).await {
-            Ok(detail) if detail["kind"] == "spec" || detail["validationOnly"].is_boolean() => {
-                return Err(invalid_argument(&format!(
-                    "{id} is a spec campaign, not a consult; use work(action=\"{}\", id=\"{id}\") for it.",
-                    if action == "list" { "show" } else { action }
-                )));
+        let kind = state.store.get_consult_kind(id).map_err(|error| {
+            let error = op_error::ManagerOpError::store(error);
+            ErrorBody::new(error.code, error.message)
+        })?;
+        match kind {
+            Some(prefrontal_core::consult::types::ConsultKind::Spec) => {
+                return Err(spec_not_consult(id, action));
             }
-            Ok(_) => {}
+            Some(_) => {}
             // An id without a consult has no owner either. Say that it doesn't
             // exist, not that somebody else started it.
-            Err(error) if error.message.contains("was not found") => {
-                if action != "show" {
-                    return Ok(ProgramReply::text(
-                        prefrontal_base::athena_render::render_not_found(id),
-                    ));
-                }
+            None => {
+                return Ok(ProgramReply::text(
+                    prefrontal_base::athena_render::render_not_found(id),
+                ));
             }
-            Err(error) => return Err(error),
         }
     }
     let reply = match action {
@@ -171,15 +210,15 @@ async fn view(
             .await?
         }
         _ => {
-            let mut params = json!({
-                "operation": if consult_id.is_some() { "detail" } else { "list" },
-                "callerSession": route.session,
-                "nowMs": now,
-            });
-            if let Some(id) = consult_id {
-                params["consultId"] = json!(id);
-            }
-            manager("athena.render_view", params).await?
+            manager(
+                "athena.render_view",
+                json!({
+                    "operation": "list",
+                    "callerSession": route.session,
+                    "nowMs": now,
+                }),
+            )
+            .await?
         }
     };
     Ok(ProgramReply::text(codemode_head_runtime::text(reply)?))

@@ -4,6 +4,7 @@ use serde_json::json;
 
 use super::*;
 use crate::llm_runner_consumer::read_page_from_wire_value;
+use crate::sidekick::lanes::reads::refused_paths;
 
 fn head(version: u64, last: u64) -> Value {
     json!({"incarnation":"fixture", "history_version":version, "last_ordinal":last})
@@ -28,6 +29,101 @@ fn result(at: u64, id: &str, text: &str) -> Value {
     json!({"ordinal":at, "mid":format!("message-{at}"),
         "message":{"role":"tool", "content":[{"type":"tool_result", "tool_call_id":id,
             "output":{"kind":"text", "text":text}}]}})
+}
+
+fn refusal(at: u64, id: &str) -> Value {
+    json!({"ordinal":at, "mid":format!("message-{at}"),
+        "message":{"role":"tool", "content":[{"type":"tool_result", "tool_call_id":id,
+            "is_error":true, "output":{"kind":"error", "message":"path outside project root"}}]}})
+}
+
+#[tokio::test]
+async fn refused_paths_come_from_the_citation_check_and_only_later_rows_are_read() {
+    let root = Path::new("/checkout");
+    let memo = Memo::default();
+    let checked = vec![
+        call(1, "early", "/sibling/early.rs"),
+        refusal(2, "early"),
+        // The result arrives after the check, on a page of its own.
+        call(3, "late", "/sibling/late.rs"),
+    ];
+    let reads = read(
+        root,
+        Some(&memo),
+        |from| {
+            assert_eq!(from, 0);
+            ready(Ok(page(1, checked.clone(), None)))
+        },
+        ready(None),
+    )
+    .await
+    .unwrap();
+    assert!(reads.is_empty());
+
+    // The session has ended, so its source text is released.
+    release_reads(&memo);
+    let mut ranges = Vec::new();
+    let paths = refused(
+        root,
+        &memo,
+        |from| {
+            ranges.push(from);
+            ready(Ok(page(1, vec![refusal(4, "late")], None)))
+        },
+        ready(Some(head(1, 4))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        ranges,
+        [4],
+        "the checked rows must not cross the wire again"
+    );
+    let mut whole = checked;
+    whole.push(refusal(4, "late"));
+    assert_eq!(paths, refused_paths(root, &page(1, whole, None)));
+    assert_eq!(paths.len(), 2);
+}
+
+#[tokio::test]
+async fn refused_paths_of_another_history_version_are_read_again_from_the_start() {
+    let root = Path::new("/checkout");
+    let memo = Memo::default();
+    read(
+        root,
+        Some(&memo),
+        |_| {
+            ready(Ok(page(
+                1,
+                vec![call(1, "old", "/sibling/old.rs"), refusal(2, "old")],
+                None,
+            )))
+        },
+        ready(None),
+    )
+    .await
+    .unwrap();
+
+    // The refused call and its result lie on two pages.
+    let rows = [call(1, "new", "/sibling/new.rs"), refusal(2, "new")];
+    let mut ranges = Vec::new();
+    let paths = refused(
+        root,
+        &memo,
+        |from| {
+            ranges.push(from);
+            ready(Ok(match from {
+                0 => page(2, vec![rows[0].clone()], Some(2)),
+                2 => page(2, vec![rows[1].clone()], None),
+                _ => panic!("unexpected cursor {from}"),
+            }))
+        },
+        ready(Some(head(2, 2))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ranges, [0, 2]);
+    assert_eq!(paths, [Path::new("/sibling/new.rs")]);
 }
 
 #[tokio::test]

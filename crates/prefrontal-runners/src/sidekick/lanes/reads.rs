@@ -466,7 +466,12 @@ impl<'a> ResultContent<'a> {
 /// checkout the task is bound at. Only relative paths that go above the binding
 /// can name another checkout.
 pub fn refused_paths(root: &Path, page: &LlmRunnerReadPage) -> Vec<PathBuf> {
-    let mut paths: Vec<PathBuf> = paired_calls(&page.messages)
+    refused_message_paths(root, &page.messages)
+}
+
+/// [`refused_paths`] of a message range that starts at a step boundary.
+pub fn refused_message_paths(root: &Path, messages: &[LlmRunnerReadPageMessage]) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = paired_calls(messages)
         .into_iter()
         .filter(|call| {
             call.is_error

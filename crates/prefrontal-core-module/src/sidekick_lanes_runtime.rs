@@ -118,7 +118,8 @@ pub(crate) struct SessionTools {
     /// rejection. The next submit is always accepted with remaining failures
     /// added as the caller note.
     explore_rejected: std::sync::atomic::AtomicBool,
-    explore_evidence: explore_evidence::Memo,
+    /// Shared with the call's record of the session, which outlives these tools.
+    explore_evidence: Arc<explore_evidence::Memo>,
     /// The frozen catalog answer for a session opened from a fetch plan.
     /// Absent when the session still declares its tools inline.
     plan_fetch: Mutex<Option<lane_plan::LanePlanFetch>>,
@@ -138,6 +139,12 @@ impl SessionTools {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
+    }
+}
+
+impl Drop for SessionTools {
+    fn drop(&mut self) {
+        explore_evidence::release_reads(&self.explore_evidence);
     }
 }
 
@@ -168,7 +175,7 @@ impl SidekickToolRegistry {
             task,
             map_rejected: std::sync::atomic::AtomicBool::new(false),
             explore_rejected: std::sync::atomic::AtomicBool::new(false),
-            explore_evidence: explore_evidence::Memo::default(),
+            explore_evidence: Arc::default(),
             plan_fetch: Mutex::new(None),
             submitted: Mutex::new(None),
         });
@@ -441,7 +448,12 @@ fn codemode_declaration(modules: &[Value]) -> Option<Value> {
 
 /// The absolute paths this session's tools refused to read, from its
 /// transcript. An unreadable transcript yields none.
-async fn session_refusals(shared: &Shared, root: &Path, session: &str) -> Vec<PathBuf> {
+async fn session_refusals(
+    shared: &Shared,
+    root: &Path,
+    session: &str,
+    evidence: &explore_evidence::Memo,
+) -> Vec<PathBuf> {
     let result = shared
         .wait(
             "session_refusals_timeout",
@@ -454,22 +466,27 @@ async fn session_refusals(shared: &Shared, root: &Path, session: &str) -> Vec<Pa
                     .llm_runner_consumer_for_session(session)
                     .await
                     .map_err(|error| error.message)?;
-                let page = crate::bus::broca_run_events::read_as(
-                    "sidekick_evidence",
-                    consumer.read_page(root, session, Some(0), TRANSCRIPT_PAGE),
+                explore_evidence::refused(
+                    root,
+                    evidence,
+                    |from| {
+                        crate::bus::broca_run_events::read_as(
+                            "sidekick_evidence",
+                            consumer.read_page(root, session, Some(from), TRANSCRIPT_PAGE),
+                        )
+                    },
+                    async {
+                        tokio::time::timeout(
+                            TURN_POLL_TIMEOUT,
+                            consumer.session_head(root, session),
+                        )
+                        .await
+                        .ok()
+                        .and_then(Result::ok)
+                    },
                 )
                 .await
-                .or_else(crate::llm_runner_consumer::exhausted_read_page)
-                .map_err(|error| error.to_string())?;
-                let page = crate::llm_runner_consumer::finish_read_pages(page, 0, |from| {
-                    crate::bus::broca_run_events::read_as(
-                        "sidekick_evidence",
-                        consumer.read_page(root, session, Some(from), TRANSCRIPT_PAGE),
-                    )
-                })
-                .await
-                .map_err(|error| error.to_string())?;
-                Ok::<_, String>(crate::sidekick::lanes::reads::refused_paths(root, &page))
+                .map_err(|error| error.to_string())
             },
         )
         .await;
@@ -499,7 +516,7 @@ async fn session_reads(shared: &Shared, root: &Path, session: &str) -> Vec<Sourc
     let memo = tools
         .as_ref()
         .filter(|tools| tools.lane == Lane::Explore)
-        .map(|tools| &tools.explore_evidence);
+        .map(|tools| &*tools.explore_evidence);
     let result = shared
         .wait(
             "session_reads_timeout",
@@ -736,6 +753,8 @@ struct OpenedSession {
     /// When the session ended; 0 while it runs.
     ended_at_ms: Arc<AtomicI64>,
     outcome: Arc<Mutex<Option<String>>>,
+    /// What the session's citation checks read; empty in a session without one.
+    evidence: Arc<explore_evidence::Memo>,
 }
 
 pub(crate) struct Shared {
@@ -1470,6 +1489,7 @@ impl BrocaLanesBackend {
                 started_at_ms: now_ms(),
                 ended_at_ms: ended_at_ms.clone(),
                 outcome: outcome.clone(),
+                evidence: registered_tools.explore_evidence.clone(),
             });
         let mut scope = scope;
         if let Some(scope) = &mut scope {
@@ -2093,18 +2113,22 @@ impl BrocaLanesBackend {
     /// The note for a task with no explicit root whose reader was refused
     /// paths in another registered checkout of the caller's workspace.
     async fn sibling_root_hint(&self, task: usize, binding: &Path) -> Option<String> {
-        let sessions: Vec<(PathBuf, String)> = self
+        // Another module's call never gets the note, so don't read its transcripts.
+        if self.shared.module.is_some() {
+            return None;
+        }
+        let sessions: Vec<_> = self
             .shared
             .opened
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
             .filter(|s| s.task == task)
-            .map(|s| (s.root.clone(), s.session.clone()))
+            .map(|s| (s.root.clone(), s.session.clone(), s.evidence.clone()))
             .collect();
         let mut refused = Vec::new();
-        for (root, session) in sessions {
-            refused.extend(session_refusals(&self.shared, &root, &session).await);
+        for (root, session, evidence) in sessions {
+            refused.extend(session_refusals(&self.shared, &root, &session, &evidence).await);
         }
         self.root_hint(binding, &refused).await
     }

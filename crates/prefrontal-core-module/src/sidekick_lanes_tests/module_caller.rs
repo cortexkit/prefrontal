@@ -449,6 +449,14 @@ async fn module_sidekick_reader_uses_request_parent_and_omits_codemode_only_for_
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
     let plan = &head.plan.as_ref().unwrap().value;
     assert_eq!(plan_provider(plan, "basal")["provider"], "basal");
+
+    // Only a head's or worker's answer can carry the note about another checkout, so only
+    // theirs may read a transcript for it.
+    let reads = event.count("session.read");
+    assert_eq!(backend.sibling_root_hint(1, &repo.root()).await, None);
+    assert_eq!(event.count("session.read"), reads);
+    assert_eq!(head_backend.sibling_root_hint(1, &repo.root()).await, None);
+    assert_eq!(event.count("session.read"), reads + 1);
 }
 
 struct BlockingFirst {

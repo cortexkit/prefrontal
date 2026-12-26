@@ -35,6 +35,7 @@ mod mutation_paths;
 mod parity_evidence;
 pub mod path_history;
 use path_history::DeliveryPathHistory;
+mod patches;
 mod path_selection;
 mod path_tier;
 mod review_overflow;
@@ -2023,7 +2024,7 @@ fn render_review_package_settled(
     context: Option<ReviewDeliveryContext<'_>>,
 ) -> String {
     let claims = delivery_claims(result_text);
-    match git_review_for_delivery(worktree, None, checkout) {
+    match git_review_for_delivery(worktree, None, checkout, None) {
         Ok(mut review) => {
             if settled {
                 settled_worktree_state(&mut review);
@@ -2307,11 +2308,17 @@ fn render_selected_review_package_for(
         .and_then(|offset| usize::try_from(offset).ok())
         .filter(|_| claims_page::is_claims_page_request(params, "files"))
     {
-        let review = git_review_for_delivery(worktree, range, checkout).ok();
+        // The claims are checked against the delivered commit, not against its diff.
+        let delivered = match checkout.and_then(|checkout| checkout.repository_range) {
+            Some(range) => range.clone(),
+            None => resolve_review_range(worktree, range),
+        }
+        .ok()
+        .filter(|_| worktree.is_some());
         let (text, _) = render_worker_claims_at(
             &claims,
-            review.as_ref().map(|review| review.repo.as_str()),
-            review.as_ref().map(|review| review.candidate.as_str()),
+            delivered.as_ref().map(|range| range.repo.as_str()),
+            delivered.as_ref().map(|range| range.candidate.as_str()),
         );
         let source = context
             .and_then(|context| context.claims_source)
@@ -2344,7 +2351,7 @@ fn render_selected_review_package_for(
             context,
         )
     } else {
-        match git_review_for_delivery(worktree, range, checkout) {
+        match git_review_for_delivery(worktree, range, checkout, files) {
             Ok(mut review) => {
                 if settled {
                     settled_worktree_state(&mut review);
@@ -2503,6 +2510,7 @@ fn render_file_directory_rows(
     }
 }
 
+#[cfg(test)]
 fn git_review(worktree: Option<&TaskWorktree>) -> Result<GitReview, String> {
     git_review_for_range(worktree, None)
 }
@@ -2615,6 +2623,7 @@ pub fn resolve_review_target(
     })
 }
 
+#[cfg(test)]
 fn git_review_for_range(
     worktree: Option<&TaskWorktree>,
     explicit_range: Option<&str>,
@@ -2622,33 +2631,37 @@ fn git_review_for_range(
     git_review_for_range_with_git(worktree, explicit_range, git_bytes_with_input)
 }
 
+#[cfg(test)]
 fn git_review_for_range_with_git(
     worktree: Option<&TaskWorktree>,
     explicit_range: Option<&str>,
     git: impl Fn(&str, &[&str], &[u8]) -> Result<Vec<u8>, String>,
 ) -> Result<GitReview, String> {
-    git_review_at(worktree, explicit_range, None, git)
+    git_review_at(worktree, explicit_range, None, None, git)
 }
 
+/// The delivery's review. With `requested`, the paths a caller selects from it, the other
+/// files may come without their patches.
 fn git_review_for_delivery(
     worktree: Option<&TaskWorktree>,
     explicit_range: Option<&str>,
     checkout: Option<CheckoutMetadata<'_>>,
+    requested: Option<&Vec<Value>>,
 ) -> Result<GitReview, String> {
-    match (
-        checkout.and_then(|checkout| checkout.repository_range),
+    git_review_at(
+        worktree,
         explicit_range,
-    ) {
-        (Some(range), _) => git_review_at(worktree, None, Some(range), git_bytes_with_input),
-        (None, Some(range)) => git_review_for_range(worktree, Some(range)),
-        (None, None) => git_review(worktree),
-    }
+        checkout.and_then(|checkout| checkout.repository_range),
+        requested,
+        git_bytes_with_input,
+    )
 }
 
 fn git_review_at(
     worktree: Option<&TaskWorktree>,
     explicit_range: Option<&str>,
     repository_range: Option<&Result<ReviewRange, String>>,
+    requested: Option<&Vec<Value>>,
     git: impl Fn(&str, &[&str], &[u8]) -> Result<Vec<u8>, String>,
 ) -> Result<GitReview, String> {
     let worktree = worktree.ok_or_else(|| "execution has no recorded git worktree".to_string())?;
@@ -2670,66 +2683,19 @@ fn git_review_at(
         None => resolve_review_range(Some(worktree), explicit_range),
     }?;
     let repo = repo.as_str();
-    let raw_diff = git(
+    let patches = patches::Patches {
         repo,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-color",
-            "--find-renames",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            "--unified=3",
-            "--end-of-options",
-            &range,
-            "--",
-        ],
-        &[],
-    )
-    .map_err(|error| format!("git could not produce {range}: {error}"))?;
-    let raw_numstat = git(
-        repo,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--find-renames",
-            "--numstat",
-            "-z",
-            "--end-of-options",
-            &range,
-            "--",
-        ],
-        &[],
-    )
-    .map_err(|error| format!("git could not stat {range}: {error}"))?;
-    let stats = parse_numstat(&raw_numstat)?;
-    let diff_text = String::from_utf8_lossy(&raw_diff);
-    let mut hunks = diff_patch::hunks_by_path(&diff_text)?;
-    if stats.len() != hunks.len() {
-        return Err(format!(
-            "git diff/stat file counts disagree (diff {}, stat {})",
-            hunks.len(),
-            stats.len()
-        ));
-    }
-
-    let mut test_regions = candidate_blobs::test_regions(repo, &candidate, &stats, &git)?;
-    let files = stats
-        .iter()
-        .map(|stat| {
-            let cfg_test_regions = test_regions.remove(&stat.path).unwrap_or_default();
-            Ok(DiffFile {
-                path: stat.path.clone(),
-                rename_from: stat.rename_from.clone(),
-                insertions: stat.insertions,
-                deletions: stat.deletions,
-                hunks: diff_patch::take_hunks(&mut hunks, &stat.path, stat.rename_from.as_deref())?,
-                cfg_test_regions,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    let insertions = stats.iter().map(|stat| stat.insertions).sum();
-    let deletions = stats.iter().map(|stat| stat.deletions).sum();
+        range: &range,
+        candidate: &candidate,
+        git: &git,
+    };
+    let (files, diff_bytes) =
+        match requested.and_then(|requested| patches.requested(requested, worktree)) {
+            Some(loaded) => loaded,
+            None => patches.all()?,
+        };
+    let insertions = files.iter().map(|file| file.insertions).sum();
+    let deletions = files.iter().map(|file| file.deletions).sum();
     let (tree_state, uncommitted_work) = if live_worktree {
         match inspect_uncommitted_work(repo) {
             Ok(Some(work)) => (format!("dirty:{}", work.files), Some(work)),
@@ -2764,7 +2730,7 @@ fn git_review_at(
         files,
         insertions,
         deletions,
-        diff_bytes: raw_diff.len(),
+        diff_bytes,
     })
 }
 
