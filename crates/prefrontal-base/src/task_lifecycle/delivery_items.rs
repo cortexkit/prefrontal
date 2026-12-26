@@ -63,6 +63,37 @@ pub const FIRST_SENDS_PER_WINDOW: usize = 4;
 pub const FIRST_SEND_WINDOW_MS: i64 = 15_000;
 pub const INITIAL_LAUNCH_WINDOW_KEY: &str = "initial-launch-window";
 
+/// When each starting task was last held back by the limit above, by task id. A launch that
+/// waits for its place is healthy, however long the line is.
+#[derive(Clone, Default)]
+pub struct LaunchesHeldBack(std::sync::Arc<Mutex<HashMap<String, i64>>>);
+
+impl LaunchesHeldBack {
+    /// Drops the entries of tasks that ended while they waited.
+    const KEEP_MS: i64 = 60 * 60_000;
+
+    pub fn note(&self, task_id: &str, now: i64) {
+        let mut held = self.0.lock().expect("held launches poisoned");
+        held.retain(|_, at| now.saturating_sub(*at) < Self::KEEP_MS);
+        held.insert(task_id.to_owned(), now);
+    }
+
+    pub fn last(&self, task_id: &str) -> Option<i64> {
+        self.0
+            .lock()
+            .expect("held launches poisoned")
+            .get(task_id)
+            .copied()
+    }
+
+    pub fn forget(&self, task_id: &str) {
+        self.0
+            .lock()
+            .expect("held launches poisoned")
+            .remove(task_id);
+    }
+}
+
 pub fn load_launch_window(store: &AlfonsoCoreStore, key: &str) -> HashMap<String, Vec<i64>> {
     store
         .load_module_config(key)

@@ -1,9 +1,11 @@
 use crate::clock::now_ms;
 use crate::manager_runtime::tests::{runtime, FakeProjectsConsumer};
+use crate::manager_runtime::work_delivery_items::FIRST_SENDS_PER_WINDOW;
 use crate::manager_runtime::work_launch_items::{
     initial_prompt_give_up, InitialPromptGiveUp, INITIAL_PROMPT_RECONCILE_DEADLINE_MS,
     WORKTREE_PREPARATION_LIMIT_MS, WORKTREE_PREPARATION_STUCK,
 };
+use crate::manager_runtime::work_prompt_items::resolve_model_key;
 use crate::manager_runtime::work_recovery_items::BROCA_QUOTA_EXHAUSTED_KEY;
 use crate::manager_runtime::work_settlement_items::run_scoped_finalization_ids;
 use crate::manager_runtime::{
@@ -9230,6 +9232,45 @@ async fn a_hydration_slower_than_the_prompt_deadline_still_delivers_the_first_pr
     assert!(
         rt.worktree_preparation(task_id).is_none(),
         "the preparation record is dropped once the first prompt is settled"
+    );
+}
+
+/// A fleet that starts ninety workers at once lets four first prompts out every fifteen
+/// seconds, so some wait longer than the prompt deadline. Waiting for their place is no failure.
+#[tokio::test]
+async fn a_launch_held_back_by_our_own_pace_outlives_the_prompt_deadline() {
+    let rt = runtime();
+    let task_id = "bg_waits_its_turn";
+    let task = seed_bound_worktree_launch(&rt, task_id, 12 * 60_000);
+    rt.note_worktree_preparation_started(task_id, now_ms() - 12 * 60_000);
+    rt.note_worktree_preparation_ready(task_id, now_ms() - 11 * 60_000);
+    let model = resolve_model_key(&task);
+    rt.work
+        .initial_launch_sends
+        .lock()
+        .unwrap()
+        .insert(model, vec![now_ms(); FIRST_SENDS_PER_WINDOW]);
+    rt.work
+        .run_settled_create_recovery_from(rt.owned_work_ports(), std::slice::from_ref(&task))
+        .await;
+    let held = task_state_of(&rt, task_id);
+    assert_eq!(
+        held.task_state.as_deref(),
+        Some("starting"),
+        "{:?}",
+        held.terminal_reason
+    );
+
+    rt.work.initial_launch_sends.lock().unwrap().clear();
+    *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result {
+        result_json: "{}".into(),
+    });
+    rt.work
+        .run_settled_create_recovery_from(rt.owned_work_ports(), std::slice::from_ref(&held))
+        .await;
+    assert_eq!(
+        task_state_of(&rt, task_id).task_state.as_deref(),
+        Some("running")
     );
 }
 

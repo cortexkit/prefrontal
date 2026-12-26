@@ -268,6 +268,8 @@ pub struct WorkService {
     pub queued: Arc<Mutex<HashMap<String, QueuedTask>>>,
     pub queue_clock: Arc<Mutex<i64>>,
     pub initial_launch_sends: Arc<Mutex<HashMap<String, Vec<i64>>>>,
+    /// Launches that `initial_launch_sends` made wait.
+    pub(super) launches_held_back: super::work_delivery_items::LaunchesHeldBack,
     pub(super) first_send_plans: super::first_send_plan::FirstSendPlans,
     pub queue_promotion: Arc<tokio::sync::Mutex<()>>,
     /// The census of non-terminal tasks a drains pass shares among its steps.
@@ -425,6 +427,7 @@ impl WorkService {
                 store,
                 INITIAL_LAUNCH_WINDOW_KEY,
             ))),
+            launches_held_back: Default::default(),
             first_send_plans: Default::default(),
             queue_promotion: Arc::new(tokio::sync::Mutex::new(())),
             routing_preferences: Arc::new(tokio::sync::watch::channel(i64::MIN).0),

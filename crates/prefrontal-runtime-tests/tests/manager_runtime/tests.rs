@@ -8869,6 +8869,19 @@ async fn thalamus_send_awaits_drain_worker_probes_past_launch_timeout() {
             &unheld,
             drain::SINCE + 300_001,
         ));
+        // The five minutes count from the send, which can go out long after the launch.
+        let mut sent_later = unheld.clone();
+        let mut state = parse_llm_runner_run_state(&sent_later);
+        state.plan_sent_at_ms = Some(drain::SINCE + 60_000);
+        sent_later.substrate_run_json = Some(serde_json::to_string(&state).unwrap());
+        assert!(!WorkService::broca_mason_plan_confirmation_expired(
+            &sent_later,
+            drain::SINCE + 300_001,
+        ));
+        assert!(WorkService::broca_mason_plan_confirmation_expired(
+            &sent_later,
+            drain::SINCE + 360_001,
+        ));
 
         // Either learn the wait from the status probe, or from the probe's
         // same-ID send after the runner says it never stored the request.

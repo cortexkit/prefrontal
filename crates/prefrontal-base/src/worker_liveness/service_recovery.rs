@@ -2022,8 +2022,13 @@ impl WorkService {
             && crate::llm_runner_consumer::refused_send::first_send_vault_retry_at(task).is_none()
             && crate::llm_runner_consumer::refused_send::waiting_account(task, None).is_none()
             && crate::llm_runner_consumer::mason_plan_wake_refusal(task, None).is_some()
+            // A launch may wait minutes for its checkout and its place before it sends.
             && now
-                .saturating_sub(task.started_at.unwrap_or(task.time_created))
+                .saturating_sub(
+                    task.started_at
+                        .unwrap_or(task.time_created)
+                        .max(state.plan_sent_at_ms.unwrap_or_default()),
+                )
                 .saturating_sub(crate::task_lifecycle::runner_wait::plan_paused_ms(task))
                 .saturating_sub(runner_wait.map_or(0, |wait| wait.paused_ms))
                 >= 5 * 60_000
@@ -2060,7 +2065,7 @@ impl WorkService {
             None if Self::broca_mason_plan_confirmation_expired(&fresh, now) => {
                 unconfirmed_first_send_reason(
                     &fresh,
-                    "no plan was confirmed within five minutes of launch",
+                    "no plan was confirmed within five minutes of the send",
                 )
             }
             Some(FirstSendProbeOutcome::NeverReachedBroca) if first_send_unconfirmed(&fresh) => {

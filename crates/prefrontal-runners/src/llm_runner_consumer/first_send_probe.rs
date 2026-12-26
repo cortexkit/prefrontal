@@ -162,6 +162,28 @@ impl LlmRunnerRunState {
         clock.vault_backoff_since_ms.get_or_insert(now);
     }
 
+    /// Keep the plan of a send that is about to go out, and when that was. A repeat under the
+    /// same id keeps the first time.
+    pub(super) fn record_sent_plan(&mut self, plan: &Value, send_id: &str, now: i64) {
+        if self
+            .plan
+            .as_ref()
+            .is_none_or(|plan| plan.send_id != send_id)
+        {
+            self.plan_sent_at_ms = Some(now);
+        }
+        self.plan = Some(crate::fetch_plan::admission::PlanRecord {
+            identity: plan["identity"].as_str().unwrap_or_default().to_owned(),
+            composition_digest: plan["composition_digest"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            send_id: send_id.to_owned(),
+            baseline: None,
+            granted_capabilities: vec![],
+        });
+    }
+
     pub(super) fn resume_first_send_vault_retry(&mut self, send_id: &str, now: i64) {
         let (Some(plan), Some(clock)) = (&mut self.plan, &mut self.first_send_runner_wait) else {
             return;

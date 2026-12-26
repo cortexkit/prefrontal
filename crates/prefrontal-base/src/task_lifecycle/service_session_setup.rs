@@ -345,6 +345,7 @@ impl WorkService {
                     >= FIRST_SENDS_PER_WINDOW
             });
         if window_full {
+            self.launches_held_back.note(task_id, now);
             return InitialPromptOutcome::RetryLater;
         }
         // A mason's prompt before its plan was attached: a `plan_stale` refusal rebuilds the
@@ -415,6 +416,7 @@ impl WorkService {
             &model_key,
             now_ms(),
         ) {
+            self.launches_held_back.note(task_id, now_ms());
             return InitialPromptOutcome::RetryLater;
         }
         // FENCE against prompt-after-terminal: re-read the task IMMEDIATELY before dispatch and send
@@ -1240,6 +1242,7 @@ impl WorkService {
         let named = match outcome {
             InitialPromptOutcome::Durable => {
                 ports.forget_worktree_preparation(&task.background_task_id);
+                self.launches_held_back.forget(&task.background_task_id);
                 return Ok(true);
             }
             InitialPromptOutcome::RetryLater => return Ok(false),

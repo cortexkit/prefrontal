@@ -6,6 +6,7 @@ use crate::worktree_runtime::service_items::WorktreePreparation;
 use prefrontal_core::effects::store::EffectStore;
 use prefrontal_core::effects::types::EffectIntent;
 use prefrontal_core::effects::types::EffectStatus;
+use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::json;
 use serde_json::Value;
@@ -85,6 +86,24 @@ pub enum InitialPromptGiveUp {
     Undeliverable,
     /// Worktree preparation has been running past `WORKTREE_PREPARATION_LIMIT_MS`.
     PreparationStuck { preparing_for_ms: i64 },
+}
+
+/// Why a first prompt was given up, with a reason that a failed try recorded.
+pub fn undeliverable_prompt_detail(task: Option<&ManagerTaskRecord>) -> String {
+    let minutes = INITIAL_PROMPT_RECONCILE_DEADLINE_MS / 60_000;
+    let recorded = task
+        .and_then(|task| task.progress_json.as_deref())
+        .and_then(|progress| serde_json::from_str::<Value>(progress).ok())
+        .and_then(|progress| {
+            let failures = progress["initialPromptSendFailures"].as_object()?;
+            let (code, failure) = failures.iter().next_back()?;
+            Some(format!(
+                " Recorded reason: {code}: {}",
+                failure["message"].as_str()?
+            ))
+        })
+        .unwrap_or_default();
+    format!("the worker's first prompt could not be sent within {minutes} minutes after its checkout was ready, so nothing ran. Start the same item again with work(action=\"run\") and its id.{recorded}")
 }
 
 /// Decide whether a launch whose first prompt has not landed should give up. Time the task

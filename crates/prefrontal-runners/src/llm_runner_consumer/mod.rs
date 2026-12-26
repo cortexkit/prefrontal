@@ -5731,16 +5731,7 @@ pub fn worker_send_request(
                 detail: None,
             }
         })?;
-        state.plan = Some(crate::fetch_plan::admission::PlanRecord {
-            identity: plan["identity"].as_str().unwrap_or_default().to_owned(),
-            composition_digest: plan["composition_digest"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            send_id: send_id.to_owned(),
-            baseline: None,
-            granted_capabilities: vec![],
-        });
+        state.record_sent_plan(plan, send_id, now_ms());
         state.plan_provider_fingerprints = plan
             .get("provider_fingerprints")
             .cloned()
@@ -7068,6 +7059,9 @@ pub struct LlmRunnerRunState {
     /// The session's accepted plan identity and baseline; the send ID names its original admission.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<crate::fetch_plan::admission::PlanRecord>,
+    /// When the send that carries `plan` was recorded to go out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_sent_at_ms: Option<i64>,
     /// Store the accepted refreshed plan separately from immutable send requests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refreshed_plan: Option<Value>,

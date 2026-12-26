@@ -5,6 +5,7 @@ use crate::task_lifecycle::work_delivery_items::BindOutcome;
 use crate::task_lifecycle::work_delivery_items::InFlightGuard;
 use crate::task_lifecycle::work_delivery_items::QueuedTask;
 use crate::task_lifecycle::work_launch_items::initial_prompt_give_up;
+use crate::task_lifecycle::work_launch_items::undeliverable_prompt_detail;
 use crate::task_lifecycle::work_launch_items::InitialPromptGiveUp;
 use crate::task_lifecycle::work_launch_items::COMPLETING_RECOVERY_DEADLINE_MS;
 use crate::task_lifecycle::work_launch_items::COMPLETING_RECOVERY_GRACE_MS;
@@ -18,6 +19,7 @@ use crate::task_lifecycle::work_prompt_items::TransitionResult;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::work_run_state::runs_on_llm_runner;
 use crate::worker_run_limits::WORKTREE_PREPARATION_STUCK;
+use futures_util::StreamExt;
 use prefrontal_core::manager::candidacy::is_completion_candidate;
 use prefrontal_core::manager::candidacy::CandidateReason;
 use prefrontal_core::manager::candidacy::HeldGate;
@@ -29,6 +31,9 @@ use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_core_store::AlfonsoCoreStore;
 use std::borrow::Borrow;
 use std::sync::Arc;
+
+/// Starts that one lap of the recovery takes further at the same time.
+const STARTS_RECOVERED_AT_ONCE: usize = 8;
 
 impl WorkService {
     /// Re-drive any `completing` row whose finalizer never reached terminal (a crash between
@@ -438,42 +443,49 @@ impl WorkService {
         ports: Arc<dyn WorkPorts>,
         tasks: &[impl Borrow<ManagerTaskRecord>],
     ) -> usize {
-        let mut recovered = 0;
-        for task in tasks.iter().map(Borrow::borrow) {
-            if task.task_state.as_deref() != Some("starting") {
-                continue;
-            }
-            // SKIP a task whose start is CURRENTLY in-flight: the live starter is between the
-            // pending→starting CAS and the create-intent record, so the row LOOKS like a stuck
-            // no-session/no-intent `starting`, but rolling it back here would release the slot
-            // mid-dispatch and double-spawn. The RAII StartGuard clears membership on completion,
-            // so a genuinely-stuck task (starter already returned) is NOT skipped.
-            if self
-                .starts_in_flight
-                .lock()
-                .expect("starts_in_flight poisoned")
-                .contains(&task.background_task_id)
-            {
-                continue;
-            }
-            let bound = task.session_id.as_deref().is_some_and(|s| !s.is_empty());
-            // A no-session `starting` row with a still-UNSETTLED create intent is owned by the
-            // reconcile loop (it will bind the landed session): skip it. A BOUND `starting` row
-            // (a bind committed but Starting->Running failed) or a no-session row whose create already SETTLED is ours to recover.
-            // FAIL CLOSED on a read error (Err): skip (treat as reconcile-owned); do NOT fall
-            // through to recover_one_settled_create, whose CreateNotSentRollback would roll back a
-            // LIVE starting task + double-spawn the create the reconcile loop still owns.
-            if !bound {
-                match self.has_unsettled_create_intent(&task.background_task_id) {
-                    Ok(true) | Err(_) => continue,
-                    Ok(false) => {}
-                }
-            }
-            if self.recover_one_settled_create(ports.as_ref(), task).await {
-                recovered += 1;
+        // Each task waits on its own runner. One after the other, a slow runner would keep
+        // every launch behind it waiting for minutes.
+        futures_util::stream::iter(tasks.iter().map(Borrow::borrow))
+            .filter(|task| std::future::ready(task.task_state.as_deref() == Some("starting")))
+            .map(|task| heap_future(|| self.recover_settled_create(ports.as_ref(), task)))
+            .buffer_unordered(STARTS_RECOVERED_AT_ONCE)
+            .filter(|recovered| std::future::ready(*recovered))
+            .count()
+            .await
+    }
+
+    async fn recover_settled_create(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+    ) -> bool {
+        // SKIP a task whose start is CURRENTLY in-flight: the live starter is between the
+        // pending→starting CAS and the create-intent record, so the row LOOKS like a stuck
+        // no-session/no-intent `starting`, but rolling it back here would release the slot
+        // mid-dispatch and double-spawn. The RAII StartGuard clears membership on completion,
+        // so a genuinely-stuck task (starter already returned) is NOT skipped.
+        if self
+            .starts_in_flight
+            .lock()
+            .expect("starts_in_flight poisoned")
+            .contains(&task.background_task_id)
+        {
+            return false;
+        }
+        let bound = task.session_id.as_deref().is_some_and(|s| !s.is_empty());
+        // A no-session `starting` row with a still-UNSETTLED create intent is owned by the
+        // reconcile loop (it will bind the landed session): skip it. A BOUND `starting` row
+        // (a bind committed but Starting->Running failed) or a no-session row whose create already SETTLED is ours to recover.
+        // FAIL CLOSED on a read error (Err): skip (treat as reconcile-owned); do NOT fall
+        // through to recover_one_settled_create, whose CreateNotSentRollback would roll back a
+        // LIVE starting task + double-spawn the create the reconcile loop still owns.
+        if !bound {
+            match self.has_unsettled_create_intent(&task.background_task_id) {
+                Ok(true) | Err(_) => return false,
+                Ok(false) => {}
             }
         }
-        recovered
+        self.recover_one_settled_create(ports, task).await
     }
 
     /// Recover ONE `starting`/no-session task whose `create_session` intent already SETTLED (so
@@ -565,7 +577,10 @@ impl WorkService {
                     .as_ref()
                     .map_or(0, crate::task_lifecycle::runner_wait::plan_paused_ms);
                 let decision = initial_prompt_give_up(
-                    started,
+                    // The time a launch was held back by our own pace isn't the runner's.
+                    self.launches_held_back
+                        .last(&task_id)
+                        .map_or(started, |held_at| held_at.max(started)),
                     preparation,
                     preparing,
                     if preparing {
@@ -576,7 +591,10 @@ impl WorkService {
                 );
                 let (reason, detail) = match decision {
                     InitialPromptGiveUp::Wait => return false,
-                    InitialPromptGiveUp::Undeliverable => ("initial_prompt_undeliverable", None),
+                    InitialPromptGiveUp::Undeliverable => (
+                        "initial_prompt_undeliverable",
+                        Some(undeliverable_prompt_detail(paused.as_ref())),
+                    ),
                     InitialPromptGiveUp::PreparationStuck { preparing_for_ms } => (
                         WORKTREE_PREPARATION_STUCK,
                         Some(format!(
@@ -599,6 +617,7 @@ impl WorkService {
                             )
                             .await;
                         ports.forget_worktree_preparation(&task_id);
+                        self.launches_held_back.forget(&task_id);
                     }
                 }
                 return false;
