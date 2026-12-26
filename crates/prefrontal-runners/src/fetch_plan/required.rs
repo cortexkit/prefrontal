@@ -574,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn the_reason_of_a_refusal_is_its_message_without_the_advice() {
+    fn a_person_reads_only_the_reason_of_a_refusal() {
         for (reason, advice) in [
             (UnservedReason::NotAnswering, " Try again in a minute."),
             (UnservedReason::HookNotRun, ""),
@@ -585,7 +585,7 @@ mod tests {
                 .refusal();
             let text = Unserved::refusal_reason(&error);
             assert!(!text.contains("Try again"), "{text}");
-            assert_eq!(error.message, format!("{text}{advice}"));
+            assert_eq!(error.message, format!("{UNSERVED} {text}{advice}"));
         }
         let other =
             ErrorBody::new(UNSERVED_CODE, "Another reason.").with_detail(json!({"capability":TAG}));
