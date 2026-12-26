@@ -632,7 +632,7 @@ async fn escalated_hire_ask_decision_wait_counts_from_the_escalation() {
     // The decision-wait clock started before the hire asked, as on a store
     // that has been running for a while.
     store
-        .scan_user_notice_decision_wait(asked_at - HOUR, DELAY, &content)
+        .scan_user_notice_decision_wait(asked_at - HOUR, DELAY, &Default::default(), &content)
         .unwrap();
     let mut filed = question();
     filed["askedAt"] = json!(asked_at);
@@ -651,7 +651,7 @@ async fn escalated_hire_ask_decision_wait_counts_from_the_escalation() {
     let escalated = store.get(ASK).unwrap().unwrap();
     assert_eq!(escalated.recipient_kind.as_str(), "user");
     let raised = store
-        .scan_user_notice_decision_wait(now + 60_000, DELAY, &content)
+        .scan_user_notice_decision_wait(now + 60_000, DELAY, &Default::default(), &content)
         .unwrap();
     assert!(
         raised.is_empty(),
@@ -663,7 +663,7 @@ async fn escalated_hire_ask_decision_wait_counts_from_the_escalation() {
     );
     // Once the person has had it for the whole delay, the alert is due.
     let raised = store
-        .scan_user_notice_decision_wait(now + 60_000 + DELAY, DELAY, &content)
+        .scan_user_notice_decision_wait(now + 60_000 + DELAY, DELAY, &Default::default(), &content)
         .unwrap();
     assert_eq!(raised.len(), 1);
 }

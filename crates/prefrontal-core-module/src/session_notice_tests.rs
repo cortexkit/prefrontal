@@ -1188,7 +1188,7 @@ macro_rules! session_notice_manager_tests {
             async fn el_card_closed_while_its_delivery_is_sealed_is_never_pushed() {
                 for purpose in ["settled", "withdrawn"] {
                     let (_dir, rt, wire) = push_fixture();
-                    let gate = rt.ask_push_delivery_lock.lock().await;
+                    let gate = rt.push_gates.cards.lock().await;
                     let opening = {
                         let rt = Arc::clone(&rt);
                         tokio::spawn(async move {

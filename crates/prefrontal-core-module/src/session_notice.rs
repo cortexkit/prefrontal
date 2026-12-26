@@ -938,7 +938,7 @@ impl ManagerRuntime {
             return None;
         }
         let reached = prepared.devices().map(str::to_owned).collect();
-        let guard = self.ask_push_delivery_lock.lock().await;
+        let guard = self.push_gates.cards.lock().await;
         // Sealing can take seconds, and the card can close meanwhile. Its closing
         // notice found no delivery receipt then and skipped the retraction, so a
         // banner sent now would never be retracted. It can also open again, and

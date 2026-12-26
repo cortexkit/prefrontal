@@ -91,9 +91,11 @@ impl ManagerRuntime {
             )
             .await;
 
-        // The roster and vault reads can block. Fence the prepared retraction
-        // under the same gate as keyed updates before sending it to the phone.
-        let _guard = self.ask_push_delivery_lock.lock().await;
+        // The roster and vault reads can block, so the retraction is sealed before
+        // it takes the gate. A condition that is reported again removes the job.
+        // If that happens while the retraction is submitted, the new alert waits
+        // for the gate and reaches the phone after it.
+        let _guard = self.push_gates.notices.lock().await;
         if !self.store.say_retraction_is_current(job)? {
             return Ok(false);
         }

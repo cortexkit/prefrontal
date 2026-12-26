@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::{acknowledge, lab_phone, rig, Rig, Roster};
 use crate::callosum_consumer::{PushTargetsLookup, PushTargetsLookupFuture};
-use crate::push_sender::PushSubmission;
+use crate::push_sender::{PushFuture, PushKind, PushSubmission, PushTransport};
 use crate::say::Caller;
 use base64::Engine;
 use serde_json::{json, Value};
@@ -812,4 +812,80 @@ async fn a_failed_probe_read_is_not_reported_as_a_probe_refusal() {
 
     let retried = send(&rig, &scope, "probe-read", args, 101).await;
     assert_sent(&retried);
+}
+
+/// Records what is sent, and holds the first retraction until the test
+/// releases it.
+#[derive(Default)]
+struct HeldRetraction {
+    sent: Mutex<Vec<PushSubmission>>,
+    held: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+
+impl PushTransport for HeldRetraction {
+    fn submit<'a>(&'a self, submission: PushSubmission) -> PushFuture<'a, Value> {
+        let retraction = submission.kind == PushKind::Retraction;
+        self.sent.lock().unwrap().push(submission);
+        Box::pin(async move {
+            if retraction {
+                self.held.notify_one();
+                self.release.notified().await;
+            }
+            json!({"ok": true})
+        })
+    }
+}
+
+async fn wait_for_pushes(transport: &HeldRetraction, count: usize) {
+    for _ in 0..160 {
+        if transport.sent.lock().unwrap().len() >= count {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("expected {count} pushes");
+}
+
+/// A `say` is stored at once, even while a retraction for its key is on the way
+/// to the phone. Its alert still comes after that retraction, which would take
+/// it off the phone otherwise.
+#[tokio::test(start_paused = true)]
+async fn a_condition_reported_again_during_its_retraction_alerts_after_it() {
+    let (mut rig, scope) = fixture("say-reopened-in-flight").await;
+    let transport = Arc::new(HeldRetraction::default());
+    rig.manager
+        .configure_push_sender_transport_for_test(rig.roster.clone(), transport.clone());
+    let red = json!({"text":"The build is red", "key":"build", "level":"urgent"});
+    assert_sent(&send(&rig, &scope, "red", red.clone(), 100).await);
+    wait_for_pushes(&transport, 1).await;
+
+    let done = json!({"text":"The build is green", "key":"build", "done":true});
+    assert_sent(&send(&rig, &scope, "green", done, 10_000).await);
+    transport.held.notified().await;
+
+    let again = tokio::time::timeout(
+        Duration::from_secs(60),
+        send(&rig, &scope, "red-again", red, 20_000),
+    )
+    .await
+    .expect("say waited for the retraction's submission");
+    assert_sent(&again);
+    tokio::time::sleep(crate::say::push::KEY_QUIET * 3).await;
+    assert_eq!(transport.sent.lock().unwrap().len(), 2);
+    transport.release.notify_one();
+    wait_for_pushes(&transport, 3).await;
+
+    let sent = transport.sent.lock().unwrap();
+    let kinds: Vec<_> = sent.iter().map(|push| push.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            PushKind::AgentMessage,
+            PushKind::Retraction,
+            PushKind::AgentMessage
+        ]
+    );
+    let event = |push: &PushSubmission| super::plaintext(push)["eventAtMs"].as_i64().unwrap();
+    assert!(event(&sent[1]) < event(&sent[2]));
 }

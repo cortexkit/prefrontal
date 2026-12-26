@@ -288,12 +288,12 @@ async fn runner_head_own_ask_gets_placement_and_decision_wait() {
     };
     assert!(state
         .store
-        .scan_user_notice_decision_wait(asked_at, DELAY, &content)
+        .scan_user_notice_decision_wait(asked_at, DELAY, &Default::default(), &content)
         .unwrap()
         .is_empty());
     let raised = state
         .store
-        .scan_user_notice_decision_wait(asked_at + DELAY + 1, DELAY, &content)
+        .scan_user_notice_decision_wait(asked_at + DELAY + 1, DELAY, &Default::default(), &content)
         .unwrap();
     // The decision-wait notice finds the head from the stored attribution,
     // while the wire leaves a head's own ask without a lead.

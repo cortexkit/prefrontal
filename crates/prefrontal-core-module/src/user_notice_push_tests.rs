@@ -174,6 +174,84 @@ async fn system_decision_wait_runs_on_minute_gate_and_schedules_attention() {
     assert!(rig.transport.take().is_empty());
 }
 
+#[tokio::test]
+async fn quiet_hours_hold_reminders_about_overdue_questions_until_they_end() {
+    let rig = rig("system-decision-wait-quiet", &[("phone-a", "A")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let root = rig._dir.join("project");
+    crate::core_config::applied::fixtures::publish_process_project(
+        &root,
+        json!({"notices": {"quiet_hours": {"start": "12:00", "end": "13:00"}}}),
+    );
+    let today = chrono::Local::now().date_naive();
+    let at = |hour, minute| {
+        today
+            .and_hms_opt(hour, minute, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .unwrap()
+            .timestamp_millis()
+    };
+    let pass = async |hour, minute| {
+        rig.manager
+            .run_user_notice_push_pass_when_due(|| at(hour, minute))
+            .await
+    };
+    let reminder = |id: &str| {
+        rig.manager
+            .store
+            .get_user_notice_by_key("system", "system", &format!("decision_wait:{id}"))
+            .unwrap()
+    };
+    assert_eq!(pass(7, 0).await, 0);
+    let conn = rusqlite::Connection::open(rig._dir.join("store.sqlite")).unwrap();
+    conn.execute(
+        "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,
+            model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+         VALUES('head-a','runner','opencode','head-session',?1,'{}','{}','plan',1,1)",
+        [root.to_string_lossy()],
+    )
+    .unwrap();
+    for (id, asked_at) in [
+        ("ask_before", at(8, 50)),
+        ("ask_during", at(9, 30)),
+        ("ask_answered", at(9, 30)),
+    ] {
+        conn.execute(
+            "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at,head_agent_id)
+             VALUES(?1,'user','head-session','fixture',?2,'head-a')",
+            rusqlite::params![id, asked_at],
+        )
+        .unwrap();
+    }
+    // Another notice takes this hour's push, so the first reminder is raised
+    // before quiet hours but would be sent only during them.
+    notice(&rig, "agent-b", "job", "attention", "Backup", at(11, 30));
+    assert_eq!(pass(11, 30).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(pass(11, 55).await, 0);
+    assert!(reminder("ask_before").unwrap().resolved_at.is_none());
+
+    for (hour, minute) in [(12, 0), (12, 31), (12, 59)] {
+        assert_eq!(pass(hour, minute).await, 0, "{hour}:{minute}");
+    }
+    assert!(rig.transport.take().is_empty());
+    assert!(reminder("ask_during").is_none());
+    conn.execute(
+        "UPDATE ask_requests SET answered_at=?1 WHERE request_id='ask_answered'",
+        [at(12, 45)],
+    )
+    .unwrap();
+
+    assert_eq!(pass(13, 0).await, 1);
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(plaintext(&sent[0])["count"], 2);
+    assert!(reminder("ask_answered").is_none());
+    assert_eq!(pass(14, 30).await, 0);
+    assert!(rig.transport.take().is_empty());
+}
+
 #[test]
 fn system_decision_wait_config_is_validated_and_keeps_default() {
     let parse = crate::core_config::schema::parse_config_value;
@@ -1126,7 +1204,7 @@ async fn notice_sealing_runs_outside_the_push_gate() {
             _ = started.notified() => {}
         }
         assert!(
-            rig.manager.ask_push_delivery_lock.try_lock().is_ok(),
+            rig.manager.push_gates.notices.try_lock().is_ok(),
             "other pushes must not wait while a notice is sealed"
         );
         release.notify_one();

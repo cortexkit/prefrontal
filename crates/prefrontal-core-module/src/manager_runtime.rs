@@ -1224,7 +1224,7 @@ pub struct ManagerRuntime {
     pub(crate) confirmation_push_locks: Arc<crate::confirmation_push::ConfirmationPushLocks>,
     pub(crate) confirmation_push_redispatch_in_flight: Arc<AtomicBool>,
     pub(crate) sender_key_care_in_flight: Arc<AtomicBool>,
-    pub(crate) ask_push_delivery_lock: Arc<AsyncMutex<()>>,
+    pub(crate) push_gates: Arc<crate::push_gates::PushGates>,
     /// Set while a durable push redispatch pass runs, so cadence ticks never
     /// start a second one.
     pub(crate) push_redispatch_in_flight: Arc<AtomicBool>,
@@ -2697,7 +2697,7 @@ impl ManagerRuntime {
             confirmation_push_locks: Arc::default(),
             confirmation_push_redispatch_in_flight: Arc::default(),
             sender_key_care_in_flight: Arc::default(),
-            ask_push_delivery_lock: Arc::new(AsyncMutex::new(())),
+            push_gates: Arc::default(),
             push_redispatch_in_flight: Arc::new(AtomicBool::new(false)),
             ask_head_scope_reader: Arc::new(std::sync::RwLock::new(None)),
             web_search_plexus,
@@ -3453,7 +3453,7 @@ impl ManagerRuntime {
             log_skip(&prepared.no_submission_reason(&already_accepted).unwrap());
             return false;
         }
-        let _guard = self.ask_push_delivery_lock.lock().await;
+        let _guard = self.push_gates.room_mentions.lock().await;
         let Ok(accepted) = read_accepted() else {
             return false;
         };
@@ -3674,7 +3674,7 @@ impl ManagerRuntime {
             crate::push_sender::PushKind::Delivery | crate::push_sender::PushKind::ThreadUpdate
         );
         let guard = if delivery_key.is_some() || banner {
-            Some(self.ask_push_delivery_lock.lock().await)
+            Some(self.push_gates.questions.lock().await)
         } else {
             None
         };

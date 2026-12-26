@@ -186,7 +186,7 @@ impl ManagerRuntime {
             confirmation_push_locks: _,
             confirmation_push_redispatch_in_flight: _,
             sender_key_care_in_flight: _,
-            ask_push_delivery_lock: _,
+            push_gates: _,
             push_redispatch_in_flight: _,
             ask_head_scope_reader: _,
             web_search_plexus: _,

@@ -8,6 +8,8 @@ use crate::test_runtime::push_redispatch::{acknowledge, rig, target_of, Rig};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
+#[path = "push_gates_tests.rs"]
+mod push_gates_tests;
 #[path = "user_notice_push_tests.rs"]
 mod user_notice_tests;
 
@@ -1155,7 +1157,7 @@ async fn a_retry_of_a_card_that_opens_again_meanwhile_sends_only_the_newer_round
         let retry = crate::clock::now_ms() + 30_000;
         assert_eq!(due_at(&rig, retry), usize::from(has_receipt));
         let sealed = rig.vault.seals.load(Ordering::SeqCst);
-        let gate = rig.manager.ask_push_delivery_lock.lock().await;
+        let gate = rig.manager.push_gates.cards.lock().await;
         let reopen = async {
             // The retry has its push sealed and waits for the lock.
             while rig.vault.seals.load(Ordering::SeqCst) == sealed {
@@ -1546,4 +1548,35 @@ async fn lookup_retry_held_past_its_expiry_still_reaches_the_phone() {
     // The first check after the retry is due can also land late.
     assert_eq!(rig.manager.redispatch_due_pushes(1_245_000).await, 1);
     assert_eq!(ask_deliveries(&rig), 1);
+}
+
+/// A roster whose every read panics.
+#[derive(Default)]
+struct PanickingRoster(std::sync::atomic::AtomicUsize);
+
+impl crate::callosum_consumer::PushTargetsLookup for PanickingRoster {
+    fn read(&self) -> crate::callosum_consumer::PushTargetsLookupFuture<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        panic!("the paired phones can't be read");
+    }
+}
+
+#[tokio::test]
+async fn a_pass_that_panics_lets_the_next_one_run() {
+    let mut rig = rig("push-redispatch-panic", &[]).await;
+    let roster = Arc::new(PanickingRoster::default());
+    rig.manager
+        .configure_push_sender_transport_for_test(roster.clone(), rig.transport.clone());
+    let manager = Arc::new(rig.manager.clone());
+    for pass in 1..=2 {
+        manager.spawn_push_redispatch(crate::clock::now_ms());
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while manager.push_redispatch_in_flight.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("a pass that panicked still counts as running");
+        assert_eq!(roster.0.load(Ordering::SeqCst), pass);
+    }
 }

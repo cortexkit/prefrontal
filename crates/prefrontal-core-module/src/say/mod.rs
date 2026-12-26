@@ -508,15 +508,12 @@ impl ManagerRuntime {
                 "say: message record not stored for the apps; they draw the message from the call's text without its quote or media"
             );
         }
-        if display.level != MessageLevel::Chat || input.done {
-            // A keyed update cannot overtake a banner that is being sealed.
-            let _guard = self.ask_push_delivery_lock.lock().await;
-            if self
+        if (display.level != MessageLevel::Chat || input.done)
+            && self
                 .deliver_say_notice(caller, agent, id, &input.text, &display, now)
                 .is_err()
-            {
-                return refused(SayError::NoticeFailed);
-            }
+        {
+            return refused(SayError::NoticeFailed);
         }
         if let Some((module, mid, send_id)) = voice {
             let mut args = json!({

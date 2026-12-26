@@ -20,6 +20,7 @@ use prefrontal_core::ask::types::AskRecipientKind;
 
 use crate::manager_runtime::ManagerRuntime;
 use crate::push_sender::PushKind;
+use crate::schedule_driver_contract::SingleFlightRelease;
 
 /// Due receipts handled in one pass; the rest wait for the next tick.
 const DUE_BATCH: usize = 64;
@@ -60,13 +61,12 @@ impl ManagerRuntime {
         if self.push_redispatch_in_flight.swap(true, Ordering::SeqCst) {
             return;
         }
+        let release = SingleFlightRelease::new(Arc::clone(&self.push_redispatch_in_flight));
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
+            let _release = release;
             runtime.refresh_whether_a_phone_rings(now).await;
             runtime.redispatch_due_pushes(now).await;
-            runtime
-                .push_redispatch_in_flight
-                .store(false, Ordering::SeqCst);
         });
     }
 

@@ -327,13 +327,23 @@ fn seeded_copy_system_scans_write_one_condition_per_transaction() {
         let store = crate::open_migrated_for_tests(&descriptor).unwrap();
         super::super::MAX_HOLD.with(|max| max.set(std::time::Duration::ZERO));
         assert!(store
-            .scan_user_notice_decision_wait(0, 180 * 60_000, &content("attention"))
+            .scan_user_notice_decision_wait(
+                0,
+                180 * 60_000,
+                &Default::default(),
+                &content("attention")
+            )
             .unwrap()
             .is_empty());
         super::super::WRITES.with(|writes| writes.set(0));
         assert_eq!(
             store
-                .scan_user_notice_decision_wait(31 * DAY, 180 * 60_000, &content("attention"))
+                .scan_user_notice_decision_wait(
+                    31 * DAY,
+                    180 * 60_000,
+                    &Default::default(),
+                    &content("attention")
+                )
                 .unwrap()
                 .len(),
             20

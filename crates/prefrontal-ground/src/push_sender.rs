@@ -1135,9 +1135,15 @@ fn sanitize_notification_text(value: &str) -> String {
     }
 }
 
+/// How many submissions may run at once. Each family of alerts sends one at a
+/// time, so the rest stays free for confirmations and replies on reviews while
+/// every family waits for a slow answer.
+const MAX_SUBMISSIONS: usize = 8;
+
 /// Encrypt pointer-only asks locally; only Callosum may submit them to APNs.
 pub struct PushSender<T> {
     transport: T,
+    submissions: tokio::sync::Semaphore,
     targets_lookup: Arc<dyn PushTargetsLookup>,
     authority: Arc<dyn PushSealAuthority>,
     skipped_targets: Mutex<BoundedSet<(String, String)>>,
@@ -1183,6 +1189,7 @@ where
     ) -> Self {
         Self {
             transport,
+            submissions: tokio::sync::Semaphore::new(MAX_SUBMISSIONS),
             targets_lookup,
             authority,
             skipped_targets: Mutex::new(BoundedSet::default()),
@@ -1193,6 +1200,15 @@ where
             review_reply_pushes: Mutex::new(std::collections::HashMap::new()),
             review_reply_generation: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    async fn submit(&self, submission: PushSubmission) -> serde_json::Value {
+        let _permit = self
+            .submissions
+            .acquire()
+            .await
+            .expect("the submissions semaphore is never closed");
+        self.transport.submit(submission).await
     }
 
     /// Where this sender reads the paired phones.
@@ -2020,7 +2036,7 @@ where
         use ConfirmationSubmitOutcome::*;
 
         let version_3 = submission.is_version_3();
-        let reply = self.transport.submit(submission).await;
+        let reply = self.submit(submission).await;
         let code = push_reply_code(&reply);
         if version_3 && refuses_version_3(&reply) {
             self.authority.version_3_answered(device, true);
@@ -2099,7 +2115,7 @@ where
                 submission,
             } = send;
             let version_3 = submission.is_version_3();
-            let Ok(reply) = pulse.supervise(self.transport.submit(submission)).await else {
+            let Ok(reply) = pulse.supervise(self.submit(submission)).await else {
                 break;
             };
             let mut outcome = decode_push_reply(&reply);

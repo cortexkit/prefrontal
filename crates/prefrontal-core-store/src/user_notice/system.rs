@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use super::*;
 
 pub(crate) mod head_delivery_refusals;
@@ -449,6 +451,24 @@ fn head_pending() -> String {
     )
 }
 
+/// Whether quiet hours keep back the reminder for a question of `head`. A reminder
+/// that was raised before they began, but not sent yet, is kept back as well: the
+/// hourly send would ring during them. Its question raises it anew when they end.
+fn held_by_quiet_hours(
+    head: &str,
+    reminder: Option<&UserNotice>,
+    quiet_heads: &HashSet<String>,
+) -> bool {
+    quiet_heads.contains(head)
+        && reminder
+            .filter(|row| row.resolved_at.is_none())
+            .is_none_or(|row| {
+                row.state == "unread"
+                    && row.expired_at.is_none()
+                    && row.last_pushed_severity.is_none()
+            })
+}
+
 impl AlfonsoCoreStore {
     pub fn raise_remote_head_retirement_breaker(&self, now: i64) -> Result<(), CoreStoreError> {
         let content = UserNoticeContent {
@@ -499,12 +519,37 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The heads with a question that has waited longer than `delay_ms`, each with
+    /// the project folder it runs in, if it is bound to one.
+    pub fn heads_with_overdue_questions(
+        &self,
+        now: i64,
+        delay_ms: i64,
+    ) -> Result<Vec<(String, Option<String>)>, CoreStoreError> {
+        self.with_read(|conn| {
+            let mut q = conn.prepare_cached(&format!(
+                "SELECT DISTINCT a.head_agent_id,
+                   (SELECT b.project_root FROM runner_head_binding b WHERE b.agent_id=a.head_agent_id)
+                 FROM ask_requests a WHERE {} AND {PERSON_WAIT_SINCE}<?1",
+                head_pending()
+            ))?;
+            let heads = q
+                .query_map([now.saturating_sub(delay_ms)], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?
+                .collect();
+            heads
+        })
+    }
+
     /// Discovery never takes the writer. Each changed condition is rechecked in
-    /// its own short transaction, including its persisted notice edge.
+    /// its own short transaction, including its persisted notice edge. No reminder
+    /// is raised for the `quiet_heads`, whose project has quiet hours at `now`.
     pub fn scan_user_notice_decision_wait(
         &self,
         now: i64,
         delay_ms: i64,
+        quiet_heads: &HashSet<String>,
         content: &UserNoticeContent,
     ) -> Result<Vec<i64>, CoreStoreError> {
         let started = self.user_notice_decision_wait_start(now)?;
@@ -535,7 +580,7 @@ impl AlfonsoCoreStore {
                 let open = row.as_ref().is_some_and(|row| row.resolved_at.is_none());
                 let holds =
                     decision_head(conn, &id, cutoff, if open { None } else { raise_after })?
-                        .is_some();
+                        .is_some_and(|head| !held_by_quiet_hours(&head, row.as_ref(), quiet_heads));
                 if holds != open {
                     changed.push(id);
                 }
@@ -549,9 +594,10 @@ impl AlfonsoCoreStore {
                 let _timer = WriteTimer(std::time::Instant::now());
                 let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
                 let key = SystemNoticePrefix::DecisionWait.key(&id);
-                let open = get_by_key_conn(&tx, "system", "system", &key)?
-                    .is_some_and(|row| row.resolved_at.is_none());
-                let head = decision_head(&tx, &id, cutoff, if open { None } else { raise_after })?;
+                let row = get_by_key_conn(&tx, "system", "system", &key)?;
+                let open = row.as_ref().is_some_and(|row| row.resolved_at.is_none());
+                let head = decision_head(&tx, &id, cutoff, if open { None } else { raise_after })?
+                    .filter(|head| !held_by_quiet_hours(head, row.as_ref(), quiet_heads));
                 let filled = match &head {
                     Some(head) => {
                         let question: Option<String> = tx.query_row(

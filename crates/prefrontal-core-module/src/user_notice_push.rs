@@ -1,6 +1,6 @@
 use super::{now_ms, ManagerRuntime};
 use crate::push_sender::{DeviceFilter, PushKind, PushResult};
-use prefrontal_core_store::user_notice::UserNoticePush;
+use prefrontal_core_store::{user_notice::UserNoticePush, CoreStoreError};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
@@ -107,13 +107,7 @@ impl ManagerRuntime {
         args: &Value,
         clock: impl Fn() -> i64,
     ) -> Result<Value, subc_protocol::ErrorBody> {
-        // A keyed notice can reopen a condition while a say retraction is being prepared.
-        let reply = if args["action"] == "send" && args["key"].is_string() {
-            let _guard = self.ask_push_delivery_lock.lock().await;
-            crate::notify::call(&self.store, scope, args, &clock)?
-        } else {
-            crate::notify::call(&self.store, scope, args, &clock)?
-        };
+        let reply = crate::notify::call(&self.store, scope, args, &clock)?;
         if args["action"] == "send" {
             if let Some(id) = reply["id"].as_i64() {
                 self.after_user_notice_send(id, clock()).await;
@@ -181,10 +175,14 @@ impl ManagerRuntime {
             key: None,
             attachments: None,
         };
-        if let Err(error) = self
-            .store
-            .scan_user_notice_decision_wait(now, delay, &decision_content)
-        {
+        let scan = match self.heads_in_quiet_hours(now, delay).await {
+            Ok(quiet) => {
+                self.store
+                    .scan_user_notice_decision_wait(now, delay, &quiet, &decision_content)
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = scan {
             eprintln!("[notice] decision-wait scan failed: {error}");
         }
         if let Err(error) = self.scan_user_notice_outages(now) {
@@ -259,6 +257,38 @@ impl ManagerRuntime {
 
     pub(crate) async fn recover_user_notice_pushes(&self, now: i64) -> usize {
         self.run_user_notice_push_pass_when_due(|| now).await
+    }
+
+    /// The heads with an overdue question whose project has quiet hours at `now`.
+    /// A project whose settings can't be read counts as quiet until they can.
+    async fn heads_in_quiet_hours(
+        &self,
+        now: i64,
+        delay: i64,
+    ) -> Result<HashSet<String>, CoreStoreError> {
+        let mut quiet = HashSet::new();
+        for (head, project_root) in self.store.heads_with_overdue_questions(now, delay)? {
+            // Without a project folder, only the person's own settings apply.
+            let root = project_root.unwrap_or_default();
+            let settings = if root.is_empty() {
+                Ok(())
+            } else {
+                let root = std::path::Path::new(&root);
+                self.core_ctx.core_config.ensure_root(root).await
+            };
+            let held = settings
+                .map_err(|refusal| refusal.message())
+                .and_then(|()| super::merged_quiet_hours_for_directory(&root))
+                .and_then(|hours| super::quiet_hours_contains_now(now, hours.as_ref()))
+                .unwrap_or_else(|error| {
+                    eprintln!("[notice] reminders for {head} wait: {error}");
+                    true
+                });
+            if held {
+                quiet.insert(head);
+            }
+        }
+        Ok(quiet)
     }
 
     fn scan_user_notice_outages(
@@ -413,7 +443,8 @@ impl ManagerRuntime {
                     .1
             };
             if !push_to_phone {
-                let _guard = self.ask_push_delivery_lock.lock().await;
+                // Nothing is submitted, so this doesn't wait for the gate. Two
+                // passes at once leave at worst a second desktop receipt.
                 if only.is_none()
                     && self
                         .store
@@ -476,7 +507,7 @@ impl ManagerRuntime {
                 // eligible for recovery and its pending retries stay due.
                 return None;
             }
-            let _guard = self.ask_push_delivery_lock.lock().await;
+            let _guard = self.push_gates.notices.lock().await;
             // Sealing can wait on the vault. Recheck lifecycle, severity and
             // mutes before submitting, and seal again if a send changed the text.
             let Some(current) = read_push()? else {

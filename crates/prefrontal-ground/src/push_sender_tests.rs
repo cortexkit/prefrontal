@@ -2762,3 +2762,67 @@ fn collect_sealed_texts(value: &Value, texts: &mut Vec<Value>) {
         _ => {}
     }
 }
+
+/// Counts how many submissions are under way at once.
+#[derive(Default)]
+struct CountingTransport {
+    running: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+}
+
+impl PushTransport for CountingTransport {
+    fn submit<'a>(&'a self, _submission: PushSubmission) -> PushFuture<'a, Value> {
+        use std::sync::atomic::Ordering::SeqCst;
+        Box::pin(async {
+            let running = self.running.fetch_add(1, SeqCst) + 1;
+            self.most.fetch_max(running, SeqCst);
+            tokio::task::yield_now().await;
+            self.running.fetch_sub(1, SeqCst);
+            json!({"ok":true})
+        })
+    }
+}
+
+#[tokio::test]
+async fn submissions_of_all_alerts_share_one_bound() {
+    let sender = PushSender::new(
+        CountingTransport::default(),
+        Arc::new(StaticLookup {
+            result: ready_read(),
+            machine_id: None,
+        }),
+    );
+    let mut pushes = Vec::new();
+    for post_seq in 0..2 * MAX_SUBMISSIONS as i64 {
+        let mention = PlannedRoomMentionPush {
+            room_id: "rm_release".into(),
+            room_title: "Release".into(),
+            post_seq,
+            post_text: "@operator".into(),
+            author_agent_id: None,
+            author_name: "Host".into(),
+            event_at_ms: 1_000,
+            reason: None,
+        };
+        pushes.push(
+            sender
+                .prepare_room_mention(&mention, 1_000, DeviceFilter::default())
+                .await,
+        );
+    }
+    let accepted = HashSet::new();
+    let sent = futures_util::future::join_all(
+        pushes
+            .into_iter()
+            .map(|push| sender.deliver(push, 1_000, &accepted)),
+    )
+    .await;
+    assert!(sent.iter().all(|results| results[0].apns_status == "200"));
+    assert_eq!(
+        sender
+            .transport
+            .most
+            .load(std::sync::atomic::Ordering::SeqCst),
+        MAX_SUBMISSIONS
+    );
+}
