@@ -319,9 +319,17 @@ fn fast_forward_campaign_branch(
         ), "it is checked out in more than one worktree".into()));
     }
     if let Some(checkout) = checkouts.first() {
+        // Without --no-overwrite-ignore, Git silently replaces an ignored file, such as a
+        // private config, when the upstream has begun to track a file of that name.
         let update = campaign_internal_git_output(
             checkout,
-            &["merge", "--ff-only", "--no-edit", &upstream.sha],
+            &[
+                "merge",
+                "--ff-only",
+                "--no-edit",
+                "--no-overwrite-ignore",
+                &upstream.sha,
+            ],
         )?;
         if !update.status.success() {
             return Err(Unrefreshed::new("integration_ref_checkout_update_failed", format!(

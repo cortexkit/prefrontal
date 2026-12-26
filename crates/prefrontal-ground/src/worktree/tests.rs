@@ -6247,25 +6247,34 @@ fn campaign_fire_refuses_a_branch_reserved_by_a_detached_rebase() {
 
 #[test]
 fn campaign_fire_refuses_untracked_overwrite_without_checkout_changes() {
-    let (local, remote, old, _) = campaign_upstream_fixture();
-    fixture_commit(&remote, "incoming.txt", "upstream addition\n");
-    std::fs::write(local.join("incoming.txt"), "owner's untracked file\n").unwrap();
-    let tree = fixture_git(&local, &["write-tree"]);
-    let status = fixture_git(&local, &["status", "--porcelain"]);
-    let error = prepare_campaign_integration_branch(local.to_str().unwrap(), "main").unwrap_err();
-    assert_eq!(error.code, "integration_ref_checkout_update_failed");
-    assert!(error.message.contains("incoming.txt"), "{error}");
-    assert_eq!(fixture_git(&local, &["rev-parse", "main"]), old);
-    assert_eq!(fixture_git(&local, &["write-tree"]), tree);
-    assert_eq!(fixture_git(&local, &["status", "--porcelain"]), status);
-    assert_eq!(
-        std::fs::read_to_string(local.join("README.md")).unwrap(),
-        "hello\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(local.join("incoming.txt")).unwrap(),
-        "owner's untracked file\n"
-    );
+    for ignored in [false, true] {
+        let (local, remote, old, _) = campaign_upstream_fixture();
+        fixture_commit(&remote, "incoming.txt", "upstream addition\n");
+        if ignored {
+            let exclude = local.join(".git/info/exclude");
+            std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+            std::fs::write(&exclude, "incoming.txt\n").unwrap();
+        }
+        std::fs::write(local.join("incoming.txt"), "owner's own file\n").unwrap();
+        let tree = fixture_git(&local, &["write-tree"]);
+        let status = fixture_git(&local, &["status", "--porcelain"]);
+        let error =
+            prepare_campaign_integration_branch(local.to_str().unwrap(), "main").unwrap_err();
+        assert_eq!(error.code, "integration_ref_checkout_update_failed");
+        assert!(error.message.contains("incoming.txt"), "{error}");
+        assert_eq!(fixture_git(&local, &["rev-parse", "main"]), old);
+        assert_eq!(fixture_git(&local, &["write-tree"]), tree);
+        assert_eq!(fixture_git(&local, &["status", "--porcelain"]), status);
+        assert_eq!(
+            std::fs::read_to_string(local.join("README.md")).unwrap(),
+            "hello\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(local.join("incoming.txt")).unwrap(),
+            "owner's own file\n",
+            "ignored: {ignored}"
+        );
+    }
 }
 
 #[test]
