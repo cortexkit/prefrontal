@@ -1103,6 +1103,11 @@ mod campaign_owner_prompt {
             register_owner_head(&store);
             store.record(&input).unwrap();
         }
+        // Such a question only counts while its campaign goes on.
+        store.with_board_write_for_test(|conn| conn.execute(
+            "INSERT INTO campaign(campaign_id,phase,created_at,updated_at) VALUES(?1,'gather',?2,?2)",
+            rusqlite::params![CAMPAIGN, AT],
+        )).unwrap();
         let answer = "continue with the seats available";
         let unseen = prompt_text_through_work(&store, &first, OWNER, answer).await;
         assert!(unseen.contains(&format!("Not taken as an answer: ask {first}")), "{unseen}");

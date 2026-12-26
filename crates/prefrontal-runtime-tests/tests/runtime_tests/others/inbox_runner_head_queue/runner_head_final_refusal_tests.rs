@@ -1139,16 +1139,23 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
                 ItemState::Pending,
                 "{code} {in_queue:?}"
             );
-            scan_refusals(&f, 300_010);
+            // A missing sign-in is told at once, and an unknown model when the message is
+            // refused again after five minutes.
+            if notice(&f, "head").is_none() {
+                assert_eq!(code, "model_unknown", "{in_queue:?}");
+                let later = retry_at(&f, &item).max(300_010);
+                send_at(&f, &clock, "head", later).await.unwrap();
+            }
             let shown = notice(&f, "head")
                 .unwrap_or_else(|| panic!("{code} {in_queue:?}: streak {:?}", streak(&f, "head")));
             notices.push((shown.title, shown.body));
 
-            f.store.inbox_supply_changed(300_020).unwrap();
+            let supplied = clock.load(std::sync::atomic::Ordering::SeqCst).max(300_020);
+            f.store.inbox_supply_changed(supplied).unwrap();
             *sender.reply.lock().unwrap() = Ok(
                 json!({"state":"active","run_id":"later","delivered":{"as":"turn","ref":"later"}}),
             );
-            let again = retry_at(&f, &item).max(300_020);
+            let again = retry_at(&f, &item).max(supplied);
             send_at(&f, &clock, "head", again).await.unwrap();
             assert_eq!(
                 f.item(&item).state,
