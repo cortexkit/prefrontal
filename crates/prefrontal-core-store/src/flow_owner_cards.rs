@@ -1,6 +1,8 @@
-//! File a move notice for a local head without attributing it to a single flow.
+//! File what Automations says about a local head's approval cards, without attributing it to a
+//! single flow.
 use crate::inbox::{CoreNoticeOutcome, InboxTarget, HEAD_ROLE_SQL};
 use crate::{AlfonsoCoreStore, CoreStoreError};
+use cortexkit_role_agent_inbox::post::Attention;
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::json;
 
@@ -59,6 +61,7 @@ impl AlfonsoCoreStore {
         notice_id: &str,
         agent_id: &str,
         text: String,
+        attention: Attention,
         now: i64,
     ) -> Result<OwnerCardsOutcome, CoreStoreError> {
         self.with_conn(|conn| {
@@ -90,15 +93,16 @@ impl AlfonsoCoreStore {
                 text,
                 r#"flow(action="list")"#.into(),
                 source,
+                attention,
                 now,
             )?;
             match result {
                 CoreNoticeOutcome::Inserted { .. } => {}
                 CoreNoticeOutcome::Refused { code } => {
-                    return Ok(OwnerCardsOutcome::InboxRefused(code))
+                    return Ok(OwnerCardsOutcome::InboxRefused(code));
                 }
                 CoreNoticeOutcome::Unresolved { reason } => {
-                    return Ok(OwnerCardsOutcome::InboxRefused(reason.into()))
+                    return Ok(OwnerCardsOutcome::InboxRefused(reason.into()));
                 }
             }
             tx.execute(

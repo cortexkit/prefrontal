@@ -290,6 +290,65 @@ async fn flow_owner_cards_renders_all_reasons_and_tolerates_added_fields() {
     }
 }
 
+/// The answer to an automation's card waits for the agent's next wake instead of opening one.
+#[tokio::test]
+async fn an_answer_to_an_automations_card_rides_along() {
+    let fixture = Fixture::new();
+    fixture.add_agent(CARDS_AGENT);
+    let readers = fixture.readers();
+    for (kind, reason, expected) in [
+        (
+            "approved",
+            None,
+            "The user approved your automation \"Disk watch\"; it runs now.",
+        ),
+        (
+            "approved",
+            Some("paused"),
+            "The user approved your automation \"Disk watch\". It's paused and runs once it's resumed.",
+        ),
+        (
+            "declined",
+            None,
+            "The user declined your automation \"Disk watch\". It stays off; if they want it after all, install a new version of it.",
+        ),
+        (
+            "declined",
+            Some("key_missing"),
+            "Your automation \"Disk watch\" stays off, because the key it needs wasn't approved.",
+        ),
+        (
+            "card_ended",
+            None,
+            "The approval card of your automation \"Disk watch\" ended without an answer. Install it again to ask the user once more.",
+        ),
+    ] {
+        let mut flow = json!({"flow_id": "disk-watch", "title": "Disk watch"});
+        if let Some(reason) = reason {
+            flow["reason"] = json!(reason);
+        }
+        let id = format!("{CARDS_AGENT}:card-{}:{kind}", reason.unwrap_or("plain"));
+        let request = json!({
+            "notice_id": id, "agent_id": CARDS_AGENT, "kind": kind, "at_ms": 1000, "flows": [flow],
+        });
+        let body = canonical_body_bytes(&request).unwrap();
+        assert_eq!(
+            deliver(&readers, "basal", FLOW_OWNER_CARDS, &body).await,
+            "ack"
+        );
+        let item = fixture
+            .pending(CARDS_AGENT)
+            .into_iter()
+            .find(|item| item.source["notice_id"] == id)
+            .unwrap();
+        assert_notice(&item, expected);
+        assert_eq!(
+            item.notice.attention,
+            cortexkit_role_agent_inbox::post::Attention::Ride
+        );
+    }
+}
+
 #[tokio::test]
 async fn flow_owner_cards_retries_until_the_head_is_local_and_dedupes_across_restart() {
     use prefrontal_core_store::entorhinal_residence::EntorhinalResidence;

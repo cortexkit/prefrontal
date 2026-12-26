@@ -326,6 +326,7 @@ pub(crate) fn insert_flow_digest_conn(
 /// File one flow owner notice (health, install receipt or policy notice).
 /// A refusal never fails the producer: it is logged and counted, and the
 /// producer commits without the item.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn insert_owner_notice_tx(
     tx: &Transaction,
     target: &InboxTarget,
@@ -334,6 +335,7 @@ pub(crate) fn insert_owner_notice_tx(
     text: String,
     read_more: String,
     source: Value,
+    attention: Attention,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
     let mut slots = serde_json::Map::new();
@@ -350,7 +352,7 @@ pub(crate) fn insert_owner_notice_tx(
             template: Some("flow_owner_notice.health.v1"),
             slots,
             replace_key,
-            attention: Attention::Wake,
+            attention,
         },
         now,
     )
@@ -384,6 +386,7 @@ pub(crate) fn insert_flow_owner_health_conn(
         bound_text(&full, &read_more),
         read_more,
         source,
+        Attention::Wake,
         now,
     )? {
         CoreNoticeOutcome::Inserted { item_id, .. } => Ok(Some(item_id)),
@@ -1311,6 +1314,7 @@ impl AlfonsoCoreStore {
                 bound_text(&strip_legacy_envelope(&text), &read_more),
                 read_more,
                 source,
+                Attention::Wake,
                 now,
             )?;
             tx.commit()?;
