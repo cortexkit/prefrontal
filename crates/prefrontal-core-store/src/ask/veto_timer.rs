@@ -86,6 +86,16 @@ struct VetoPage {
     next: Option<(i64, i64)>,
 }
 
+/// A countdown starts when the question is asked, changed or passed on to the person,
+/// whichever came last. A form that was reopened counts from its new round.
+pub(super) fn countdown_started(conn: &Connection, id: &str) -> rusqlite::Result<i64> {
+    conn.prepare_cached(
+        "SELECT MAX(asked_at,COALESCE(updated_at,asked_at),COALESCE(escalated_at,asked_at))
+         FROM ask_requests WHERE request_id=?1",
+    )?
+    .query_row([id], |row| row.get(0))
+}
+
 impl AlfonsoCoreStore {
     pub fn ask_timer_suspended(&self, request_id: &str) -> Result<bool, AskStoreError> {
         self.with_read(|conn| timer_suspended(conn, request_id))
@@ -162,7 +172,9 @@ impl AlfonsoCoreStore {
             let tx = crate::board_generations::transaction(conn)?;
             let open = tx
                 .prepare(&USER_VETO_DEADLINE.sql(&tx, DUE_USER_VETOES_SQL)?)?
-                .query_map(params![i64::MAX, None::<i64>, None::<i64>], |row| row.get(0))?
+                .query_map(params![i64::MAX, None::<i64>, None::<i64>], |row| {
+                    row.get(0)
+                })?
                 .collect::<rusqlite::Result<Vec<String>>>()?;
             let mut restarted = Vec::new();
             for id in open {
@@ -174,14 +186,7 @@ impl AlfonsoCoreStore {
                 let Some(deadline) = policy.take_deadline() else {
                     continue;
                 };
-                // The countdown started when the question was asked, changed or passed on to
-                // the person, whichever came last.
-                let started: i64 = tx.query_row(
-                    "SELECT MAX(asked_at,COALESCE(updated_at,asked_at),COALESCE(escalated_at,asked_at))
-                     FROM ask_requests WHERE request_id=?1",
-                    [&id],
-                    |row| row.get(0),
-                )?;
+                let started = countdown_started(&tx, &id)?;
                 policy.set_deadline(now.saturating_add(deadline.saturating_sub(started).max(0)));
                 policy.write(&tx, &id)?;
                 tx.execute(

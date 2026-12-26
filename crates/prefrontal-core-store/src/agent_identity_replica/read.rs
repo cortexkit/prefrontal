@@ -1,7 +1,34 @@
 use super::{invalid, CutoverState, Placement, PlacementSnapshot};
-use crate::agent_registry::AgentRow;
+use crate::{agent_registry::AgentRow, AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::Value;
+
+impl AlfonsoCoreStore {
+    /// When Fonsos and Projects last answered. It is asked again every half minute, so after a
+    /// start this is about when core ran last, unless that module was gone before.
+    pub fn last_heard_from_projects(&self) -> Result<Option<i64>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT last_success_ms FROM agent_identity_replica_state WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_last_heard_from_projects_for_test(&self, at: i64) {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE agent_identity_replica_state SET last_success_ms=?1 WHERE singleton=1",
+                [at],
+            )
+        })
+        .unwrap();
+    }
+}
 
 pub(crate) fn query_cutover_state(
     c: &Connection,

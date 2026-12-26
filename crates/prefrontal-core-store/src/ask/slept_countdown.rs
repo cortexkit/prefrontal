@@ -8,7 +8,9 @@ use super::{
     err,
     keep_for_later::UNSETTLED_SQL,
     stored_policy::StoredPolicy,
-    veto_timer::{resting_since, DUE_USER_VETOES_SQL, MIN_COUNTDOWN_AFTER_REST_MS},
+    veto_timer::{
+        countdown_started, resting_since, DUE_USER_VETOES_SQL, MIN_COUNTDOWN_AFTER_REST_MS,
+    },
     CountdownClock,
 };
 use crate::{startup_indexes::USER_VETO_DEADLINE, AlfonsoCoreStore};
@@ -24,7 +26,7 @@ const SHORTEST_SLEEP_MS: i64 = 2 * 60_000;
 pub struct RunningCountdown {
     pub request_id: String,
     pub deadline: i64,
-    asked_at: i64,
+    started: i64,
     resting_since: Option<i64>,
 }
 
@@ -36,10 +38,10 @@ impl RunningCountdown {
         for &(from, woke) in sleeps {
             // While the person waits for a reply the countdown rests anyway, and the reply gives
             // it the time that was left when they asked.
-            if woke <= self.asked_at || self.resting_since.is_some_and(|since| woke > since) {
+            if woke <= self.started || self.resting_since.is_some_and(|since| woke > since) {
                 continue;
             }
-            let left = (clock.left)(from.max(self.asked_at), deadline.unwrap_or(self.deadline));
+            let left = (clock.left)(from.max(self.started), deadline.unwrap_or(self.deadline));
             deadline = Some((clock.end)(woke, left.max(MIN_COUNTDOWN_AFTER_REST_MS)));
         }
         deadline.filter(|deadline| *deadline != self.deadline)
@@ -80,17 +82,17 @@ impl AlfonsoCoreStore {
             let rows = conn
                 .prepare_cached(&sql)?
                 .query_map(params![i64::MAX, None::<i64>, None::<i64>], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(2)?))
+                    row.get::<_, String>(0)
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut running = Vec::with_capacity(rows.len());
-            for (request_id, asked_at) in rows {
+            for request_id in rows {
                 let Some(deadline) = StoredPolicy::read(conn, &request_id)?.take_deadline() else {
                     continue;
                 };
                 running.push(RunningCountdown {
                     deadline,
-                    asked_at,
+                    started: countdown_started(conn, &request_id)?,
                     resting_since: resting_since(conn, &request_id)?,
                     request_id,
                 });

@@ -71,6 +71,12 @@ impl AwakeTime {
                 .map(|stored| (Some(stored.last_pass), stored.sleeps))
                 .unwrap_or_default(),
         };
+        // A version that kept no last pass still noted when it last heard from Fonsos and
+        // Projects, which it asked every half minute.
+        let last_pass = last_pass.or_else(|| {
+            let heard = store.last_heard_from_projects().ok().flatten()?;
+            Some(sleeps.last().map_or(heard, |&(_, woke)| heard.max(woke)))
+        });
         Self {
             state: Mutex::new(State {
                 started: None,
@@ -81,9 +87,9 @@ impl AwakeTime {
         }
     }
 
-    /// Call once when core starts. A store without a last pass comes from a version that didn't
-    /// keep one, so nobody knows since when core was stopped. All time since the last known sleep
-    /// then counts as sleep, because a limit may be a little longer but must not end early.
+    /// Call once when core starts. Without a last pass nobody knows since when core was stopped.
+    /// All time since the last known sleep then counts as sleep, because a limit may be longer
+    /// but must not end early.
     pub fn note_start(&self, store: &AlfonsoCoreStore, now: i64) {
         {
             let mut state = self.state();
@@ -288,6 +294,18 @@ mod tests {
             next.note_start(&store, started + 2 * MINUTE);
             assert_eq!(next.awake_between(started, started + 2 * MINUTE), 0);
         }
+    }
+
+    #[test]
+    fn the_last_answer_from_projects_says_when_an_earlier_version_stopped() {
+        let scratch = ScratchDir::new("awake-time-heard");
+        let store = store(&scratch);
+        store.set_last_heard_from_projects_for_test(T);
+        let started = T + 20 * MINUTE;
+        let awake = AwakeTime::load(&store);
+        awake.note_start(&store, started);
+        assert_eq!(awake.sleeps(started), [(T, started)]);
+        assert_eq!(awake.awake_between(T - HOUR, started), HOUR);
     }
 
     /// The passes over the inbox and the reviews run again after a change of the settings, which

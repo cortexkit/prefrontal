@@ -494,6 +494,10 @@ impl State {
         // of settlements, even on the first pass after core restarts.
         let mut since = now.saturating_sub(SETTLEMENT_WINDOW_MS);
         for (from, to) in AwakeTime::load(store).sleeps(now).into_iter().rev() {
+            // Nobody knows how long this one was, and all old work must not come back for it.
+            if from == 0 {
+                continue;
+            }
             let to = to.min(now);
             if to > since {
                 since = since.saturating_sub(to.saturating_sub(from).max(0));
