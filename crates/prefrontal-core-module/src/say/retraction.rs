@@ -111,7 +111,7 @@ impl ManagerRuntime {
             retry(job.only_devices.as_ref(), 0)?;
             return Ok(false);
         }
-        let mut devices = BTreeSet::new();
+        let mut devices: BTreeSet<String> = prepared.left_out().iter().cloned().collect();
         let mut least_ms = 0;
         let mut accepted = false;
         for result in self

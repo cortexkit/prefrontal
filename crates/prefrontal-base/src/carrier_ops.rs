@@ -214,19 +214,15 @@ pub fn is_worker_launch_operation(operation: &str) -> bool {
     operation == "manager.launch"
 }
 
-/// Admit using only the daemon-attested bind principal and scope stamp, never a
-/// principal claimed in params. Unscoped host-plugin calls retain their
-/// existing per-session principal selection.
-pub fn check(
+/// The operations that name their carrier themselves, with or without a scope.
+pub fn check_own_rules(
     principal: Option<&Principal>,
     stamp: Option<&ScopeStamp>,
-    rendering_carriers: &[Principal],
     operation: &str,
-    params: &Value,
 ) -> Result<(), ErrorBody> {
     if operation == crate::session_notice::auth::OP {
-        return crate::session_notice::auth::authorize(principal)
-            .map_err(|e| ErrorBody::new(e.code, e.message));
+        crate::session_notice::auth::authorize(principal)
+            .map_err(|e| ErrorBody::new(e.code, e.message))?;
     }
     if operation == crate::digest_events::OP {
         crate::digest_events::reader_flow(principal, stamp)?;
@@ -239,8 +235,30 @@ pub fn check(
             "codemode run scopes require reserved:basal",
         ));
     }
+    Ok(())
+}
+
+/// Admit using only the daemon-attested bind principal and scope stamp, never a
+/// principal claimed in params. Without a scope, only a module that the daemon
+/// verified passes, and its handler decides the rest. For the person's app and
+/// a plain program, the caller of this function knows what they may use and asks
+/// only [`check_own_rules`].
+pub fn check(
+    principal: Option<&Principal>,
+    stamp: Option<&ScopeStamp>,
+    rendering_carriers: &[Principal],
+    operation: &str,
+    params: &Value,
+) -> Result<(), ErrorBody> {
+    check_own_rules(principal, stamp, operation)?;
     let Some(stamp) = stamp else {
-        return Ok(());
+        return match principal {
+            Some(Principal::Reserved { .. }) => Ok(()),
+            _ => Err(ErrorBody::new(
+                NOT_PERMITTED,
+                format!("carrier {principal:?} may not call {operation:?} without a scope"),
+            )),
+        };
     };
     // Connected Devices forwards a paired phone's, app's or computer's call
     // under a federated scope once core declares `scope-federated/v1`. That
@@ -456,7 +474,14 @@ mod federated_tests {
             "fleet.status",
         ] {
             assert!(
-                check(None, None, &[], operation, &json!({})).is_ok(),
+                check(
+                    Some(&reserved("callosum")),
+                    None,
+                    &[],
+                    operation,
+                    &json!({})
+                )
+                .is_ok(),
                 "{operation} unscoped"
             );
             assert!(

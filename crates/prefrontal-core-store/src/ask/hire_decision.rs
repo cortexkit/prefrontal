@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::hire_request::{HireReply, CATALOG_HIRE_RECOVERY_PENDING};
+use crate::hire_request::{HireReply, CATALOG_HIRE_RECOVERY_PENDING, REVIEW_CHANGED};
 
 use super::answer::persist_answer_conn;
 use super::*;
@@ -770,6 +770,16 @@ impl AlfonsoCoreStore {
                 None
             };
             let code = deferred_failure.as_deref().unwrap_or(code);
+            // A card keeps its first resolution for good. A hire whose install review
+            // changed is therefore still open while its new card is owed: it ends when
+            // that card is filed, or with the code that refuses the card for good.
+            if code == REVIEW_CHANGED && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM catalog_hire_replacement
+                 WHERE original_ask_id=?1 AND replacement_ask_id IS NULL)",
+                [&decision.ask_id], |r| r.get(0),
+            )? {
+                return Ok(false);
+            }
             if tx.execute(
                 "UPDATE hire_decisions SET outcome=?2,agent_id=coalesce(?3,agent_id),retire_cleanup_pending=?4
                  WHERE ask_id=?1 AND outcome IS NULL AND decision=?5",

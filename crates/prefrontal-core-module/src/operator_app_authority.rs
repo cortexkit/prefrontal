@@ -128,7 +128,7 @@ pub(crate) fn dnd_move_hold_owner(
     // A command-line caller can release its own restart hold, not the person's hold.
     if route.daemon_stamped_desktop || paired_app_caller(Some(route)) {
         Some(MoveHoldOwner::Person)
-    } else if crate::runner_head_maintenance::terminal_route(route) {
+    } else if crate::runner_head_maintenance::attested_terminal_route(route) {
         Some(MoveHoldOwner::Restart)
     } else {
         None
@@ -145,7 +145,8 @@ fn invalid_paired_desktop_claim(route: Option<&RouteContext>) -> bool {
 pub(super) fn local_program(route: &RouteContext) -> bool {
     route.scope.is_none()
         && !route.fed_operator
-        && (crate::runner_head_maintenance::terminal_route(route) || operator_desktop(route))
+        && (crate::runner_head_maintenance::attested_terminal_route(route)
+            || operator_desktop(route))
 }
 
 /// Paired devices that the person acts from. The phone app in a simulator is one of
@@ -528,6 +529,8 @@ mod tests {
                 Some(Restart),
             ),
             (scoped_desktop, None),
+            (route(Some(Principal::Unverified), "script", "any"), None),
+            (route(None, "script", "any"), None),
         ] {
             assert_eq!(
                 dnd_move_hold_owner(Some(&route)),

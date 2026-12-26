@@ -990,6 +990,12 @@ pub struct PreparedPush {
     results: Vec<PushResult>,
     sends: Vec<PreparedSend>,
     empty_roster: bool,
+    left_out: Vec<String>,
+}
+
+/// How [`PreparedPush::reached`] names a phone that an incomplete list left out.
+pub fn left_out_key(device: &str) -> String {
+    format!("left_out:{device}")
 }
 
 struct PreparedSend {
@@ -1044,6 +1050,22 @@ impl PreparedPush {
             .iter()
             .map(|result| result.device.as_str())
             .chain(self.sends.iter().map(|send| send.result.device.as_str()))
+    }
+
+    /// The receipt keys this push was restricted to whose phones aren't in the
+    /// list, although the list may leave a paired phone out. They got no
+    /// receipt, and the push still has to reach them.
+    pub fn left_out(&self) -> &[String] {
+        &self.left_out
+    }
+
+    /// What a resend has to know of every phone: the keys of [`Self::devices`],
+    /// and those of [`Self::left_out`] as [`left_out_key`] marks them.
+    pub fn reached(&self) -> HashSet<String> {
+        self.devices()
+            .map(str::to_owned)
+            .chain(self.left_out.iter().map(|device| left_out_key(device)))
+            .collect()
     }
 }
 
@@ -1587,10 +1609,11 @@ where
             results: Vec::new(),
             sends: Vec::new(),
             empty_roster: false,
+            left_out: Vec::new(),
         };
         let sender = crate::call_keepalive::work_sender();
         let mut pulse = crate::call_keepalive::Checkpoints::new(sender.as_deref());
-        let targets = match self.targets_lookup.read().await {
+        let targets = match self.targets_lookup.read_listed().await {
             // Not knowing which versions Connected Devices takes is treated
             // like not reaching it: the alert waits and isn't sealed as an
             // older version on a guess.
@@ -1599,8 +1622,8 @@ where
             }
             read => read,
         };
-        let targets = match targets {
-            Ok(targets) => targets,
+        let (targets, complete) = match targets {
+            Ok(listed) => listed,
             Err(error) => {
                 eprintln!("[push] push_targets_read unavailable: {error}");
                 // Keep a failed discovery distinct from an empty roster so a
@@ -1618,6 +1641,23 @@ where
             }
         };
         prepared.empty_roster = targets.is_empty();
+        if !complete {
+            // A route's key is its phone's fingerprint, or starts with it.
+            let listed = |device: &str| {
+                targets.iter().any(|target| {
+                    device
+                        .strip_prefix(target.fingerprint.as_str())
+                        .is_some_and(|route| route.is_empty() || route.starts_with(':'))
+                })
+            };
+            prepared.left_out = filter
+                .only
+                .into_iter()
+                .flatten()
+                .filter(|device| !listed(device))
+                .cloned()
+                .collect();
+        }
         let mut ready_devices = Vec::new();
         for device in targets {
             // A receipt under the bare fingerprint covers the whole phone,

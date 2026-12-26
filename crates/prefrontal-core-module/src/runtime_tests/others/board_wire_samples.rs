@@ -331,7 +331,7 @@ async fn capture_wire_sample_watch(rig: &mut Rig, phone: RouteHandle, targets: V
     rig.cancel(phone, corr).await;
     assert!(matches!(rig.next(phone, corr).await, Reply::End));
 
-    let route = rig.unauthenticated(54).await;
+    let route = rig.other_module(54).await;
     let target = json!({"agentIds": [SAMPLE_AGENT]});
     let corr = rig.send(route, method, target.clone()).await;
     let mut refused = rig.next(route, corr).await.notice();

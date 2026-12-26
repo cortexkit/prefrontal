@@ -49,6 +49,11 @@ pub(super) fn log_tool_error(outcome: &HandlerOutcome, method: &str, mut log: im
     ));
 }
 
+/// The tools that describe the module and belong to no session.
+pub(super) fn open_to_plain_programs(tool: &str) -> bool {
+    matches!(tool, "role.describe" | "tool.catalog" | "tool.views")
+}
+
 pub(super) async fn handle_tool_call(
     ctx: RequestCtx,
     mut call: ToolCallEnvelope,
@@ -73,12 +78,7 @@ pub(super) async fn handle_tool_call(
     // Any program of the same user can open this route and name any session, and
     // nothing checks that name. Without a scope it speaks for no Fonso and no
     // worker, so it gets only what describes the module.
-    if runner_head_maintenance::terminal_route(&route)
-        && !matches!(
-            call.name.as_str(),
-            "role.describe" | "tool.catalog" | "tool.views"
-        )
-    {
+    if runner_head_maintenance::terminal_route(&route) && !open_to_plain_programs(&call.name) {
         return error_body_outcome(subc_protocol::ErrorBody::new(
             "session_scope_required",
             "This tool runs only for a Fonso or a worker, inside its own session.",

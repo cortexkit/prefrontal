@@ -173,13 +173,13 @@ async fn lookup_retries_skip_settled_or_expired_asks() {
 }
 
 #[tokio::test]
-async fn device_states_and_invalid_lookup_replies_never_schedule_retries() {
-    for push in [
-        Some(json!({"state":"no_device"})),
-        Some(json!({"state":"needs_reenrollment"})),
-        Some(json!({"state":"no_route"})),
-        Some(json!({"state":"unknown"})),
-        None,
+async fn only_an_unknown_device_state_schedules_retries() {
+    for (push, retries) in [
+        (Some(json!({"state":"unknown"})), 1),
+        (Some(json!({"state":"no_device"})), 0),
+        (Some(json!({"state":"needs_reenrollment"})), 0),
+        (Some(json!({"state":"no_route"})), 0),
+        (None, 0),
     ] {
         let rig = rig("lookup-nonretryable", &[("phone-a", "A")]).await;
         let ask = record_ask(&rig);
@@ -187,7 +187,7 @@ async fn device_states_and_invalid_lookup_replies_never_schedule_retries() {
             "fingerprint":"phone-a", "name":"A", "target_x25519_pubkey_hex":target_of("phone-a"), "push":push
         }]}))).unwrap().remove(0).push;
         deliver(&rig, &ask, 1_000).await;
-        assert_eq!(due_at(&rig, 31_000), 0, "{push:?}");
+        assert_eq!(due_at(&rig, 31_000), retries, "{push:?}");
         assert!(rig.transport.take().is_empty());
     }
 }
@@ -521,6 +521,52 @@ async fn malformed_published_seal_reply_keeps_vault_reply_invalid_receipt() {
         assert_eq!(due_at(&rig, i64::MAX), 1);
         assert_eq!(target.calls.load(Ordering::SeqCst), 1);
     }
+}
+
+/// A roster that says whether it leaves a paired phone out.
+struct ListedRoster {
+    inner: Arc<Roster>,
+    complete: std::sync::atomic::AtomicBool,
+}
+
+impl crate::callosum_consumer::PushTargetsLookup for ListedRoster {
+    fn read(&self) -> crate::callosum_consumer::PushTargetsLookupFuture<'_> {
+        crate::callosum_consumer::PushTargetsLookup::read(self.inner.as_ref())
+    }
+
+    fn read_listed(
+        &self,
+    ) -> PushFuture<'_, Result<(Vec<crate::callosum_consumer::PushTarget>, bool), String>> {
+        let complete = self.complete.load(Ordering::SeqCst);
+        Box::pin(async move { self.read().await.map(|targets| (targets, complete)) })
+    }
+}
+
+#[tokio::test]
+async fn only_a_complete_list_ends_the_retry_of_a_missing_phone() {
+    let mut rig = rig("push-incomplete-list", &[("phone-a", "iPhone")]).await;
+    let roster = Arc::new(ListedRoster {
+        inner: rig.roster.clone(),
+        complete: std::sync::atomic::AtomicBool::new(false),
+    });
+    rig.manager
+        .configure_push_sender_transport_for_test(roster.clone(), rig.transport.clone());
+    acknowledge(&rig, "phone-a").await;
+    let ask = record_ask(&rig);
+    let mut retryable = rig.transport.retryable.lock().unwrap();
+    retryable.insert(target_of("phone-a"));
+    drop(retryable);
+    deliver(&rig, &ask, 1_000).await;
+    assert_eq!(due_at(&rig, 31_000), 1);
+
+    rig.roster.0.lock().unwrap().clear();
+    rig.manager.redispatch_due_pushes(31_000).await;
+    assert_eq!(due_at(&rig, 60_999), 0, "the next look has to wait");
+    assert_eq!(due_at(&rig, 61_000), 1, "the retry was given up");
+
+    roster.complete.store(true, Ordering::SeqCst);
+    rig.manager.redispatch_due_pushes(61_000).await;
+    assert_eq!(due_at(&rig, i64::MAX), 0);
 }
 
 /// A roster that can fail its read, the way an absent or timed-out Callosum does.

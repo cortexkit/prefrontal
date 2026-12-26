@@ -77,9 +77,10 @@ fn summary(
     params: &Value,
 ) -> Option<String> {
     let route = route?;
-    if route.scope.is_some()
-        || !matches!(route.carrier, Some(subc_protocol::Principal::Direct))
-        || route.fed_operator
+    // Nothing here asks a Fonso, a module or a paired phone. The desktop app is
+    // asked for what is hard to undo.
+    if !runner_head_maintenance::terminal_route(route)
+        && !operator_app_authority::operator_desktop(route)
     {
         return None;
     }

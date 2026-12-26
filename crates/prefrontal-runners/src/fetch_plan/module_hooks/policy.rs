@@ -4,9 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use prefrontal_core_store::{module_hook_permission::ModuleHookPermission, AlfonsoCoreStore};
 use serde_json::Value;
+use tokio::time::Instant;
 
 use super::{list::HookList, wire};
 use crate::catalog_follower::{read_daemon_catalog_reply, RawCatalog};
@@ -16,12 +18,45 @@ use crate::fetch_plan::{
 };
 use crate::op_error::ManagerOpError;
 
-/// CortexKit's own modules that offer hooks. The service's mark for them can
-/// come a moment late, and they never wait for it.
+/// CortexKit's own modules that offer hooks.
 const OWN: [&str; 1] = ["magic-context"];
+
+/// The service's mark for a module that has just started can come a moment
+/// late. Until then nobody knows whose program it is, and chats wait. A module
+/// that is still without the mark after this time is somebody else's program.
+const MARK_LIMIT: Duration = Duration::from_secs(60);
+/// How often a waiting composition looks for the mark.
+const MARK_PAUSE: Duration = Duration::from_secs(1);
 
 pub fn is_own(module: &str) -> bool {
     OWN.contains(&module)
+}
+
+/// Whether one of our own runs without the service saying that it started it.
+/// Another program could have taken the name.
+fn lacks_mark(entry: &Value) -> bool {
+    entry["module_id"].as_str().is_some_and(is_own)
+        && entry["state"] == "running"
+        && wire::service_facts(entry).started_by_service != Some(true)
+}
+
+/// For how long one of our own has been seen running without the mark. `None`
+/// for every other module and state, which also ends the count.
+fn unmarked_for(entry: &Value) -> Option<Duration> {
+    static SINCE: OnceLock<Mutex<BTreeMap<String, Instant>>> = OnceLock::new();
+    let module = entry["module_id"]
+        .as_str()
+        .filter(|module| is_own(module))?;
+    let mut since = SINCE
+        .get_or_init(Mutex::default)
+        .lock()
+        .expect("unmarked modules poisoned");
+    if !lacks_mark(entry) {
+        since.remove(module);
+        return None;
+    }
+    let first = since.entry(module.to_owned()).or_insert_with(Instant::now);
+    Some(first.elapsed())
 }
 
 /// A persona names a module's capability with this tag to need all its hooks.
@@ -154,6 +189,8 @@ fn read_saved(hooks: &str) -> Option<HookList> {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct HookPolicy {
     own: BTreeSet<String>,
+    /// Our own that run and wait for the service's mark.
+    unmarked: BTreeSet<String>,
     foreign: BTreeMap<String, ForeignModule>,
     /// Tests about something else compose with modules nobody was asked about.
     #[cfg(any(test, feature = "test-support"))]
@@ -195,15 +232,20 @@ impl HookPolicy {
                 continue;
             };
             let facts = wire::service_facts(entry);
-            if facts.first_party {
+            let unmarked_for = unmarked_for(entry);
+            let waits_for_mark = unmarked_for.is_some_and(|time| time < MARK_LIMIT);
+            let ours = unmarked_for.is_none() && (facts.first_party || is_own(module));
+            if waits_for_mark {
+                policy.unmarked.insert(module.to_owned());
+            } else if ours && facts.first_party {
                 policy.own.insert(module.to_owned());
             }
-            if facts.first_party || is_own(module) {
+            if waits_for_mark || ours {
                 saved.remove(module);
                 continue;
             }
             let row = saved.remove(module);
-            if row.is_none() && !offers_hooks(entry) {
+            if row.is_none() && !offers_hooks(entry) && !is_own(module) {
                 continue;
             }
             let presence = presence(entry);
@@ -271,11 +313,18 @@ impl HookPolicy {
         if self.everyone {
             return Verdict::Own;
         }
-        if is_own(module) || self.own.contains(module) {
+        if self.unmarked.contains(module) {
+            return Verdict::Out(UnservedReason::NotAnswering);
+        }
+        if self.own.contains(module) {
             return Verdict::Own;
         }
         let Some(foreign) = self.foreign.get(module) else {
-            return Verdict::Out(UnservedReason::WaitingForPermission);
+            return if is_own(module) {
+                Verdict::Own
+            } else {
+                Verdict::Out(UnservedReason::WaitingForPermission)
+            };
         };
         match foreign.admit() {
             Ok(_) | Err(UnservedReason::AnswerUnusable) if foreign.presence.is_gone() => {
@@ -442,11 +491,22 @@ fn remember_started(last: &mut BTreeSet<String>, catalog: &mut RawCatalog) {
     *last = now;
 }
 
-/// Whether a listed module isn't CortexKit's own and offers hooks.
-pub fn offers_foreign_hooks(entry: &Value) -> bool {
-    offers_hooks(entry)
-        && !wire::service_facts(entry).first_party
-        && !entry["module_id"].as_str().is_some_and(is_own)
+/// Whether a listed module isn't CortexKit's own and offers hooks, or runs under
+/// the name of one of our own without the service's mark.
+fn offers_foreign_hooks(entry: &Value) -> bool {
+    lacks_mark(entry)
+        || offers_hooks(entry)
+            && !wire::service_facts(entry).first_party
+            && !entry["module_id"].as_str().is_some_and(is_own)
+}
+
+/// Whether one of the listed modules needs a look at the person's answers.
+pub fn any_foreign_hooks(modules: &[Value]) -> bool {
+    for entry in modules {
+        // A list with the mark ends the count of an earlier one without it.
+        unmarked_for(entry);
+    }
+    modules.iter().any(offers_foreign_hooks)
 }
 
 /// The service's whole list, with every member that a policy reads.
@@ -506,7 +566,8 @@ pub async fn read_allowed(
 /// Read the person's answers and the service's whole list for one composition.
 /// `modules` is the list the plan is composed from. On a computer without a
 /// foreign module that offers hooks, and without a yes for one, nothing more is
-/// asked of the service.
+/// asked of the service. While one of our own waits for the service's mark, the
+/// composition waits, too.
 pub async fn read(
     store: &AlfonsoCoreStore,
     connection_file: &Path,
@@ -515,7 +576,7 @@ pub async fn read(
     let saved = store
         .module_hook_permissions()
         .map_err(ManagerOpError::store)?;
-    if saved.iter().all(|row| row.allowed.is_none()) && !modules.iter().any(offers_foreign_hooks) {
+    if saved.iter().all(|row| row.allowed.is_none()) && !any_foreign_hooks(modules) {
         let own = modules
             .iter()
             .filter(|entry| wire::service_facts(entry).first_party)
@@ -525,8 +586,14 @@ pub async fn read(
             ..HookPolicy::default()
         }));
     }
-    let catalog = read_catalog(connection_file).await?;
-    Ok(Arc::new(HookPolicy::new(saved, &catalog)))
+    loop {
+        let catalog = read_catalog(connection_file).await?;
+        let policy = HookPolicy::new(saved.clone(), &catalog);
+        if policy.unmarked.is_empty() {
+            return Ok(Arc::new(policy));
+        }
+        tokio::time::sleep(MARK_PAUSE).await;
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use super::*;
+use prefrontal_core::manager::store::ManagerTaskStore;
 
 impl Service {
     pub(super) fn list(&self, params: Value, port: &dyn SessionPort) -> Reply {
@@ -132,10 +133,17 @@ impl Service {
             .map_err(store_error)?
         {
             Some(DeleteStep::EraseContext) => {
-                retry_delete(id, DeleteStep::EraseContext, || port.erase_context(&row)).await;
+                while !retry_delete(id, DeleteStep::EraseContext, || port.erase_context(&row)).await
+                {
+                    let Some(pause) = self.pause_after_refusal(id, port.now_ms())? else {
+                        break;
+                    };
+                    tokio::time::sleep(pause).await;
+                }
                 self.store
                     .mark_quick_session_context_done(id)
                     .map_err(store_error)?;
+                self.first_refusals(|refused| refused.remove(id).is_some())?;
             }
             Some(DeleteStep::ReleaseScope) => {}
             _ => return Ok(()),
@@ -149,25 +157,75 @@ impl Service {
             .finish_quick_session_delete(id)
             .map_err(store_error)
     }
+
+    /// How long to wait before the owner of the memory is asked again to erase a
+    /// chat that it refused to erase. `None` once it has refused for a week. The
+    /// first refusal is saved, so a restart doesn't begin another week.
+    fn pause_after_refusal(&self, id: &str, now: i64) -> Result<Option<Duration>, ErrorBody> {
+        let mut first = None;
+        self.first_refusals(|refused| {
+            first = refused.get(id).copied();
+            refused.entry(id.to_owned()).or_insert(now);
+            first.is_none()
+        })?;
+        let pause = match first {
+            None => Some(Duration::from_secs(60)),
+            Some(first) if now.saturating_sub(first) < REFUSED_ERASURE_LIMIT_MS => {
+                Some(Duration::from_secs(60 * 60))
+            }
+            Some(_) => None,
+        };
+        if pause.is_none() || first.is_none() {
+            tracing::warn!(session_id = %id, goes_on = pause.is_some(), "context provider refused chat.erase: not_a_session");
+        }
+        Ok(pause)
+    }
+
+    /// When the owner of the memory first refused to erase each chat. `change`
+    /// says whether it changed something.
+    fn first_refusals(
+        &self,
+        change: impl FnOnce(&mut HashMap<String, i64>) -> bool,
+    ) -> Result<(), ErrorBody> {
+        static WRITER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writer = WRITER.lock().expect("refused erasures poisoned");
+        let saved = self
+            .store
+            .load_module_config(REFUSED_ERASURES)
+            .map_err(|_| refusal("session_store_unavailable"))?;
+        let mut refused = saved
+            .and_then(|saved| serde_json::from_str(&saved).ok())
+            .unwrap_or_default();
+        if change(&mut refused) {
+            let refused = json!(refused).to_string();
+            self.store
+                .save_module_config(REFUSED_ERASURES, &refused, prefrontal_base::clock::now_ms())
+                .map_err(|_| refusal("session_store_unavailable"))?;
+        }
+        Ok(())
+    }
 }
 
+/// The saved times of the first refusals, by session.
+const REFUSED_ERASURES: &str = "quick_session_refused_erasures/v1";
+const REFUSED_ERASURE_LIMIT_MS: i64 = 7 * 24 * 60 * 60_000;
+
+/// Perform one step of a deletion, again and again while it fails. False when the
+/// owner of the memory refused to erase the chat, which it can repeat for good.
 async fn retry_delete<F: std::future::Future<Output = Result<(), ErrorBody>>>(
     id: &str,
     step: DeleteStep,
     mut perform: impl FnMut() -> F,
-) {
+) -> bool {
     // Failures in the first seconds are ordinary: the runner may be restarting.
     const HANGING_AFTER: u32 = 6;
     let mut failures = 0;
     let mut delay = Duration::from_millis(250);
     loop {
         match perform().await {
-            Ok(()) => return,
+            Ok(()) => return true,
             Err(error) if step == DeleteStep::EraseContext && error.code == "not_a_session" => {
-                // This provider will not erase the chat. The runner has
-                // already released it, so do not restore the app's row.
-                tracing::warn!(session_id = %id, "context provider refused chat.erase: not_a_session");
-                return;
+                return false;
             }
             Err(error) => {
                 failures += 1;
@@ -194,20 +252,23 @@ pub(crate) fn resume_unfinished(state: &CoreState) {
             let manager = state.manager.clone();
             tokio::spawn(async move {
                 let store = &service.store;
-                let pending = store.pending_quick_session_opens().and_then(|opens| {
-                    Ok((
-                        opens,
-                        store.open_quick_session_changes(None)?,
-                        store.quick_sessions_with_taken_change()?,
-                        store.pending_quick_session_deletes()?,
-                    ))
-                });
-                let (opens, changes, changed, deletes) = match pending {
-                    Ok(pending) => pending,
-                    Err(error) => {
-                        store_error(error);
-                        return;
-                    }
+                let mut pause = Duration::from_secs(1);
+                // Nothing else looks for unfinished work, so a failed read is repeated.
+                let (opens, changes, changed, deletes) = loop {
+                    let pending = store.pending_quick_session_opens().and_then(|opens| {
+                        Ok((
+                            opens,
+                            store.open_quick_session_changes(None)?,
+                            store.quick_sessions_with_taken_change()?,
+                            store.pending_quick_session_deletes()?,
+                        ))
+                    });
+                    match pending {
+                        Ok(pending) => break pending,
+                        Err(error) => store_error(error),
+                    };
+                    tokio::time::sleep(pause).await;
+                    pause = (pause * 2).min(Duration::from_secs(60));
                 };
                 let mut tasks = tokio::task::JoinSet::new();
                 for key in opens {

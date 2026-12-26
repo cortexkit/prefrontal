@@ -2993,15 +2993,6 @@ fn check_scoped_carrier_operation(
     operation: &str,
     params: &Value,
 ) -> Result<(), subc_protocol::ErrorBody> {
-    check_scoped_carrier_grant(state, route, operation, params)
-}
-
-fn check_scoped_carrier_grant(
-    state: &CoreState,
-    route: Option<&RouteContext>,
-    operation: &str,
-    params: &Value,
-) -> Result<(), subc_protocol::ErrorBody> {
     use prefrontal_core_module::carrier_ops;
     let Some(route) = route else {
         return carrier_ops::check(None, None, &[], operation, params);
@@ -3075,6 +3066,9 @@ fn check_scoped_carrier_grant(
     } else {
         Vec::new()
     };
+    if runner_head_maintenance::admits_without_scope(route, operation, params) {
+        return carrier_ops::check_own_rules(route.carrier.as_ref(), None, operation);
+    }
     carrier_ops::check(
         route.carrier.as_ref(),
         route.scope.as_ref(),

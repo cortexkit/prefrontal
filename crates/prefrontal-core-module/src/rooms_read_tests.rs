@@ -382,7 +382,7 @@ async fn person_mark_read_moves_forward_only_and_clamps() {
             json!({"roomId": id, "throughSeq": 1})
         )
         .unwrap_err(),
-        "observer_carrier_required"
+        prefrontal_core_module::carrier_ops::NOT_PERMITTED
     );
     person_call(
         &handler,

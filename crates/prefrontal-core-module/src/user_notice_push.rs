@@ -607,7 +607,7 @@ impl ManagerRuntime {
                 .store
                 .ask_accepted_push_devices_for_key(&push.record_id, key)
                 .ok()?;
-            let reached = prepared.devices().map(str::to_owned).collect();
+            let reached = prepared.reached();
             let mut results = self.push_sender.deliver(prepared, now, &accepted).await;
             // Agent messages use the notice scheduler's receipts.
             for result in &mut results {

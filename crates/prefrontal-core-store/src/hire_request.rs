@@ -68,6 +68,8 @@ impl HirePlacement {
 pub const ROOTLESS_WORKSPACE_UNAVAILABLE: &str = "rootless_workspace_unavailable";
 pub const INVALID_START_FOLDER: &str = "invalid_start_folder";
 pub const FOLDER_NOT_ON_THIS_COMPUTER: &str = "folder_not_on_this_computer";
+/// The approved install review changed, so a new card has to be approved.
+pub const REVIEW_CHANGED: &str = "hire_review_changed";
 pub const PLACEMENT_ROOT_CHANGED: &str = "placement_root_changed";
 pub const START_FOLDER_MESSAGE: &str = "The start folder must be one of the project's folders, given as an absolute path. A project with no folders takes none. Leave it out to use the default folder.";
 pub const START_FOLDER_REMOVED_MESSAGE: &str = "The hire's start folder is no longer one of its project's folders, so the Fonso wasn't started. Propose the hire again.";
@@ -680,7 +682,7 @@ impl AlfonsoCoreStore {
             ) {
                 catalog::cancel(&tx, key)?;
             }
-            if matches!(reply, HireReply::Refused { code, .. } if code == "hire_review_changed") {
+            if matches!(reply, HireReply::Refused { code, .. } if code == REVIEW_CHANGED) {
                 if let Some(ask) = key.strip_prefix("hire-ask:") {
                     tx.execute("INSERT OR IGNORE INTO catalog_hire_replacement (original_ask_id) VALUES (?1)", [ask])?;
                 }

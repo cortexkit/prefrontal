@@ -393,7 +393,7 @@ async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
 #[tokio::test]
 async fn notice_app_admits_only_operator_routes() {
     let mut rig = Rig::new().await;
-    let route = rig.unauthenticated(171).await;
+    let route = rig.other_module(171).await;
     for method in [
         "notice.list",
         "notice.read",

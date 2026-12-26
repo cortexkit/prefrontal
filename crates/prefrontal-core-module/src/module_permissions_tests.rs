@@ -297,6 +297,42 @@ async fn a_yes_counts_once_and_only_with_the_check() {
 }
 
 #[tokio::test]
+async fn a_card_in_an_unknown_state_does_not_hold_up_the_others() {
+    let mut computer = Computer::new("module-permissions-unknown-state");
+    let mut other = guard(masks());
+    other["module_id"] = json!("zebra-guard");
+    let modules = vec![guard(masks()), other];
+    computer.pass(modules.clone()).await;
+    let answer = |state: &str, index: usize| {
+        let mut cards = computer.approvals.cards.lock().unwrap();
+        cards[index]["state"] = json!(state);
+        cards[index]["answered_choice_id"] = json!(card::ALLOW);
+        cards[index]["answered_at_ms"] = json!(11_000);
+        cards[index]["presence"] = json!("verified");
+    };
+    answer("postponed", 0);
+    answer("answered", 1);
+    let asked = || {
+        let calls = computer.approvals.calls.lock().unwrap();
+        let about = calls.iter().filter(|call| {
+            call["method"] == "consent.get" && call["params"]["elicitation_id"] == "el_1"
+        });
+        about.count()
+    };
+    computer.pass(modules.clone()).await;
+    computer.pass(modules.clone()).await;
+    let other = computer.store.module_hook_permission("zebra-guard");
+    assert!(other.unwrap().unwrap().allowed.is_some());
+    assert_eq!(computer.row().allowed, None);
+    assert_eq!(asked(), 1, "it's asked about once in a start");
+
+    answer("answered", 0);
+    computer.restart();
+    computer.pass(modules).await;
+    assert!(computer.row().allowed.is_some());
+}
+
+#[tokio::test]
 async fn the_answer_to_a_card_ends_the_wait_for_it() {
     let computer = Computer::new("module-permissions-answer");
     computer.pass(vec![guard(adds())]).await;

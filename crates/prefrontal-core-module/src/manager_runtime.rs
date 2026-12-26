@@ -3650,7 +3650,7 @@ impl ManagerRuntime {
             // the first-send sweep and its pending retries due.
             return None;
         }
-        let reached = prepared.devices().map(str::to_owned).collect();
+        let reached = prepared.reached();
         let banner = matches!(
             kind,
             crate::push_sender::PushKind::Delivery | crate::push_sender::PushKind::ThreadUpdate

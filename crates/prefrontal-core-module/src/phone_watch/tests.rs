@@ -141,6 +141,20 @@ impl Rig {
         .await
     }
 
+    /// A verified module that is no app of the person.
+    async fn other_module(&mut self, channel: u16) -> RouteHandle {
+        self.bind(
+            channel,
+            "module",
+            "other",
+            Principal::Reserved {
+                module_id: "basal".into(),
+            },
+            None,
+        )
+        .await
+    }
+
     /// A route with neither a session scope nor an attested identity.
     async fn unauthenticated(&mut self, channel: u16) -> RouteHandle {
         self.bind(
@@ -1518,7 +1532,7 @@ async fn board_versions_watch_sends_a_full_set_then_hints_and_refuses_bad_reques
 
     // A non-operator route: {} is refused; named agents are admitted and
     // the boards it may not read are refused entries.
-    let unscoped = rig.unauthenticated(52).await;
+    let unscoped = rig.other_module(52).await;
     let corr = rig.send(unscoped, "board.versions_watch", json!({})).await;
     assert_eq!(
         rig.next(unscoped, corr).await.error(),

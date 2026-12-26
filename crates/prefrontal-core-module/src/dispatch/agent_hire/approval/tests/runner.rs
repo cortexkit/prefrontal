@@ -903,8 +903,8 @@ async fn failing_replacement_prepare_does_not_drain_every_second() {
         || drains.set(drains.get() + 1),
     ));
     assert!(poll!(runner.as_mut()).is_pending());
-    // The original decision is finished; only the replacement filing remains.
-    assert_eq!(wire(&store, &ask)["resolution"], "hire_review_changed");
+    // The hire is open until its new card is filed or refused for good.
+    assert_eq!(wire(&store, &ask)["resolution"], Value::Null);
     let first = drains.get();
     for _ in 0..600 {
         sleep(Duration::from_secs(1)).await;
@@ -943,6 +943,19 @@ impl IdentityRelay for ReplacementRelay {
     }
 }
 
+async fn file_replacements(
+    store: &AlfonsoCoreStore,
+    relay: &dyn IdentityRelay,
+    retries: &mut HashMap<String, RetryDeadline>,
+    now: impl Fn() -> i64,
+) -> Option<i64> {
+    let end = |decision: &HireDecision, code: &str| {
+        let ended = store.finish_hire_decision(decision, code, None, false, AT);
+        ended.map(|_| ())
+    };
+    file_catalog_hire_replacements(store, relay, retries, now, end).await
+}
+
 #[tokio::test]
 async fn replacement_prepare_caps_the_backoff_and_still_files_a_card() {
     let (dir, store) = fixture();
@@ -968,18 +981,18 @@ async fn replacement_prepare_caps_the_backoff_and_still_files_a_card() {
     let mut at = AT;
     for (count, delay) in delays.into_iter().enumerate() {
         assert_eq!(
-            file_catalog_hire_replacements(&store, &relay, &mut retries, || at).await,
+            file_replacements(&store, &relay, &mut retries, || at).await,
             Some(at + delay)
         );
         at += delay;
         assert_eq!(
-            file_catalog_hire_replacements(&store, &relay, &mut retries, || at - 1).await,
+            file_replacements(&store, &relay, &mut retries, || at - 1).await,
             Some(at)
         );
         assert_eq!(relay.results.lock().unwrap().len(), delays.len() - count);
     }
     assert_eq!(
-        file_catalog_hire_replacements(&store, &relay, &mut retries, || at).await,
+        file_replacements(&store, &relay, &mut retries, || at).await,
         None
     );
     assert!(relay.results.lock().unwrap().is_empty());
@@ -994,6 +1007,7 @@ async fn replacement_prepare_caps_the_backoff_and_still_files_a_card() {
         })
         .unwrap();
     assert_ne!(replacement_id, ask.request_id);
+    assert_eq!(wire(&store, &ask)["resolution"], "hire_review_changed");
     let replacement = AskStore::get(&store, &replacement_id).unwrap().unwrap();
     assert_eq!(
         wire(&store, &replacement)["hireDecision"]["persona"]["version"],
@@ -1001,15 +1015,20 @@ async fn replacement_prepare_caps_the_backoff_and_still_files_a_card() {
     );
     assert!(wire(&store, &replacement)["answer"].is_null());
     assert_eq!(
-        file_catalog_hire_replacements(&store, &relay, &mut retries, || at + 600_000).await,
+        file_replacements(&store, &relay, &mut retries, || at + 600_000).await,
         None
     );
 }
 
 #[tokio::test]
-async fn permanent_replacement_prepare_refusal_discards_the_replacement() {
+async fn permanent_replacement_prepare_refusal_ends_the_hire_with_its_code() {
     let (dir, store) = fixture();
     let ask = queued_replacement(&dir, &store);
+    let (decision, _) = store.pending_hire_replacements().unwrap().remove(0);
+    assert!(!store
+        .finish_hire_decision(&decision, "hire_review_changed", None, false, AT)
+        .unwrap());
+    assert!(notices(&store, "hire_outcome").is_empty());
     let relay = ReplacementRelay {
         ask_id: ask.request_id.clone(),
         results: Mutex::new(VecDeque::from([Err(RelayFailure::Refused(
@@ -1018,11 +1037,15 @@ async fn permanent_replacement_prepare_refusal_discards_the_replacement() {
     };
     let mut retries = HashMap::new();
     assert_eq!(
-        file_catalog_hire_replacements(&store, &relay, &mut retries, || AT).await,
+        file_replacements(&store, &relay, &mut retries, || AT).await,
         None
     );
     assert!(relay.results.lock().unwrap().is_empty());
     assert!(store.pending_hire_replacements().unwrap().is_empty());
+    assert_eq!(wire(&store, &ask)["resolution"], "publisher_not_trusted");
+    let told = notices(&store, "hire_outcome");
+    assert_eq!(told.len(), 1);
+    assert!(told[0].contains("publisher_not_trusted"), "{told:?}");
     let cards: i64 = store
         .with_board_write_for_test(|conn| {
             conn.query_row("SELECT count(*) FROM hire_decisions", [], |row| row.get(0))
@@ -1032,7 +1055,7 @@ async fn permanent_replacement_prepare_refusal_discards_the_replacement() {
     drop(store);
     let store = open(&dir);
     assert_eq!(
-        file_catalog_hire_replacements(&store, &relay, &mut HashMap::new(), || AT + 600_000).await,
+        file_replacements(&store, &relay, &mut HashMap::new(), || AT + 600_000).await,
         None
     );
 }

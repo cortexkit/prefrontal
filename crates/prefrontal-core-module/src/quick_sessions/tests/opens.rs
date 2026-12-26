@@ -110,6 +110,29 @@ impl Lost {
 }
 
 #[tokio::test(start_paused = true)]
+async fn unfinished_work_is_read_again_when_the_first_read_fails() {
+    static DENIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let lost = Lost::new([]).await;
+    let store = &lost.state.store;
+    // Without a saved send nothing went out, so the open ends without a runner.
+    store
+        .with_board_write_for_test(|conn| {
+            conn.execute("UPDATE quick_sessions SET first_send_json=NULL", [])
+        })
+        .unwrap();
+    store.deny_sql_table_read("quick_sessions", &DENIED);
+    resume_unfinished(&lost.state);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(DENIED.load(std::sync::atomic::Ordering::SeqCst) > 0);
+
+    // The store can be read again.
+    store.deny_sql_table_read("no_such_table", &DENIED);
+    assert!(lost.pending());
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert!(!lost.pending());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_lost_open_that_the_runner_took_is_listed_without_a_repeat() {
     // The runner answers only the third time.
     let lost = Lost::new([SendFate::Unknown, SendFate::NotTaken, SendFate::Taken]).await;

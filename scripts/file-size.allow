@@ -6,7 +6,7 @@ crates/prefrontal-runners/src/llm_runner_consumer/mod.rs 11667 connects worker s
 crates/prefrontal-ground/src/worktree.rs 12413 manages task worktree creation, hydration, and reclamation
 crates/prefrontal-base/src/worktree_runtime/runtime.rs 7232 coordinates task worktree preparation and operation slots
 crates/prefrontal-core-module/src/dispatch.rs 9362 routes wire operations to their domain handlers
-crates/prefrontal-core-module/src/main.rs 8242 wires the core module and admits requests before dispatch
+crates/prefrontal-core-module/src/main.rs 8236 wires the core module and admits requests before dispatch
 crates/prefrontal-core-module/src/manager_runtime.rs 13282 holds ManagerRuntime's fields, constructors and manager-op dispatch
 crates/prefrontal-core-store/src/consult.rs 6121 stores consult attempts, validation runs, and snapshots
 crates/prefrontal-core-store/src/rooms.rs 9612 persists room mutations, deadlines, and flow boards

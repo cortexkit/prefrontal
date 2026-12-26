@@ -1,6 +1,7 @@
 //! Every operation this module serves, called by a plain local program: a
 //! process of the same user with no scope, no attested app and no module
-//! identity. Such a program must not act as the person or as a Fonso, and it
+//! identity, whether the daemon says so, says that it doesn't know, or says
+//! nothing. Such a program must not act as the person or as a Fonso, and it
 //! must not read their private text. Each operation therefore refuses it, asks
 //! the person to confirm, or is named in [`OPEN`] with the reason it may answer.
 
@@ -239,9 +240,11 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
     .await;
     let mut routes = Vec::new();
     // A program can also claim a Fonso's session: nothing checks the name.
-    for (channel, harness, session) in [
-        (901, "script", "script-session"),
-        (902, "opencode", "ses_caller"),
+    for (channel, harness, session, principal) in [
+        (901, "script", "script-session", Some(Principal::Direct)),
+        (902, "opencode", "ses_caller", Some(Principal::Direct)),
+        (906, "opencode", "ses_caller", Some(Principal::Unverified)),
+        (907, "opencode", "ses_caller", None),
     ] {
         let bind = RouteBindRequest::new(
             RouteHandle::detached(channel, 1),
@@ -249,9 +252,13 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
                 module_id: prefrontal_core::MODULE_ID.into(),
             },
             subc_protocol::BindIdentity::new(harness, session),
-        )
-        .with_principal(Principal::Direct);
-        routes.push((session, module.bind_route(bind).await));
+        );
+        let bind = match principal.clone() {
+            Some(principal) => bind.with_principal(principal),
+            None => bind,
+        };
+        let route = module.bind_route(bind).await;
+        routes.push((format!("{session} ({principal:?})"), principal, route));
     }
 
     let served: std::collections::BTreeSet<_> =
@@ -266,7 +273,7 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
     let mut answered = Vec::new();
     let mut closed = Vec::new();
     for operation in &served {
-        for (session, route) in &routes {
+        for (session, principal, route) in &routes {
             let reply = call(
                 &mut module,
                 *route,
@@ -277,7 +284,10 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
             let refused = refusal_code(&reply).is_some_and(|code| REFUSALS.contains(&code));
             match (open.contains(operation), refused) {
                 (false, false) => answered.push(format!("{operation} as {session}: {reply}")),
-                (true, true) => closed.push(format!("{operation} as {session}: {reply}")),
+                // An open operation may still require that the daemon attests the caller.
+                (true, true) if *principal == Some(Principal::Direct) => {
+                    closed.push(format!("{operation} as {session}: {reply}"))
+                }
                 _ => {}
             }
         }
@@ -303,18 +313,24 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
 async fn a_plain_program_gets_no_tool_of_a_fonso_whose_session_it_names() {
     let (handler, _) = bind_identity_tests::session_state_fixture("opencode", true).await;
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
-    let route = module
-        .bind_route(
-            RouteBindRequest::new(
-                RouteHandle::detached(905, 1),
-                RouteTarget::ToolProvider {
-                    module_id: prefrontal_core::MODULE_ID.into(),
-                },
-                subc_protocol::BindIdentity::new("opencode", "ses_caller"),
-            )
-            .with_principal(Principal::Direct),
+    let bind = |channel| {
+        RouteBindRequest::new(
+            RouteHandle::detached(channel, 1),
+            RouteTarget::ToolProvider {
+                module_id: prefrontal_core::MODULE_ID.into(),
+            },
+            subc_protocol::BindIdentity::new("opencode", "ses_caller"),
         )
+    };
+    let route = module
+        .bind_route(bind(905).with_principal(Principal::Direct))
         .await;
+    let unattested = [
+        module
+            .bind_route(bind(908).with_principal(Principal::Unverified))
+            .await,
+        module.bind_route(bind(909)).await,
+    ];
     let head_tools = prefrontal_core_module::runner_head_tools::TOOLS;
     let seat_tools = ["submit", "emit_section", "record_claim", "record_finding"];
     let others = [
@@ -325,11 +341,13 @@ async fn a_plain_program_gets_no_tool_of_a_fonso_whose_session_it_names() {
         "tool.stop_session",
     ];
     for name in head_tools.iter().chain(&seat_tools).chain(&others) {
-        let body = serde_json::to_vec(&json!({"name": name, "arguments": {}})).unwrap();
-        let corr = module.send_request(route, body).await;
-        let frame = module.read_reply(route, corr).await;
-        let reply: Value = serde_json::from_slice(&frame.body).unwrap();
-        assert_eq!(reply["code"], "session_scope_required", "{name}: {reply}");
+        for route in unattested.into_iter().chain([route]) {
+            let body = serde_json::to_vec(&json!({"name": name, "arguments": {}})).unwrap();
+            let corr = module.send_request(route, body).await;
+            let frame = module.read_reply(route, corr).await;
+            let reply: Value = serde_json::from_slice(&frame.body).unwrap();
+            assert_eq!(reply["code"], "session_scope_required", "{name}: {reply}");
+        }
     }
     for name in ["role.describe", "tool.catalog", "tool.views"] {
         let body = serde_json::to_vec(&json!({"name": name, "arguments": {}})).unwrap();
@@ -495,8 +513,10 @@ async fn a_claimed_session_gives_a_plain_program_nothing() {
         .unwrap();
     let mut claimed = head.clone();
     claimed.scope = None;
-    claimed.carrier = Some(Principal::Direct);
-    assert_eq!(bound_session(Some(&claimed)), None);
+    for carrier in [None, Some(Principal::Unverified), Some(Principal::Direct)] {
+        claimed.carrier = carrier;
+        assert_eq!(bound_session(Some(&claimed)), None);
+    }
     assert_eq!(bound_session(Some(&head)), Some(head.session.as_str()));
 
     let list = |route: &RouteContext| {

@@ -2,7 +2,7 @@
 //! receipts. A queued notice is an obligation, not an execution permission.
 use super::{now_ms, system_reminder, ManagerRuntime};
 use crate::consent_client::{ConsentClient, ConsentTransport, OutcomePoll};
-use crate::head_directory::HeadDirectory;
+use crate::head_directory::{CallerRefusal, HeadDirectory};
 #[cfg(test)]
 use prefrontal_core::ask::types::AskPurpose;
 use prefrontal_core::manager::store::ManagerTaskStore;
@@ -16,6 +16,8 @@ use subc_protocol::ErrorBody;
 
 const OUTBOX_KEY: &str = "consent_outcomes/v1";
 pub(crate) const CAP_OUTCOMES_LATE: &str = "consent-outcomes-late/v1";
+/// The reason of a card in a state that this version doesn't know.
+const UNKNOWN_STATE: &str = "unknown_state";
 
 fn unavailable(e: impl std::fmt::Display) -> ErrorBody {
     ErrorBody::new("consent_unavailable", e.to_string())
@@ -43,6 +45,10 @@ struct Disposition {
     /// records were pruned; [`ConsentRuntime::load`] fills it in.
     #[serde(default)]
     recorded_at_ms: Option<i64>,
+    /// With [`UNKNOWN_STATE`], the position from which the feed names the card
+    /// again. A newer version reads it from there after its start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    read_again_from: Option<u64>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -54,6 +60,8 @@ pub struct ConsentRuntime {
     pub(crate) client: Arc<ConsentClient>,
     gate: tokio::sync::Mutex<()>,
     unavailable: std::sync::Mutex<bool>,
+    /// Whether this start has asked again about the cards it didn't understand.
+    asked_again: std::sync::atomic::AtomicBool,
     #[cfg(any(test, feature = "test-support"))]
     pub log_lines: std::sync::Mutex<Vec<String>>,
 }
@@ -79,6 +87,7 @@ impl ConsentRuntime {
             client,
             gate: tokio::sync::Mutex::new(()),
             unavailable: std::sync::Mutex::new(false),
+            asked_again: false.into(),
             #[cfg(any(test, feature = "test-support"))]
             log_lines: std::sync::Mutex::new(Vec::new()),
         })
@@ -111,6 +120,7 @@ impl ConsentRuntime {
     fn save(store: &AlfonsoCoreStore, outbox: &mut Outbox, now: i64) -> Result<(), ErrorBody> {
         outbox.records.retain(|_, disposition| {
             !disposition.delivered
+                || disposition.reason == UNKNOWN_STATE
                 || disposition
                     .recorded_at_ms
                     .is_none_or(|at| now.saturating_sub(at) < crate::consent_client::OUTCOME_GAP_MS)
@@ -188,6 +198,19 @@ impl ConsentRuntime {
             .get(&provider)
             .and_then(|f| f.get("outcomes"))
             .map_or(0, |f| f.safe);
+        let mut changed = false;
+        let mut since = since;
+        if !self.asked_again.load(std::sync::atomic::Ordering::SeqCst) {
+            outbox.records.retain(|_, disposition| {
+                let unknown =
+                    disposition.reason == UNKNOWN_STATE && disposition.provider == provider;
+                if unknown {
+                    since = since.min(disposition.read_again_from.unwrap_or(0));
+                    changed = true;
+                }
+                !unknown
+            });
+        }
         let (batch, capabilities) = self
             .client
             .call_with_capabilities("consent.outcomes", json!({"since":since}), None, now)
@@ -215,29 +238,39 @@ impl ConsentRuntime {
             .ensure_local_machine_binding()
             .map_err(unavailable)?
             .machine_id;
-        let mut added = false;
+        let mut read = |record: &Value| -> Result<(), ErrorBody> {
+            let id = record["elicitation_id"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| unavailable("outcomes id missing"))?;
+            let key = format!("consent-notice-{}", json!([machine, provider, id]));
+            if !outbox.records.contains_key(&key) {
+                let mut disposition = disposition(rt, &provider, record, late_aware)?;
+                disposition.recorded_at_ms = Some(now);
+                if disposition.reason == UNKNOWN_STATE {
+                    disposition.read_again_from = Some(since);
+                    self.emit_log(format!(
+                        "[consent] card {} is in a state that this version doesn't know; it's read again at the next start",
+                        prefrontal_core::wakes::render::sanitize_wake_value(id)
+                    ));
+                }
+                outbox.records.insert(key, disposition);
+                changed = true;
+            }
+            Ok(())
+        };
+        // One card that can't be read doesn't hold up those behind it.
         let decoded = records
             .iter()
-            .try_for_each(|record| -> Result<(), ErrorBody> {
-                let id = record["elicitation_id"]
-                    .as_str()
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| unavailable("outcomes id missing"))?;
-                let key = format!("consent-notice-{}", json!([machine, provider, id]));
-                if !outbox.records.contains_key(&key) {
-                    let mut disposition = disposition(rt, &provider, record, late_aware)?;
-                    disposition.recorded_at_ms = Some(now);
-                    outbox.records.insert(key, disposition);
-                    added = true;
-                }
-                Ok(())
-            });
+            .fold(Ok(()), |so_far, record| so_far.and(read(record)));
         // Commit valid records before returning a malformed record's error so
         // their notices can still be delivered. Only a fully decoded and saved
         // page may advance the cursor.
-        if added {
+        if changed {
             Self::save(&rt.store, &mut outbox, now)?;
         }
+        self.asked_again
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         decoded?;
         self.sync_health(&outbox, now)?;
         self.client.mark_safe(&provider, "outcomes", cursor, now)?;
@@ -353,8 +386,22 @@ fn resolve_head(
     }
     match rt.store.resolve_head(session.as_str()) {
         Ok(head) if head.agent_id == agent => Ok(Some(session.into())),
+        // Nobody knows yet whether the Fonso is there.
+        Err(CallerRefusal::Unresolved { detail, .. }) => Err(unavailable(detail)),
+        Err(CallerRefusal::ResidenceNotLive { .. }) if move_is_open(rt, agent)? => {
+            Err(unavailable("the Fonso is moving"))
+        }
         _ => Ok(None),
     }
+}
+
+/// Whether the Fonso is on its way to or from another computer, or to another
+/// program on this one.
+fn move_is_open(rt: &ManagerRuntime, agent: &str) -> Result<bool, ErrorBody> {
+    let store = &rt.store;
+    Ok(store.agent_move_leaving(agent).map_err(unavailable)?
+        || store.agent_move_reserved(agent).map_err(unavailable)?
+        || store.runner_head_switch_open(agent).map_err(unavailable)?)
 }
 
 fn disposition(
@@ -366,9 +413,7 @@ fn disposition(
     let state = record["state"]
         .as_str()
         .ok_or_else(|| unavailable("outcomes state missing"))?;
-    if !matches!(state, "answered" | "expired" | "withdrawn") {
-        return Err(unavailable("outcomes state invalid"));
-    }
+    let known = matches!(state, "answered" | "expired" | "withdrawn");
     let owner = record
         .get("requester")
         .map(|v| {
@@ -386,7 +431,12 @@ fn disposition(
         notice: None,
         delivered: true,
         recorded_at_ms: None,
+        read_again_from: None,
     };
+    if !known {
+        result.reason = UNKNOWN_STATE.into();
+        return Ok(result);
+    }
     if record["kind"] == "flow_install"
         && owner
             .as_deref()
@@ -1028,6 +1078,92 @@ mod recovery_tests {
             .load()
             .findings(131)
             .is_empty());
+    }
+
+    fn reasons(rt: &ManagerRuntime) -> Vec<(String, String)> {
+        let outbox = ConsentRuntime::load(&rt.store, 0).unwrap();
+        outbox
+            .records
+            .into_values()
+            .map(|record| (record.elicitation_id.unwrap(), record.reason))
+            .collect()
+    }
+
+    fn position(rt: &ManagerRuntime) -> Option<u64> {
+        let ledger = rt.consent_client().unwrap().health.load();
+        let feeds = ledger.feeds.get("cingulate");
+        feeds.and_then(|feeds| Some(feeds.get("outcomes")?.safe))
+    }
+
+    #[tokio::test]
+    async fn a_card_waits_while_its_fonso_can_t_be_looked_up_or_moves() {
+        static DENIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        for case in ["unreadable", "moving"] {
+            let (_dir, mut rt, agent) = crate::consent_test_support::runtime();
+            let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+            if case == "moving" {
+                conn.execute_batch(&format!(
+                    "UPDATE agent SET residence_state='migrating' WHERE agent_id='{agent}';
+                     INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms)
+                     VALUES('cut','{agent}','[]','prepared',1);
+                     INSERT INTO agent_move_freeze(agent_id,cut_id,inbox_cutoff,entorhinal_epoch)
+                     VALUES('{agent}','cut',0,1);"
+                ))
+                .unwrap();
+            } else {
+                rt.store.deny_sql_table_read("manager_task", &DENIED);
+            }
+            let wire = Arc::new(Wire::default());
+            *wire.records.lock().unwrap() = vec![
+                fixtures::outcome(&agent),
+                json!({"elicitation_id":"behind","state":"expired"}),
+            ];
+            *wire.cursor.lock().unwrap() = 2;
+            Arc::get_mut(&mut rt).unwrap().set_consent_transport(wire);
+            rt.read_consent_event(100).await.unwrap_err();
+            assert_eq!(
+                reasons(&rt),
+                [("behind".to_owned(), "no_subject".to_owned())],
+                "{case}"
+            );
+            assert_eq!(position(&rt).unwrap_or(0), 0, "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_card_in_an_unknown_state_is_read_again_only_after_a_start() {
+        let (_dir, mut rt, agent) = crate::consent_test_support::runtime();
+        let wire = Arc::new(Wire::default());
+        let mut card = fixtures::outcome(&agent);
+        card["state"] = json!("postponed");
+        *wire.records.lock().unwrap() =
+            vec![card, json!({"elicitation_id":"behind","state":"expired"})];
+        *wire.cursor.lock().unwrap() = 2;
+        Arc::get_mut(&mut rt)
+            .unwrap()
+            .set_consent_transport(wire.clone());
+        rt.read_consent_event(100).await.unwrap();
+        rt.read_consent_event(101).await.unwrap();
+        assert_eq!(position(&rt), Some(2));
+        assert_eq!(
+            rt.consent.as_ref().unwrap().log_lines.lock().unwrap().len(),
+            1
+        );
+        assert!(reasons(&rt).contains(&("behind".to_owned(), "no_subject".to_owned())));
+
+        // The next version knows the state.
+        wire.records.lock().unwrap()[0]["state"] = json!("answered");
+        Arc::get_mut(&mut rt)
+            .unwrap()
+            .set_consent_transport(wire.clone());
+        rt.read_consent_event(102).await.unwrap();
+        assert!(reasons(&rt).contains(&("provider-card".to_owned(), "queued".to_owned())));
+        let calls = wire.calls.lock().unwrap();
+        let asked_from: Vec<_> = calls
+            .iter()
+            .map(|call| call["params"]["since"].as_u64().unwrap())
+            .collect();
+        assert_eq!(asked_from, [0, 2, 0]);
     }
 
     #[tokio::test]

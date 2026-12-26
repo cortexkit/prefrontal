@@ -21,7 +21,7 @@ use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::ask::types::AskRecipientKind;
 
 use crate::manager_runtime::ManagerRuntime;
-use crate::push_sender::PushKind;
+use crate::push_sender::{left_out_key, PushKind};
 use crate::schedule_driver_contract::SingleFlightRelease;
 
 /// Due receipts handled in one pass; the rest wait for the next tick.
@@ -87,14 +87,16 @@ impl ManagerRuntime {
                 return recovered;
             }
         };
-        let mut groups: BTreeMap<(String, String, bool), (HashSet<String>, HashSet<String>)> =
-            BTreeMap::new();
+        let mut groups: BTreeMap<
+            (String, String, bool),
+            (HashSet<String>, BTreeMap<String, String>),
+        > = BTreeMap::new();
         for row in due {
             let group = groups
                 .entry((row.record_id, row.delivery_key, row.lookup_retry))
                 .or_default();
-            group.0.insert(row.device_fingerprint);
-            group.1.insert(row.device);
+            group.0.insert(row.device_fingerprint.clone());
+            group.1.insert(row.device, row.device_fingerprint);
         }
         let mut resent = recovered;
         for ((record_id, delivery_key, lookup_retry), (fingerprints, devices)) in groups {
@@ -129,7 +131,7 @@ impl ManagerRuntime {
                     .await
             };
             let bookkeeping = match outcome {
-                Redispatch::Settled if lookup_retry => devices.iter().try_for_each(|device| {
+                Redispatch::Settled if lookup_retry => devices.keys().try_for_each(|device| {
                     self.store
                         .clear_push_redispatch(&record_id, &delivery_key, Some(device))
                 }),
@@ -147,11 +149,21 @@ impl ManagerRuntime {
                 Redispatch::Reached(reached) => {
                     resent += 1;
                     // A phone that left the roster, or that another send
-                    // reached first, got no new receipt: stop retrying it.
+                    // reached first, got no new receipt: stop retrying it. A
+                    // phone that an incomplete list left out may still be
+                    // paired, so it keeps its retry.
                     devices
                         .iter()
-                        .filter(|device| !reached.contains(*device))
-                        .try_for_each(|device| {
+                        .filter(|(device, _)| !reached.contains(*device))
+                        .try_for_each(|(device, phone)| {
+                            if reached.contains(&left_out_key(phone)) {
+                                return self.store.pause_push_redispatch(
+                                    &record_id,
+                                    &delivery_key,
+                                    device,
+                                    now,
+                                );
+                            }
                             self.store.clear_push_redispatch(
                                 &record_id,
                                 &delivery_key,
@@ -160,7 +172,7 @@ impl ManagerRuntime {
                         })
                 }
                 Redispatch::Deferred => Ok(()),
-                Redispatch::PresenceHeld => devices.iter().try_for_each(|device| {
+                Redispatch::PresenceHeld => devices.keys().try_for_each(|device| {
                     self.store.defer_push_redispatch(
                         &record_id,
                         &delivery_key,

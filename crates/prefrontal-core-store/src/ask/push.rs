@@ -471,6 +471,42 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
+    /// Keep a due retry of a phone that couldn't be tried, and look again after a
+    /// pause. The pause is the time since the last attempt, at least 30 seconds
+    /// and at most 15 minutes, so it doubles like that of other retries. As with [`Self::defer_push_redispatch`], this isn't an
+    /// attempt, so an expiry moves along.
+    pub fn pause_push_redispatch(
+        &self,
+        record_id: &str,
+        delivery_key: &str,
+        device: &str,
+        now: i64,
+    ) -> Result<(), AskStoreError> {
+        let attempted_at = self
+            .with_read(|conn| {
+                conn.query_row(
+                    "SELECT MAX(sent_at) FROM ask_push_delivery
+                     WHERE ask_id=?1 AND delivery_key=?2 AND device=?3 AND retry_due_at <= ?4",
+                    params![record_id, delivery_key, device, now],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+            })
+            .map_err(err)?;
+        let Some(attempted_at) = attempted_at else {
+            return Ok(());
+        };
+        let pause = now
+            .saturating_sub(attempted_at)
+            .clamp(PUSH_RETRY_BASE_MS, PUSH_RETRY_CAP_MS);
+        self.defer_push_redispatch(
+            record_id,
+            delivery_key,
+            device,
+            now,
+            now.saturating_add(pause),
+        )
+    }
+
     /// Stop retrying a delivery: for one phone route when `device` is given
     /// (the phone left the roster), or for every phone once the record settled.
     pub fn clear_push_redispatch(

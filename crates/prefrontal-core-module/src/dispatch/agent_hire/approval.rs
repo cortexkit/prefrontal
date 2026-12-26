@@ -9,7 +9,7 @@ use prefrontal_core_module::CatalogHireRetryDeadline as RetryDeadline;
 use prefrontal_core_store::agent_registry::AgentTerminal;
 use prefrontal_core_store::hire_request::{
     HireDecision, HireDecisionAction, HireReply, HireRequest, HIRE_APPROVAL_INPUTS,
-    HIRE_DECISION_MAX_ATTEMPTS,
+    HIRE_DECISION_MAX_ATTEMPTS, REVIEW_CHANGED,
 };
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde_json::json;
@@ -105,9 +105,14 @@ async fn run_approval_loop(
         )
         .await;
         let relay = manager.assertion_identity_relay();
-        let next_replacement_retry =
-            file_catalog_hire_replacements(store, relay.as_ref(), &mut replacement_retries, &now)
-                .await;
+        let next_replacement_retry = file_catalog_hire_replacements(
+            store,
+            relay.as_ref(),
+            &mut replacement_retries,
+            &now,
+            |decision, code| finish(store, manager, decision, code, None, false),
+        )
+        .await;
         after_drain();
         let until = |at: i64| Duration::from_millis(at.saturating_sub(now()).max(0) as u64);
         let wait = match store.next_hire_decision_at(cutoff) {
@@ -137,6 +142,7 @@ async fn file_catalog_hire_replacements(
     relay: &dyn IdentityRelay,
     retries: &mut HashMap<String, RetryDeadline>,
     now: impl Fn() -> i64,
+    end: impl Fn(&HireDecision, &str) -> Result<(), CoreStoreError>,
 ) -> Option<i64> {
     let Ok(due) = store.pending_hire_replacements() else {
         return None;
@@ -149,8 +155,12 @@ async fn file_catalog_hire_replacements(
         if retry.at > now() {
             continue;
         }
-        if file_catalog_hire_replacement(store, relay, &decision, session, &now).await {
+        if file_catalog_hire_replacement(store, relay, &decision, session, &now, &end).await {
             retries.remove(&decision.ask_id);
+            // Unless a refusal has ended the hire, its new card carries it on.
+            if let Err(error) = end(&decision, REVIEW_CHANGED) {
+                tracing::warn!(ask_id = %decision.ask_id, %error, "could not end the hire that a replacement card carries on");
+            }
         } else {
             *retry = retry.after_failure(now());
         }
@@ -158,12 +168,14 @@ async fn file_catalog_hire_replacements(
     retries.values().map(|retry| retry.at).min()
 }
 
+/// `end` ends the hire when no new card can follow the one that the person approved.
 async fn file_catalog_hire_replacement(
     store: &AlfonsoCoreStore,
     relay: &dyn IdentityRelay,
     decision: &HireDecision,
     session: String,
     now: impl Fn() -> i64,
+    end: impl Fn(&HireDecision, &str) -> Result<(), CoreStoreError>,
 ) -> bool {
     use prefrontal_base::agent_hire::{catalog, parse_placement, persona};
     let discard = || {
@@ -203,7 +215,13 @@ async fn file_catalog_hire_replacement(
     {
         Ok(prepared) => prepared,
         Err(error) if error.code == catalog::PREPARE_PENDING => return false,
-        Err(_) => return discard(),
+        Err(refusal) => {
+            let ended = end(decision, &refusal.code);
+            if let Err(error) = &ended {
+                tracing::warn!(ask_id = %decision.ask_id, %error, "could not end the hire whose replacement card was refused");
+            }
+            return ended.is_ok() && discard();
+        }
     };
     let object = params
         .as_object_mut()

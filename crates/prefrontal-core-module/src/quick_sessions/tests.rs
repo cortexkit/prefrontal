@@ -1821,10 +1821,6 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
             &["session.release", "chat.erase", "scope.release"][..],
         ),
         (
-            NOT_A_SESSION,
-            &["session.release", "chat.erase", "scope.release"][..],
-        ),
-        (
             CHAT_LIVE,
             &[
                 "session.release",
@@ -1869,6 +1865,86 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
         assert_eq!(state.store.quick_session_version().unwrap(), 2);
         assert_eq!(fixture.cleanup.lock().unwrap().as_slice(), steps);
     }
+}
+
+/// Magic Context refuses to erase a chat that it doesn't know as a quick session.
+/// The person has deleted the chat, so the erasure is requested again, also after
+/// a restart.
+#[tokio::test(start_paused = true)]
+async fn a_refused_erasure_is_repeated_for_a_week_and_over_a_restart() {
+    const HOUR_MS: i64 = 60 * 60_000;
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let fixture = Fixture::default();
+    let passed = || fixture.passed_ms.load(std::sync::atomic::Ordering::Relaxed);
+    let time_goes_on = || async {
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            fixture
+                .passed_ms
+                .fetch_add(30_000, std::sync::atomic::Ordering::Relaxed);
+        }
+    };
+    let erasures = || {
+        let steps = fixture.cleanup.lock().unwrap();
+        steps.iter().filter(|step| **step == "chat.erase").count()
+    };
+    let answers = |samples: Vec<EraseSample>| {
+        *fixture.erase_samples.lock().unwrap() = samples.into();
+    };
+    let refuse = |times: usize| {
+        (0..times)
+            .map(|_| EraseSample(NOT_A_SESSION))
+            .collect::<Vec<_>>()
+    };
+
+    let before = service(&state);
+    before
+        .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    let request = json!({"request_key":"delete-chat","id":"qs_chat"});
+    before.delete(request, &fixture).await.unwrap();
+    answers(refuse(200));
+    tokio::select! {
+        () = before.cleanup_delete("qs_chat", &fixture) => panic!("the deletion ended"),
+        () = time_goes_on() => {}
+        () = tokio::time::sleep(Duration::from_secs(150 * 60)) => {}
+    }
+    assert_eq!(erasures(), 4, "at once, after a minute, then every hour");
+    assert_eq!(
+        before.list(json!({}), &fixture).unwrap(),
+        json!({"sessions":[]})
+    );
+    assert_eq!(
+        state.store.quick_session_delete_step("qs_chat").unwrap(),
+        Some(DeleteStep::EraseContext)
+    );
+
+    let restarted = Service::new(Arc::clone(&state.store));
+    tokio::select! {
+        () = restarted.cleanup_delete("qs_chat", &fixture) => {}
+        () = time_goes_on() => {}
+    }
+    assert!(state.store.quick_session("qs_chat").unwrap().is_none());
+    let week = 7 * 24 * HOUR_MS;
+    assert!(
+        (week..week + 2 * HOUR_MS).contains(&passed()),
+        "{}",
+        passed()
+    );
+
+    // An erasure that works after a refusal finishes the deletion.
+    restarted
+        .open(without_project("second"), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    let request = json!({"request_key":"delete-second","id":"qs_second"});
+    restarted.delete(request, &fixture).await.unwrap();
+    answers(vec![EraseSample(NOT_A_SESSION), EraseSample(ERASED)]);
+    restarted.cleanup_delete("qs_second", &fixture).await;
+    assert!(state.store.quick_session("qs_second").unwrap().is_none());
 }
 
 #[tokio::test]

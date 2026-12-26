@@ -494,20 +494,18 @@ fn scoped_missing_principal_cannot_claim_a_carrier_in_params() {
 }
 
 #[test]
-fn unscoped_plugin_board_work_and_asks_are_admitted() {
+fn without_a_scope_only_a_verified_module_passes() {
     for op in [
         "board.state",
         "work.executions",
         "ask.list_pending_for_user",
     ] {
-        assert!(check(
-            Some(&Principal::Direct),
-            None,
-            &[],
-            op,
-            &json!({"callerSession": "ses_plugin"})
-        )
-        .is_ok());
+        let params = json!({"callerSession": "ses_plugin"});
+        assert!(check(Some(&reserved("aft")), None, &[], op, &params).is_ok());
+        for principal in [None, Some(Principal::Unverified), Some(Principal::Direct)] {
+            let refused = check(principal.as_ref(), None, &[], op, &params).unwrap_err();
+            assert_eq!(refused.code, NOT_PERMITTED, "{principal:?} {op}");
+        }
     }
 }
 

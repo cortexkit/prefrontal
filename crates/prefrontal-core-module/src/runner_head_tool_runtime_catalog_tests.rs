@@ -104,7 +104,8 @@ async fn non_head_dispatch_refuses_retired_relay_tools_and_ops() {
                 "research",
                 "changed_text",
             ] {
-                let grant = check_scoped_carrier_grant(&f.state, Some(&context), name, &json!({}));
+                let grant =
+                    check_scoped_carrier_operation(&f.state, Some(&context), name, &json!({}));
                 if stamped {
                     assert_eq!(grant.unwrap_err().code, NOT_PERMITTED);
                 } else {

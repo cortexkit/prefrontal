@@ -1558,7 +1558,7 @@ async fn attribution_read_admits_only_operator_and_unscoped_astrocyte_and_valida
                 let body: Value = serde_json::from_slice(&reply.body).unwrap();
                 assert_eq!(body["code"], "invalid_params", "{body}");
             }
-        } else if channel == 325 {
+        } else if matches!(channel, 324 | 325) {
             assert_eq!(body["code"], "operator_carrier_required", "{body}");
         } else {
             assert_eq!(body["code"], "not_permitted", "{body}");
@@ -2767,7 +2767,11 @@ fn unstamped_ask_get_does_not_trust_request_identity() {
             "workItemID": "wi_absent", "harness": "opencode", "session": "ses_host", "callerSession": "ses_host",
             "callerIsPrimary": true, "args": {"verb": "show"}, "nowMs": 4_102_444_800_000_i64,
         });
-        check_scoped_carrier_operation(&state, Some(&plugin), operation, &params).unwrap();
+        assert_eq!(
+            check_scoped_carrier_operation(&state, Some(&plugin), operation, &params).is_ok(),
+            operation == "work.executions",
+            "a plain program lists no asks"
+        );
         let principal = bound_session(Some(&plugin));
         let result = dispatch_with_identity_and_config_with_workspace_roster(
             operation,
@@ -4150,11 +4154,7 @@ async fn session_state_unbound_callers_cannot_supply_identity_in_any_family() {
             let error = session_state_admit(&handler, context, method, &mut params).unwrap_err();
             assert_eq!(
                 error.code,
-                if method.ends_with("for_user") {
-                    "observer_carrier_required"
-                } else {
-                    "session_scope_required"
-                },
+                prefrontal_core_module::carrier_ops::NOT_PERMITTED,
                 "{method}"
             );
         }
@@ -4394,7 +4394,7 @@ async fn session_state_operator_route_keeps_target_fields_and_ignores_app_ambien
         session_state_admit(&handler, Some(&plain), "board.state", &mut spoof)
             .unwrap_err()
             .code,
-        "session_scope_required"
+        prefrontal_core_module::carrier_ops::NOT_PERMITTED
     );
 }
 
@@ -4762,7 +4762,7 @@ async fn rooms_operator_nonoperator_cannot_claim_operator_or_phone_membership() 
                 json!({"roomId":"rm_operator_spoof","harness":harness,"sessionId":session})
             )
             .unwrap_err(),
-            "observer_carrier_required"
+            prefrontal_core_module::carrier_ops::NOT_PERMITTED
         );
     }
     for (harness, session) in [("ck-app", "ckios-phone"), ("ck-operator", "operator")] {
@@ -4778,7 +4778,11 @@ async fn rooms_operator_nonoperator_cannot_claim_operator_or_phone_membership() 
                 "roomId":"rm_operator_spoof","harness":harness,"sessionId":session,"text":"Forged","ackSeq":999,"kind":"ACK_AGREE",
                 "callerOperatorAuthenticated":true,"callerOperatorDevice":{"harness":"ck-app","sessionId":"ckios-phone"},"callerOperatorName":"Impostor"
             })).unwrap_err();
-            assert_eq!(error, "session_scope_required", "{method}/{harness}");
+            let refused = match method {
+                "rooms.post" => prefrontal_core_module::carrier_ops::NOT_PERMITTED,
+                _ => "session_scope_required",
+            };
+            assert_eq!(error, refused, "{method}/{harness}");
         }
     }
     // Even a head with a verified session scope cannot impersonate the user's
@@ -6532,7 +6536,7 @@ async fn session_state_observer_reads_require_attested_operator_not_identity_pro
         session_state_admit(&handler, Some(&route), "rooms.list_for_user", &mut params,)
             .unwrap_err()
             .code,
-        "observer_carrier_required"
+        prefrontal_core_module::carrier_ops::NOT_PERMITTED
     );
 }
 

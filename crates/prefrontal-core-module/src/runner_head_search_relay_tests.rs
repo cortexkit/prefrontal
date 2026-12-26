@@ -94,7 +94,7 @@ async fn stale_runner_head_relays_get_pin_refusal_before_tool_checks() {
                 .query_row("PRAGMA data_version", [], |row| row.get(0))
                 .unwrap();
             for name in RETIRED_TOOLS {
-                check_scoped_carrier_grant(&f.state, Some(&head), name, &json!({})).unwrap();
+                check_scoped_carrier_operation(&f.state, Some(&head), name, &json!({})).unwrap();
                 let request = json!({
                     "name": name,
                     "arguments": {"query":"fixture", "action":"click"},
@@ -165,8 +165,8 @@ async fn stale_runner_head_relays_get_pin_refusal_before_tool_checks() {
             );
         }
         for name in ["code_search", "web_search"] {
-            let error =
-                check_scoped_carrier_grant(&f.state, Some(&worker), name, &json!({})).unwrap_err();
+            let error = check_scoped_carrier_operation(&f.state, Some(&worker), name, &json!({}))
+                .unwrap_err();
             assert_eq!(error.code, NOT_PERMITTED);
         }
         module.shutdown().await;
@@ -296,7 +296,8 @@ async fn registered_sidekick_reader_wire_search_is_admitted_and_budgeted() {
         ..f.head.clone()
     };
     let refusal =
-        check_scoped_carrier_grant(&f.state, Some(&context), "web_search", &json!({})).unwrap_err();
+        check_scoped_carrier_operation(&f.state, Some(&context), "web_search", &json!({}))
+            .unwrap_err();
     assert_eq!(refusal.code, "session_scope_epoch_mismatch");
     module.shutdown().await;
 }

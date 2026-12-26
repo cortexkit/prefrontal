@@ -67,8 +67,9 @@ pub struct PushDeviceRoute {
     pub platform_token: String,
 }
 
-/// The embedded worker state. Lookup failures can be retried independently;
-/// invalid or missing worker replies remain unavailable without retrying.
+/// The embedded worker state. A failed lookup can be retried independently, and
+/// so can a state that this version doesn't know, because Connected Devices may
+/// be newer. A missing state remains unavailable without retrying.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PushDeviceReadResult {
     NoDevice,
@@ -114,12 +115,25 @@ impl PushTarget {
 pub trait PushTargetsLookup: Send + Sync {
     fn read(&self) -> PushTargetsLookupFuture<'_>;
 
-    /// Whether no phone can get an alert, because none is paired or none that
-    /// is takes them. `None` when the list can't be read.
+    /// The same list, and whether it leaves no paired phone out. A lookup whose
+    /// list can be incomplete has to say so here.
+    fn read_listed(
+        &self,
+    ) -> crate::push_sender::PushFuture<'_, Result<(Vec<PushTarget>, bool), String>> {
+        Box::pin(async { self.read().await.map(|targets| (targets, true)) })
+    }
+
+    /// Whether no phone can get an alert, because none is paired or no paired
+    /// one accepts alerts. `None` when the list can't be read, or when it names
+    /// no phone that accepts them but may leave one out.
     fn no_phone_rings(&self) -> crate::push_sender::PushFuture<'_, Option<bool>> {
         Box::pin(async {
-            let targets = self.read().await.ok()?;
-            Some(targets.iter().all(PushTarget::stays_silent))
+            let (targets, complete) = self.read_listed().await.ok()?;
+            if targets.iter().all(PushTarget::stays_silent) {
+                complete.then_some(true)
+            } else {
+                Some(false)
+            }
         })
     }
 
@@ -225,6 +239,12 @@ impl crate::push_sender::PushTransport for LazyCallosumPushDeviceConsumer {
 impl PushTargetsLookup for LazyCallosumPushDeviceConsumer {
     fn read(&self) -> PushTargetsLookupFuture<'_> {
         Box::pin(async move { self.read_targets().await.map(|(targets, _)| targets) })
+    }
+
+    fn read_listed(
+        &self,
+    ) -> crate::push_sender::PushFuture<'_, Result<(Vec<PushTarget>, bool), String>> {
+        Box::pin(self.read_targets())
     }
 
     fn read_all_paired(&self) -> crate::push_sender::PushFuture<'_, Option<Vec<String>>> {
@@ -505,7 +525,7 @@ fn decode_lookup_reply(reply: Result<Value, String>) -> PushDeviceReadResult {
                     routes: read_routes(routes),
                     error,
                 },
-                Err(_) => PushDeviceReadResult::Unavailable(error),
+                Err(_) => PushDeviceReadResult::LookupFailed(error),
             }
         }
     }
@@ -543,7 +563,7 @@ mod tests {
         }
         for name in [json!(""), json!("a:b"), json!("x".repeat(33)), json!(1)] {
             assert!(
-                matches!(read(name.clone()), PushDeviceReadResult::Unavailable(_)),
+                matches!(read(name.clone()), PushDeviceReadResult::LookupFailed(_)),
                 "{name}"
             );
         }
@@ -631,7 +651,7 @@ mod tests {
         ] {
             assert!(matches!(
                 decode_lookup_reply(Ok(reply)),
-                PushDeviceReadResult::Unavailable(_)
+                PushDeviceReadResult::LookupFailed(_)
             ));
         }
     }
@@ -665,6 +685,39 @@ mod tests {
         assert_eq!(read("all-tombstone-states-unreadable"), None);
         // An older Connected Devices doesn't say.
         assert!(!says_complete(&json!({"targets": []})));
+    }
+
+    #[tokio::test]
+    async fn only_a_complete_list_says_that_no_phone_rings() {
+        struct Listed(Vec<PushTarget>, bool);
+        impl PushTargetsLookup for Listed {
+            fn read(&self) -> PushTargetsLookupFuture<'_> {
+                Box::pin(async { Ok(self.0.clone()) })
+            }
+            fn read_listed(
+                &self,
+            ) -> crate::push_sender::PushFuture<'_, Result<(Vec<PushTarget>, bool), String>>
+            {
+                Box::pin(async { Ok((self.0.clone(), self.1)) })
+            }
+        }
+        let phone = |push| PushTarget {
+            fingerprint: "a".into(),
+            name: "A".into(),
+            target_x25519_pubkey_hex: "aa".into(),
+            push,
+        };
+        let silent = || vec![phone(PushDeviceReadResult::NoDevice)];
+        let rings = || vec![phone(PushDeviceReadResult::LookupFailed("busy".into()))];
+        for (targets, complete, expected) in [
+            (vec![], true, Some(true)),
+            (silent(), true, Some(true)),
+            (vec![], false, None),
+            (silent(), false, None),
+            (rings(), false, Some(false)),
+        ] {
+            assert_eq!(Listed(targets, complete).no_phone_rings().await, expected);
+        }
     }
 
     #[test]
@@ -762,7 +815,7 @@ mod tests {
         let targets = decode_targets_reply(Ok(reply)).unwrap();
         assert!(matches!(
             targets[0].push,
-            PushDeviceReadResult::Unavailable(_)
+            PushDeviceReadResult::LookupFailed(_)
         ));
         assert_eq!(targets[1], expected.unwrap()[1]);
         assert!(decode_targets_reply(Ok(json!({}))).is_err());
@@ -807,12 +860,13 @@ mod tests {
     }
 
     #[test]
-    fn malformed_or_unknown_states_are_unavailable() {
+    fn an_unknown_state_is_looked_up_again() {
         let result = decode_lookup_reply(Ok(json!({ "state": "future_state" })));
-        assert!(matches!(result, PushDeviceReadResult::Unavailable(_)));
+        assert!(matches!(result, PushDeviceReadResult::LookupFailed(_)));
     }
+
     #[test]
-    fn only_target_error_members_are_retryable_lookup_failures() {
+    fn target_errors_and_unknown_states_are_retryable_lookup_failures() {
         let targets = decode_targets_reply(Ok(json!({"targets": [
             {"fingerprint":"a", "name":"A", "target_x25519_pubkey_hex":"aa",
              "error":{"code":"fed_target_unavailable", "message":"could not read push device state"}},
@@ -827,7 +881,7 @@ mod tests {
         );
         assert!(matches!(
             targets[1].push,
-            PushDeviceReadResult::Unavailable(_)
+            PushDeviceReadResult::LookupFailed(_)
         ));
         assert!(matches!(
             targets[2].push,

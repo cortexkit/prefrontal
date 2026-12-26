@@ -38,7 +38,11 @@ async fn runner_head_locate_admits_unscoped_reserved_modules_and_operator_only()
             "no_head",
         ),
         (223, subc_protocol::Principal::Direct, "no_head"),
-        (224, subc_protocol::Principal::Unverified, "not_permitted"),
+        (
+            224,
+            subc_protocol::Principal::Unverified,
+            "operator_carrier_required",
+        ),
         // A plain local caller is not the trusted desktop app.
         (
             225,

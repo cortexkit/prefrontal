@@ -60,6 +60,7 @@ impl ManagerRuntime {
             return false;
         }
         let planned = prepared.devices().count();
+        let left_out = prepared.left_out().to_vec();
         // An alert that is still being sent holds this gate until its receipt is written.
         let _guard = self.push_gates.questions.lock().await;
         let results = self
@@ -77,6 +78,7 @@ impl ManagerRuntime {
                     || is_retryable_push_status(&result.apns_status)
             })
             .filter_map(|result| result.fingerprint.clone())
+            .chain(left_out)
             .collect();
         finish(&retry);
         !results.is_empty()

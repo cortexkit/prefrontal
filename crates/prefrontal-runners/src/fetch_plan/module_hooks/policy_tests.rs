@@ -65,7 +65,7 @@ fn nobody_but_our_own_is_allowed_without_an_answer() {
     for policy in [HookPolicy::default(), unasked.clone()] {
         assert_eq!(out(&policy), Some(UnservedReason::WaitingForPermission));
         assert!(!waits(&policy));
-        // Its mark can come late. It's never left out for that.
+        // It isn't listed as running, so nobody else has its name.
         assert!(matches!(policy.verdict("magic-context"), Verdict::Own));
     }
     let (module, state) = unasked.foreign().next().unwrap();
@@ -77,6 +77,63 @@ fn nobody_but_our_own_is_allowed_without_an_answer() {
     let marked = with(None, marked);
     assert!(matches!(marked.verdict(GUARD), Verdict::Own));
     assert_eq!(marked.foreign().count(), 0, "our own never gets a card");
+}
+
+/// The service's entry of the module that keeps the chats' memory.
+fn memory(state: &str, marked: bool) -> Value {
+    let mut entry = entry(masks());
+    entry["module_id"] = json!("magic-context");
+    entry["state"] = json!(state);
+    if !marked {
+        entry.as_object_mut().unwrap().remove("nonce_verified");
+    }
+    entry
+}
+
+#[tokio::test(start_paused = true)]
+async fn our_own_module_needs_the_service_s_mark_once_it_runs() {
+    let own = |policy: &HookPolicy| matches!(policy.verdict("magic-context"), Verdict::Own);
+    assert!(own(&with(None, memory("starting", false))));
+    assert!(own(&with(None, memory("running", true))));
+
+    let waiting = with(None, memory("running", false));
+    assert!(matches!(
+        waiting.verdict("magic-context"),
+        Verdict::Out(UnservedReason::NotAnswering)
+    ));
+    assert_eq!(waiting.foreign().count(), 0);
+    tokio::time::advance(MARK_LIMIT).await;
+    let stranger = with(None, memory("running", false));
+    assert!(matches!(
+        stranger.verdict("magic-context"),
+        Verdict::Out(UnservedReason::WaitingForPermission)
+    ));
+    let (_, state) = stranger.foreign().next().unwrap();
+    assert_eq!(state.wanted(), None, "nobody is asked about it");
+
+    // The mark ends the count, so the next start may take its time again.
+    assert!(own(&with(None, memory("running", true))));
+    let restarted = with(None, memory("running", false));
+    assert_eq!(restarted.foreign().count(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_composition_waits_for_the_mark_of_our_own_module() {
+    let scratch = prefrontal_core_store::ScratchDir::new("own-module-mark");
+    let database = scratch.join("store.db");
+    let descriptor = prefrontal_core_store::dev_descriptor("mark", database.to_string_lossy());
+    let store = prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap();
+    let connection = scratch.join("subc.json");
+    let unmarked = [memory("running", false)];
+    list_for_tests(&connection, list(Some(true), &unmarked));
+    let read = read(&store, &connection, &unmarked);
+    let marks = async {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        list_for_tests(&connection, list(Some(true), &[memory("running", true)]));
+    };
+    let (policy, ()) = tokio::join!(read, marks);
+    let policy = policy.unwrap();
+    assert!(matches!(policy.verdict("magic-context"), Verdict::Own));
 }
 
 #[test]

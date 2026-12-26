@@ -64,6 +64,16 @@ pub(crate) struct State {
     known: Mutex<Known>,
     /// Woken when an answer was removed.
     changed: Notify,
+    /// Cards in a state that this version doesn't know. Only the next start,
+    /// perhaps of a newer version, asks about them again.
+    passed_over: Mutex<BTreeSet<String>>,
+}
+
+impl State {
+    fn passed_over(&self) -> std::sync::MutexGuard<'_, BTreeSet<String>> {
+        let cards = self.passed_over.lock();
+        cards.expect("passed over cards poisoned")
+    }
 }
 
 static STATE: LazyLock<State> = LazyLock::new(State::default);
@@ -135,8 +145,9 @@ impl Pass<'_> {
         // The answers first: one that was given to a card counts before another
         // card takes its place.
         for row in self.store.module_hook_permissions()? {
-            if row.card.is_some() && approvals.is_ok() {
-                approvals = self.read_answer(&row).await?;
+            let open = row.card.as_ref().map(|open| &open.card_id);
+            if approvals.is_ok() && open.is_some_and(|id| !state.passed_over().contains(id)) {
+                approvals = self.read_answer(state, &row).await?;
             }
         }
         let policy = HookPolicy::new(self.store.module_hook_permissions()?, catalog);
@@ -194,6 +205,7 @@ impl Pass<'_> {
     /// the inner one says why Approvals couldn't be asked.
     async fn read_answer(
         &self,
+        state: &State,
         row: &ModuleHookPermission,
     ) -> Result<Result<(), String>, CoreStoreError> {
         let (module, Some(open)) = (&row.module_id, &row.card) else {
@@ -227,7 +239,11 @@ impl Pass<'_> {
             (Some("answered" | "expired" | "withdrawn"), _) => {
                 self.store.close_module_hook_card(module, id)?;
             }
-            (state, _) => return Ok(Err(format!("Approvals answered with the state {state:?}"))),
+            (Some(word), _) => {
+                tracing::warn!(%module, card = %id, state = word, "passed over a card in a state that this version doesn't know");
+                state.passed_over().insert(id.clone());
+            }
+            (None, _) => return Ok(Err("Approvals answered with the state None".into())),
         }
         Ok(Ok(()))
     }
@@ -558,7 +574,7 @@ pub(crate) async fn pass(
     if !asked {
         let modules = manager.daemon_catalog_modules().await;
         let modules = modules.map_err(|error| error.message)?;
-        if !modules.iter().any(policy::offers_foreign_hooks) {
+        if !policy::any_foreign_hooks(&modules) {
             return Ok(IDLE);
         }
     }
