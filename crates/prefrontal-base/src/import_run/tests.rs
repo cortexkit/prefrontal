@@ -13,8 +13,8 @@ use prefrontal_core_store::{
     agent_registry::AgentRole,
     dev_descriptor,
     import_run::{
-        ImportAdvance, ImportChange, ImportChat, ImportRole, ImportRowState, ImportRun,
-        ImportRunState, ImportStep, NewImportRun,
+        ImportAdvance, ImportChange, ImportChat, ImportFailure, ImportRole, ImportRowState,
+        ImportRun, ImportRunState, ImportStep, NewImportRun,
     },
     open_migrated_for_tests, AlfonsoCoreStore,
 };
@@ -1114,6 +1114,32 @@ async fn owner_unavailable_at_fifteen_minutes_keeps_listing_and_install_attempt_
     assert!(installs.last().unwrap().3);
     assert!(fixture.notice(2).unwrap().contains("The chat is here."));
     assert!(fixture.notice(3).is_none());
+}
+
+/// A chat whose folder is gone goes into another one, and an older version of its program
+/// refuses the start there. The person has to hear that, not only the code.
+#[test]
+fn a_chat_that_looks_for_its_old_folder_says_so_and_can_be_tried_again() {
+    for (call, names_folder) in [
+        (OwnerCall::HostStart, true),
+        (OwnerCall::SessionAdopt, false),
+    ] {
+        let stopped = ImportFailure {
+            code: "session_moving".into(),
+            message: "This chat's import stopped (session_moving).".into(),
+            detail: Value::Null,
+            retryable: true,
+            failed_call: Some(call.as_str().into()),
+            retry_keeps_attempt: false,
+        };
+        let (message, retryable) = policy::failure_view(&stopped);
+        assert!(retryable);
+        assert_eq!(
+            message.contains("still looks for the old one"),
+            names_folder,
+            "{message}"
+        );
+    }
 }
 
 #[test]

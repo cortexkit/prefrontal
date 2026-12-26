@@ -92,6 +92,7 @@ const PERSONA_CHOICES_MESSAGE: &str = "This Fonso's persona asks you to choose o
 const REFUSED_PERSONA_INSTALL_MESSAGE: &str = "A part of CortexKit refused this Fonso's persona, so nothing was created for this chat yet. Use Try again. If it stops here once more, update CortexKit, or install the persona on the Catalog page, which says what is wrong with it.";
 const UNREADABLE_CHAT_MESSAGE: &str = "This chat comes from a version of its program that CortexKit can't read yet. Nothing was created for it. After an update of CortexKit, Try again checks it again.";
 const RETRY_PERSONA_NOT_READY_MESSAGE: &str = "This Fonso's persona isn't installed on this computer. Install it on the Packages page, then use Try again. The Fonso and the chat stay as they are.";
+const OLD_FOLDER_MESSAGE: &str = "This chat can't start in its new folder yet, because the program it runs in still looks for the old one. The Fonso and the chat stay as they are. After an update of CortexKit, use Try again.";
 
 /// Only an unanswered request can be the internet connection's fault.
 fn persona_install_message(reason: Option<&str>) -> &'static str {
@@ -111,6 +112,11 @@ fn retry_message(call: Option<&str>, code: &str, detail: &Value) -> Option<&'sta
             Some(persona_install_message(detail["reason"].as_str()))
         }
         _ if code == "persona_not_ready" => Some(RETRY_PERSONA_NOT_READY_MESSAGE),
+        // A chat that is being imported isn't on the move. The harness says this at the
+        // first start when the project has another folder than the chat had.
+        Some(call) if call == OwnerCall::HostStart.as_str() && code == "session_moving" => {
+            Some(OLD_FOLDER_MESSAGE)
+        }
         Some(call) if call == OwnerCall::CodeHistory.as_str() => Some(RETRY_CODE_HISTORY_MESSAGE),
         Some(call) if call == OwnerCall::History.as_str() && code == "invalid_params" => {
             Some(RETRY_HISTORY_MESSAGE)
