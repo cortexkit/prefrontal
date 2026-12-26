@@ -11,6 +11,7 @@ Accepting work isn't finishing it. A queued worker, an Athena consult or a spec 
 | Coding workers in one project | `workers.max_running`, no limit when unset. Older launches start first. | `crates/prefrontal-ground/src/project_worker_slots.rs` |
 | First messages to new workers | 4 per model in 15 seconds. Running workers don't count. | `crates/prefrontal-base/src/task_lifecycle/delivery_items.rs`, `FIRST_SENDS_PER_WINDOW` |
 | Requests per provider account | Decided by routing. A refusal for capacity becomes a stored wait, and Prefrontal selects again when it ends. | `crates/prefrontal-base/src/task_lifecycle/service_launch.rs` |
+| Questions to Routing about launches that wait for a model | 4 at a time. They take no worker place, and the queue goes on meanwhile. | `crates/prefrontal-base/src/task_lifecycle/held_launch.rs`, `MAX_LAUNCH_QUESTIONS` |
 | Rust compilers in worker checkouts | `workers.build_jobs`, off by default | `crates/prefrontal-ground/src/build_budget.rs` |
 | Removing a worker checkout | 1 | `crates/prefrontal-base/src/worktree_runtime/runtime.rs`, `WORKTREE_REMOVAL_CONCURRENCY` |
 | Checks of prepared checkouts | 4 | same file, `POOL_AUDIT_CONCURRENCY` |

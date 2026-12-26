@@ -1,0 +1,261 @@
+use crate::peer_presence::BoxFuture;
+use crate::routing_cooldown::{
+    concurrency_full_tests, LazyRoutingCooldownRecorder, RouteModuleCatalog, RoutingCallError,
+    RoutingDialer, RoutingLink,
+};
+use crate::task_lifecycle::launch_admission::tests::Fixture;
+use crate::test_support::runner::ScriptedBroca;
+use cortexkit_role_routing::errors::Refusal;
+use cortexkit_role_routing::select::{RouteRef, RunnerRef, SelectAnswer};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+const HELD: &str = "bg_host_listed";
+const READY: &str = "bg_ready";
+const PROJECT: &str = "pj-openai-auth";
+
+/// Routing that refuses at first and then keeps every selection waiting until it is opened.
+struct GatedRouting {
+    describe: Arc<concurrency_full_tests::RefusingLink>,
+    refuses: AtomicBool,
+    open: tokio::sync::watch::Sender<bool>,
+    selects: AtomicUsize,
+}
+
+impl RoutingLink for GatedRouting {
+    fn call(&self, bytes: Vec<u8>) -> BoxFuture<'_, Result<Vec<u8>, RoutingCallError>> {
+        Box::pin(async move {
+            let request: Value = serde_json::from_slice(&bytes).unwrap();
+            if request["method"] == "role.describe" {
+                return self.describe.call(bytes).await;
+            }
+            assert_eq!(request["method"], "route.select");
+            self.selects.fetch_add(1, Ordering::SeqCst);
+            if self.refuses.load(Ordering::SeqCst) {
+                let refusal: Refusal = serde_json::from_value(
+                    crate::routing_wait::refusal_fixture("routing_not_ready"),
+                )
+                .unwrap();
+                return Err(RoutingCallError::Module {
+                    code: refusal.code.to_string(),
+                    message: refusal.message,
+                    detail: Some(json!(refusal.detail)),
+                });
+            }
+            self.open.subscribe().wait_for(|open| *open).await.unwrap();
+            let route = RouteRef::new("meta", "muse-spark-1.3-contributor");
+            let answer = SelectAnswer::new(
+                "dec_gated",
+                route.clone(),
+                RunnerRef::new("broca", route),
+                200_000,
+                32_000,
+                1,
+                "chosen",
+            );
+            Ok(cortexkit_role_routing::wire::reply_body(&answer).unwrap())
+        })
+    }
+
+    fn catalog_list(&self) -> BoxFuture<'_, Result<RouteModuleCatalog, RoutingCallError>> {
+        self.describe.catalog_list()
+    }
+}
+
+struct Dialer(Arc<GatedRouting>);
+
+impl RoutingDialer for Dialer {
+    fn dial(&self) -> BoxFuture<'_, Result<Arc<dyn RoutingLink>, String>> {
+        let link: Arc<dyn RoutingLink> = self.0.clone();
+        Box::pin(async move { Ok(link) })
+    }
+}
+
+struct Rig {
+    rt: Arc<ManagerRuntime>,
+    routing: Arc<GatedRouting>,
+    fixture: Fixture,
+}
+
+impl Rig {
+    /// A queue whose first launch is held and due, with Routing's next answer kept back, and a
+    /// second launch behind it that has its route. `cap` is the project's worker limit.
+    async fn new(cap: Option<u32>) -> Self {
+        let (_, describe) = concurrency_full_tests::recorder();
+        let routing = Arc::new(GatedRouting {
+            describe,
+            refuses: AtomicBool::new(true),
+            open: tokio::sync::watch::Sender::new(true),
+            selects: AtomicUsize::new(0),
+        });
+        let rt = runtime_with_cooldown_recorder(Arc::new(
+            LazyRoutingCooldownRecorder::with_dialer(Arc::new(Dialer(routing.clone()))),
+        ));
+        let fixture = Fixture::new();
+        rt.core_ctx
+            .projects_consumer
+            .store(fixture.authority.clone());
+        rt.set_substrate_config_op(json!({"substrates":{"workloads":{"mason":"broca"}}}))
+            .unwrap();
+        rt.core_ctx.worktrees.lock().unwrap().hydrate_enabled = false;
+        let broca = ScriptedBroca::new(Arc::new(|_, request| {
+            panic!("the scripted first send must not call Broca: {request}")
+        }));
+        *broca.description.lock().unwrap() = serde_json::from_slice(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-vectors/broca-role-describe-v1/role_describe.json"
+        )))
+        .unwrap();
+        rt.work
+            .set_llm_runner_consumer_for_test(broca.consumer_with_store(rt.store.clone()));
+        script_broca_masons(&rt, 2);
+
+        let held = rt
+            .launch(host_listed_mason_launch_params(&fixture.home))
+            .await
+            .unwrap();
+        assert_eq!(held["state"], "waiting", "{held}");
+        routing.refuses.store(false, Ordering::SeqCst);
+        let places = crate::manager_runtime::tests::hold_fixture_project_pools(&rt);
+        let mut params = host_listed_mason_launch_params(&fixture.home);
+        params["backgroundTaskId"] = json!(READY);
+        let ready = rt.launch(params).await.unwrap();
+        assert_eq!(ready["state"], "queued", "{ready}");
+        rt.core_config_files()
+            .publish(crate::core_config::applied::fixtures::view(
+                Some(cap.map_or(json!({}), |cap| json!({"workers":{"max_running":cap}}))),
+                None,
+            ));
+        drop(places);
+
+        // Make the stored check due without waiting for the real-time backoff.
+        let task = rt.store.get_task(HELD).unwrap().unwrap();
+        let mut progress: Value =
+            serde_json::from_str(task.progress_json.as_deref().unwrap()).unwrap();
+        let mut hold = progress["masonAccountLaunchWait"].take();
+        hold["wait"]["retry_at"] = json!(now_ms());
+        assert!(rt.work.persist_launch_hold(HELD, Some(hold), now_ms()));
+        rt.work.queued.lock().unwrap().insert(
+            HELD.into(),
+            QueuedTask::from_record(&rt.store.get_task(HELD).unwrap().unwrap(), 1),
+        );
+        routing.open.send_replace(false);
+        routing.selects.store(0, Ordering::SeqCst);
+        Self {
+            rt,
+            routing,
+            fixture,
+        }
+    }
+
+    /// One pass, which must not wait for Routing.
+    async fn pass(&self) -> usize {
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            self.rt.work.promote_queued_now(self.rt.owned_work_ports()),
+        )
+        .await
+        .expect("a pass over the queue waited for Routing")
+    }
+
+    async fn until_asked(&self) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while self.routing.selects.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("Routing was not asked");
+    }
+
+    fn state(&self, id: &str) -> String {
+        let task = self.rt.store.get_task(id).unwrap().unwrap();
+        task.task_state.unwrap()
+    }
+
+    fn running(&self) -> u32 {
+        self.rt.work.project_slots.project_running(PROJECT)
+    }
+}
+
+#[tokio::test]
+async fn a_slow_routing_answer_holds_up_no_other_launch() {
+    let rig = Rig::new(None).await;
+    assert_eq!(rig.pass().await, 1, "the launch that is ready starts");
+    wait_project_cap_running(&rig.rt, READY).await;
+    rig.until_asked().await;
+    assert_eq!(rig.state(HELD), "pending");
+    assert_eq!(rig.running(), 1, "a question to Routing takes no place");
+    assert_eq!(rig.pass().await, 0);
+    assert_eq!(rig.routing.selects.load(Ordering::SeqCst), 1);
+
+    rig.routing.open.send_replace(true);
+    // Waits for the answer and uses it in the next pass.
+    assert_eq!(
+        rig.rt.work.promote_queued(rig.rt.owned_work_ports()).await,
+        1
+    );
+    wait_project_cap_running(&rig.rt, HELD).await;
+    assert_eq!(rig.pass().await, 0, "one start per launch");
+    assert_eq!(rig.routing.selects.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.running(), 2);
+    drop(rig.fixture);
+}
+
+#[tokio::test]
+async fn a_held_launch_keeps_its_turn_while_routing_is_asked() {
+    let rig = Rig::new(Some(1)).await;
+    assert_eq!(rig.pass().await, 0, "the later launch waits for its turn");
+    rig.until_asked().await;
+    assert_eq!(rig.running(), 0);
+    assert_eq!(
+        (rig.state(HELD), rig.state(READY)),
+        ("pending".into(), "pending".into())
+    );
+
+    rig.routing.open.send_replace(true);
+    assert_eq!(
+        rig.rt.work.promote_queued(rig.rt.owned_work_ports()).await,
+        1
+    );
+    wait_project_cap_running(&rig.rt, HELD).await;
+    assert_eq!(rig.state(READY), "pending");
+    assert_eq!(rig.running(), 1);
+}
+
+#[tokio::test]
+async fn an_answer_for_a_cancelled_launch_starts_nothing() {
+    let rig = Rig::new(Some(1)).await;
+    assert_eq!(rig.pass().await, 0);
+    rig.until_asked().await;
+    let task = rig.rt.store.get_task(HELD).unwrap().unwrap();
+    assert!(rig
+        .rt
+        .work
+        .finalize_terminal(
+            rig.rt.work_context().ports,
+            &task,
+            TaskTransitionEvent::CancelTask,
+            "cancelled",
+            None,
+            false
+        )
+        .await
+        .unwrap());
+
+    rig.routing.open.send_replace(true);
+    assert_eq!(
+        rig.rt.work.promote_queued(rig.rt.owned_work_ports()).await,
+        1,
+        "only the launch behind the cancelled one starts"
+    );
+    wait_project_cap_running(&rig.rt, READY).await;
+    assert_eq!(
+        rig.running(),
+        1,
+        "the cancelled launch gives back what it held"
+    );
+    let cancelled = rig.rt.store.get_task(HELD).unwrap().unwrap();
+    assert_eq!(cancelled.task_state.as_deref(), Some("cancelled"));
+    assert_eq!(cancelled.terminal_reason.as_deref(), Some("cancelled"));
+    assert!(cancelled.session_id.is_none());
+}

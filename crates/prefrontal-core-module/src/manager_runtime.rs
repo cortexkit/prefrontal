@@ -61,6 +61,7 @@ mod reserved_reads;
 mod retention_maintenance;
 mod room_followup_dispatch;
 mod routing_preferences;
+mod separate_timers;
 mod spool_privacy;
 mod startup_cadence;
 mod startup_projects;
@@ -5991,9 +5992,10 @@ impl ManagerRuntime {
             .await
     }
 
-    /// Start the FOUR cadence loops: a FAST candidacy tick, a SLOW status sweep, an
-    /// independent DRAINS loop (stall ladder / circuit breaker / parent renudge: off the sweep so a
-    /// slow provider poll cannot delay them), and a RECOVERY loop (reconcile / completing-recovery /
+    /// Start the cadence loops: a FAST candidacy tick with the queue's own timer beside it, a
+    /// SLOW status sweep, an independent DRAINS loop (stall ladder / circuit breaker / parent
+    /// renudge: off the sweep so a slow provider poll cannot delay them) with the timer for user
+    /// deadlines beside it, and a RECOVERY loop (reconcile / completing-recovery /
     /// settled-create / slot+candidacy reconcilers / orphan reaper / prune / ping: off the sweep so
     /// a parked sweep cannot starve recovery). Each is an unref'd tokio task so they do not hold the
     /// process alive past shutdown. Returns the join handles (dropped on exit; best-effort).
@@ -6015,21 +6017,15 @@ impl ManagerRuntime {
         }
         let fast_rt = Arc::clone(self);
         let fast = tokio::spawn(async move {
+            // Dropping this task's JoinSet stops the queue's timer with it.
+            let mut children = tokio::task::JoinSet::new();
+            children.spawn(Arc::clone(&fast_rt).serve_queued_launches());
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(FAST_TICK_MS));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 tick.tick().await;
                 let _ = fast_rt
                     .run_cadence_pass("candidacy_tick", fast_rt.run_candidacy_tick())
-                    .await;
-                // Promote any queued tasks whose model now has a free slot. Decoupled
-                // from release (a self-healing pass): also recovers tasks left queued by a
-                // restart, and a missed promote on one release is caught next tick.
-                let _ = fast_rt
-                    .run_cadence_pass(
-                        "promote_queued",
-                        fast_rt.work.promote_queued(fast_rt.owned_work_ports()),
-                    )
                     .await;
             }
         });
@@ -6108,9 +6104,10 @@ impl ManagerRuntime {
         let drains = tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(SLOW_SWEEP_MS));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            // Keep late-result pulls off the drains' network waits. Dropping
-            // this task's JoinSet also stops the poller during shutdown.
+            // Keep late-result pulls and user deadlines off the drains' network waits.
+            // Dropping this task's JoinSet also stops them during shutdown.
             let mut children = tokio::task::JoinSet::new();
+            children.spawn(Arc::clone(&drains_rt).serve_user_deadlines());
             let generic_late_relay = Arc::clone(&drains_rt.core_ctx.head_tools);
             let late_ledger = Arc::clone(&drains_rt.cadence_panics);
             let event_cadence = Arc::clone(&drains_rt.event_cadence);
@@ -6133,15 +6130,6 @@ impl ManagerRuntime {
                 drains_rt
                     .run_cadence_pass("drains", drains_rt.run_drains())
                     .await;
-                // Expiry is local even while basal or the event bus is down;
-                // piggyback notices must not depend on receiving its event.
-                let expire = async { drains_rt.store.flow_template_expire(now_ms()) };
-                if let Some(Err(error)) = drains_rt
-                    .run_cadence_pass("flow_template_expiry", expire)
-                    .await
-                {
-                    crate::log_throttle::throttled!(warn, "flow_template.expiry", error.to_string(); %error, "flow.template.expiry_retry");
-                }
             }
         });
         (fast, slow, recovery, drains)
@@ -7795,6 +7783,12 @@ impl ManagerRuntime {
     /// reserves a stack slot for each pass's future in this one poll frame (546 KB on
     /// macOS arm64 with 18 passes), and that frame stays under every nested pass.
     pub async fn run_drains(self: &Arc<Self>) {
+        self.run_drain_steps(false).await;
+    }
+
+    /// The drains in their fixed order. A forced sweep also runs the user veto pass here, which
+    /// otherwise has its own timer.
+    async fn run_drain_steps(self: &Arc<Self>, user_vetoes: bool) {
         // Scope the existing task-local label across each step's awaits. Restoring
         // it afterwards leaves calls between steps under the enclosing drains label.
         macro_rules! step {
@@ -7890,11 +7884,19 @@ impl ManagerRuntime {
             "ask_silence",
             heap_future(|| self.run_ask_silence_pass(now)).await
         );
+        if user_vetoes {
+            step!("user_veto", heap_future(|| self.run_user_veto_pass()).await);
+        }
         self.core_ctx.drain_ask_completions();
         self.spawn_phone_push_redispatch(now);
         step!(
             "parent_renudge",
-            heap_future(|| self.work.run_parent_renudge(self.work_context().ports, now)).await
+            // The steps above can wait for runners, so the reminder clocks are read here.
+            heap_future(|| {
+                self.work
+                    .run_parent_renudge(self.work_context().ports, now_ms())
+            })
+            .await
         );
         self.inbox.prune_inbox_maintenance(now);
         step!(
@@ -7918,16 +7920,6 @@ impl ManagerRuntime {
             "inbox_scheduler",
             heap_future(|| self.run_inbox_scheduler_pass()).await
         );
-    }
-
-    fn silence_loops_enabled(&self) -> bool {
-        match self.store.cadence_silence_loops_enabled() {
-            Ok(enabled) => enabled,
-            Err(e) => {
-                eprintln!("[manager] cadence config read failed: {e}");
-                false
-            }
-        }
     }
 
     /// Record a freshly asked blocking question's parent wake by calling the helper
@@ -9088,6 +9080,7 @@ pub(crate) mod tests {
             "status_sweep",
             "drains",
             "flow_template_expiry",
+            "user_veto",
             "late_result_poll",
             "write_ledger_fold",
             "board_subscription_rebuild",

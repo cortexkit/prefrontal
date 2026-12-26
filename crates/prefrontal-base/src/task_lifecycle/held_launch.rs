@@ -1,0 +1,540 @@
+//! Held launches: what Routing is asked before one starts, and what its answer does.
+//!
+//! The question is asked in the background, so a slow answer holds up neither the queue's other
+//! tasks nor a worker place. The answer waits here for the next pass over the queue, which uses
+//! it only if nothing about the launch has changed since the question.
+
+use crate::clock::now_ms;
+use crate::heap_future::heap_future;
+use crate::llm_runner_consumer::BROCA_MASON_WORKLOAD;
+use crate::project_worker_slots::ProjectSlot;
+use crate::routing_wait::RoutingWait;
+use crate::task_lifecycle::work_delivery_items::QueuedTask;
+use crate::task_lifecycle::work_ports::WorkPorts;
+use crate::task_lifecycle::work_service::WorkService;
+use crate::work_run_state::worker_substrate;
+use futures_util::FutureExt;
+use prefrontal_core::manager::task_record::ManagerTaskRecord;
+use prefrontal_core::manager::ManagerTaskStore;
+use prefrontal_core::work_graph::WorkGraphStore;
+use prefrontal_core::write_ledger::store_labelled;
+use serde_json::json;
+use serde_json::Value;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+use tokio::sync::{Notify, Semaphore};
+
+/// How many launches Routing is asked about at the same time.
+const MAX_LAUNCH_QUESTIONS: usize = 4;
+
+/// How long an answer keeps while the launch has no place. After that Routing is asked again,
+/// because the route it chose may be full by then.
+const LAUNCH_ANSWER_LIFETIME: Duration = Duration::from_secs(60);
+
+/// A task and its project, to look only at the questions that they wait for.
+type Wanted<'a> = Option<(&'a str, Option<&'a str>)>;
+
+/// The questions about queued tasks that are open: asked, or answered and not used yet.
+pub(super) struct LaunchAsks {
+    open: Mutex<OpenAsks>,
+    ended: Notify,
+    places: Arc<Semaphore>,
+}
+
+impl Default for LaunchAsks {
+    fn default() -> Self {
+        Self {
+            open: Mutex::default(),
+            ended: Notify::new(),
+            places: Arc::new(Semaphore::new(MAX_LAUNCH_QUESTIONS)),
+        }
+    }
+}
+
+#[derive(Default)]
+struct OpenAsks {
+    /// Questions to Routing, by task.
+    launches: HashMap<String, LaunchAsk>,
+    /// Projects whose settings are being fetched.
+    settings: HashSet<String>,
+    /// How many questions were ever asked.
+    started: u64,
+}
+
+struct LaunchAsk {
+    /// What the question was about. Another queue entry, another hold or other settings make
+    /// the answer worthless.
+    about: AskedLaunch,
+    answer: Option<(Instant, RouteAnswer)>,
+}
+
+#[derive(Clone, PartialEq)]
+struct AskedLaunch {
+    queued: QueuedTask,
+    hold: Value,
+    settings: Option<Value>,
+}
+
+/// What Routing answered for a held launch.
+enum RouteAnswer {
+    /// The launch's parameters with the chosen model and decision.
+    Chosen(Value),
+    /// The parameters with Routing's evidence, and the refusal in words.
+    Refused(Value, String),
+    /// Routing stayed unreachable until the hold's deadline, given here.
+    DeadlinePassed(i64),
+}
+
+/// The task's fresh row, the chosen model and the routing record.
+pub(super) type HeldRoute = (ManagerTaskRecord, String, String);
+
+enum TakenAsk {
+    None,
+    StillAsking,
+    Answered(LaunchAsk),
+}
+
+impl LaunchAsks {
+    fn open(&self) -> MutexGuard<'_, OpenAsks> {
+        self.open.lock().expect("launch asks poisoned")
+    }
+
+    pub(super) fn started(&self) -> u64 {
+        self.open().started
+    }
+
+    /// Drop the answers for tasks that have left the queue.
+    pub(super) fn keep_queued(&self, queue: &HashMap<String, QueuedTask>) {
+        self.open()
+            .launches
+            .retain(|task_id, ask| ask.answer.is_none() || queue.contains_key(task_id));
+    }
+
+    pub(super) fn add_open(&self, tasks: &mut HashSet<String>) {
+        tasks.extend(self.open().launches.keys().cloned());
+    }
+
+    pub(super) fn is_open(&self, wanted: Wanted<'_>) -> bool {
+        self.open().has(wanted, |_| true)
+    }
+
+    /// Wait until no wanted question is without its answer.
+    pub(super) async fn answered(&self, wanted: Wanted<'_>) {
+        loop {
+            let ended = self.ended.notified();
+            tokio::pin!(ended);
+            // Listen before looking, so an answer in between is not missed.
+            ended.as_mut().enable();
+            if !self.open().has(wanted, |ask| ask.answer.is_none()) {
+                return;
+            }
+            ended.await;
+        }
+    }
+
+    fn take(&self, task_id: &str) -> TakenAsk {
+        let mut open = self.open();
+        match open.launches.get(task_id) {
+            None => TakenAsk::None,
+            Some(ask) if ask.answer.is_none() => TakenAsk::StillAsking,
+            Some(_) => open
+                .launches
+                .remove(task_id)
+                .map_or(TakenAsk::None, TakenAsk::Answered),
+        }
+    }
+
+    fn put_back(&self, task_id: &str, ask: LaunchAsk) {
+        self.open().launches.insert(task_id.to_owned(), ask);
+    }
+}
+
+impl OpenAsks {
+    fn has(&self, wanted: Wanted<'_>, counts: impl Fn(&LaunchAsk) -> bool) -> bool {
+        let Some((task_id, project)) = wanted else {
+            return !self.settings.is_empty() || self.launches.values().any(counts);
+        };
+        project.is_some_and(|project| self.settings.contains(project))
+            || self.launches.iter().any(|(id, ask)| {
+                (id == task_id
+                    || project.is_some() && ask.about.queued.project.as_deref() == project)
+                    && counts(ask)
+            })
+    }
+}
+
+/// An open question to Routing. Dropping it records the answer, or forgets the question if
+/// there is none, so a question that failed or was cancelled can be asked again.
+struct Asking {
+    asks: Arc<LaunchAsks>,
+    task_id: String,
+    answer: Option<RouteAnswer>,
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        let answer = self.answer.take();
+        if let Ok(mut open) = self.asks.open.lock() {
+            match (answer, open.launches.get_mut(&self.task_id)) {
+                (Some(answer), Some(ask)) => ask.answer = Some((Instant::now(), answer)),
+                _ => {
+                    open.launches.remove(&self.task_id);
+                }
+            }
+        }
+        self.asks.ended.notify_waiters();
+    }
+}
+
+/// A fetch of one project's settings that is under way.
+struct Fetching {
+    asks: Arc<LaunchAsks>,
+    project: String,
+}
+
+impl Drop for Fetching {
+    fn drop(&mut self) {
+        if let Ok(mut open) = self.asks.open.lock() {
+            open.settings.remove(&self.project);
+        }
+        self.asks.ended.notify_waiters();
+    }
+}
+
+/// The launch that `task` holds until a time: its stored record and when to ask again.
+fn held_launch(task: &ManagerTaskRecord) -> Option<(Value, RoutingWait)> {
+    let mut progress: Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
+    let hold = progress.get_mut("masonAccountLaunchWait")?.take();
+    let wait = serde_json::from_value(hold["wait"].clone()).ok()?;
+    Some((hold, wait))
+}
+
+/// Whether the task belongs to a paused campaign, or its campaign can't be read. A queued
+/// message to a running worker is not held by its campaign here.
+pub(super) fn queued_campaign_paused(
+    ports: &dyn WorkPorts,
+    task_id: &str,
+    queued: &QueuedTask,
+) -> bool {
+    !queued.prompt
+        && ports
+            .task_campaign(task_id)
+            .map(|campaign| campaign.is_some_and(|id| ports.consult_is_paused(&id)))
+            .unwrap_or(true)
+}
+
+impl WorkService {
+    /// Whether the settings of the task's project are there. If not, they are fetched in the
+    /// background, once per project.
+    pub(super) fn queued_settings_ready(self: &Arc<Self>, queued: &QueuedTask) -> bool {
+        // The first poll answers at once unless the settings have to be waited for.
+        if let Some(ready) = self.ensure_queued_project_settings(queued).now_or_never() {
+            return ready.is_ok();
+        }
+        let Some(project) = queued.project.clone() else {
+            return true;
+        };
+        {
+            let mut open = self.launch_asks.open();
+            if !open.settings.insert(project.clone()) {
+                return false;
+            }
+            open.started += 1;
+        }
+        let fetching = Fetching {
+            asks: Arc::clone(&self.launch_asks),
+            project,
+        };
+        let rt = Arc::clone(self);
+        let queued = queued.clone();
+        tokio::spawn(async move {
+            let _fetching = fetching;
+            // The next pass looks at the settings itself, so a refusal needs no record here.
+            let _ = rt.ensure_queued_project_settings(&queued).await;
+        });
+        false
+    }
+
+    /// Start or continue the question that a held launch needs, and return its place and route
+    /// once Routing has chosen. `None` leaves the launch in the queue, unless Routing's answer
+    /// ended it.
+    pub(super) async fn admit_held_launch(
+        self: &Arc<Self>,
+        ports: &Arc<dyn WorkPorts>,
+        task: &ManagerTaskRecord,
+        queued: &QueuedTask,
+        may_ask: bool,
+    ) -> Option<(Option<ProjectSlot>, HeldRoute)> {
+        let task_id = task.background_task_id.as_str();
+        let now = now_ms();
+        let taken = self.launch_asks.take(task_id);
+        if matches!(taken, TakenAsk::StillAsking) {
+            return None;
+        }
+        let (hold, wait) = held_launch(task)?;
+        if now < wait.retry_at {
+            return None;
+        }
+        let about = AskedLaunch {
+            queued: queued.clone(),
+            hold,
+            settings: queued.project_root.as_deref().and_then(|root| {
+                let settings = &self.ctx.core_config;
+                settings.latest(Some(Path::new(root))).ok()
+            }),
+        };
+        let still_queued =
+            self.queued.lock().expect("queued poisoned").get(task_id) == Some(queued);
+        match taken {
+            TakenAsk::Answered(ask) if still_queued && ask.about == about => {
+                let (at, answer) = ask.answer?;
+                let mut slot = None;
+                if matches!(answer, RouteAnswer::Chosen(_)) {
+                    match self.try_task_slot(task_id, queued) {
+                        Ok(place) => slot = place,
+                        Err(()) => {
+                            if at.elapsed() < LAUNCH_ANSWER_LIFETIME {
+                                let answer = Some((at, answer));
+                                self.launch_asks
+                                    .put_back(task_id, LaunchAsk { about, answer });
+                            }
+                            return None;
+                        }
+                    }
+                }
+                let route = self
+                    .apply_route_answer(ports.as_ref(), task, answer, now)
+                    .await?;
+                Some((slot, route))
+            }
+            _ => {
+                if crate::routing_wait::held_routing_readiness(task).is_some_and(|wait| {
+                    wait.reason == crate::routing_wait::ROUTING_OUTAGE && now >= wait.deadline
+                }) {
+                    // Past the deadline this asks nothing more; it ends the launch.
+                    self.reprobe_account_launch(ports.as_ref(), task, now).await;
+                } else if may_ask
+                    && still_queued
+                    && !queued_campaign_paused(ports.as_ref(), task_id, queued)
+                    && self.place_in_reach(task_id, queued)
+                {
+                    self.ask_routing(ports, task.clone(), about);
+                }
+                None
+            }
+        }
+    }
+
+    fn ask_routing(
+        self: &Arc<Self>,
+        ports: &Arc<dyn WorkPorts>,
+        task: ManagerTaskRecord,
+        about: AskedLaunch,
+    ) {
+        let task_id = task.background_task_id.clone();
+        let queued = about.queued.clone();
+        {
+            let mut open = self.launch_asks.open();
+            open.started += 1;
+            let ask = LaunchAsk {
+                about,
+                answer: None,
+            };
+            open.launches.insert(task_id.clone(), ask);
+        }
+        let mut asking = Asking {
+            asks: Arc::clone(&self.launch_asks),
+            task_id,
+            answer: None,
+        };
+        let rt = Arc::clone(self);
+        let ports = Arc::clone(ports);
+        tokio::spawn(store_labelled("promote_queued", async move {
+            let places = Arc::clone(&rt.launch_asks.places);
+            let Ok(_place) = places.acquire_owned().await else {
+                return;
+            };
+            // The task may have been cancelled while this question waited for its turn.
+            let current = {
+                let queue = rt.queued.lock().expect("queued poisoned");
+                queue.get(&asking.task_id) == Some(&queued)
+            };
+            if current {
+                asking.answer = heap_future(|| rt.ask_route(ports.as_ref(), &task, now_ms())).await;
+            }
+        }));
+    }
+
+    /// Ask Routing about a held launch and use its answer at once.
+    pub async fn reprobe_account_launch(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        now: i64,
+    ) -> Option<HeldRoute> {
+        let answer = self.ask_route(ports, task, now).await?;
+        self.apply_route_answer(ports, task, answer, now).await
+    }
+
+    /// Ask Routing for a held launch's route. The launch's hold and its place in the queue stay
+    /// as they are.
+    async fn ask_route(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        now: i64,
+    ) -> Option<RouteAnswer> {
+        let (hold, wait) = held_launch(task)?;
+        if now < wait.retry_at {
+            return None;
+        }
+        let mut params = hold["params"].clone();
+        params.as_object_mut()?.remove("_routing_launch_error");
+        let workload = crate::work_run_state::task_workload(task)?;
+        let substrate = worker_substrate(task)?;
+        let item = self
+            .ctx
+            .store
+            .work_item_for_execution(&task.background_task_id)
+            .ok()
+            .flatten();
+        let parent = task.parent_session_id.as_deref().unwrap_or_default();
+        let select = async {
+            let refusals = self
+                .apply_policy_refusal_retry_routing(
+                    &mut params,
+                    item.as_deref(),
+                    &task.background_task_id,
+                    &workload,
+                    substrate,
+                )
+                .await?;
+            self.complete_mason_launch_pin(
+                &mut params,
+                &workload,
+                substrate,
+                &task.background_task_id,
+                item.as_deref(),
+                parent,
+            )
+            .await?;
+            self.route_unpinned_broca_mason(
+                ports,
+                &mut params,
+                &workload,
+                substrate,
+                &task.background_task_id,
+                item.as_deref(),
+                parent,
+                &refusals,
+            )
+            .await?;
+            self.complete_frozen_launch_decision(
+                &mut params,
+                &workload,
+                substrate,
+                &task.background_task_id,
+                item.as_deref(),
+                parent,
+            )
+            .await
+        };
+        let result = if wait.reason == crate::routing_wait::ROUTING_OUTAGE {
+            let left = wait.deadline.saturating_sub(now);
+            if left <= 0 {
+                return Some(RouteAnswer::DeadlinePassed(now));
+            }
+            match tokio::time::timeout(Duration::from_millis(left as u64), select).await {
+                Ok(result) => result,
+                Err(_) => return Some(RouteAnswer::DeadlinePassed(wait.deadline)),
+            }
+        } else {
+            select.await
+        };
+        Some(match result {
+            Ok(()) => RouteAnswer::Chosen(params),
+            Err(error) => RouteAnswer::Refused(params, error.message),
+        })
+    }
+
+    /// Store what Routing answered. A chosen route comes back with the task's fresh row. After a
+    /// refusal the launch is held again, or ends if waiting can't help.
+    async fn apply_route_answer(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        answer: RouteAnswer,
+        now: i64,
+    ) -> Option<HeldRoute> {
+        let task_id = task.background_task_id.as_str();
+        let (hold, wait) = held_launch(task)?;
+        let (params, message) = match answer {
+            RouteAnswer::Chosen(params) => {
+                let fresh = self.ctx.store.get_task(task_id).ok().flatten()?;
+                return Some((
+                    fresh,
+                    params.get("model")?.to_string(),
+                    params.get("routing")?.to_string(),
+                ));
+            }
+            RouteAnswer::DeadlinePassed(at) => {
+                let evidence = hold["params"]["_routing_launch_error"]
+                    .as_str()
+                    .unwrap_or("routing stayed unreachable for 15 minutes");
+                self.fail_held_routing_launch(ports, task, at, evidence)
+                    .await;
+                return None;
+            }
+            RouteAnswer::Refused(params, message) => (params, message),
+        };
+        let workload = crate::work_run_state::task_workload(task)?;
+        let failures = hold["failures"].as_i64().unwrap_or(0).saturating_add(1);
+        let evidence = params["_routing_launch_error"].as_str().unwrap_or(&message);
+        let now = now.max(now_ms());
+        let next =
+            RoutingWait::routing_outage(evidence, now, wait.deadline, failures).or_else(|| {
+                crate::routing_wait::mason_selection_wait(evidence, now, failures).filter(|wait| {
+                    workload == BROCA_MASON_WORKLOAD
+                        || wait.reason == crate::routing_wait::CONCURRENCY_FULL
+                })
+            });
+        let held_again = next
+            .map(|wait| wait.retry_at_next_recheck(now))
+            .is_some_and(|wait| {
+                let hold = json!({
+                    "wait": wait, "params": params, "since": hold["since"], "failures": failures,
+                });
+                self.persist_launch_hold(task_id, Some(hold), now)
+            });
+        if held_again {
+            if let Ok(Some(fresh)) = self.ctx.store.get_task(task_id) {
+                self.queued
+                    .lock()
+                    .expect("queued poisoned")
+                    .insert(task_id.to_owned(), QueuedTask::from_record(&fresh, now));
+            }
+        } else {
+            self.fail_held_routing_launch(ports, task, now, evidence)
+                .await;
+        }
+        None
+    }
+
+    async fn fail_held_routing_launch(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        now: i64,
+        evidence: &str,
+    ) {
+        let task_id = &task.background_task_id;
+        self.fail_unbound_task(ports, task_id, "routing_launch_refused", evidence)
+            .await;
+        let _ = self
+            .ctx
+            .store
+            .finalize_unlaunched(task_id, "routing_launch_refused", now);
+    }
+}

@@ -1,6 +1,6 @@
 use crate::clock::now_ms;
-use crate::llm_runner_consumer::BROCA_MASON_WORKLOAD;
 use crate::op_error::ManagerOpError;
+use crate::task_lifecycle::held_launch::queued_campaign_paused;
 use crate::task_lifecycle::work_delivery_items::slot_prompt;
 use crate::task_lifecycle::work_delivery_items::PromptGuard;
 use crate::task_lifecycle::work_delivery_items::QueuedTask;
@@ -29,7 +29,6 @@ use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use serde_json::json;
 use serde_json::Value;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// What the promote pass learned about a queued refused send from its last full read of
 /// the task: the row's read revision, taken before that read, and the first time a send
@@ -616,8 +615,10 @@ impl WorkService {
         freed
     }
 
-    /// Dispatch ready routing holds and work queued for the project worker pool.
-    pub async fn promote_queued(self: &Arc<Self>, ports: Arc<dyn WorkPorts>) -> usize {
+    /// One pass over the queue: start every task that is ready and has a place. It waits for no
+    /// answer from a runner, Routing or the settings service. What a task still needs is asked
+    /// for in the background, and a later pass uses the answer.
+    pub async fn promote_queued_now(self: &Arc<Self>, ports: Arc<dyn WorkPorts>) -> usize {
         self.spawn_worker_catalog_pass(&ports);
         if let Err(error) = self.resume_retry_launches(ports.clone()) {
             eprintln!(
@@ -625,10 +626,49 @@ impl WorkService {
                 error.message
             );
         }
-        self.promote_queued_with_task_reader(ports.clone(), |task_id| {
-            self.ctx.store.get_task(task_id)
-        })
-        .await
+        self.promote_queued_with_task_reader(ports, |task_id| self.ctx.store.get_task(task_id))
+            .await
+    }
+
+    /// Dispatch ready routing holds and work queued for the project worker pool, and wait for
+    /// the answers they need.
+    pub async fn promote_queued(self: &Arc<Self>, ports: Arc<dyn WorkPorts>) -> usize {
+        self.promote_queued_for(ports, None).await
+    }
+
+    /// Run a pass and wait for the answers that `task_id`, or an earlier task of its project,
+    /// needs; `None` waits for all. A task needs up to three passes: one that asks for its
+    /// project's settings, one that asks Routing, and one that starts it. No task is asked
+    /// about twice, so a new refusal is not followed by another question right away.
+    pub(super) async fn promote_queued_for(
+        self: &Arc<Self>,
+        ports: Arc<dyn WorkPorts>,
+        task_id: Option<&str>,
+    ) -> usize {
+        let project = task_id.and_then(|id| {
+            let queued = self.queued.lock().expect("queued poisoned");
+            queued.get(id)?.project.clone()
+        });
+        let wanted = task_id.map(|id| (id, project.as_deref()));
+        let mut started = self.launch_asks.started();
+        let mut promoted = self.promote_queued_now(ports.clone()).await;
+        let mut asked = std::collections::HashSet::new();
+        for _ in 0..2 {
+            let before = std::mem::replace(&mut started, self.launch_asks.started());
+            if started == before && !self.launch_asks.is_open(wanted) {
+                break;
+            }
+            self.launch_asks.add_open(&mut asked);
+            self.launch_asks.answered(wanted).await;
+            promoted += self
+                .promote_queued_inner(
+                    ports.clone(),
+                    |task_id| self.ctx.store.get_task(task_id),
+                    &asked,
+                )
+                .await;
+        }
+        promoted
     }
 
     pub async fn promote_queued_with_task_reader<F>(
@@ -639,7 +679,8 @@ impl WorkService {
     where
         F: Fn(&str) -> ManagerStoreResult<Option<ManagerTaskRecord>>,
     {
-        self.promote_queued_inner(ports, read_task).await
+        self.promote_queued_inner(ports, read_task, &Default::default())
+            .await
     }
 
     /// Whether the queued refused send of `task_id` is still not due at `now`: its row's
@@ -709,149 +750,11 @@ impl WorkService {
         }
     }
 
-    pub async fn reprobe_account_launch(
-        &self,
-        ports: &dyn WorkPorts,
-        task: &ManagerTaskRecord,
-        now: i64,
-    ) -> Option<(ManagerTaskRecord, String, String)> {
-        let progress: Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
-        let held = progress.get("masonAccountLaunchWait")?;
-        let wait: crate::routing_wait::RoutingWait =
-            serde_json::from_value(held["wait"].clone()).ok()?;
-        if now < wait.retry_at {
-            return None;
-        }
-        let mut params = held["params"].clone();
-        params.as_object_mut()?.remove("_routing_launch_error");
-        let workload = crate::work_run_state::task_workload(task)?;
-        let substrate = worker_substrate(task)?;
-        let item = self
-            .ctx
-            .store
-            .work_item_for_execution(&task.background_task_id)
-            .ok()
-            .flatten();
-        let parent = task.parent_session_id.as_deref().unwrap_or_default();
-        let select = async {
-            let refusals = self
-                .apply_policy_refusal_retry_routing(
-                    &mut params,
-                    item.as_deref(),
-                    &task.background_task_id,
-                    &workload,
-                    substrate,
-                )
-                .await?;
-            self.complete_mason_launch_pin(
-                &mut params,
-                &workload,
-                substrate,
-                &task.background_task_id,
-                item.as_deref(),
-                parent,
-            )
-            .await?;
-            self.route_unpinned_broca_mason(
-                ports,
-                &mut params,
-                &workload,
-                substrate,
-                &task.background_task_id,
-                item.as_deref(),
-                parent,
-                &refusals,
-            )
-            .await?;
-            self.complete_frozen_launch_decision(
-                &mut params,
-                &workload,
-                substrate,
-                &task.background_task_id,
-                item.as_deref(),
-                parent,
-            )
-            .await
-        };
-        let outage = wait.reason == crate::routing_wait::ROUTING_OUTAGE;
-        let result = if outage {
-            let ms = wait.deadline.saturating_sub(now);
-            let prior = held["params"]["_routing_launch_error"]
-                .as_str()
-                .unwrap_or("routing stayed unreachable for 15 minutes");
-            if ms <= 0 {
-                self.fail_held_routing_launch(ports, task, now, prior).await;
-                return None;
-            }
-            match tokio::time::timeout(Duration::from_millis(ms as u64), select).await {
-                Ok(result) => result,
-                Err(_) => {
-                    self.fail_held_routing_launch(ports, task, wait.deadline, prior)
-                        .await;
-                    return None;
-                }
-            }
-        } else {
-            select.await
-        };
-        if let Err(error) = result {
-            let failures = held["failures"].as_i64().unwrap_or(0).saturating_add(1);
-            let evidence = params["_routing_launch_error"]
-                .as_str()
-                .unwrap_or(&error.message);
-            let now = now.max(now_ms());
-            let held_again = crate::routing_wait::RoutingWait::routing_outage(evidence, now, wait.deadline, failures)
-                .or_else(|| crate::routing_wait::mason_selection_wait(evidence, now, failures)
-                    .filter(|wait| workload == BROCA_MASON_WORKLOAD || wait.reason == crate::routing_wait::CONCURRENCY_FULL))
-                .map(|wait| wait.retry_at_next_recheck(now))
-                .is_some_and(|wait|
-                self.persist_launch_hold(&task.background_task_id, Some(json!({"wait":wait,"params":params,"since":held["since"],"failures":failures})), now));
-            if held_again {
-                if let Ok(Some(fresh)) = self.ctx.store.get_task(&task.background_task_id) {
-                    self.queued.lock().expect("queued poisoned").insert(
-                        task.background_task_id.clone(),
-                        QueuedTask::from_record(&fresh, now),
-                    );
-                }
-            } else {
-                self.fail_held_routing_launch(ports, task, now, evidence)
-                    .await;
-            }
-            return None;
-        }
-        let fresh = self
-            .ctx
-            .store
-            .get_task(&task.background_task_id)
-            .ok()
-            .flatten()?;
-        Some((
-            fresh,
-            params.get("model")?.to_string(),
-            params.get("routing")?.to_string(),
-        ))
-    }
-
-    async fn fail_held_routing_launch(
-        &self,
-        ports: &dyn WorkPorts,
-        task: &ManagerTaskRecord,
-        now: i64,
-        evidence: &str,
-    ) {
-        let task_id = &task.background_task_id;
-        self.fail_unbound_task(ports, task_id, "routing_launch_refused", evidence)
-            .await;
-        let _ = self
-            .ctx
-            .store
-            .finalize_unlaunched(task_id, "routing_launch_refused", now);
-    }
-
-    pub async fn promote_queued_inner<F>(
+    async fn promote_queued_inner<F>(
         self: &Arc<Self>,
         ports: Arc<dyn WorkPorts>,
         read_task: F,
+        already_asked: &std::collections::HashSet<String>,
     ) -> usize
     where
         F: Fn(&str) -> ManagerStoreResult<Option<ManagerTaskRecord>>,
@@ -862,6 +765,7 @@ impl WorkService {
         // by task id after the durable timestamp makes same-millisecond FIFO ties deterministic.
         let mut ordered: Vec<(String, QueuedTask)> = {
             let map = self.queued.lock().expect("queued poisoned");
+            self.launch_asks.keep_queued(&map);
             map.iter()
                 .map(|(task_id, queued)| (task_id.clone(), queued.clone()))
                 .collect()
@@ -892,20 +796,18 @@ impl WorkService {
             .retain(|task_id, _| prompts.contains(&task_id.as_str()));
 
         let mut promoted = 0;
-        let mut refused_projects = std::collections::BTreeSet::new();
+        let mut settings_ready = std::collections::BTreeMap::new();
         for (task_id, queued_task) in ordered {
-            if let Some(project) = queued_task.project.as_deref() {
-                if refused_projects.contains(project) {
-                    continue;
-                }
-                if self
-                    .ensure_queued_project_settings(&queued_task)
-                    .await
-                    .is_err()
-                {
-                    refused_projects.insert(project.to_owned());
-                    continue;
-                }
+            // One look per project folder: a project whose settings are still on their way
+            // waits for a later pass, and the others go on.
+            if !*settings_ready
+                .entry((
+                    queued_task.project.clone(),
+                    queued_task.project_root.clone(),
+                ))
+                .or_insert_with(|| self.queued_settings_ready(&queued_task))
+            {
+                continue;
             }
             if queued_task.resume {
                 let Ok(Some(task)) = read_task(&task_id) else {
@@ -1054,48 +956,30 @@ impl WorkService {
             if queued_task.account_retry_at.is_some_and(|at| now_ms() < at) {
                 continue;
             }
-            let account_task = if queued_task.account_retry_at.is_some() {
-                match read_task(&task_id) {
-                    Ok(Some(task)) => Some(task),
-                    _ => continue,
+            let (slot, route) = if queued_task.account_retry_at.is_some() {
+                let Ok(Some(task)) = read_task(&task_id) else {
+                    continue;
+                };
+                let may_ask = !already_asked.contains(&task_id);
+                match self
+                    .admit_held_launch(&ports, &task, &queued_task, may_ask)
+                    .await
+                {
+                    Some((slot, route)) => (slot, Some(route)),
+                    None => continue,
                 }
             } else {
-                None
-            };
-            let now = now_ms();
-            if let Some(task) = &account_task {
-                if crate::routing_wait::held_routing_readiness(task).is_some_and(|wait| {
-                    wait.reason == crate::routing_wait::ROUTING_OUTAGE && now >= wait.deadline
-                }) {
-                    self.reprobe_account_launch(ports.as_ref(), task, now).await;
+                let Ok(slot) = self.try_task_slot(&task_id, &queued_task) else {
                     continue;
-                }
-            }
-            let Ok(slot) = self.try_task_slot(&task_id, &queued_task) else {
-                continue;
-            };
-            let route = if let Some(task) = account_task {
-                let selected = self
-                    .reprobe_account_launch(ports.as_ref(), &task, now_ms())
-                    .await;
-                if selected.is_none() {
-                    continue;
-                }
-                selected
-            } else {
-                None
+                };
+                (slot, None)
             };
             let mut admitted = queued_task.clone();
             admitted.account_retry_at = None;
             if let Some((_, model, _)) = &route {
                 admitted.model_key = model_key_from_json(Some(model));
             }
-            if !queued_task.prompt
-                && ports
-                    .task_campaign(&task_id)
-                    .map(|campaign| campaign.is_some_and(|id| ports.consult_is_paused(&id)))
-                    .unwrap_or(true)
-            {
+            if queued_campaign_paused(ports.as_ref(), &task_id, &queued_task) {
                 continue;
             }
             let Some(mut promote_start_guard) = (if let Some((task, model, routing)) = &route {

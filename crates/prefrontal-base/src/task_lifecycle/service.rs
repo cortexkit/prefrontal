@@ -271,6 +271,7 @@ pub struct WorkService {
     pub(super) launches_held_back: super::work_delivery_items::LaunchesHeldBack,
     pub(super) first_send_plans: super::first_send_plan::FirstSendPlans,
     pub queue_promotion: Arc<tokio::sync::Mutex<()>>,
+    pub(super) launch_asks: Arc<super::held_launch::LaunchAsks>,
     /// The census of non-terminal tasks a drains pass shares among its steps.
     pub task_census: Arc<crate::worker_liveness::drains_pass::TaskCensus>,
     /// Queued refused sends the promote pass found not due, by task id (see
@@ -429,6 +430,7 @@ impl WorkService {
             launches_held_back: Default::default(),
             first_send_plans: Default::default(),
             queue_promotion: Arc::new(tokio::sync::Mutex::new(())),
+            launch_asks: Arc::default(),
             routing_preferences: Arc::new(tokio::sync::watch::channel(i64::MIN).0),
             task_census: Arc::default(),
             refused_send_waits: Arc::default(),
@@ -534,26 +536,47 @@ impl WorkService {
         };
         let root = queued.project_root.as_deref().ok_or(())?;
         let limit = self.project_worker_limit(project, root).map_err(|_| ())?;
-        if limit.is_some()
-            && self
-                .queued
-                .lock()
-                .expect("queued poisoned")
-                .iter()
-                .any(|(id, older)| {
-                    id != task_id
-                        && older.project == queued.project
-                        && !older.refused_send
-                        && older.account_retry_at.is_none_or(|at| now_ms() >= at)
-                        && (older.queued_at, id.as_str()) < (queued.queued_at, task_id)
-                })
-        {
+        if limit.is_some() && self.earlier_ready(task_id, queued) > 0 {
             return Err(());
         }
         self.project_slots
             .reserve(project, limit)
             .map(Some)
             .ok_or(())
+    }
+
+    /// The project's queued tasks that take a place before this one.
+    fn earlier_ready(&self, task_id: &str, queued: &QueuedTask) -> usize {
+        self.queued
+            .lock()
+            .expect("queued poisoned")
+            .iter()
+            .filter(|(id, older)| {
+                id.as_str() != task_id
+                    && older.project == queued.project
+                    && !older.refused_send
+                    && older.account_retry_at.is_none_or(|at| now_ms() >= at)
+                    && (older.queued_at, id.as_str()) < (queued.queued_at, task_id)
+            })
+            .count()
+    }
+
+    /// Whether a place is left for this task once the earlier ones have theirs. Takes none.
+    pub(super) fn place_in_reach(&self, task_id: &str, queued: &QueuedTask) -> bool {
+        let Some(project) = queued.project.as_deref() else {
+            return true;
+        };
+        let Some(root) = queued.project_root.as_deref() else {
+            return false;
+        };
+        match self.project_worker_limit(project, root) {
+            Ok(None) => true,
+            Ok(Some(limit)) => {
+                let taken = self.project_slots.project_running(project) as usize;
+                taken + self.earlier_ready(task_id, queued) < limit as usize
+            }
+            Err(_) => false,
+        }
     }
 
     pub fn project_cap_wait(&self, task: &ManagerTaskRecord) -> Option<String> {

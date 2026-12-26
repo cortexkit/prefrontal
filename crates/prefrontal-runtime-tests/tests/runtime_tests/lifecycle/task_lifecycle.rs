@@ -1706,6 +1706,16 @@ mod ask_pass_pages_tests {
     include!("task_lifecycle/ask_pass_pages_tests.rs");
 }
 
+mod launch_promotion_tests {
+    use super::*;
+    include!("task_lifecycle/launch_promotion_tests.rs");
+}
+
+mod separate_timers_tests {
+    use super::*;
+    include!("task_lifecycle/separate_timers_tests.rs");
+}
+
 mod runner_poll_permits_tests {
     use super::*;
     include!("task_lifecycle/runner_poll_permits_tests.rs");

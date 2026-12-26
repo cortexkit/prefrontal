@@ -417,3 +417,49 @@ async fn only_the_first_call_waits_for_a_service_that_doesnt_answer() {
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(settings.refused_projects().is_empty());
 }
+
+/// A project whose settings are still on their way holds up only its own launches.
+#[tokio::test]
+async fn a_queued_launch_waits_for_no_other_projects_settings() {
+    use prefrontal_base::task_lifecycle::work_delivery_items::QueuedTask;
+    let (handler, root, service, _scratch) = with_project("cold-queue", None).await;
+    let manager = Arc::clone(&handler.state().unwrap().manager);
+    let mut cold = QueuedTask::new("mock/model".into(), 1);
+    cold.project = Some("p".into());
+    cold.project_root = Some(root.to_string_lossy().into_owned());
+    let queue = &manager.work.queued;
+    queue.lock().unwrap().extend([
+        ("bg_cold_a".to_owned(), cold.clone()),
+        ("bg_cold_b".to_owned(), cold),
+        // The pass drops a queued launch without a task row as soon as it reaches it.
+        (
+            "bg_later".to_owned(),
+            QueuedTask::new("mock/model".into(), 2),
+        ),
+    ]);
+
+    let started = Instant::now();
+    manager
+        .work
+        .promote_queued_now(manager.owned_work_ports())
+        .await;
+    assert!(
+        started.elapsed() < applied::VIEW_WAIT,
+        "the pass waited for the settings"
+    );
+    let left = || {
+        let mut left: Vec<_> = queue.lock().unwrap().keys().cloned().collect();
+        left.sort();
+        left
+    };
+    assert_eq!(left(), ["bg_cold_a", "bg_cold_b"]);
+    while service.project_requests.load(Ordering::SeqCst) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(10), "never asked");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    manager
+        .work
+        .promote_queued_now(manager.owned_work_ports())
+        .await;
+    assert_eq!(service.project_requests.load(Ordering::SeqCst), 1);
+}

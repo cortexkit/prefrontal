@@ -85,7 +85,7 @@ impl WorkService {
     }
 
     pub async fn sweep_queued_launches(self: &Arc<Self>, ports: Arc<dyn WorkPorts>) -> usize {
-        let promoted = self.promote_queued(ports.clone()).await;
+        let promoted = self.promote_queued_now(ports.clone()).await;
         self.notify_queued_launch_owners(now_ms());
         promoted
     }
@@ -167,7 +167,8 @@ impl WorkService {
         self.require_task_launch_approval(&task, None).await?;
         self.revalidate_task_root(&task).await?;
         // Visit older arrivals too, so an explicit retry cannot jump the queue.
-        self.promote_queued(ports.clone()).await;
+        self.promote_queued_for(ports.clone(), Some(&task.background_task_id))
+            .await;
         let task = self
             .ctx
             .store

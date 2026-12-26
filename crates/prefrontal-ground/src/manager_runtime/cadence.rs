@@ -16,7 +16,7 @@ macro_rules! cadence_methods {
         self.run_rooms_deadline_sweep(now).await;
         // The drains retain large liveness futures. Keep them out of the
         // management request's nested poll frames, which share a worker stack.
-        Box::pin(self.run_drains()).await;
+        Box::pin(self.run_drain_steps(true)).await;
         // One settled-create recovery pass too, as the 30 s recovery loop runs: it
         // alone re-drives a starting task's first send after a runner that stays
         // listed refused its plan, so a forced sweep reaches that retry as well.
@@ -102,7 +102,6 @@ async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
         ) {
             eprintln!("[ask] prune expired owner leases failed: {error}");
         }
-        self.proceed_elapsed_user_asks(now).await;
     }
 
 /// Rehydrate in-flight tasks from the durable store on MODULE boot: the durable

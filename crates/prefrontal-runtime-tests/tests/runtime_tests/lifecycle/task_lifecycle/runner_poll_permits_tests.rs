@@ -1,7 +1,7 @@
 use crate::manager_runtime::work_launch_items::MAX_POLLS_PER_RUNNER;
 
-/// Workers of every runner carry one stored owner. Reads that a slow runner holds up must still
-/// leave the other runner's workers their own places, in the sweep and after a run event.
+/// Workers on every runner share one stored owner. Slow status reads on one runner must not keep
+/// the sweep or a run event from reading the status of workers on another runner.
 #[tokio::test]
 async fn slow_status_reads_on_one_runner_do_not_hold_up_another_runner() {
     for from_event in [false, true] {
