@@ -163,7 +163,7 @@ class CIWorkflows(unittest.TestCase):
         self.assertIn("sleep 60", build)
         for fixture in ("mkfs.xfs -q -m reflink=1", 'echo "TMPDIR=/mnt/reflink"', "scripts/ci/install-nats-server.sh", "bun install --frozen-lockfile"):
             self.assertIn(fixture, run)
-        for check in ("cargo fmt --all -- --check", "scripts/unreachable-modules.py", "scripts/tests/test_deploy_config.py", "scripts/harness-boundary.py --lane rust"):
+        for check in ("cargo fmt --all -- --check", "scripts/unreachable-modules.py", "scripts/python-tests.py native", "scripts/python-tests.py unit", "scripts/harness-boundary.py --lane rust"):
             self.assertIn(check, checks)
 
     def test_partial_reruns_reuse_unexpired_artifacts_and_replace_only_their_own(self):
