@@ -2633,6 +2633,54 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    /// Nothing ever writes to the pipe, so following the link would wait forever, and no time
+    /// limit has started yet when the configuration is read.
+    #[cfg(unix)] // Named pipes in the file system are a Unix feature.
+    #[test]
+    fn a_step_without_cargo_runs_beside_a_cargo_config_that_cannot_be_read() {
+        use std::os::unix::ffi::OsStrExt;
+        for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+            std::env::remove_var(name);
+        }
+        let (root, wt) = fixture("unreadable-cargo-config");
+        let cargo = root.join(".cargo");
+        std::fs::create_dir(&cargo).unwrap();
+        let pipe = root.join("pipe");
+        let path = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+        std::os::unix::fs::symlink(&pipe, cargo.join("config")).unwrap();
+        std::fs::File::create(cargo.join("config.toml"))
+            .unwrap()
+            .set_len(64 * 1024 * 1024 * 1024)
+            .unwrap();
+        for step in ["printf link > prepared", "printf size > prepared"] {
+            let (wt, cfg) = (
+                wt.clone(),
+                super::super::WorktreesConfig {
+                    prepare: Some(vec![step.into()]),
+                    ..Default::default()
+                },
+            );
+            let (done, result) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let limit = Duration::from_secs(10);
+                let _ = done.send(run_inner_with_commands(&wt, &cfg, None, None, false, limit));
+            });
+            let (fact, failure) = result
+                .recv_timeout(Duration::from_secs(30))
+                .expect("reading the Cargo configuration must not hold up the step")
+                .unwrap();
+            assert!(failure.is_none(), "{fact}");
+            // The second step finds only the oversized configuration.
+            let _ = std::fs::remove_file(cargo.join("config"));
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join("prepared")).unwrap(),
+            "size"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn preparation_runs_after_opt_out_while_the_old_slot_is_held() {
         let (root, wt) = fixture("disabled-compile-slot");

@@ -58,7 +58,9 @@ pub fn cargo_config_wrapper(contents: &str) -> Option<String> {
 /// can wait for its own slot.
 ///
 /// This follows Cargo's order: the environment, the checkout's own configuration, then the
-/// one of its container. An empty wrapper means that Cargo uses none.
+/// one of its container. An empty wrapper means that Cargo uses none. The checkout's files
+/// come from the project, so a configuration that is a link, no regular file or too large
+/// isn't read and counts as one without the launcher.
 pub(super) fn compilers_take_slots(checkout: &Path) -> bool {
     let Ok(launcher) = build_budget::launcher_path() else {
         return false;
@@ -68,22 +70,38 @@ pub(super) fn compilers_take_slots(checkout: &Path) -> bool {
             return Path::new(&wrapper) == launcher;
         }
     }
+    // Cargo starts from the physical folder, also when the container's path is a link.
+    let Ok(checkout) = checkout.canonicalize() else {
+        return false;
+    };
     for directory in checkout.ancestors().take(2) {
-        // Cargo prefers the older file name when both exist.
-        for name in ["config", CONFIG] {
-            let Ok(text) = std::fs::read_to_string(directory.join(".cargo").join(name)) else {
-                continue;
-            };
-            let wrapper = toml::from_str::<toml::Table>(&text)
-                .ok()
-                .and_then(|config| config.get("build")?.get("rustc-wrapper").cloned());
-            if let Some(wrapper) = wrapper {
+        match configured_wrapper(directory) {
+            Ok(None) => {}
+            Ok(Some(wrapper)) => {
                 return wrapper.as_str().map(Path::new) == Some(launcher.as_path());
             }
-            break;
+            Err(_) => return false,
         }
     }
     false
+}
+
+fn configured_wrapper(directory: &Path) -> Result<Option<toml::Value>, String> {
+    let directory = open_root(directory).map_err(|error| error.to_string())?;
+    let Some(cargo) = optional(open_directory(&directory, ".cargo".as_ref()))? else {
+        return Ok(None);
+    };
+    // Cargo prefers the older file name when both exist.
+    let Some(text) =
+        read(&cargo, "config")?.map_or_else(|| read(&cargo, CONFIG), |text| Ok(Some(text)))?
+    else {
+        return Ok(None);
+    };
+    let config = toml::from_str::<toml::Table>(&text).map_err(|error| error.to_string())?;
+    Ok(config
+        .get("build")
+        .and_then(|build| build.get("rustc-wrapper"))
+        .cloned())
 }
 
 /// Shared readiness gate for OpenCode, Pi and Broca, including resumed worktrees.
@@ -211,7 +229,7 @@ fn read(dir: &File, name: &str) -> Result<Option<String>, String> {
     let Some(file) = optional(inspect_child(dir, name.as_ref()))? else {
         return Ok(None);
     };
-    // These are tiny generated files; do not read arbitrarily large foreign content.
+    // These files are tiny; do not read arbitrarily large foreign content.
     const LIMIT: u64 = 1024 * 1024;
     let metadata = file.metadata().map_err(|error| error.to_string())?;
     if !metadata.is_file() || metadata.len() > LIMIT {

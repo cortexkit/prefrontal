@@ -81,6 +81,46 @@ fn an_oversized_text_is_refused_from_its_size_and_its_beginning() {
     assert!(read_since_last_time() <= START_BYTES as u64);
 }
 
+/// The panel must never review without a text that was named, and nobody told.
+#[test]
+fn an_oversized_text_is_refused_alone_and_beside_a_small_file() {
+    let scratch = ScratchDir::new("evidence-oversized-beside");
+    let root = repository(&scratch);
+    let bytes = LIMIT + 2;
+    write_lines(&root.join("logs/run.log"), bytes);
+    std::fs::write(root.join("logs/a-small.md"), "small\n").unwrap();
+    std::fs::write(root.join("logs/z-small.md"), "small\n").unwrap();
+    let refused = |freeze: &str| {
+        for (include, total) in [
+            ("logs/run.log", bytes),
+            ("logs", bytes + 6),
+            (format!("logs/run.log:1-{bytes}").as_str(), bytes),
+        ] {
+            let error = freeze_evidence_includes(&root, &[include.into()]).unwrap_err();
+            assert_eq!(
+                error.code, "evidence_include_too_large",
+                "{freeze} {include}: {}",
+                error.message
+            );
+            for fact in [
+                "run.log".to_string(),
+                format!("({bytes} bytes"),
+                format!("total {total} bytes"),
+            ] {
+                assert!(
+                    error.message.contains(&fact),
+                    "{freeze} {include}: {fact}: {}",
+                    error.message
+                );
+            }
+        }
+    };
+    refused("disk");
+    git(&root, &["add", "logs"]);
+    git(&root, &["commit", "-qm", "logs"]);
+    refused("commit");
+}
+
 #[test]
 fn an_oversized_binary_in_a_folder_is_skipped_from_its_beginning() {
     let scratch = ScratchDir::new("evidence-oversized-binary");

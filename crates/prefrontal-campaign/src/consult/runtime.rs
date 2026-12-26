@@ -293,7 +293,6 @@ pub use crate::consult::service_items::{
 
 #[cfg(any(test, feature = "test-support"))]
 pub use super::evidence_intake_items::freeze_evidence_includes;
-pub(crate) use super::evidence_intake_items::freeze_evidence_includes_with_images;
 pub use super::evidence_intake_items::{
     enforce_evidence_include_total, evidence_include_display, evidence_include_groups,
     evidence_intake_error, evidence_range_path, evidence_range_suffix, follow_up_path,
@@ -304,6 +303,9 @@ pub use super::evidence_intake_items::{
     resolve_include_target, skipped_evidence_include, stored_package_ceiling_estimates,
     tracked_include_kind, IncludeTarget, ATHENA_EVIDENCE_INCLUDE_LIMIT, SIZE_REFUSAL_FULL_LIST,
     SIZE_REFUSAL_LISTED,
+};
+pub(crate) use super::evidence_intake_items::{
+    freeze_evidence_includes_with_images, refuse_include_over_limit,
 };
 
 #[cfg(test)]

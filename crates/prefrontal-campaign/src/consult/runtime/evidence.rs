@@ -2992,9 +2992,19 @@ pub(crate) fn freeze_repository_evidence_with_images(
                 format!("evidence include {} is binary", original.display()),
             ))
         };
-        // `counted_bytes` differs from the length of `bytes` only over the limit, where the
-        // total is refused below without the contents.
-        let (bytes, counted_bytes, file_sha256, file_bytes, is_image, mut selection) = if whole {
+        // Nothing makes up for a text that is over the limit by itself, so refuse it right away.
+        let refuse_over_limit =
+            |frozen: &[FrozenEvidenceInclude], bytes: u64, selection: Option<EvidenceSelection>| {
+                let mut include = skipped_evidence_include(
+                    format!("{namespace}/{path}"),
+                    Some(source(freeze)),
+                    "",
+                );
+                include.record.bytes = bytes;
+                include.record.selection = selection;
+                refuse_include_over_limit(frozen, &include.record)
+            };
+        let (bytes, file_sha256, file_bytes, is_image, mut selection) = if whole {
             let selection = |total_lines| EvidenceSelection {
                 excerpt: false,
                 ranges: Vec::new(),
@@ -3020,7 +3030,7 @@ pub(crate) fn freeze_repository_evidence_with_images(
                     continue;
                 }
                 WholeFile::OverLimit { bytes, .. } => {
-                    (Vec::new(), bytes, String::new(), bytes, false, selection(0))
+                    return Err(refuse_over_limit(&frozen, bytes, None));
                 }
                 WholeFile::Bytes(bytes) => {
                     let size = bytes.len() as u64;
@@ -3048,7 +3058,7 @@ pub(crate) fn freeze_repository_evidence_with_images(
                             .notes
                             .push("whole-file include wins over range includes".into());
                     }
-                    (bytes, size, sha256, size, is_image, selection)
+                    (bytes, sha256, size, is_image, selection)
                 }
             }
         } else {
@@ -3060,14 +3070,13 @@ pub(crate) fn freeze_repository_evidence_with_images(
                     format!("evidence include {}: {}", original.display(), error.message),
                 )
             })?;
-            let (bytes, counted) = match lines {
-                SelectedLines::Text(bytes) => {
-                    let counted = bytes.len() as u64;
-                    (bytes, counted)
+            let bytes = match lines {
+                SelectedLines::Text(bytes) => bytes,
+                SelectedLines::OverLimit(bytes) => {
+                    return Err(refuse_over_limit(&frozen, bytes, Some(selection)));
                 }
-                SelectedLines::OverLimit(counted) => (Vec::new(), counted),
             };
-            (bytes, counted, sha256, size, false, selection)
+            (bytes, sha256, size, false, selection)
         };
         selection.untracked = object.is_none();
         frozen.push(FrozenEvidenceInclude {
@@ -3078,10 +3087,10 @@ pub(crate) fn freeze_repository_evidence_with_images(
                 } else {
                     file_sha256.clone()
                 },
-                bytes: counted_bytes,
+                bytes: bytes.len() as u64,
                 file_sha256: Some(file_sha256),
                 file_bytes: Some(file_bytes),
-                placed_bytes: (!is_image).then_some(counted_bytes),
+                placed_bytes: (!is_image).then_some(bytes.len() as u64),
                 prompt_named: false,
                 selection: Some(selection),
                 foreign: Some(source(freeze)),

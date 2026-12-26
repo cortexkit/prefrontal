@@ -879,7 +879,27 @@ pub fn tracked_include_kind(
 pub fn enforce_evidence_include_total(
     includes: &[FrozenEvidenceInclude],
 ) -> Result<(), ManagerOpError> {
-    let counted = includes
+    let counted = counted_includes(includes);
+    let total = counted.iter().map(|(_, bytes)| *bytes).sum::<u64>();
+    if total > ATHENA_EVIDENCE_INCLUDE_LIMIT {
+        return Err(include_total_refusal(&counted));
+    }
+    Ok(())
+}
+
+/// The same refusal for one more include that is over the limit by itself. Its contents were
+/// not kept, so it never becomes a frozen include that a later check could count.
+pub(crate) fn refuse_include_over_limit(
+    includes: &[FrozenEvidenceInclude],
+    record: &EvidenceIncludeRecord,
+) -> ManagerOpError {
+    let mut counted = counted_includes(includes);
+    counted.push((evidence_include_display(record), record.bytes));
+    include_total_refusal(&counted)
+}
+
+fn counted_includes(includes: &[FrozenEvidenceInclude]) -> Vec<(String, u64)> {
+    includes
         .iter()
         .filter(|include| !include.record.prompt_named && include.record.is_text())
         .map(|include| {
@@ -888,23 +908,23 @@ pub fn enforce_evidence_include_total(
                 include.record.bytes,
             )
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn include_total_refusal(counted: &[(String, u64)]) -> ManagerOpError {
     let total = counted.iter().map(|(_, bytes)| *bytes).sum::<u64>();
-    if total > ATHENA_EVIDENCE_INCLUDE_LIMIT {
-        let files = counted
-            .iter()
-            .map(|(path, bytes)| (path.as_str(), *bytes))
-            .collect::<Vec<_>>();
-        return Err(evidence_intake_error(
-            "evidence_include_too_large",
-            format!(
-                "evidence includes total {total} bytes across {} files; makes the set {total} bytes (limit {ATHENA_EVIDENCE_INCLUDE_LIMIT} bytes). {}",
-                files.len(),
-                size_refusal_listing(&files)
-            ),
-        ));
-    }
-    Ok(())
+    let files = counted
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), *bytes))
+        .collect::<Vec<_>>();
+    evidence_intake_error(
+        "evidence_include_too_large",
+        format!(
+            "evidence includes total {total} bytes across {} files; makes the set {total} bytes (limit {ATHENA_EVIDENCE_INCLUDE_LIMIT} bytes). {}",
+            files.len(),
+            size_refusal_listing(&files)
+        ),
+    )
 }
 
 /// How many files a size refusal names; the rest are counted, and the whole
