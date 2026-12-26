@@ -17,6 +17,7 @@ mod first_send_plan;
 mod held_launch;
 pub(crate) use crate::inherited_capabilities;
 pub mod launch_admission;
+mod launch_files_notice;
 pub(crate) mod mason_role;
 mod pinned_quota;
 mod recovery;

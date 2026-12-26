@@ -1323,7 +1323,7 @@ fn ask_method_needs_verified_root(method: &str) -> bool {
 }
 
 mod route_root;
-pub(crate) use route_root::{knowhow_route_root, route_project_root};
+pub(crate) use route_root::{knowhow_route_root, knowhow_skill_root, route_project_root};
 
 use live_upgrade::routes::{retired_bind, RouteBindings};
 

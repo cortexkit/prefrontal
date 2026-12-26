@@ -7,16 +7,10 @@ use super::*;
 /// from the head's working root or the sole replica root. The caller's folder is
 /// only a fallback when neither record supplies an existing directory.
 pub(crate) fn knowhow_route_root(route: &RouteContext, store: &SharedStore) -> Option<PathBuf> {
-    let worker_session =
-        prefrontal_core_module::llm_runner_consumer::unwrap_broca_session(&route.session);
-    if let Ok(Some(task)) = store.get_task_by_session(worker_session) {
-        if let Some(worktree) = task.worktree_json.as_deref().and_then(|json| {
-            serde_json::from_str::<prefrontal_core_module::worktree::TaskWorktree>(json).ok()
-        }) {
-            let root = PathBuf::from(worktree.path);
-            if root.is_absolute() && root.is_dir() {
-                return Some(root);
-            }
+    if let Some(worktree) = worker_checkout(route, store) {
+        let root = PathBuf::from(worktree.path);
+        if root.is_absolute() && root.is_dir() {
+            return Some(root);
         }
     }
 
@@ -28,6 +22,41 @@ pub(crate) fn knowhow_route_root(route: &RouteContext, store: &SharedStore) -> O
     }
 
     caller.folder.map(Path::to_path_buf)
+}
+
+fn worker_checkout(
+    route: &RouteContext,
+    store: &SharedStore,
+) -> Option<prefrontal_core_module::worktree::TaskWorktree> {
+    let session = prefrontal_core_module::llm_runner_consumer::unwrap_broca_session(&route.session);
+    let task = store.get_task_by_session(session).ok()??;
+    serde_json::from_str(task.worktree_json.as_deref()?).ok()
+}
+
+/// Where Knowhow looks for the project's own skills, given the caller's `root`. A worker gets
+/// the ones its head sees: those of the checkout that its task was made from. Its own checkout
+/// lacks every skill that Git ignores, and holds the others as they were at the task's base.
+/// The task's record names that checkout, whatever the layout of the Git folder is. A request
+/// that names the worker's own checkout means the same place, so `directory` goes then.
+pub(crate) fn knowhow_skill_root(
+    route: &RouteContext,
+    store: &SharedStore,
+    root: PathBuf,
+    params: &mut Value,
+) -> PathBuf {
+    let Some(worktree) = worker_checkout(route, store) else {
+        return root;
+    };
+    let primary = PathBuf::from(&worktree.repo_root);
+    let own = Path::new(&worktree.path).canonicalize().ok();
+    let named = knowhow::catalog_root(params, Some(&root)).and_then(|it| it.canonicalize().ok());
+    if own.is_none() || named != own || !primary.is_absolute() || !primary.is_dir() {
+        return root;
+    }
+    if let Some(params) = params.as_object_mut() {
+        params.remove("directory");
+    }
+    primary
 }
 
 pub(crate) fn route_project_root(

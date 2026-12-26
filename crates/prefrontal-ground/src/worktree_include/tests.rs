@@ -294,3 +294,79 @@ fn hydration_config_digest_includes_list_contents_but_ignores_the_removed_hook()
     fs::remove_file(root.join(LIST)).unwrap();
     assert_eq!(absent, digest());
 }
+
+/// The package manager here refuses to install without the registry's address, which only the
+/// project's own checkout has.
+#[test]
+fn listed_files_arrive_before_an_install_and_an_empty_setup_list_prevents_it() {
+    use crate::worktree::{
+        create_task_worktree, hydrate_task_worktree, hydration_has_failures,
+        node_hydration_failure, node_hydration_failure_notice, node_hydration_tool_for_tests,
+        remove_task_worktree,
+    };
+    let repo = Repo::new();
+    git(&repo.root, &["config", "core.autocrlf", "false"]);
+    git(&repo.root, &["config", "user.name", "Test"]);
+    git(&repo.root, &["config", "user.email", "test@example.test"]);
+    put(&repo.root, ".gitignore", ".npmrc\nnode_modules/\n");
+    put(&repo.root, LIST, ".npmrc\n");
+    put(
+        &repo.root,
+        "package.json",
+        r#"{"private":true,"packageManager":"bun@1.4.2","workspaces":[],"dependencies":{"pkg":"1.0.0"}}"#,
+    );
+    put(&repo.root, "bun.lock", "fixture lock\n");
+    git(&repo.root, &["add", "."]);
+    git(&repo.root, &["commit", "-qm", "fixture"]);
+    put(&repo.root, ".npmrc", "registry=marker\n");
+    let tool = prefrontal_test_support::write_fake_tool(
+        repo._scratch.path(),
+        "fixture-bun",
+        "#!/bin/sh\nif test \"$1\" = --version; then echo 1.4.2; exit 0; fi\necho \"$1\" >> \"$(git rev-parse --absolute-git-dir)/node-install-trace\"\ntest \"$(cat .npmrc)\" = 'registry=marker' || exit 9\nmkdir -p node_modules/.bun/pkg@1.0.0/node_modules/pkg\nprintf package > node_modules/.bun/pkg@1.0.0/node_modules/pkg/index.js\nln -s .bun/pkg@1.0.0/node_modules/pkg node_modules/pkg\n",
+    )
+    .unwrap();
+    let _primary_tool = node_hydration_tool_for_tests(&repo.root, &tool);
+    let mut config = WorktreesConfig {
+        root: Some(
+            repo._scratch
+                .path()
+                .join("workers")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        hydrate_copy: vec!["node_modules".into()],
+        ..Default::default()
+    };
+    for (id, prepare) in [("bg_setup_none", Some(Vec::new())), ("bg_setup_auto", None)] {
+        let off = prepare.is_some();
+        config.prepare = prepare;
+        let mut worker =
+            create_task_worktree(&config, id, "node setup", repo.root.to_str().unwrap())
+                .unwrap()
+                .unwrap();
+        let checkout = PathBuf::from(&worker.path);
+        let _tool = node_hydration_tool_for_tests(&checkout, &tool);
+        let admin = crate::worktree::git(&worker.path, &["rev-parse", "--absolute-git-dir"]);
+        let trace = Path::new(&admin.unwrap()).join("node-install-trace");
+        hydrate_task_worktree(&mut worker, &config);
+
+        let told = node_hydration_failure(&worker)
+            .map(|error| node_hydration_failure_notice(&worker, error));
+        assert!(!hydration_has_failures(&worker), "{worker:?}");
+        assert_eq!(checkout.join("node_modules/pkg").exists(), !off);
+        if off {
+            assert_eq!(told.as_deref(), Some("Node dependencies were not installed, because the setup commands of this project are set to none."));
+            assert!(
+                !trace.exists(),
+                "an empty list must not start the installer"
+            );
+        } else {
+            assert_eq!(told, None);
+            assert_eq!(fs::read_to_string(trace).unwrap(), "install\n");
+        }
+        let report = hydrate(repo.root.to_str().unwrap(), &worker.path).unwrap();
+        assert_eq!(report.copied, [".npmrc"]);
+        assert_eq!(report.copy_failure_notice(), None, "{report:?}");
+        assert!(remove_task_worktree(&worker, true).removed);
+    }
+}

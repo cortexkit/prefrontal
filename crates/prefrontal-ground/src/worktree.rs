@@ -120,7 +120,7 @@ mod node_hydration;
 mod node_record;
 pub use node_record::{
     mark_node_packages_present, node_hydration_failure, node_hydration_failure_notice,
-    record_node_hydration_failure, take_node_hydration_failure,
+    node_install_is_off, record_node_hydration_failure, take_node_hydration_failure,
 };
 #[path = "worktree_orphan_pool.rs"]
 pub mod orphan_pool;
@@ -613,7 +613,7 @@ pub struct TaskWorktree {
 /// Rust-only project's otherwise prepared pool slot unhealthy.
 pub fn hydration_has_failures(worktree: &TaskWorktree) -> bool {
     worktree.hydration_errors.iter().any(|line| {
-        !node_hydration::is_missing_inputs_notice(line)
+        !node_record::is_skip_notice(line)
             && !rust_hydration::is_notice(line)
             && !prepare::is_build_failure_record(line)
     })
@@ -7100,7 +7100,7 @@ fn pool_cleanup_git(cwd: &str, args: &[&str]) -> Result<String, String> {
 
 pub fn delete_pool_branch(repo_root: &str, branch: &str) -> Result<(), WorktreeError> {
     if branch_head_sha(repo_root, branch).is_some() {
-        git(repo_root, &["branch", "-D", branch]).map_err(WorktreeError::Git)?;
+        removal::delete_branch(repo_root, branch).map_err(WorktreeError::Git)?;
     }
     Ok(())
 }

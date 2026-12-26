@@ -2242,6 +2242,9 @@ pub(super) fn hydrate(
     before_remove: Option<HydrationRemovalHook<'_>>,
     existing: ExistingDependencies,
 ) -> Result<TreeFingerprint, String> {
+    if existing == ExistingDependencies::MayReplace {
+        super::worktree_include::copy_before_dependencies(&worktree.repo_root, &worktree.path);
+    }
     hydrate_recorded(worktree, config, before_remove, None, existing)
 }
 
@@ -2583,6 +2586,7 @@ fn hydrate_recorded(
         reject(&candidate, "directory CoW clone unavailable");
         choice = "directory CoW clone unavailable; package-manager install replaces file-by-file copying";
     }
+    super::prepare::refuse_install_without_setup(primary, config)?;
     remove_module_directories(root, before_remove)?;
     let scripts = super::prepare::project_install_runs_scripts(primary, config)?;
     let command = install_command(
@@ -2703,7 +2707,6 @@ mod tests {
         let tool = prefrontal_test_support::write_fake_tool(root.path(), "fixture-bun", "#!/bin/sh\nif test \"$1\" = --version; then echo 1.4.2; exit 0; fi\nprintf '%s\\n' \"$*\" >> \"$(git rev-parse --absolute-git-dir)/node-install-trace\"\nmkdir -p node_modules/.bun/pkg@1.0.0/node_modules/pkg\nprintf package > node_modules/.bun/pkg@1.0.0/node_modules/pkg/index.js\nln -s .bun/pkg@1.0.0/node_modules/pkg node_modules/pkg\n").unwrap();
         let config = WorktreesConfig {
             root: Some(root.path().join("workers").to_string_lossy().into_owned()),
-            prepare: Some(Vec::new()),
             hydrate_copy: vec!["node_modules".into()],
             ..Default::default()
         };
@@ -3191,7 +3194,6 @@ ln -s .bun/client/node_modules/client node_modules/client
                         .to_string_lossy()
                         .into_owned(),
                 ),
-                prepare: Some(Vec::new()),
                 hydrate_copy: vec!["node_modules".into()],
                 ..Default::default()
             };

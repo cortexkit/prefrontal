@@ -6,9 +6,10 @@
 //! that state (a commit makes them clean), so any entry that is new or different is a later save.
 
 use super::{
-    checkout_lock::CheckoutOperation, git, git_failure, is_authored_reclaim_path,
-    local_branch_ref_is_missing, registered_branch_owner, removal::forget_missing_checkout,
-    run_core_git_command, task_branch_tip_for_cleanup, task_checkout_is_missing, TaskWorktree,
+    TaskWorktree, checkout_lock::CheckoutOperation, git, git_failure, is_authored_reclaim_path,
+    local_branch_ref_is_missing, prepare, registered_branch_owner,
+    removal::forget_missing_checkout, run_core_git_command, task_branch_tip_for_cleanup,
+    task_checkout_is_missing,
 };
 use crate::git_policy::worker::WorkerGit;
 use prefrontal_process::git_relative_key;
@@ -175,6 +176,7 @@ impl<'a> KeptCheckout<'a> {
 /// A later commit on it then keeps its branch. `git branch -D` can't compare the commit.
 pub(super) fn delete_branch_at(repo: &str, branch: &str, kept: Option<&str>) -> Result<(), String> {
     if local_branch_ref_is_missing(repo, branch) {
+        prepare::forget_kept_changes(repo, branch);
         return Ok(());
     }
     let kept =
@@ -189,7 +191,7 @@ pub(super) fn delete_branch_at(repo: &str, branch: &str, kept: Option<&str>) -> 
         repo,
         &["update-ref", "-d", &format!("refs/heads/{branch}"), kept],
     )
-    .map(|_| ())
+    .map(|_| prepare::forget_kept_changes(repo, branch))
 }
 
 /// A checkout that is moved aside to be looked at once more. Its files may be the only copy.

@@ -1,8 +1,8 @@
 //! Git removal and filesystem preparation for a checkout whose removal has already been admitted.
 
 use super::{
-    checkout_lock::CheckoutOperation, git, local_branch_ref_exists, node_hydration,
-    pool_cleanup_git, registered_worktree_for_path, KeptCheckout, WorktreeError,
+    KeptCheckout, WorktreeError, checkout_lock::CheckoutOperation, git, local_branch_ref_exists,
+    local_branch_ref_is_missing, node_hydration, pool_cleanup_git, registered_worktree_for_path,
 };
 use crate::git_policy::worker::CheckoutSealCleanup;
 use std::path::Path;
@@ -50,8 +50,19 @@ pub fn remove_pool_worktree(
         // deleted the checkout's folder.
         forget_missing_checkout(repo_root, path).map_err(WorktreeError::Git)?;
         pool_cleanup_git(repo_root, &["branch", "-D", branch]).map_err(WorktreeError::Git)?;
+        super::prepare::forget_kept_changes(repo_root, branch);
     }
     Ok(())
+}
+
+/// Delete the branch of a checkout of ours, and with it the file versions that preparation kept
+/// for that checkout.
+pub(super) fn delete_branch(repo: &str, branch: &str) -> Result<String, String> {
+    let deleted = git(repo, &["branch", "-D", branch]);
+    if deleted.is_ok() || local_branch_ref_is_missing(repo, branch) {
+        super::prepare::forget_kept_changes(repo, branch);
+    }
+    deleted
 }
 
 /// Drop Git's registration of one checkout of ours whose folder is gone. Never use
@@ -166,10 +177,10 @@ mod windows {
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
     use windows_sys::Win32::Storage::FileSystem::{
-        FileBasicInfo, SetFileInformationByHandle, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
-        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
-        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+        FILE_WRITE_ATTRIBUTES, FileBasicInfo, SetFileInformationByHandle,
     };
 
     fn open(path: &Path, access: u32) -> io::Result<File> {
@@ -490,7 +501,7 @@ mod unix {
         use super::*;
         use std::cell::Cell;
         use std::fs::{self, Permissions};
-        use std::os::unix::fs::{symlink, PermissionsExt};
+        use std::os::unix::fs::{PermissionsExt, symlink};
 
         #[derive(Clone, Copy, Default)]
         struct WalkProbe {
@@ -612,10 +623,12 @@ mod unix {
             let directory = File::open(scratch.path()).unwrap();
             let mut boundary = filesystem(&directory, directory.metadata().unwrap().dev()).unwrap();
             boundary.mount = boundary.mount.wrapping_add(1);
-            assert!(visit(directory, scratch.path(), Some(boundary))
-                .unwrap_err()
-                .to_string()
-                .contains("filesystem boundary"));
+            assert!(
+                visit(directory, scratch.path(), Some(boundary))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("filesystem boundary")
+            );
         }
     }
 }

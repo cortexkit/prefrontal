@@ -708,7 +708,10 @@ pub fn session_error_frame_locator(raw: &str) -> Option<String> {
 pub fn notice_failure_detail(raw: &str, route_key: Option<&str>) -> String {
     // Preparation failures are already bounded and redact command assignments at their source.
     // Preserve their exact text so the parent wake matches the launch reply instead of hiding its tail.
-    if raw.starts_with("worktree_prepare_failed: command `") {
+    if ["command `", "setup command "].iter().any(|step| {
+        raw.strip_prefix("worktree_prepare_failed: ")
+            .is_some_and(|rest| rest.starts_with(step))
+    }) {
         return raw.to_string();
     }
 

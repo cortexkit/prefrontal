@@ -1122,6 +1122,84 @@ fn worktree_config_extension_migrates_primary_only_keys_without_changing_checkou
     ok(&f.primary, &["push"]);
 }
 
+/// A repository like a submodule: its configuration names the primary's folder.
+fn repository_with_worktree_setting(root: &Path) -> (PathBuf, PathBuf) {
+    let repo = root.join("submodule");
+    std::fs::create_dir(&repo).unwrap();
+    ok(&repo, &["init", "-q"]);
+    ok(&repo, &["config", "core.worktree", repo.to_str().unwrap()]);
+    let common = repo.join(".git");
+    (repo, common)
+}
+
+#[test]
+fn an_interrupted_move_of_primary_only_settings_goes_on_from_its_own_file() {
+    let scratch = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let (repo, common) = repository_with_worktree_setting(&root);
+    let path = repo.to_str().unwrap();
+    let file = common.join("config.worktree");
+    let file_arg = strip_windows_verbatim_prefix(&file).into_owned();
+    let write = |key: &str, value: &str| {
+        ok(
+            &repo,
+            &["config", "--file", file_arg.to_str().unwrap(), key, value],
+        );
+    };
+    let shared = || {
+        output(&repo, &["config", "--local", "--get", "core.worktree"])
+            .status
+            .success()
+    };
+    let enable = || enable_worktree_config(&Git::default(), path, &common);
+
+    // Anything else in the file, or another value, isn't ours.
+    write("core.worktree", path);
+    write("user.name", "Dormant");
+    assert!(enable().unwrap_err().contains("dormant"));
+    std::fs::remove_file(&file).unwrap();
+    write("core.worktree", "/elsewhere");
+    assert!(enable().unwrap_err().contains("dormant"));
+    assert!(shared());
+
+    // Stopped before the extension was on, and then after it.
+    write("core.worktree", path);
+    enable().unwrap();
+    assert!(!shared());
+    ok(&repo, &["config", "--local", "core.worktree", path]);
+    enable().unwrap();
+    assert!(!shared());
+    assert_eq!(
+        ok(&repo, &["config", "--worktree", "--get", "core.worktree"]),
+        path
+    );
+
+    // With the extension on, a value of its own is the person's.
+    ok(&repo, &["config", "--local", "core.worktree", "/elsewhere"]);
+    enable().unwrap();
+    assert!(shared());
+}
+
+#[test]
+fn a_setting_changed_after_it_was_read_is_not_removed() {
+    let scratch = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+    let root = scratch.path().canonicalize().unwrap();
+    let (repo, _) = repository_with_worktree_setting(&root);
+    let path = repo.to_str().unwrap();
+    let git = Git::default();
+    let settings = primary_only_settings(&git, path).unwrap();
+    assert_eq!(settings.len(), 1);
+    ok(&repo, &["config", "--local", "core.worktree", "/changed"]);
+    remove_read_values(&git, path, &settings[0]).unwrap();
+    assert_eq!(
+        ok(&repo, &["config", "--local", "--get", "core.worktree"]),
+        "/changed"
+    );
+    let changed = primary_only_settings(&git, path).unwrap();
+    remove_read_values(&git, path, &changed[0]).unwrap();
+    assert!(primary_only_settings(&git, path).unwrap().is_empty());
+}
+
 #[test]
 fn worktree_config_extension_preserves_a_bare_primary() {
     let f = Fixture::new();
@@ -1781,7 +1859,7 @@ fn lefthook_worktree_bun_install_succeeds_with_sealed_hooks() {
     };
     let before = snapshot();
     let fact = crate::worktree::prepare::run(&worker, &cfg).unwrap();
-    assert!(fact.contains("bun install ok"), "{fact}");
+    assert!(fact.contains("setup command 1 (bun) finished"), "{fact}");
     assert_eq!(
         std::fs::read_to_string(Path::new(&worker.path).join("installer-env")).unwrap(),
         "0/0"

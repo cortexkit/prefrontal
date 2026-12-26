@@ -25583,6 +25583,103 @@ async fn a_failed_dependency_install_is_told_to_the_worker_and_the_message_goes_
     }
 }
 
+/// Git brings the branch back, but none of the ignored files that the launch had copied.
+#[tokio::test]
+async fn a_checkout_made_again_gets_its_launch_files_or_names_them() {
+    for (state, action) in [("completed", "follow_up"), ("detached_running", "resumed")] {
+        let task_id = format!("bg_made_again_{state}");
+        let fixture = leftover_fixture("made-again", &task_id);
+        let path = Path::new(&fixture.wt.path);
+        for root in [fixture.repo.as_path(), path] {
+            std::fs::write(root.join(".gitignore"), "/data/\n/.env.local\n").unwrap();
+            leftover_commit(root, "ignore private files");
+            std::fs::create_dir(root.join("data")).unwrap();
+            for file in ["data/changed.bin", "data/kept.bin", ".env.local"] {
+                std::fs::write(root.join(file), format!("{file} at launch")).unwrap();
+            }
+        }
+        std::fs::write(fixture.repo.join(".worktreeinclude"), ".env.local\n").unwrap();
+        crate::worktree::record_hydrated_files(
+            &fixture.wt.path,
+            &["data/changed.bin", "data/kept.bin", ".env.local"].map(str::to_owned),
+        )
+        .unwrap();
+
+        let runtime = prompt_test_runtime(&task_id, state);
+        {
+            let mut config = runtime.core_ctx.worktrees.lock().unwrap();
+            config.hydrate_enabled = false;
+            config.root = Some(fixture.dir.join("worktrees").to_string_lossy().into_owned());
+        }
+        let mut worktree = serde_json::to_value(&fixture.wt).unwrap();
+        worktree["projectId"] = json!("fixture-project");
+        worktree["projectIdProvisional"] = json!(false);
+        worktree["projectIdProvisionalSince"] = Value::Null;
+        let launch = json!({
+            "parts": [{"type": "text", "text": "Read the data"}],
+            (crate::worktree::HYDRATION_NAMED_INPUTS): [],
+            (crate::worktree::HYDRATION_ATTACHED_INPUTS): ["data/changed.bin", "data/kept.bin"],
+        });
+        let task = runtime.store.get_task(&task_id).unwrap().unwrap();
+        assert!(matches!(
+            runtime
+                .store
+                .set_worktree_and_initial_prompt(
+                    &task_id,
+                    &worktree.to_string(),
+                    Some(&launch.to_string()),
+                    None,
+                    task.worktree_version,
+                    now_ms()
+                )
+                .unwrap(),
+            WorktreeCasOutcome::Applied { .. }
+        ));
+
+        std::fs::remove_dir_all(path).unwrap();
+        std::fs::write(fixture.repo.join("data/changed.bin"), "private since").unwrap();
+        let effect = format!("made-again-{state}");
+        let reply = run_prompt_test(
+            &runtime,
+            &task_id,
+            &effect,
+            DispatchOutcome::Result {
+                result_json: "{}".into(),
+            },
+        )
+        .await;
+        assert_eq!(reply["ok"], true, "{state}: {reply}");
+        assert_eq!(reply["action"], action, "{state}: {reply}");
+        for file in ["data/kept.bin", ".env.local"] {
+            assert_eq!(
+                std::fs::read_to_string(path.join(file)).unwrap(),
+                format!("{file} at launch"),
+                "{state}"
+            );
+        }
+        assert!(!path.join("data/changed.bin").exists(), "{state}");
+        let sent = runtime
+            .store
+            .get_intent(&effect)
+            .unwrap()
+            .unwrap()
+            .payload_json;
+        let (notice, message) = sent
+            .split_once("continue with this instruction")
+            .expect(&sent);
+        const NOTICE: &str = "The checkout was made again. These files from the launch aren't in it: data/changed.bin.";
+        assert!(notice.contains(NOTICE), "{state}: {sent}");
+        assert!(!message.contains("made again"), "{state}: {sent}");
+        let worktree = parse_worktree(&runtime.store.get_task(&task_id).unwrap().unwrap()).unwrap();
+        assert_eq!(
+            crate::worktree::task_checkout::launch_files::missing_files_notice(&worktree),
+            None,
+            "{state}: the next message goes without the notice"
+        );
+        let _ = std::fs::remove_dir_all(&fixture.dir);
+    }
+}
+
 #[tokio::test]
 async fn worktree_wait_deadline_names_owner_and_age() {
     let runtime = runtime();

@@ -300,6 +300,81 @@ mod tests {
         );
     }
 
+    /// A submodule's Git folder lies inside its superproject's, so counting folders from a
+    /// linked checkout leads nowhere, or to the superproject.
+    #[tokio::test]
+    async fn a_worker_in_a_submodule_reads_the_skills_its_head_sees() {
+        let (state, mut route) = head_without_working_root().await;
+        let scratch = prefrontal_test_support::ScratchDir::new("knowhow-submodule-worker");
+        let main = scratch.path().join("main");
+        let submodule = main.join("child");
+        let worker = scratch.path().join("worker");
+        let modules = main.join(".git/modules/child");
+        let admin = modules.join("worktrees/worker");
+        for folder in [&submodule, &worker, &admin] {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
+        std::fs::write(submodule.join(".git"), "gitdir: ../.git/modules/child\n").unwrap();
+        std::fs::write(
+            worker.join(".git"),
+            format!("gitdir: {}\n", admin.display()),
+        )
+        .unwrap();
+        let skill = |root: &Path| root.join(".agents/skills/submodule-fixture");
+        let write = |root: &Path, body: &str| {
+            std::fs::create_dir_all(skill(root)).unwrap();
+            std::fs::write(
+                skill(root).join("SKILL.md"),
+                format!("---\nname: submodule-fixture\ndescription: Fixture\n---\n{body}\n"),
+            )
+            .unwrap();
+        };
+        state
+            .store
+            .record_task(
+                &prefrontal_core::manager::task_record::RecordTaskInput {
+                    background_task_id: "bg_submodule_worker".into(),
+                    task_state: Some("running".into()),
+                    worktree_json: Some(
+                        json!({"path": worker, "repoRoot": submodule, "branch": "task", "baseSha": "base"})
+                            .to_string(),
+                    ),
+                    ..Default::default()
+                },
+                1,
+            )
+            .unwrap();
+        state
+            .store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE manager_task SET session_id='ses_submodule_worker' WHERE background_task_id='bg_submodule_worker'",
+                    [],
+                )
+            })
+            .unwrap();
+        route.session = "ses_submodule_worker".into();
+        let found = |mut params: Value| {
+            let root = knowhow_route_root(&route, &state.store).unwrap();
+            assert_eq!(root, worker);
+            let root = knowhow_skill_root(&route, &state.store, root, &mut params);
+            let root = knowhow::catalog_root(&params, Some(&root)).unwrap();
+            knowhow::find_skill(Some(&root), "submodule-fixture").map(|skill| skill.body)
+        };
+        write(&main, "the superproject's");
+        for params in [json!({}), json!({"directory": worker})] {
+            write(&worker, "as of the base commit");
+            for body in ["first", "changed"] {
+                write(&submodule, body);
+                let read = found(params.clone()).unwrap();
+                assert!(read.contains(body), "{read}");
+            }
+            std::fs::remove_dir_all(skill(&submodule)).unwrap();
+            assert_eq!(found(params), None);
+        }
+    }
+
     #[tokio::test]
     async fn sidekick_head_route_uses_the_replica_root_or_falls_back_to_the_route_folder() {
         let (state, route) = head_without_working_root().await;

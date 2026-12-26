@@ -144,7 +144,7 @@ fn refused(error: ErrorBody) -> HandlerOutcome {
 
 async fn handle_knowhow(
     operation: &str,
-    params: Value,
+    mut params: Value,
     route: &RouteContext,
     keepalive: Option<Arc<dyn prefrontal_core_module::call_keepalive::Keepalive>>,
     caller_cancelled: impl Future<Output = ()>,
@@ -155,6 +155,7 @@ async fn handle_knowhow(
     let Some(root) = knowhow_route_root(route, &state.store) else {
         return error_body_outcome(project_required());
     };
+    let root = knowhow_skill_root(route, &state.store, root, &mut params);
     let agent = match catalog_route_agent(state, route) {
         Ok(agent) => agent,
         Err(refusal) => return catalog_refusal(refusal),

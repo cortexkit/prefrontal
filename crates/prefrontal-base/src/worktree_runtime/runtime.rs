@@ -421,7 +421,7 @@ pub async fn acquire_pool_worktree(
                 task_worktree_version,
                 ..
             } => {
-                let config = cfg.clone();
+                let config = $crate::worktree_runtime::service_items::settings_for_repository(cfg, &planned.repo_root, &self.core_ctx.project_root);
                 let branch = slot.branch.clone();
                 let fallback = adopted.clone();
                 let launch_for_hydration = launch.clone();
@@ -676,8 +676,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
             ManagerOpError::store("worktree operation won the preparation guard; retry launch")))?;
         self.core_ctx.core_config.ensure_root(std::path::Path::new(&worktree.repo_root)).await
             .map_err(|refusal| WorktreeMaterializeError::Retry(ManagerOpError::invalid(refusal.message())))?;
-        let mut cfg = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
-        cfg.prepare = cfg.prepare.filter(|_| std::path::Path::new(&worktree.repo_root) == self.core_ctx.project_root);
+        let cfg = $crate::worktree_runtime::service_items::settings_for_repository(&self.core_ctx.worktrees.lock().expect("worktrees poisoned"), &worktree.repo_root, &self.core_ctx.project_root);
         task.initial_prompt_json = task.initial_prompt_json.as_deref().map(|body|
             crate::worktree::record_hydration_inputs(&worktree.repo_root, body, task.prompt.as_deref()));
         let hydration_prompt = task.initial_prompt_json.clone();
@@ -2826,7 +2825,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
             let hydration_addendum = current.prompt.clone();
             let task_state = current.task_state.clone().unwrap_or_else(|| current.status_snapshot.clone());
             let run_anchor = current.started_at.unwrap_or(current.time_created);
-            let cfg = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
+            let cfg = $crate::worktree_runtime::service_items::settings_for_repository(&self.core_ctx.worktrees.lock().expect("worktrees poisoned"), &wt.repo_root, &self.core_ctx.project_root);
             let tells_worker = matches!(mode, $crate::worktree_runtime::WorktreeReadinessMode::ExistingWorker);
             let mut enrichment = match &self.hydration_enrichment {
                 Some(hook) => match hook.begin(self.store.as_ref(), &task_id) {
@@ -2850,10 +2849,10 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 let launch = crate::worktree::LaunchMemo::new();
                 let _launch = launch.enter();
                 // Re-materialize a reclaimed directory from its surviving branch.
+                let mut recreated = None;
                 if crate::worktree::task_checkout_is_missing(&wt.path) {
-                    wt = crate::worktree::recreate_task_worktree_from_branch(&wt, &cfg).map_err(
-                        |e| $crate::worktree_runtime::checkout_removed_detail(&task_id_for_blocking, e),
-                    )?;
+                    let (made, files) = $crate::worktree_runtime::recreated_checkout::make(&wt, &cfg, &current).map_err(|e| $crate::worktree_runtime::checkout_removed_detail(&task_id_for_blocking, e))?;
+                    (wt, recreated) = (made, Some(files));
                 }
                 // Initial launch already tried dependency hydration and reported any
                 // failure in the first prompt. Do not retry it or defer that prompt.
@@ -2900,7 +2899,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                         failure => failure,
                     };
                     if let Some(error) = failure {
-                        if !tells_worker || crate::worktree::is_node_replacement_refusal(&error) {
+                        if (!tells_worker && !crate::worktree::node_install_is_off(&error)) || crate::worktree::is_node_replacement_refusal(&error) {
                             return Err(error);
                         }
                         crate::worktree::record_node_hydration_failure(&mut wt, &error);
@@ -2916,6 +2915,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 if let Some(run) = enrichment {
                     run.write(std::path::Path::new(&wt.path))?;
                 }
+                if let Some(files) = recreated { files.note_missing(&mut wt); }
                 crate::worktree::ensure_hydration_excludes(&wt.path)?;
                 crate::worktree::ensure_worktree_build_budget(&wt, &cfg)?;
                 Ok::<_, String>(wt)
@@ -3804,8 +3804,7 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
             return telemetry;
         };
         let runtime = Arc::clone(self);
-        let mut config = cfg.clone();
-        config.prepare = config.prepare.filter(|_| std::path::Path::new(&repo_root) == self.core_ctx.project_root);
+        let config = $crate::worktree_runtime::service_items::settings_for_repository(&cfg, &repo_root, &self.core_ctx.project_root);
         let repo_for_fill = repo_root.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let _fill_permit = fill_permit;
@@ -3851,6 +3850,7 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
                     false,
                     Vec::new(),
                 );
+                crate::worktree::worktree_include::copy_before_dependencies(&worktree.repo_root, &worktree.path);
                 crate::worktree::hydrate_task_worktree(&mut worktree, &config);
                 crate::worktree::prepare::run(&worktree, &config)
                     .map_err(crate::worktree::WorktreeError::Io)?;

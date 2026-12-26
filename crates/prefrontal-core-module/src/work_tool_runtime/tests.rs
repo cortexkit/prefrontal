@@ -1161,6 +1161,13 @@ async fn work_prompt_restores_branch_tip_and_copies_inputs_before_prompting_same
         "delivery",
     ]);
     let tip = git(&["rev-parse", "HEAD"]);
+    // The project doesn't have this file anymore, so nothing can bring it back.
+    fixture.write(true, "launch.bin", "given at launch");
+    prefrontal_core_module::worktree::record_hydrated_files(
+        &fixture.worktree.path,
+        &["launch.bin".into()],
+    )
+    .unwrap();
     std::fs::remove_dir_all(&fixture.worktree.path).unwrap();
 
     let doc = ".cortexkit/internal-docs/follow-up.md";
@@ -1200,6 +1207,12 @@ async fn work_prompt_restores_branch_tip_and_copies_inputs_before_prompting_same
     .text;
     assert!(
         reply.contains("Copied into the worker's checkout: 1 file"),
+        "{reply}"
+    );
+    assert!(
+        reply.ends_with(
+            "\nThe checkout was made again. These files from the launch aren't in it: launch.bin."
+        ),
         "{reply}"
     );
     assert_eq!(git(&["branch", "--show-current"]), fixture.worktree.branch);

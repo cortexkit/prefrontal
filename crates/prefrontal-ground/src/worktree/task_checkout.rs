@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 mod cancel_loss;
 pub use cancel_loss::{cancel_loss, CancelLoss};
+pub mod launch_files;
 
 /// A dangling replacement symlink is still an entry at the recorded checkout path.
 pub fn task_checkout_is_missing(path: &str) -> bool {

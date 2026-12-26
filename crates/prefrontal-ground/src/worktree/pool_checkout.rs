@@ -80,6 +80,7 @@ pub fn prepare_pool_worktree_for_task(
         &id,
     )
     .map_err(PoolCheckoutError::Mutation)?;
+    super::prepare::hand_over_kept_changes(repo_root, path, pool_branch, target_branch);
     Ok(id)
 }
 

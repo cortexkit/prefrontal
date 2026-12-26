@@ -8389,15 +8389,15 @@ async fn worktree_launch_prepares_before_storing_first_prompt() {
         );
         let task = rt.store.get_task(&task_id).unwrap().unwrap();
         let brief = task.initial_prompt_json.unwrap();
-        assert!(brief.contains("\\nprepared: "), "{brief}");
+        assert!(brief.contains("\\nprepared: setup command 1 (printf) finished, setup command 2 (printf) finished\\n"), "{brief}");
         assert!(!brief.contains("Worktree prepared:"), "{brief}");
-        assert!(brief.contains("exit 0"), "{brief}");
+        assert!(!brief.contains(">> prepared"), "{brief}");
         assert!(brief.contains("first prompt"));
         assert_eq!(
             std::fs::read_to_string(rt.core_ctx.project_root.join("sidebar-state.ts")).unwrap(),
             "committed\n"
         );
-        assert!(brief.contains("Preparation regenerated these tracked files and they were restored to the committed version: sidebar-state.ts."), "{brief}");
+        assert!(brief.contains("Preparation left changes in these tracked files, and they were put back: sidebar-state.ts. The changed versions are kept in Git at refs/alfonso/preparation/task."), "{brief}");
         assert_eq!(brief.matches("sidebar-state.ts").count(), 1, "{brief}");
     }
 }
@@ -8420,7 +8420,6 @@ async fn hydration_walks_run_on_blocking_threads() {
         let mut cfg = rt.core_ctx.worktrees.lock().unwrap();
         cfg.hydrate_enabled = true;
         cfg.hydrate_copy = vec!["node_modules".into()];
-        cfg.prepare = Some(Vec::new());
     }
     rt.store
         .set_worktree(
@@ -8940,7 +8939,7 @@ async fn worktree_launch_failed_prepare_is_terminal_before_first_prompt() {
     assert_eq!(reply["code"], "worktree_prepare_failed", "{reply}");
     let message = reply["message"].as_str().unwrap();
     assert!(
-        message.contains("exit 23")
+        message.contains("setup command 1 (prepare-failure.sh) failed with exit code 23")
             && message.contains("error: --offline: '@cortexkit/private-files' is not in the cache"),
         "{reply}"
     );
@@ -8952,10 +8951,7 @@ async fn worktree_launch_failed_prepare_is_terminal_before_first_prompt() {
         !message.contains("secret_for_test") && !message.contains("/private/path"),
         "{reply}"
     );
-    assert!(
-        message.contains("PATH=…") && message.contains("PREPARE_TOKEN=…"),
-        "{reply}"
-    );
+    assert!(!message.contains("PREPARE_TOKEN"), "{reply}");
     let task = rt.store.get_task("bg_prepare_failure").unwrap().unwrap();
     assert_eq!(task.last_error.as_deref(), Some(message));
     assert!(!task
@@ -9035,7 +9031,7 @@ async fn worktree_launch_with_failed_prepare_build_starts_the_worker_with_a_noti
             .unwrap_or_else(|| panic!("{needle:?} missing from {text}"))
     };
     assert!(
-        at("Worktree prepare build failed: command `PATH=… bun run build`, exit 1")
+        at("Worktree prepare build failed: setup command 1 (bun) failed with exit code 1")
             < at("TASK BRIEF"),
         "{text}"
     );
@@ -9053,7 +9049,7 @@ async fn worktree_launch_with_failed_prepare_build_starts_the_worker_with_a_noti
         .map(str::to_owned);
     assert!(
         record.as_deref().is_some_and(|record| record
-            .starts_with("Prepare build failed: command `PATH=… bun run build`, exit 1")),
+            .starts_with("Prepare build failed: setup command 1 (bun) failed with exit code 1")),
         "the execution records the failed build: {record:?}"
     );
     assert!(task.last_error.is_none(), "{:?}", task.last_error);

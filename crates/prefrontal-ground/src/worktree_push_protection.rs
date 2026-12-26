@@ -285,16 +285,136 @@ fn worktree_config_enabled(git: &Git, repo: &str) -> Result<bool, String> {
 
 fn enable_worktree_config(git: &Git, repo: &str, common: &Path) -> Result<(), String> {
     if worktree_config_enabled(git, repo)? {
-        return Ok(());
+        return finish_interrupted_move(git, repo, common);
     }
     write_worktree_config_extension(git, repo, common)
 }
 
+/// A setting that only counts for the primary checkout, as the shared configuration has it.
+struct PrimaryOnly {
+    key: &'static str,
+    /// Every value as it's written there. Exactly these may be removed.
+    written: Vec<String>,
+    /// The value that applies, for the primary's own file.
+    value: String,
+}
+
+fn primary_only_settings(git: &Git, repo: &str) -> Result<Vec<PrimaryOnly>, String> {
+    let mut found = Vec::new();
+    for key in ["core.worktree", "core.bare"] {
+        let bare = key == "core.bare";
+        if bare {
+            let set =
+                git.config_value(repo, &["config", "--local", "--type=bool", "--get", key])?;
+            if set.as_deref() != Some("true") {
+                continue;
+            }
+        }
+        let listed = git.config_value(repo, &["config", "--local", "--null", "--get-all", key])?;
+        let written: Vec<String> = listed
+            .unwrap_or_default()
+            .split_terminator('\0')
+            .map(str::to_owned)
+            .collect();
+        let Some(last) = written.last() else {
+            continue;
+        };
+        let value = if bare { "true".into() } else { last.clone() };
+        found.push(PrimaryOnly {
+            key,
+            written,
+            value,
+        });
+    }
+    Ok(found)
+}
+
+/// Remove the values that were read, and no other. Another Git client doesn't take our lock, so
+/// it may have written a new value since.
+fn remove_read_values(git: &Git, repo: &str, setting: &PrimaryOnly) -> Result<(), String> {
+    for value in &setting.written {
+        let mut args = vec!["config", "--local", "--unset-all"];
+        if value.is_empty() {
+            // A key without a value counts as true, and Git can't match it by its value.
+            args.push(setting.key);
+        } else {
+            args.extend(["--fixed-value", setting.key, value.as_str()]);
+        }
+        let output = git.output(repo, &args)?;
+        // Git exits with 5 when there is nothing to remove.
+        if !matches!(output.status.code(), Some(0 | 5)) {
+            return Err(String::from_utf8_lossy(&output.stderr).trim().into());
+        }
+    }
+    Ok(())
+}
+
+/// The settings in the primary's own file, each as `key`, a line break and the value.
+fn primary_file_entries(
+    git: &Git,
+    repo: &str,
+    primary_config: &Path,
+) -> Result<Vec<String>, String> {
+    let file = strip_windows_verbatim_prefix(primary_config);
+    let listed = git.config_value(
+        repo,
+        &[
+            "config",
+            "--file",
+            &file.to_string_lossy(),
+            "--null",
+            "--list",
+        ],
+    )?;
+    Ok(listed
+        .unwrap_or_default()
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect())
+}
+
+/// A stop right after the extension was switched on leaves the primary-only settings in both
+/// places, and every linked worktree inherits them. Where both still agree, the shared one goes.
+fn finish_interrupted_move(git: &Git, repo: &str, common: &Path) -> Result<(), String> {
+    let primary_config = common.join("config.worktree");
+    if !primary_config.try_exists().map_err(|e| e.to_string())? {
+        return Ok(());
+    }
+    let settings = primary_only_settings(git, repo)?;
+    if settings.is_empty() {
+        return Ok(());
+    }
+    let entries = primary_file_entries(git, repo, &primary_config)?;
+    for setting in settings {
+        if entries.contains(&format!("{}\n{}", setting.key, setting.value)) {
+            remove_read_values(git, repo, &setting)?;
+        }
+    }
+    Ok(())
+}
+
+const MOVE_ATTEMPTS: usize = 3;
+
 fn write_worktree_config_extension(git: &Git, repo: &str, common: &Path) -> Result<(), String> {
     let primary_config = common.join("config.worktree");
+    let mut settings = primary_only_settings(git, repo)?;
     // Previously ignored worktree config must not become operator configuration
-    // as a side effect of launching a worker.
-    let mut dormant = vec![primary_config.clone()];
+    // as a side effect of launching a worker. A file that only repeats what is about to be
+    // written there is no such thing: an earlier run was stopped before it switched the
+    // extension on.
+    let mut dormant = Vec::new();
+    if primary_config.try_exists().map_err(|e| e.to_string())? {
+        let entries = primary_file_entries(git, repo, &primary_config)?;
+        let ours = !entries.is_empty()
+            && entries.iter().all(|entry| {
+                settings
+                    .iter()
+                    .any(|setting| *entry == format!("{}\n{}", setting.key, setting.value))
+            });
+        if !ours {
+            dormant.push(primary_config.clone());
+        }
+    }
     let linked_admin = common.join("worktrees");
     if linked_admin.try_exists().map_err(|e| e.to_string())? {
         for entry in std::fs::read_dir(&linked_admin).map_err(|e| e.to_string())? {
@@ -315,37 +435,37 @@ fn write_worktree_config_extension(git: &Git, repo: &str, common: &Path) -> Resu
         }
     }
     let mut moved = Vec::new();
-    for key in ["core.worktree", "core.bare"] {
-        let value = if key == "core.bare" {
-            git.config_value(repo, &["config", "--local", "--type=bool", "--get", key])?
-        } else {
-            git.config_value(repo, &["config", "--local", "--get", key])?
-        };
-        if let Some(value) = value {
-            if key == "core.bare" && value != "true" {
-                continue;
-            }
+    // A value that somebody changes while this runs is a new one to move: left behind, it would
+    // reach every linked worktree while the primary kept using the old one.
+    for _ in 0..MOVE_ATTEMPTS {
+        for setting in &settings {
             git.run(
                 repo,
                 &[
                     "config",
                     "--file",
                     &strip_windows_verbatim_prefix(&primary_config).to_string_lossy(),
-                    key,
-                    &value,
+                    setting.key,
+                    &setting.value,
                 ],
             )?;
-            moved.push(key);
         }
-    }
-    git.run(
-        repo,
-        &["config", "--local", "extensions.worktreeConfig", "true"],
-    )?;
-    // Activate the primary's copy before removing the shared value so the
-    // primary remains usable even if a later config command fails.
-    for &key in &moved {
-        git.run(repo, &["config", "--local", "--unset-all", key])?;
+        // Activate the primary's copy before removing the shared value so the
+        // primary remains usable even if a later config command fails.
+        git.run(
+            repo,
+            &["config", "--local", "extensions.worktreeConfig", "true"],
+        )?;
+        for setting in &settings {
+            remove_read_values(git, repo, setting)?;
+            if !moved.contains(&setting.key) {
+                moved.push(setting.key);
+            }
+        }
+        if settings.is_empty() {
+            break;
+        }
+        settings = primary_only_settings(git, repo)?;
     }
     eprintln!(
         "[{PREFRONTAL_MODULE_ID}] enabled extensions.worktreeConfig in {}; moved primary-only keys to {}: {}",

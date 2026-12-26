@@ -66,7 +66,7 @@ use crate::work_run_state::BrocaContextOverflowStop;
 use crate::work_run_state::BROCA_CONTEXT_REVIVAL_KEY;
 use crate::worker_liveness::service_items::AssistantCheckpoint;
 use crate::worker_run_limits::INITIAL_PROMPT_RECONCILE_DEADLINE_MS;
-use crate::worktree::task_checkout::parse_worktree;
+use crate::worktree::task_checkout::{launch_files, parse_worktree};
 use crate::worktree_runtime::service_items::WorktreeOpGuard;
 use crate::worktree_runtime::worktree_readiness_error;
 use crate::worktree_runtime::WorktreeReadinessMode::ExistingWorker;
@@ -1387,7 +1387,15 @@ impl WorkService {
         let with_notice;
         let text = if let Some(worktree) = live_prepared {
             crate::execution_binding::recheck_local(&worktree)?;
-            text
+            // The dependencies are the running worker's own affair, but it can't know that its
+            // checkout was replaced.
+            match launch_files::missing_files_notice(&worktree) {
+                Some(notice) => {
+                    with_notice = format!("{}\n\n{text}", system_reminder(&notice));
+                    with_notice.as_str()
+                }
+                None => text,
+            }
         } else if pulse
             .supervise(ports.ensure_worktree_ready(task, ExistingWorker))
             .await
@@ -1544,6 +1552,7 @@ impl WorkService {
                     &parent_context,
                     &json!({"ok":true}),
                 );
+                rt.launch_files_told(&context_task_id);
             }
             result
         };
@@ -1716,7 +1725,7 @@ impl WorkService {
     }
 
     /// The message as the worker gets it when the dependencies of its checkout couldn't be
-    /// installed: after the notice that a first message carries in the same case.
+    /// installed, or files are missing since the checkout was made again: after a notice.
     fn with_dependency_notice(&self, task_id: &str, text: &str) -> String {
         match self.dependency_notice(task_id) {
             Some(notice) => format!("{notice}\n\n{text}"),
@@ -1727,10 +1736,13 @@ impl WorkService {
     fn dependency_notice(&self, task_id: &str) -> Option<String> {
         let task = self.ctx.store.get_task(task_id).ok().flatten()?;
         let worktree = parse_worktree(&task)?;
-        let error = crate::worktree::node_hydration_failure(&worktree)?;
-        Some(system_reminder(
-            &crate::worktree::node_hydration_failure_notice(&worktree, error),
-        ))
+        let dependencies = crate::worktree::node_hydration_failure(&worktree)
+            .map(|error| crate::worktree::node_hydration_failure_notice(&worktree, error));
+        let notices: Vec<_> = dependencies
+            .into_iter()
+            .chain(launch_files::missing_files_notice(&worktree))
+            .collect();
+        (!notices.is_empty()).then(|| system_reminder(&notices.join("\n\n")))
     }
 
     /// RESUME a detached task with a live bound session: acquire a slot, validate the host

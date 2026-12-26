@@ -157,6 +157,20 @@ pub fn hydrate_continued_doc_inputs(
     Ok(())
 }
 
+/// The setup commands in these settings are the ones of the service's own project. For any other
+/// repository, preparation reads that project's settings.
+pub fn settings_for_repository(
+    settings: &crate::worktree::WorktreesConfig,
+    repo_root: &str,
+    own_project: &Path,
+) -> crate::worktree::WorktreesConfig {
+    let mut settings = settings.clone();
+    settings.prepare = settings
+        .prepare
+        .filter(|_| Path::new(repo_root) == own_project);
+    settings
+}
+
 pub fn cleanup_failed_launch_checkout(
     cleanup_worktree: &TaskWorktree,
     unstarted: bool,

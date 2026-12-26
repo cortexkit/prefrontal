@@ -7,10 +7,15 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[path = "worktree/prepare_keep.rs"]
+mod prepare_keep;
+pub(super) use prepare_keep::{forget as forget_kept_changes, hand_over as hand_over_kept_changes};
 #[path = "worktree/prepare_log.rs"]
 mod prepare_log;
 #[path = "worktree/prepare_shell.rs"]
 mod prepare_shell;
+#[path = "worktree/prepare_step.rs"]
+mod prepare_step;
 
 // Warm installs can finish in seconds. Ten minutes allows cold downloads and
 // workspace builds without leaving launch stuck indefinitely.
@@ -446,13 +451,14 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    prepare_git_with_input(root, args, None)
+    run_prepare_git(root, args, None, |_| {})
 }
 
-fn prepare_git_with_input<I, S>(
+fn run_prepare_git<I, S>(
     root: &Path,
     args: I,
     input: Option<&[u8]>,
+    configure: impl FnOnce(&mut prefrontal_process::Command),
 ) -> Result<Vec<u8>, String>
 where
     I: IntoIterator<Item = S>,
@@ -465,6 +471,7 @@ where
         .as_ref();
     let mut command = crate::git_policy::operation_command(root, OsStr::new("git"), op)?;
     crate::git_policy::add_internal_args(&mut command, args.iter().map(AsRef::as_ref));
+    configure(&mut command);
     #[cfg(test)]
     if op == "status" {
         tests::record_status_scan(root);
@@ -582,9 +589,13 @@ fn record_tracked_before(root: &Path) -> Result<TrackedBefore, String> {
     })
 }
 
+/// Put the tracked files that changed during setup back as they were committed, after keeping
+/// the changed versions: a person or a running tool may have saved one of them meanwhile. The
+/// result only names what stayed changed. `prepare_keep::notice` tells the worker the rest.
+///
 /// Restoration is best-effort. A failed checkout must not turn an otherwise
 /// successful preparation into a refused worker launch.
-fn restore_preparation_changes(root: &Path, before: &TrackedBefore) -> Vec<String> {
+fn restore_preparation_changes(root: &Path, branch: &str, before: &TrackedBefore) -> Vec<String> {
     let entries = match tracked_status(root).and_then(|status| tracked_entries(&status)) {
         Ok(entries) => entries,
         Err(error) => {
@@ -668,7 +679,26 @@ fn restore_preparation_changes(root: &Path, before: &TrackedBefore) -> Vec<Strin
         input.extend_from_slice(path.as_encoded_bytes());
         input.push(0);
     }
-    let restore = prepare_git_with_input(
+    let not_put_back = |error: &str| -> Vec<String> {
+        paths
+            .iter()
+            .map(|path| {
+                let fact = format!(
+                    "prep-modified, not restored: {} ({error})",
+                    path.to_string_lossy()
+                );
+                eprintln!("[{PREFRONTAL_MODULE_ID}] {fact}");
+                fact
+            })
+            .collect()
+    };
+    let kept = match prepare_keep::keep(root, branch, &before.head, &paths, &input) {
+        Ok(kept) => kept,
+        Err(error) => {
+            return not_put_back(&format!("the changed version could not be kept: {error}"))
+        }
+    };
+    let restore = run_prepare_git(
         root,
         [
             "restore",
@@ -680,28 +710,15 @@ fn restore_preparation_changes(root: &Path, before: &TrackedBefore) -> Vec<Strin
             "--pathspec-file-nul",
         ],
         Some(&input),
+        |_| {},
     );
-    let mut restored = Vec::new();
-    let mut facts = Vec::new();
-    for path in paths {
-        match &restore {
-            Ok(_) => restored.push(path.to_string_lossy().into_owned()),
-            Err(error) => {
-                let fact = format!(
-                    "prep-modified, not restored: {} ({error})",
-                    path.to_string_lossy()
-                );
-                eprintln!("[{PREFRONTAL_MODULE_ID}] {fact}");
-                facts.push(fact);
-            }
+    match restore {
+        Ok(_) => Vec::new(),
+        Err(error) => {
+            kept.not_put_back();
+            not_put_back(&error)
         }
     }
-    if !restored.is_empty() {
-        let fact = format!("Preparation regenerated these tracked files and they were restored to the committed version: {}. If your build regenerates them, commit them only when your change touches their source.", restored.join(", "));
-        eprintln!("[{PREFRONTAL_MODULE_ID}] {fact}");
-        facts.insert(0, fact);
-    }
-    facts
 }
 
 /// Read the resolved project prepare list without accessing the checkout's settings file.
@@ -997,6 +1014,18 @@ pub(super) fn project_install_runs_scripts(
     }))
 }
 
+/// An empty list turns every kind of setup off. That includes the install which otherwise
+/// follows when the project's own packages can't be cloned.
+pub(super) fn refuse_install_without_setup(
+    repo: &Path,
+    cfg: &super::WorktreesConfig,
+) -> Result<(), String> {
+    match override_commands(repo, cfg)? {
+        Some(commands) if commands.is_empty() => Err(super::node_record::SETUP_IS_NONE.into()),
+        _ => Ok(()),
+    }
+}
+
 pub(super) fn run_node_install(
     wt: &super::TaskWorktree,
     cfg: &super::WorktreesConfig,
@@ -1133,9 +1162,10 @@ fn utf8_tail(text: &str, max_bytes: usize) -> &str {
 }
 
 /// `command `...`, exit N, timeout B, duration S s; full log: PATH`, with secrets in the
-/// command hidden and long values shortened.
+/// command hidden and long values shortened. A command from the settings is only named.
 fn prepare_error_header(
     command: &str,
+    name: Option<&str>,
     status: std::process::ExitStatus,
     timed_out: bool,
     elapsed: f64,
@@ -1150,10 +1180,15 @@ fn prepare_error_header(
         384,
         "... [path shortened] ...",
     );
-    let command = safe_prepare_command(command);
-    format!(
-        "command `{command}`, exit {status_desc}, timeout {timed_out}, duration {elapsed:.1} s; full log: {log_desc}"
-    )
+    let failed = match (name, status.code()) {
+        (Some(name), Some(code)) => format!("{name} failed with exit code {code}"),
+        (Some(name), None) => format!("{name} failed with exit signal"),
+        (None, _) => format!(
+            "command `{}`, exit {status_desc}",
+            safe_prepare_command(command)
+        ),
+    };
+    format!("{failed}, timeout {timed_out}, duration {elapsed:.1} s; full log: {log_desc}")
 }
 
 /// The brief notice for a failed build step that did not stop the launch, and the one-line
@@ -1178,11 +1213,7 @@ fn build_failure_notice(
     if !not_run.is_empty() {
         notice.push_str(&format!(
             "\nNot run after the failure: {}",
-            not_run
-                .iter()
-                .map(|command| format!("`{command}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
+            not_run.join(", ")
         ));
     }
     if start > 0 {
@@ -1201,6 +1232,7 @@ fn build_failure_notice(
 
 fn format_prepare_error(
     command: &str,
+    name: Option<&str>,
     status: std::process::ExitStatus,
     timed_out: bool,
     elapsed: f64,
@@ -1215,7 +1247,7 @@ fn format_prepare_error(
     let tail = tail.text;
     let omitted_from_tail = log.total_bytes.saturating_sub(tail.len() as u64);
 
-    let header = prepare_error_header(command, status, timed_out, elapsed, log_path);
+    let header = prepare_error_header(command, name, status, timed_out, elapsed, log_path);
     let marker = (omitted_from_tail > 0)
         .then(|| format!("... [{omitted_from_tail} bytes omitted before the output tail] ...\n"))
         .unwrap_or_default();
@@ -1254,6 +1286,34 @@ fn run_inner_with_commands(
     timeout: Duration,
 ) -> Result<(String, Option<String>), String> {
     let _git = crate::git_policy::worker::task_scope(wt, &wt.branch)?;
+    let result = run_commands(
+        wt,
+        cfg,
+        path,
+        forced_commands,
+        tolerate_build_failure,
+        timeout,
+    );
+    // Added here and not to the text cached in the Git folder: a dependency install before this
+    // run can have put files back, and a checkout prepared in advance keeps the versions under
+    // another name than the task that takes it over.
+    let Some(notice) = prepare_keep::notice(Path::new(&wt.path), &wt.branch) else {
+        return result;
+    };
+    let add_notice = |fact: String| format!("{fact}\n{notice}");
+    result
+        .map(|(fact, build_failure)| (add_notice(fact), build_failure))
+        .map_err(add_notice)
+}
+
+fn run_commands(
+    wt: &super::TaskWorktree,
+    cfg: &super::WorktreesConfig,
+    path: Option<&str>,
+    forced_commands: Option<Vec<String>>,
+    tolerate_build_failure: bool,
+    timeout: Duration,
+) -> Result<(String, Option<String>), String> {
     let root = Path::new(&wt.path);
     if let Some(parent) = root.parent() {
         super::ensure_sibling_links(&wt.repo_root, parent);
@@ -1323,6 +1383,9 @@ fn run_inner_with_commands(
         None => clean_checkout_tree(root),
     };
     let mut hash = Sha256::new();
+    // The record holds text for the worker. Change this number with the wording, so that a
+    // checkout prepared by an older version is prepared again instead of showing the old text.
+    hash.update(b"2");
     hash.update(serde_json::to_vec(&commands).map_err(|e| e.to_string())?);
     hash.update(tree.as_deref().unwrap_or_default());
     hash.update([0]);
@@ -1351,6 +1414,14 @@ fn run_inner_with_commands(
     }
     // Invalidate before running: a partial failed install must never inherit success.
     let _ = std::fs::remove_file(&marker);
+    // The settings are the person's own text. Only the log shows more of it than the name.
+    let step_name = |index: usize, command: &str| {
+        (explicit && !forced).then(|| prepare_step::configured(index, command))
+    };
+    let shown_step = |index: usize, command: &str| {
+        step_name(index, command)
+            .unwrap_or_else(|| format!("command `{}`", safe_prepare_command(command)))
+    };
     // Forced commands come from node hydration and only install dependencies.
     // They must not queue behind compilers in the machine build-slot pool.
     // With the launcher installed, each compiler that a command starts takes its own slot.
@@ -1360,8 +1431,8 @@ fn run_inner_with_commands(
     } else {
         crate::build_budget::acquire_until(Instant::now() + timeout).map_err(|error| {
             format!(
-                "command `{}`, exit unavailable (not started); output tail: none; {error}",
-                safe_prepare_command(&commands[0])
+                "{}, exit unavailable (not started); output tail: none; {error}",
+                shown_step(0, &commands[0])
             )
         })?
     };
@@ -1377,9 +1448,10 @@ fn run_inner_with_commands(
     let result = (|| {
         let mut facts = Vec::new();
         let mut build_failure = None;
-        let mut queue = commands.into_iter();
-        while let Some(command) = queue.next() {
+        let mut queue = commands.into_iter().enumerate();
+        while let Some((index, command)) = queue.next() {
             let display_command = safe_prepare_command(&command);
+            let name = step_name(index, &command);
             // Waiting for a machine slot and earlier successful steps must not
             // consume this command's execution budget.
             let start = Instant::now();
@@ -1387,7 +1459,10 @@ fn run_inner_with_commands(
             let output = marker.with_extension("log");
             let file = std::fs::File::create(&output).map_err(|e| e.to_string())?;
             let launch_error = |e| {
-                format!("command `{display_command}`, exit unavailable; output tail: none; {e}")
+                format!(
+                    "{}, exit unavailable; output tail: none; {e}",
+                    shown_step(index, &command)
+                )
             };
             let mut cmd = prepare_shell::command(root, &command, path).map_err(launch_error)?;
             cmd.envs(ck_prefrontal_harness::executor::HOOK_INSTALLER_ENV)
@@ -1448,22 +1523,43 @@ fn run_inner_with_commands(
                     eprintln!(
                         "[{PREFRONTAL_MODULE_ID}] worktree prepare build `{display_command}` failed; launching with a notice"
                     );
-                    let header =
-                        prepare_error_header(&command, status, timed_out, elapsed, &output);
-                    let not_run: Vec<String> =
-                        queue.by_ref().map(|c| safe_prepare_command(&c)).collect();
+                    let header = prepare_error_header(
+                        &command,
+                        name.as_deref(),
+                        status,
+                        timed_out,
+                        elapsed,
+                        &output,
+                    );
+                    let not_run: Vec<String> = queue
+                        .by_ref()
+                        .map(|(index, command)| {
+                            step_name(index, &command)
+                                .unwrap_or_else(|| format!("`{}`", safe_prepare_command(&command)))
+                        })
+                        .collect();
                     build_failure = Some(build_failure_notice(&header, &facts, &not_run, &log));
                     break;
                 }
-                let mut error =
-                    format_prepare_error(&command, status, timed_out, elapsed, &output, &log);
+                let mut error = format_prepare_error(
+                    &command,
+                    name.as_deref(),
+                    status,
+                    timed_out,
+                    elapsed,
+                    &output,
+                    &log,
+                );
                 if !explicit {
                     error.push_str(DETECTED_COMMAND_FAILED_HINT);
                 }
                 return Err(error);
             }
             let _ = std::fs::remove_file(&output);
-            facts.push(format!("{command} ok ({elapsed:.1} s, exit 0)"));
+            facts.push(match name {
+                Some(name) => format!("{name} finished"),
+                None => format!("{command} ok ({elapsed:.1} s, exit 0)"),
+            });
         }
         // A completed install is not a crash-partial hydration. Preserve its dependency
         // tree if a pooled slot is hydrated again when transferred to a worker.
@@ -1479,7 +1575,7 @@ fn run_inner_with_commands(
             None => (format!("Worktree prepared: {}", facts.join(", ")), None),
         })
     })();
-    let restoration = restore_preparation_changes(root, &before);
+    let restoration = restore_preparation_changes(root, &wt.branch, &before);
     let append_restoration = |fact: String| {
         if restoration.is_empty() {
             fact
@@ -1756,8 +1852,7 @@ mod tests {
             );
         }
         assert!(tracked_status(&root).unwrap().is_empty());
-        assert!(brief.contains("Preparation regenerated these tracked files and they were restored to the committed version:"), "{brief}");
-        assert!(brief.contains("If your build regenerates them, commit them only when your change touches their source."), "{brief}");
+        assert!(brief.ends_with("Preparation left changes in these tracked files, and they were put back: deleted.ts, literal[1].ts, sidebar-state.ts. The changed versions are kept in Git at refs/alfonso/preparation/task."), "{brief}");
         for path in ["sidebar-state.ts", "deleted.ts", "literal[1].ts"] {
             assert_eq!(brief.matches(path).count(), 1, "{brief}");
         }
@@ -1771,6 +1866,133 @@ mod tests {
         assert_eq!(record["trackedStatusBefore"], serde_json::json!([]));
         let cached = run(&wt, &cfg).unwrap();
         assert_eq!(cached.matches("sidebar-state.ts").count(), 1, "{cached}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn kept_versions(root: &Path, reference: &str) -> String {
+        let refs = prepare_git(root, ["for-each-ref", "--format=%(refname)", reference]).unwrap();
+        String::from_utf8(refs).unwrap()
+    }
+
+    /// Setup can't tell a generated file from one that a person saved while it ran.
+    #[test]
+    fn changed_versions_are_kept_until_the_branch_goes() {
+        const KEPT: &str = "refs/alfonso/preparation/task";
+        let (root, wt) = fixture("kept-changes");
+        std::fs::write(root.join("source.ts"), "committed\n").unwrap();
+        fixture_commit(&root);
+        prepare_git(&root, ["branch", "task"]).unwrap();
+        let head = prepare_git(&root, ["rev-parse", "HEAD"]).unwrap();
+        let show = |version: &str| prepare_git(&root, ["show", version]).unwrap();
+        for command in [
+            "printf staged > source.ts; git add source.ts; printf 'saved \\377' > source.ts",
+            "printf later > source.ts",
+        ] {
+            let cfg = super::super::WorktreesConfig {
+                prepare: Some(vec![command.into()]),
+                ..Default::default()
+            };
+            let brief = run(&wt, &cfg).unwrap();
+            assert!(
+                brief.ends_with(&format!("\nPreparation left changes in these tracked files, and they were put back: source.ts. The changed versions are kept in Git at {KEPT}.")),
+                "{brief}"
+            );
+            assert_eq!(
+                std::fs::read(root.join("source.ts")).unwrap(),
+                b"committed\n"
+            );
+            assert!(tracked_status(&root).unwrap().is_empty());
+        }
+        assert_eq!(show(&format!("{KEPT}:source.ts")), b"later");
+        assert_eq!(show(&format!("{KEPT}^3:source.ts")), b"saved \xff");
+        assert_eq!(show(&format!("{KEPT}^3^2:source.ts")), b"staged");
+        let base = format!("{KEPT}^3^1");
+        assert_eq!(
+            prepare_git(&root, ["rev-parse", base.as_str()]).unwrap(),
+            head
+        );
+
+        super::super::removal::delete_branch(root.to_str().unwrap(), "task").unwrap();
+        assert_eq!(kept_versions(&root, KEPT), "");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_put_back_when_the_changes_cannot_be_kept() {
+        let (root, wt) = fixture("changes-not-kept");
+        for path in ["folder.ts", "source.ts"] {
+            std::fs::write(root.join(path), "committed\n").unwrap();
+        }
+        fixture_commit(&root);
+        let cfg = super::super::WorktreesConfig {
+            prepare: Some(vec![
+                "printf saved > source.ts; rm folder.ts; mkdir folder.ts; printf new > folder.ts/file"
+                    .into(),
+            ]),
+            ..Default::default()
+        };
+        let brief = run(&wt, &cfg).unwrap();
+        assert!(
+            brief.contains("prep-modified, not restored: source.ts (the changed version could not be kept: putting back folder.ts "),
+            "{brief}"
+        );
+        assert!(!brief.contains("they were put back"), "{brief}");
+        assert_eq!(
+            std::fs::read_to_string(root.join("source.ts")).unwrap(),
+            "saved"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("folder.ts/file")).unwrap(),
+            "new"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_task_takes_over_what_the_preparation_of_its_checkout_kept() {
+        let (root, mut wt) = fixture("kept-in-pool");
+        std::fs::write(root.join("generated.ts"), "committed\n").unwrap();
+        fixture_commit(&root);
+        let repo = root.to_str().unwrap();
+        let base = super::super::git(repo, &["rev-parse", "HEAD"]).unwrap();
+        let slot = root.with_extension("slot");
+        let _ = std::fs::remove_dir_all(&slot);
+        let pool_branch = "alfonso/pool/kept";
+        super::super::materialize_pool_worktree(repo, slot.to_str().unwrap(), pool_branch, &base)
+            .unwrap();
+        wt.path = slot.to_string_lossy().into();
+        wt.base_sha = base.clone();
+        wt.branch = pool_branch.into();
+        let cfg = super::super::WorktreesConfig {
+            prepare: Some(vec!["printf regenerated > generated.ts".into()]),
+            ..Default::default()
+        };
+        assert!(run(&wt, &cfg)
+            .unwrap()
+            .ends_with("refs/alfonso/preparation/pool/kept."));
+        wt.git_admin_id = Some(
+            super::super::prepare_pool_worktree_for_task(
+                repo,
+                &wt.path,
+                pool_branch,
+                "alfonso/task/bg_kept-change-something",
+                &base,
+                &base,
+            )
+            .unwrap(),
+        );
+        wt.branch = "alfonso/task/bg_kept-change-something".into();
+        let brief = run_for_launch(&wt, &cfg).unwrap().fact;
+        assert!(brief.contains("(cached; "), "{brief}");
+        assert!(
+            brief.ends_with("generated.ts. The changed versions are kept in Git at refs/alfonso/preparation/bg_kept."),
+            "{brief}"
+        );
+        assert_eq!(
+            kept_versions(&root, "refs/alfonso/preparation/"),
+            "refs/alfonso/preparation/bg_kept\n"
+        );
+        super::super::git(repo, &["worktree", "remove", "--force", &wt.path]).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1884,8 +2106,8 @@ mod tests {
         for path in names {
             std::fs::write(root.join(path), "regenerated\n").unwrap();
         }
-        let facts = restore_preparation_changes(&root, &before);
-        assert_eq!(facts.len(), 1, "{facts:?}");
+        let facts = restore_preparation_changes(&root, "task", &before);
+        assert!(facts.is_empty(), "{facts:?}");
         for path in names {
             assert_eq!(
                 std::fs::read_to_string(root.join(path)).unwrap(),
@@ -1928,7 +2150,7 @@ mod tests {
             prepare_git(&root, ["show", ":new-output"]).unwrap(),
             b"staged"
         );
-        assert!(!brief.contains("restored"), "{brief}");
+        assert!(!brief.contains("put back"), "{brief}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1967,9 +2189,12 @@ mod tests {
             ..Default::default()
         };
         let error = run(&wt, &cfg).unwrap_err();
-        assert!(error.contains("exit 42"), "{error}");
         assert!(
-            error.contains("Preparation regenerated these tracked files"),
+            error.contains("setup command 1 (printf) failed with exit code 42"),
+            "{error}"
+        );
+        assert!(
+            error.contains("Preparation left changes in these tracked files"),
             "{error}"
         );
         assert_eq!(
@@ -2406,7 +2631,7 @@ mod tests {
             ..Default::default()
         };
         let error = run_with_path(&wt, &cfg, Some(&test_path(None))).unwrap_err();
-        assert!(error.contains("exit 127"), "{error}");
+        assert!(error.contains("exit code 127"), "{error}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2428,7 +2653,7 @@ mod tests {
         assert!(error.contains("nested installer helper missing"), "{error}");
         assert!(error.contains(DETECTED_COMMAND_FAILED_HINT), "{error}");
         assert!(
-            error.contains("Preparation regenerated these tracked files"),
+            error.contains("Preparation left changes in these tracked files"),
             "{error}"
         );
         assert_eq!(
@@ -2472,7 +2697,7 @@ mod tests {
             let (fact, failure) = result.unwrap();
             assert_eq!(phases, [false, true], "dirty checkout: {dirty}");
             assert!(failure.is_none());
-            assert!(fact.contains("Preparation regenerated these tracked files"));
+            assert!(fact.contains("Preparation left changes in these tracked files"));
             assert_eq!(std::fs::read_to_string(&generated).unwrap(), "committed\n");
             assert_eq!(
                 std::fs::read_to_string(&worker_file).unwrap(),
@@ -2636,7 +2861,7 @@ mod tests {
         let (fact, failure) =
             run_inner_with_commands(&wt, &cfg, None, None, false, Duration::from_secs(90)).unwrap();
         assert!(failure.is_none(), "{fact}");
-        assert!(fact.contains("cargo check --offline ok"), "{fact}");
+        assert!(fact.contains("setup command 1 (cargo) finished"), "{fact}");
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -2730,7 +2955,7 @@ mod tests {
         let error = run(&wt, &cfg).unwrap_err();
         assert!(error.starts_with("worktree_prepare_failed:"), "{error}");
         assert!(
-            error.contains("exit 42") && error.contains("missing-dependency"),
+            error.contains("exit code 42") && error.contains("missing-dependency"),
             "{error}"
         );
         assert!(!root.join("built").exists());
@@ -2915,7 +3140,9 @@ mod tests {
         };
 
         let error = run(&wt, &cfg).unwrap_err();
-        let command_index = error.find("command `").expect("failure names the command");
+        let command_index = error
+            .find("setup command 1 (prepare-failure.sh) failed with exit code 23")
+            .expect("failure names the command");
         let omitted_index = error
             .find("bytes omitted before the output tail")
             .expect("failure marks omitted progress output");
@@ -2929,10 +3156,6 @@ mod tests {
             command_index < omitted_index && omitted_index < tail_index && tail_index < error_index,
             "{error}"
         );
-        assert!(error.contains("exit 23"), "{error}");
-        assert!(error.contains("prepare-failure.sh"), "{error}");
-        assert!(error.contains("PATH=…"), "{error}");
-        assert!(error.contains("PREPARE_TOKEN=…"), "{error}");
         assert!(
             !error.contains("secret_for_test"),
             "command secrets must be hidden: {error}"
@@ -2941,10 +3164,7 @@ mod tests {
             !error.contains("/private/path"),
             "environment paths must be hidden: {error}"
         );
-        assert!(
-            error.lines().next().unwrap().contains("command `"),
-            "command must stay on one line: {error}"
-        );
+        assert!(!error.contains("PREPARE_TOKEN"), "{error}");
         assert!(
             error.len() < 4096,
             "prepare failure text should stay bounded: {} bytes",
@@ -2957,6 +3177,96 @@ mod tests {
             "full output remains available at {}",
             log_path.display()
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// What the worker, the head and the record in the Git folder get to see of the commands
+    /// in the settings.
+    #[test]
+    fn a_configured_command_never_shows_its_text_outside_the_log() {
+        const PRIVATE: &str = "synthetic-private-value";
+        let (root, wt) = fixture("configured-command-text");
+        let record = || std::fs::read_to_string(marker(&root).unwrap()).unwrap();
+        let mut cfg = super::super::WorktreesConfig {
+            prepare: Some(vec![
+                format!("REGISTRY={PRIVATE} sh -c true --token {PRIVATE}"),
+                format!("printf {PRIVATE} > /dev/null"),
+            ]),
+            ..Default::default()
+        };
+        let first = run_for_launch(&wt, &cfg).unwrap().fact;
+        assert_eq!(
+            first,
+            "Worktree prepared: setup command 1 (sh) finished, setup command 2 (printf) finished"
+        );
+        assert!(!record().contains(PRIVATE), "{}", record());
+        let cached = run_for_launch(&wt, &cfg).unwrap().fact;
+        assert_eq!(
+            cached,
+            format!("{first} (cached; checkout and manifests unchanged)")
+        );
+
+        cfg.prepare = Some(vec![
+            format!("REGISTRY={PRIVATE} sh -c true"),
+            format!("REGISTRY={PRIVATE} cargo build --registry {PRIVATE}"),
+            format!("printf {PRIVATE}"),
+        ]);
+        let tools = root.join("tools");
+        std::fs::create_dir(&tools).unwrap();
+        prefrontal_test_support::write_fake_tool(&tools, "cargo", "#!/bin/sh\nexit 7\n").unwrap();
+        let path = test_path(Some(&tools));
+        let failed = run_for_launch_with_path(&wt, &cfg, Some(&path)).unwrap();
+        let fact = failed.fact;
+        assert!(
+            fact.contains("setup command 2 (cargo) failed with exit code 7"),
+            "{fact}"
+        );
+        assert!(
+            fact.contains("Earlier prepare steps: setup command 1 (sh) finished\n"),
+            "{fact}"
+        );
+        assert!(
+            fact.contains("Not run after the failure: setup command 3 (printf)\n"),
+            "{fact}"
+        );
+        assert!(!fact.contains(PRIVATE), "{fact}");
+        assert!(!failed.build_failure.unwrap().contains(PRIVATE));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_record_with_the_old_wording_is_prepared_again() {
+        let (root, wt) = fixture("old-cached-text");
+        let commands = vec!["printf ran >> trace".to_owned()];
+        let cfg = super::super::WorktreesConfig {
+            prepare: Some(commands.clone()),
+            ..Default::default()
+        };
+        // How a version that still kept the whole command computed its fingerprint.
+        let mut hash = Sha256::new();
+        hash.update(serde_json::to_vec(&commands).unwrap());
+        hash.update(clean_checkout_tree(&root).unwrap());
+        hash.update([0]);
+        for path in inputs(&root, InputRoot::Task).unwrap() {
+            hash.update(path.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+            hash.update(std::fs::read(root.join(path)).unwrap());
+            hash.update([0]);
+        }
+        std::fs::write(
+            marker(&root).unwrap(),
+            serde_json::json!({
+                "fingerprint": format!("{:x}", hash.finalize()),
+                "fact": "Worktree prepared: printf ran >> trace ok (1.0 s, exit 0)",
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            run(&wt, &cfg).unwrap(),
+            "Worktree prepared: setup command 1 (printf) finished"
+        );
+        assert_eq!(std::fs::read_to_string(root.join("trace")).unwrap(), "ran");
         std::fs::remove_dir_all(root).unwrap();
     }
 

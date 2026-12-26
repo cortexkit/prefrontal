@@ -3250,7 +3250,11 @@ impl WorkService {
     /// next reconcile does not find the task only in the store. The row is
     /// re-read because the claim returns just the new row version. A failed
     /// read is left to the next reconcile, which repairs memory from the store.
+    ///
+    /// The claim also stores the message, so the worker gets whatever it says about a checkout
+    /// that was made again.
     pub fn remember_claimed_revival(&self, task_id: &str) {
+        self.launch_files_told(task_id);
         if let Ok(Some(task)) = self.ctx.store.get_task(task_id) {
             self.working_set.remember(&task);
         }

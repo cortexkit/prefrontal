@@ -21,6 +21,8 @@ mod readiness;
 pub mod reclaim_proof;
 pub mod reclaim_retry;
 mod reclaimed_refs;
+#[doc(hidden)]
+pub mod recreated_checkout;
 mod runtime;
 pub mod timing;
 

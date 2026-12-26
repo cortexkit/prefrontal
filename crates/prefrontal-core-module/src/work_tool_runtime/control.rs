@@ -4,8 +4,8 @@ use super::*;
 use prefrontal_core::ask::{store::AskStore, types::AskPurpose};
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core_module::worktree::{
-    hydrate_follow_up_context_checked, task_checkout_is_missing, FollowUpHydrationError,
-    TaskWorktree,
+    hydrate_follow_up_context_checked, task_checkout::launch_files::missing_files_notice,
+    task_checkout_is_missing, FollowUpHydrationError, TaskWorktree,
 };
 
 /// The longest one `work wait` call waits. The call holds the runner's tool
@@ -956,7 +956,10 @@ async fn steer(
         .map_err(|error| refused(error.code, error.message))?;
         worktree = prompt_worktree(Some(&restored))?;
     }
+    let checkout = worktree.clone();
     let hydration_notice = hydrate_prompt_inputs(work, target, worktree, &text).await?;
+    // Sending the message takes these files off the task's record.
+    let missing_files = checkout.as_ref().and_then(missing_files_notice);
     let framed_answer = ended_question.zip(supplied).map(|(question, answer)| {
         let line = question.trim().lines().next().unwrap_or_default();
         let question = question_preview(line);
@@ -1041,6 +1044,9 @@ async fn steer(
         Some(notice) => format!("{rendered}\n{notice}"),
         None => rendered,
     };
+    if let Some(notice) = missing_files {
+        rendered.push_str(&format!("\n{notice}"));
+    }
     if framed_answer.is_some() {
         rendered.push_str("\nThe worker's earlier question ended unanswered: its call is gone. This text was sent as a new message that names the question it answers.");
     }

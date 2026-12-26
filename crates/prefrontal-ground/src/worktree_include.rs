@@ -79,6 +79,7 @@ pub fn selection_notice(repo_root: &str) -> Option<String> {
 pub struct Hydration {
     copied: Vec<String>,
     failed: usize,
+    failed_paths: Vec<String>,
     failure_examples: Vec<String>,
     notice: String,
 }
@@ -95,8 +96,35 @@ impl Hydration {
         &self.notice
     }
 
+    /// The listed files that this pass couldn't copy.
+    pub fn failed_paths(&self) -> &[String] {
+        &self.failed_paths
+    }
+
     pub fn copy_failure_notice(&self) -> Option<&str> {
         (self.failed > 0).then_some(&self.notice)
+    }
+}
+
+/// Copy the listed files that an install or a setup command may need, such as the address of a
+/// private registry. `hydrate` still has to follow: it reports every file, and it copies the
+/// ones in `node_modules`, which an install replaces.
+pub fn copy_before_dependencies(repo_root: &str, worktree: &str) {
+    let root = Path::new(repo_root);
+    if root == Path::new(worktree) {
+        return;
+    }
+    if let Some(Ok(mut selected)) = selection(root) {
+        selected
+            .selected
+            .retain(|file| !file.path.split('/').any(|part| part == "node_modules"));
+        if !selected.selected.is_empty() {
+            let mut outcome = Hydration::default();
+            let copied = copy_selected(root, worktree, &selected, &mut outcome);
+            if let Err(error) = copied {
+                eprintln!("[{}] WARN: listed files weren't copied before the dependencies of {worktree}: {error}", prefrontal_core::MODULE_ID);
+            }
+        }
     }
 }
 
@@ -115,6 +143,14 @@ pub fn hydrate(repo_root: &str, worktree: &str) -> Option<Hydration> {
             outcome.fail(error);
         }
     }
+    let present: HashSet<_> = outcome.copied.iter().collect();
+    outcome.failed_paths = selected
+        .selected
+        .iter()
+        .map(|file| &file.path)
+        .filter(|path| !present.contains(path))
+        .cloned()
+        .collect();
     let copied = outcome.copied.len();
     outcome.notice =
         format!(".worktreeinclude: copied {copied} file(s) from the project's checkout");
@@ -168,6 +204,10 @@ fn copy_selected(
         }
         match copy_regular(&src, &dst, Path::new(relative)) {
             Ok(true) => outcome.copied.push(relative.clone()),
+            // An earlier pass of the same preparation brought it.
+            Ok(false) if same_contents(&src, &dst, relative) => {
+                outcome.copied.push(relative.clone());
+            }
             Ok(false) => outcome.fail(format!(
                 "{relative:?}: already exists in the worker's checkout and was left unchanged"
             )),
@@ -178,6 +218,13 @@ fn copy_selected(
         record_hydrated_files(worktree, &outcome.copied)?;
     }
     Ok(())
+}
+
+fn same_contents(src: &hydration_fs::Root, dst: &hydration_fs::Root, relative: &str) -> bool {
+    let digest = |root: &hydration_fs::Root| {
+        hydration_fs::digest(root, &root.path().join(relative), u64::MAX)
+    };
+    digest(src).is_some_and(|source| digest(dst).as_ref() == Some(&source))
 }
 
 fn copy_regular(
