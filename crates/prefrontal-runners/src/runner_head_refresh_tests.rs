@@ -2117,8 +2117,8 @@ async fn plan_notes_never_sends_opt_in_policy_to_an_undeclaring_runner() {
         None,
         2,
     );
-    let error = reconcile(&store, &binding, &runner, 3).await.unwrap_err();
-    assert_eq!(error.code, "runner_head_plan_notes_unadvertised");
+    let outcome = reconcile(&store, &binding, &runner, 3).await.unwrap();
+    assert_eq!(outcome.action, RefreshAction::Reconciled);
     assert_eq!(
         runner
             .calls
@@ -2135,7 +2135,8 @@ async fn plan_notes_never_sends_opt_in_policy_to_an_undeclaring_runner() {
             .unwrap()
             .unwrap()
             .outcome,
-        Some(Outcome::Unknown)
+        // The baseline shows that the runner never accepted it.
+        Some(Outcome::Superseded)
     );
 }
 
@@ -3785,6 +3786,145 @@ async fn lost_relaunch_reply_repeats_the_saved_required_marker() {
     let retry_calls = retry.calls.lock().unwrap();
     assert_eq!(first_calls[0].1["required"], true);
     assert_eq!(retry_calls[1], first_calls[0]);
+}
+
+/// A runner can be replaced by one that declares less while a refresh reply is
+/// lost. Its baseline shows that it never took the change, and the saved request
+/// can't be repeated without the missing capability, so the next change must not
+/// wait for it.
+#[tokio::test]
+async fn an_unsendable_optional_refresh_makes_room_for_the_next_change() {
+    for missing in ["refresh_relaunch", "plan_notes", "tool_versions"] {
+        let (store, binding) = setup();
+        let lost = || Err(ErrorBody::new("runner_head_outcome_unknown", "lost"));
+        let first_change = plan("old", &["a", "b", "c"]);
+        match missing {
+            "refresh_relaunch" => {
+                let mut before = runner(vec![lost()]);
+                before.refresh_relaunch = true;
+                refresh(&store, &binding, &before, &first_change, None, false, 2)
+                    .await
+                    .unwrap_err();
+                assert_eq!(before.calls.lock().unwrap()[0].1["required"], false);
+            }
+            "plan_notes" => {
+                let before = notes_runner(vec![lost()]);
+                refresh(&store, &binding, &before, &first_change, None, false, 2)
+                    .await
+                    .unwrap_err();
+                let calls = before.runner.calls.lock().unwrap();
+                assert_eq!(calls[0].1["policy"], "notes_until_rebuild");
+            }
+            _ => {
+                let before = runner(vec![lost()]);
+                *before.capabilities.lock().unwrap() = Some(vec!["tool_versions".into()]);
+                refetch_provider(&store, &binding, &before, "provider", 2)
+                    .await
+                    .unwrap_err();
+                let calls = before.calls.lock().unwrap();
+                assert_eq!(calls[0].1["refetch"], json!(["provider"]));
+            }
+        }
+
+        let now = runner(vec![
+            baseline_reply(0, 0, None),
+            accepted(2, Policy::OnPrefixRebuild),
+        ]);
+        let second_change = plan("old", &["a", "b", "c", "d"]);
+        let outcome = refresh(&store, &binding, &now, &second_change, None, false, 3)
+            .await
+            .unwrap_or_else(|error| panic!("{missing}: {error:?}"));
+        assert_eq!(outcome.action, RefreshAction::Sent, "{missing}");
+        assert_eq!(
+            *now.calls.lock().unwrap(),
+            [
+                ("session.baseline".to_owned(), json!({})),
+                (
+                    "session.refresh".to_owned(),
+                    json!({"plan":second_change, "policy":"on_prefix_rebuild", "generation":2}),
+                ),
+            ],
+            "{missing}"
+        );
+        let given_up = store.typed_runner_head_journal("head", 1).unwrap().unwrap();
+        assert_eq!(given_up.outcome, Some(Outcome::Superseded), "{missing}");
+        assert_eq!(
+            store.runner_head_binding("head").unwrap().unwrap().plan,
+            second_change,
+            "{missing}"
+        );
+    }
+}
+
+/// Removing a tool is a required change. It must reach the runner in a form that
+/// the runner still takes, or hold back other changes when there is none.
+#[tokio::test]
+async fn an_unsendable_required_refresh_is_replaced_or_stays_in_force() {
+    struct Recomposing {
+        runner: Runner,
+        plan: crate::fetch_plan::plan::FetchPlan,
+    }
+    #[async_trait]
+    impl RunnerHeadPort for Recomposing {
+        fn declares_refresh_relaunch(&self) -> bool {
+            true
+        }
+        async fn recompose_plan(
+            &self,
+            _: &RunnerHeadBinding,
+            _: &Value,
+            _: bool,
+        ) -> Result<Option<crate::fetch_plan::plan::FetchPlan>, ErrorBody> {
+            Ok(Some(self.plan.clone()))
+        }
+        async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
+            self.runner.call(method, params).await
+        }
+    }
+
+    let outcome_of = |store: &AlfonsoCoreStore| {
+        let row = store.typed_runner_head_journal("head", 1).unwrap();
+        row.unwrap().outcome
+    };
+    let (store, binding) = setup();
+    let mut before = notes_runner(vec![Err(ErrorBody::new(
+        "runner_head_outcome_unknown",
+        "lost",
+    ))]);
+    before.runner.refresh_relaunch = true;
+    let removal = plan("old", &["a"]);
+    refresh(&store, &binding, &before, &removal, None, false, 2)
+        .await
+        .unwrap_err();
+    let sent = before.runner.calls.lock().unwrap()[0].1.clone();
+    assert_eq!(sent["required"], true);
+    assert_eq!(sent["policy"], "notes_until_rebuild");
+
+    // Without refresh_relaunch the runner can't be told that the change is required.
+    let neither = runner(vec![baseline_reply(0, 0, None)]);
+    let addition = plan("old", &["a", "b", "c"]);
+    refresh(&store, &binding, &neither, &addition, None, false, 3)
+        .await
+        .unwrap_err();
+    assert_eq!(neither.calls.lock().unwrap().len(), 1);
+    assert_eq!(outcome_of(&store), Some(Outcome::Unknown));
+
+    let now = Recomposing {
+        runner: runner(vec![
+            baseline_reply(0, 0, None),
+            baseline_reply(0, 0, None),
+            accepted(2, Policy::OnPrefixRebuild),
+        ]),
+        plan: composed_with_catalog(&removal, "catalog"),
+    };
+    let outcome = reconcile(&store, &binding, &now, 4).await.unwrap();
+    assert_eq!(outcome.action, RefreshAction::Sent);
+    assert_eq!(outcome.status["generation"], 2);
+    assert_eq!(
+        now.runner.calls.lock().unwrap()[2].1,
+        json!({"plan":now.plan.value, "policy":"on_prefix_rebuild", "generation":2, "required":true})
+    );
+    assert_eq!(outcome_of(&store), Some(Outcome::Superseded));
 }
 
 #[tokio::test]

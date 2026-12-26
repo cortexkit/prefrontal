@@ -144,6 +144,9 @@ pub struct HeadDetails {
     pub system_text_fetch_failed: Option<bool>,
     pub system_text_fetch_error: Option<Value>,
     pub system_text_fetch_micros: Option<u64>,
+    /// Refreshes tried after a tool changed: the change, and the plan generation
+    /// that was applied then, written as text. Rows of older versions hold the
+    /// tool's pin instead, which never equals a generation.
     pub schema_change_attempts: Option<BTreeMap<String, Option<String>>>,
     pub scope_park: Option<ScopePark>,
     pub applied_plan_unknown: bool,

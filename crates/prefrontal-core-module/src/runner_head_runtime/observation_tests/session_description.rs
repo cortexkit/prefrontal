@@ -67,6 +67,7 @@ fn a_fonsos_plan_is_on_record_under_the_identity_its_runner_receives() {
             refresh_relaunch: false,
             plan_notes: false,
             capabilities: None,
+            service_tiers: Value::Null,
             text_port: crate::fetch_plan::production::SubcPreflightPort::new(
                 daemon.connection_file(),
             )

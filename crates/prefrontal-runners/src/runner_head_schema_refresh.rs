@@ -1,4 +1,6 @@
-//! A live tool change spends one immediate refresh attempt for this head and definition.
+//! A live tool change spends one immediate refresh attempt for this head and
+//! definition while the same plan stays applied. A later plan can bring the old
+//! definition back, and the same change is then a new one.
 
 use super::*;
 use crate::fetch_plan::{head_selection::applied_head_plan_generation, plan::FetchPlan};
@@ -57,6 +59,49 @@ pub enum Prepared {
     Compose(Marked),
 }
 
+fn attempted(state: &HeadState, key: &str) -> bool {
+    let applied = state.observed_applied_generation().to_string();
+    state
+        .details
+        .schema_change_attempts
+        .as_ref()
+        .and_then(|attempts| attempts.get(key)?.as_ref())
+        == Some(&applied)
+}
+
+/// Attempts made under an earlier applied plan no longer count, so drop them.
+fn record_attempt(state: &mut HeadState, key: &str) {
+    let applied = Some(state.observed_applied_generation().to_string());
+    let attempts = state
+        .details
+        .schema_change_attempts
+        .get_or_insert_with(Default::default);
+    attempts.retain(|_, generation| *generation == applied);
+    attempts.insert(key.to_owned(), applied);
+}
+
+/// The refresh reads the runner's baseline before it sends, and can learn there
+/// that an earlier plan was applied in the meantime. The attempt was made under
+/// that plan. Without this, a repeated notice would send the change again.
+fn keep_attempt(store: &AlfonsoCoreStore, marked: &Marked) -> Result<(), ErrorBody> {
+    let Some(binding) = store
+        .runner_head_binding(&marked.binding.agent_id)
+        .map_err(error)?
+        .filter(|binding| same_incarnation(binding, &marked.binding))
+    else {
+        return Ok(());
+    };
+    let state = head_for(store, &binding)?.state;
+    if !attempted(&state, &marked.attempt_key) {
+        let mut next = state.clone();
+        record_attempt(&mut next, &marked.attempt_key);
+        store
+            .record_typed_runner_head_state(&binding, &state, &next, None, crate::clock::now_ms())
+            .map_err(error)?;
+    }
+    Ok(())
+}
+
 /// Compare these rows again before publishing the plan composed outside the lock.
 pub struct Marked {
     pub binding: RunnerHeadBinding,
@@ -89,13 +134,7 @@ pub fn prepare(
     }
     let state = head_for(store, &binding)?;
     let attempt_key = format!("{}/{}@{}", change.provider, change.tool, change.current);
-    if state
-        .state
-        .details
-        .schema_change_attempts
-        .as_ref()
-        .is_some_and(|attempts| attempts.contains_key(&attempt_key))
-    {
+    if attempted(&state.state, &attempt_key) {
         return Ok(Prepared::Skip);
     }
     if state
@@ -118,10 +157,7 @@ pub fn prepare(
     }
 
     let mut next = state.state.clone();
-    next.details
-        .schema_change_attempts
-        .get_or_insert_with(Default::default)
-        .insert(attempt_key.clone(), Some(change.current.clone()));
+    record_attempt(&mut next, &attempt_key);
     let app_server = store
         .typed_runner_head_app_server(&binding)
         .map_err(error)?;
@@ -193,7 +229,7 @@ pub async fn apply_composed(
     {
         return Ok(false);
     }
-    let outcome = refresh_inner(
+    let result = refresh_inner(
         store,
         &marked.binding,
         port,
@@ -211,7 +247,8 @@ pub async fn apply_composed(
         PlanWait::FreePoints,
         ReplyMode::Full,
     )
-    .await?
-    .into_reply();
+    .await;
+    keep_attempt(store, marked)?;
+    let outcome = result?.into_reply();
     Ok(outcome.status["outcome"] == "accepted" && outcome.status["policy"] == "immediately")
 }

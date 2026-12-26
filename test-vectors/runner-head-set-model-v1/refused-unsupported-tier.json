@@ -6,7 +6,7 @@
       "field": "plan.model.service_tier",
       "reason": "unsupported_tier"
     },
-    "message": "The head's runner can't run this model at this service tier, so the head keeps its current model and tier."
+    "message": "The program that this Fonso runs in can't use this model at this service tier, so the Fonso keeps its current model and tier."
   },
   "request": {
     "method": "runner_head.set_model",

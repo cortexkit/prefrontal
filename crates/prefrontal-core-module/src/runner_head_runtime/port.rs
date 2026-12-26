@@ -65,6 +65,7 @@ impl ManagerRuntime {
             refresh_relaunch: false,
             plan_notes: false,
             capabilities: None,
+            service_tiers: Value::Null,
             text_port: crate::fetch_plan::production::SubcPreflightPort::new(
                 self.connection_file(),
             )

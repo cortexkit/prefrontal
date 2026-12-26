@@ -6,7 +6,7 @@
       "field": "plan.model",
       "reason": "unsupported_model"
     },
-    "message": "The head's runner can't run this model, so the head keeps its current model."
+    "message": "The program that this Fonso runs in can't use this model, so the Fonso keeps its current one."
   },
   "request": {
     "method": "runner_head.set_model",

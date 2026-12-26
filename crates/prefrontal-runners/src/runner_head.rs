@@ -243,6 +243,13 @@ pub trait RunnerHeadPort: Send + Sync {
         None
     }
 
+    /// The service tiers that the runner's last `role.describe` declared for
+    /// `provider`, or `None` when it declared none or this port hasn't
+    /// described the runner. See [`declared_service_tiers`].
+    fn declared_service_tiers(&self, _provider: &str) -> Option<Value> {
+        None
+    }
+
     /// Re-preflight providers after a definite refusal of a frozen plan.
     async fn recompose_plan(
         &self,
@@ -294,6 +301,19 @@ pub fn declared_groups(describe: &Value) -> Option<Vec<String>> {
     let listed = answer.get("capabilities").and_then(Value::as_array);
     let groups = listed.into_iter().flatten().filter_map(Value::as_str);
     Some(groups.map(str::to_owned).collect())
+}
+
+/// What the runner's `role.describe` answer declares about `provider`'s service
+/// tiers. Older runners declare them per wire API and not per provider, so all of
+/// that declaration counts. It does too when the answer doesn't name the
+/// provider, because the head's account can belong to another provider than its
+/// model.
+pub fn declared_service_tiers(describe: &Value, provider: &str) -> Option<Value> {
+    let declared = |member: &str| describe.get(member).filter(|tiers| !tiers.is_null());
+    declared("service_tiers_by_provider")
+        .map(|providers| providers.get(provider).unwrap_or(providers))
+        .or_else(|| declared("service_tiers"))
+        .cloned()
 }
 
 pub fn select_plan_model(

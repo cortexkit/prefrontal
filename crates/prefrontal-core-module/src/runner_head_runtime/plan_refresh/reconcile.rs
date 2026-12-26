@@ -1,6 +1,6 @@
 use super::{head_lock, schedule, scope_parking, ManagerRuntime};
 use crate::runner_head_runtime::AdoptRequest;
-use prefrontal_core_store::runner_head::RunnerHeadBinding;
+use prefrontal_core_store::{runner_head::RunnerHeadBinding, runner_head_typed::Outcome};
 use subc_protocol::ErrorBody;
 
 pub(super) async fn watch(manager: &ManagerRuntime) {
@@ -67,6 +67,7 @@ async fn reconcile(manager: &ManagerRuntime, binding: &RunnerHeadBinding) -> Res
         })
         .await?;
     if target.native_session == binding.native_session {
+        let uncertain = manager.last_refresh_outcome(agent) == Some(Outcome::Unknown);
         // This path checks the runner's baseline and pending policy. It
         // neither composes a new plan nor renders provider catalogs or text.
         crate::runner_head_refresh::reconcile_pending_plans(
@@ -77,6 +78,9 @@ async fn reconcile(manager: &ManagerRuntime, binding: &RunnerHeadBinding) -> Res
             manager.head_plan_wait(),
         )
         .await?;
+        if uncertain {
+            manager.recompose_if_refresh_given_up(agent);
+        }
     }
     Ok(())
 }

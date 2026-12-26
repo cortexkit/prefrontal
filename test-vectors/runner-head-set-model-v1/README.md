@@ -5,6 +5,8 @@ Each JSON file records `request`, the handler's `operator` context, and `reply`.
 `operator` is test context, not a request parameter or an app-supplied attestation.
 Success replies are handler results; the transport's `{result: ...}` envelope is not included.
 Refusals retain the handler's `code`, `message`, and optional `detail`.
+A message says that the Fonso keeps its current model only when the change definitely wasn't accepted.
+After a lost or unreadable reply it says that this isn't known yet; no sample covers that case.
 The runner accepts `anthropic / claude-opus-5-5` with `standard` or `fast` tier.
 The initial binding selects `anthropic / claude-sonnet-4-6` with the default `standard` tier.
 
@@ -20,8 +22,8 @@ The initial binding selects `anthropic / claude-sonnet-4-6` with the default `st
 - `refused-scope-mismatch.json`: the binding's stale native session receives `runner_head_scope_mismatch`.
 - `refused-head-selection-unadvertised.json`: a runner without `head_selection` receives `runner_head_head_selection_unadvertised`.
 - `refused-session-change-unadvertised.json`: a runner without `session_change` receives `runner_head_session_change_unadvertised`.
-- `refused-unsupported-model.json`: the runner refuses with detail `plan.model / unsupported_model`.
-- `refused-unsupported-tier.json`: the runner refuses with detail `plan.model.service_tier / unsupported_tier`.
+- `refused-unsupported-model.json`: the runner refuses with detail `plan.model / unsupported_model`. The message: "The program that this Fonso runs in can't use this model, so the Fonso keeps its current one."
+- `refused-unsupported-tier.json`: the runner refuses with detail `plan.model.service_tier / unsupported_tier`. The message: "The program that this Fonso runs in can't use this model at this service tier, so the Fonso keeps its current model and tier."
 - `details-runner-head.json`: read-back includes `runnerHeadModel` at tier fast, `runnerModule: thalamus-harness`, and `runnerHarness` (the harness on that runner, which the model picker passes to `route.head_choices`). The model change isn't reported as pending.
 - `details-pending-non-model.json`: a system-text change waits for a rebuild; `appliedRunnerHeadModel` equals `runnerHeadModel`, including the variant and fast tier.
 - `details-pending-model.json`: a model pick has been accepted but not applied, and the previous plan contains a model selection. Read-back names the new selection in `runnerHeadModel` and reports no pending plan.

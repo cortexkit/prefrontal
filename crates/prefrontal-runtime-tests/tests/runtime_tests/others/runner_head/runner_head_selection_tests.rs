@@ -173,6 +173,10 @@ struct SelectionPort {
 
 #[async_trait]
 impl RunnerHeadPort for SelectionPort {
+    fn declared_service_tiers(&self, provider: &str) -> Option<Value> {
+        crate::runner_head::declared_service_tiers(&self.describe, provider)
+    }
+
     async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
         let binding = self
             .store
@@ -451,7 +455,7 @@ async fn head_selection_set_model_relays_runner_refusals_and_keeps_old_selection
     assert_eq!(unsupported.code, "invalid_params");
     assert_eq!(
         unsupported.message,
-        "The head's runner can't run this model, so the head keeps its current model."
+        "The program that this Fonso runs in can't use this model, so the Fonso keeps its current one."
     );
     assert_eq!(
         unsupported.detail.unwrap(),
@@ -465,8 +469,24 @@ async fn head_selection_set_model_relays_runner_refusals_and_keeps_old_selection
         .unwrap_err();
     assert_eq!(unsupported.code, "invalid_params");
     assert_eq!(
+        unsupported.message,
+        "The program that this Fonso runs in can't use this model at this service tier, so the Fonso keeps its current model and tier."
+    );
+    assert_eq!(
         unsupported.detail.unwrap(),
         json!({"field":"plan.model.service_tier","reason":"unsupported_tier"})
+    );
+    backend.replies.lock().unwrap().extend([
+        Ok(json!({"state":"ready", "baseline":{"accepted_generation":0,"applied_generation":0,"pending":null}})),
+        Err(ErrorBody::new("session_busy", "stand-in runner refusal")),
+    ]);
+    let refused = runtime
+        .runner_head_set_model_using(params.clone(), true, &backend)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "The change wasn't accepted (session_busy), so the Fonso keeps its current model. Try again."
     );
     assert_eq!(backend.base.store.runner_head_binding(id).unwrap(), before);
     assert_eq!(backend.base.compositions.load(Ordering::SeqCst), 1);
@@ -479,8 +499,39 @@ async fn head_selection_set_model_relays_runner_refusals_and_keeps_old_selection
             .iter()
             .filter(|(method, _)| method == "session.refresh")
             .count(),
-        2
+        3
     );
+}
+
+#[tokio::test]
+async fn head_selection_refused_tier_is_sent_again_once_the_runner_declares_it() {
+    let (runtime, mut backend, mut params, _dir) = selection_fixture();
+    let id = params["agent_id"].as_str().unwrap().to_owned();
+    params["model"]["service_tier"] = json!("ultrafast");
+    let refreshes = |backend: &SelectionBackend| {
+        let calls = backend.base.calls.lock().unwrap();
+        calls.iter().filter(|(method, _)| method == "session.refresh").count()
+    };
+    for _ in 0..2 {
+        let refusal = runtime
+            .runner_head_set_model_using(params.clone(), true, &backend)
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.detail.unwrap()["reason"], "unsupported_tier");
+        assert_eq!(refreshes(&backend), 1);
+    }
+
+    // The runner's capability groups stay the same.
+    backend.describe["service_tiers"]["anthropic.messages"]["levels"] =
+        json!(["fast", "ultrafast"]);
+    let changed = runtime
+        .runner_head_set_model_using(params.clone(), true, &backend)
+        .await
+        .unwrap();
+    assert_eq!(changed["changed"], true);
+    assert_eq!(refreshes(&backend), 2);
+    let stored = backend.base.store.runner_head_binding(&id).unwrap().unwrap();
+    assert_eq!(binding_model(&stored).unwrap().selection(), params["model"]);
 }
 
 #[tokio::test]
@@ -496,13 +547,14 @@ async fn head_selection_unknown_refresh_reconciles_after_restart_without_resendi
             "runner_head_outcome_unknown",
             "lost refresh reply",
         )));
+    let lost = runtime
+        .runner_head_set_model_using(params.clone(), true, &backend)
+        .await
+        .unwrap_err();
+    assert_eq!(lost.code, "runner_head_outcome_unknown");
     assert_eq!(
-        runtime
-            .runner_head_set_model_using(params.clone(), true, &backend)
-            .await
-            .unwrap_err()
-            .code,
-        "runner_head_outcome_unknown"
+        lost.message,
+        "It isn't known yet whether the change arrived (runner_head_outcome_unknown). The Fonso may already use the new model. Look at it again in a minute before you try once more."
     );
     assert_eq!(
         backend.base.store.runner_head_binding(id).unwrap().unwrap(),

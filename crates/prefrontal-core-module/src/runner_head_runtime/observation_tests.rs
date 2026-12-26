@@ -206,6 +206,7 @@ fn send_promote_scoped_describe_preserves_flags_and_cache() {
             refresh_relaunch: false,
             plan_notes: false,
             capabilities: None,
+            service_tiers: Value::Null,
             text_port: crate::fetch_plan::production::SubcPreflightPort::new(
                 daemon.connection_file(),
             )

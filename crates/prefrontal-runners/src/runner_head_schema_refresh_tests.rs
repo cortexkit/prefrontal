@@ -117,6 +117,102 @@ async fn assert_one_schema_refresh(
     );
 }
 
+/// A tool goes from A to B, back to A and to B again. Each of the three changes
+/// needs its own refresh, and a repeated notice needs none, whether the runner
+/// already applied the plan or not.
+#[tokio::test]
+async fn each_real_tool_change_refreshes_once_after_another_plan_was_applied() {
+    let _lock = head_lock("head").await;
+    let (provider, tool) = ("provider", "browser_use");
+    let a = definition(provider, tool, "url", 1);
+    let b = definition(provider, tool, "target", 1);
+    let (store, binding) = fixture(provider, tool, Some(&a));
+    let runner = runner(vec![
+        accepted(1, Policy::Immediately),
+        baseline_reply(1, 1, None),
+        baseline_reply(1, 1, None),
+        accepted(2, Policy::Immediately),
+        baseline_reply(2, 2, None),
+        baseline_reply(2, 2, None),
+        accepted(3, Policy::Immediately),
+        baseline_reply(3, 3, None),
+    ]);
+    *runner.capabilities.lock().unwrap() = Some(vec![
+        cortexkit_role_llm_runner::capabilities::TOOL_VERSIONS.into(),
+    ]);
+    for (round, definitions) in [&b, &a, &b].into_iter().enumerate() {
+        let current = schema_digest(&definitions[tool]["input_schema"]).unwrap();
+        let change = notice(provider, tool, "old", &current);
+        let mut plan = composed_with_catalog(&binding.plan, &current);
+        plan.tool_definitions = definitions.clone();
+        let schema_change::Prepared::Compose(marked) =
+            schema_change::prepare(&store, &binding, &change).unwrap()
+        else {
+            panic!("change {round} must prepare a refresh");
+        };
+        assert!(
+            schema_change::apply_composed(&store, &marked, &change, &runner, &plan)
+                .await
+                .unwrap()
+        );
+        let repeated = || prepared_name(schema_change::prepare(&store, &binding, &change).unwrap());
+        assert_eq!(repeated(), "Skip", "change {round}, not applied yet");
+        reconcile(&store, &binding, &runner, 2).await.unwrap();
+        assert_eq!(repeated(), "Skip", "change {round}, applied");
+    }
+    let calls = runner.calls.lock().unwrap();
+    let sent = calls
+        .iter()
+        .filter(|(method, _)| method == "session.refresh")
+        .count();
+    assert_eq!(sent, 3);
+}
+
+/// The refresh for a tool change can find out that the runner applied an earlier
+/// plan. That is no second tool change.
+#[tokio::test]
+async fn a_repeated_notice_sends_nothing_when_an_earlier_plan_was_applied_unseen() {
+    let _lock = head_lock("head").await;
+    let (provider, tool) = ("provider", "browser_use");
+    let a = definition(provider, tool, "url", 1);
+    let b = definition(provider, tool, "target", 1);
+    let (store, binding) = fixture(provider, tool, Some(&a));
+    let runner = runner(vec![
+        accepted(1, Policy::OnPrefixRebuild),
+        baseline_reply(1, 1, None),
+        accepted(2, Policy::Immediately),
+    ]);
+    *runner.capabilities.lock().unwrap() = Some(vec![
+        cortexkit_role_llm_runner::capabilities::TOOL_VERSIONS.into(),
+    ]);
+    let mut earlier = composed_with_catalog(&binding.plan, "a");
+    earlier.tool_definitions = a;
+    refresh_composed(&store, &binding, &runner, &earlier, None, false, 2)
+        .await
+        .unwrap();
+
+    let current = schema_digest(&b[tool]["input_schema"]).unwrap();
+    let change = notice(provider, tool, "old", &current);
+    let mut plan = composed_with_catalog(&binding.plan, "b");
+    plan.tool_definitions = b;
+    let schema_change::Prepared::Compose(marked) =
+        schema_change::prepare(&store, &binding, &change).unwrap()
+    else {
+        panic!("the first notice must prepare a refresh");
+    };
+    assert!(
+        schema_change::apply_composed(&store, &marked, &change, &runner, &plan)
+            .await
+            .unwrap()
+    );
+    let state = store.typed_runner_head("head").unwrap().unwrap().state;
+    assert_eq!(state.observed_applied_generation(), 1);
+    assert_eq!(
+        prepared_name(schema_change::prepare(&store, &binding, &change).unwrap()),
+        "Skip"
+    );
+}
+
 #[tokio::test]
 async fn browser_use_schema_refresh_refetches_the_direct_provider_once() {
     let provider = "cerebellum";

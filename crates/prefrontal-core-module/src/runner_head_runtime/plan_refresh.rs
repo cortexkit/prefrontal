@@ -5,7 +5,7 @@ use crate::fetch_plan::production::SubcPreflightPort;
 use crate::runner_head_refresh::{head_lock, watcher_pass_line, RefreshAction};
 use futures_util::{stream, StreamExt};
 use plans::{HeadPlans, PlanUse};
-use prefrontal_core_store::runner_head::RunnerHeadBinding;
+use prefrontal_core_store::{runner_head::RunnerHeadBinding, runner_head_typed::Outcome};
 use std::time::Duration;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -505,6 +505,21 @@ impl crate::manager_runtime::ManagerRuntime {
     /// no apply policy forced on the runner.
     pub fn request_runner_head_recompose(&self, agent_id: &str) {
         crate::plan_refresh_requests::REQUESTS.enqueue(agent_id);
+    }
+
+    /// How the head's newest plan refresh ended, if core sent or saved one.
+    pub(super) fn last_refresh_outcome(&self, agent_id: &str) -> Option<Outcome> {
+        let head = self.store.typed_runner_head(agent_id).ok().flatten()?;
+        head.state.reservation.map(|refresh| refresh.outcome)
+    }
+
+    /// Call this after resolving a refresh whose outcome was unknown. When it was
+    /// given up, the runner doesn't have its change, so compose a new plan soon
+    /// instead of at the head's next hourly refresh.
+    pub(super) fn recompose_if_refresh_given_up(&self, agent_id: &str) {
+        if self.last_refresh_outcome(agent_id) == Some(Outcome::Superseded) {
+            self.request_runner_head_recompose(agent_id);
+        }
     }
 
     #[cfg(any(test, feature = "test-support"))]

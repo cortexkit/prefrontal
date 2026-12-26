@@ -240,6 +240,9 @@ pub(crate) struct SubcRunnerHeadPort {
     refresh_relaunch: bool,
     plan_notes: bool,
     capabilities: Option<Vec<String>>,
+    /// The members of the runner's `role.describe` answer that declare service
+    /// tiers; null until it is described.
+    service_tiers: Value,
     text_port: crate::fetch_plan::production::SubcPreflightPort,
     head_scope: HeadScope,
     root: std::path::PathBuf,
@@ -284,6 +287,10 @@ impl SubcRunnerHeadPort {
                 groups.dedup();
                 groups
             });
+        self.service_tiers = json!({
+            "service_tiers": describe["service_tiers"],
+            "service_tiers_by_provider": describe["service_tiers_by_provider"],
+        });
         Ok(describe)
     }
 
@@ -353,6 +360,10 @@ impl RunnerHeadPort for SubcRunnerHeadPort {
 
     fn declared_capabilities(&self) -> Option<Vec<String>> {
         self.capabilities.clone()
+    }
+
+    fn declared_service_tiers(&self, provider: &str) -> Option<Value> {
+        crate::runner_head::declared_service_tiers(&self.service_tiers, provider)
     }
 
     async fn recompose_plan(
@@ -1250,6 +1261,12 @@ impl ManagerRuntime {
             );
         }
         let policy = Some(crate::runner_head_refresh::Policy::Immediately);
+        let newest_before = self
+            .store
+            .typed_runner_head(&request.agent_id)
+            .ok()
+            .flatten()
+            .map(|head| head.generation);
         let outcome = if previous.provider == request.model.provider
             && previous.model == request.model.model
         {
@@ -1279,12 +1296,17 @@ impl ManagerRuntime {
             ).await
         }
             .map_err(|mut error| {
-                // Keep the runner's code and detail; the message says the head's
-                // model is unchanged, which is true for a refusal and an unknown outcome alike.
+                // Keep the runner's code and detail. Only a definite refusal lets the
+                // message promise that the model is unchanged: after a lost reply the
+                // runner may already use the new one.
+                let may_have_arrived = crate::runner_head_refresh::change_may_have_arrived(
+                    &self.store, &request.agent_id, newest_before,
+                );
                 error.message = match error.detail.as_ref().and_then(|detail| detail["reason"].as_str()) {
-                    Some("unsupported_model") => "The head's runner can't run this model, so the head keeps its current model.".into(),
-                    Some("unsupported_tier") => "The head's runner can't run this model at this service tier, so the head keeps its current model and tier.".into(),
-                    _ => format!("The head's runner didn't accept the change ({}), so the head keeps its current model. Try again.", error.code),
+                    _ if may_have_arrived => format!("It isn't known yet whether the change arrived ({}). The Fonso may already use the new model. Look at it again in a minute before you try once more.", error.code),
+                    Some("unsupported_model") => "The program that this Fonso runs in can't use this model, so the Fonso keeps its current one.".into(),
+                    Some("unsupported_tier") => "The program that this Fonso runs in can't use this model at this service tier, so the Fonso keeps its current model and tier.".into(),
+                    _ => format!("The change wasn't accepted ({}), so the Fonso keeps its current model. Try again.", error.code),
                 };
                 error
             })?;
@@ -1381,6 +1403,7 @@ impl ManagerRuntime {
                 crate::clock::now_ms(),
             )
             .await?;
+            self.recompose_if_refresh_given_up(&binding.agent_id);
             return self.store.runner_head_binding(&binding.agent_id)
                 .map_err(|_| refuse("runner_head_store", "The runner accepted the change, but core couldn't read the head's record afterwards. Read the head again to see its model."))?
                 .ok_or_else(|| refuse("runner_head_not_runner_head", "The head's runner record disappeared while core was checking its last plan update. Read the head again."));
