@@ -132,7 +132,7 @@ These are git-level guards. Someone deliberately pushing to an explicit address 
 
 - The git guards on worker checkouts can be bypassed on purpose, as described above.
 - On Windows, stall notices can't include process details.
-- A Fonso can change its harness between OpenCode 2 and Claude Code, and from either of them to Antigravity, and takes its whole chat along. Changing to or from Model Runner or Pi, and back from Antigravity, isn't offered yet.
+- A Fonso can change its harness between OpenCode 2 and Claude Code, and from either of them to Antigravity, and takes its whole chat along. From OpenCode 2 it can also change to Model Runner. There is no way back from Antigravity or Model Runner yet, and changing to or from Pi isn't offered.
 - Alfonso on a paired phone or computer can read any file you can read on this computer, apart from the places named under "Who may call it".
 - A registered project's own `.cortexkit/prefrontal.jsonc` is trusted like its build scripts. It can list commands that run in every new worker checkout (`/worktrees/prepare`) and decide how long an agent waits for your answer (`/autonomy`). Read that file before you register a repository from somebody else.
 

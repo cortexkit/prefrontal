@@ -248,7 +248,7 @@ async fn every_move_direction_requires_the_named_owners_operations() {
         ("opencode2", "claude-code", 0, "harness_move.install_view"),
         ("claude-code", "opencode2", 1, "summarizer.watch"),
         ("opencode2", "broca", 2, "session.import"),
-        ("claude-code", "broca", 0, "harness_move.list_page"),
+        ("opencode2", "broca", 0, "harness_move.list_page"),
     ] {
         let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
         let state = handler.state().unwrap();
@@ -682,7 +682,7 @@ fn source_cases() -> Vec<SourceCase> {
         ready(
             "thalamus claude-code",
             |store| seed_source(store, "claude-code"),
-            ["", "same_harness", NO, ""],
+            ["", "same_harness", NO, NO],
         ),
         SourceCase {
             describe: declares_antigravity,
@@ -697,7 +697,7 @@ fn source_cases() -> Vec<SourceCase> {
             ..ready(
                 "claude-code, Thalamus declares antigravity",
                 |store| seed_source(store, "claude-code"),
-                ["", "same_harness", "", ""],
+                ["", "same_harness", "", NO],
             )
         },
         SourceCase {
@@ -813,12 +813,7 @@ fn source_cases() -> Vec<SourceCase> {
             ..ready(
                 "no owners",
                 |store| seed_source(store, "claude-code"),
-                [
-                    "move_unavailable",
-                    "same_harness",
-                    "move_unavailable",
-                    "move_unavailable",
-                ],
+                ["move_unavailable", "same_harness", "move_unavailable", NO],
             )
         },
     ]

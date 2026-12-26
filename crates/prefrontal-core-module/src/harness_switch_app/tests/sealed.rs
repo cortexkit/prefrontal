@@ -436,12 +436,12 @@ async fn a_pair_that_seals_needs_none_of_the_calls_of_a_copy() {
         assert_eq!(entry(&listed(store, &reads).await, target)["offered"], true);
         start(store, target, &reads).await.unwrap();
 
-        // Without sealing, a pair that can be copied still needs those calls, and
-        // Model Runner's chats can't be copied at all.
+        // Without sealing, a pair that can be copied still needs those calls.
+        // Model Runner's chats can't be copied at all, and Claude Code's not to it.
         reads.history = Ok(SwitchHistory::Copy);
         let copying = fixture(source);
         let store = &copying.state().unwrap().store;
-        let expected = if source == "broca" {
+        let expected = if source == "broca" || (source, target) == ("claude-code", "broca") {
             "harness_unsupported"
         } else {
             "move_unavailable"

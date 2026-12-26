@@ -52,10 +52,17 @@ pub fn runner_module(harness: &str) -> &'static str {
 }
 
 /// The pairs whose whole chat a runner can translate into the new harness.
+///
+/// A copy of a Claude Code chat gives its calls new keys in Model Runner, and the
+/// apps find what the Fonso said to the person by the old ones. That pair waits
+/// for the move that leaves the older messages in place.
 pub fn copy_can_move(source: &RunnerHeadBinding, harness: &str) -> bool {
     source.runner_module == "thalamus-harness"
-        && matches!(source.harness.as_str(), "opencode2" | "claude-code")
-        && harness != "pi"
+        && match source.harness.as_str() {
+            "opencode2" => harness != "pi",
+            "claude-code" => !matches!(harness, "pi" | "broca"),
+            _ => false,
+        }
 }
 
 /// The name people see for a harness.
