@@ -2820,25 +2820,16 @@ impl AlfonsoCoreStore {
 }
 
 /// Reap graphs created by a prior process that terminalized the consult before
-/// this cascade existed. The query is bounded to minted `wi:ct_` epics whose
-/// owning spec consult is already terminal; the cascade itself preserves live tasks.
+/// this cascade existed. The query is bounded to minted `wi:ct_` epics with something
+/// left to repair whose owning spec consult is already terminal; the cascade itself
+/// preserves live tasks.
 pub(crate) fn sweep_terminal_spec_graphs(
     store: &AlfonsoCoreStore,
 ) -> Result<usize, WorkGraphStoreError> {
     let sweep = |connection: &rusqlite::Connection| {
         let tx = crate::board_generations::transaction(connection)?;
-        let mut statement = tx.prepare(
-            "SELECT DISTINCT epic.campaign_id
-                 FROM work_items epic
-                 JOIN work_graph_mint mint
-                   ON mint.epic_id=epic.id AND mint.campaign_id=epic.campaign_id
-                 JOIN consult c ON c.consult_id=epic.campaign_id
-                 WHERE epic.type='epic'
-                   AND substr(epic.id,1,6)='wi:ct_'
-                   AND c.consult_kind='spec'
-                   AND c.phase IN ('done','failed','superseded')
-                 ORDER BY epic.campaign_id",
-        )?;
+        let mut statement =
+            tx.prepare(include_str!("work_graph/unfinished_terminal_graphs.sql"))?;
         let campaign_ids = statement
             .query_map([], |row| row.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;

@@ -182,6 +182,8 @@ mod startup_indexes;
 pub use startup_indexes::sql_for_deferred_indexes;
 mod statement_cache;
 use statement_cache::size_statement_caches;
+#[cfg(test)]
+mod statement_count;
 pub mod store_snapshot;
 #[cfg(test)]
 mod store_snapshot_tests;

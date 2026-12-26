@@ -15,6 +15,7 @@ use crate::runner_session_release::reason;
 use crate::{dev_descriptor, open_cut_migrated_for_tests, AlfonsoCoreStore, ScratchDir};
 
 mod registered_parts;
+mod release_files;
 mod retired;
 
 const HEAD: &str = "head";

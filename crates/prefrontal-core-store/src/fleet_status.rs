@@ -14,7 +14,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::entorhinal_residence::{HoldingComputer, WaitingModule};
-use crate::hire_request::{CatalogHireStartStatus, StartStatusReader};
+use crate::hire_request::{start_statuses, CatalogHireStartStatus};
 use crate::runner_head::switch_harness::SwitchState;
 use crate::runner_head_typed::{fleet_plan_candidates, fleet_plan_in, FleetPlan};
 use crate::{AlfonsoCoreStore, CoreStoreError, FleetBoardStatus};
@@ -427,10 +427,10 @@ pub(crate) fn fleet_status_in(
         }
     }
     let mut agents = residence_in(c, cut, store.is_read_only())?;
-    if let Some(mut starts) = StartStatusReader::new(c, store.is_read_only())? {
-        for agent in &mut agents {
-            agent.start_status = starts.read(&agent.agent_id)?;
-        }
+    let ids: Vec<&str> = agents.iter().map(|agent| agent.agent_id.as_str()).collect();
+    let mut starts = start_statuses(c, store.is_read_only(), &ids)?;
+    for agent in &mut agents {
+        agent.start_status = starts.remove(&agent.agent_id);
     }
     let placement_ready = c
         .query_row(

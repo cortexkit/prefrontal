@@ -24,7 +24,7 @@ pub(crate) use catalog::freeze_marker;
 pub use catalog::{CatalogHireMarker, DeferredCatalogHire};
 mod start_status;
 pub use start_status::CatalogHireStartStatus;
-pub(crate) use start_status::{StartStatusReader, START_STATUS_INPUTS};
+pub(crate) use start_status::{start_statuses, START_STATUS_INPUTS};
 
 pub(crate) const RETIRED_HIRE_REQUESTS: &str = include_str!("hire_request/retired_requests.sql");
 

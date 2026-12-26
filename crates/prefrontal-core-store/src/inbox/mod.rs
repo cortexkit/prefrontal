@@ -99,10 +99,6 @@ pub use adopt_f::{GROUP_F_EFFECTS_SQL, GROUP_F_FAMILIES, GROUP_F_HOLDS_SQL, GROU
 
 pub use attempt::*;
 pub use claim::*;
-// `effective_age_tx` is for store-side producers that need a DND-adjusted age
-// (ask auto-cancel age, reminder counts) inside their own transaction.
-#[allow(unused_imports)]
-pub(crate) use dnd::effective_age_tx;
 pub(crate) use dnd::{establish_agent_move_hold, install_imported_move_hold};
 pub(crate) use dnd::{move_hold_claims, move_hold_started_at};
 pub use dnd::{

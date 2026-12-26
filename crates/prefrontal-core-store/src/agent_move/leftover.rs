@@ -88,7 +88,8 @@ pub(super) fn remove(
         .rev()
         .map(|(table, key)| (table.to_owned(), key, None))
         .collect();
-    let removed = remove::remove_members(tx, agent, cut, members, now, false)?;
+    let mut references = remove::SurvivingReferences::default();
+    let removed = remove::remove_members(tx, agent, cut, members, now, false, &mut references)?;
     tx.execute("DELETE FROM agent_move_member WHERE cut_id=?1", [cut])?;
     for digest in &removed.unreferenced_blobs {
         // As in a release, the collector checks that no unfinished incoming

@@ -162,6 +162,20 @@ pub enum AdoptionOutcome {
     Other,
 }
 
+/// How the current row of a legacy intent settles a room or flow item adopted from it.
+pub(super) fn legacy_settlement(status: Option<&str>, error_code: Option<&str>) -> AdoptionOutcome {
+    use AdoptionOutcome::{Delivered, Other, RetiredWithoutPresentation};
+    match (status, error_code) {
+        (Some("completed"), _) => Delivered,
+        // The effect path gave up without knowing whether the host saw it.
+        (Some("terminal"), Some("undelivered_reconcile_exhausted")) => Other,
+        // Retired, refused or suppressed: never presented.
+        (Some("superseded") | Some("terminal"), _) => RetiredWithoutPresentation,
+        // Still owned by the effect path, or outcome unknown, or pruned.
+        _ => Other,
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReceiptReport {
     pub changed_items: usize,

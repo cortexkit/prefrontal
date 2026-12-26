@@ -17,8 +17,9 @@ fn plan_rows_bound(sql: &str, params: impl rusqlite::Params) -> Vec<String> {
         .with_test_scratch(dir);
     store
         .with_conn(|conn| {
-            conn.execute_batch(include_str!(
-                "startup_indexes/839_campaign_settled_work_cover_index.sql"
+            conn.execute_batch(concat!(
+                include_str!("startup_indexes/839_campaign_settled_work_cover_index.sql"),
+                include_str!("startup_indexes/927_settled_work_time_index.sql"),
             ))
         })
         .unwrap();
@@ -166,39 +167,91 @@ fn settled_work_common_branch_excludes_corrections_with_an_item_lookup() {
 }
 
 #[test]
-fn settled_work_corrected_branch_starts_from_the_correction_item_index() {
-    let plan = plan_rows(
-        CORRECTED_SETTLED_WORK_SQL,
-        &[
-            ("?1", "1000"),
-            ("?2", "1500"),
-            ("?3", "201"),
-            ("?4", "'wi_cursor'"),
-        ],
-    );
-    let text = plan.join(" | ");
+fn settled_work_corrected_branch_reads_its_time_window_index_without_sorting() {
+    let params = &[
+        ("?1", "1000"),
+        ("?2", "1500"),
+        ("?3", "201"),
+        ("?4", "'wi_cursor'"),
+    ];
+    assert_indexed(CORRECTED_SETTLED_WORK_SQL, params);
+    let text = plan_rows(CORRECTED_SETTLED_WORK_SQL, params).join(" | ");
+    let window = text
+        .find("SEARCH s USING INDEX work_settlement_saga_settled_time_idx (created_at>?")
+        .unwrap_or_else(|| panic!("the settlement window must drive this branch: {text}"));
+    let correction = text
+        .find("work_stamp_correction_latest_idx (item_id=?)")
+        .unwrap_or_else(|| panic!("the newest correction must be an item lookup: {text}"));
+    let item = text.find("SEARCH wi USING INDEX").unwrap();
     assert!(
-        text.contains("SCAN stamp USING INDEX work_stamp_correction_item_idx"),
-        "the small correction history must drive this branch: {text}"
+        window < correction && correction < item,
+        "check for a correction before opening the work item: {text}"
     );
+    assert!(!text.contains("SCAN "), "no table may be walked: {text}");
+}
+
+/// Most recorded corrections lie outside the window that a page shows, on either side.
+#[test]
+fn settled_work_corrected_branch_costs_what_its_page_costs() {
+    let dir = ScratchDir::new("diagnostics-correction-steps");
+    let store = open_migrated_for_tests(&dev_descriptor(
+        "correction-steps",
+        dir.join("store.db").to_string_lossy(),
+    ))
+    .unwrap()
+    .with_test_scratch(dir);
+    store.prepare_deferred_migration_indexes().unwrap();
+    let seed = |first: i64, last: i64, settled_at: i64| {
+        store
+            .with_conn(|conn| {
+                let tx = conn.unchecked_transaction()?;
+                for i in first..=last {
+                    let id = format!("wi_{i:04}");
+                    tx.execute(
+                        "INSERT INTO work_items(id,type,title,status,created_at,updated_at)
+                         VALUES (?1,'task',?1,'done',?2,?2)",
+                        params![id, settled_at],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO work_settlement_saga(operation_id,idempotency_key,item_id,
+                            expected_state_version,state_version,phase,outcome,resolved_merged_ref,
+                            provenance_ref,affected_items_json,created_at,updated_at,
+                            execution_worktree_json,integrated)
+                         VALUES (?1,?1,?1,1,1,'store_completed','settled','before','delivery','[]',
+                            ?2,?2,'{\"repoRoot\":\"/repository\"}',?3)",
+                        params![id, settled_at, i % 2],
+                    )?;
+                    tx.execute(
+                        "INSERT INTO work_stamp_correction(item_id,old_ref,new_ref,reason,restamped_at)
+                         VALUES (?1,'before','after','merged',900)",
+                        [&id],
+                    )?;
+                }
+                tx.commit()
+            })
+            .unwrap();
+    };
+    let steps = || {
+        store
+            .with_read(|conn| {
+                let mut statement = conn.prepare(CORRECTED_SETTLED_WORK_SQL)?;
+                let ids = statement
+                    .query_map(params![100, 300, 201, ""], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                assert_eq!(ids, ["wi_0002", "wi_0001"]);
+                Ok(statement.get_status(rusqlite::StatementStatus::VmStep))
+            })
+            .unwrap()
+    };
+    seed(1, 2, 200);
+    let alone = steps();
+    seed(3, 202, 50);
+    seed(203, 402, 400);
+    let with_history = steps();
     assert!(
-        text.contains("SEARCH s USING INTEGER PRIMARY KEY (rowid=?)")
-            && text.contains("work_settlement_saga_item_idx"),
-        "settlements must be looked up by corrected item, not scanned: {text}"
+        with_history <= alone + 50,
+        "400 corrections outside the window grew the page from {alone} to {with_history} steps"
     );
-    assert!(
-        text.find("SEARCH s USING INTEGER PRIMARY KEY").unwrap()
-            < text.find("SEARCH wi USING INDEX").unwrap(),
-        "check the settlement window before opening the work item: {text}"
-    );
-    assert!(
-        !plan.iter().any(|step| step.starts_with("SCAN s ")
-            || step.starts_with("SCAN latest ")
-            || step.starts_with("SCAN wi ")),
-        "the corrected branch must not walk settlement or item history: {text}"
-    );
-    // Only correction candidates need sorting; the common time-index branch
-    // retains its separate no-sort assertion above.
 }
 
 #[test]
@@ -212,6 +265,7 @@ fn settled_work_corrected_branch_does_not_read_old_work_item_pages() {
         dir.join("store.db").to_string_lossy(),
     ))
     .unwrap();
+    store.prepare_deferred_migration_indexes().unwrap();
     let seed = |first, last, settled_at| {
         store.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
@@ -293,7 +347,6 @@ fn the_named_indexes_exist() {
         "ask_requests_contract_stall_idx",
         "inbox_item_undelivered_created_idx",
         "work_settlement_saga_integrated_time_idx",
-        "work_stamp_correction_item_idx",
     ]
     .into_iter()
     .filter(|index| !present.iter().any(|name| name == index))

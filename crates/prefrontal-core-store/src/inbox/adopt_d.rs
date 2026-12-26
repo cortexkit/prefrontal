@@ -713,16 +713,6 @@ fn adopt_lifecycle_intent(
     Ok(())
 }
 
-fn legacy_settlement(status: Option<&str>, error_code: Option<&str>) -> AdoptionOutcome {
-    use AdoptionOutcome::{Delivered, Other, RetiredWithoutPresentation};
-    match (status, error_code) {
-        (Some("completed"), _) => Delivered,
-        (Some("terminal"), Some("undelivered_reconcile_exhausted")) => Other,
-        (Some("superseded") | Some("terminal"), _) => RetiredWithoutPresentation,
-        _ => Other,
-    }
-}
-
 /// Settle group (d) items adopted as unconfirmed from the current row of their
 /// legacy intent: delivered becomes landed with notice state named so no notice
 /// line names content that was delivered; retired without presentation returns
@@ -761,7 +751,7 @@ fn reconcile_adopted_selected_tx(
         if item.state != ItemState::Unconfirmed {
             continue;
         }
-        match legacy_settlement(status.as_deref(), error_code.as_deref()) {
+        match attempt::legacy_settlement(status.as_deref(), error_code.as_deref()) {
             AdoptionOutcome::Delivered => {
                 tx.execute(
                     "UPDATE inbox_item SET state='landed', landing_kind='body', notice_state='named', notice_attempt_id=NULL, terminal_at_ms=?2 WHERE item_id=?1",
@@ -910,7 +900,7 @@ impl AlfonsoCoreStore {
         self.reconcile_adopted_items(
             "reconcile_adopted_d",
             GROUP_D_FAMILIES,
-            |_, status, error| legacy_settlement(status, error),
+            |_, status, error| attempt::legacy_settlement(status, error),
             |tx, id, now| reconcile_adopted_selected_tx(tx, now, Some(id)),
             now,
         )

@@ -239,17 +239,7 @@ pub(super) fn ask_refs(
         "SELECT coalesce(attachments_json,'[]'),coalesce(thread_json,'[]'),answer_artifact_ids_json FROM ask_requests WHERE request_id=?1", [ask],
         |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
     )?;
-    let pointers: Vec<AskAttachmentRecord> =
-        serde_json::from_str(&attachments).map_err(json_error)?;
-    refs.extend(pointers.into_iter().filter_map(|p| match p {
-        AskAttachmentRecord::Artifact(pointer) => Some(pointer.artifact_id),
-        AskAttachmentRecord::Inline { .. } => None,
-    }));
-    let entries: Vec<AskThreadEntry> = serde_json::from_str(&thread).map_err(json_error)?;
-    refs.extend(entries.into_iter().filter_map(|e| e.artifact_ids).flatten());
-    if let Some(answers) = answers {
-        refs.extend(serde_json::from_str::<Vec<String>>(&answers).map_err(json_error)?);
-    }
+    ask_text_refs(&attachments, &thread, answers.as_deref(), refs)?;
     let mut stmt = c.prepare_cached(
         "SELECT artifact_id FROM ask_artifact WHERE request_id=?1
         UNION SELECT replaced_artifact_id FROM ask_artifact_replacement WHERE request_id=?1
@@ -257,6 +247,71 @@ pub(super) fn ask_refs(
     )?;
     for id in stmt.query_map([ask], |r| r.get::<_, String>(0))? {
         refs.insert(id?);
+    }
+    Ok(())
+}
+
+/// The artifacts that a question's own JSON columns name.
+fn ask_text_refs(
+    attachments: &str,
+    thread: &str,
+    answers: Option<&str>,
+    refs: &mut BTreeSet<String>,
+) -> rusqlite::Result<()> {
+    let pointers: Vec<AskAttachmentRecord> =
+        serde_json::from_str(attachments).map_err(json_error)?;
+    refs.extend(pointers.into_iter().filter_map(|p| match p {
+        AskAttachmentRecord::Artifact(pointer) => Some(pointer.artifact_id),
+        AskAttachmentRecord::Inline { .. } => None,
+    }));
+    let entries: Vec<AskThreadEntry> = serde_json::from_str(thread).map_err(json_error)?;
+    refs.extend(entries.into_iter().filter_map(|e| e.artifact_ids).flatten());
+    if let Some(answers) = answers {
+        refs.extend(serde_json::from_str::<Vec<String>>(answers).map_err(json_error)?);
+    }
+    Ok(())
+}
+
+/// What [`ask_refs`] finds for every question, with one read per table instead of
+/// two per question. Most questions name no file, and their texts aren't read.
+pub(super) fn all_ask_refs(c: &Connection, refs: &mut BTreeSet<String>) -> rusqlite::Result<()> {
+    let mut stmt = c.prepare_cached(
+        "SELECT coalesce(attachments_json,'[]'),coalesce(thread_json,'[]'),answer_artifact_ids_json
+         FROM ask_requests WHERE attachments_json<>'[]' OR thread_json<>'[]' OR answer_artifact_ids_json<>'[]'",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let answers: Option<String> = row.get(2)?;
+        ask_text_refs(
+            &row.get::<_, String>(0)?,
+            &row.get::<_, String>(1)?,
+            answers.as_deref(),
+            refs,
+        )?;
+    }
+    let mut stmt = c.prepare_cached(
+        "SELECT artifact_id FROM ask_artifact
+        UNION ALL SELECT replaced_artifact_id FROM ask_artifact_replacement
+        UNION ALL SELECT replacing_artifact_id FROM ask_artifact_replacement",
+    )?;
+    for id in stmt.query_map([], |r| r.get::<_, String>(0))? {
+        refs.insert(id?);
+    }
+    Ok(())
+}
+
+/// What [`review_refs`] finds for every review, with one read per table.
+pub(super) fn all_review_refs(c: &Connection, refs: &mut BTreeSet<String>) -> rusqlite::Result<()> {
+    let mut rounds = c.prepare_cached(
+        "SELECT snapshot_artifact_id FROM review_round WHERE snapshot_artifact_id IS NOT NULL",
+    )?;
+    for id in rounds.query_map([], |r| r.get::<_, String>(0))? {
+        refs.insert(id?);
+    }
+    let mut notes =
+        c.prepare_cached("SELECT attachments_json FROM review_note WHERE attachments_json<>'[]'")?;
+    for attachments in notes.query_map([], |r| r.get::<_, String>(0))? {
+        refs.extend(serde_json::from_str::<Vec<String>>(&attachments?).map_err(json_error)?);
     }
     Ok(())
 }

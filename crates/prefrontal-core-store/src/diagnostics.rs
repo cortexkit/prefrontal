@@ -273,6 +273,8 @@ pub const SETTLED_WORK_SQL: &str = "WITH projected AS (
 FROM projected WHERE repo_path IS NOT NULL
 ORDER BY created_at DESC, id DESC LIMIT ?3";
 
+/// The corrected settlements. A correction also applies to a settlement that isn't
+/// marked as integrated, so this needs an index over all settled rows by time.
 pub const CORRECTED_SETTLED_WORK_SQL: &str = "WITH projected AS (
     SELECT s.item_id AS id, wi.title, s.created_at,
         stamp.new_ref AS resolved_merged_ref,
@@ -298,13 +300,11 @@ pub const CORRECTED_SETTLED_WORK_SQL: &str = "WITH projected AS (
                   AND NULLIF(c.integration_ref, '') IS NOT NULL THEN c.campaign_id END AS campaign_id,
         c.phase AS campaign_phase,
         COALESCE(epic.completed_at, terminal.terminal_at, c.updated_at) AS campaign_closed_at
-    FROM work_stamp_correction stamp INDEXED BY work_stamp_correction_item_idx
-    -- Check the latest settlement's window before opening its work item.
-    CROSS JOIN work_settlement_saga s ON s.rowid = (
-        SELECT latest.rowid FROM work_settlement_saga latest
-        WHERE latest.item_id = stamp.item_id AND latest.outcome = 'settled'
-        ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
-        AND s.created_at >= ?1 AND (s.created_at, s.item_id) < (?2, ?4)
+    FROM work_settlement_saga s INDEXED BY work_settlement_saga_settled_time_idx
+    -- An item's newest correction decides, even one that takes the integration back.
+    CROSS JOIN work_stamp_correction stamp ON stamp.correction_id = (
+        SELECT latest.correction_id FROM work_stamp_correction latest
+        WHERE latest.item_id = s.item_id ORDER BY latest.correction_id DESC LIMIT 1)
     CROSS JOIN work_items wi ON wi.id = s.item_id
     LEFT JOIN campaign c INDEXED BY campaign_settled_work_cover ON c.campaign_id = wi.campaign_id
     LEFT JOIN consult cc ON cc.consult_id = wi.campaign_id
@@ -314,9 +314,12 @@ pub const CORRECTED_SETTLED_WORK_SQL: &str = "WITH projected AS (
     LEFT JOIN consult_terminal_tombstone terminal ON terminal.consult_id = c.campaign_id
         AND terminal.terminal_phase = c.phase
     LEFT JOIN manager_task mt ON mt.background_task_id = wi.delivery_execution_id
-    WHERE wi.status = 'done' AND NULLIF(stamp.new_ref, '') IS NOT NULL
-      AND stamp.correction_id = (SELECT latest.correction_id FROM work_stamp_correction latest
-          WHERE latest.item_id = stamp.item_id ORDER BY latest.correction_id DESC LIMIT 1)
+    WHERE wi.status = 'done' AND s.outcome = 'settled'
+      AND NULLIF(stamp.new_ref, '') IS NOT NULL
+      AND s.created_at >= ?1 AND (s.created_at, s.item_id) < (?2, ?4)
+      AND s.rowid = (SELECT latest.rowid FROM work_settlement_saga latest
+          WHERE latest.item_id = s.item_id AND latest.outcome = 'settled'
+           ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
 )
  SELECT id, title, created_at, resolved_merged_ref, repo_path, holding_ref, dispatch_base,
         campaign_id, campaign_phase, campaign_closed_at
@@ -551,8 +554,8 @@ impl AlfonsoCoreStore {
     /// from `settled_since` inclusive to `settled_before` exclusive, newest first.
     /// Continue strictly after `(settled_at, work_item_id)` in that order when
     /// `after` is present; the time/item index also bounds each continuation.
-    /// The partial time index bounds uncorrected history; correction rows drive
-    /// the other branch without scanning unintegrated settlements.
+    /// Each branch walks its own time index, so a page's cost follows the page and
+    /// not the number of settlements or corrections ever recorded.
     pub fn diagnostics_settled_work(
         &self,
         settled_since: i64,
@@ -565,11 +568,11 @@ impl AlfonsoCoreStore {
                 .filter(|(time, _)| *time < settled_before)
                 .unwrap_or((settled_before, ""));
             let limit = limit.min(201);
-            // Keep the common read on its partial time index. Corrections are
-            // few enough to sort separately, without walking unintegrated history.
+            // The common read keeps its smaller index of integrated settlements.
             let mut rows = Vec::new();
             for sql in [SETTLED_WORK_SQL, CORRECTED_SETTLED_WORK_SQL] {
                 let sql = crate::startup_indexes::CAMPAIGN_SETTLED_WORK.sql(conn, sql)?;
+                let sql = crate::startup_indexes::SETTLED_WORK_TIME.sql(conn, &sql)?;
                 let mut statement = conn.prepare_cached(&sql)?;
                 let branch = statement.query_map(
                     params![settled_since, cursor_time, limit as i64, cursor_id],

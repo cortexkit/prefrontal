@@ -27,7 +27,7 @@ pub fn remove_carried_content(
     header: &MoveHeader,
     now: i64,
 ) -> rusqlite::Result<RemovedMoveContent> {
-    remove_carried_content_for_release(tx, header, now, false)
+    remove_carried_content_for_release(tx, header, now, false, &mut SurvivingReferences::default())
 }
 
 pub(super) fn remove_carried_content_for_release(
@@ -35,6 +35,7 @@ pub(super) fn remove_carried_content_for_release(
     header: &MoveHeader,
     now: i64,
     archive: bool,
+    references: &mut SurvivingReferences,
 ) -> rusqlite::Result<RemovedMoveContent> {
     let cut = &header.cut_id;
     let agent = &header.agent_id;
@@ -56,7 +57,7 @@ pub(super) fn remove_carried_content_for_release(
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    remove_members(tx, agent, cut, members, now, archive)
+    remove_members(tx, agent, cut, members, now, archive, references)
 }
 
 /// Remove the agent's local `members`, given as (table, row key, exported
@@ -76,6 +77,7 @@ pub(super) fn remove_members(
     members: Vec<(String, String, Option<String>)>,
     now: i64,
     archive: bool,
+    references: &mut SurvivingReferences,
 ) -> rusqlite::Result<RemovedMoveContent> {
     let mut removed = RemovedMoveContent::default();
     let mut artifacts = Vec::new();
@@ -163,7 +165,7 @@ pub(super) fn remove_members(
         removed.retired_room_items = rooms::retire_pending(tx, agent, now)?;
     }
     if !artifacts.is_empty() {
-        let refs = artifact_references(tx)?;
+        let refs = references.read(tx)?;
         for (table, key, row) in artifacts {
             let artifact_id = row["artifact_id"]
                 .as_str()
@@ -300,19 +302,34 @@ pub(super) fn clear_local_dependents(
     Ok(())
 }
 
+/// The artifacts that the rows staying on this computer name. A release needs them
+/// for the carried files and for the unfinished uploads, and reads them only once.
+/// Use it within one write transaction, after the carried rows are gone.
+#[derive(Default)]
+pub(super) struct SurvivingReferences(Option<BTreeSet<String>>);
+
+impl SurvivingReferences {
+    pub(super) fn read(&mut self, tx: &Transaction<'_>) -> rusqlite::Result<&BTreeSet<String>> {
+        if self.0.is_none() {
+            self.0 = Some(artifact_references(tx)?);
+        }
+        Ok(self.0.get_or_insert_default())
+    }
+}
+
+/// Every artifact that any question, inbox item or review names.
 pub(super) fn artifact_references(c: &Connection) -> rusqlite::Result<BTreeSet<String>> {
     let mut refs = BTreeSet::new();
-    let mut stmt = c.prepare("SELECT request_id FROM ask_requests")?;
-    for ask in stmt.query_map([], |r| r.get::<_, String>(0))? {
-        membership::ask_refs(c, &ask?, &mut refs)?;
-    }
+    membership::all_ask_refs(c, &mut refs)?;
     let mut stmt = membership::inbox_sources_with_files(c)?;
     for source in stmt.query_map([], |r| r.get::<_, String>(0))? {
         membership::inbox_refs(&source?, &mut refs)?;
     }
-    let mut stmt = c.prepare("SELECT review_id FROM review")?;
-    for review in stmt.query_map([], |r| r.get::<_, String>(0))? {
-        membership::review_refs(c, &review?, &mut refs)?;
-    }
+    membership::all_review_refs(c, &mut refs)?;
+    #[cfg(test)]
+    tests::REFERENCE_READS.set(tests::REFERENCE_READS.get() + 1);
     Ok(refs)
 }
+
+#[cfg(test)]
+pub(super) mod tests;

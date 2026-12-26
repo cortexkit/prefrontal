@@ -333,8 +333,9 @@ pub(crate) fn may_migrate(namespace: &str) -> bool {
 }
 
 /// The highest version this build knows for each namespace: its baseline
-/// version, raised by any [`AFTER`] migration.
-fn known_versions() -> BTreeMap<&'static str, u32> {
+/// version, raised by any [`AFTER`] migration. The baseline's own marker,
+/// [`NAMESPACE`], isn't among them.
+pub(crate) fn known_versions() -> BTreeMap<&'static str, u32> {
     let mut known = versions();
     for (namespace, migrations) in AFTER {
         let top = migrations.iter().map(|migration| migration.version).max();

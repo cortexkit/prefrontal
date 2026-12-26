@@ -352,6 +352,14 @@ pub(crate) const CLOSED_ITEM_BRIEFS: StartupIndex = StartupIndex {
     fallback_hint: "",
 };
 
+pub(crate) const SETTLED_WORK_TIME: StartupIndex = StartupIndex {
+    slot: 47,
+    name: "work_settlement_saga_settled_time_idx",
+    table: "work_settlement_saga",
+    create: include_str!("startup_indexes/927_settled_work_time_index.sql"),
+    fallback_hint: "",
+};
+
 const INDEXES: &[StartupIndex] = &[
     CONSULT_FIRE,
     SETTLED_INTENTS,
@@ -393,6 +401,7 @@ const INDEXES: &[StartupIndex] = &[
     PEER_MESSAGE_PAIR,
     FINISHED_TASK_TEXTS,
     CLOSED_ITEM_BRIEFS,
+    SETTLED_WORK_TIME,
 ];
 
 fn deferred_indexes() -> impl Iterator<Item = &'static StartupIndex> {

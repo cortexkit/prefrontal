@@ -2,7 +2,7 @@
 //! the hire by itself, or whether a running one is held for a module.
 //! `agent.details` and the fleet view both read it here.
 
-use rusqlite::CachedStatement;
+use std::collections::BTreeMap;
 
 use super::*;
 use crate::ask::hire_decision::{
@@ -36,21 +36,27 @@ pub(crate) const START_STATUS_INPUTS: &[&str] = &[
     "runner_head_delivery_refusals",
 ];
 
-/// The agent's newest hire, when it failed to start the chat (step D) or to
+/// Each listed agent's newest hire, when it failed to start the chat (step D) or to
 /// send its first message (step E). A chat that someone started another way
 /// settles a failed start.
-const FAILED_DIRECT_START: &str = "SELECT h.request_key,h.reply_json FROM hire_requests h
-    WHERE h.request_key=(SELECT request_key FROM hire_requests WHERE agent_id=?1
-        ORDER BY created_at_ms DESC,request_key DESC LIMIT 1)
-      AND h.state='failed'
+const FAILED_DIRECT_STARTS: &str =
+    "SELECT listed.value,h.request_key,h.reply_json FROM json_each(?1) listed
+    CROSS JOIN hire_requests h ON h.request_key=(SELECT request_key FROM hire_requests
+        WHERE agent_id=listed.value ORDER BY created_at_ms DESC,request_key DESC LIMIT 1)
+    WHERE h.state='failed'
       AND (h.last_completed_step='d' OR (h.last_completed_step='c'
-        AND NOT EXISTS (SELECT 1 FROM runner_head_binding WHERE agent_id=?1)))
-      AND EXISTS (SELECT 1 FROM agent WHERE agent_id=?1 AND terminal_reason IS NULL)";
+        AND NOT EXISTS (SELECT 1 FROM runner_head_binding WHERE agent_id=listed.value)))
+      AND EXISTS (SELECT 1 FROM agent WHERE agent_id=listed.value AND terminal_reason IS NULL)";
 
-fn deferred_start_sql(detail: &str) -> String {
+const MODULE_HOLDS: &str = "SELECT listed.value,r.module_hold FROM json_each(?1) listed
+    CROSS JOIN runner_head_delivery_refusals r ON r.agent_id=listed.value
+    WHERE r.module_hold IS NOT NULL";
+
+fn deferred_starts_sql(detail: &str) -> String {
     format!(
-        "SELECT state,last_error,{detail},{DEFERRED_START_RESUMES}
-         FROM catalog_hire_deferred_start WHERE agent_id=?1 AND state IN ('waiting','failed')"
+        "SELECT listed.value,last_error,{detail},{DEFERRED_START_RESUMES} FROM json_each(?1) listed
+         CROSS JOIN catalog_hire_deferred_start d ON d.agent_id=listed.value
+         WHERE state IN ('waiting','failed')"
     )
 }
 
@@ -97,110 +103,114 @@ fn core_goes_on_with(c: &Connection, key: &str, reply: &HireReply) -> rusqlite::
     approval_runner_goes_on(c, key)
 }
 
-/// Reads the start status of one agent after another on one connection.
-pub(crate) struct StartStatusReader<'c> {
-    conn: &'c Connection,
-    deferred: CachedStatement<'c>,
-    direct: CachedStatement<'c>,
-    held: Option<CachedStatement<'c>>,
-}
-
-impl<'c> StartStatusReader<'c> {
-    /// `None` for an older store, opened read-only, that has no hires yet.
-    pub(crate) fn new(conn: &'c Connection, read_only: bool) -> rusqlite::Result<Option<Self>> {
-        // Read-only startup skips migrations, so a table or a column can be missing.
-        let mut detail = "last_error_detail";
-        let mut holds = true;
-        if read_only {
-            let tables: i64 = conn.query_row(
-                &format!(
-                    "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('{}')",
-                    START_STATUS_INPUTS.join("','")
-                ),
-                [],
-                |row| row.get(0),
-            )?;
-            if tables != START_STATUS_INPUTS.len() as i64 {
-                return Ok(None);
-            }
-            if !conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('catalog_hire_deferred_start') WHERE name='last_error_detail')",
-                [],
-                |row| row.get::<_, bool>(0),
-            )? {
-                detail = "NULL";
-            }
-            holds = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runner_head_delivery_refusals') WHERE name='module_hold')",
-                [],
-                |row| row.get(0),
-            )?;
+/// The start status of each of `agents` that has one. The fleet asks this for every
+/// live agent on every pass, so it is one statement per kind for all of them, and
+/// each statement seeks by agent. Only a failed start is then looked at by itself.
+pub(crate) fn start_statuses(
+    conn: &Connection,
+    read_only: bool,
+    agents: &[&str],
+) -> rusqlite::Result<BTreeMap<String, CatalogHireStartStatus>> {
+    // Read-only startup skips migrations, so a table or a column can be missing.
+    let mut detail = "last_error_detail";
+    let mut holds = true;
+    if read_only {
+        let tables: i64 = conn.query_row(
+            &format!(
+                "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('{}')",
+                START_STATUS_INPUTS.join("','")
+            ),
+            [],
+            |row| row.get(0),
+        )?;
+        if tables != START_STATUS_INPUTS.len() as i64 {
+            // The store is from before there were hires.
+            return Ok(BTreeMap::new());
         }
-        Ok(Some(Self {
-            conn,
-            deferred: conn.prepare_cached(&deferred_start_sql(detail))?,
-            direct: conn.prepare_cached(FAILED_DIRECT_START)?,
-            held: if holds {
-                Some(conn.prepare_cached(
-                    "SELECT module_hold FROM runner_head_delivery_refusals
-                     WHERE agent_id=?1 AND module_hold IS NOT NULL",
-                )?)
-            } else {
-                None
-            },
-        }))
+        if !conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('catalog_hire_deferred_start') WHERE name='last_error_detail')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            detail = "NULL";
+        }
+        holds = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('runner_head_delivery_refusals') WHERE name='module_hold')",
+            [],
+            |row| row.get(0),
+        )?;
     }
 
-    pub(crate) fn read(&mut self, agent: &str) -> rusqlite::Result<Option<CatalogHireStartStatus>> {
-        let deferred = self
-            .deferred
-            .query_row([agent], |row| {
-                Ok(match row.get::<_, Option<String>>(1)? {
-                    Some(code) => CatalogHireStartStatus::StartFailed {
-                        failure: HireFailure {
-                            code,
-                            detail: row.get(2)?,
-                        },
-                        retrying: row.get(3)?,
+    // The first kind that knows an agent decides about it, even if the answer is that
+    // there is nothing to show.
+    let mut decided: BTreeMap<String, Option<CatalogHireStartStatus>> = BTreeMap::new();
+    let undecided = |decided: &BTreeMap<String, Option<CatalogHireStartStatus>>| {
+        let agents: Vec<_> = agents
+            .iter()
+            .filter(|agent| !decided.contains_key(**agent))
+            .collect();
+        serde_json::to_string(&agents)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+    };
+
+    let deferred = conn
+        .prepare_cached(&deferred_starts_sql(detail))?
+        .query_map([undecided(&decided)?], |row| {
+            let status = match row.get::<_, Option<String>>(1)? {
+                Some(code) => CatalogHireStartStatus::StartFailed {
+                    failure: HireFailure {
+                        code,
+                        detail: row.get(2)?,
                     },
-                    None => CatalogHireStartStatus::WaitingForPersona,
-                })
-            })
-            .optional()?;
-        if deferred.is_some() {
-            return Ok(deferred);
-        }
-        let failed = self
-            .direct
-            .query_row([agent], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .optional()?;
-        let Some((key, reply)) = failed else {
-            return self.held(agent);
-        };
+                    retrying: row.get(3)?,
+                },
+                None => CatalogHireStartStatus::WaitingForPersona,
+            };
+            Ok((row.get(0)?, Some(status)))
+        })?
+        .collect::<rusqlite::Result<Vec<(String, Option<CatalogHireStartStatus>)>>>()?;
+    decided.extend(deferred);
+
+    let failed = conn
+        .prepare_cached(FAILED_DIRECT_STARTS)?
+        .query_map([undecided(&decided)?], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+    for (agent, key, reply) in failed {
         // One unreadable reply must not hide the whole fleet.
-        let Ok(reply) = serde_json::from_str::<HireReply>(&reply) else {
-            return Ok(None);
+        let status = match serde_json::from_str::<HireReply>(&reply) {
+            Ok(reply) => {
+                let retrying = core_goes_on_with(conn, &key, &reply)?;
+                match reply {
+                    HireReply::Failed { code, detail, .. } => {
+                        Some(CatalogHireStartStatus::StartFailed {
+                            failure: HireFailure { code, detail },
+                            retrying,
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            Err(_) => None,
         };
-        let retrying = core_goes_on_with(self.conn, &key, &reply)?;
-        Ok(match reply {
-            HireReply::Failed { code, detail, .. } => Some(CatalogHireStartStatus::StartFailed {
-                failure: HireFailure { code, detail },
-                retrying,
-            }),
-            _ => None,
-        })
+        decided.insert(agent, status);
     }
 
-    fn held(&mut self, agent: &str) -> rusqlite::Result<Option<CatalogHireStartStatus>> {
-        let Some(held) = &mut self.held else {
-            return Ok(None);
-        };
-        let hold: Option<String> = held.query_row([agent], |row| row.get(0)).optional()?;
-        let hold = hold.and_then(|hold| serde_json::from_str(&hold).ok());
-        Ok(hold.map(CatalogHireStartStatus::WaitsForModule))
+    if holds {
+        let held = conn
+            .prepare_cached(MODULE_HOLDS)?
+            .query_map([undecided(&decided)?], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+        for (agent, hold) in held {
+            let hold = serde_json::from_str(&hold).ok();
+            decided.insert(agent, hold.map(CatalogHireStartStatus::WaitsForModule));
+        }
     }
+    Ok(decided
+        .into_iter()
+        .filter_map(|(agent, status)| Some((agent, status?)))
+        .collect())
 }
 
 impl AlfonsoCoreStore {
@@ -208,10 +218,7 @@ impl AlfonsoCoreStore {
         &self,
         agent: &str,
     ) -> Result<Option<CatalogHireStartStatus>, CoreStoreError> {
-        self.with_read(|c| match StartStatusReader::new(c, self.is_read_only())? {
-            Some(mut reader) => reader.read(agent),
-            None => Ok(None),
-        })
+        self.with_read(|c| Ok(start_statuses(c, self.is_read_only(), &[agent])?.remove(agent)))
     }
 
     /// The decision to resume a pending catalog hire under: `Some(None)` when

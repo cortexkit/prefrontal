@@ -3,6 +3,7 @@ use serde_json::json;
 
 use super::*;
 use crate::agent_registry::AgentRole;
+use crate::statement_count::counted;
 use crate::{dev_descriptor, ScratchDir};
 
 const AGENT: &str = "agent-a";
@@ -265,20 +266,118 @@ fn a_read_only_store_from_before_the_hires_shows_no_status() {
     failed(&store, "hire", CATALOG, HireStep::D, "start_failed", 1);
     store
         .with_read(|c| {
-            assert!(StartStatusReader::new(c, true)?
-                .unwrap()
-                .read(AGENT)?
-                .is_some());
+            assert!(start_statuses(c, true, &[AGENT])?.contains_key(AGENT));
             Ok(())
         })
         .unwrap();
     sql(&store, "DROP TABLE catalog_cutover_pending_local_hire");
     store
         .with_read(|c| {
-            assert!(StartStatusReader::new(c, true)?.is_none());
+            assert!(start_statuses(c, true, &[AGENT])?.is_empty());
             Ok(())
         })
         .unwrap();
+}
+
+/// Whichever agents are asked about together, each gets the answer it gets alone.
+#[test]
+fn the_first_kind_that_knows_an_agent_decides_for_it() {
+    let store = store();
+    let agents = ["deferred", "failed", "held", "unreadable", "fine"];
+    for agent in agents {
+        store
+            .seed_board_agent_for_tests(
+                agent,
+                &RoomIdentity::new("opencode", agent),
+                AgentRole::Head,
+            )
+            .unwrap();
+        let reply = HireReply::failed(HireStep::D, "start_failed", Some(agent.into()));
+        let reply = serde_json::to_string(&reply).unwrap();
+        sql(
+            &store,
+            &format!(
+                "INSERT INTO hire_requests(request_key,params_json,placement,project_id,agent_id,state,
+                     last_completed_step,reply_json,created_at_ms,updated_at_ms)
+                 VALUES('hire-{agent}','{{}}','hiree','{agent}','{agent}','failed','d',
+                     '{reply}',1,1);
+                 INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,module_hold)
+                 VALUES('{agent}',1,1,'{{\"module\":\"{agent}\"}}');"
+            ),
+        );
+    }
+    sql(
+        &store,
+        "INSERT INTO catalog_hire_deferred_start(request_key,agent_id,package,state,last_error)
+             VALUES('hire-deferred','deferred','@example/persona','failed','runner_busy');
+         UPDATE hire_requests SET reply_json='unreadable' WHERE agent_id='unreadable';
+         UPDATE hire_requests SET state='started' WHERE agent_id IN ('held','fine');
+         UPDATE runner_head_delivery_refusals SET module_hold=NULL WHERE agent_id='fine';",
+    );
+    let failed = |code: &str| CatalogHireStartStatus::StartFailed {
+        failure: code.into(),
+        retrying: false,
+    };
+    let expected = BTreeMap::from([
+        ("deferred".to_owned(), failed("runner_busy")),
+        ("failed".to_owned(), failed("start_failed")),
+        (
+            "held".to_owned(),
+            CatalogHireStartStatus::WaitsForModule(json!({"module":"held"})),
+        ),
+    ]);
+    store
+        .with_read(|c| {
+            assert_eq!(start_statuses(c, false, &agents)?, expected);
+            for agent in agents {
+                assert_eq!(
+                    start_statuses(c, false, &[agent])?.get(agent),
+                    expected.get(agent),
+                    "{agent}"
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+/// The fleet's pass reads the start status of all agents, whatever changed.
+#[test]
+fn more_agents_dont_add_statements_to_the_fleets_residence_read() {
+    let store = store();
+    let statements = || {
+        store
+            .with_read(|c| {
+                let read = |held: Option<&[crate::fleet_status::FleetAgent]>| {
+                    crate::fleet_status::fleet_status_in(
+                        c,
+                        store.fleet_status_cut(),
+                        &Default::default(),
+                        held,
+                        None,
+                        &store,
+                    )
+                    .unwrap()
+                };
+                let held = read(None).agents;
+                let (read, statements) = counted(c, || read(Some(&held)));
+                assert!(read.boards.is_none(), "only the residence is read");
+                Ok(statements)
+            })
+            .unwrap()
+    };
+    let one = statements();
+    for i in 0..30 {
+        let agent = format!("fleet-{i}");
+        store
+            .seed_board_agent_for_tests(
+                &agent,
+                &RoomIdentity::new("opencode", &agent),
+                AgentRole::Head,
+            )
+            .unwrap();
+    }
+    assert_eq!(statements(), one);
 }
 
 /// The fleet reads this for every live agent on every pass, so nothing in it
@@ -295,12 +394,16 @@ fn the_start_status_seeks_by_agent_and_by_key() {
         .with_read(|c| {
             for (sql, seeks) in [
                 (
-                    deferred_start_sql("last_error_detail"),
-                    &["catalog_hire_deferred_start USING INDEX sqlite_autoindex_catalog_hire_deferred_start_2 (agent_id=?)"][..],
+                    deferred_starts_sql("last_error_detail"),
+                    &["d USING INDEX sqlite_autoindex_catalog_hire_deferred_start_2 (agent_id=?)"][..],
                 ),
                 (
-                    FAILED_DIRECT_START.to_owned(),
+                    FAILED_DIRECT_STARTS.to_owned(),
                     &["hire_requests USING INDEX idx_hire_requests_agent (agent_id=?)"][..],
+                ),
+                (
+                    MODULE_HOLDS.to_owned(),
+                    &["r USING INDEX sqlite_autoindex_runner_head_delivery_refusals_1 (agent_id=?)"][..],
                 ),
                 (
                     catalog_recovery_sql(),
@@ -322,8 +425,9 @@ fn the_start_status_seeks_by_agent_and_by_key() {
                     })?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 assert!(
-                    plan.iter()
-                        .all(|step| !step.starts_with("SCAN") || step == "SCAN CONSTANT ROW"),
+                    plan.iter().all(|step| !step.starts_with("SCAN")
+                        || step == "SCAN CONSTANT ROW"
+                        || step.starts_with("SCAN listed VIRTUAL TABLE")),
                     "{plan:#?}"
                 );
                 for seek in seeks {

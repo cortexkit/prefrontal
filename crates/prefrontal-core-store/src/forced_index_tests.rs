@@ -636,8 +636,8 @@ fn pin_recovery_retention_plans(conn: &Connection, errors: &mut Vec<String>) {
             "diagnostics.rs",
             diagnostics::CORRECTED_SETTLED_WORK_SQL,
             &[
-                &["SCAN stamp USING INDEX work_stamp_correction_item_idx"],
-                &["SEARCH s USING INTEGER PRIMARY KEY (rowid=?)"],
+                &["SEARCH s USING INDEX work_settlement_saga_settled_time_idx (created_at>?"],
+                &["work_stamp_correction_latest_idx (item_id=?)"],
             ],
         ),
         (

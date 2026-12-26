@@ -138,6 +138,74 @@ fn settled_work_corrected_branch_uses_latest_ref_and_shares_the_cursor_and_cap()
     );
 }
 
+/// The two branches make one list, newest first, however it is paged and whether or
+/// not the corrected branch already has its index.
+#[test]
+fn settled_work_pages_both_branches_in_one_order() {
+    let store = fresh_store("diagnostics-settled-pages");
+    for (id, settled_at, integrated) in [
+        ("wi_too_old", 99, false),
+        ("wi_plain", 100, true),
+        ("wi_corrected", 100, true),
+        ("wi_merged_later", 200, false),
+        ("wi_unmerged", 250, false),
+        ("wi_taken_back", 300, true),
+        ("wi_reopened", 350, false),
+        ("wi_newest", 400, false),
+        ("wi_too_new", 500, true),
+    ] {
+        seed_settled_work(&store, id, settled_at, integrated);
+    }
+    store
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO work_stamp_correction (item_id,old_ref,new_ref,reason,restamped_at) VALUES
+                   ('wi_too_old','settled-ref','landed','merged',600),
+                   ('wi_corrected','settled-ref','first','merged',600),
+                   ('wi_corrected','first','landed','merged again',601),
+                   ('wi_merged_later','settled-ref','landed','merged',600),
+                   ('wi_taken_back','settled-ref','landed','merged',600),
+                   ('wi_taken_back','landed',NULL,'not merged after all',601),
+                   ('wi_reopened','settled-ref','landed','merged',600),
+                   ('wi_newest','settled-ref','landed','merged',600),
+                   ('wi_too_new','settled-ref','landed','merged',600);
+                 UPDATE work_items SET status='open' WHERE id='wi_reopened';",
+            )
+        })
+        .unwrap();
+    for _ in 0..2 {
+        for limit in [1, 2, 201] {
+            let mut listed = Vec::new();
+            loop {
+                let after = listed
+                    .last()
+                    .map(|row: &SettledWorkRow| (row.settled_at, row.work_item_id.as_str()));
+                let page = store
+                    .diagnostics_settled_work(100, 500, limit, after)
+                    .unwrap();
+                if page.is_empty() {
+                    break;
+                }
+                listed.extend(page);
+            }
+            assert_eq!(
+                listed
+                    .iter()
+                    .map(|row| (row.work_item_id.as_str(), row.merged_ref.as_str()))
+                    .collect::<Vec<_>>(),
+                [
+                    ("wi_newest", "landed"),
+                    ("wi_merged_later", "landed"),
+                    ("wi_plain", "item-ref"),
+                    ("wi_corrected", "landed"),
+                ],
+                "limit {limit}"
+            );
+        }
+        store.prepare_deferred_migration_indexes().unwrap();
+    }
+}
+
 /// A consult seat that exhausted its output budget in the window is found, with
 /// the route it ran on, the code, the finish reason and its usage.
 #[test]

@@ -7,7 +7,17 @@ use rusqlite::{
 use std::cell::Cell;
 
 thread_local! {
-    static SWEEP_PROBE: Cell<Option<(usize, u64)>> = const { Cell::new(None) };
+    static SWEEP_PROBE: Cell<Option<Sweep>> = const { Cell::new(None) };
+}
+
+/// What the sweep of one open did.
+#[derive(Clone, Copy, Default)]
+struct Sweep {
+    /// Reads of graph columns, counted while its statements were prepared.
+    prepared_reads: usize,
+    /// The statements it ran.
+    statements: usize,
+    changes: u64,
 }
 
 pub(in super::super) fn observe<T>(
@@ -18,7 +28,7 @@ pub(in super::super) fn observe<T>(
         return sweep(conn);
     }
     // The authorizer sees column reads at prepare time, not each time a
-    // prepared statement runs. Count only the graph queries in the sweep.
+    // prepared statement runs. It counts only the graph queries in the sweep.
     conn.authorizer(Some(|ctx: AuthContext<'_>| {
         if matches!(
             ctx.action,
@@ -27,24 +37,49 @@ pub(in super::super) fn observe<T>(
                 ..
             }
         ) {
-            let (reads, changes) = SWEEP_PROBE.get().unwrap();
-            SWEEP_PROBE.set(Some((reads + 1, changes)));
+            let mut probe = SWEEP_PROBE.get().unwrap();
+            probe.prepared_reads += 1;
+            SWEEP_PROBE.set(Some(probe));
         }
         Authorization::Allow
     }))?;
     let changes_before = conn.total_changes();
-    let result = sweep(conn);
+    let (result, statements) = crate::statement_count::counted(conn, || sweep(conn));
     conn.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
-    let (reads, _) = SWEEP_PROBE.get().unwrap();
-    SWEEP_PROBE.set(Some((reads, conn.total_changes() - changes_before)));
+    SWEEP_PROBE.set(Some(Sweep {
+        statements,
+        changes: conn.total_changes() - changes_before,
+        ..SWEEP_PROBE.get().unwrap()
+    }));
     result
 }
 
-fn reopen_with_probe(desc: &StorageDescriptor) -> (AlfonsoCoreStore, usize, u64) {
-    SWEEP_PROBE.set(Some((0, 0)));
+fn reopen_with_probe(desc: &StorageDescriptor) -> (AlfonsoCoreStore, Sweep) {
+    SWEEP_PROBE.set(Some(Sweep::default()));
     let result = AlfonsoCoreStore::open(desc);
-    let (reads, changes) = SWEEP_PROBE.take().unwrap();
-    (result.unwrap(), reads, changes)
+    let sweep = SWEEP_PROBE.take().unwrap();
+    (result.unwrap(), sweep)
+}
+
+/// Mark a campaign and its whole graph as done.
+fn finish_campaign(store: &AlfonsoCoreStore, campaign_id: &str) {
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE work_items SET status='done' WHERE campaign_id=?1",
+                [campaign_id],
+            )?;
+            conn.execute(
+                "UPDATE consult SET phase='done' WHERE consult_id=?1",
+                [campaign_id],
+            )?;
+            conn.execute(
+                "UPDATE campaign SET phase='done' WHERE campaign_id=?1",
+                [campaign_id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]
@@ -194,9 +229,15 @@ fn terminal_spec_orphan_sweep_settles_stale_claims_but_preserves_live_work() {
         .unwrap();
 
     drop(store);
-    let (store, repair_reads, changes) = reopen_with_probe(&desc);
-    assert!(repair_reads > 0, "the probe must see statement compilation");
-    assert!(changes > 0, "the first open must repair stranded work");
+    let (store, repair) = reopen_with_probe(&desc);
+    assert!(
+        repair.prepared_reads > 0,
+        "the probe must see statement compilation"
+    );
+    assert!(
+        repair.changes > 0,
+        "the first open must repair stranded work"
+    );
     assert_eq!(
         store.get_item(&stale_slice).unwrap().unwrap().status,
         WorkItemStatus::Cancelled,
@@ -246,38 +287,115 @@ fn terminal_spec_orphan_sweep_settles_stale_claims_but_preserves_live_work() {
     // The repair prepared additional queries to finish cancelled attempts.
     // Compare steady-state sweeps so only the size of settled history differs.
     drop(store);
-    let (store, short_history, changes) = reopen_with_probe(&desc);
-    assert_eq!(changes, 0, "repair must not repeat on a later open");
+    let (store, short_history) = reopen_with_probe(&desc);
+    assert_eq!(
+        short_history.changes, 0,
+        "repair must not repeat on a later open"
+    );
     for i in 0..96 {
         let campaign_id = format!("ct_settled_{i}");
         prepare_spec_dispatch(&store, &campaign_id);
         mint_spec_graph(&store, &campaign_id);
-        store
-            .with_conn(|conn| {
-                conn.execute(
-                    "UPDATE work_items SET status='done' WHERE campaign_id=?1",
-                    [&campaign_id],
-                )?;
-                conn.execute(
-                    "UPDATE consult SET phase='done' WHERE consult_id=?1",
-                    [&campaign_id],
-                )?;
-                conn.execute(
-                    "UPDATE campaign SET phase='done' WHERE campaign_id=?1",
-                    [&campaign_id],
-                )?;
-                Ok(())
-            })
-            .unwrap();
+        finish_campaign(&store, &campaign_id);
     }
     drop(store);
-    let (_store, long_history, changes) = reopen_with_probe(&desc);
+    let (_store, long_history) = reopen_with_probe(&desc);
     assert_eq!(
-        long_history, short_history,
+        long_history.prepared_reads, short_history.prepared_reads,
         "cascade SQL was prepared again for settled graphs"
     );
     assert_eq!(
-        changes, 0,
+        long_history.statements, short_history.statements,
+        "the sweep ran statements for settled graphs"
+    );
+    assert_eq!(
+        long_history.changes, 0,
         "the sweep must not write any settled graph rows"
     );
+}
+
+/// Each kind of leftover has to bring its campaign into the sweep by itself. Here every
+/// other part of the campaign is done.
+#[test]
+fn a_single_leftover_in_a_finished_campaign_is_repaired_at_the_next_open() {
+    let scratch = crate::ScratchDir::new("terminal-spec-leftovers");
+    let desc = dev_descriptor(
+        "terminal-spec-leftovers",
+        scratch.join("store.db").to_string_lossy(),
+    );
+    let store = crate::open_migrated_for_tests(&desc).unwrap();
+    let mut epics = Vec::new();
+    for campaign_id in ["ct_epic", "ct_slice", "ct_dispatch", "ct_attempt"] {
+        prepare_spec_dispatch(&store, campaign_id);
+        epics.push(mint_spec_graph(&store, campaign_id).epic_id);
+        finish_campaign(&store, campaign_id);
+    }
+    store
+        .record_task(
+            &RecordTaskInput {
+                background_task_id: "bg_unfinished".to_string(),
+                task_state: Some("completed".to_string()),
+                status_snapshot: "completed".to_string(),
+                ..Default::default()
+            },
+            now_ms(),
+        )
+        .unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE work_items SET status='open' WHERE id IN (?1,'wi:ct_slice:4:s1')",
+                [&epics[0]],
+            )?;
+            conn.execute(
+                "UPDATE work_items SET status='cancelled' WHERE id='wi:ct_dispatch:4:s1'",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO work_dispatch_intent(intent_id,item_id,campaign_id,bg_task_id,
+                     launch_payload_json,launch_payload_hash,state,created_at,campaign_revision)
+                 VALUES('stale','wi:ct_dispatch:4:s1','ct_dispatch','bg_never_ran','{}','hash','pending',1,4)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at)
+                 VALUES('link',?1,'bg_unfinished',1)",
+                [&epics[3]],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    drop(store);
+
+    let (store, repair) = reopen_with_probe(&desc);
+    assert!(repair.changes > 0);
+    for epic in &epics {
+        assert_eq!(
+            store.get_item(epic).unwrap().unwrap().status,
+            WorkItemStatus::Done,
+            "{epic}"
+        );
+    }
+    assert_eq!(
+        store.get_item("wi:ct_slice:4:s1").unwrap().unwrap().status,
+        WorkItemStatus::Cancelled
+    );
+    assert_eq!(
+        store.get_dispatch_intent("stale").unwrap().unwrap().state,
+        DispatchIntentState::Failed
+    );
+    let finished: bool = store
+        .with_read(|conn| {
+            conn.query_row(
+                "SELECT finalized_at IS NOT NULL FROM manager_task WHERE background_task_id='bg_unfinished'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert!(finished, "an ended attempt of the epic stays unfinished");
+    drop(store);
+    let (_store, settled) = reopen_with_probe(&desc);
+    assert_eq!(settled.changes, 0);
+    assert!(settled.statements < repair.statements);
 }

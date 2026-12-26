@@ -23,7 +23,11 @@ pub(super) fn released(c: &Connection, cut: &str) -> rusqlite::Result<bool> {
     )
 }
 
-fn queue_uploads(c: &Connection, header: &MoveHeader) -> rusqlite::Result<()> {
+fn queue_uploads(
+    c: &Transaction<'_>,
+    header: &MoveHeader,
+    references: &mut remove::SurvivingReferences,
+) -> rusqlite::Result<()> {
     let agent = &header.agent_id;
     let uploads = c
         .prepare_cached(
@@ -36,7 +40,7 @@ fn queue_uploads(c: &Connection, header: &MoveHeader) -> rusqlite::Result<()> {
     if uploads.is_empty() {
         return Ok(());
     }
-    let refs = remove::artifact_references(c)?;
+    let refs = references.read(c)?;
     for (id, project_id) in uploads.into_iter().filter(|(id, _)| !refs.contains(id)) {
         c.execute("DELETE FROM artifact WHERE artifact_id=?1", [&id])?;
         c.execute(
@@ -111,7 +115,8 @@ impl AlfonsoCoreStore {
             }
             crate::inbox::head_catalog::retire_head(&tx, agent, now)?;
             crate::inbox::restart_cut::retire_head(&tx, agent, now)?;
-            let removed = remove::remove_carried_content_for_release(&tx, &header, now, archive.is_some())?;
+            let mut references = remove::SurvivingReferences::default();
+            let removed = remove::remove_carried_content_for_release(&tx, &header, now, archive.is_some(), &mut references)?;
             crate::catalog_use::release_agent(&tx, agent)?;
             tx.execute("DELETE FROM catalog_plan_applied WHERE agent_id=?1", [agent])?;
             tx.execute("DELETE FROM catalog_plan_pending WHERE agent_id=?1", [agent])?;
@@ -123,7 +128,7 @@ impl AlfonsoCoreStore {
             }
             tx.execute("INSERT INTO agent_move_release VALUES(?1,?2,?3)",
                 params![cut, crate::sql_int::bind(removed.kept_changed)?, crate::sql_int::bind(removed.kept_for_child)?])?;
-            queue_uploads(&tx, &header)?;
+            queue_uploads(&tx, &header, &mut references)?;
             let reason = if archive.is_some() { "agent_archived" } else { "head_moved" };
             crate::ask::supervisor::escalate_all(&tx, agent, now)?;
             crate::head_reader::forget_head(&tx, agent, reason, now)?;
