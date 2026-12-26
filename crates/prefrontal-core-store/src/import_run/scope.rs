@@ -28,13 +28,13 @@ pub(crate) fn staged_import_chat(
         .query_row([agent_id], read_row)
         .optional()?;
     Ok(row.and_then(|row| {
-        let (harness, session) = staged_address(&row)?;
-        let binding = row.binding.as_ref()?;
+        // A failure that ended the import leaves the copy on the runner, too.
+        let binding = row.binding.filter(|_| !row.record_committed)?;
         Some(StagedImportChat {
-            runner: binding.runner_module.clone(),
-            harness: harness.to_owned(),
-            session: session.to_owned(),
-            project_root: binding.project_root.clone(),
+            runner: binding.runner_module,
+            harness: binding.harness,
+            session: binding.native_session?,
+            project_root: binding.project_root,
         })
     }))
 }
