@@ -65,7 +65,7 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 
 - Copy-on-write clones are used on file systems that support them, such as Btrfs and XFS; elsewhere files are copied.
 - The shared compile limit and stall evidence work as on macOS.
-- When an ask's waiting time runs out, the agent keeps waiting while Alfonso reports that you are at a computer. Prefrontal doesn't read the idle time itself, so with Alfonso closed the ask goes ahead as its autonomy setting allows.
+- When an ask's waiting time runs out, the agent keeps waiting while Alfonso reports that you are at a computer, for up to 30 minutes. Prefrontal doesn't read the idle time itself, so with Alfonso closed the ask goes ahead as its autonomy setting allows.
 
 **Windows**
 

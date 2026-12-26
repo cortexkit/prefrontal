@@ -662,9 +662,9 @@ async fn a_delivery_accepted_after_its_ask_settled_is_resolved_at_once() {
     assert_eq!(kinds, [PushKind::Delivery, PushKind::AskResolved]);
 }
 
-#[tokio::test]
-async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
-    let rig = rig("push-default-taken", &[("phone-a", "iPhone")]).await;
+/// A question with a default whose time is up at 61,001 ms, already shown on the phone.
+async fn delivered_question_with_default(name: &str) -> Rig {
+    let rig = rig(name, &[("phone-a", "iPhone")]).await;
     acknowledge(&rig, "phone-a").await;
     // The pass reads the quiet hours of the project in which the asking head works.
     let store = &rig.manager.store;
@@ -697,6 +697,13 @@ async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
     set_presence(&rig, cortexkit_presence::Where::Away);
     deliver(&rig, &ask, 1_000).await;
     assert_eq!(rig.transport.take().len(), 1);
+    rig
+}
+
+#[tokio::test]
+async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
+    let rig = delivered_question_with_default("push-default-taken").await;
+    let store = &rig.manager.store;
 
     // Where the system doesn't say when the keyboard was used last, as on Linux and
     // Windows, Alfonso's report of a person at a computer keeps the question open.
@@ -713,6 +720,20 @@ async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
     let kinds: Vec<_> = sent.iter().map(|submission| submission.kind).collect();
     assert_eq!(kinds, [PushKind::AskResolved]);
     assert_eq!(sent[0].collapse_id, ASK_ID);
+}
+
+/// A Linux desktop that never says that the person has left must not hold a question for good.
+#[tokio::test]
+async fn a_report_of_a_person_at_the_computer_holds_a_question_for_half_an_hour() {
+    let rig = delivered_question_with_default("push-default-held").await;
+    std::env::set_var("ALFONSO_CORE_TEST_IDLE_SECONDS", "unknown");
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    let end = 61_001 + 30 * 60_000;
+    rig.manager.proceed_elapsed_user_asks(end - 1).await;
+    assert!(rig.transport.take().is_empty());
+    rig.manager.proceed_elapsed_user_asks(end).await;
+    let kinds: Vec<_> = rig.transport.take().iter().map(|sent| sent.kind).collect();
+    assert_eq!(kinds, [PushKind::AskResolved]);
 }
 
 #[tokio::test]

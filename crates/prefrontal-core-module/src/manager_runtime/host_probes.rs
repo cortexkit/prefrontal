@@ -6,6 +6,10 @@ use super::ManagerRuntime;
 /// How long keyboard and mouse may rest before the person counts as away.
 const PRESENCE_HOLD_SECONDS: f64 = 90.0;
 
+/// How long a question waits past its time on Alfonso's word alone. Some Linux desktops never
+/// report that the person has left, so an unlocked computer would hold every question for good.
+const REPORTED_PRESENCE_HOLD_MS: i64 = 30 * 60_000;
+
 impl ManagerRuntime {
     /// One-minute load in load-average units. An unknown reading counts as
     /// loaded, so the pool skips audits and refill on that tick.
@@ -21,16 +25,16 @@ impl ManagerRuntime {
         unix_load_1m()
     }
 
-    /// Whether the person is at a computer, so that a question whose time is up can still
-    /// get an answer. macOS says how long keyboard and mouse have rested. Elsewhere only
-    /// Alfonso knows, so there it counts while Alfonso reports somebody at a computer.
-    pub(crate) async fn person_is_at_a_computer(&self, now: i64) -> bool {
+    /// How long a question whose time is up still waits because the person is at a computer
+    /// and can answer it, or `None` when nobody is there. macOS says how long keyboard and
+    /// mouse have rested, so there it waits until the person leaves. Elsewhere only Alfonso
+    /// knows, and its report counts for a limited time.
+    pub(crate) async fn elapsed_ask_hold_ms(&self, now: i64) -> Option<i64> {
         match read_local_idle_seconds().await {
-            Some(idle) => idle < PRESENCE_HOLD_SECONDS,
-            None => {
-                self.status_line_holder().presence.summary(now).location
-                    == cortexkit_presence::Where::Computer
-            }
+            Some(idle) => (idle < PRESENCE_HOLD_SECONDS).then_some(i64::MAX),
+            None => (self.status_line_holder().presence.summary(now).location
+                == cortexkit_presence::Where::Computer)
+                .then_some(REPORTED_PRESENCE_HOLD_MS),
         }
     }
 }

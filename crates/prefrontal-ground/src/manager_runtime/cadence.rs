@@ -183,8 +183,8 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
         if ready.is_empty() {
             return;
         }
-        if self.person_is_at_a_computer(now).await {
-            return;
+        if let Some(hold_ms) = self.elapsed_ask_hold_ms(now).await {
+            ready.retain(|(ask, _)| is_veto_window_elapsed(ask, now.saturating_sub(hold_ms)));
         }
 
         for (ask, revision) in ready {
