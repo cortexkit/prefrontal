@@ -1292,7 +1292,10 @@ impl SpecDocument {
                 continue;
             }
             let key = section.trim().to_ascii_lowercase();
+            // An open question asked in this round contradicts nothing, and the owner
+            // must see it, so the open sections never settle.
             let settled = has_previous
+                && normative_spec_section(section)
                 && self.sections.contains_key(section)
                 && !previous_tickets.contains(&key);
             let shrink_refusal = self.sections.get(section).and_then(|old_text| {
@@ -4294,6 +4297,24 @@ mod tests {
         assert_eq!(fold.document.sections[" Open Questions "], "clear");
         assert_eq!(fold.document.sections["OPEN ASSUMPTIONS"], "clear");
         assert!(fold.shrink_suppressed.is_empty());
+    }
+
+    #[test]
+    fn a_question_of_the_current_round_replaces_the_settled_open_questions() {
+        let mut document = SpecDocument::new();
+        for section in ["open_questions", "constraints"] {
+            document
+                .sections
+                .insert(section.to_string(), "None.".to_string());
+        }
+        let update = BTreeMap::from([
+            ("open_questions".to_string(), "Option A or B?".to_string()),
+            ("constraints".to_string(), "Rewritten.".to_string()),
+        ]);
+        let fold = document.accrete_guarded(&update, NO_FINDINGS, Some(NO_FINDINGS));
+        assert_eq!(fold.document.sections["open_questions"], "Option A or B?");
+        assert_eq!(fold.document.sections["constraints"], "None.");
+        assert_eq!(fold.suppressed, vec!["constraints".to_string()]);
     }
 
     #[test]

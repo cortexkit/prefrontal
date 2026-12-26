@@ -1247,6 +1247,14 @@ impl CampaignService {
         }
         let suppressed = fold.suppressed;
         let shrink_suppressed = fold.shrink_suppressed;
+        let refused_revisions = suppressed
+            .iter()
+            .chain(shrink_suppressed.iter().map(|refusal| &refusal.section))
+            .filter_map(|section| {
+                let text = emitted_sections.get(section)?;
+                Some((section.clone(), text.clone()))
+            })
+            .collect::<BTreeMap<_, _>>();
         let folded_sections = document.sections.clone();
         let mut aggregate_reply = reply;
         let aggregate_value = match serde_json::to_value(&aggregate_reply) {
@@ -1510,6 +1518,7 @@ impl CampaignService {
                     }
                 }
             };
+            context.refused_revisions = refused_revisions;
             if forced_trigger.is_none() {
                 forced_trigger = context
                     .assessment

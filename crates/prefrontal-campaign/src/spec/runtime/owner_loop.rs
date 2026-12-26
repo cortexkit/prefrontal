@@ -622,6 +622,9 @@ impl CampaignService {
         let owner_guidance_report = (!owner_guidance_report.is_empty())
             .then(|| format!("{owner_guidance_report}\n\n"))
             .unwrap_or_default();
+        let refused_revisions = context
+            .map(|context| render_refused_revisions(&context.refused_revisions))
+            .unwrap_or_default();
         let budget_report = fold_budget.map(|refusal| {
             let sections = refusal.sections.iter().map(|section| format!(
                 "| {} | {} | {:+} | {} |",
@@ -675,7 +678,7 @@ impl CampaignService {
             .unwrap_or_default();
         let fold_size = spec_fold_size_line(document);
         let report_body = format!(
-            "# Spec owner decision: {} round {round}\n\n{fold_size}\n\n## Convergence assessment\n\n{assessment_honesty}{assessment}\n\nRaw findings: {}; blocking: {}; blocking clusters: {clusters}.\n\n{budget_report}{owner_guidance_report}{ruling_reconciliation}\n\n## Full findings\n\n{full_findings}\n\n{integration_pin}{candidate_plan_report}{fold_section_hash_report}{folded_document_heading}\n\n{fold_room_warning}{}\n",
+            "# Spec owner decision: {} round {round}\n\n{fold_size}\n\n## Convergence assessment\n\n{assessment_honesty}{assessment}\n\nRaw findings: {}; blocking: {}; blocking clusters: {clusters}.\n\n{budget_report}{owner_guidance_report}{refused_revisions}{ruling_reconciliation}\n\n## Full findings\n\n{full_findings}\n\n{integration_pin}{candidate_plan_report}{fold_section_hash_report}{folded_document_heading}\n\n{fold_room_warning}{}\n",
             snapshot.consult.consult_id,
             counts.total,
             counts.blocking,
@@ -806,6 +809,17 @@ impl CampaignService {
             question = format!(
                 "No gather succeeded; the review ran on {included} included files only. The aggregator voted to fold and mint, and that needs your decision.\n\n{question}"
             );
+        }
+        if !context.refused_revisions.is_empty() {
+            let sections = context
+                .refused_revisions
+                .keys()
+                .map(|section| format!("`{section}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            question.push_str(&format!(
+                "\n\nThe merge also rewrote {sections}, but that text was not taken. The report shows it and says why."
+            ));
         }
         if trigger == Some(MINT_OWNER_DECISION_TRIGGER) {
             question = format!(
@@ -1065,6 +1079,7 @@ impl CampaignService {
             let document = stored_spec_document(&campaign)?;
             let known_sections = document.sections.keys().cloned().collect::<Vec<_>>();
             let context = OwnerLoopAssessmentContext {
+                refused_revisions: BTreeMap::new(),
                 ledger: owner_loop_round_ledger(
                     &findings,
                     &known_sections,
@@ -1561,6 +1576,24 @@ pub fn is_spec_owner_loop_ask(ask: &AskRequest, consult_id: &str, decision_round
 pub struct OwnerLoopAssessmentContext {
     pub assessment: ConvergenceAssessment,
     pub ledger: RoundLedger,
+    /// The sections that this round's merge rewrote and the fold refused, with the
+    /// refused text. The assessment can speak of a text the owner doesn't have.
+    pub refused_revisions: BTreeMap<String, String>,
+}
+
+/// The part of the owner's report that shows the refused texts, or nothing.
+fn render_refused_revisions(refused: &BTreeMap<String, String>) -> String {
+    if refused.is_empty() {
+        return String::new();
+    }
+    let texts = refused
+        .iter()
+        .map(|(section, text)| format!("### {section}\n\n{}", text.trim()))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    format!(
+        "## Revisions that were not taken\n\nThe merge rewrote these sections, but the folded document below keeps the accepted text: no blocking finding of this round names them, or the new text leaves out much of the accepted one. The assessment above can speak of the new text. To take one, answer with guidance that names the section.\n\n{texts}\n\n"
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1702,7 +1735,11 @@ pub fn parse_owner_loop_assessment(
     match validation {
         AssessmentValidation::Accept | AssessmentValidation::Override(_) => {
             assessment.trajectory = trajectory;
-            Ok(OwnerLoopAssessmentContext { assessment, ledger })
+            Ok(OwnerLoopAssessmentContext {
+                assessment,
+                ledger,
+                refused_revisions: BTreeMap::new(),
+            })
         }
         AssessmentValidation::Reask(reason) => Err(format!(
             "{reason}; {}",

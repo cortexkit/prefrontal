@@ -1596,6 +1596,7 @@ impl CampaignService {
             unknown_fields: BTreeMap::new(),
         };
         let context = OwnerLoopAssessmentContext {
+            refused_revisions: BTreeMap::new(),
             ledger: owner_loop_round_ledger(
                 &findings,
                 &document.sections.keys().cloned().collect::<Vec<_>>(),

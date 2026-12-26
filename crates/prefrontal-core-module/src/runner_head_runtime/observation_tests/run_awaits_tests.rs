@@ -122,6 +122,10 @@ fn without_capture_metadata(
     if let Some(turn_end) = &mut reading.turn_end {
         turn_end.position = None;
     }
+    // The earlier recordings call a run with a held tool paused, the later ones active.
+    reading.paused_run = reading
+        .paused_run
+        .filter(|pause| pause.reason != "tool_held");
     if let Some(pause) = &mut reading.paused_run {
         // Only `awaits` says since when a run waits and when it goes on.
         pause.since_ms = 0;

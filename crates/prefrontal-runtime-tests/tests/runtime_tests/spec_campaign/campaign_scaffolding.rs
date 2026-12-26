@@ -29227,6 +29227,96 @@ Read the following references.
         );
     }
 
+    /// The assessment can call a correction folded although the fold refused its text.
+    /// The owner then decides about a document that never says so.
+    #[test]
+    fn the_owner_sees_a_revision_that_the_fold_refused() {
+        let rt = runtime();
+        let spec_id = "ct_spec_refused_revision";
+        let now = now_ms();
+        let attempt = seed_spec_aggregator_merge(&rt, spec_id, now);
+        let connection = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        let design = "The accepted design. ".repeat(20);
+        connection
+            .execute(
+                "UPDATE campaign SET spec_document_json=?2 WHERE campaign_id=?1",
+                rusqlite::params![
+                    spec_id,
+                    json!({"schema": 1, "sections": {"base": "base bytes", "design": design}})
+                        .to_string()
+                ],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE consult SET effective_config_json=?2 WHERE consult_id=?1",
+                rusqlite::params![spec_id, json!({"spec": {"ownerLoop": true}}).to_string()],
+            )
+            .unwrap();
+        drop(connection);
+        let sections = ["base", "design"].map(str::to_string);
+        rt.store
+            .authorize_spec_merge_attempt(
+                &attempt.attempt_id,
+                &sections,
+                emit_section_tool_budget(2),
+            )
+            .unwrap();
+        for (section, body) in [("base", "Folded base body."), ("design", "Option A or B?")] {
+            rt.store
+                .record_spec_merge_emission(&attempt.attempt_id, section, section, body, now)
+                .unwrap();
+        }
+        let reply = json!({
+            "schema": SPEC_AGGREGATOR_REPLY_SCHEMA_V1,
+            "findings": [],
+            "revised_sections": sections,
+            "unrevised_sections": {},
+            "slice_plan": null,
+            "convergence_assessment": {
+                "trajectory": [], "novelty_rate": 0.0, "chair_supply": [],
+                "verdict": "ESCALATE", "read": "The owner picks A or B in design."
+            },
+            "summary": "Folded."
+        })
+        .to_string();
+        assert!(
+            rt.campaign.harvest_spec_aggregator(
+                rt.campaign_ports(),
+                &attempt,
+                Some(&reply),
+                None,
+                now + 1
+            ),
+            "{:?}",
+            rt.store
+                .get_llm_attempt(&attempt.attempt_id)
+                .unwrap()
+                .and_then(|attempt| attempt.error_json)
+        );
+
+        let snapshot = rt.store.get_consult_snapshot(spec_id).unwrap().unwrap();
+        let ask = AskStore::get(rt.store.as_ref(), &spec_owner_loop_ask_id(&snapshot, 0))
+            .unwrap()
+            .expect("the owner is asked");
+        assert!(
+            ask.question.contains("also rewrote `design`"),
+            "{}",
+            ask.question
+        );
+        let report = std::fs::read_to_string(
+            crate::manager_runtime::CampaignService::owner_loop_round_report_path(
+                &snapshot.consult,
+                0,
+            ),
+        )
+        .unwrap();
+        let (refused, folded) = report.split_once("## Folded spec document").unwrap();
+        assert!(refused.contains("### design\n\nOption A or B?"), "{report}");
+        assert!(!refused.contains("### base\n"), "{report}");
+        assert!(folded.contains(design.trim()) && folded.contains("Folded base body."));
+    }
+
     #[test]
     fn spec_harvest_uses_the_send_budget_when_the_reply_selects_fewer_sections() {
         let rt = runtime();
