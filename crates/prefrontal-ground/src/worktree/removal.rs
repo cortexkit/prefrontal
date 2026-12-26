@@ -1,8 +1,8 @@
 //! Git removal and filesystem preparation for a checkout whose removal has already been admitted.
 
 use super::{
-    KeptCheckout, WorktreeError, checkout_lock::CheckoutOperation, git, local_branch_ref_exists,
-    local_branch_ref_is_missing, node_hydration, pool_cleanup_git, registered_worktree_for_path,
+    checkout_lock::CheckoutOperation, git, local_branch_ref_exists, local_branch_ref_is_missing,
+    node_hydration, pool_cleanup_git, registered_worktree_for_path, KeptCheckout, WorktreeError,
 };
 use crate::git_policy::worker::CheckoutSealCleanup;
 use std::path::Path;
@@ -177,10 +177,10 @@ mod windows {
     use std::os::windows::io::AsRawHandle;
     use std::path::Path;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
-        FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-        FILE_WRITE_ATTRIBUTES, FileBasicInfo, SetFileInformationByHandle,
+        FileBasicInfo, SetFileInformationByHandle, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL,
+        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
     };
 
     fn open(path: &Path, access: u32) -> io::Result<File> {
@@ -501,7 +501,7 @@ mod unix {
         use super::*;
         use std::cell::Cell;
         use std::fs::{self, Permissions};
-        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::os::unix::fs::{symlink, PermissionsExt};
 
         #[derive(Clone, Copy, Default)]
         struct WalkProbe {
@@ -623,12 +623,10 @@ mod unix {
             let directory = File::open(scratch.path()).unwrap();
             let mut boundary = filesystem(&directory, directory.metadata().unwrap().dev()).unwrap();
             boundary.mount = boundary.mount.wrapping_add(1);
-            assert!(
-                visit(directory, scratch.path(), Some(boundary))
-                    .unwrap_err()
-                    .to_string()
-                    .contains("filesystem boundary")
-            );
+            assert!(visit(directory, scratch.path(), Some(boundary))
+                .unwrap_err()
+                .to_string()
+                .contains("filesystem boundary"));
         }
     }
 }
