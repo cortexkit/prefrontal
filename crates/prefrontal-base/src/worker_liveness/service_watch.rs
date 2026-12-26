@@ -2710,6 +2710,11 @@ pub fn merged_quiet_hours_for_directory(
 ) -> Result<Option<QuietHoursConfig>, String> {
     let view = crate::core_config::applied::process_effective(Some(Path::new(directory)))
         .map_err(|refusal| refusal.message())?;
+    quiet_hours_in(&view)
+}
+
+/// The quiet hours that the effective settings `view` set, if any.
+pub fn quiet_hours_in(view: &Value) -> Result<Option<QuietHoursConfig>, String> {
     view.pointer(QUIET_HOURS_PATH)
         .map(|value| serde_json::from_value(value.clone()).map_err(|error| error.to_string()))
         .transpose()

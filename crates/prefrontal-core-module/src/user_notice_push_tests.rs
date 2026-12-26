@@ -252,6 +252,99 @@ async fn quiet_hours_hold_reminders_about_overdue_questions_until_they_end() {
     assert!(rig.transport.take().is_empty());
 }
 
+#[tokio::test]
+async fn a_reminder_waits_until_the_settings_of_its_project_are_known() {
+    use crate::core_config::applied::{fixtures, process_settings};
+    use crate::projects_consumer::{
+        ProjectResolveVia, ProjectStampOutcome, SharedProjectsConsumer,
+    };
+    use crate::test_runtime::projects::FakeProjectsConsumer;
+    use std::time::Duration;
+    use subc_client_rs::{test_support::ModuleHarness, HandlerOutcome, ModuleHandler, RequestCtx};
+    use tokio::sync::Notify;
+
+    struct Echo;
+    #[subc_client_rs::async_trait]
+    impl ModuleHandler for Echo {
+        async fn handle(&self, _: RequestCtx, body: Vec<u8>) -> HandlerOutcome {
+            HandlerOutcome::Response(body)
+        }
+    }
+
+    let rig = rig("system-decision-wait-unknown", &[("phone-a", "A")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let root = rig._dir.join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    // The process has settings now, but none for `root`.
+    fixtures::publish_process_project(&rig._dir.join("other"), json!({}));
+    let settings = process_settings().unwrap();
+    let (asked, answer) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let registry = FakeProjectsConsumer::default();
+    *registry.stamp_result.lock().unwrap() = ProjectStampOutcome::Resolved {
+        project_id: "p".into(),
+        via: ProjectResolveVia::Registered,
+    };
+    *registry.stamp_gate.lock().unwrap() = Some((asked.clone(), answer.clone()));
+    let slot = Arc::new(std::sync::OnceLock::new());
+    let started = slot.clone();
+    let mut harness = ModuleHarness::start(
+        move |handle| {
+            assert!(started.set(handle).is_ok());
+            Echo
+        },
+        std::iter::empty(),
+    )
+    .await;
+    settings.enable_projects(
+        slot.get().unwrap().clone(),
+        SharedProjectsConsumer::new(Arc::new(registry)),
+    );
+
+    let pass = async |minute: i64| {
+        let pass = rig
+            .manager
+            .run_user_notice_push_pass_when_due(|| minute * 60_000);
+        tokio::time::timeout(Duration::from_secs(2), pass)
+            .await
+            .expect("no pass waits for a project's settings")
+    };
+    assert_eq!(pass(0).await, 0);
+    let conn = rusqlite::Connection::open(rig._dir.join("store.sqlite")).unwrap();
+    conn.execute(
+        "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,
+            model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+         VALUES('head-a','runner','opencode','head-session',?1,'{}','{}','plan',1,1)",
+        [root.to_string_lossy()],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at,head_agent_id)
+         VALUES('ask_waiting','user','head-session','fixture',0,'head-a')",
+        [],
+    )
+    .unwrap();
+
+    assert_eq!(pass(181).await, 0, "the registry hasn't answered");
+    answer.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        asked.notified().await;
+        while settings.project_id(&root).is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the pass asks the registry, and the answer is read after it ended");
+    assert_eq!(pass(182).await, 0, "the project's settings haven't arrived");
+    assert!(rig.transport.take().is_empty());
+
+    settings.publish(fixtures::view(None, Some(("p", json!({})))));
+    assert_eq!(pass(183).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(pass(184).await, 0);
+    assert!(rig.transport.take().is_empty());
+    harness.shutdown().await;
+}
+
 #[test]
 fn system_decision_wait_config_is_validated_and_keeps_default() {
     let parse = crate::core_config::schema::parse_config_value;

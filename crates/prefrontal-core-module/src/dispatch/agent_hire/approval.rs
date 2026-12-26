@@ -1,6 +1,6 @@
 use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 
-use prefrontal_base::agent_hire::{run_approved, run_operator, try_lock_hire_request};
+use prefrontal_base::agent_hire::{run_approved, try_lock_hire_request};
 use prefrontal_base::agent_identity_relay::{
     dispatch_hire_retire, IdentityRelay, RELAY_TIMEOUT_MS,
 };
@@ -248,7 +248,8 @@ enum CatalogHireRetry {
     Settled,
 }
 
-async fn recover_catalog_hires<Fut: Future<Output = HireReply>>(
+/// `resume` answers `None` for a hire that the app's own call still runs.
+async fn recover_catalog_hires<Fut: Future<Output = Option<HireReply>>>(
     store: &AlfonsoCoreStore,
     retries: &mut HashMap<String, CatalogHireRetry>,
     now: impl Fn() -> i64,
@@ -294,17 +295,22 @@ async fn recover_catalog_hires<Fut: Future<Output = HireReply>>(
         }
         if let CatalogHireRetry::Waiting(deadline) = retry {
             if deadline.at <= now() {
-                let reply = resume(request, decision.clone()).await;
-                // Right after a start the installed personas may not be read yet. A
-                // hire that names one by a string is refused until they are.
-                let persona_not_read = matches!(
-                    &reply,
-                    HireReply::Refused { code, .. } if code == "persona_not_ready"
-                );
-                *retry = if reply.is_retryable() || persona_not_read {
-                    CatalogHireRetry::Waiting(deadline.after_failure(now()))
+                *retry = if let Some(reply) = resume(request, decision.clone()).await {
+                    // Right after a start the installed personas may not be read yet. A
+                    // hire that names one by a string is refused until they are.
+                    let persona_not_read = matches!(
+                        &reply,
+                        HireReply::Refused { code, .. } if code == "persona_not_ready"
+                    );
+                    if reply.is_retryable() || persona_not_read {
+                        CatalogHireRetry::Waiting(deadline.after_failure(now()))
+                    } else {
+                        CatalogHireRetry::Finished(reply)
+                    }
                 } else {
-                    CatalogHireRetry::Finished(reply)
+                    // Look again a little later. Waiting here would hold up every
+                    // approval until the app's call is done.
+                    CatalogHireRetry::Waiting(RetryDeadline::after_first_failure(now()))
                 };
             }
         }
@@ -332,40 +338,45 @@ async fn resume_catalog_hire(
     manager: &ManagerRuntime,
     request: HireRequest,
     decision: Option<&HireDecision>,
-) -> HireReply {
+) -> Option<HireReply> {
     if let Some(decision) = decision.filter(|decision| decision.edited_request_key.is_none()) {
         let checks = LiveChecks(manager);
         let relay = manager.assertion_identity_relay();
         let approval = match ApprovedHire::from_recorded_approval(store, &decision.ask_id) {
             Ok(Some(approval)) => approval,
-            Ok(None) => return HireReply::refused("caller_not_admitted"),
-            Err(_) => return HireReply::refused("store_error"),
+            Ok(None) => return Some(HireReply::refused("caller_not_admitted")),
+            Err(_) => return Some(HireReply::refused("store_error")),
         };
-        run_approved(store, relay.as_ref(), &checks, &approval, |request| {
+        let reply = run_approved(store, relay.as_ref(), &checks, &approval, |request| {
             manager.finish_hire(request, &checks, Some(&decision.proposer))
         })
-        .await
+        .await;
+        Some(reply)
     } else {
-        resume_operator_hire(store, manager, request.params).await
+        resume_operator_hire(store, manager, &request).await
     }
 }
 
+/// `None` while the app's own call holds the lock of this hire.
 async fn resume_operator_hire(
     store: &AlfonsoCoreStore,
     manager: &ManagerRuntime,
-    params: serde_json::Value,
-) -> HireReply {
+    request: &HireRequest,
+) -> Option<HireReply> {
+    let lock = try_lock_hire_request(&request.request_key)?;
     let checks = LiveChecks(manager);
     let relay = manager.assertion_identity_relay();
-    run_operator(
-        store,
-        relay.as_ref(),
-        &checks,
-        Some("system"),
-        params,
-        |request| manager.finish_hire(request, &checks, None),
-    )
-    .await
+    let reply = lock
+        .run_operator(
+            store,
+            relay.as_ref(),
+            &checks,
+            "system",
+            request.params.clone(),
+            |request| manager.finish_hire(request, &checks, None),
+        )
+        .await;
+    Some(reply)
 }
 
 pub(super) async fn drive(

@@ -179,11 +179,37 @@ async fn a_lost_open_that_the_runner_never_got_leaves_nothing_and_can_be_repeate
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_repeated_send_makes_the_runners_earlier_no_worthless() {
+    let lost = Lost::new([SendFate::NotTaken, SendFate::NotTaken, SendFate::Taken]).await;
+    let service = service(&lost.state);
+    let repeat = async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(lost.fixture.fates.lock().unwrap().len(), 2, "asked once");
+        let lose = &lost.fixture.lose_first_reply;
+        lose.store(true, std::sync::atomic::Ordering::Relaxed);
+        let repeated = service
+            .open(without_project("lost"), &lost.fixture, None)
+            .await;
+        assert_eq!(repeated.unwrap_err().code, "session_store_unavailable");
+    };
+    tokio::join!(service.settle_open("lost", &lost.fixture), repeat);
+    assert_eq!(lost.sends(), 2);
+    let listed = service.list(json!({}), &lost.fixture).unwrap();
+    assert_eq!(listed["sessions"][0]["id"], "qs_lost", "{listed}");
+    assert!(lost.folder.is_dir());
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_dropped_open_leaves_a_folder_with_files_in_it() {
     let lost = Lost::new([SendFate::NotTaken, SendFate::NotTaken]).await;
     let file = lost.folder.join("notes.md");
     std::fs::write(&file, b"put there by somebody").unwrap();
+    let asked = tokio::time::Instant::now();
     lost.settle().await;
+    assert!(
+        asked.elapsed() >= Duration::from_secs(45),
+        "a message can still arrive while its send waits for an answer"
+    );
     assert!(!lost.pending());
     assert_eq!(std::fs::read(&file).unwrap(), b"put there by somebody");
 }

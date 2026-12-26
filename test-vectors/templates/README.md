@@ -57,8 +57,7 @@ when its one-shot run finishes.
 Core treats its ended notice as termination, not expiry, and relays
 `param_out_of_bounds` for a repeat or reopen with a past timestamp unchanged.
 `flow.instance.end` replies are `{flow_id, ended}`, including `ended: false` on
-repeat. Expired digest writes retain `sink_instance_expired` with
-`{flow_id, expires_at_ms}`; ended/revoked writes retain `sink_flow_not_installed`.
+repeat. Ended/revoked writes retain `sink_flow_not_installed`.
 
 `prose-shapes.json` retains only illustrative instantiate/end shapes where no
 captured operation bytes were provided. Lifecycle-reader and reconciliation

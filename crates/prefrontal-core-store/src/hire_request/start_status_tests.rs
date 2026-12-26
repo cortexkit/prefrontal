@@ -212,6 +212,46 @@ fn catalog_recovery_takes_a_hire_by_an_installed_personas_name_unless_an_approva
 }
 
 #[test]
+fn catalog_recovery_leaves_an_old_hire_without_an_agent_alone() {
+    const HOUR: i64 = 60 * 60 * 1000;
+    let store = store();
+    let now: i64 = store
+        .with_read(|c| c.query_row("SELECT unixepoch()*1000", [], |row| row.get(0)))
+        .unwrap();
+    let launch = HireLaunch {
+        runner_module: "broca".into(),
+        harness: "broca".into(),
+        model: json!({"provider":"example","model":"example"}),
+        bound_folder: "/work".into(),
+    };
+    for (key, params, at) in [
+        (
+            "by-name-old",
+            json!({"persona":"swe-head"}),
+            now - 30 * 24 * HOUR,
+        ),
+        ("by-name-today", json!({"persona":"swe-head"}), now - HOUR),
+        ("default-old", json!({"name":"A"}), now - 30 * 24 * HOUR),
+        ("default-today", json!({"name":"A"}), now - HOUR),
+    ] {
+        let placement = HirePlacement::WorkspaceHead("workspace-a".into());
+        store
+            .register_hire_request(key, &params, &placement, Ok(&launch), at)
+            .unwrap();
+    }
+    let params = json!({"name":"A","persona":"swe-head"});
+    failed_with(&store, "agent-old", params, HireStep::D, "start_failed", 1);
+    let mut pending: Vec<_> = store
+        .pending_catalog_hires()
+        .unwrap()
+        .into_iter()
+        .map(|request| request.request_key)
+        .collect();
+    pending.sort();
+    assert_eq!(pending, ["agent-old", "by-name-today", "default-today"]);
+}
+
+#[test]
 fn an_approved_hire_is_retried_while_its_approval_allows_it() {
     const APPROVED: &str = "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at,purpose,answer,answered_at)
             VALUES('ask-1','user','ses-b','Hire?',1,'hire_decision','Approve',1);

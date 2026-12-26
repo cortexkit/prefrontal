@@ -1,12 +1,33 @@
 use super::{now_ms, ManagerRuntime};
+use crate::core_config::applied::{process_delivered, process_effective, RegisteredRoots};
 use crate::push_sender::{DeviceFilter, PushKind, PushResult};
+use futures_util::FutureExt;
 use prefrontal_core_store::{user_notice::UserNoticePush, CoreStoreError};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::Arc,
+};
 
 /// How many times one push seals again because its notice changed while it
 /// was being sealed, before leaving it to a later pass.
 const PREPARE_ATTEMPTS: usize = 3;
+
+/// What one minute's notice pass leaves for the next.
+#[derive(Default)]
+pub(super) struct PassState {
+    last_at: Option<i64>,
+    /// The settings that a pass couldn't read without waiting, by project folder.
+    /// `None` when the answer was that they aren't known.
+    slow_settings: HashMap<String, Option<Value>>,
+}
+
+/// The folder `root` with its project's settings, or `None` while they aren't known.
+async fn project_settings(root: String) -> (String, Option<Value>) {
+    let settings = process_delivered(Path::new(&root), &mut RegisteredRoots::default()).await;
+    (root, settings)
+}
 
 /// How long a question has waited, for the decision-wait title: whole hours
 /// when the setting is a whole number of hours, otherwise minutes.
@@ -157,12 +178,15 @@ impl ManagerRuntime {
 
     /// Wake and cadence share a single-flight, clock-injectable minute gate.
     pub async fn run_user_notice_push_pass_when_due(&self, clock: impl Fn() -> i64) -> usize {
-        let mut last = self.user_notice_attention_gate.lock().await;
+        let mut pass = self.user_notice_attention_gate.lock().await;
         let now = clock();
-        if last.is_some_and(|at| now.saturating_sub(at) < 60_000) {
+        if pass
+            .last_at
+            .is_some_and(|at| now.saturating_sub(at) < 60_000)
+        {
             return 0;
         }
-        *last = Some(now);
+        pass.last_at = Some(now);
         let delay = self.core_ctx.core_config.decision_wait_delay_ms();
         // The store fills {agent} and {question} for each question.
         let decision_content = prefrontal_core_store::user_notice::UserNoticeContent {
@@ -175,7 +199,7 @@ impl ManagerRuntime {
             key: None,
             attachments: None,
         };
-        let scan = match self.heads_in_quiet_hours(now, delay).await {
+        let scan = match self.heads_in_quiet_hours(now, delay, &pass.slow_settings) {
             Ok(quiet) => {
                 self.store
                     .scan_user_notice_decision_wait(now, delay, &quiet, &decision_content)
@@ -260,25 +284,39 @@ impl ManagerRuntime {
     }
 
     /// The heads with an overdue question whose project has quiet hours at `now`.
-    /// A project whose settings can't be read counts as quiet until they can.
-    async fn heads_in_quiet_hours(
+    /// A project whose settings aren't known counts as quiet until they are.
+    ///
+    /// The caller holds the gate of all notice passes, so this never waits. It asks for
+    /// missing settings in a task of its own, and a later pass reads what that task
+    /// left in `slow_settings`.
+    fn heads_in_quiet_hours(
         &self,
         now: i64,
         delay: i64,
+        slow_settings: &HashMap<String, Option<Value>>,
     ) -> Result<HashSet<String>, CoreStoreError> {
         let mut quiet = HashSet::new();
+        let mut asked = Vec::new();
         for (head, project_root) in self.store.heads_with_overdue_questions(now, delay)? {
-            // Without a project folder, only the person's own settings apply.
-            let root = project_root.unwrap_or_default();
-            let settings = if root.is_empty() {
-                Ok(())
-            } else {
-                let root = std::path::Path::new(&root);
-                self.core_ctx.core_config.ensure_root(root).await
+            let settings = match project_root.filter(|root| !root.is_empty()) {
+                // Without a project folder, only the person's own settings apply.
+                None => process_effective(None).ok(),
+                Some(root) => {
+                    let mut answer = Box::pin(project_settings(root.clone()));
+                    match answer.as_mut().now_or_never() {
+                        Some((_, settings)) => settings,
+                        None => {
+                            asked.push(answer);
+                            slow_settings.get(&root).cloned().flatten()
+                        }
+                    }
+                }
             };
-            let held = settings
-                .map_err(|refusal| refusal.message())
-                .and_then(|()| super::merged_quiet_hours_for_directory(&root))
+            let Some(settings) = settings else {
+                quiet.insert(head);
+                continue;
+            };
+            let held = super::quiet_hours_in(&settings)
                 .and_then(|hours| super::quiet_hours_contains_now(now, hours.as_ref()))
                 .unwrap_or_else(|error| {
                     eprintln!("[notice] reminders for {head} wait: {error}");
@@ -287,6 +325,13 @@ impl ManagerRuntime {
             if held {
                 quiet.insert(head);
             }
+        }
+        if !asked.is_empty() {
+            let gate = Arc::clone(&self.user_notice_attention_gate);
+            tokio::spawn(async move {
+                let answers = futures_util::future::join_all(asked).await;
+                gate.lock().await.slow_settings = answers.into_iter().collect();
+            });
         }
         Ok(quiet)
     }

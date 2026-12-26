@@ -8,7 +8,6 @@
   {"case":"invalid_outcome","params_patch":{"outcome":"done"},"code":"sink_item_invalid"},
   {"case":"params_identity","params_patch":{"flow_id":"wait-flow"},"code":"sink_item_invalid"},
   {"case":"receipt_conflict","precondition":"request-met accepted with receipt_key one","params_patch":{"outcome":"failed"},"code":"sink_input_conflict"},
-  {"case":"expired","precondition":"template instance at expires_at on core clock","code":"sink_instance_expired"},
   {"case":"wait_missing_flow","wait_ref":"flow:missing","code":"board_wait_flow_not_owned"},
   {"case":"wait_other_owner","wait_ref":"flow:wait-flow","board_owner":"ag_other","code":"board_wait_flow_not_owned"},
   {"case":"grant_has_target","manifest":{"sinks":[{"kind":"wait","targets":[]}]},"code":"elicitation_invalid_request"}

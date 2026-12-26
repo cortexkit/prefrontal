@@ -113,7 +113,7 @@ async fn retryable_catalog_failure_uses_only_the_capped_recovery_deadline() {
             |request, decision| async move {
                 assert!(decision.is_some(), "resume under the recorded approval");
                 attempts.set(attempts.get() + 1);
-                request.reply.unwrap()
+                request.reply
             },
             |_, _| panic!("a retryable reply doesn't finish the approval"),
         )
@@ -679,7 +679,7 @@ async fn edited_catalog_hire_recovers_under_the_app_key_and_finishes_its_decisio
                     );
                     attempts.set(attempts.get() + 1);
                     if attempts.get() == 1 {
-                        return request.reply.unwrap();
+                        return request.reply;
                     }
                     for step in [HireStep::D, HireStep::E, HireStep::F] {
                         store
@@ -692,7 +692,7 @@ async fn edited_catalog_hire_recovers_under_the_app_key_and_finishes_its_decisio
                     store
                         .record_hire_reply(EDITED_KEY, &reply, AT + time)
                         .unwrap();
-                    reply
+                    Some(reply)
                 }
             },
             |decision, reply| {
@@ -763,7 +763,7 @@ async fn a_direct_hire_by_persona_name_recovers_without_another_call() {
                         attempts.set(attempts.get() + 1);
                         if attempts.get() == 1 {
                             // The installed personas aren't read yet.
-                            return HireReply::refused("persona_not_ready");
+                            return Some(HireReply::refused("persona_not_ready"));
                         }
                         for step in [HireStep::E, HireStep::F] {
                             store
@@ -774,7 +774,7 @@ async fn a_direct_hire_by_persona_name_recovers_without_another_call() {
                             agent_id: HIREE.into(),
                         };
                         store.record_hire_reply(key, &reply, AT + time).unwrap();
-                        reply
+                        Some(reply)
                     }
                 },
                 |_, _| panic!("no approval stands behind this hire"),
@@ -785,6 +785,69 @@ async fn a_direct_hire_by_persona_name_recovers_without_another_call() {
         }
         assert!(store.pending_catalog_hires().unwrap().is_empty());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hire_that_the_app_still_runs_holds_up_no_approval() {
+    let (dir, store) = fixture();
+    let ask = proposal(&store);
+    let key = "app-hire-in-progress";
+    let mut raw = params();
+    raw.as_object_mut().unwrap().remove("persona");
+    raw["request_key"] = json!(key);
+    assert!(matches!(
+        store
+            .register_hire_request(
+                key,
+                &raw,
+                &HirePlacement::Hiree(PROJECT.into()),
+                Ok(&launch(&dir, &raw)),
+                AT,
+            )
+            .unwrap(),
+        RegisterHireRequest::Present(_)
+    ));
+    store
+        .checkpoint_hire_step(key, HireStep::B, HIREE, AT)
+        .unwrap();
+    assert_eq!(store.pending_catalog_hires().unwrap().len(), 1);
+    let _app_request = try_lock_hire_request(key).unwrap();
+
+    let store = Arc::new(store);
+    let manager = runtime(&dir, &store);
+    let retirement_wake = Notify::new();
+    let start = Instant::now();
+    let drains = Cell::new(0);
+    let mut runner = pin!(run_approval_loop(
+        &store,
+        &manager,
+        &retirement_wake,
+        || AT + start.elapsed().as_millis() as i64,
+        || drains.set(drains.get() + 1),
+    ));
+    assert!(poll!(runner.as_mut()).is_pending());
+    assert!(drains.get() > 0, "the turn ends while the app's call runs");
+
+    answer(&store, &ask, "Approve");
+    // This hire already has a recorded refusal, so the runner only has to publish it. It
+    // needs no connection to the registry that creates agents.
+    assert!(matches!(
+        store
+            .register_hire_request_for(
+                &format!("hire-ask:{}", ask.request_id),
+                &params(),
+                &HirePlacement::Hiree(PROJECT.into()),
+                Err("model_not_offered"),
+                AT,
+                Some(HEAD),
+                None,
+                None,
+            )
+            .unwrap(),
+        RegisterHireRequest::Present(_)
+    ));
+    assert!(poll!(runner.as_mut()).is_pending());
+    assert_eq!(wire(&store, &ask)["resolution"], "model_not_offered");
 }
 
 fn queued_replacement(dir: &ScratchDir, store: &AlfonsoCoreStore) -> AskRequest {

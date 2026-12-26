@@ -244,6 +244,9 @@ pub(crate) struct Service {
     /// Whether each session's run is open, by session id. Kept in memory only:
     /// after a restart nobody can tell until the session's next run event.
     working: Mutex<HashMap<String, bool>>,
+    /// How often this process sent the first message of each unfinished open, by
+    /// request key.
+    first_sends: Mutex<HashMap<String, u64>>,
     #[cfg(test)]
     fixture: std::sync::OnceLock<Arc<dyn SessionPort>>,
 }
@@ -256,6 +259,7 @@ impl Service {
             keys: Mutex::default(),
             changes: tokio::sync::broadcast::channel(128).0,
             working: Mutex::default(),
+            first_sends: Mutex::default(),
             #[cfg(test)]
             fixture: std::sync::OnceLock::new(),
         }
@@ -392,6 +396,7 @@ impl Service {
         };
         row.context_provider = Some(context_provider(&send)?);
         let plan_id = self.describe_plan(&row, &send, port.now_ms())?;
+        self.count_first_send(&key);
         let mut result = port.send(&row, send.clone()).await;
         if matches!(result, Err(FirstSendError::BackupUnsupported)) {
             if let Some(retry) = session_retention::without_backup(&send) {
@@ -400,6 +405,7 @@ impl Service {
                 self.store
                     .replace_quick_session_first_send(&row.id, &retry.to_string())
                     .map_err(store_error)?;
+                self.count_first_send(&key);
                 result = port.send(&row, retry).await;
             }
         }
@@ -434,6 +440,7 @@ impl Service {
             self.store
                 .finish_quick_session_open(key, row, &encoded_reply(&receipt), port.now_ms())
         })?;
+        self.first_sends().remove(key);
         receipt
     }
 
@@ -484,6 +491,7 @@ impl Service {
                 .map_err(store_error)?;
             self.working().remove(&row.id);
         }
+        self.first_sends().remove(key);
         prefrontal_base::scope_owner::scope_set_changed();
         Ok(())
     }

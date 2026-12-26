@@ -316,10 +316,10 @@ pub use crate::task_lifecycle::work_service_queries::DELIVERY_BACKFILL_BACKSTOP_
 pub use crate::task_lifecycle::work_service_status_poll::PROVIDER_HOSTLESS_HOLD_MS;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::task_lifecycle::work_service_status_poll::PROVIDER_UNREADABLE_DEADLINE_MS;
-use crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_for_directory;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_from_paths;
 use crate::worker_liveness::worker_liveness_service_watch::quiet_hours_contains_now;
+use crate::worker_liveness::worker_liveness_service_watch::quiet_hours_in;
 use work_service::WorkService;
 
 // The athena.synthesizer persona inventory names the method that sends the synthesis prompt; only the runtime crate can verify that symbol.
@@ -1132,7 +1132,7 @@ pub struct ManagerRuntime {
     pub store: Arc<AlfonsoCoreStore>,
     #[cfg(any(test, feature = "test-support"))]
     work_view_test_clock: Arc<std::sync::atomic::AtomicI64>,
-    user_notice_attention_gate: Arc<AsyncMutex<Option<i64>>>,
+    user_notice_attention_gate: Arc<AsyncMutex<user_notice_push::PassState>>,
     pub(crate) say_calls: crate::say::Calls,
     pub(crate) say_reply_tags: Arc<crate::say::ReplyTags>,
     /// The local machine id last ensured against `store`, shared by every
@@ -2624,7 +2624,7 @@ impl ManagerRuntime {
             store: Arc::clone(&store),
             #[cfg(any(test, feature = "test-support"))]
             work_view_test_clock: Arc::new(std::sync::atomic::AtomicI64::new(-1)),
-            user_notice_attention_gate: Arc::new(AsyncMutex::new(None)),
+            user_notice_attention_gate: Arc::default(),
             say_calls: crate::say::Calls::default(),
             say_reply_tags: Arc::default(),
             established_local_machine: Default::default(),

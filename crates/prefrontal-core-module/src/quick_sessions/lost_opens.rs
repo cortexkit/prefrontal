@@ -41,29 +41,34 @@ impl Service {
     /// this does nothing.
     pub(super) async fn settle_open(&self, key: &str, port: &dyn SessionPort) {
         const LONGEST_PAUSE: Duration = Duration::from_secs(600);
+        // A send waits 20 seconds for its answer, so its message can still arrive that
+        // long after the runner said that it has nothing.
+        const BEFORE_BELIEVING_A_NO: Duration = Duration::from_secs(45);
         let Ok(_guard) = self.lock_handle("settle", key).try_lock_owned() else {
             return;
         };
         let mut pause = Duration::from_secs(15);
-        let mut not_taken_before = false;
+        let mut not_taken_at = None;
         loop {
-            match self.settle_once(key, &mut not_taken_before, port).await {
+            match self.settle_once(key, &mut not_taken_at, port).await {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(code = %error.code, "a quick session's lost open couldn't be settled yet");
                 }
             }
-            tokio::time::sleep(pause).await;
+            let shortest = not_taken_at.map_or(Duration::ZERO, |_| BEFORE_BELIEVING_A_NO);
+            tokio::time::sleep(pause.max(shortest)).await;
             pause = (pause * 2).min(LONGEST_PAUSE);
         }
     }
 
-    /// Whether the open has an outcome now.
+    /// Whether the open has an outcome now. `not_taken_at` holds how often the message
+    /// had gone out when the runner last said that it doesn't have it.
     async fn settle_once(
         &self,
         key: &str,
-        not_taken_before: &mut bool,
+        not_taken_at: &mut Option<u64>,
         port: &dyn SessionPort,
     ) -> Result<bool, ErrorBody> {
         // An app that repeats the request sends the message again, so the
@@ -85,6 +90,7 @@ impl Service {
         let send: Value =
             serde_json::from_str(&send).map_err(|_| refusal("session_store_unavailable"))?;
         let send_id = send["send_id"].as_str().unwrap_or_default();
+        let sends = self.first_sends().get(key).copied().unwrap_or_default();
         match port.first_send_fate(&row, send_id).await {
             SendFate::Taken => {
                 row.context_provider = Some(context_provider(&send)?);
@@ -93,16 +99,27 @@ impl Service {
                 Ok(true)
             }
             // The message can still be on its way when the runner is asked for
-            // the first time, so believe this only when it's said twice.
-            SendFate::NotTaken if *not_taken_before => {
+            // the first time, so believe this only when it's said twice. If the app
+            // repeated the request in between, a new message is on its way.
+            SendFate::NotTaken if *not_taken_at == Some(sends) => {
                 self.drop_open(key, &row)?;
                 Ok(true)
             }
             fate => {
-                *not_taken_before = fate == SendFate::NotTaken;
+                *not_taken_at = (fate == SendFate::NotTaken).then_some(sends);
                 Ok(false)
             }
         }
+    }
+
+    /// Say that the first message of request `key` goes out now, so that an earlier
+    /// "not taken" says nothing about it. The caller holds the request's lock.
+    pub(super) fn count_first_send(&self, key: &str) {
+        *self.first_sends().entry(key.to_owned()).or_default() += 1;
+    }
+
+    pub(super) fn first_sends(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
+        self.first_sends.lock().expect("first sends poisoned")
     }
 
     /// Leave nothing of an open that started no chat. The request keeps no
