@@ -1982,6 +1982,44 @@ mod tests {
         );
     }
 
+    /// The watch skips a rebuild while the input token stands still, so the token
+    /// has to move with every change of the graph that a progress write makes.
+    #[test]
+    fn work_graph_input_token_moves_with_a_spend_limit_pause() {
+        let (dir, store) = store();
+        fx::seed_campaign(&store).unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("store.db")).unwrap();
+        let look = |progress: Value| {
+            conn.execute(
+                "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='bg_wg_s2b'",
+                [progress.to_string()],
+            )
+            .unwrap();
+            let fresh = build_at(&store, json!({"id": fx::CAMPAIGN}), fx::T + 100_000).unwrap();
+            let run_state = node(&fresh, "execution:x_wg_s2b")["runState"].clone();
+            let token = store.work_graph_input(fx::CAMPAIGN).unwrap().token;
+            (run_state, fresh["version"].clone(), token.unwrap())
+        };
+        let (_, version, token) = look(json!({"tick": 1}));
+        assert_eq!(look(json!({"tick": 2})).1, version);
+        assert_eq!(look(json!({"tick": 3})).2, token);
+
+        let pause = json!({"tick": 3, "spend_limit_pause": {
+            "session_id": "session-bg_wg_s2b", "run_id": "run-1",
+            "since_ms": fx::T + 50_000, "detail": null}});
+        let (run_state, paused_version, paused_token) = look(pause);
+        assert_eq!(
+            run_state,
+            json!({"state": "paused", "sinceMs": fx::T + 50_000, "waitingOn": "spend_limit"})
+        );
+        assert_ne!(paused_version, version);
+        assert_ne!(paused_token, token);
+
+        let (_, resumed_version, resumed_token) = look(json!({"tick": 4}));
+        assert_eq!(resumed_version, version);
+        assert_eq!(resumed_token, token);
+    }
+
     #[test]
     fn work_graph_run_state_waiting_research_and_answer() {
         let (_dir, store) = store();

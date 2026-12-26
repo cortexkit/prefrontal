@@ -418,14 +418,15 @@ fn render_board_page(
 ) -> Result<Value, SinkError> {
     let limit = request.limit.unwrap_or(BOARD_READ_PAGE_CAP);
     let (seq, stamps) = store.board_change_snapshot().map_err(board_storage_error)?;
+    // A restored store counts from a lower number again. A caller that is ahead of
+    // it can't know what changed, so it reads every changed board.
+    let changed_since = request
+        .changed_since_seq
+        .map(|since| if since > seq { 0 } else { since });
     let mut selected = agents
         .into_iter()
         .filter(|id| request.cursor.as_ref().is_none_or(|after| id > after))
-        .filter(|id| {
-            request
-                .changed_since_seq
-                .is_none_or(|since| stamps.get(id).copied().unwrap_or(0) > since)
-        })
+        .filter(|id| changed_since.is_none_or(|since| stamps.get(id).copied().unwrap_or(0) > since))
         .peekable();
     let mut boards = Vec::new();
     let mut array_bytes = 0;

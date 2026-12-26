@@ -64,6 +64,15 @@ async fn board_page_change_cursor_filters_and_recovers_changes_behind_page_curso
     .unwrap();
     assert_eq!(empty["boards"], json!([]));
     assert_eq!(empty["seq"], next["seq"]);
+    // As after a restore of an older store: the caller's number is ahead.
+    let ahead = read_page(
+        &reopened,
+        json!({"stamp":board_stamp(),"changed_since_seq":next["seq"].as_i64().unwrap() + 1}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ahead["boards"].as_array().unwrap().len(), 2);
+    assert_eq!(ahead["seq"], next["seq"]);
     let full = read_page(&reopened, json!({"stamp":board_stamp()}))
         .await
         .unwrap();

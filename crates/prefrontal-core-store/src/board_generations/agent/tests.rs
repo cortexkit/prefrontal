@@ -10,6 +10,7 @@ use prefrontal_core::work_graph::{
 };
 
 mod flow_waits;
+mod retired_history;
 mod writers;
 
 fn fixture() -> AlfonsoCoreStore {

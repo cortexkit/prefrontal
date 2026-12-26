@@ -168,6 +168,19 @@ fn rebuild(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+// A board renders its live lanes only, while retired lanes and items stay in
+// the store for good. Walk the live lanes and seek into each one's rows.
+const LIVE_ITEMS_SQL: &str =
+    "SELECT i.id,i.wait_ref,i.wait_on,i.state='blocked' AND i.eta_ms IS NULL
+     FROM board_lane l INDEXED BY board_live_lane_position
+     CROSS JOIN board_item i INDEXED BY board_item_lane_position
+     WHERE l.agent=?1 AND l.retired_at IS NULL AND i.agent=l.agent AND i.lane_id=l.id
+       AND i.retired_at IS NULL";
+const LIVE_ATTACHMENTS_SQL: &str =
+    "SELECT a.attachment_id FROM board_lane l INDEXED BY board_live_lane_position
+     CROSS JOIN board_lane_attachment a
+     WHERE l.agent=?1 AND l.retired_at IS NULL AND a.agent=l.agent AND a.lane_id=l.id";
+
 #[derive(Default)]
 struct ItemWait {
     reference: Option<String>,
@@ -198,6 +211,8 @@ impl ItemWait {
 struct Sources<'a> {
     conn: &'a Connection,
     local_machine: Option<String>,
+    /// The live items of each dirty owner. A wait can also name a retired item,
+    /// which `targets` holds.
     boards: HashMap<String, HashMap<String, ItemWait>>,
     local_residences: HashMap<String, bool>,
     targets: HashMap<(String, String), Option<ItemWait>>,
@@ -222,9 +237,7 @@ impl<'a> Sources<'a> {
     }
 
     fn load_roots(&mut self, owner: &str) -> rusqlite::Result<()> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT id,wait_ref,wait_on,state='blocked' AND eta_ms IS NULL FROM board_item WHERE agent=?1",
-        )?;
+        let mut stmt = self.conn.prepare_cached(LIVE_ITEMS_SQL)?;
         self.boards.insert(
             owner.to_owned(),
             stmt.query_map([owner], |row| Ok((row.get(0)?, ItemWait::read(row, 1)?)))?
@@ -263,8 +276,9 @@ impl<'a> Sources<'a> {
             if !self.local_residence(&agent)? {
                 continue;
             }
-            let target = if let Some(rows) = self.boards.get(&agent) {
-                rows.get(&item)
+            let live = self.boards.get(&agent).and_then(|rows| rows.get(&item));
+            let target = if live.is_some() {
+                live
             } else {
                 use std::collections::hash_map::Entry;
                 match self.targets.entry((agent, item)) {
@@ -283,8 +297,7 @@ impl<'a> Sources<'a> {
             }
         }
         let conn = self.conn;
-        let mut attachments =
-            conn.prepare_cached("SELECT attachment_id FROM board_lane_attachment WHERE agent=?1")?;
+        let mut attachments = conn.prepare_cached(LIVE_ATTACHMENTS_SQL)?;
         for attachment in attachments.query_map([owner], |row| row.get::<_, String>(0))? {
             refs.attachment(&attachment?);
         }

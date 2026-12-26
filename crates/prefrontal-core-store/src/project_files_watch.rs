@@ -14,6 +14,7 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 pub struct BringConflictNotice<'a> {
     pub project_id: &'a str,
     pub target_root: &'a str,
+    pub at: i64,
     pub text: &'a str,
 }
 
@@ -45,7 +46,8 @@ fn notify_heads(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let notice = CoreNotice {
         family: MODULE_NOTICE_FAMILY,
-        idempotency_key: format!("engram-project-files:{seq}"),
+        // A restored Engram store gives a number out a second time.
+        idempotency_key: format!("engram-project-files:{seq}:{}", bring.at),
         text: bring.text.into(),
         read_more: "the .from-<computer> files beside each listed file".into(),
         source: json!({"module_id": "engram", "seq": seq}),
@@ -95,7 +97,8 @@ impl AlfonsoCoreStore {
     }
 
     /// Commit the notices and the checkpoint together so a restart never loses a notice
-    /// by skipping its row or repeats a completed fan-out.
+    /// by skipping its row or repeats a completed fan-out. `seq` can be lower than the
+    /// checkpoint: Engram's numbers start again when its store is restored.
     pub fn record_project_files_watch_row(
         &self,
         seq: i64,
@@ -104,9 +107,6 @@ impl AlfonsoCoreStore {
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            if cursor(&tx)?.is_some_and(|committed| committed >= seq) {
-                return Ok(Ok(()));
-            }
             if let Some(notice) = notice {
                 if let Err(error) = notify_heads(&tx, seq, notice, now)? {
                     return Ok(Err(error));

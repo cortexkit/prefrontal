@@ -35,6 +35,7 @@ struct BringRow {
     generation: u64,
     from: SourceComputer,
     conflicts: u64,
+    at: i64,
 }
 
 #[derive(Deserialize)]
@@ -93,16 +94,14 @@ where
         serde_json::from_slice(bytes).map_err(|error| format!("invalid {WATCH} frame: {error}"))?;
     let row = match frame {
         WatchFrame::Row(row) => row,
-        // A gap only describes the rows that aged out. Use the rows Engram serves next.
+        // A gap doesn't name the rows it left out. Use the rows Engram serves next.
         WatchFrame::Open { .. } => return Ok(()),
     };
-    if store
-        .project_files_watch_cursor()
-        .map_err(|error| error.to_string())?
-        .is_some_and(|seq| seq >= row.seq)
-    {
-        return Ok(());
-    }
+    // Engram serves only rows after the number that the watch asked for. A row
+    // at or below it means that Engram's store was restored or made anew and
+    // counts from a lower number again, so every row served is the new position.
+    // If its numbers pass ours while we aren't connected, the rows up to ours
+    // are missed: nothing in Engram's answer tells the two stores apart.
     let text = if row.conflicts > 0 {
         let bytes = sources(json!({"projectId": row.project_id})).await?;
         let reply: SourcesReply = serde_json::from_slice(&bytes)
@@ -133,6 +132,7 @@ where
             text.as_deref().map(|text| BringConflictNotice {
                 project_id: &row.project_id,
                 target_root: &row.target_root,
+                at: row.at,
                 text,
             }),
             crate::clock::now_ms(),

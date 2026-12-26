@@ -233,7 +233,7 @@ async fn zero_conflicts_checkpoints_without_notifying_or_querying_sources() {
 }
 
 #[tokio::test]
-async fn reopen_after_the_committed_seq_ignores_a_replayed_row() {
+async fn a_row_served_again_after_a_reopen_notifies_once() {
     let f = Fixture::new();
     f.add_matching_head();
     assert_eq!(watch_params(&f.store).unwrap(), json!({}));
@@ -243,8 +243,38 @@ async fn reopen_after_the_committed_seq_ignores_a_replayed_row() {
     let f = f.reopen();
     assert_eq!(watch_params(&f.store).unwrap(), json!({"afterSeq": 2}));
     f.frame(f.reply("watch-reopen"), None).await;
-    f.frame(f.reply("watch-replayed-row"), None).await;
+    f.frame(f.reply("watch-replayed-row"), Some(f.reply("sources")))
+        .await;
     assert_eq!(f.notices().len(), 1);
+    assert_eq!(watch_params(&f.store).unwrap(), json!({"afterSeq": 2}));
+}
+
+/// Engram says `gap: false` or `gap: true` after its store went back,
+/// depending on its version.
+#[tokio::test]
+async fn rows_below_the_cursor_after_engrams_store_went_back_still_notify() {
+    for open in ["watch-open", "watch-gap"] {
+        let f = Fixture::new();
+        f.add_matching_head();
+        f.frame(f.reply("watch-pushed-row"), Some(f.reply("sources")))
+            .await;
+        let mut last = f.reply("watch-pushed-row");
+        last["seq"] = json!(9);
+        last["conflicts"] = json!(0);
+        f.frame(last, None).await;
+        assert_eq!(watch_params(&f.store).unwrap(), json!({"afterSeq": 9}));
+
+        f.frame(f.reply(open), None).await;
+        // The restored store gives out number 2 again, for a later bring.
+        for seq in [2, 3] {
+            let mut row = f.reply("watch-pushed-row");
+            row["seq"] = json!(seq);
+            row["at"] = json!(row["at"].as_i64().unwrap() + 60_000 * seq);
+            f.frame(row, Some(f.reply("sources"))).await;
+            assert_eq!(f.notices().len(), seq as usize, "{open}");
+            assert_eq!(watch_params(&f.store).unwrap(), json!({"afterSeq": seq}));
+        }
+    }
 }
 
 #[tokio::test]

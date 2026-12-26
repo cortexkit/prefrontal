@@ -792,9 +792,56 @@ async fn fleet_board_writer_keeps_held_summaries_and_drift_still_rebuilds() {
     assert_eq!(changes[0]["board"]["statusText"], "Changed");
     assert_eq!(f.row("agent-b")["board"]["statusText"], "ses-b");
 
+    // A task starts in the same moment as the next board edit. No board reads
+    // the tasks, so the other boards keep their summaries.
+    let write_board_and = |text: &str, other: &str| {
+        f.store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE board_block SET props=json_object('text',?1) WHERE agent='agent-a'",
+                    [text],
+                )?;
+                assert_eq!(conn.execute(other, [])?, 1);
+                Ok(())
+            })
+            .unwrap();
+    };
+    write_board_and(
+        "Beside a task",
+        "INSERT INTO manager_task (background_task_id,parent_session_id,parent_directory,task_state,
+            status_snapshot,time_created,time_updated,session_id,substrate)
+         VALUES ('bg_beside','ses-elsewhere','/w','running','running',1,1,'ses-worker','broca')",
+    );
+    tokio::time::timeout(Duration::from_secs(10), published.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.row("agent-a")["board"]["statusText"], "Beside a task");
+    assert_eq!(f.row("agent-b")["board"]["statusText"], "ses-b");
+
     f.view.check_drift_now_for_test().await;
     assert_eq!(f.row("agent-b")["board"]["statusText"], "Missed");
     assert_eq!(f.view.drift().0, 1);
+
+    // The computer binding decides which boards can be read here, so a write to
+    // it beside a board edit reads every board again.
+    f.sql(
+        r#"BEGIN IMMEDIATE;
+        UPDATE board_block SET props='{"text":"Missed again"}' WHERE agent='agent-b';
+        DELETE FROM board_generation_dirty_owner WHERE agent='agent-b';
+        COMMIT;"#,
+    );
+    published.borrow_and_update();
+    write_board_and(
+        "Beside a binding",
+        "UPDATE machine_binding SET pairing_state=pairing_state WHERE binding_kind='local'",
+    );
+    tokio::time::timeout(Duration::from_secs(10), published.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.row("agent-a")["board"]["statusText"], "Beside a binding");
+    assert_eq!(f.row("agent-b")["board"]["statusText"], "Missed again");
 }
 
 /// A commit that only moves a task's progress clock changes nothing the fleet

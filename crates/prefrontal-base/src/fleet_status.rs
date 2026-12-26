@@ -643,9 +643,14 @@ impl FleetView {
                         this.apply(None, false);
                         true
                     } else {
-                        let board_local = !was_full && !tables.is_empty() && tables.iter().all(|table| {
-                            matches!(table.as_str(), "board_item" | "board_lane" | "board_block")
-                        });
+                        // Only tables that a board is read from decide whether the held
+                        // summaries still hold. A task or notice written meanwhile doesn't.
+                        let board_inputs = FleetGroup::Board.input_tables();
+                        let board_local = !was_full && tables.iter()
+                            .filter(|table| board_inputs.contains(&table.as_str()))
+                            .all(|table| {
+                                matches!(table.as_str(), "board_item" | "board_lane" | "board_block")
+                            });
                         this.pass_with_board_reuse(groups, was_full, false, board_local).await
                     };
                     if ok {
