@@ -16,6 +16,21 @@ struct Install {
 
 impl Install {
     fn new() -> Self {
+        Self::with(vec![
+            File {
+                path: "references/check.sh".into(),
+                mode: "100755".into(),
+                bytes: MEMBER.to_vec(),
+            },
+            File {
+                path: "SKILL.md".into(),
+                mode: "100644".into(),
+                bytes: SKILL.to_vec(),
+            },
+        ])
+    }
+
+    fn with(files: Vec<File>) -> Self {
         let scratch = ScratchDir::new("github-skill-verify");
         let home = scratch.join("home");
         fs::create_dir(&home).unwrap();
@@ -23,18 +38,7 @@ impl Install {
         let root = home.join(".agents/skills/folder-check");
         let bundle = Bundle {
             folder: "skills/folder-check".into(),
-            files: vec![
-                File {
-                    path: "references/check.sh".into(),
-                    mode: "100755".into(),
-                    bytes: MEMBER.to_vec(),
-                },
-                File {
-                    path: "SKILL.md".into(),
-                    mode: "100644".into(),
-                    bytes: SKILL.to_vec(),
-                },
-            ],
+            files,
         };
         let marker = entry_from_parts(
             "github:owner/example#folder-check",
@@ -57,6 +61,12 @@ impl Install {
 
     fn verify(&self) -> Option<Entry> {
         Entry::verify_installed(&self.root, Some(self.marker.name()), Some(&self.cache))
+    }
+
+    fn still_placed(&self) -> bool {
+        self.cache
+            .github_skills()
+            .still_placed(&self.root, &Marker::Github(self.marker.clone()))
     }
 
     fn member(&self) -> PathBuf {
@@ -162,8 +172,8 @@ fn receipt_modes_require_an_exact_path_set_and_use_only_installed_bytes() {
     // host's executable bits or on the cache copy of the bundle.
     let verify = || {
         let marker = Marker::Github(install.marker.clone());
-        let modes = Modes::from_receipt(&install.cache, &marker)?;
-        verify_content(&install.root, &marker, modes)
+        let modes = Modes::from_receipt(&install.cache.github_skills(), &marker)?;
+        verify_content(&install.root, &marker, modes, |_, _| false)
     };
     assert_eq!(verify(), Some(()));
     fs::write(install.member(), b"changed member\n").unwrap();
@@ -191,5 +201,61 @@ fn receipt_modes_require_an_exact_path_set_and_use_only_installed_bytes() {
         assert_eq!(verify(), None);
     }
     fs::remove_file(&install.receipt).unwrap();
+    assert_eq!(verify(), None);
+}
+
+#[test]
+fn files_a_file_manager_or_python_adds_are_no_change() {
+    let install = Install::new();
+    let references = install.root.join("references");
+    for added in [
+        install.root.join(".DS_Store"),
+        install.root.join("desktop.ini"),
+        references.join("Thumbs.db"),
+    ] {
+        fs::write(added, b"added").unwrap();
+    }
+    fs::create_dir(references.join("__pycache__")).unwrap();
+    fs::write(references.join("__pycache__/check.pyc"), b"added").unwrap();
+    assert!(install.still_placed());
+
+    let note = references.join("note.md");
+    fs::write(&note, b"mine").unwrap();
+    assert!(!install.still_placed(), "a new file");
+    fs::remove_file(note).unwrap();
+    fs::write(install.member(), b"mine").unwrap();
+    assert!(!install.still_placed(), "a changed file");
+    fs::remove_file(install.member()).unwrap();
+    assert!(!install.still_placed(), "a missing file");
+}
+
+#[test]
+fn a_skill_that_brings_such_a_file_itself_is_unchanged_with_it() {
+    let file = |path: &str, bytes: &[u8]| File {
+        path: path.into(),
+        mode: "100644".into(),
+        bytes: bytes.to_vec(),
+    };
+    let install = Install::with(vec![
+        file("SKILL.md", SKILL),
+        file(".DS_Store", b"shipped"),
+        file("scripts/__pycache__/check.pyc", b"shipped"),
+    ]);
+    assert!(install.still_placed());
+    fs::write(install.root.join("scripts/.DS_Store"), b"added").unwrap();
+    assert!(install.still_placed());
+}
+
+#[test]
+fn without_readable_modes_the_bytes_decide() {
+    let install = Install::with(vec![File {
+        path: "SKILL.md".into(),
+        mode: "100644".into(),
+        bytes: SKILL.to_vec(),
+    }]);
+    let marker = Marker::Github(install.marker.clone());
+    let verify = || verify_content(&install.root, &marker, Modes::Unknown, |_, _| false);
+    assert_eq!(verify(), Some(()));
+    fs::write(install.root.join("SKILL.md"), b"changed\n").unwrap();
     assert_eq!(verify(), None);
 }

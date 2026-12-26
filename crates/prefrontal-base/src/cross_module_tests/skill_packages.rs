@@ -50,15 +50,25 @@ async fn an_install_update_block_and_removal_reach_the_folder() {
     consumer.read_install_target().await.unwrap();
     assert!(computer.text().ends_with("Version 1.0.0\n"));
 
-    fs::write(computer.folder().join("left-over.md"), b"old\n").unwrap();
+    // An update waits while a file of the person's lies in the folder.
+    let own_file = computer.folder().join("mine.md");
+    fs::write(&own_file, b"mine\n").unwrap();
     *wire.0.lock().unwrap() = target(&[&next], 2, json!([]));
     consumer.read_install_target().await.unwrap();
+    assert!(computer.text().ends_with("Version 1.0.0\n"));
+    let installed = consumer.installed_packages();
+    let failure = installed.skill_placement_failure(PACKAGE).unwrap();
+    assert_eq!(failure.code, "skill_placement_conflict");
+    assert_eq!(failure.detail["reason"], "folder_changed");
+
+    fs::remove_file(own_file).unwrap();
+    consumer.read_install_target().await.unwrap();
+    assert!(consumer
+        .installed_packages()
+        .skill_placement_failure(PACKAGE)
+        .is_none());
     assert_eq!(computer.text(), SKILL);
     assert!(computer.folder().join("notes.md").is_file());
-    assert!(
-        !computer.folder().join("left-over.md").exists(),
-        "an update replaces the whole folder"
-    );
 
     // Withdrawn stays; a revoked version loses its folder while it's still locked.
     for (state, stays) in [("withdrawn", true), ("revoked", false)] {

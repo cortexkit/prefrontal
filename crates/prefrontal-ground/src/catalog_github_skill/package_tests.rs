@@ -112,6 +112,35 @@ fn a_package_leaves_a_reference_folder_that_nothing_here_installed() {
     assert_eq!(computer.text(), "from GitHub");
 }
 
+/// Someone starts a skill of their own from a copy of an installed one. The copy says it is
+/// the installed skill, but that skill's folder has another name.
+#[test]
+fn a_package_leaves_a_copy_of_an_installed_skill_under_another_name() {
+    let computer = Computer::new("skill-package-copied-installed");
+    let other = "github:example/demo#other-check";
+    let github = Wanted::Github(computer.github(other, "from GitHub"));
+    assert!(computer.pass(std::slice::from_ref(&github)).is_empty());
+    let source = computer.skills().join("other-check");
+    fs::create_dir(computer.folder()).unwrap();
+    for file in ["SKILL.md", MARKER] {
+        fs::copy(source.join(file), computer.folder().join(file)).unwrap();
+    }
+
+    let wanted = [computer.wanted(&computer.simple("1.0.0")), github];
+    // The copy is safe from the start, not only once it was edited.
+    for own_file in [None, Some(computer.folder().join("mine.md"))] {
+        if let Some(own_file) = &own_file {
+            fs::write(own_file, "mine").unwrap();
+        }
+        let failures = computer.pass(&wanted);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert_eq!(failures[PACKAGE].code, "skill_placement_conflict");
+        assert_eq!(computer.text(), "from GitHub");
+        assert!(own_file.is_none_or(|own_file| own_file.is_file()));
+        assert!(source.join("SKILL.md").is_file());
+    }
+}
+
 /// Someone copied a package's folder over the one of a GitHub skill. Both markers lie in it
 /// now, and neither source can claim what the folder holds.
 #[test]
@@ -307,6 +336,72 @@ fn a_folder_someone_puts_in_place_during_an_update_is_given_back() {
     assert!(read_marker(&folder).is_none());
     assert_eq!(failures.len(), 1, "{failures:?}");
     assert_eq!(failures[PACKAGE].code, "skill_placement_conflict");
+    assert!(computer.others().is_empty(), "no staged copy stays behind");
+}
+
+#[test]
+fn a_placed_folder_someone_changed_is_neither_replaced_nor_removed() {
+    let computer = Computer::new("skill-package-changed");
+    let old = computer.wanted(&computer.simple("1.0.0"));
+    let new = computer.wanted(&computer.simple("2.0.0"));
+    let github = Wanted::Github(computer.github(REFERENCE, "from GitHub"));
+    let own_file = computer.folder().join("references/mine.md");
+    let record = computer.scratch.join("data/placed/folder-check");
+    assert!(computer.pass(&[old]).is_empty());
+    fs::create_dir(own_file.parent().unwrap()).unwrap();
+    fs::write(&own_file, "mine").unwrap();
+
+    let failures = computer.pass(std::slice::from_ref(&new));
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[PACKAGE].code, "skill_placement_conflict");
+    assert_eq!(failures[PACKAGE].detail["reason"], "folder_changed");
+    assert!(computer.text().ends_with("Version 1.0.0\n"));
+    assert!(own_file.is_file());
+    assert!(computer.others().is_empty(), "no staged copy stays behind");
+
+    // Without the change the update goes on by itself.
+    fs::remove_dir_all(own_file.parent().unwrap()).unwrap();
+    assert!(computer.pass(&[new]).is_empty());
+    assert!(computer.text().ends_with("Version 2.0.0\n"));
+
+    // Nor does another skill get the folder when the package goes.
+    fs::write(computer.folder().join("SKILL.md"), "edited").unwrap();
+    let failures = computer.pass(&[github]);
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[REFERENCE].code, "skill_placement_conflict");
+    assert_eq!(computer.text(), "edited");
+    assert!(!record.exists(), "the folder is no longer Prefrontal's");
+}
+
+#[test]
+fn a_changed_folder_of_a_removed_skill_stays_without_a_report() {
+    let computer = Computer::new("skill-package-changed-removed");
+    assert!(computer
+        .pass(&[computer.wanted(&computer.simple("1.0.0"))])
+        .is_empty());
+    let own_file = computer.folder().join("mine.md");
+    fs::write(&own_file, "mine").unwrap();
+    assert!(computer.pass(&[]).is_empty());
+    assert!(own_file.is_file());
+    assert!(!computer.sources.has_placement_records());
+}
+
+#[test]
+fn a_file_someone_adds_during_an_update_is_given_back() {
+    let computer = Computer::new("skill-package-changed-midway");
+    let old = computer.wanted(&computer.simple("1.0.0"));
+    let new = computer.wanted(&computer.simple("2.0.0"));
+    assert!(computer.pass(&[old]).is_empty());
+    let own_file = computer.folder().join("mine.md");
+    set_before_exchange_hook_for_test({
+        let own_file = own_file.clone();
+        move || fs::write(own_file, "mine").unwrap()
+    });
+
+    let failures = computer.pass(&[new]);
+    assert_eq!(failures[PACKAGE].code, "skill_placement_conflict");
+    assert!(own_file.is_file());
+    assert!(computer.text().ends_with("Version 1.0.0\n"));
     assert!(computer.others().is_empty(), "no staged copy stays behind");
 }
 

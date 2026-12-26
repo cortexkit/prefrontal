@@ -620,6 +620,14 @@ fn folder_unusable(mut refusal: CatalogRefusal, reason: &str) -> CatalogRefusal 
     refusal
 }
 
+/// The folder in the way is one Prefrontal placed, but someone changed its files.
+fn folder_changed(mut refusal: CatalogRefusal) -> CatalogRefusal {
+    // TODO(ALF): confirm this wording.
+    refusal.message = "Someone changed this skill's folder in ~/.agents/skills after Prefrontal placed it, so it was left alone and the installed version wasn't placed. To get that version, move the folder somewhere else.".into();
+    refusal.detail["reason"] = json!("folder_changed");
+    refusal
+}
+
 pub fn notice(error: &CatalogRefusal) {
     if error.code == REPLACED {
         tracing::info!(detail = %error.detail, "a skill package took the folder of a GitHub skill");

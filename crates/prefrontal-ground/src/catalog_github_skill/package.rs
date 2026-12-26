@@ -162,6 +162,10 @@ impl Wanted {
         super::folder_unusable(self.refusal(super::FOLDER_UNUSABLE), reason)
     }
 
+    pub(super) fn folder_changed(&self) -> CatalogRefusal {
+        super::folder_changed(self.refusal(super::CONFLICT))
+    }
+
     pub(super) fn refusal(&self, code: &str) -> CatalogRefusal {
         match self {
             Self::Github(entry) => super::refusal(entry, code),

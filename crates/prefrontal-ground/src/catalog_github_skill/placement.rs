@@ -383,8 +383,10 @@ impl Sources {
                 continue;
             }
             let result = (|| {
-                if read_marker(&target).as_ref() == Some(&marker) {
-                    let _backup = move_owned(&target, aside(&skills)?, &marker)?;
+                // A folder someone changed is theirs from now on, so only the
+                // record goes.
+                if self.still_placed(&target, &marker) {
+                    let _backup = move_owned(self, &target, aside(&skills)?, &marker)?;
                 }
                 fs::remove_file(&record)
             })();
@@ -422,7 +424,11 @@ impl Sources {
         let recorded = read_record(&record);
         let existing = match fs::symlink_metadata(&target) {
             Ok(_) => {
-                let marker = read_marker(&target).ok_or_else(conflict)?;
+                // Someone can copy a placed folder to another name, marker and
+                // all, to write a skill of their own from it.
+                let marker = read_marker(&target)
+                    .filter(|marker| marker.folder() == entry.folder())
+                    .ok_or_else(conflict)?;
                 let ours = marker.name() == entry.name()
                     || released.get(entry.folder()) == Some(&marker)
                     || matches!((entry, &marker), (Wanted::Package(_), Marker::Github(_))
@@ -454,6 +460,14 @@ impl Sources {
                 (marker, bundle)
             }
         };
+        // This comes after the files are at hand: hosts without executable bits
+        // need the receipt saved with them.
+        if existing
+            .as_ref()
+            .is_some_and(|marker| !self.still_placed(&target, marker))
+        {
+            return Err(entry.folder_changed());
+        }
         let staged = staging(skills).map_err(|error| {
             // This error adds the path of the new folder to the system's words.
             let error = error.to_string();
@@ -461,7 +475,7 @@ impl Sources {
             entry.folder_unusable(reason)
         })?;
         install_bundle(
-            skills,
+            self,
             &staged,
             &target,
             &marker,
@@ -514,7 +528,7 @@ fn remove_abandoned(skills: &Path) {
 }
 
 fn install_bundle(
-    skills: &Path,
+    sources: &Sources,
     staged: &tempfile::TempDir,
     target: &Path,
     marker: &Marker,
@@ -529,12 +543,13 @@ fn install_bundle(
     receipt.write_all(&bytes)?;
 
     let swapped = match existing {
-        Some(old) => swap_owned(staged.path(), target, old)?,
+        Some(old) => swap_owned(sources, staged.path(), target, old)?,
         None => false,
     };
     if !swapped {
+        let skills = target.parent().ok_or_else(invalid)?;
         let backup = existing
-            .map(|old| move_owned(target, aside(skills)?, old))
+            .map(|old| move_owned(sources, target, aside(skills)?, old))
             .transpose()?;
         if let Err(error) = rename_exclusive(staged.path(), target) {
             if let Some(backup) = backup {
@@ -570,7 +585,7 @@ fn run_before_exchange_hook_for_test() {
 /// Exchange the staged folder with the old one in a single step, so that a crash
 /// leaves one or the other. `false` when this system can't: the caller then moves
 /// the old folder aside first, and the next pass repairs a crash in between.
-fn swap_owned(staged: &Path, target: &Path, old: &Marker) -> io::Result<bool> {
+fn swap_owned(sources: &Sources, staged: &Path, target: &Path, old: &Marker) -> io::Result<bool> {
     if read_marker(target).as_ref() != Some(old) {
         return Err(invalid());
     }
@@ -579,10 +594,10 @@ fn swap_owned(staged: &Path, target: &Path, old: &Marker) -> io::Result<bool> {
     if exchange(staged, target).is_err() {
         return Ok(false);
     }
-    if read_marker(staged).as_ref() == Some(old) {
+    if sources.still_placed(staged, old) {
         return Ok(true);
     }
-    // Someone replaced the folder in the meantime. Give theirs back.
+    // Someone replaced or changed the folder in the meantime. Give theirs back.
     exchange(staged, target)?;
     Err(invalid())
 }
@@ -604,6 +619,7 @@ fn replace_damaged(content: &Path, staged: &Path, path: &Path) -> io::Result<()>
 }
 
 fn move_owned(
+    sources: &Sources,
     target: &Path,
     backup: tempfile::TempDir,
     marker: &Marker,
@@ -612,7 +628,7 @@ fn move_owned(
         return Err(invalid());
     }
     fs::rename(target, backup.path().join("skill"))?;
-    if read_marker(&backup.path().join("skill")).as_ref() != Some(marker) {
+    if !sources.still_placed(&backup.path().join("skill"), marker) {
         restore(target, backup);
         return Err(invalid());
     }
