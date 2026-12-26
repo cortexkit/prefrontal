@@ -242,6 +242,9 @@ async fn handle_knowhow(
         } else {
             Vec::new()
         };
+        if let Some(resolved) = &resolved {
+            entries.extend(resolved.catalog_guides(&state.manager, None).await);
+        }
         if let Some(agent) = agent.as_deref() {
             entries.extend(
                 ability_skills(state, agent, &projection)

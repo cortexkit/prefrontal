@@ -226,6 +226,95 @@ async fn plugin_row_ids_never_fall_back_to_local_names_and_regrant_reuses_the_ch
     assert_eq!(reads.get(), 1);
 }
 
+/// An MCP server that the person added has no package with skill files, so its
+/// listing names no guide. What the Fonso reads is written from the tools that
+/// Service Connections serves for it.
+#[tokio::test]
+async fn a_server_the_person_added_is_explained_by_its_own_tools() {
+    use prefrontal_core_module::agent_configuration::test_support::{
+        use_head_tools_port, PlexusPluginCatalog,
+    };
+    use prefrontal_core_store::runner_head::RunnerHeadBinding;
+
+    const PACKAGE: &str = "@local/plugin-example";
+    const TAG: &str = "plugin:local.example/v1";
+    const GUIDE: &str = "tool-plugin-local-example-v1";
+    let recorded = plugin_codemode_v2_catalog()["reply"].to_string();
+    let reply = serde_json::from_str(&recorded.replace("plugin:cortexkit.notion/v1", TAG)).unwrap();
+    let mut fixture = Fixture::new();
+    let plexus = PlexusPluginCatalog::new(reply);
+    let mut manager = (*fixture.state.manager).clone();
+    use_head_tools_port(&mut manager, plexus.clone());
+    fixture.state.manager = Arc::new(manager);
+    let store = &fixture.state.store;
+    store
+        .register_head_session_scope(&fixture.agent_id, 1)
+        .unwrap();
+    store
+        .record_typed_runner_head_plan_mode(
+            &RunnerHeadBinding {
+                agent_id: fixture.agent_id.clone(),
+                runner_module: "runner".into(),
+                harness: "opencode".into(),
+                native_session: fixture.route.session.clone(),
+                project_root: fixture.route.route_origin_path.to_string_lossy().into(),
+                model: json!({}),
+                plan: json!({"system_text_items":[]}),
+                plan_identity: "initial".into(),
+                host_started_at_ms: None,
+                adopted_at_ms: None,
+            },
+            false,
+            1,
+        )
+        .unwrap();
+    let listing = Rc::new(std::cell::RefCell::new(Ok(plugin_listing(Vec::new()))));
+    let on = Rc::new(Cell::new(true));
+    let (served, granted) = (listing.clone(), on.clone());
+    let _plugins = use_plugin_fixture(move |request| {
+        let state = if granted.get() { "granted" } else { "none" };
+        match request["method"].as_str() {
+            Some("plugin_access.list") => Ok(json!({"result":{"plugins":[
+                {"package": PACKAGE, "tag": TAG, "state": state}
+            ]}})),
+            Some("plugin_access.get") => Ok(json!({"result":{"state": state}})),
+            Some("plugin_skills.list") => served.borrow().clone(),
+            _ => panic!("unexpected plugin request: {request}"),
+        }
+    });
+
+    let text = response(fixture.get(GUIDE).await)["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(text.starts_with("# "), "{text}");
+    assert!(text.contains("\n## "), "the guide names no tool: {text}");
+    let found = response(fixture.request("search", json!({"query": GUIDE})).await);
+    assert!(
+        found["structuredContent"]["ids"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(GUIDE)),
+        "{found}"
+    );
+    let reads = plexus.reads.lock().unwrap().len();
+    assert_eq!(reads, 2, "one read for the guide and one for the search");
+
+    // A listing that couldn't be read may hide the plugin's own guide.
+    let mut hidden = plugin_listing(Vec::new());
+    hidden["result"]["unavailable_sources"] = json!([
+        {"kind": "plugin_package", "package": PACKAGE, "reason_code": "fixture"}
+    ]);
+    for unread in [Ok(hidden), Err("fixture listing unavailable".to_owned())] {
+        *listing.borrow_mut() = unread;
+        skill_refusal(fixture.get(GUIDE).await, "skill_source_unavailable");
+    }
+    *listing.borrow_mut() = Ok(plugin_listing(Vec::new()));
+    on.set(false);
+    skill_refusal(fixture.get(GUIDE).await, "skill_source_unavailable");
+    assert_eq!(plexus.reads.lock().unwrap().len(), reads);
+}
+
 #[tokio::test]
 async fn ranking_is_fenced_by_plugin_invalidation_but_not_by_local_observation() {
     use prefrontal_test_support::NATIVE_USER_HOME_ENV;

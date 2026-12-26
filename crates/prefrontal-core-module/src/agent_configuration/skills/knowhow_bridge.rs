@@ -1,9 +1,12 @@
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use prefrontal_base::catalog_install::InstalledPackages;
+use prefrontal_base::fetch_plan::head_selection::capability_knowhow_id;
+use prefrontal_base::knowhow::{tool_skills::granted_plugin_skills, Skill};
 use prefrontal_base::skill_inventory::{Inventory, Location, Lookup};
 use subc_protocol::ErrorBody;
 
+use super::skills::ResolvedSkills;
 use super::{choices, knowhow_persona, refusal, store_refusal, ManagerRuntime};
 use crate::{plugin_access, plugin_skills};
 
@@ -32,6 +35,8 @@ pub fn knowhow_refusal(code: &str) -> ErrorBody {
 pub struct KnowhowInventory {
     inventory: Inventory,
     snapshot: plugin_skills::Snapshot,
+    /// See `ResolvedSkills::catalog_guides`.
+    catalog_guides: BTreeSet<String>,
     agent: String,
     generation: u64,
 }
@@ -45,10 +50,11 @@ impl KnowhowInventory {
         installed: &InstalledPackages,
     ) -> Result<Self, ErrorBody> {
         let generation = plugin_access::generation(agent);
-        let (inventory, snapshot) = resolve(manager, agent, root, installed, None).await?;
+        let (resolved, snapshot) = resolve(manager, agent, root, installed, None).await?;
         Ok(Self {
-            inventory,
+            inventory: resolved.inventory,
             snapshot,
+            catalog_guides: resolved.catalog_guides,
             agent: agent.into(),
             generation,
         })
@@ -64,6 +70,28 @@ impl KnowhowInventory {
             return Err(knowhow_refusal("skill_inventory_stale"));
         }
         check_residence(manager, &self.agent)
+    }
+
+    /// The guides of plugins that have none among their skills, written from the
+    /// tools that Service Connections serves for them. `id` narrows the read to one.
+    pub async fn catalog_guides(&self, manager: &ManagerRuntime, id: Option<&str>) -> Vec<Skill> {
+        let tags: BTreeSet<_> = self
+            .catalog_guides
+            .iter()
+            .filter(|tag| id.is_none_or(|id| capability_knowhow_id(tag) == id))
+            .cloned()
+            .collect();
+        if tags.is_empty() {
+            return Vec::new();
+        }
+        match manager.plugin_tool_catalog(&self.agent, &tags).await {
+            Ok(catalog) => granted_plugin_skills(&catalog, &tags).0,
+            Err(reason) => {
+                tracing::warn!(agent = %self.agent, ?tags, %reason,
+                    "knowhow left out plugin guides: the plugin tool catalog could not be read");
+                Vec::new()
+            }
+        }
     }
 
     pub async fn read_plugin(
@@ -84,12 +112,12 @@ impl KnowhowInventory {
         let file = manager
             .plugin_skills()
             .read_visible(&self.snapshot, producer_id, path, |fresh| async move {
-                let Ok((inventory, _)) =
+                let Ok((fresh, _)) =
                     resolve(manager, &self.agent, root, installed, Some(fresh)).await
                 else {
                     return false;
                 };
-                matches!(inventory.lookup(row_id), Lookup::Visible(row)
+                matches!(fresh.inventory.lookup(row_id), Lookup::Visible(row)
                     if matches!(row.location, Some(Location::Plugin { .. })))
             })
             .await?;
@@ -115,7 +143,7 @@ async fn resolve(
     root: Option<&Path>,
     installed: &InstalledPackages,
     snapshot: Option<plugin_skills::Snapshot>,
-) -> Result<(Inventory, plugin_skills::Snapshot), ErrorBody> {
+) -> Result<(ResolvedSkills, plugin_skills::Snapshot), ErrorBody> {
     check_residence(manager, id)?;
     let stored = manager
         .store
@@ -135,7 +163,7 @@ async fn resolve(
             fallback.as_deref()
         }
     };
-    let (resolved, snapshot) = manager
+    Ok(manager
         .resolved_skills_with_snapshot(
             &agent,
             root,
@@ -144,6 +172,5 @@ async fn resolve(
             choices(&configured.persona, &stored),
             snapshot,
         )
-        .await;
-    Ok((resolved.inventory, snapshot))
+        .await)
 }

@@ -399,6 +399,7 @@ pub struct Inventory {
     aliases: BTreeMap<String, RowId>,
     legacy: BTreeMap<LegacyKey, RowId>,
     reserved_guides: BTreeSet<String>,
+    catalog_guides: BTreeSet<String>,
     catalog_pins: Vec<RowId>,
 }
 
@@ -432,6 +433,7 @@ impl Inventory {
         match self.alias_owner(key) {
             Some(row) if row.visible() => Lookup::Visible(row),
             Some(_) => Lookup::Off,
+            None if self.catalog_guides.contains(key) => Lookup::NotFound,
             None if is_row_id_key(key)
                 || key.starts_with("github:")
                 || package_id(key).is_some()
@@ -442,6 +444,13 @@ impl Inventory {
             }
             None => Lookup::NotFound,
         }
+    }
+
+    /// Let these guide ids be answered from a provider's tool catalog. Their
+    /// plugins are on for the Fonso and have no guide among their skills, so
+    /// the catalog's text stands in for no other.
+    pub fn allow_catalog_guides(&mut self, ids: BTreeSet<String>) {
+        self.catalog_guides = ids;
     }
 
     pub fn verified_legacy_row(&self, key: &LegacyKey) -> Option<&SkillRow> {
@@ -1444,6 +1453,7 @@ pub fn resolve(inputs: InventoryInputs) -> Inventory {
         aliases,
         legacy,
         reserved_guides,
+        catalog_guides: BTreeSet::new(),
         catalog_pins,
     }
 }

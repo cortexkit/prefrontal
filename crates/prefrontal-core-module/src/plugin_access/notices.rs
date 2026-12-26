@@ -2,7 +2,6 @@
 //! or off for it, from Service Connections' `plugin_access_changed` event.
 
 use std::collections::BTreeSet;
-use std::path::Path;
 
 use cortexkit_role_agent_inbox::post::Attention;
 use cortexkit_role_tool_provider::plugin_package_for_tag;
@@ -272,24 +271,11 @@ impl ManagerRuntime {
         else {
             return Ok(PluginOffer::NoTools);
         };
-        let binding = self
-            .store
-            .runner_head_binding(agent)
-            .map_err(store_retry)?
-            .ok_or_else(|| {
-                ReadFailure::Retry(
-                    "cannot read plugin catalog without a runner head binding".into(),
-                )
-            })?;
-        let scope = prefrontal_base::codemode_scope::head_preflight_scope(&self.store, agent)
-            .map_err(ReadFailure::Retry)?;
         let tags = BTreeSet::from([tag.clone()]);
         let manifest = self
-            .core_ctx
-            .head_tools
-            .plugin_catalog(Path::new(&binding.project_root), &scope, &tags)
+            .plugin_tool_catalog(agent, &tags)
             .await
-            .map_err(|error| ReadFailure::Retry(error.message))?;
+            .map_err(ReadFailure::Retry)?;
         if !has_plugin_program_tool(&manifest, &tag) {
             return Ok(PluginOffer::NoTools);
         }

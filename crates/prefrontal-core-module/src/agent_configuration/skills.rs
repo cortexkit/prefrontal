@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use prefrontal_base::catalog_blob::BlobCache;
 use prefrontal_base::catalog_generation::{package_marker, CatalogPin, PackageKind, SkillMarker};
 use prefrontal_base::catalog_install::InstalledPackages;
+use prefrontal_base::fetch_plan::head_selection::capability_knowhow_id;
 use prefrontal_base::knowhow;
 use prefrontal_base::skill_inventory::{
     self, FileScope, FileSkill, GithubReference, GuideKey, Inventory, InventoryInputs,
@@ -382,6 +383,10 @@ pub(super) struct ResolvedSkills {
     /// The plugin list the inventory was made from. A reader that also shows
     /// the plugins uses this one, so the two can't disagree.
     pub plugins: Result<Vec<Plugin>, String>,
+    /// The capability tags of plugins that are on and whose guide only the tool
+    /// catalog has. An MCP server that the person added is such a plugin: it has
+    /// no package with skill files.
+    pub catalog_guides: BTreeSet<String>,
 }
 
 impl ManagerRuntime {
@@ -472,12 +477,30 @@ impl ManagerRuntime {
             }
             _ => UnreadPlugins::All,
         });
+        let catalog_guides: BTreeSet<_> = match (&unread_plugins, &tags) {
+            (Some(unread), Ok(tags)) => tags
+                .iter()
+                .filter(|tag| {
+                    cortexkit_role_tool_provider::plugin_package_for_tag(tag).is_some_and(
+                        |package| {
+                            !unread.may_hide(&package)
+                                && !snapshot
+                                    .skills
+                                    .iter()
+                                    .any(|skill| skill.guide && skill.source.package == package)
+                        },
+                    )
+                })
+                .cloned()
+                .collect(),
+            _ => BTreeSet::new(),
+        };
         let guide_keys = tags
             .unwrap_or_default()
             .into_iter()
             .filter_map(|tag| {
                 let package = cortexkit_role_tool_provider::plugin_package_for_tag(&tag)?;
-                let id = prefrontal_base::fetch_plan::head_selection::capability_knowhow_id(&tag);
+                let id = capability_knowhow_id(&tag);
                 let tag = id.strip_prefix("tool-plugin-")?.to_owned();
                 Some(GuideKey { tag, package })
             })
@@ -487,16 +510,24 @@ impl ManagerRuntime {
         } else {
             PluginListing::Unavailable
         };
+        let mut inventory = resolve(
+            Some(agent),
+            local,
+            packages,
+            lists,
+            items,
+            listing,
+            guide_keys,
+        );
+        inventory.allow_catalog_guides(
+            catalog_guides
+                .iter()
+                .map(|tag| capability_knowhow_id(tag))
+                .collect(),
+        );
         let resolved = ResolvedSkills {
-            inventory: resolve(
-                Some(agent),
-                local,
-                packages,
-                lists,
-                items,
-                listing,
-                guide_keys,
-            ),
+            inventory,
+            catalog_guides,
             unread_plugins,
             plugins,
         };

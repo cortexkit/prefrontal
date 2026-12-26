@@ -61,7 +61,14 @@ pub(super) async fn get(
             ));
         }
         Lookup::SourceUnavailable => return Some(unavailable()),
-        Lookup::NotFound => return reserved.then(|| unavailable()),
+        Lookup::NotFound if reserved => {
+            let guide = resolved
+                .catalog_guides(&state.manager, Some(id))
+                .await
+                .pop();
+            return Some(guide.map_or_else(unavailable, |guide| skill_text(guide.body)));
+        }
+        Lookup::NotFound => return None,
     };
     Some(match row.location.as_ref() {
         Some(Location::File { .. }) => match knowhow::read_resolved_file(row) {

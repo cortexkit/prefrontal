@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use cortexkit_role_tool_provider::plugin_package_for_tag;
 use futures_util::stream::{self, StreamExt, TryStreamExt};
+use prefrontal_base::fetch_plan::preflight::Manifest;
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use subc_client_rs::CallOptions;
@@ -155,6 +156,26 @@ impl ManagerRuntime {
             connection_file: self.connection_file(),
             catalog_consumer: self.catalog_consumer(),
         }
+    }
+
+    /// The tools and guides that Service Connections serves `agent` for its
+    /// plugins `tags`, read on the Fonso's own head scope.
+    pub(crate) async fn plugin_tool_catalog(
+        &self,
+        agent: &str,
+        tags: &BTreeSet<String>,
+    ) -> Result<Manifest, String> {
+        let binding = self
+            .store
+            .runner_head_binding(agent)
+            .map_err(|error| error.to_string())?
+            .ok_or("cannot read plugin catalog without a runner head binding")?;
+        let scope = prefrontal_base::codemode_scope::head_preflight_scope(&self.store, agent)?;
+        self.core_ctx
+            .head_tools
+            .plugin_catalog(Path::new(&binding.project_root), &scope, tags)
+            .await
+            .map_err(|error| error.message)
     }
 }
 
