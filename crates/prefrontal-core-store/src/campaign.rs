@@ -2892,6 +2892,16 @@ impl AlfonsoCoreStore {
             if !has_result {
                 return Err(invariant("spec mint park requires a final aggregator result"));
             }
+            // Callers end a validation-only campaign before they get here. Whichever of
+            // them misses that, a campaign fired only for its review never starts work.
+            let validation_only: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM spec_validation WHERE consult_id=?1 AND validation_only!=0)",
+                params![input.campaign_id],
+                |row| row.get(0),
+            )?;
+            if validation_only {
+                return Err(invariant("a validation-only spec campaign cannot mint"));
+            }
             if let Some(attempt_id) = attempt_id {
                 let replied = tx.execute(
                     "UPDATE llm_attempt SET state='replied',result_ref='campaign.slice_plan_json',
@@ -3056,7 +3066,7 @@ impl AlfonsoCoreStore {
                 params![next_round, now, campaign.campaign_id, campaign.phase.token(), campaign.phase_epoch, campaign.lease_generation],
             )?;
             if changed != 1 { return Ok(false); }
-            crate::ask::record_spec_convergence_ask_conn(&tx, ask, decision_round)?;
+            crate::ask::ask_spec_owner_about_plan_conn(&tx, ask, decision_round, now)?;
             let plan_json = serde_json::to_string(plan).map_err(|error| invariant(error.to_string()))?;
             let follower = tx.execute(
                 "UPDATE campaign SET phase='fanout',round_cursor=?1,phase_epoch=phase_epoch+1,
@@ -3729,6 +3739,20 @@ mod tests {
             .unwrap();
 
         let marked_campaign = store.get_campaign(marked).unwrap().unwrap();
+        let error = store
+            .park_spec_mint_pending(&ParkSpecMintPendingInput {
+                campaign_id: marked.into(),
+                expected_generation: marked_campaign.lease_generation,
+                expected_phase_epoch: marked_campaign.phase_epoch,
+                slice_plan_json: "{}".into(),
+                now: 101,
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("validation-only"), "{error}");
+        assert_eq!(
+            store.get_consult(marked).unwrap().unwrap().phase,
+            LifecyclePhase::Synthesize
+        );
         assert_eq!(
             store
                 .transition_campaign(

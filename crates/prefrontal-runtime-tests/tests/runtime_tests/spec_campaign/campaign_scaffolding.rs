@@ -33960,6 +33960,7 @@ Read the following references.
     include!("spec/registry_outage_tests.rs");
     include!("spec/citation_prose_tests.rs");
     include!("spec/first_commit_tests.rs");
+    include!("spec/plan_gate_tests.rs");
 
     /// Drive one sent spec member through the due-attempt driver after Broca ended its run
     /// with `error`, the way the consult loop meets it live.

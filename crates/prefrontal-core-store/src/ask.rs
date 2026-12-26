@@ -1158,6 +1158,68 @@ pub(crate) fn record_spec_convergence_ask_conn(
     Ok(request)
 }
 
+/// Ask a campaign's owner about the slice plan of a round. A question already closed
+/// under this id was about another plan of the same round, so it is opened again as a
+/// new revision with its own wake; the earlier answer stays in the decision ledger.
+/// Handing back the closed question would let that answer decide on the new plan.
+pub(crate) fn ask_spec_owner_about_plan_conn(
+    conn: &Connection,
+    input: &RecordAskInput,
+    round: i64,
+    at: i64,
+) -> rusqlite::Result<AskRequest> {
+    let existing = record_spec_convergence_ask_conn(conn, input, round)?;
+    if existing.answered_at.is_none()
+        && existing.canceled_at.is_none()
+        && existing.auto_proceeded_at.is_none()
+        && existing.consumed_at.is_none()
+    {
+        return Ok(existing);
+    }
+    let extras = ask_extras_for_mutation_conn(conn, &existing.request_id)?.unwrap_or_default();
+    let mut revisions = extras.revisions;
+    revisions.push(AskRevision {
+        revision: extras.revision,
+        question: existing.question,
+        options: existing.options,
+        default_decision: existing.default_decision,
+        superseded_at_ms: at,
+        title: None,
+        questions: None,
+    });
+    conn.execute(
+        "UPDATE ask_requests SET
+           answer = NULL, answer_artifact_ids_json = NULL, answered_at = NULL, answered_by = NULL,
+           answered_revision = NULL, answer_channel = NULL, resolution_at = NULL, resolution = NULL,
+           delivered_at = NULL, consumed_at = NULL, canceled_at = NULL, auto_proceeded_at = NULL,
+           asked_at = ?2, updated_at = ?2, revision = revision + 1, revisions_json = ?3
+         WHERE request_id = ?1",
+        params![
+            existing.request_id,
+            at,
+            serde_json::to_string(&revisions).map_err(json_err)?
+        ],
+    )?;
+    // The schema keeps the text of a closed question fixed, so it changes only now.
+    conn.execute(
+        "UPDATE ask_requests SET question = ?2, context = ?3, options_json = ?4,
+           default_decision = ?5, silence_policy_json = ?6
+         WHERE request_id = ?1",
+        params![
+            existing.request_id,
+            repair_double_escaped_newlines(&input.question),
+            repaired_prose(&input.context),
+            to_json(&input.options)?,
+            repaired_prose(&input.default_decision),
+            to_json(&input.silence_policy)?,
+        ],
+    )?;
+    let request =
+        get_ask_conn(conn, &existing.request_id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    crate::inbox::record_ask_wake_conn(conn, &request, at, false)?;
+    Ok(request)
+}
+
 fn heartbeat_owner_lease_conn(
     conn: &Connection,
     owner_instance_id: &str,

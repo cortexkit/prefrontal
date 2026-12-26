@@ -44,6 +44,7 @@ pub const ROWS: &[FamilyRow] = &[
             "task_lifecycle::runtime::task_lifecycle_wake_parent_for_ask_op",
             "prefrontal_core_store::ask::record_campaign_ask_wake_conn",
             "prefrontal_core_store::ask::AlfonsoCoreStore::reopen_campaign_ask (a reopened ask's new wake, keyed by its new revision)",
+            "prefrontal_core_store::ask::ask_spec_owner_about_plan_conn (the wake of a question reopened for another plan, keyed by its new revision)",
         ],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[

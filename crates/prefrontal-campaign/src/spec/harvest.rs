@@ -1311,17 +1311,14 @@ impl CampaignService {
             "spec_path_warnings": [],
             "rejection_reasons": [],
         });
-        // The round's record names every seat whose provider refused the input, and the
-        // model the slot moved to, so a reader sees why the panel changed.
-        let refusals =
-            crate::spec::panel_carry::seat_refusals(&snapshot.attempts, snapshot.consult.round);
-        if !refusals.is_empty() {
-            validation[crate::spec::panel_carry::SEAT_REFUSALS_KEY] = json!(refusals);
-        }
         let mut valid_plan = false;
         let mut plan_json = Value::Null;
         if let Some(plan) = classified_plan {
-            let existing_crates = existing_crate_directories(&snapshot.consult.caller_directory);
+            // The plan names crates from the top of the campaign's checkout, where mint
+            // looks for them too. The caller's folder can be in another repository.
+            let existing_crates = existing_crate_directories(
+                &prefrontal_base::worktree::checkout_top(&snapshot.consult.repository_root()),
+            );
             let result =
                 validate_slice_plan_against_spec_and_crates_with_execution_and_append_only_files(
                     plan,
@@ -1370,6 +1367,14 @@ impl CampaignService {
                 });
                 counts.increment(SpecFindingCategory::ScopeHonesty, true);
             }
+        }
+        // The round's record names every seat whose provider refused the input, and the
+        // model the slot moved to, so a reader sees why the panel changed. A plan above
+        // replaced the whole validation object, so this comes after it.
+        let refusals =
+            crate::spec::panel_carry::seat_refusals(&snapshot.attempts, snapshot.consult.round);
+        if !refusals.is_empty() {
+            validation[crate::spec::panel_carry::SEAT_REFUSALS_KEY] = json!(refusals);
         }
         // Every spec round is decided by its convergence assessment (the owner
         // loop): the round is final only when the verdict is FOLD_AND_MINT.

@@ -513,7 +513,11 @@ impl CampaignService {
                     .iter()
                     .copied()
                     .max_by_key(|attempt| attempt.attempt_n)
-                    .filter(|attempt| crate::consult::runtime::attempt_billing_exhausted(attempt));
+                    // The store takes three numbered attempts, so a third refusal parks.
+                    .filter(|attempt| {
+                        attempt.attempt_n < 3
+                            && crate::consult::runtime::attempt_billing_exhausted(attempt)
+                    });
                 let prior_retries = if let Some(refused) = credit_refused {
                     if let Some(chair) = self
                         .retry_chair_after_billing(
@@ -605,21 +609,29 @@ impl CampaignService {
             return Ok(false);
         }
         if validation_only {
-            // The final aggregator row is the durable normal report for a
-            // validation-only consult. The store CAS checks that row and the
-            // marker in the same transaction before committing Synthesize → Done.
-            let outcome = ports.store().transition_campaign(
-                &campaign.campaign_id,
-                campaign.lease_generation,
-                CampaignPhase::Synthesize,
-                campaign.phase_epoch,
-                CampaignPhase::Done,
-                -1,
-                now_ms(),
-            )?;
-            return Ok(matches!(outcome, MutationOutcome::Applied));
+            return self.finish_validation_only_spec(ports.as_ref(), &campaign);
         }
         self.park_spec_mint_with_plan(ports.as_ref(), snapshot, &campaign, &plan)
+    }
+
+    /// End a validation-only campaign, with or without a usable plan. Its final
+    /// aggregator row is the durable report. The store checks that row and the stored
+    /// validation-only flag in the transaction that commits Synthesize → Done.
+    fn finish_validation_only_spec(
+        &self,
+        ports: &dyn CampaignPorts,
+        campaign: &CampaignRecord,
+    ) -> Result<bool, ManagerOpError> {
+        let outcome = ports.store().transition_campaign(
+            &campaign.campaign_id,
+            campaign.lease_generation,
+            CampaignPhase::Synthesize,
+            campaign.phase_epoch,
+            CampaignPhase::Done,
+            -1,
+            now_ms(),
+        )?;
+        Ok(matches!(outcome, MutationOutcome::Applied))
     }
 
     pub fn park_spec_mint_with_plan(
@@ -656,16 +668,7 @@ impl CampaignService {
         if validation_only {
             let campaign =
                 self.ensure_campaign_lease(ports.as_ref(), &snapshot.consult.consult_id, now_ms())?;
-            let outcome = ports.store().transition_campaign(
-                &campaign.campaign_id,
-                campaign.lease_generation,
-                CampaignPhase::Synthesize,
-                campaign.phase_epoch,
-                CampaignPhase::Done,
-                -1,
-                now_ms(),
-            )?;
-            return Ok(matches!(outcome, MutationOutcome::Applied));
+            return self.finish_validation_only_spec(ports.as_ref(), &campaign);
         }
         if slice_plan_absent_ask_is_pending(ports.store().as_ref(), &snapshot.consult.consult_id)? {
             return Ok(false);
@@ -754,7 +757,14 @@ impl CampaignService {
                 code: wire_err.code,
                 message: wire_err.message,
             })?;
-        let attempt_n = slice_plan_reask_attempts(snapshot).len() as i64 + 1;
+        // A provider's wait can put several rows under one attempt number, so count
+        // on from the highest number: the store refuses a fourth.
+        let attempt_n = slice_plan_reask_attempts(snapshot)
+            .iter()
+            .map(|attempt| attempt.attempt_n)
+            .max()
+            .unwrap_or_default()
+            + 1;
         let route_context = admitted.route_context(None);
         self.prepare_consult_attempt(
             ports.clone(),
@@ -762,7 +772,7 @@ impl CampaignService {
             ConsultPhase::Synthesize,
             snapshot.consult.round,
             SPEC_SLICE_PLAN_REASK_SUBJECT,
-            attempt_n.max(1),
+            attempt_n,
             &admitted.route_key,
             admitted.prompt_params,
             dynamic_message.as_str().to_string(),
@@ -779,7 +789,8 @@ impl CampaignService {
     /// rejection reaches the owner, and the owner ask shows both. The decision is
     /// read from durable attempt rows, so a restart neither re-asks twice (any
     /// re-ask row, settled or not, spends the one re-ask) nor skips it (no row
-    /// means no re-ask was ever prepared).
+    /// means no re-ask was ever prepared). A validation-only campaign starts no work,
+    /// so it ends here without a re-ask, like one whose plan is valid or missing.
     pub async fn recover_rejected_slice_plan(
         &self,
         ports: Arc<dyn CampaignPorts>,
@@ -788,6 +799,11 @@ impl CampaignService {
         plan: &SpecSlicePlan,
         rejection: &SlicePlanRejected,
     ) -> Result<bool, ManagerOpError> {
+        if self.ensure_spec_validation_marker(ports.as_ref(), snapshot, None)? {
+            let campaign =
+                self.ensure_campaign_lease(ports.as_ref(), &snapshot.consult.consult_id, now_ms())?;
+            return self.finish_validation_only_spec(ports.as_ref(), &campaign);
+        }
         if slice_plan_reask_in_flight(snapshot) {
             return Ok(false);
         }
@@ -1498,7 +1514,8 @@ impl CampaignService {
 
     /// Final backstop for zero-round generation and replayed synthesis/mint states.
     /// A refire fire record or an ancestor's answer is provenance, not approval of
-    /// the newly generated candidate. Reuse the owner loop, including its continue
+    /// the newly generated candidate, and an answer about one plan doesn't approve
+    /// the plan a re-ask put in its place. Reuse the owner loop, including its continue
     /// and park choices, rather than adding a second answer protocol.
     async fn hold_spec_mint_for_owner(
         &self,
@@ -1514,6 +1531,7 @@ impl CampaignService {
             return Ok(false);
         }
         let decision_round = campaign.spec_rounds_ran().saturating_sub(1).max(0);
+        let plan_digest = mint_plan_digest(plan, &document)?;
         let decisions = ports
             .store()
             .list_spec_decisions(&campaign.campaign_id)
@@ -1526,7 +1544,9 @@ impl CampaignService {
                     && decision.actor == "campaign_owner"
                     && decision.trigger.is_none()
             })
-            .is_some_and(|decision| explicit_spec_owner_mint_answer(decision, decision_round))
+            .is_some_and(|decision| {
+                explicit_spec_owner_mint_answer(decision, decision_round, &plan_digest)
+            })
         {
             return Ok(false);
         }
@@ -1575,11 +1595,18 @@ impl CampaignService {
             ),
             assessment,
         };
+        // The ledger keeps one row for equal decisions. Naming the plan gives a second
+        // question in the same round a row of its own, later than the answer to the
+        // first, which otherwise still reads as a mint under way.
+        let mut recorded = context.assessment.clone();
+        recorded
+            .unknown_fields
+            .insert(OWNER_PLAN_DIGEST_KEY.to_string(), json!(plan_digest));
         self.record_owner_loop_assessment_and_verdict(
             ports.as_ref(),
             &campaign.campaign_id,
             decision_round,
-            &context.assessment,
+            &recorded,
             now_ms(),
         )?;
         let ask = self.build_owner_loop_escalation_ask(
@@ -2764,6 +2791,18 @@ pub(super) async fn check_owner_candidate_fence_citations(
     integration_commit: Option<String>,
 ) -> Result<Option<SlicePlanRejected>, ManagerOpError> {
     // Check the fence mint will use, but leave the candidate plan as generated.
+    let plan = mint_ready_plan(plan, document)?;
+    check_mint_fence_citations(plan, document.clone(), repo_root, integration_commit)
+        .await
+        .map(|(_, rejection)| rejection)
+}
+
+/// The plan with the fences its slices get: mint writes them in one form and adds the
+/// document's append-only files.
+fn mint_ready_plan(
+    plan: &SpecSlicePlan,
+    document: &SpecDocument,
+) -> Result<SpecSlicePlan, ManagerOpError> {
     let mut plan = plan.clone();
     normalize_mint_fences(&mut plan);
     prefrontal_core::campaign::spec::include_append_only_file_fences(
@@ -2771,9 +2810,24 @@ pub(super) async fn check_owner_candidate_fence_citations(
         &document.append_only_files,
     )
     .map_err(ManagerOpError::invalid)?;
-    check_mint_fence_citations(plan, document.clone(), repo_root, integration_commit)
-        .await
-        .map(|(_, rejection)| rejection)
+    Ok(plan)
+}
+
+/// Key of the plan digest in an owner's mint answer and in the assessment recorded
+/// with a mint question.
+pub(super) const OWNER_PLAN_DIGEST_KEY: &str = "slice_plan_digest";
+
+/// Names a plan by the SHA-256 of its canonical JSON, so an owner's approval counts
+/// only for the plan the question showed. It digests the plan as mint would write it:
+/// the same candidate keeps its digest from the question to the work graph.
+pub(super) fn mint_plan_digest(
+    plan: &SpecSlicePlan,
+    document: &SpecDocument,
+) -> Result<String, ManagerOpError> {
+    let plan = serde_json::to_value(mint_ready_plan(plan, document)?)
+        .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
+    prefrontal_core::rfc8785::canonical_digest(&plan)
+        .map_err(|error| ManagerOpError::corrupt(error.to_string()))
 }
 
 async fn check_mint_fence_citations(
@@ -3262,14 +3316,17 @@ pub fn spec_slice_plan_cap_regression(
     ))
 }
 
+/// Re-asks that ended, whatever ended them: a runner that refuses the send spends the
+/// re-ask like a reply without a plan does. An account that can't pay is left out,
+/// because the driver moves that re-ask to another account once.
 pub fn slice_plan_reask_failure_count(snapshot: &ConsultSnapshot) -> u32 {
     slice_plan_reask_attempts(snapshot)
         .into_iter()
         .filter(|attempt| {
-            matches!(
+            !matches!(
                 attempt.state,
-                LlmAttemptState::Failed | LlmAttemptState::Dead
-            ) && attempt_error_code(attempt).as_deref() == Some(SLICE_PLAN_ABSENT)
+                LlmAttemptState::Prepared | LlmAttemptState::Sent | LlmAttemptState::Canceling
+            ) && !crate::consult::runtime::attempt_billing_exhausted(attempt)
         })
         .count() as u32
 }

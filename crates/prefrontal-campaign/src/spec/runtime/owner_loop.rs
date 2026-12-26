@@ -1,5 +1,6 @@
 //! Spec owner loop.
 
+use super::mint::{mint_plan_digest, OWNER_PLAN_DIGEST_KEY};
 use super::*;
 use prefrontal_core::campaign::owner_answer::{
     match_owner_option, owner_answer_words, owner_option_suffix, picked_recovery_option,
@@ -1224,7 +1225,9 @@ impl CampaignService {
                     decision_round,
                     &document,
                 )?;
-                Some((document, unresolved_cluster_ids))
+                let plan_digest =
+                    self.owner_answered_plan_digest(ports, snapshot, decision_round, &document)?;
+                Some((document, unresolved_cluster_ids, plan_digest))
             }
             _ => None,
         };
@@ -1236,14 +1239,15 @@ impl CampaignService {
             })
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?,
             OwnerLoopAnswer::FoldAndMint | OwnerLoopAnswer::MintOverCeiling => {
-                let unresolved_cluster_ids = fold_decision
+                let (unresolved_cluster_ids, plan_digest) = fold_decision
                     .as_ref()
-                    .map(|(_, ids)| ids.clone())
+                    .map(|(_, ids, digest)| (ids.clone(), digest.clone()))
                     .unwrap_or_default();
                 json!({
                     "decision": if answer == OwnerLoopAnswer::MintOverCeiling { "mint_over_ceiling" } else { "fold_and_mint" },
                     "answer":answer_text,
                     "unresolved_cluster_ids": unresolved_cluster_ids,
+                    (OWNER_PLAN_DIGEST_KEY): plan_digest,
                 })
                 .to_string()
             }
@@ -1408,7 +1412,7 @@ impl CampaignService {
                 })
             }
             OwnerLoopAnswer::FoldAndMint | OwnerLoopAnswer::MintOverCeiling => {
-                if let Some((document, _)) = fold_decision
+                if let Some((document, ..)) = fold_decision
                     .as_ref()
                     .filter(|_| answer == OwnerLoopAnswer::MintOverCeiling)
                 {
@@ -1440,6 +1444,35 @@ impl CampaignService {
             | OwnerLoopAnswer::RefireWithConsolidatingRulings
             | OwnerLoopAnswer::Park => Ok(OwnerLoopParkDrive::Waiting),
         }
+    }
+
+    /// Digest of the plan the owner's question showed. A fold resumes from the synthesis
+    /// row once there is one, and from the decision round's merge reply before that, so
+    /// the question read the same place. `None` when it said that there is no plan.
+    fn owner_answered_plan_digest(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+        decision_round: i64,
+        document: &SpecDocument,
+    ) -> Result<Option<String>, ManagerOpError> {
+        let reply = match snapshot.synthesis_result.as_ref() {
+            Some(result) => Some(result.result_json.clone()),
+            None => ports
+                .store()
+                .list_spec_rounds(&snapshot.consult.consult_id)
+                .map_err(ManagerOpError::store)?
+                .into_iter()
+                .find(|round| round.round == decision_round)
+                .map(|round| round.aggregator_json),
+        };
+        reply
+            .and_then(|reply| serde_json::from_str::<Value>(&reply).ok())
+            .and_then(|reply| {
+                serde_json::from_value::<SpecSlicePlan>(reply["slice_plan"].clone()).ok()
+            })
+            .map(|plan| mint_plan_digest(&plan, document))
+            .transpose()
     }
 
     /// Cluster ids of the blocking findings an owner fold or mint decision leaves
@@ -1805,7 +1838,14 @@ pub fn owner_loop_veto_notice(ask: &AskRequest, answered_at: Option<i64>) -> Opt
     }
 }
 
-pub fn explicit_spec_owner_mint_answer(decision: &SpecDecisionRecord, round: i64) -> bool {
+/// Whether this decision is the owner's own yes, given in `round`, to minting the plan
+/// `plan_digest` names. An answer that names no plan approves none: its question said
+/// that there was none, or it was recorded before answers named their plan.
+pub fn explicit_spec_owner_mint_answer(
+    decision: &SpecDecisionRecord,
+    round: i64,
+    plan_digest: &str,
+) -> bool {
     decision.round_index == round
         && decision.kind == SpecDecisionKind::OwnerAnswer
         && decision.actor == "campaign_owner"
@@ -1817,7 +1857,7 @@ pub fn explicit_spec_owner_mint_answer(decision: &SpecDecisionRecord, round: i64
                 matches!(
                     payload["decision"].as_str(),
                     Some("fold_and_mint" | "mint_over_ceiling")
-                )
+                ) && payload[OWNER_PLAN_DIGEST_KEY].as_str() == Some(plan_digest)
             })
 }
 
