@@ -93,6 +93,9 @@ struct Choice<'a> {
     selector: Option<crate::agent_hire::persona::Package>,
     #[serde(skip_serializing_if = "Option::is_none")]
     default: Option<bool>,
+    /// Whether a private persona's version is its newest. The list has every version kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    latest: Option<bool>,
 }
 
 fn one_line(description: &str) -> String {
@@ -162,11 +165,16 @@ pub(crate) fn current(
             pin.head.version,
             installed,
         )),
-        // A legacy revision still runs its stored built-in material.
-        Some((role, None)) => Some(Persona::builtin(&role)),
-        None => installed
-            .persona_pin(head_persona_package(agent.persona_ref.as_deref()))
-            .map(|pin| Persona::installed_catalog(pin, installed)),
+        // A private persona has no catalog package, and neither has a legacy revision,
+        // which still runs its stored built-in material.
+        Some((role, None)) => Some(
+            private_persona(store, &agent.agent_id)?.unwrap_or_else(|| Persona::builtin(&role)),
+        ),
+        None => private_persona(store, &agent.agent_id)?.or_else(|| {
+            installed
+                .persona_pin(head_persona_package(agent.persona_ref.as_deref()))
+                .map(|pin| Persona::installed_catalog(pin, installed))
+        }),
     })
 }
 
@@ -220,6 +228,7 @@ pub fn choices(
             selectable: true,
             selector: None,
             default: (persona.id == DEFAULT_HEAD_PERSONA).then_some(true),
+            latest: None,
         })
         .collect();
     if let Some((persona, false, description)) = current
@@ -233,6 +242,7 @@ pub fn choices(
             selectable: false,
             selector: None,
             default: None,
+            latest: None,
         });
     }
     let private = store.private_personas().map_err(|_| {
@@ -265,9 +275,27 @@ pub fn choices(
             selectable,
             selector: Some(selector),
             default: None,
+            latest: Some(row.latest),
         }));
     }
     Ok(json!({"choices": choices}))
+}
+
+/// The private persona chosen for an agent.
+fn private_persona(
+    store: &AlfonsoCoreStore,
+    agent_id: &str,
+) -> Result<Option<Persona>, ManagerOpError> {
+    let store_error = || ManagerOpError::store("the agent's persona record couldn't be read");
+    let Some(local) = store
+        .agent_local_persona(agent_id)
+        .map_err(|_| store_error())?
+    else {
+        return Ok(None);
+    };
+    let package = local.checked_package().ok_or_else(store_error)?;
+    Ok((!package.extends_retired_head())
+        .then(|| Persona::local(package.name, package.title, local.digest)))
 }
 
 fn configured_choice(
@@ -289,18 +317,8 @@ fn configured_choice(
             message: "Only a Fonso head has a persona to choose.".into(),
         });
     }
-    if let Some(local) = store
-        .agent_local_persona(agent_id)
-        .map_err(|_| store_error(()))?
-    {
-        let package = local.checked_package().ok_or_else(|| store_error(()))?;
-        if !package.extends_retired_head() {
-            return Ok((
-                Persona::local(package.name, package.title, local.digest),
-                false,
-                "",
-            ));
-        }
+    if let Some(persona) = private_persona(store, agent_id)? {
+        return Ok((persona, false, ""));
     }
     let hired = store
         .catalog_hire_persona(agent_id)

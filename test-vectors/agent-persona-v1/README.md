@@ -8,7 +8,9 @@ operator route. `SHA256SUMS` pins every JSON capture in this directory.
   composed a plan and reports the installed default pin. Both use the installed
   package's display title; the active revision falls back to the package id if
   the package is not installed. `details-legacy.json` describes an active
-  revision that still uses built-in material. The `agent.details` persona is
+  revision that still uses built-in material. `details-private.json` shows a
+  private persona by its own title and the digest chosen for the head. The
+  `agent.details` persona is
   optional: workers have no persona, and a head without an active revision
   omits it if the package is not installed.
 - `choices-default.json` and `choices-catalog.json` show `agent.persona_choices`
@@ -19,6 +21,9 @@ operator route. `SHA256SUMS` pins every JSON capture in this directory.
   can use to preselect a persona for a new hire before sending its id.
   `choices-without-agent.json` omits `current`; `choices-local.json` and
   `choices-unready.json` show non-selectable current personas.
+- `choices-private-versions.json` lists two versions of one private persona.
+  Only private choices have `latest`, true for the newest version of that
+  persona; the others are older versions that heads may still run.
 - `choices-catalog-titles.json` shows a titled package, a package that falls
   back to its name, and a titled package outside the `@cortexkit` namespace.
   Every choice includes a string `title`.

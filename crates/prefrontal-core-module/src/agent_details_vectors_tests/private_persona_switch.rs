@@ -64,6 +64,46 @@ pub(super) async fn record(
         assert!(row.persona_incarnation.is_none());
     }
 
+    let list = capture_persona_op(
+        module,
+        desktop,
+        vectors,
+        "choices-private-versions.json",
+        prefrontal_core_module::agent_persona::CHOICES_OP,
+        json!({"agentId":agent}),
+    )
+    .await;
+    let versions: Vec<_> = list["result"]["choices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|choice| choice["id"] == NAME)
+        .map(|choice| {
+            assert_eq!(choice["title"], "Switch Notes");
+            assert_eq!(choice["description"], "Keep notes.");
+            (
+                choice["selector"]["version"].as_str().unwrap(),
+                &choice["latest"],
+            )
+        })
+        .collect();
+    assert_eq!(versions.len(), 2, "{list}");
+    assert!(versions.contains(&(digest_a, &json!(false))), "{list}");
+    assert!(versions.contains(&(digest_b, &json!(true))), "{list}");
+    let details = capture_persona_op(
+        module,
+        desktop,
+        vectors,
+        "details-private.json",
+        "agent.details",
+        json!({"agentId":agent}),
+    )
+    .await;
+    assert_eq!(
+        details["result"]["persona"],
+        json!({"id":NAME,"title":"Switch Notes","source":{"kind":"local","digest":digest_b}})
+    );
+
     let before = store.catalog_plan_inputs(agent).unwrap();
     let missing = capture_persona_op(module, desktop, vectors, "refused-private-digest.json", SET, json!({
         "agent_id":agent, "apply":"now", "persona":{"package":"local:persona-someone-else","version":digest_a},
