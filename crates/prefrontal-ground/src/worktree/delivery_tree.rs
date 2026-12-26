@@ -164,6 +164,41 @@ pub(super) fn compare_delivery_tree_with_paths(
     })
 }
 
+/// The paths among `candidates` that `merged` still lacks a delivered change in: merging the
+/// commits after `base` changes them there without a conflict. A conflict proves nothing either
+/// way, because the change can have landed before the lines around it changed again.
+pub(super) fn paths_a_clean_merge_changes(
+    repo_path: &str,
+    base: &str,
+    delivery_tip: &str,
+    merged: &str,
+    candidates: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, Refusal> {
+    let objects = git_commands::MergeObjects::for_raw(repo_path)?;
+    let merge = match objects.virtual_merge(repo_path, Some(base), [merged, delivery_tip]) {
+        Ok(merge) => merge,
+        Err(error) if error.code == virtual_merge::MERGE_FAILED => return Ok(BTreeSet::new()),
+        Err(error) => return Err(error),
+    };
+    let conflicts = if merge.clean {
+        BTreeMap::new()
+    } else {
+        merge.conflicts.unwrap_or_default()
+    };
+    // Without the names of the conflicted paths, the tree says nothing about any path.
+    let Some(tree) = merge.tree.filter(|_| merge.clean || !conflicts.is_empty()) else {
+        return Ok(BTreeSet::new());
+    };
+    let target = git(repo_path, &["rev-parse", &format!("{merged}^{{tree}}")])
+        .map_err(|error| Refusal::new("containment_check_failed", error))?;
+    Ok(
+        changed_paths_with(&target, &tree, |args| objects.git_raw(repo_path, args))?
+            .into_iter()
+            .filter(|path| candidates.contains(path) && !conflicts.contains_key(path))
+            .collect(),
+    )
+}
+
 /// Exit 1 without stderr means there is no common ancestor, not a Git failure.
 pub(super) fn common_ancestor(
     repo_path: &str,

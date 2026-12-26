@@ -2,7 +2,7 @@
 
 use super::{
     checkout_lock::CheckoutOperation, git, local_branch_ref_exists, node_hydration,
-    pool_cleanup_git, registered_worktree_for_path, WorktreeError,
+    pool_cleanup_git, registered_worktree_for_path, KeptCheckout, WorktreeError,
 };
 use crate::git_policy::worker::CheckoutSealCleanup;
 use std::path::Path;
@@ -82,7 +82,7 @@ pub(super) fn remove_registered_checkout(
     repo: &str,
     path: &str,
     branch: Option<&str>,
-    allow_prune: bool,
+    kept: Option<&KeptCheckout<'_>>,
 ) -> Result<(bool, Vec<String>), String> {
     if operation.is_initializing(repo)? {
         // An absent task checkout did not pass the on-disk ownership checks. Verify that its
@@ -101,6 +101,14 @@ pub(super) fn remove_registered_checkout(
         }
         operation.unlock_initializing(repo, path)?;
     }
+    // A worker's checkout can gain a file until the last moment, so it is never deleted unseen.
+    // The force below is for the registration of a missing one, and for core's own copies.
+    if let Some(kept) = kept.filter(|_| !super::task_checkout_is_missing(path)) {
+        return Ok(match kept.remove(repo) {
+            Ok(()) => (true, Vec::new()),
+            Err(error) => (false, vec![error]),
+        });
+    }
     let mut errors = match git(
         repo,
         &[
@@ -114,7 +122,7 @@ pub(super) fn remove_registered_checkout(
         Err(error) => vec![error],
     };
     operation.is_initializing(repo)?;
-    if allow_prune {
+    if kept.is_some() {
         // Only an already absent task directory admits dropping a stale registration.
         match Path::new(path).try_exists() {
             Ok(false) => match forget_missing_checkout(repo, path)

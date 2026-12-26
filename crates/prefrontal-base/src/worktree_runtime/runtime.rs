@@ -897,9 +897,10 @@ fn cancel_abort_intents_allow_cleanup(&self, intent_ids: &[String]) -> bool {
             // A settled delivery already has its recorded settlement and quality score; a
             // discard would replace both, so this wake only explains how to keep the files.
             system_reminder(&format!(
-                "Background task {task_id} is settled (task outcome: {}), but its worktree at {} still holds uncommitted output that core did not hydrate there, so it was kept rather than deleted. Files: {files}. {}",
+                "Background task {task_id} is settled (task outcome: {}), but its worktree at {} still holds uncommitted output that core did not hydrate there, so it was kept rather than deleted{}. Files: {files}. {}",
                 kept.decision,
                 wt.path,
+                if kept.beyond_patch { ": it has changes that a patch can't carry" } else { "" },
                 settled_leftover_instructions(&wt.branch)
             ))
         } else {
@@ -1441,9 +1442,10 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
             task_id: task_id_try.clone(), wt: wt_try.clone(), intent_version,
             cleanup_run: fresh, delete_branch, validate_integration, reason, resume_branch_cleanup,
         };
+        let kept = (!filesystem_only).then(|| crate::worktree::KeptCheckout::observe(&wt_try));
         let clean_mismatch = !filesystem_only && !resume_branch_cleanup && run.cleanup_run.finalized_at.is_some()
             && crate::worktree::clean_mismatched_worktree(&wt_try);
-        let Some(mut cleanup_version) = preserve_scheduled_worktree_removal(
+        let Some((mut cleanup_version, kept_tip)) = preserve_scheduled_worktree_removal(
             store_try.as_ref(), &run, filesystem_only, clean_mismatch, &retry_refusal,
             &mark_removal_failed, &kept_try, &refused_try,
         ) else { return true; };
@@ -1475,6 +1477,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
             if !git_free_reclaim_candidate(Path::new(&wt_try.path), Some(&wt_try)) { return false; }
             crate::worktree::remove_directory_after_teardown(&wt_try.path, None, None)
         } else {
+            let Some(kept) = kept.map(|kept| kept.with_branch_tip(kept_tip)) else { return false; };
             if let Err(refusal) = crate::execution_binding::recheck_local(&wt_try) {
                 persist_identity_reclaim_refusal(store_try.as_ref(), &task_id_try, &wt_try, cleanup_version, &refusal, now_ms());
                 return true;
@@ -1484,9 +1487,9 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
             }
             if clean_mismatch {
                 if keep_finalized_mismatched_checkout(store_try.as_ref(), &run.cleanup_run, &wt_try, cleanup_version, &Default::default()).is_some() { return true; }
-                crate::worktree::remove_clean_mismatched_worktree_after_teardown(&wt_try, &task_id_try, delete_branch)
+                crate::worktree::remove_clean_mismatched_worktree_after_teardown(&kept, &task_id_try, delete_branch)
             } else {
-                crate::worktree::remove_task_worktree_after_teardown(&wt_try, delete_branch)
+                crate::worktree::remove_kept_worktree_after_teardown(&kept, delete_branch)
             }
         };
         if !res.removed && !filesystem_only {
@@ -2467,6 +2470,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
             let Some(worktree) = worktree else { return; };
             crate::worktree::clean_reclaim::remove_after_teardown(&worktree, row_unchanged)
         } else if let Some(worktree) = worktree {
+            let kept = crate::worktree::KeptCheckout::observe(&worktree);
             let git = crate::worktree::task_git_scope(&worktree, &candidate.task_id);
             match git.as_ref().map_err(|message| crate::worktree::WorktreeStateRefusal {
                 code: "worktree_uninspectable", message: message.clone(),
@@ -2485,9 +2489,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                             drop(teardown_guard);
                             return;
                         }
-                        crate::worktree::remove_task_worktree_after_teardown(
-                            &worktree, false,
-                        )
+                        crate::worktree::remove_kept_worktree_after_teardown(&kept, false)
                     }
                     crate::worktree::WipCommitOutcome::Committed(_) => {
                         if let Err(error) =
@@ -2507,9 +2509,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                             drop(teardown_guard);
                             return;
                         }
-                        crate::worktree::remove_task_worktree_after_teardown(
-                            &worktree, false,
-                        )
+                        crate::worktree::remove_kept_worktree_after_teardown(&kept, false)
                     }
                     crate::worktree::WipCommitOutcome::SkippedUntracked(paths) => {
                         if let Err(error) = crate::disk_truth::revalidate_candidate_identity(candidate) {
@@ -4153,7 +4153,7 @@ fn preserve_scheduled_worktree_removal(
     store_try: &AlfonsoCoreStore, run: &ScheduledWorktreeRemoval, filesystem_only: bool, clean_mismatch: bool,
     retry_refusal: &Option<Arc<Mutex<String>>>, mark_removal_failed: &impl Fn(),
     kept_try: &Mutex<Option<KeptLeftovers>>, refused_try: &Mutex<Option<String>>,
-) -> Option<i64> {
+) -> Option<(i64, Option<String>)> {
     let ScheduledWorktreeRemoval {
         task_id: task_id_try, wt: wt_try, intent_version, cleanup_run: fresh,
         delete_branch, validate_integration, reason, resume_branch_cleanup,
@@ -4162,6 +4162,7 @@ fn preserve_scheduled_worktree_removal(
     let validate_integration = *validate_integration;
     let delete_branch = *delete_branch;
     let mut cleanup_version = intent_version;
+    let mut kept_tip = None;
     let _git = if filesystem_only || !Path::new(&wt_try.path).is_dir() { None } else {
         match crate::worktree::task_git_scope(wt_try, task_id_try) {
             Ok(scope) => Some(scope),
@@ -4201,6 +4202,16 @@ fn preserve_scheduled_worktree_removal(
                         decision: "with no settlement record",
                         settled: false,
                     });
+                // A patch can't hold a staged version that differs from the file on disk, or the
+                // changes inside a submodule. The checkout is then the only copy.
+                let beyond_patch = matches!(decision, LeftoverDecision::Release(_))
+                    && crate::worktree::patch_omits_changes(wt_try).unwrap_or(true);
+                let decision = match decision {
+                    LeftoverDecision::Release(decision) if beyond_patch => {
+                        LeftoverDecision::Keep { decision, settled: true }
+                    }
+                    other => other,
+                };
                 match decision {
                     LeftoverDecision::Release(decision) => {
                         if !release_untracked {
@@ -4240,20 +4251,14 @@ fn preserve_scheduled_worktree_removal(
                                     ),
                                 );
                                 persist_worktree_cleanup_result(
-                                    store_try,
-                                    &task_id_try,
-                                    &wt_try,
-                                    intent_version,
-                                    Some(&message),
-                                    Some(&message),
-                                    validate_integration,
-                                    now_ms(),
+                                    store_try, &task_id_try, &wt_try, intent_version,
+                                    Some(&message), Some(&message), validate_integration, now_ms(),
                                 );
                                 return None;
                             }
                         }
                     }
-                    LeftoverDecision::Keep { decision, .. } if fresh.finalized_at.is_some() || release_untracked => {
+                    LeftoverDecision::Keep { decision, .. } if !beyond_patch && (fresh.finalized_at.is_some() || release_untracked) => {
                         if let Err(message) = preserve_finalized_checkout_before_removal(
                             store_try, run, task_row.as_ref(), decision, true, release_untracked,
                         ) {
@@ -4276,17 +4281,9 @@ fn preserve_scheduled_worktree_removal(
                     }
                     LeftoverDecision::Keep { decision, settled } => {
                         if let Some(refusal) = &retry_refusal { *refusal.lock().unwrap() = "uncommitted_changes".into(); }
-                        let paths = crate::worktree::authored_reclaim_leftovers(
-                            &wt_try.path,
-                            &wt_try.repo_root,
-                        )
-                        .map(|leftovers| {
-                            leftovers
-                                .into_iter()
-                                .map(|entry| entry.path)
-                                .collect::<Vec<_>>()
-                        })
-                        .unwrap_or_default();
+                        let paths = crate::worktree::authored_reclaim_leftovers(&wt_try.path, &wt_try.repo_root)
+                            .map(|leftovers| leftovers.into_iter().map(|entry| entry.path).collect::<Vec<_>>())
+                            .unwrap_or_default();
                         let message = kept_worktree_refusal(
                             &task_id_try,
                             decision,
@@ -4313,7 +4310,7 @@ fn preserve_scheduled_worktree_removal(
                             now_ms(),
                         );
                         *kept_try.lock().expect("kept worktree slot poisoned") =
-                            Some(KeptLeftovers { decision, settled, paths });
+                            Some(KeptLeftovers { decision, settled, paths, beyond_patch });
                         return None;
                     }
                 }
@@ -4474,9 +4471,9 @@ fn preserve_scheduled_worktree_removal(
         }
     }
     if !filesystem_only && delete_branch {
-        if let Err(error) = preserve_task_tip_before_branch_deletion(
+        match preserve_task_tip_before_branch_deletion(
             store_try, &task_id_try, &wt_try, &mut cleanup_version, clean_mismatch, now_ms(),
-        ) {
+        ) { Ok(tip) => kept_tip = tip, Err(error) => {
             // A lost worktree-version fence is a concurrent write, retried on
             // the next pass; any other failure to record the tip backs off.
             let fence_lost = store_try.get_task(&task_id_try).ok().flatten()
@@ -4489,7 +4486,7 @@ fn preserve_scheduled_worktree_removal(
                 Some(&error), Some(&error), validate_integration, now_ms(),
             );
             return None;
-        }
+        } }
         if let Some(code) = preserved_unintegrated {
             let reference = crate::worktree::reclaimed_delivery_ref(&task_id_try);
             let tip = crate::worktree::reclaim_ref_tip(&wt_try.repo_root, &reference);
@@ -4502,7 +4499,7 @@ fn preserve_scheduled_worktree_removal(
     }
 
     log_removed_checkout_files(task_id_try, &released_paths);
-    Some(cleanup_version)
+    Some((cleanup_version, kept_tip))
 }
 
 fn persist_scheduled_worktree_removal_result(
@@ -4887,7 +4884,8 @@ fn carry_recorded_worktree_tip(
 pub static FAIL_AFTER_TASK_TIP_RECORD: Mutex<Option<String>> = Mutex::new(None);
 
 /// Commit the observed tip to the store, then keep the object reachable, before
-/// any branch deletion. On a crash between the writes the original branch still
+/// any branch deletion, which must then expect the returned tip.
+/// On a crash between the writes the original branch still
 /// holds the object; on a retry the store CAS and update-ref are safe to repeat.
 fn preserve_task_tip_before_branch_deletion(
     store: &AlfonsoCoreStore,
@@ -4896,7 +4894,7 @@ fn preserve_task_tip_before_branch_deletion(
     expected_worktree_version: &mut i64,
     preserve_base_tip: bool,
     now: i64,
-) -> Result<(), String> {
+) -> Result<Option<String>, String> {
     let task = store.get_task(task_id).map_err(|error| error.to_string())?
         .ok_or_else(|| "task disappeared before tip recording".to_string())?;
     if task.worktree_version != *expected_worktree_version {
@@ -4913,7 +4911,7 @@ fn preserve_task_tip_before_branch_deletion(
     let Some(tip) = tip else {
         // Older records can have an already-reaped branch and no tip. There is
         // no branch left to delete, and cleanup must not invent provenance.
-        return Ok(());
+        return Ok(None);
     };
     value["tipSha"] = json!(tip);
     value["tipRunStartedAt"] = json!(task.started_at.unwrap_or(task.time_created));
@@ -4938,7 +4936,7 @@ fn preserve_task_tip_before_branch_deletion(
         crate::worktree::preserve_reclaimed_delivery(&worktree.repo_root, task_id, &tip)
             .map_err(|error| error.to_string())?;
     }
-    Ok(())
+    Ok(Some(tip))
 }
 
 pub fn persist_worktree_cleanup_intent(
@@ -6611,6 +6609,8 @@ struct KeptLeftovers {
     decision: &'static str,
     settled: bool,
     paths: Vec<String>,
+    /// The checkout is kept because its changes don't fit in the patch that would replace it.
+    beyond_patch: bool,
 }
 
 /// The refusal recorded for a kept worktree. For an unsettled task it names the head action that
@@ -6855,13 +6855,13 @@ fn reclaim_husk_after_git_failure(
     }
     // A husk can still have a branch in its parent repository. Losing the checkout
     // metadata must not bypass the durable tip fence used by ordinary removal.
-    let delete_branch = delete_branch && preserve_task_tip_before_branch_deletion(
+    let kept_tip = if delete_branch { preserve_task_tip_before_branch_deletion(
         store, task_id, worktree, expected_worktree_version, false, now_ms(),
-    ).map_err(|error| eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: husk branch retained: {error}")).is_ok();
+    ).map_err(|error| eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: husk branch retained: {error}")).ok().flatten() } else { None };
     Some(crate::worktree::reclaim_husk_worktree_after_teardown(
         worktree,
         task_id,
-        delete_branch,
+        kept_tip.as_deref(),
     ))
 }
 

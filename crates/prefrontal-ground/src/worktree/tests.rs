@@ -1,4 +1,6 @@
 mod checkout_locks;
+mod kept_checkout;
+mod leftovers_patch;
 mod missing_checkouts;
 mod retry_carry;
 mod retry_ignored;
@@ -1084,7 +1086,8 @@ fn missing_paths_and_branches_do_not_depend_on_git_diagnostics() {
     let missing = repository_tree_path_exists(&worktree.repo_root, &worktree.base_sha, "absent");
     let present = repository_tree_path_exists(&worktree.repo_root, &worktree.base_sha, "README.md");
     let invalid = repository_tree_path_exists(&worktree.repo_root, "invalid-tree", "absent");
-    let removed = reclaim_husk_worktree_after_teardown(&worktree, "bg_identity", true);
+    let removed =
+        reclaim_husk_worktree_after_teardown(&worktree, "bg_identity", Some(&worktree.base_sha));
     assert!(matches!(missing, Ok(false)), "{missing:?}");
     assert!(matches!(present, Ok(true)), "{present:?}");
     assert!(invalid.is_err(), "an invalid tree is not an absent path");
@@ -8599,6 +8602,57 @@ fn shifted_context_fixture() -> (PathBuf, String, String) {
 fn line_equivalence_accepts_shifted_context() {
     let (repo, delivery, target) = shifted_context_fixture();
     verify_only(&repo.to_string_lossy(), &target, &target, &delivery).unwrap();
+    std::fs::remove_dir_all(repo).unwrap();
+}
+
+/// Two functions far apart hold the same line, and two workers change it, one each. Both also add
+/// the same note, so the second worker's delivery is partly there.
+#[test]
+fn settle_refuses_the_same_edit_landed_at_another_place_in_the_file() {
+    let repo = unique_tmp("wt-settle-same-edit-elsewhere");
+    init_repo(&repo);
+    let contents = |first: &str, second: &str| {
+        let filler = "unchanged\n".repeat(12);
+        format!("fn first\ntimeout = {first}\n{filler}fn second\ntimeout = {second}\n")
+    };
+    let work = |first: &str, second: &str| {
+        std::fs::write(repo.join("note.txt"), "timeouts are 10\n").unwrap();
+        fixture_git(&repo, &["add", "note.txt"]);
+        fixture_commit(&repo, "limits.txt", &contents(first, second))
+    };
+    let base = fixture_commit(&repo, "limits.txt", &contents("5", "5"));
+    fixture_git(&repo, &["checkout", "-qb", "second-worker"]);
+    let delivery = work("5", "10");
+    fixture_git(&repo, &["checkout", "-q", "main"]);
+    let first_only = work("10", "5");
+    let repo_path = repo.to_string_lossy();
+    // The search in the history can't tell the two places apart.
+    assert!(
+        patch_integration_evidence(&repo_path, &delivery, &first_only, Some(&base))
+            .unwrap()
+            .is_some()
+    );
+
+    let refusal =
+        verify_only_from_base(&repo_path, &first_only, &first_only, &delivery, Some(&base))
+            .unwrap_err();
+    assert_eq!(refusal.code, "not_integrated");
+    assert!(refusal.message.contains("limits.txt"), "{refusal:?}");
+    assert!(
+        refusal.comparison.is_some(),
+        "the head can accept the difference by its comparison: {refusal:?}"
+    );
+
+    fixture_git(&repo, &["cherry-pick", &delivery]);
+    let both = fixture_git(&repo, &["rev-parse", "HEAD"]);
+    verify_only_from_base(&repo_path, &both, &both, &delivery, Some(&base)).unwrap();
+
+    // Taken and then reverted, the edit is only in the history.
+    fixture_git(&repo, &["revert", "--no-edit", "HEAD"]);
+    let reverted = fixture_git(&repo, &["rev-parse", "HEAD"]);
+    let refusal = verify_only_from_base(&repo_path, &reverted, &reverted, &delivery, Some(&base))
+        .unwrap_err();
+    assert_eq!(refusal.code, "not_integrated");
     std::fs::remove_dir_all(repo).unwrap();
 }
 

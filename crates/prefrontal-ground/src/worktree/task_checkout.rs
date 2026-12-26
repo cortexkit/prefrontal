@@ -1,8 +1,9 @@
 use super::{
     branch_head_sha, ensure_worktree_build_budget, exclude_from_time_machine, git, git_commands,
-    maybe_write_worktree_cargo_config, registered_branch_owner, registered_worktree_for_path,
-    removal::forget_missing_checkout, remove_hydration_manifest, secure_worktree_parent,
-    validate_existing_task_worktree, TaskWorktree, WorktreeError, WorktreesConfig,
+    kept_checkout, maybe_write_worktree_cargo_config, registered_branch_owner,
+    registered_worktree_for_path, removal::forget_missing_checkout, remove_hydration_manifest,
+    secure_worktree_parent, validate_existing_task_worktree, TaskWorktree, WorktreeError,
+    WorktreesConfig,
 };
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,8 @@ pub fn recreate_task_worktree_from_branch(
 ) -> Result<TaskWorktree, WorktreeError> {
     let path = Path::new(&worktree.path);
     let parent = secure_worktree_parent(path)?;
+    // A removal that core did not finish can have left the checkout, with its files, beside its path.
+    kept_checkout::finish_interrupted_removal(&worktree.path).map_err(WorktreeError::Io)?;
     if !task_checkout_is_missing(&worktree.path) {
         validate_existing_task_worktree(worktree).map_err(WorktreeError::InvalidExistingPath)?;
         let mut worktree = worktree.clone();

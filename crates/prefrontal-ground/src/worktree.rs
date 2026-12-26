@@ -168,6 +168,12 @@ pub use git_discovery::{
     durable_repository_root, primary_checkout, BranchTip, DurableWorktreeMetadata,
 };
 use git_discovery::{git_at_checkout_root, validate_registered_removal};
+mod kept_checkout;
+pub use kept_checkout::KeptCheckout;
+mod leftovers_patch;
+pub use leftovers_patch::{
+    leftovers_patch_file_name, patch_omits_changes, save_worktree_leftovers_patch,
+};
 mod reclaim_preservation;
 mod removal;
 pub use removal::remove_pool_worktree;
@@ -8980,6 +8986,7 @@ pub fn sha256_hex16(value: &str) -> String {
 mod operation_markers;
 #[cfg(test)]
 use operation_markers::active_operation_marker_paths;
+pub use operation_markers::discard_state_refusal;
 use operation_markers::{active_worktree_operation, ACTIVE_OPERATION_MARKERS};
 
 /// Refuse destructive or review-sensitive actions unless a present worktree is on its recorded
@@ -9505,64 +9512,6 @@ fn authored_reclaim_entry_paths(
         }
         _ => vec![path.to_string()],
     }
-}
-
-/// File name of the patch that preserves a terminal task's uncommitted leftovers when its
-/// worktree is reclaimed. It sits in the task-output directory beside the task's transcript.
-pub fn leftovers_patch_file_name(task_id: &str) -> String {
-    format!("{task_id}{}", crate::task_output::LEFTOVERS_PATCH_SUFFIX)
-}
-
-/// Save a worktree's uncommitted state before removal: `git diff HEAD --binary` for tracked
-/// changes, then a commented listing of the untracked and ignored authored paths, whose
-/// contents a diff against HEAD does not carry. Returns the written file.
-pub fn save_worktree_leftovers_patch(
-    worktree: &TaskWorktree,
-    output_dir: &Path,
-    task_id: &str,
-) -> Result<PathBuf, String> {
-    let _git = task_git_scope(worktree, task_id)?;
-    let diff = git_raw(&worktree.path, &["diff", "HEAD", "--binary"])
-        .map_err(|refusal| format!("git diff HEAD: {}", refusal.message))?;
-    if !diff.status.success() {
-        return Err(format!("git diff HEAD: {}", git_failure(&diff)));
-    }
-    let leftovers = authored_reclaim_leftovers(&worktree.path, &worktree.repo_root)?;
-    let mut body = format!(
-        "# Uncommitted leftovers of task {task_id}, saved before its worktree was reclaimed.\n# worktree: {}\n# branch: {}\n",
-        worktree.path, worktree.branch
-    );
-    body.push_str(&String::from_utf8_lossy(&diff.stdout));
-    let untracked = leftovers
-        .iter()
-        .filter(|entry| entry.code == "??" || entry.code == "!!")
-        .collect::<Vec<_>>();
-    if !untracked.is_empty() {
-        body.push_str("\n# Untracked or ignored paths (contents not included):\n");
-        for entry in untracked {
-            body.push_str(&format!("# {} {}\n", entry.code, entry.path));
-        }
-    }
-    std::fs::create_dir_all(output_dir)
-        .map_err(|error| format!("create {}: {error}", output_dir.display()))?;
-    let target = output_dir.join(leftovers_patch_file_name(task_id));
-    let temporary = output_dir.join(format!(
-        ".{}.{}.tmp",
-        leftovers_patch_file_name(task_id),
-        std::process::id()
-    ));
-    crate::tracked_io::write(
-        prefrontal_core::write_ledger::Domain::PreservationGit,
-        task_id,
-        &temporary,
-        body,
-    )
-    .map_err(|error| format!("write {}: {error}", temporary.display()))?;
-    std::fs::rename(&temporary, &target).map_err(|error| {
-        let _ = std::fs::remove_file(&temporary);
-        format!("rename to {}: {error}", target.display())
-    })?;
-    Ok(target)
 }
 
 fn is_authored_reclaim_path(path: &str) -> bool {
@@ -11515,6 +11464,16 @@ pub fn remove_task_worktree_after_teardown(
     worktree: &TaskWorktree,
     delete_branch: bool,
 ) -> WorktreeRemovalResult {
+    remove_kept_worktree_after_teardown(&KeptCheckout::observe(worktree), delete_branch)
+}
+
+/// [`remove_task_worktree_after_teardown`] for a caller that kept the checkout's work first.
+/// Whatever changed since `kept` was observed stays, together with the checkout.
+pub fn remove_kept_worktree_after_teardown(
+    kept: &KeptCheckout<'_>,
+    delete_branch: bool,
+) -> WorktreeRemovalResult {
+    let worktree = kept.worktree();
     let path_present = match Path::new(&worktree.path).try_exists() {
         Ok(present) => present,
         Err(error) => {
@@ -11553,8 +11512,7 @@ pub fn remove_task_worktree_after_teardown(
     remove_admitted_worktree_after_teardown(
         &worktree.path,
         TeardownRemoval::Task {
-            repo_root: &worktree.repo_root,
-            branch: &worktree.branch,
+            kept,
             delete_branch,
         },
         |_| unreachable!("task worktrees are removed through Git"),
@@ -11585,10 +11543,11 @@ pub fn clean_mismatched_worktree(worktree: &TaskWorktree) -> bool {
 /// The caller has checked task/pool ownership and holds the teardown guard. Preserve a detached
 /// tip before bypassing the recorded-branch check; the currently checked-out branch is never deleted.
 pub fn remove_clean_mismatched_worktree_after_teardown(
-    worktree: &TaskWorktree,
+    kept: &KeptCheckout<'_>,
     task_id: &str,
     delete_branch: bool,
 ) -> WorktreeRemovalResult {
+    let worktree = kept.worktree();
     let admitted = (|| -> Result<(), String> {
         let _git = crate::git_policy::worker::task_scope(worktree, task_id)?;
         validate_registered_removal(&worktree.path, &worktree.repo_root, None)?;
@@ -11633,8 +11592,7 @@ pub fn remove_clean_mismatched_worktree_after_teardown(
     remove_admitted_worktree_after_teardown(
         &worktree.path,
         TeardownRemoval::Task {
-            repo_root: &worktree.repo_root,
-            branch: &worktree.branch,
+            kept,
             delete_branch,
         },
         |_| unreachable!("task worktrees are removed through Git"),
@@ -11673,10 +11631,11 @@ pub fn is_husk_worktree(worktree_path: &str, task_id: &str) -> bool {
 /// The directory and reclaim marker are the cleanup boundary for a husk. Parent-repository prune
 /// and branch deletion are best effort because old husks can outlive or lose their source checkout;
 /// neither failure should turn a successfully removed directory back into an infinite retry.
+/// `kept_tip` is the commit the caller kept; without one the branch stays.
 pub fn reclaim_husk_worktree_after_teardown(
     worktree: &TaskWorktree,
     task_id: &str,
-    delete_branch: bool,
+    kept_tip: Option<&str>,
 ) -> WorktreeRemovalResult {
     if !is_husk_worktree(&worktree.path, task_id) {
         return WorktreeRemovalResult {
@@ -11729,15 +11688,12 @@ pub fn reclaim_husk_worktree_after_teardown(
     }
 
     remove_hydration_manifest(&worktree.path);
-    let mut branch_deleted = !delete_branch;
+    let mut branch_deleted = kept_tip.is_none();
     if !worktree.repo_root.is_empty() {
         let _ = removal::forget_missing_checkout(&worktree.repo_root, &worktree.path);
-        if delete_branch {
-            match git(&worktree.repo_root, &["branch", "-D", &worktree.branch]) {
-                Ok(_) => branch_deleted = true,
-                Err(_) if local_branch_ref_is_missing(&worktree.repo_root, &worktree.branch) => {
-                    branch_deleted = true
-                }
+        if kept_tip.is_some() {
+            match kept_checkout::delete_branch_at(&worktree.repo_root, &worktree.branch, kept_tip) {
+                Ok(()) => branch_deleted = true,
                 Err(error) => eprintln!(
                     "[{PREFRONTAL_MODULE_ID}] WARN: husk branch cleanup failed for {}: {}",
                     worktree.branch, error
@@ -11793,8 +11749,7 @@ fn remove_directory_after_teardown_with_reason(
 #[derive(Clone, Copy)]
 enum TeardownRemoval<'a> {
     Task {
-        repo_root: &'a str,
-        branch: &'a str,
+        kept: &'a KeptCheckout<'a>,
         delete_branch: bool,
     },
     Directory {
@@ -11811,15 +11766,18 @@ fn remove_admitted_worktree_after_teardown(
     removal: TeardownRemoval<'_>,
     remove_directory: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> WorktreeRemovalResult {
-    let (repo_root, branch, reason) = match removal {
-        TeardownRemoval::Task {
-            repo_root, branch, ..
-        } => (Some(repo_root), Some(branch), "task_worktree_reclaim"),
+    let (repo_root, branch, reason, kept) = match removal {
+        TeardownRemoval::Task { kept, .. } => (
+            Some(kept.worktree().repo_root.as_str()),
+            Some(kept.worktree().branch.as_str()),
+            "task_worktree_reclaim",
+            Some(kept),
+        ),
         TeardownRemoval::Directory {
             repo_root,
             branch,
             reason,
-        } => (repo_root, branch, reason),
+        } => (repo_root, branch, reason, None),
     };
     let cleanup = || -> Result<WorktreeRemovalResult, String> {
         let operation = checkout_lock::CheckoutOperation::claim(worktree_path)?;
@@ -11855,7 +11813,7 @@ fn remove_admitted_worktree_after_teardown(
                 repo_root,
                 worktree_path,
                 branch,
-                matches!(removal, TeardownRemoval::Task { .. }),
+                kept,
             )?;
         }
         // A Git error preserves the checkout. Only the independently admitted
@@ -11879,20 +11837,13 @@ fn remove_admitted_worktree_after_teardown(
         if removed {
             match removal {
                 TeardownRemoval::Task {
-                    repo_root,
-                    branch,
+                    kept,
                     delete_branch,
                 } => {
                     if delete_branch {
-                        match git(repo_root, &["branch", "-D", branch]) {
-                            Ok(_) => branch_deleted = true,
-                            Err(message) => {
-                                if local_branch_ref_is_missing(repo_root, branch) {
-                                    branch_deleted = true;
-                                } else {
-                                    errors.push(message);
-                                }
-                            }
+                        match kept.delete_branch() {
+                            Ok(()) => branch_deleted = true,
+                            Err(message) => errors.push(message),
                         }
                     }
                     remove_hydration_manifest(worktree_path);

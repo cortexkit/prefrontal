@@ -87,6 +87,30 @@ impl DeliveryPathFacts {
             .collect())
     }
 
+    /// Whether a clean merge would still bring one of the `remaining` paths a delivered change.
+    /// A package's own version number and a lockfile don't count: a settlement reports those as
+    /// left behind and accepts the delivery without them.
+    fn still_missing(
+        &self,
+        repo_path: &str,
+        tip: &str,
+        merged: &str,
+        remaining: &BTreeSet<String>,
+    ) -> Result<bool, Refusal> {
+        let missing = paths_a_clean_merge_changes(repo_path, &self.base, tip, merged, remaining)?;
+        if missing.is_empty() {
+            return Ok(false);
+        }
+        let delivery = changed_lines(repo_path, &self.base, tip)?;
+        Ok(missing.iter().any(|path| {
+            delivery.substantive_manifests.contains(path)
+                || !delivery
+                    .noise
+                    .iter()
+                    .any(|noise| noise.path.as_ref() == Some(path))
+        }))
+    }
+
     fn partial_paths(&self, paths: &BTreeSet<String>) -> BTreeSet<String> {
         paths
             .iter()
@@ -296,6 +320,17 @@ pub(super) fn verify_delivery_containment(
         patch_integration_evidence(repo_path, tip, merged, delivery_base)
     } else {
         Ok(None)
+    };
+    // The same edit in the history doesn't show that this delivery landed. It can be another
+    // worker's edit at another place in the file, or one that was reverted since.
+    let evidence = match evidence {
+        Ok(Some(_))
+            if !is_ancestor(repo_path, tip, merged)?
+                && facts.still_missing(repo_path, tip, merged, &remaining)? =>
+        {
+            Ok(None)
+        }
+        evidence => evidence,
     };
     // A normal containment proof wins over a partial claim. The line search can
     // stop early, but the per-path partial check needs only the two trees.

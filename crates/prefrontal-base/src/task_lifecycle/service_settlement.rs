@@ -2227,7 +2227,14 @@ impl WorkService {
                 .await;
         }
 
-        if self.worker_is_paused(&task_id) && task.task_state.as_deref() == Some("running") {
+        let rejected = params["outcome"] == "rejected";
+        let stops_worker =
+            self.worker_is_paused(&task_id) && task.task_state.as_deref() == Some("running");
+        if stops_worker {
+            // A refused discard must leave the paused worker as it was, so it can still go on.
+            if let Some(refusal) = self.checkout_refuses_discard(ports, &task, rejected)? {
+                return Ok(refusal);
+            }
             if let Some(tail) = self
                 .finalize_terminal_durable(
                     ports,
@@ -2362,6 +2369,14 @@ impl WorkService {
         if let Some(check) = finalize_precondition(&task) {
             return Ok(check);
         }
+        if !stops_worker && !rejected {
+            if let Some(refusal) = parse_worktree(&task)
+                .as_ref()
+                .and_then(crate::worktree::discard_state_refusal)
+            {
+                return Ok(json!({"ok": false, "code": refusal.code, "error": refusal.message}));
+            }
+        }
         let disposition = if outcome == "rejected" {
             FinalizeDisposition::Reject {
                 notes: opt_str(&params, "notes").unwrap_or_default(),
@@ -2383,6 +2398,45 @@ impl WorkService {
             self.close_older_executions(ports, &task_id).await;
         }
         Ok(reply)
+    }
+
+    /// The refusal that discarding the task's checkout would end in, before anything is stopped.
+    /// A rejection keeps the wording that offers to discard the work instead.
+    fn checkout_refuses_discard(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        rejected: bool,
+    ) -> Result<Option<Value>, ManagerOpError> {
+        let Some(wt) = parse_worktree(task) else {
+            return Ok(None);
+        };
+        if self
+            .broken_checkout_release_files(ports, task, &wt)?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        crate::execution_binding::verify_sync(
+            ports.projects_consumer(),
+            Arc::clone(&self.ctx.store),
+            &wt,
+            true,
+        )?;
+        let refusal = if rejected {
+            None
+        } else {
+            crate::worktree::discard_state_refusal(&wt)
+        };
+        Ok(refusal
+            .or_else(|| {
+                crate::worktree::require_worktree_branch_ready(
+                    &wt,
+                    "discard the task worktree and delete its branch",
+                )
+                .err()
+            })
+            .map(|refusal| json!({"ok": false, "code": refusal.code, "error": refusal.message})))
     }
 
     /// The demand (`iq` and `eq`) an owner names while rejecting a campaign slice's delivery.
@@ -2511,10 +2565,13 @@ impl WorkService {
             ) {
                 return Some(json!({"ok": false, "code": refusal.code, "error": refusal.message}));
             }
-            if let Err(refusal) = crate::worktree::require_worktree_branch_ready(
-                &wt,
-                "release the kept task worktree and delete its branch",
-            ) {
+            if let Some(refusal) = crate::worktree::discard_state_refusal(&wt).or_else(|| {
+                crate::worktree::require_worktree_branch_ready(
+                    &wt,
+                    "release the kept task worktree and delete its branch",
+                )
+                .err()
+            }) {
                 return Some(
                     json!({ "ok": false, "code": refusal.code, "error": refusal.message }),
                 );

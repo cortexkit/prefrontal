@@ -1875,6 +1875,70 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn owner_paused_discard_looks_at_the_checkout_before_stopping_the_worker() {
+        use crate::test_runtime::git::{leftover_commit, leftover_fixture, leftover_git};
+        for case in ["rebase", "renamed branch"] {
+            let rt = runtime();
+            let id = "bg_pause_checkout";
+            let seeded = seed(&rt, id);
+            let fixture = leftover_fixture("pause-checkout", id);
+            let checkout = std::path::Path::new(&fixture.wt.path);
+            leftover_git(&fixture.repo, &["config", "user.name", "Pause Test"]);
+            leftover_git(&fixture.repo, &["config", "user.email", "pause@test"]);
+            std::fs::write(checkout.join("README.md"), "worker\n").unwrap();
+            leftover_commit(checkout, "worker edit");
+            std::fs::write(fixture.repo.join("README.md"), "main\n").unwrap();
+            leftover_commit(&fixture.repo, "main edit");
+            rt.store
+                .set_worktree(
+                    id,
+                    &serde_json::to_string(&fixture.wt).unwrap(),
+                    seeded.worktree_version,
+                    now_ms(),
+                )
+                .unwrap();
+            stop(&rt, false, false);
+            rt.work
+                .pause_worker_op(rt.work_context(), params(id))
+                .await
+                .unwrap();
+            let (code, error) = if case == "rebase" {
+                let rebase = prefrontal_process::native_git_command()
+                    .args(["rebase", "main"])
+                    .current_dir(checkout)
+                    .output()
+                    .unwrap();
+                assert!(!rebase.status.success(), "both sides changed the same line");
+                (
+                    "worktree_operation_in_progress",
+                    "The checkout has an unfinished rebase. Finish or abort it there, then discard again. Nothing was stopped.".to_string(),
+                )
+            } else {
+                leftover_git(checkout, &["branch", "-m", "renamed"]);
+                (
+                    "worktree_head_mismatch",
+                    format!("The checkout is on branch renamed, not on {}. Switch it back, then discard again. Nothing was stopped.", fixture.wt.branch),
+                )
+            };
+
+            let reply = rt
+                .discard_op(json!({"backgroundTaskId": id, "outcome": "discarded"}))
+                .await
+                .unwrap();
+
+            assert_eq!(reply["ok"], false, "{case}: {reply}");
+            assert_eq!(reply["code"], code, "{case}: {reply}");
+            assert_eq!(reply["error"], error, "{case}");
+            assert!(rt.work.worker_is_paused(id), "{case}");
+            let task = rt.store.get_task(id).unwrap().unwrap();
+            assert_eq!(task.task_state.as_deref(), Some("running"), "{case}");
+            assert!(task.finalized_at.is_none(), "{case}");
+            assert!(checkout.join("README.md").exists(), "{case}");
+            let _ = std::fs::remove_dir_all(&fixture.dir);
+        }
+    }
+
+    #[tokio::test]
     async fn owner_paused_explicit_cancel_discard_and_reject_still_work() {
         for action in ["cancel", "discard", "reject"] {
             let rt = runtime();

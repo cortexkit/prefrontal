@@ -1,4 +1,6 @@
-use super::{git, WorktreeStateRefusal};
+use super::{
+    git, require_worktree_branch_ready, task_git_scope, TaskWorktree, WorktreeStateRefusal,
+};
 use std::path::{Path, PathBuf};
 
 pub(super) const ACTIVE_OPERATION_MARKERS: [(&str, &str); 7] = [
@@ -54,6 +56,39 @@ pub(super) fn active_operation_marker_paths(
             }
         })
         .collect())
+}
+
+/// Why a discard can't take this checkout yet: an unfinished Git operation, or another branch.
+/// [`require_worktree_branch_ready`] refuses the same states for every action and offers to
+/// discard the work instead, which leads a discard back to its own refusal.
+pub fn discard_state_refusal(worktree: &TaskWorktree) -> Option<WorktreeStateRefusal> {
+    let refusal = require_worktree_branch_ready(worktree, "discard the task worktree").err()?;
+    let _git = task_git_scope(worktree, &worktree.branch).ok()?;
+    let expected = &worktree.branch;
+    let reason = match refusal.code {
+        "worktree_operation_in_progress" => {
+            let operation = active_worktree_operation(&worktree.path).ok()??;
+            format!("The checkout has an unfinished {operation}. Finish or abort it there")
+        }
+        "worktree_head_mismatch" => {
+            match git(
+                &worktree.path,
+                &["symbolic-ref", "--quiet", "--short", "HEAD"],
+            ) {
+                Ok(actual) => {
+                    format!("The checkout is on branch {actual}, not on {expected}. Switch it back")
+                }
+                Err(_) => {
+                    format!("The checkout is on no branch, not on {expected}. Switch it back")
+                }
+            }
+        }
+        _ => return None,
+    };
+    Some(WorktreeStateRefusal::new(
+        refusal.code,
+        format!("{reason}, then discard again. Nothing was stopped."),
+    ))
 }
 
 pub(super) fn active_worktree_operation(

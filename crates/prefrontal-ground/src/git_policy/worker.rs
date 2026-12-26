@@ -322,8 +322,21 @@ impl WorkerGit {
         subcommand: &OsStr,
     ) -> Result<Command, String> {
         self.validate()?;
+        self.command_in(&self.checkout, executable, subcommand)
+    }
+
+    /// A command that reads `work_tree` as this checkout's files. Core moves a checkout aside
+    /// before deleting it, and the seal names only the place it was moved from. The caller must
+    /// call [`Self::validate`] before the move; Git gets every directory as an argument, so the
+    /// checkout's own `.git` file is never read.
+    pub(crate) fn command_in(
+        &self,
+        work_tree: &Path,
+        executable: &OsStr,
+        subcommand: &OsStr,
+    ) -> Result<Command, String> {
         let mut command = super::internal_command_with_pathspecs(
-            &self.checkout,
+            work_tree,
             executable,
             subcommand != "check-ignore",
         );
@@ -341,7 +354,7 @@ impl WorkerGit {
             ))
             .arg(prefixed(
                 "--work-tree=",
-                prefrontal_process::git_path(&self.checkout).as_ref(),
+                prefrontal_process::git_path(work_tree).as_ref(),
             ))
             .arg("--no-replace-objects")
             .env("GIT_ATTR_NOSYSTEM", "1")

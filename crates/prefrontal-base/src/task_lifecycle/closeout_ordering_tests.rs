@@ -14,6 +14,14 @@ pub enum Event {
 static WATCHERS: LazyLock<Mutex<HashMap<String, tokio::sync::mpsc::UnboundedSender<Event>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+type Edit = Box<dyn FnOnce(&std::path::Path) + Send>;
+static EDITS: LazyLock<Mutex<HashMap<String, Edit>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Change a task's checkout once, after its work was kept and right before it is removed.
+pub fn edit_before_removal(task: &str, edit: impl FnOnce(&std::path::Path) + Send + 'static) {
+    EDITS.lock().unwrap().insert(task.into(), Box::new(edit));
+}
+
 pub struct Watch(String);
 
 pub fn watch(task: &str) -> (Watch, tokio::sync::mpsc::UnboundedReceiver<Event>) {
@@ -43,6 +51,10 @@ pub fn scheduled(task: &str) {
 }
 
 pub fn before_removal(task: &str, wt: &crate::worktree::TaskWorktree) {
+    let edit = EDITS.lock().unwrap().remove(task);
+    if let Some(edit) = edit {
+        edit(std::path::Path::new(&wt.path));
+    }
     if !WATCHERS.lock().unwrap().contains_key(task) {
         return;
     }

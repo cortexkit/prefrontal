@@ -15284,7 +15284,7 @@ async fn worktree_reclaim_retains_external_target_destination() {
             crate::worktree::remove_task_worktree_after_teardown(&fixture.wt, false)
         } else {
             std::fs::remove_file(path.join(".git")).unwrap();
-            crate::worktree::reclaim_husk_worktree_after_teardown(&fixture.wt, id, false)
+            crate::worktree::reclaim_husk_worktree_after_teardown(&fixture.wt, id, None)
         };
         assert!(result.removed, "{result:?}");
         assert!(!path.exists());
@@ -17585,6 +17585,111 @@ async fn a_settled_tasks_uncommitted_leftovers_are_saved_as_a_patch_then_reclaim
         patch.contains("?? scratch-notes.txt"),
         "untracked files are listed: {patch}"
     );
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+/// A clean or dirty checkout whose delivery the head has settled.
+fn settle_leftover_task(rt: &Arc<ManagerRuntime>, task_id: &str, fixture: &LeftoverFixture) {
+    let now = now_ms();
+    record_leftover_task(rt, task_id, "completed", fixture, now);
+    record_leftover_evaluation(rt, task_id, "finalized", now);
+    rt.store
+        .mark_finalized_if_terminal(task_id, FinalizeDisposition::Accept, now)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_settled_tasks_patch_restores_an_edit_that_is_not_utf8() {
+    let rt = runtime();
+    let task_id = "bg_leftover_settled_latin1";
+    let fixture = leftover_fixture("settled-latin1", task_id);
+    let edited = b"base\nna\xefve caf\xe9\n";
+    std::fs::write(Path::new(&fixture.wt.path).join("README.md"), edited).unwrap();
+    settle_leftover_task(&rt, task_id, &fixture);
+
+    rt.run_worktree_reclaim(now_ms() + WORKTREE_RECLAIM_INTERVAL_MS)
+        .await;
+    wait_for_cleanup_completed(&rt, task_id).await;
+
+    assert!(!Path::new(&fixture.wt.path).exists());
+    let patch = leftovers_patch_path(&fixture, task_id);
+    leftover_git(&fixture.repo, &["apply", patch.to_str().unwrap()]);
+    assert_eq!(
+        std::fs::read(fixture.repo.join("README.md")).unwrap(),
+        edited
+    );
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+#[tokio::test]
+async fn a_settled_checkout_with_a_second_staged_version_is_kept_and_its_head_is_told() {
+    let rt = runtime();
+    let task_id = "bg_leftover_settled_staged";
+    let fixture = leftover_fixture("settled-staged", task_id);
+    let checkout = Path::new(&fixture.wt.path);
+    std::fs::write(checkout.join("README.md"), "base\nstaged\n").unwrap();
+    leftover_git(checkout, &["add", "README.md"]);
+    std::fs::write(checkout.join("README.md"), "base\non disk\n").unwrap();
+    settle_leftover_task(&rt, task_id, &fixture);
+
+    watch_worktree_removals_for_test(task_id);
+    rt.run_worktree_reclaim(now_ms() + WORKTREE_RECLAIM_INTERVAL_MS)
+        .await;
+    assert_eq!(join_watched_worktree_removals_for_test(task_id).await, 1);
+
+    assert_eq!(
+        leftover_git(checkout, &["show", ":README.md"]),
+        "base\nstaged"
+    );
+    assert_eq!(
+        std::fs::read_to_string(checkout.join("README.md")).unwrap(),
+        "base\non disk\n"
+    );
+    let notice = operational_notice(&rt, &format!("worktree-kept-{task_id}"))
+        .unwrap()
+        .expect("the head hears why the checkout is still there");
+    let payload: Value = serde_json::from_str(&notice.payload_json).unwrap();
+    let text = payload["parts"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("it has changes that a patch can't carry"),
+        "{text}"
+    );
+    assert!(text.contains("README.md"), "{text}");
+    let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+#[tokio::test]
+async fn a_save_right_before_a_clean_checkout_goes_is_kept_first() {
+    let rt = runtime();
+    let task_id = "bg_leftover_late_save";
+    let fixture = leftover_fixture("late-save", task_id);
+    let readme = Path::new(&fixture.wt.path).join("README.md");
+    settle_leftover_task(&rt, task_id, &fixture);
+    crate::task_lifecycle::closeout_ordering::edit_before_removal(task_id, |checkout| {
+        let saved = checkout.join("README.md.tmp");
+        std::fs::write(&saved, "base\nsaved at the last moment\n").unwrap();
+        std::fs::rename(&saved, checkout.join("README.md")).unwrap();
+    });
+
+    let first = now_ms() + WORKTREE_RECLAIM_INTERVAL_MS;
+    watch_worktree_removals_for_test(task_id);
+    rt.run_worktree_reclaim(first).await;
+    assert_eq!(join_watched_worktree_removals_for_test(task_id).await, 1);
+    assert_eq!(
+        std::fs::read_to_string(&readme).unwrap(),
+        "base\nsaved at the last moment\n"
+    );
+    assert!(!worktree_cleanup_completed(
+        &rt.store.get_task(task_id).unwrap().unwrap()
+    ));
+
+    // The next pass starts again: it saves the edit as a patch, then removes the checkout.
+    watch_worktree_removals_for_test(task_id);
+    rt.run_worktree_reclaim(first + 24 * 60 * 60_000).await;
+    assert_eq!(join_watched_worktree_removals_for_test(task_id).await, 1);
+    assert!(!readme.exists());
+    let patch = std::fs::read_to_string(leftovers_patch_path(&fixture, task_id)).unwrap();
+    assert!(patch.contains("+saved at the last moment"), "{patch}");
     let _ = std::fs::remove_dir_all(&fixture.dir);
 }
 
