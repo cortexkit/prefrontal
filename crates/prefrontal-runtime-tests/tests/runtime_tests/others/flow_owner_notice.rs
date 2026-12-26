@@ -237,6 +237,17 @@ fn owner_notice_preamble_says_the_script_never_started() {
     assert!(notice_body(&pending(&store)[0]).ends_with("; its script never started"));
 }
 
+/// Automations tells of the first failure when nothing repeats the run by itself.
+#[test]
+fn owner_notice_of_a_first_failure_counts_no_runs() {
+    let mut request = vector("failing");
+    request["consecutive_failures"] = json!(1);
+    assert_eq!(
+        serde_json::from_value::<Request>(request).unwrap().render(),
+        "flow-x v1 failed at 1970-01-01T00:00:01.000Z: runner.timeout"
+    );
+}
+
 #[test]
 fn owner_notice_duplicate_survives_restart_without_second_delivery() {
     let (dir, store, conn) = fixture();

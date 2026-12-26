@@ -160,17 +160,17 @@ impl Request {
                             .unwrap_or_else(|| format!("{time} ms since Unix epoch"))
                     })
                     .unwrap_or_else(|| "an unknown time".into());
-                format!(
-                    "{flow} v{} has failed {} runs in a row since {}: {error}{}",
-                    self.version,
-                    self.consecutive_failures,
-                    sanitize_wake_value(&since),
-                    if self.phase == Some(Phase::Preamble) {
-                        "; its script never started"
-                    } else {
-                        ""
-                    }
-                )
+                let since = sanitize_wake_value(&since);
+                let failed = match self.consecutive_failures {
+                    1 => format!("failed at {since}"),
+                    runs => format!("has failed {runs} runs in a row since {since}"),
+                };
+                let never_started = if self.phase == Some(Phase::Preamble) {
+                    "; its script never started"
+                } else {
+                    ""
+                };
+                format!("{flow} v{} {failed}: {error}{never_started}", self.version)
             }
             Kind::AutoDisabled => {
                 format!("{flow} was turned off after repeated failures ({error}).")
