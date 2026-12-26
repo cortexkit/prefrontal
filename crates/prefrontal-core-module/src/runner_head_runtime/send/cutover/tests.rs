@@ -321,6 +321,12 @@ async fn a_changed_persona_serves_its_own_text_to_the_runner_before_it_accepts()
     let model = crate::runner_head::binding_model(&f.binding()).unwrap();
     let mut spec = PlanSpec {
         system_text_items: vec![plan::head_persona_item(&model.plan_model())],
+        // A provider without an answer keeps its item from the plan before.
+        provider_observations: [(
+            plan::CORE_PROVIDER.to_owned(),
+            crate::fetch_plan::provider::ProviderObservation::Available,
+        )]
+        .into(),
         ..Default::default()
     };
     option_delivery::stamp(&mut spec, &options);
