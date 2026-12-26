@@ -164,6 +164,24 @@ fn ask_answer_record(store: &AlfonsoCoreStore, item: &InboxItem, text: &str) -> 
     let (ask, form) = store
         .inbox_ask_answer_at_revision(id, revision, item.source["round"].as_i64())
         .ok()??;
+    if by == "person" && ask.recipient_kind == AskRecipientKind::Supervisor {
+        // `by` knows only the person and the default, and the apps say "You answered" for the
+        // first. So another Fonso's answer is a notice that names it.
+        let name = ask
+            .answered_by
+            .as_deref()
+            .and_then(|id| agent(store, id).display_name);
+        let title = match name {
+            Some(name) => format!("Answer from {name}"),
+            None => "Answer from another Fonso".to_owned(),
+        };
+        return Some(make(
+            item,
+            "notice",
+            json!({"family":item.family,"title":title}),
+            excerpt(ask.answer.as_deref()?),
+        ));
+    }
     if ask.recipient_kind != AskRecipientKind::User
         || ask.canceled_at.is_some()
         || (by == "person" && (ask.answered_at.is_none() || ask.auto_proceeded_at.is_some()))

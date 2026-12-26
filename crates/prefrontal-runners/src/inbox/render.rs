@@ -123,6 +123,13 @@ fn attention_word(attention: Attention) -> &'static str {
 /// change to these notices needs Magic Context's matchers changed first.
 const FULL_ATTRIBUTION_FAMILIES: [&str; 2] = ["user_answer", "user_clarification"];
 
+/// Whether `item` carries the user's own answer or clarification. The Fonso that a head
+/// reports to can answer its question too; that notice has the same family, but its
+/// principal is that Fonso, and it reads like any other notice.
+fn is_user_reply(item: &InboxItem) -> bool {
+    item.principal == "user" && FULL_ATTRIBUTION_FAMILIES.contains(&item.family.as_str())
+}
+
 /// Attribution comes from the attested columns the store recorded at insert,
 /// never from the notice content. A producer that delegates to no named source
 /// records its family as the delegated source, so the family is named once,
@@ -132,9 +139,7 @@ fn attribution(item: &InboxItem) -> String {
     let attention = attention_word(item.notice.attention);
     let principal = neutralize(&item.principal);
     let family = neutralize(&item.family);
-    if item.delegated_source == item.family
-        && !FULL_ATTRIBUTION_FAMILIES.contains(&item.family.as_str())
-    {
+    if item.delegated_source == item.family && !is_user_reply(item) {
         format!("Inbox {attention} notice from {principal} ({family})")
     } else {
         let source = neutralize(&item.delegated_source);
@@ -559,6 +564,8 @@ fn family_heading(family: &str) -> String {
         prefrontal_core_store::worker_escape::INBOX_FAMILY => "Worker questions",
         "parent_question_reminder" => "Worker question reminders",
         "parent_answer_to_worker" => "Answers from your lead",
+        // The user's own answers stand alone, without a heading.
+        "user_answer" => "Answers from the Fonso you report to",
         "review" => "Reviews",
         "peer_message" => "Peer messages",
         prefrontal_core_store::inbox::chat::FAMILY => "Chat messages",
@@ -674,7 +681,7 @@ pub fn assemble_delivery_with_summary(
     let mut separate = Vec::new();
     let mut counts = [0usize; 3];
     for prepared in summary_items {
-        if !FULL_ATTRIBUTION_FAMILIES.contains(&prepared.item.family.as_str()) {
+        if !is_user_reply(&prepared.item) {
             counts[match prepared.item.notice.attention {
                 Attention::Wake => 0,
                 Attention::Ride => 1,
@@ -684,7 +691,7 @@ pub fn assemble_delivery_with_summary(
     }
     for prepared in items {
         let item = &prepared.item;
-        if FULL_ATTRIBUTION_FAMILIES.contains(&item.family.as_str()) {
+        if is_user_reply(item) {
             separate.push(envelope(&format!(
                 "{}\n{}",
                 attribution(item),

@@ -357,6 +357,44 @@ fn check_notice(f: &Fixture, item: InboxItem, title: &str) {
     assert_eq!(bytes, serde_jcs::to_vec(&expected).unwrap());
 }
 
+/// The apps say "You answered" for a person's answer, and Magic Context keeps the notices
+/// whose first line names the user. Another Fonso's answer must be neither.
+#[test]
+fn an_answer_from_the_fonso_above_never_reads_as_the_users() {
+    const ADA: &str = "agent_89abcdef";
+    let f = Fixture::new();
+    f.store
+        .register_inbox_test_head(ADA, "pi", "ses_ada")
+        .unwrap();
+    let ada = f.store.get_agent_row(ADA).unwrap().unwrap().name;
+    f.record("ask_above", "Continue?", Some("Continue"), None);
+    rusqlite::Connection::open(f._scratch.path().join("store.db"))
+        .unwrap()
+        .execute(
+            "UPDATE ask_requests SET recipient_kind='supervisor',supervisor_agent_id=?1
+             WHERE request_id='ask_above'",
+            [ADA],
+        )
+        .unwrap();
+    f.store
+        .answer_supervisor_ask("ask_above", Some(ADA), Some("Continue"), None, ANSWERED_AT)
+        .unwrap();
+
+    let item = f.item("user_answer", "ask_above");
+    assert_eq!(item.principal, ADA);
+    let (bytes, text) = f.freeze(&[item], "above");
+    let write = decode(&bytes);
+    assert_eq!(write.body.items[0].kind, "notice");
+    assert_eq!(
+        write.body.items[0].refs["title"],
+        json!(format!("Answer from {ada}"))
+    );
+    assert_eq!(write.body.items[0].excerpt, "Continue");
+    let text = String::from_utf8(text).unwrap();
+    assert!(!text.contains("from user"), "{text}");
+    assert!(text.contains(&format!("\nFrom {ada}\n")), "{text}");
+}
+
 #[test]
 fn dismissal_keeps_the_existing_notice_bytes() {
     let f = Fixture::new();

@@ -71,6 +71,13 @@ impl InboxContext {
         context.principal = principal.into();
         context
     }
+    /// The answer to a head's question from the Fonso it reports to. It keeps the family,
+    /// and so the delivery, of a user's answer, but must never speak for the user.
+    pub(super) fn supervisor_answer(principal: &str, source: Value) -> Self {
+        let mut context = Self::user_input("user_answer", source);
+        context.principal = principal.into();
+        context
+    }
     pub(super) fn user_input(family: &str, source: Value) -> Self {
         let mut context = Self::core(family, Attention::Wake).with_source(source, true);
         context.principal = "user".into();

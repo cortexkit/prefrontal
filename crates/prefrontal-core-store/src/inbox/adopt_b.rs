@@ -330,7 +330,10 @@ fn prepare_notice(
     }
     let parent_principal = source["parent_principal"].as_str().map(str::to_owned);
     let legacy_adoption = source["legacy_unit"].is_string();
-    let context = if matches!(
+    let supervisor = source["supervisor_agent_id"].as_str().map(str::to_owned);
+    let context = if let Some(supervisor) = supervisor.filter(|_| family == "user_answer") {
+        InboxContext::supervisor_answer(&supervisor, source)
+    } else if matches!(
         family,
         "user_answer" | "user_clarification" | "user_message"
     ) {
@@ -1225,6 +1228,9 @@ pub(crate) fn record_ask_answer_conn(
         "parent_principal":parent_principal.or_else(||ask.answered_by.clone()).or_else(||ask.parent_session_id.clone()),
         "currentness":{"kind":"ask", "request_id":ask.request_id,"revision":revision,"round":round,"answered":true,
             "task_id": if run.is_some() { ask.task_id.clone() } else { None }, "worker_run":run}});
+    if ask.recipient_kind == AskRecipientKind::Supervisor {
+        source["supervisor_agent_id"] = json!(ask.answered_by.as_deref().unwrap_or("supervisor"));
+    }
     let photos = crate::ask::response_photos::answer_artifact_ids_conn(conn, &ask.request_id)?;
     if !photos.is_empty() {
         source["file_parts"] = ask_photo_parts(conn, &photos)?;
