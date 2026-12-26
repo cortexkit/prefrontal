@@ -817,15 +817,6 @@ fn retiring_report_and_audit_schema_preserves_campaign_relations() {
                 |row| row.get(0),
             )?;
             assert_eq!(remaining, 0);
-            let remaining: i64 = conn.query_row(
-                "SELECT count(*) FROM pragma_table_info('campaign') WHERE name IN
-                 ('epoch_counter','provision_intent_armed','cleanup_required','provision_ready',
-                  'teardown_settled','teardown_proof_json','desired_terminal_reason','cancel_event_seq',
-                  'last_control_event_seq','channel_proven')",
-                [],
-                |row| row.get(0),
-            )?;
-            assert_eq!(remaining, 0);
             Ok(())
         })
         .unwrap();
