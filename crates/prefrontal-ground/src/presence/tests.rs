@@ -358,3 +358,21 @@ async fn an_unknown_location_or_a_lost_connection_holds_defaults_for_a_minute() 
     presence.disconnected();
     assert!(!presence.holds_defaults_until_first_read());
 }
+
+#[test]
+fn the_computer_announces_until_a_phone_is_known_to_ring() {
+    use RingingPhones::{None as NoPhone, NoneListed, Some as APhone};
+    let presence = Presence::default();
+    for (answer, none_rings) in [
+        (None, false),
+        (Some(NoneListed), true),
+        (Some(APhone), false),
+        // One list may leave the phone out.
+        (Some(NoneListed), false),
+        (None, false),
+        (Some(NoPhone), true),
+        (None, true),
+    ] {
+        assert_eq!(presence.no_phone_rings(answer, 1), none_rings, "{answer:?}");
+    }
+}

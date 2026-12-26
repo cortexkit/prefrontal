@@ -1304,19 +1304,6 @@ fn move_hold_set_at_migration_backfills_existing_claims() {
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
     conn.execute(
-        "INSERT INTO machine_binding(machine_id,binding_kind,pairing_state) VALUES('m','local','local')",
-        [],
-    )
-    .unwrap();
-    conn.execute(
-        "INSERT INTO agent_identity_replica_agent(agent_id,name,name_version,
-            name_normalization_version,tag,labels_json,role,created_at_ms,updated_at_ms,
-            generation,row_json)
-         VALUES('h','h',1,1,'h','[]','head',1,1,1,'{}')",
-        [],
-    )
-    .unwrap();
-    conn.execute(
         "INSERT INTO inbox_dnd_layer(layer,agent_id,until_ms,created_at_ms,updated_at_ms)
          VALUES('move_hold','h',NULL,42,42)",
         [],
@@ -1325,6 +1312,12 @@ fn move_hold_set_at_migration_backfills_existing_claims() {
     conn.execute(
         "INSERT INTO inbox_move_hold_claim(agent_id,claim,until_ms,created_at_ms)
          VALUES('h','person',NULL,42)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO inbox_move_hold_claim(agent_id,claim,until_ms,created_at_ms)
+         VALUES('h','restart',500,43)",
         [],
     )
     .unwrap();
@@ -1339,12 +1332,22 @@ fn move_hold_set_at_migration_backfills_existing_claims() {
             .get("inbox_move_hold_set_at"),
         Some(&1)
     );
-    let set_at: Option<i64> = conn
-        .query_row(
-            "SELECT set_at_ms FROM inbox_move_hold_claim WHERE agent_id='h' AND claim='person'",
-            [],
-            |r| r.get(0),
+    let rows = conn
+        .prepare(
+            "SELECT claim,set_at_ms FROM inbox_move_hold_claim WHERE agent_id='h' ORDER BY claim",
         )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
         .unwrap();
-    assert_eq!(set_at, Some(42));
+    assert_eq!(
+        rows,
+        [
+            ("person".to_owned(), Some(42)),
+            ("restart".to_owned(), Some(43))
+        ]
+    );
 }

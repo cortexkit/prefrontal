@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use subc_client_rs::{CallOptions, ConsumerOptions, SubscribeOptions};
 use subc_protocol::{BindIdentity, RouteTarget};
 
+use crate::callosum_consumer::RingingPhones;
 use crate::catalog_follower::CatalogConsumer;
 
 const GET_INTERVAL: Duration = Duration::from_secs(30);
@@ -49,11 +50,10 @@ enum FirstRead {
 /// Alfonso is closed, none comes.
 const FIRST_READ_LIMIT: Duration = Duration::from_secs(60);
 
-/// What Connected Devices said last about the phones. Until it has said that
-/// none can ring, there may be one, and it must not miss its alert.
+/// What Connected Devices said last about the phones.
 #[derive(Default)]
 struct Phones {
-    none_rings: bool,
+    none_rings: Option<bool>,
     asked_at_ms: i64,
 }
 
@@ -132,14 +132,22 @@ impl Presence {
         now_ms.saturating_sub(phones.asked_at_ms) >= PHONES_RECHECK_MS
     }
 
-    /// Take the newest answer, if there is one, and return what is known now.
-    pub fn no_phone_rings(&self, answer: Option<bool>, now_ms: i64) -> bool {
+    /// Take the newest answer, if there is one, and return what is known now. While nothing
+    /// is known there may be a phone, and it must not miss its alert. A list that may leave a
+    /// phone out can't take back that one rings. But if nothing better is known, the computer
+    /// has to announce: a phone that turns up later gets the alert all the same.
+    pub fn no_phone_rings(&self, answer: Option<RingingPhones>, now_ms: i64) -> bool {
         let mut phones = self.phones.lock().expect("presence phones poisoned");
         phones.asked_at_ms = now_ms;
-        if let Some(none_rings) = answer {
-            phones.none_rings = none_rings;
+        match answer {
+            Some(RingingPhones::Some) => phones.none_rings = Some(false),
+            Some(RingingPhones::None) => phones.none_rings = Some(true),
+            Some(RingingPhones::NoneListed) => {
+                phones.none_rings.get_or_insert(true);
+            }
+            None => {}
         }
-        phones.none_rings
+        phones.none_rings.unwrap_or(false)
     }
 
     async fn current_for_push(&self, now: i64) -> Summary {
@@ -214,7 +222,8 @@ impl Presence {
                     .phones
                     .lock()
                     .expect("presence phones poisoned")
-                    .none_rings =>
+                    .none_rings
+                    == Some(true) =>
             {
                 Deliver::Desktop
             }

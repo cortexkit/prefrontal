@@ -4,11 +4,27 @@ use serde_json::json;
 use crate::agent_identity_relay::RelayFailure;
 use crate::manager_runtime::ManagerRuntime;
 
+/// How far back a start looks for hires whose pick a stop may have cut off.
+const RECENT_HIRE_MS: i64 = 60 * 60_000;
+
 impl ManagerRuntime {
+    /// Pick again for the hires of the last hour: core may have stopped right after one was
+    /// done. Entorhinal answers a repeated request from its cache, so nothing is picked twice.
+    pub fn seed_packs_of_recent_hires(&self, now: i64) {
+        match self
+            .store
+            .head_hires_started_since(now.saturating_sub(RECENT_HIRE_MS))
+        {
+            Ok(hires) => hires
+                .iter()
+                .for_each(|request| self.seed_hire_default_pack(request)),
+            Err(error) => tracing::warn!(%error, "could not read the hires before this start"),
+        }
+    }
+
     /// Pick the default pack of a hired head's project, without letting anyone
     /// wait for it: the hire is done, and its answer doesn't depend on the pack.
-    /// Call it once the answer is saved. A stop of the module before the pick
-    /// leaves the project without a pack of its own.
+    /// Call it once the answer is saved.
     pub(super) fn seed_hire_default_pack(&self, request: &HireRequest) {
         let HirePlacement::Head(project_id) = &request.placement else {
             return;

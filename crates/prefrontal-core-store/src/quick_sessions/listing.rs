@@ -2,6 +2,7 @@
 //! persona, which can be large and which neither a list nor a scope needs.
 
 use super::*;
+use std::borrow::Cow;
 
 /// What an app sees of a quick session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +41,16 @@ const LISTED: &str = "SELECT id,project_id,folder,own_folder,persona,persona_ver
                              model_provider,model_id,model_variant,model_service_tier,runner,harness,session,
                              created_at_ms,open_request_key,last_activity_at_ms,last_turn_failure_json
                       FROM quick_sessions WHERE opened=1 AND delete_step=0";
+
+/// [`LISTED`] for this store. Read-only startup skips migrations, so a store from an older
+/// version can lack the column of the failed turn.
+fn listed_sql(conn: &Connection, read_only: bool) -> rusqlite::Result<Cow<'static, str>> {
+    let failure = "last_turn_failure_json";
+    if read_only && !crate::older_schema::schema_has(conn, "quick_sessions", Some(failure))? {
+        return Ok(LISTED.replace(failure, "NULL").into());
+    }
+    Ok(LISTED.into())
+}
 
 fn decode_listed(row: &Row<'_>) -> rusqlite::Result<ListedSession> {
     Ok(ListedSession {
@@ -83,9 +94,11 @@ impl AlfonsoCoreStore {
             "AND ?2 IS NULL AND ?3 IS NULL"
         };
         let (before_ms, before_id) = before.unzip();
+        let read_only = self.is_read_only();
         self.with_read(|conn| {
+            let listed = listed_sql(conn, read_only)?;
             conn.prepare_cached(&format!(
-                "{LISTED} {project_filter} {page_filter}
+                "{listed} {project_filter} {page_filter}
              ORDER BY created_at_ms DESC, id DESC LIMIT ?4",
             ))?
             .query_map(params![project, before_ms, before_id, limit], decode_listed)?
@@ -95,8 +108,10 @@ impl AlfonsoCoreStore {
 
     /// The session `id` as a list shows it. `None` if no list shows it.
     pub fn listed_quick_session(&self, id: &str) -> Result<Option<ListedSession>, CoreStoreError> {
+        let read_only = self.is_read_only();
         self.with_read(|conn| {
-            conn.query_row(&format!("{LISTED} AND id=?1"), [id], decode_listed)
+            let listed = listed_sql(conn, read_only)?;
+            conn.query_row(&format!("{listed} AND id=?1"), [id], decode_listed)
                 .optional()
         })
     }
@@ -159,6 +174,19 @@ mod tests {
                 folder: row.folder,
                 runner: row.runner,
             }]
+        );
+
+        // After a failed update the store is read as the older version left it.
+        store
+            .with_conn(|conn| {
+                conn.execute_batch("ALTER TABLE quick_sessions DROP COLUMN last_turn_failure_json")
+            })
+            .unwrap();
+        store.enter_read_only().unwrap();
+        assert_eq!(store.list_quick_sessions(None, None, 2).unwrap(), listed);
+        assert_eq!(
+            store.listed_quick_session(&row.id).unwrap().as_ref(),
+            Some(&listed[0])
         );
     }
 }

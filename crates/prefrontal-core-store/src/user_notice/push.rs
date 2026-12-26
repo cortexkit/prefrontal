@@ -139,12 +139,14 @@ impl AlfonsoCoreStore {
 
     /// A reservation with no receipt is an outbox entry left by a crashed sender,
     /// or by a send that could not be attempted. A single attention reservation
-    /// is recovered for an hour, urgent ones and summaries for a day.
+    /// is recovered for an hour, urgent ones and summaries for a day. An urgent notice
+    /// that was sent again since counts from that time: the new text never rang.
     pub fn missing_user_notice_push_keys(&self, now: i64) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|conn| {
             let mut q = conn.prepare_cached("SELECT 'notice-'||id||':update:'||pushed_update_count AS key FROM user_notice n
                 WHERE pushed_update_count IS NOT NULL
-                AND ((last_pushed_severity='urgent' AND pushed_at>=?2) OR (last_pushed_severity='attention' AND pushed_at>=?1
+                AND ((last_pushed_severity='urgent' AND (pushed_at>=?2
+                    OR (updated_at>=?2 AND update_count>pushed_update_count))) OR (last_pushed_severity='attention' AND pushed_at>=?1
                     -- A summary member is recovered through its pass, not on its own.
                     AND NOT EXISTS(SELECT 1 FROM user_notice_summary_push s WHERE s.notice_id=n.id)
                     AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p

@@ -708,6 +708,7 @@ impl CoreHandler {
             let manager = Arc::clone(&state.manager);
             let retirement_wake = Arc::clone(&retirement_wake);
             let closed = closed.clone();
+            manager.seed_packs_of_recent_hires(crate::now_ms() as i64);
             async move {
                 tokio::select! {
                     _ = closed => {},

@@ -341,16 +341,29 @@ impl AppliedSettings {
 
     /// [`Self::delivered_or_standalone`] for what concerns the person, such as the quiet
     /// hours. A settings file that was refused is a known answer here: the person's own
-    /// settings apply until it is corrected. Otherwise the project's reminders and defaults
-    /// would wait for as long as that takes, and nobody would hear why.
+    /// settings apply until it is corrected. Otherwise the project's reminders, defaults and
+    /// checks would wait for as long as that takes, and nobody would hear why.
     pub async fn delivered_or_persons(
         &self,
         root: &Path,
         registered: &mut RegisteredRoots,
     ) -> Option<Value> {
-        if let Some(settings) = self.delivered_or_standalone(root, registered).await {
-            return Some(settings);
-        }
+        self.delivered_or_standalone(root, registered)
+            .await
+            .or_else(|| self.persons_while_refused(root))
+    }
+
+    /// [`Self::delivered_or_persons`] for code already running on a blocking worker.
+    pub fn delivered_or_persons_from_blocking(
+        &self,
+        root: &Path,
+        registered: &mut RegisteredRoots,
+    ) -> Option<Value> {
+        self.delivered_from_blocking(root, registered)
+            .or_else(|| self.persons_while_refused(root))
+    }
+
+    fn persons_while_refused(&self, root: &Path) -> Option<Value> {
         let project = self.project_id(&identity_root(root))?;
         self.refused_projects()
             .iter()

@@ -31,7 +31,15 @@ pub struct PlanPersonas {
 
 impl AlfonsoCoreStore {
     pub fn runner_head_plan_personas(&self, agent: &str) -> Result<PlanPersonas, CoreStoreError> {
+        let read_only = self.is_read_only();
         self.with_read(|conn| {
+            // Read-only startup skips migrations, so the table can be missing.
+            if read_only && !crate::older_schema::schema_has(conn, "runner_head_plan_persona", None)? {
+                return Ok(PlanPersonas {
+                    in_effect: None,
+                    waiting: None,
+                });
+            }
             // These columns mirror HeadState::observed_applied_generation.
             let applied = conn
                 .prepare_cached(
@@ -123,4 +131,24 @@ pub(crate) fn record(
         params![agent, applied],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_store_from_before_the_plan_personas_names_none_while_it_is_read_only() {
+        let scratch = crate::ScratchDir::new("plan-persona-older-store");
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+            "plan-persona-older-store",
+            scratch.join("store.db").to_string_lossy(),
+        ))
+        .unwrap();
+        store
+            .with_conn(|conn| conn.execute_batch("DROP TABLE runner_head_plan_persona"))
+            .unwrap();
+        assert!(store.runner_head_plan_personas("head").is_err());
+        store.enter_read_only().unwrap();
+        let personas = store.runner_head_plan_personas("head").unwrap();
+        assert!(personas.in_effect.is_none() && personas.waiting.is_none());
+    }
 }

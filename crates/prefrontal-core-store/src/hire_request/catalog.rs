@@ -216,6 +216,19 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The hires of project heads that were done since `since`.
+    pub fn head_hires_started_since(&self, since: i64) -> Result<Vec<HireRequest>, CoreStoreError> {
+        self.with_read(|c| {
+            let mut s = c.prepare(
+                "SELECT request_key FROM hire_requests
+                 WHERE state='started' AND placement='head' AND updated_at_ms>=?1",
+            )?;
+            let keys = s.query_map([since], |r| r.get::<_, String>(0))?;
+            keys.map(|key| load(c, &key?)?.ok_or(rusqlite::Error::QueryReturnedNoRows))
+                .collect()
+        })
+    }
+
     pub fn catalog_hire_read_obligations(&self) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|c| {
             let mut s = c.prepare("SELECT request_key FROM catalog_hire_read_due")?;

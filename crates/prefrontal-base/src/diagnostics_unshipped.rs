@@ -374,7 +374,7 @@ impl State {
                     .clone();
                 let default_upstream = upstream(&branch);
                 let mut shipping = ShippingTips::from((branch, tip, default_upstream));
-                let view = config.delivered_from_blocking(Path::new(repo), &mut registered)
+                let view = config.delivered_or_persons_from_blocking(Path::new(repo), &mut registered)
                     .ok_or_else(|| "project settings have not been delivered".to_owned())?;
                 let releases = view.get("release_branches")
                     .and_then(Value::as_array);

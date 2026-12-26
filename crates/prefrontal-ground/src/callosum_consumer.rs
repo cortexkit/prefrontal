@@ -111,6 +111,15 @@ impl PushTarget {
     }
 }
 
+/// What a list of the paired phones says about alerts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingingPhones {
+    Some,
+    None,
+    /// The list names no phone that accepts alerts, but it may leave one out.
+    NoneListed,
+}
+
 /// Read the current paired-phone roster and each phone's push state.
 pub trait PushTargetsLookup: Send + Sync {
     fn read(&self) -> PushTargetsLookupFuture<'_>;
@@ -123,17 +132,17 @@ pub trait PushTargetsLookup: Send + Sync {
         Box::pin(async { self.read().await.map(|targets| (targets, true)) })
     }
 
-    /// Whether no phone can get an alert, because none is paired or no paired
-    /// one accepts alerts. `None` when the list can't be read, or when it names
-    /// no phone that accepts them but may leave one out.
-    fn no_phone_rings(&self) -> crate::push_sender::PushFuture<'_, Option<bool>> {
+    /// Whether a phone can get an alert. None can when none is paired or no paired
+    /// one accepts alerts. `None` when the list can't be read.
+    fn ringing_phones(&self) -> crate::push_sender::PushFuture<'_, Option<RingingPhones>> {
         Box::pin(async {
             let (targets, complete) = self.read_listed().await.ok()?;
-            if targets.iter().all(PushTarget::stays_silent) {
-                complete.then_some(true)
-            } else {
-                Some(false)
-            }
+            let silent = targets.iter().all(PushTarget::stays_silent);
+            Some(match (silent, complete) {
+                (false, _) => RingingPhones::Some,
+                (true, true) => RingingPhones::None,
+                (true, false) => RingingPhones::NoneListed,
+            })
         })
     }
 
@@ -710,13 +719,14 @@ mod tests {
         let silent = || vec![phone(PushDeviceReadResult::NoDevice)];
         let rings = || vec![phone(PushDeviceReadResult::LookupFailed("busy".into()))];
         for (targets, complete, expected) in [
-            (vec![], true, Some(true)),
-            (silent(), true, Some(true)),
-            (vec![], false, None),
-            (silent(), false, None),
-            (rings(), false, Some(false)),
+            (vec![], true, RingingPhones::None),
+            (silent(), true, RingingPhones::None),
+            (vec![], false, RingingPhones::NoneListed),
+            (silent(), false, RingingPhones::NoneListed),
+            (rings(), false, RingingPhones::Some),
         ] {
-            assert_eq!(Listed(targets, complete).no_phone_rings().await, expected);
+            let heard = Listed(targets, complete).ringing_phones().await;
+            assert_eq!(heard, Some(expected));
         }
     }
 

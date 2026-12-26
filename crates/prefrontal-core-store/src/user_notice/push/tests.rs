@@ -238,6 +238,13 @@ fn an_urgent_alert_or_a_summary_without_a_receipt_rings_for_a_day_at_most() {
         [format!("notice-{urgent}:update:1"), summary.delivery_key]
     );
     assert!(keys(100 + day + 1).is_empty());
+
+    // The Fonso writes again under the same key before anybody could be alerted.
+    send(&store, "a", "urgent", "urgent", 200 + day);
+    let news = format!("notice-{urgent}:update:1");
+    assert_eq!(keys(200 + day), [news.clone()]);
+    let push = store.user_notice_push_for_key(&news, 200 + day);
+    assert_eq!(push.unwrap().unwrap().notices[0].update_count, 2);
 }
 
 #[test]

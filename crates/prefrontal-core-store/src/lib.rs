@@ -28,6 +28,7 @@ mod agent_timeline;
 pub mod catalog_plan;
 pub mod catalog_reconcile;
 pub mod catalog_use;
+mod older_schema;
 mod retired_plugin_tables;
 mod work_activity;
 pub use agent_timeline::TimelineRow;

@@ -1,14 +1,17 @@
 //! Whether an item is announced on the computer or on the phones.
 
 use super::ManagerRuntime;
+use prefrontal_ground::callosum_consumer::RingingPhones;
 
 impl ManagerRuntime {
     /// Whether no phone can get an alert, by Connected Devices' answer now or,
     /// when it gives none, by its last one.
     pub(crate) async fn no_phone_rings(&self, now: i64) -> bool {
-        let answer = self.push_sender.targets_lookup().no_phone_rings().await;
-        if let Some(none_rings) = answer {
-            self.store.note_phone_rings(!none_rings);
+        let answer = self.push_sender.targets_lookup().ringing_phones().await;
+        match answer {
+            Some(RingingPhones::Some) => self.store.note_phone_rings(true),
+            Some(RingingPhones::None) => self.store.note_phone_rings(false),
+            Some(RingingPhones::NoneListed) | None => {}
         }
         self.status_line_holder()
             .presence

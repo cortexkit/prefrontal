@@ -350,23 +350,29 @@ async fn project_head_hire_seeds_default_pack_once_and_keeps_each_outcome_nonfat
     for (i, reply) in replies.into_iter().enumerate() {
         let f = Fixture::new(HireHarness::OpenCode2, HirePlacement::Head(PROJECT.into()));
         let calls = Arc::new(PackCalls::default());
-        f.runtime.set_identity_relay(Arc::new(PackRelay {
-            calls: calls.clone(),
-            store: f.backend.store.clone(),
-            reply: Mutex::new(Some(reply)),
-        }));
+        let relay = |reply| {
+            Arc::new(PackRelay {
+                calls: calls.clone(),
+                store: f.backend.store.clone(),
+                reply: Mutex::new(Some(reply)),
+            })
+        };
+        f.runtime.set_identity_relay(relay(reply));
         let expected = HireReply::Started { agent_id: HEAD.into() };
         let proposer = (i % 2 == 0).then_some("proposer");
         assert_eq!(f.finish(&f.backend, proposer).await, expected);
         // The hire is answered for good before anyone asks for the pack.
         assert!(calls.0.lock().unwrap().is_empty());
         assert_eq!(f.request().terminal_reply(), Some(&expected));
-        for _ in 0..100 {
-            if !calls.0.lock().unwrap().is_empty() {
-                break;
+        let asked = async |times: usize| {
+            for _ in 0..100 {
+                if calls.0.lock().unwrap().len() >= times {
+                    break;
+                }
+                tokio::task::yield_now().await;
             }
-            tokio::task::yield_now().await;
-        }
+        };
+        asked(1).await;
         let request_key = format!("hire-default-pack:{KEY}");
         assert_eq!(
             *calls.0.lock().unwrap(),
@@ -375,6 +381,15 @@ async fn project_head_hire_seeds_default_pack_once_and_keeps_each_outcome_nonfat
         assert_eq!(f.finish(&f.backend, proposer).await, expected);
         tokio::task::yield_now().await;
         assert_eq!(calls.0.lock().unwrap().len(), 1);
+
+        // Core may have stopped before the first request left, so its next start repeats it.
+        f.runtime
+            .set_identity_relay(relay(Ok(json!({"reason": "pack_already_set"}))));
+        f.runtime.seed_packs_of_recent_hires(0);
+        asked(2).await;
+        let calls = calls.0.lock().unwrap();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0], calls[1]);
     }
 }
 
