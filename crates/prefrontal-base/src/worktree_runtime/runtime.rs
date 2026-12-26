@@ -705,16 +705,11 @@ pub async fn worktree_runtime_materialize_pending_worktree(
                 .map_err(|e| format!("worktree_prepare_failed: {e}"))?;
             crate::worktree::ensure_worktree_build_budget(&worktree, &cfg)
                 .map_err(|e| format!("worktree_prepare_failed: machine build budget: {e}"))?;
-            let node_failure = if worktree.hydration_pending {
+            if worktree.hydration_pending {
                 crate::worktree::hydrate_task_worktree(&mut worktree, &cfg);
-                crate::worktree::node_hydration_failure(&worktree).map(str::to_string)
-            } else {
-                let failure = crate::worktree::hydrate_task_dependencies(&mut worktree, &cfg, None, crate::worktree::ExistingDependencies::MayReplace).err();
-                if let Some(error) = &failure {
-                    crate::worktree::record_node_hydration_failure(&mut worktree, error);
-                }
-                failure
-            };
+            } else if let Err(error) = crate::worktree::hydrate_task_dependencies(&mut worktree, &cfg, None, crate::worktree::ExistingDependencies::MayReplace) {
+                crate::worktree::record_node_hydration_failure(&mut worktree, &error);
+            }
             let worktree_include = crate::worktree::worktree_include::hydrate(&worktree.repo_root, &worktree.path);
             if continued_from.is_none() {
                 hydration_skips.extend(crate::worktree::hydrate_task_context_with_frozen_inputs(
@@ -751,16 +746,8 @@ pub async fn worktree_runtime_materialize_pending_worktree(
                 )?;
             }
             if record_launch_hashes { worktree.launch_hydration_omissions = hydration_skips.iter().map(|entry| entry.for_checkout_report()).collect(); }
-            // A failed hydration must not be retried by preparation or followed
-            // by builds that need the missing dependencies. The worker can install
-            // them later if its task actually needs Node.
-            let preparation = match node_failure {
-                Some(error) => crate::worktree::prepare::LaunchPreparation {
-                    fact: crate::worktree::node_hydration_failure_notice(&worktree, &error),
-                    build_failure: None,
-                },
-                None => crate::worktree::prepare::run_for_launch(&worktree, &cfg)?,
-            };
+            // Reads from the record whether the dependency install above failed.
+            let preparation = crate::worktree::prepare::run_for_launch(&worktree, &cfg)?;
             crate::worktree::prepare::record_build_failure(&mut worktree, preparation.build_failure);
             let fact = WorktreeMaterialization::preparation_fact(
                 preparation.fact, &hydration_skips, worktree_include.as_ref(), carry_notice.as_deref(),

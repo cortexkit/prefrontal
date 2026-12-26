@@ -8539,15 +8539,22 @@ async fn carried_checkout_launch_and_readiness_do_not_invoke_package_manager() {
 
 #[tokio::test]
 async fn failed_node_hydration_launches_with_an_install_hint_in_the_first_prompt() {
-    for pending in [true, false] {
+    for (pending, main_has_packages) in [(true, false), (false, false), (true, true), (false, true)]
+    {
         let rt = runtime();
-        let task_id = if pending {
-            "bg_node_hydration_failure"
-        } else {
-            "bg_node_refresh_failure"
-        };
+        let task_id = &format!("bg_node_failure_{pending}_{main_has_packages}");
         let task = seed_bound_worktree_launch(&rt, task_id, 0);
-        let mut wt = parse_worktree(&task).unwrap();
+        // The own commands in these settings belong to the service's own project only.
+        init_git_repo(&rt.core_ctx.project_root);
+        let checkouts = prefrontal_test_support::ScratchDir::new("failed-install-checkouts");
+        let mut cfg = rt.core_ctx.worktrees.lock().unwrap().clone();
+        cfg.root = Some(checkouts.path().to_string_lossy().into_owned());
+        *rt.core_ctx.worktrees.lock().unwrap() = cfg.clone();
+        cfg.hydrate_enabled = false;
+        let project = rt.core_ctx.project_root.to_str().unwrap();
+        let mut wt = crate::worktree::create_task_worktree(&cfg, task_id, "first prompt", project)
+            .unwrap()
+            .unwrap();
         wt.hydration_pending = pending;
         let root = Path::new(&wt.path);
         for directory in [rt.core_ctx.project_root.as_path(), root] {
@@ -8557,6 +8564,12 @@ async fn failed_node_hydration_launches_with_an_install_hint_in_the_first_prompt
             )
             .unwrap();
             std::fs::write(directory.join("bun.lock"), STALE_STORE_LOCK).unwrap();
+        }
+        let package = "node_modules/.bun/pkg@1.0.0/node_modules/pkg";
+        if main_has_packages {
+            let package = rt.core_ctx.project_root.join(package);
+            std::fs::create_dir_all(&package).unwrap();
+            std::fs::write(package.join("index.js"), "installed by hand").unwrap();
         }
         let trace = rt.core_ctx.project_root.join("install-trace");
         let tool = prefrontal_test_support::write_fake_tool(&rt.core_ctx.project_root, "fixture-bun", format!(
@@ -8572,7 +8585,11 @@ async fn failed_node_hydration_launches_with_an_install_hint_in_the_first_prompt
             cfg.hydrate_enabled = true;
             cfg.hydrate_strategy = crate::worktree::HydrationStrategy::Copy;
             cfg.hydrate_copy = vec!["node_modules".into()];
-            cfg.prepare = Some(vec!["touch unexpected-prepare".into()]);
+            cfg.prepare = Some(vec![
+                "touch own-prepare".into(),
+                "echo own step broke >&2; exit 7".into(),
+                "touch after-the-failure".into(),
+            ]);
         }
         rt.store
             .set_worktree(
@@ -8588,9 +8605,14 @@ async fn failed_node_hydration_launches_with_an_install_hint_in_the_first_prompt
             "dependency failure must not fail launch"
         );
         let prompt = first_prompt_text(&rt, task_id);
+        let told = if main_has_packages {
+            "The install failed:"
+        } else {
+            "Node dependencies were not installed:"
+        };
         let notices: Vec<_> = prompt
             .lines()
-            .filter(|line| line.starts_with("Node dependencies were not installed:"))
+            .filter(|line| line.starts_with(told))
             .collect();
         assert_eq!(notices.len(), 1, "{prompt}");
         assert!(
@@ -8603,10 +8625,28 @@ async fn failed_node_hydration_launches_with_an_install_hint_in_the_first_prompt
             "{prompt}"
         );
         assert!(prompt.contains("do the task"), "{prompt}");
-        assert!(
-            !root.join("unexpected-prepare").exists(),
-            "preparation must not retry an install or build without dependencies"
+        assert_eq!(
+            notices[0]
+                .contains("node_modules holds a copy of the main checkout's packages instead."),
+            main_has_packages,
+            "{prompt}"
         );
+        assert_eq!(
+            std::fs::read_to_string(root.join(package).join("index.js")).ok(),
+            main_has_packages.then(|| "installed by hand".to_owned())
+        );
+        assert!(
+            root.join("own-prepare").exists(),
+            "the person's own commands run after a failed install too"
+        );
+        assert!(
+            !root.join("after-the-failure").exists(),
+            "commands after a failed one don't run"
+        );
+        let (_, own_failure) = prompt.split_once(notices[0]).unwrap();
+        for expected in ["exit code 7", "own step broke\n", "setup command 3 (touch)"] {
+            assert!(own_failure.contains(expected), "{expected}: {prompt}");
+        }
 
         let prepared = rt.store.get_task(task_id).unwrap().unwrap();
         assert_eq!(prepared.task_state.as_deref(), Some("starting"));

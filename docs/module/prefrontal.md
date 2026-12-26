@@ -63,13 +63,13 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 
 **Linux**
 
-- Copy-on-write clones are used on file systems that support them, such as Btrfs and XFS; elsewhere files are copied.
+- Folders such as `.venv` are cloned copy-on-write on file systems that support it, such as Btrfs and XFS; elsewhere files are copied. `node_modules` isn't cloned: each checkout gets its own install from the lockfile.
 - The shared compile limit and stall evidence work as on macOS.
 - When an ask's waiting time runs out, the agent keeps waiting while Alfonso reports that you are at a computer, for up to 30 minutes. Prefrontal doesn't read the idle time itself, so with Alfonso closed the ask goes ahead as its autonomy setting allows.
 
 **Windows**
 
-- Untracked inputs are always copied in full; there are no copy-on-write clones.
+- Untracked inputs are always copied in full; there are no copy-on-write clones. `node_modules` is installed from the lockfile in each checkout.
 - The shared compile limit is kept by a native launcher. Its slot files need the `LOCALAPPDATA` variable.
 - Prefrontal can't read the details of worker processes, so stall notices carry less evidence.
 - Whether you are at the computer when an ask's waiting time runs out comes from Alfonso, as on Linux.
@@ -277,6 +277,8 @@ Type: number, 0 or more. Default: `12`. Layers: user. Applies: live.
 
 Shell commands that prepare each new worker checkout before the worker starts, run in order inside the checkout, for example `["bun install --frozen-lockfile", "bun run build"]`. An empty list `[]` skips preparation, including commands inherited from a lower layer. When the key is absent, Prefrontal picks the install command from the repository's lockfile (Bun, pnpm, Yarn or npm) and runs the root build script when workspace packages point into `dist`; a Cargo-only repository gets no upfront build. Preparation has ten minutes, including any wait for a compile slot. If a command fails, the launch stops with `worktree_prepare_failed`, except a failing build step: then the worker starts anyway and its brief names the failure.
 
+The commands you list also run if the install of the Node packages failed (see `/worktrees/hydrate/enabled`). A failing command then doesn't stop the launch: the commands after it don't run, and the brief names the failure. If the packages were copied from your main checkout, a command that only repeats the install is left out. The detected build runs only if there are packages.
+
 Type: list of non-blank strings. Default: not set (detected from the repository). Layers: user, workspace, project. Applies: live, for new checkouts.
 
 ### `/worktrees/pool`
@@ -299,7 +301,9 @@ Type: object. Layers: user, workspace, project. Applies: live.
 
 ### `/worktrees/hydrate/enabled`
 
-Copies folders like `node_modules` and `.venv`, and the files your repository's `.worktreeinclude` lists, into each new worker checkout, so workers don't reinstall them. On disks without fast copies this takes time and space for every worker. On by default; can be set per project.
+Gives each new worker checkout its Node packages, copies of folders like `.venv`, and the files your repository's `.worktreeinclude` lists. On disks without fast copies this takes time and space for every worker. On by default; can be set per project.
+
+For `node_modules`, a checkout gets a clone of an install that Prefrontal has checked (on macOS), or a fresh install from the lockfile. If that install fails, for example because the computer is offline, it gets a copy of the packages in your main checkout, if the lockfile and the `package.json` files are the same. Nobody checked these packages against the lockfile, and the worker's brief says so. The copy is the worker's own: its changes don't reach your main checkout. An empty `/worktrees/prepare` list turns the install off, and with it the copy.
 
 Type: boolean. Default: `true`. Layers: user, workspace, project. Applies: live.
 

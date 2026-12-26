@@ -2105,13 +2105,15 @@ fn record_with_directories(
         .map_err(|reason| format!("worktree_node_store_incomplete: {reason}"))?;
     let clonable =
         holds_root_modules(&directories) && !uses_plug_and_play(root, &fingerprint.manager);
+    let admin = admin(root)?;
     atomic_state(
-        &admin(root)?.join(RECEIPT),
+        &admin.join(RECEIPT),
         &InstallReceipt {
             fingerprint: fingerprint.clone(),
             directories,
         },
     )?;
+    failed_install::forget_copy(&admin)?;
     if !clonable {
         return Ok(());
     }
@@ -2154,6 +2156,10 @@ pub(super) fn skip_project_walk_name(path: &Path) -> bool {
 #[path = "worktree_node_hydration/clean_tree.rs"]
 mod clean_tree;
 use clean_tree::{clean_tree, clean_tree_payload};
+
+#[path = "worktree_node_hydration/failed_install.rs"]
+mod failed_install;
+pub(super) use failed_install::{copy_notice, failure_notice};
 
 /// The caller credits the write ledger after a successful clone, from the
 /// source receipt's byte count rather than a walk of the source.
@@ -2207,45 +2213,17 @@ fn install_command(manager: &str, version: &str, executable: &str, scripts: bool
     command
 }
 
-pub(super) fn failure_notice(root: &Path, error: &str) -> String {
-    // Rendering the recovery command must not probe the tool that just failed.
-    let package: serde_json::Value = read_bounded(&root.join("package.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default();
-    let manager = manager_and_lock(root, &package).map(|(manager, _)| manager);
-    let version = package["packageManager"]
-        .as_str()
-        .and_then(|value| value.split_once('@').map(|(_, version)| version))
-        .unwrap_or_else(|| {
-            if root.join(".yarnrc.yml").exists() {
-                "unknown"
-            } else {
-                "1.unknown"
-            }
-        });
-    let command = manager
-        .map(|manager| install_command(manager, version, manager, false))
-        .unwrap_or_else(|| "npm install --ignore-scripts".into());
-    let reason = error
-        .strip_prefix("worktree_node_hydration_failed:")
-        .unwrap_or(error)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("Node dependencies were not installed: {reason}; if needed, run `{command}` in the worktree.")
-}
-
 pub(super) fn hydrate(
     worktree: &TaskWorktree,
     config: &WorktreesConfig,
     before_remove: Option<HydrationRemovalHook<'_>>,
     existing: ExistingDependencies,
+    notes: &mut Vec<String>,
 ) -> Result<TreeFingerprint, String> {
     if existing == ExistingDependencies::MayReplace {
         super::worktree_include::copy_before_dependencies(&worktree.repo_root, &worktree.path);
     }
-    hydrate_recorded(worktree, config, before_remove, None, existing)
+    hydrate_recorded(worktree, config, before_remove, None, existing, notes)
 }
 
 fn hydrate_recorded(
@@ -2254,6 +2232,7 @@ fn hydrate_recorded(
     before_remove: Option<HydrationRemovalHook<'_>>,
     tool: Option<&Path>,
     existing: ExistingDependencies,
+    notes: &mut Vec<String>,
 ) -> Result<TreeFingerprint, String> {
     let repo = &task_worktree.repo_root;
     let worktree = &task_worktree.path;
@@ -2305,6 +2284,9 @@ fn hydrate_recorded(
             }
             StoreCheck::Complete { .. } if !local_sources_match_receipt => {
                 "kept unverified: local package sources changed since its install receipt".into()
+            }
+            StoreCheck::Complete { .. } if failed_install::holds_copy(root)? => {
+                "kept unverified: copied from the main checkout after a failed install".into()
             }
             StoreCheck::Complete { .. } => {
                 match record_with_directories(root, expected.clone(), Some(directories), &BTreeMap::new()) {
@@ -2602,7 +2584,11 @@ fn hydrate_recorded(
         command
     };
     eprintln!("[{PREFRONTAL_MODULE_ID}] node_modules hydration: {} {} {}: frozen install into {} ({choice}); excluded .old_modules-*, {}", expected.manager, expected.manager_version, expected.layout, root.display(), EXCLUDED_DIRS.join(", "));
-    super::prepare::run_node_install(task_worktree, config, command)?;
+    if let Err(error) = super::prepare::run_node_install(task_worktree, config, command) {
+        let source = primary_inputs_match.then_some(primary);
+        failed_install::copy_instead(root, source, &temp, config, &expected, error, notes)?;
+        return Ok(expected);
+    }
     // Count each installed tree once and keep the number in the receipt, so
     // every later clone from this checkout credits it without a walk.
     let directories = module_directories(root)?;
@@ -2756,7 +2742,14 @@ mod tests {
             false,
             vec![],
         );
-        hydrate_recorded(&record, config, before_remove, tool, existing)
+        hydrate_recorded(
+            &record,
+            config,
+            before_remove,
+            tool,
+            existing,
+            &mut Vec::new(),
+        )
     }
 
     pub(super) fn hydrate_worker(fixture: &Fixture, worker: &TaskWorktree) -> TreeFingerprint {
@@ -2766,6 +2759,7 @@ mod tests {
             None,
             Some(&fixture.tool),
             ExistingDependencies::MayReplace,
+            &mut Vec::new(),
         )
         .unwrap()
     }
@@ -2782,6 +2776,7 @@ mod tests {
             &fixture.config,
             None,
             ExistingDependencies::MayReplace,
+            &mut Vec::new(),
         )
         .unwrap();
         assert!(admin(Path::new(&worker.path))
@@ -2813,6 +2808,7 @@ mod tests {
     include!("worktree_node_hydration/tests/input_walk_tests.rs");
     include!("worktree_node_hydration/tests/without_node_modules_tests.rs");
     include!("worktree_node_hydration/tests/patched_packages_tests.rs");
+    include!("worktree_node_hydration/tests/failed_install_tests.rs");
 
     struct CloneOverride;
 

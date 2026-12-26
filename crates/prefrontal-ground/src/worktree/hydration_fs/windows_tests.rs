@@ -168,6 +168,7 @@ fn hydration_windows_symlink_is_recreated_or_reported_as_an_omission() {
             &destination,
             &mut CopyState {
                 strategy: HydrationStrategy::Copy,
+                whole: false,
                 copied_leaves: None,
                 source_root: &source_root,
                 omissions: &mut omissions,

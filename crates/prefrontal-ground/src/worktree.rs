@@ -7351,16 +7351,16 @@ pub fn hydrate_task_dependencies(
     {
         return Ok(());
     }
-    worktree.hydration_errors.retain(|line| {
-        !node_hydration::is_missing_inputs_notice(line)
-            && !line.starts_with("worktree_node_hydration_failed:")
-    });
+    node_record::forget_package_notes(worktree);
     if let Some(notice) = node_hydration::missing_inputs_notice(Path::new(&worktree.path)) {
         worktree.hydration_errors.push(notice);
         return Ok(());
     }
-    let fingerprint = node_hydration::hydrate(worktree, config, before_remove, existing)
-        .map_err(|error| format!("worktree_node_hydration_failed: {error}"))?;
+    let mut notes = Vec::new();
+    let fingerprint =
+        node_hydration::hydrate(worktree, config, before_remove, existing, &mut notes)
+            .map_err(|error| node_record::failure_note(&error))?;
+    worktree.hydration_errors.append(&mut notes);
     let mut manifest =
         read_hydration_manifest(&worktree.path).unwrap_or_else(|| HydrationManifest {
             version: HYDRATION_MANIFEST_VERSION,
@@ -7658,9 +7658,10 @@ fn hydrate_worktree_with_refresh(
                 hydration_errors.push(notice);
                 continue;
             }
+            let notes = &mut hydration_errors;
             match task_worktree
                 .ok_or_else(|| "node hydration needs a recorded task worktree".into())
-                .and_then(|wt| node_hydration::hydrate(wt, config, before_remove, existing))
+                .and_then(|wt| node_hydration::hydrate(wt, config, before_remove, existing, notes))
             {
                 Ok(fingerprint) => {
                     hydration_manifest.node_modules = Some(fingerprint);
@@ -7670,9 +7671,7 @@ fn hydrate_worktree_with_refresh(
                     hydration_manifest_changed = true;
                     hydrated_paths.push(rel.clone());
                 }
-                Err(error) => {
-                    hydration_errors.push(format!("worktree_node_hydration_failed: {error}"))
-                }
+                Err(error) => hydration_errors.push(node_record::failure_note(&error)),
             }
             continue;
         }

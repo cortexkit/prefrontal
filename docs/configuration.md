@@ -60,7 +60,7 @@ A project's setting wins over its workspace's, and that over yours. Objects merg
 | `workers.test_threads` | integer, 0 to 1024 | none | user | Development only. Rust test threads per worker, at most 256. See [Local Rust limits](#local-rust-limits). |
 | `worktrees.cleanup.build_output.enabled` | boolean | `true` | user | Deletes build folders such as `target` and `node_modules` from finished workers' checkouts, to save disk space. |
 | `worktrees.cleanup.inactive_minutes` | number, at least 0 | `60` | user | How long the checkout of a stopped worker that delivered nothing stays. Its branch is kept. 0 turns this timer off. |
-| `worktrees.hydrate.enabled` | boolean | `true` | user, workspace, project | Copies folders such as `node_modules` and `.venv`, and the files your repository's `.worktreeinclude` lists, into each new worker checkout. On disks without fast copies this takes time and space for every worker. |
+| `worktrees.hydrate.enabled` | boolean | `true` | user, workspace, project | Gives each new worker checkout its Node packages, copies of folders such as `.venv`, and the files your repository's `.worktreeinclude` lists. On disks without fast copies this takes time and space for every worker. See [Node packages](#node-packages). |
 | `worktrees.pool.size` | integer, at least 0 | `0` | user | How many worker checkouts are prepared in advance. 0 prepares none. |
 | `worktrees.prepare` | list of strings | none | user, workspace, project | Commands that run in each new worker checkout before the worker starts. Not set: detected from the repository. An empty list runs none. See [Preparing a checkout](#preparing-a-checkout). |
 | `worktrees.review_grace_hours` | number, at least 0 | `12` | user | How long a worker's checkout stays after it delivers, so the Fonso can review it. |
@@ -129,6 +129,18 @@ These two settings are for developing Rust projects on this computer. Without th
 
 ### Preparing a checkout
 
+#### Node packages
+
+If `worktrees.hydrate.enabled` is on, a new worker checkout gets its `node_modules` before any prepare command runs:
+
+1. On macOS, a clone of an install that Prefrontal has checked and whose lockfile is the same.
+2. Otherwise, a fresh install from the lockfile.
+3. If that install fails, for example because the computer is offline, a copy of the `node_modules` in your main checkout. The lockfile and the `package.json` files must be the same. Nobody checked these packages against the lockfile, and the worker's brief says so.
+
+The copy is the worker's own: its changes don't reach your main checkout. No copy is made if packages are known to be missing, if a link in it leads into your main checkout, or with Yarn's Plug'n'Play. The worker then starts without packages, and its brief says why. An empty `worktrees.prepare` list turns the install off, and with it the copy.
+
+#### Commands
+
 `worktrees.prepare` replaces the detected commands with your own list:
 
 ```jsonc
@@ -147,6 +159,8 @@ Without it, a `package.json` with a lockfile selects the install command, in thi
 The repository's `build` script also runs when a package's `main`, `module` or `exports` points into `dist/`. Repositories without a `package.json` get no command.
 
 All commands together have ten minutes. A failed command stops the launch with `worktree_prepare_failed`, its exit status and the end of its output. A failed build step doesn't: the worker starts, and its brief names the failure. A detected command whose tool isn't installed is skipped.
+
+Your own commands also run if the install of the Node packages failed. A failed command then doesn't stop the launch: the commands after it don't run, and the worker's brief names the failure and what was left out. If the packages were copied, a command that only repeats the install, such as `bun install --frozen-lockfile`, is left out. The detected build runs only if there are packages.
 
 ### Worker stall watchdog
 

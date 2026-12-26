@@ -16,6 +16,8 @@ mod prepare_log;
 mod prepare_shell;
 #[path = "worktree/prepare_step.rs"]
 mod prepare_step;
+#[path = "worktree/prepare_unsettled.rs"]
+mod prepare_unsettled;
 
 // Warm installs can finish in seconds. Ten minutes allows cold downloads and
 // workspace builds without leaving launch stuck indefinitely.
@@ -769,6 +771,7 @@ pub struct LaunchPreparation {
 /// stock checkout, and only the worker can repair that. The worker starts with a notice
 /// naming the command and the end of its output. Installs, configured scripts that are
 /// not build steps, and everything before preparation (checkout, hydration) still refuse.
+/// After a failed dependency install, no command stops the launch if the person configured it.
 pub fn run_for_launch(
     wt: &super::TaskWorktree,
     cfg: &super::WorktreesConfig,
@@ -792,11 +795,7 @@ fn run_for_launch_with_path(
             build_failure: None,
         });
     }
-    run_inner_with_commands(wt, cfg, path, None, true, TIMEOUT)
-        .map(|(fact, build_failure)| LaunchPreparation {
-            fact,
-            build_failure,
-        })
+    prepare_unsettled::run_for_launch(wt, cfg, path)
         .map_err(|e| format!("worktree_prepare_failed: {e}"))
 }
 
@@ -1199,14 +1198,26 @@ fn build_failure_notice(
     earlier: &[String],
     not_run: &[String],
     log: &prepare_log::FailureLog,
+    is_build: bool,
 ) -> (String, String) {
     let start = log.total_lines.saturating_sub(BUILD_FAILURE_TAIL_LINES);
     let tail = log
         .tail(BUILD_FAILURE_TAIL_LINES, BUILD_FAILURE_TAIL_BYTES)
         .text;
-    let mut notice = format!(
-        "Worktree prepare build failed: {header}\nThe launch went ahead without that build's output: fix this before relying on build output."
-    );
+    let (failed, launched, launched_record) = if is_build {
+        (
+            "Worktree prepare build failed",
+            "The launch went ahead without that build's output: fix this before relying on build output.",
+            "the worker launched without that build's output",
+        )
+    } else {
+        (
+            "Worktree prepare failed",
+            "The launch went ahead without it. Run it yourself if your task needs it.",
+            "the worker launched without it",
+        )
+    };
+    let mut notice = format!("{failed}: {header}\n{launched}");
     if !earlier.is_empty() {
         notice.push_str(&format!("\nEarlier prepare steps: {}", earlier.join(", ")));
     }
@@ -1224,9 +1235,7 @@ fn build_failure_notice(
         notice.push_str("\nOutput:");
     }
     notice.push_str(&format!("\n```text\n{tail}\n```"));
-    let record = format!(
-        "{BUILD_FAILURE_RECORD_PREFIX}{header}; the worker launched without that build's output"
-    );
+    let record = format!("{BUILD_FAILURE_RECORD_PREFIX}{header}; {launched_record}");
     (notice, record)
 }
 
@@ -1334,6 +1343,10 @@ fn run_commands(
     }
     let files = inputs(root, InputRoot::Task)?;
     let explicit = overridden.is_some();
+    // The dependency install that runs before preparation failed. The checkout then holds a
+    // copy of the main checkout's packages, or none.
+    let unsettled = !forced && super::node_hydration_failure(wt).is_some();
+    let copied = unsettled && super::node_record::holds_copy(wt);
     if !explicit {
         if let Some(dependency) = dependency_outside_repository(root, &files) {
             // Links beside the worktree make sibling file:/link: paths resolvable.
@@ -1349,7 +1362,7 @@ fn run_commands(
         Some(commands) => commands,
         None => commands(root, &files)?,
     };
-    if !explicit && super::node_hydration::ready(root) && !commands.is_empty() {
+    if !explicit && (copied || super::node_hydration::ready(root)) && !commands.is_empty() {
         commands.remove(0);
     } else if !explicit && !commands.is_empty() {
         if commands[0].starts_with("yarn ") && commands[0].contains("--immutable") {
@@ -1397,7 +1410,8 @@ fn run_commands(
     }
     let fingerprint = tree.is_some().then(|| format!("{:x}", hash.finalize()));
     let marker = marker(root)?;
-    if !forced {
+    // An earlier result says nothing about packages that weren't installed this time.
+    if !forced && !unsettled {
         if let Ok(bytes) = std::fs::read(&marker) {
             if let Ok(record) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                 if fingerprint.is_some() && record["fingerprint"].as_str() == fingerprint.as_deref()
@@ -1452,6 +1466,13 @@ fn run_commands(
         while let Some((index, command)) = queue.next() {
             let display_command = safe_prepare_command(&command);
             let name = step_name(index, &command);
+            if copied && explicit && prepare_unsettled::is_same_install(root, &command) {
+                facts.push(format!(
+                    "{} left out, because the same install had just failed",
+                    shown_step(index, &command)
+                ));
+                continue;
+            }
             // Waiting for a machine slot and earlier successful steps must not
             // consume this command's execution budget.
             let start = Instant::now();
@@ -1519,7 +1540,8 @@ fn run_commands(
                 // A failed build leaves the installed dependencies and the checkout
                 // usable; the worker can repair it, so the launch goes on with a notice.
                 // Later commands may depend on the build, so they do not run.
-                if tolerate_build_failure && is_build_command(&command) {
+                let is_build = is_build_command(&command);
+                if tolerate_build_failure && (is_build || unsettled) {
                     eprintln!(
                         "[{PREFRONTAL_MODULE_ID}] worktree prepare build `{display_command}` failed; launching with a notice"
                     );
@@ -1538,7 +1560,9 @@ fn run_commands(
                                 .unwrap_or_else(|| format!("`{}`", safe_prepare_command(&command)))
                         })
                         .collect();
-                    build_failure = Some(build_failure_notice(&header, &facts, &not_run, &log));
+                    build_failure = Some(build_failure_notice(
+                        &header, &facts, &not_run, &log, is_build,
+                    ));
                     break;
                 }
                 let mut error = format_prepare_error(
@@ -1586,7 +1610,8 @@ fn run_commands(
     let (fact, build_failure) = result
         .map(|(fact, build_failure)| (append_restoration(fact), build_failure))
         .map_err(append_restoration)?;
-    if ran_install && !forced && root.join("node_modules").is_dir() {
+    // Neither a copy nor what a failed install left may become a source for other checkouts.
+    if ran_install && !forced && !unsettled && root.join("node_modules").is_dir() {
         if let Err(error) = super::node_hydration::record_install(root) {
             eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] completed install has no reusable dependency receipt: {error}"
@@ -1594,8 +1619,9 @@ fn run_commands(
         }
     }
     // A missing detected tool is a launchable skip, not a cached success; neither is a
-    // failed build, which must run again on the next launch.
-    if fact.starts_with("Worktree not prepared:") || build_failure.is_some() {
+    // failed build, which must run again on the next launch. The same holds for every
+    // step on packages that aren't a finished install.
+    if fact.starts_with("Worktree not prepared:") || build_failure.is_some() || unsettled {
         return Ok((fact, build_failure));
     }
     // Output built over tracked edits does not match the committed tree, so record no

@@ -306,6 +306,9 @@ fn temp_name(name: &OsStr) -> OsString {
 }
 struct CopyState<'a, 'b> {
     strategy: HydrationStrategy,
+    /// Copy every entry and add none: no completion marker in each folder, and nested Git
+    /// checkouts aren't left out.
+    whole: bool,
     copied_leaves: Option<&'a mut BTreeSet<PathBuf>>,
     #[cfg(windows)]
     source_root: &'b Root,
@@ -466,11 +469,11 @@ fn copy_at(
             record_link_copy(outcome, source, destination, state)
         }
         Kind::Directory => {
-            if name == ".git" || name == "implementation-worktrees" {
+            if !state.whole && (name == ".git" || name == "implementation-worktrees") {
                 return Ok(outcome());
             }
             let input = directory(src, name, source)?;
-            if stat(&input, OsStr::new(".git"))?.is_some() {
+            if !state.whole && stat(&input, OsStr::new(".git"))?.is_some() {
                 return Ok(outcome());
             }
             match entry_kind(dst, destination_name, destination)? {
@@ -486,6 +489,9 @@ fn copy_at(
                     let temp = temp_name(destination_name);
                     populate_directory(dst, &temp, destination_name, destination, |output| {
                         copy_children(&input, source, output, destination, state)?;
+                        if state.whole {
+                            return Ok(());
+                        }
                         sentinel_at(output, destination)?;
                         if let Some(leaves) = &mut state.copied_leaves {
                             leaves.insert(destination.join(HYDRATION_SENTINEL));
@@ -563,6 +569,7 @@ pub(super) fn copy_with_outcome(
         destination,
         &mut CopyState {
             strategy,
+            whole: false,
             copied_leaves,
             #[cfg(windows)]
             source_root,
@@ -574,6 +581,41 @@ pub(super) fn copy_with_outcome(
         mode,
         inspect,
     )
+}
+
+/// Copy a file, link or folder exactly as it is. The destination must not exist yet.
+pub(super) fn copy_whole(
+    source_root: &Root,
+    source: &Path,
+    destination_root: &Root,
+    destination: &Path,
+    strategy: HydrationStrategy,
+    omissions: &mut Vec<HydrationOmission>,
+) -> io::Result<()> {
+    let (src, name) = source_root.parent(source, false)?;
+    let (dst, destination_name) = destination_root.parent(destination, false)?;
+    copy_at(
+        &src,
+        &name,
+        source,
+        &dst,
+        &destination_name,
+        destination,
+        &mut CopyState {
+            strategy,
+            whole: true,
+            copied_leaves: None,
+            #[cfg(windows)]
+            source_root,
+            #[cfg(windows)]
+            omissions,
+            #[cfg(not(windows))]
+            _omissions: omissions,
+        },
+        FileCopy::Merge,
+        InspectCopy::No,
+    )
+    .map(drop)
 }
 
 #[cfg(test)]
