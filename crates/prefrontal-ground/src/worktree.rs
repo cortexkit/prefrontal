@@ -7327,54 +7327,8 @@ pub use follow_up_hydration::{
     hydrate_follow_up_context, hydrate_follow_up_context_checked, FollowUpHydrationError,
 };
 
-/// A prepared checkout can outlive its lockfile or package-manager version.
-/// Validate dependencies on retry/revival even when ordinary cache hydration
-/// is no longer pending; a matching receipt takes the constant-time tree path.
-pub fn hydrate_task_dependencies(
-    worktree: &mut TaskWorktree,
-    config: &WorktreesConfig,
-    before_remove: Option<HydrationRemovalHook<'_>>,
-    existing: ExistingDependencies,
-) -> Result<(), String> {
-    let _attribution = crate::tracked_io::scope(worktree.project_id_hint.as_deref().unwrap_or(""));
-    if prepare::skip_preparation(worktree, config).is_some()
-        || !config.hydrate_enabled_for(&worktree.repo_root)
-        || config.hydrate_strategy == HydrationStrategy::None
-        || !config
-            .hydrate_copy
-            .iter()
-            .any(|path| path == "node_modules")
-        || config
-            .hydrate_exclude
-            .iter()
-            .any(|path| path == "node_modules")
-    {
-        return Ok(());
-    }
-    node_record::forget_package_notes(worktree);
-    if let Some(notice) = node_hydration::missing_inputs_notice(Path::new(&worktree.path)) {
-        worktree.hydration_errors.push(notice);
-        return Ok(());
-    }
-    let mut notes = Vec::new();
-    let fingerprint =
-        node_hydration::hydrate(worktree, config, before_remove, existing, &mut notes)
-            .map_err(|error| node_record::failure_note(&error))?;
-    worktree.hydration_errors.append(&mut notes);
-    let mut manifest =
-        read_hydration_manifest(&worktree.path).unwrap_or_else(|| HydrationManifest {
-            version: HYDRATION_MANIFEST_VERSION,
-            ..Default::default()
-        });
-    if manifest.node_modules.as_ref() != Some(&fingerprint) {
-        manifest.node_modules = Some(fingerprint);
-        manifest
-            .ignored_leaves
-            .retain(|path| !path.starts_with("node_modules/"));
-        write_hydration_manifest(&worktree.path, &manifest)?;
-    }
-    ensure_hydration_excludes(&worktree.path)
-}
+mod task_dependency_hydration;
+pub use task_dependency_hydration::hydrate_task_dependencies;
 
 /// Recognize the refusal to replace dependencies in a used checkout with an incomplete store.
 pub fn is_node_replacement_refusal(error: &str) -> bool {
@@ -7413,6 +7367,24 @@ pub fn hydrate_task_worktree_with(
     before_remove: Option<HydrationRemovalHook<'_>>,
     existing: ExistingDependencies,
 ) {
+    hydrate_task_worktree_recorded(
+        worktree,
+        config,
+        remote_builds,
+        before_remove,
+        existing,
+        &mut Default::default(),
+    );
+}
+
+fn hydrate_task_worktree_recorded(
+    worktree: &mut TaskWorktree,
+    config: &WorktreesConfig,
+    remote_builds: bool,
+    before_remove: Option<HydrationRemovalHook<'_>>,
+    existing: ExistingDependencies,
+    listed: &mut worktree_include::BeforeDependencies,
+) {
     let _attribution = crate::tracked_io::scope(worktree.project_id_hint.as_deref().unwrap_or(""));
     if !config.hydrate_enabled_for(&worktree.repo_root) {
         worktree.hydration_pending = false;
@@ -7433,6 +7405,7 @@ pub fn hydrate_task_worktree_with(
         before_remove,
         !remote_builds && prepare::skip_preparation(worktree, config).is_none(),
         existing,
+        listed,
     );
     worktree.hydrated_paths = hydrated;
     let previous_seeds = worktree
@@ -7471,6 +7444,7 @@ fn hydrate_worktree(
         None,
         true,
         ExistingDependencies::MayReplace,
+        &mut Default::default(),
     )
 }
 
@@ -7482,6 +7456,7 @@ fn hydrate_worktree_with(
     before_remove: Option<HydrationRemovalHook<'_>>,
     include_build_output: bool,
     existing: ExistingDependencies,
+    listed: &mut worktree_include::BeforeDependencies,
 ) -> (Vec<String>, Vec<String>) {
     hydrate_worktree_with_refresh(
         repo_root,
@@ -7491,6 +7466,7 @@ fn hydrate_worktree_with(
         before_remove,
         include_build_output,
         existing,
+        listed,
         None,
         false,
         None,
@@ -7506,6 +7482,7 @@ fn hydrate_worktree_with_refresh(
     before_remove: Option<HydrationRemovalHook<'_>>,
     include_build_output: bool,
     existing: ExistingDependencies,
+    listed: &mut worktree_include::BeforeDependencies,
     mut omissions: Option<&mut Vec<HydrationOmission>>,
     refresh_existing: bool,
     selected_sizes: Option<&BTreeMap<String, u64>>,
@@ -7661,8 +7638,9 @@ fn hydrate_worktree_with_refresh(
             let notes = &mut hydration_errors;
             match task_worktree
                 .ok_or_else(|| "node hydration needs a recorded task worktree".into())
-                .and_then(|wt| node_hydration::hydrate(wt, config, before_remove, existing, notes))
-            {
+                .and_then(|wt| {
+                    node_hydration::hydrate(wt, config, before_remove, existing, notes, listed)
+                }) {
                 Ok(fingerprint) => {
                     hydration_manifest.node_modules = Some(fingerprint);
                     hydration_manifest

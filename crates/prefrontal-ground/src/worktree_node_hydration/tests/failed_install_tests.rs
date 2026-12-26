@@ -128,6 +128,22 @@
     }
 
     #[test]
+    fn empty_setup_copies_main_packages_without_running_the_installer() {
+        let mut checkout = person_installed();
+        checkout.0.config.prepare = Some(Vec::new());
+        checkout.2 = checkout.0.tool.clone();
+        hydrate_offline(&mut checkout, ExistingDependencies::MayReplace).unwrap();
+        let worker = &checkout.1;
+        let root = Path::new(&worker.path);
+        assert_eq!(std::fs::read_to_string(root.join("node_modules/pkg/index.js")).unwrap(), "package");
+        assert!(install_trace(worker).is_none());
+        assert!(!admin(root).unwrap().join(RECEIPT).exists());
+        let preparation = super::super::prepare::run_for_launch(worker, &checkout.0.config).unwrap();
+        assert_eq!(preparation.fact, "This project's settings run no setup commands, so prefrontal installed nothing. It copied the main checkout's installed packages instead, without checking that they match this branch.");
+        assert!(install_trace(worker).is_none());
+    }
+
+    #[test]
     fn packages_that_may_be_wrong_or_lead_back_are_not_copied() {
         type Spoil = fn(&Path, &Path);
         let cases: [(&str, Spoil); 5] = [

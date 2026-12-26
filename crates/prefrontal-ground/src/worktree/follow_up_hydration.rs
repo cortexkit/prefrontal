@@ -56,6 +56,7 @@ pub fn hydrate_follow_up_context_checked(
             None,
             false,
             ExistingDependencies::Keep,
+            &mut Default::default(),
             Some(&mut skipped),
             true,
             Some(&named),

@@ -245,7 +245,14 @@ fn hydration_never_follows_a_source_parent_swapped_to_a_link_after_selection() {
     link_directory(&outside, &repo.root.join("config"));
 
     let mut outcome = Hydration::default();
-    copy_selected(&repo.root, repo.worker_str(), &snapshot, &mut outcome).unwrap();
+    copy_selected(
+        &repo.root,
+        repo.worker_str(),
+        &snapshot,
+        &mut outcome,
+        &mut BeforeDependencies::default(),
+    )
+    .unwrap();
     assert!(outcome.copied.is_empty());
     assert_eq!(outcome.failed, 1);
     assert!(!repo.worker.join("config").exists());
@@ -367,6 +374,83 @@ fn listed_files_arrive_before_an_install_and_an_empty_setup_list_prevents_it() {
         let report = hydrate(repo.root.to_str().unwrap(), &worker.path).unwrap();
         assert_eq!(report.copied, [".npmrc"]);
         assert_eq!(report.copy_failure_notice(), None, "{report:?}");
+        assert!(remove_task_worktree(&worker, true).removed);
+    }
+}
+
+#[test]
+fn node_launch_reads_a_listed_fixture_again_only_if_the_install_changes_it() {
+    use crate::worktree::{
+        create_task_worktree, node_hydration_failure, node_hydration_tool_for_tests,
+        remove_task_worktree, HydrationFingerprintIo, HYDRATION_FINGERPRINT_IO,
+    };
+
+    let repo = Repo::new();
+    git(&repo.root, &["config", "core.autocrlf", "false"]);
+    put(&repo.root, ".gitignore", ".npmrc\nnode_modules/\n");
+    put(&repo.root, LIST, ".npmrc\n");
+    put(
+        &repo.root,
+        "package.json",
+        r#"{"private":true,"packageManager":"bun@1.4.2","workspaces":[]}"#,
+    );
+    put(&repo.root, "bun.lock", "fixture lock\n");
+    repo.checkout(&[".gitignore", LIST, "package.json", "bun.lock"]);
+    let input = "registry=original\n";
+    let edited = "registry=replaced\n";
+    put(&repo.root, ".npmrc", input);
+    let config = WorktreesConfig {
+        root: Some(
+            repo._scratch
+                .path()
+                .join("workers")
+                .to_string_lossy()
+                .into_owned(),
+        ),
+        hydrate_copy: vec!["node_modules".into()],
+        ..Default::default()
+    };
+
+    for (id, changed) in [
+        ("bg_unchanged_fixture", false),
+        ("bg_changed_fixture", true),
+    ] {
+        let edit = if changed {
+            "printf 'registry=replaced\\n' > .npmrc.new && mv .npmrc.new .npmrc"
+        } else {
+            ":"
+        };
+        let tool = prefrontal_test_support::write_fake_tool(
+            repo._scratch.path(),
+            id,
+            format!("#!/bin/sh\nif test \"$1\" = --version; then echo 1.4.2; exit 0; fi\ntest \"$(cat .npmrc)\" = registry=original || exit 9\nmkdir -p node_modules\n{edit}\n"),
+        ).unwrap();
+        let mut worker =
+            create_task_worktree(&config, id, "listed fixture", repo.root.to_str().unwrap())
+                .unwrap()
+                .unwrap();
+        let root = PathBuf::from(&worker.path);
+        let _tool = node_hydration_tool_for_tests(&root, &tool);
+        HYDRATION_FINGERPRINT_IO.with(|io| *io.borrow_mut() = HydrationFingerprintIo::default());
+        let listed = hydrate_for_launch(&mut worker, &config).unwrap();
+        let reads = HYDRATION_FINGERPRINT_IO.with(|io| io.borrow().content_reads);
+        assert!(node_hydration_failure(&worker).is_none(), "{worker:?}");
+        assert_eq!(reads, if changed { 2 } else { 1 });
+        if changed {
+            assert_eq!(listed.failed_paths(), [".npmrc"]);
+            assert!(listed
+                .copy_failure_notice()
+                .unwrap()
+                .contains("left unchanged"));
+            assert_eq!(fs::read_to_string(root.join(".npmrc")).unwrap(), edited);
+        } else {
+            assert_eq!(listed.copied, [".npmrc"]);
+            assert_eq!(listed.copy_failure_notice(), None);
+            assert!(read_hydration_manifest(&worker.path)
+                .unwrap()
+                .files
+                .contains_key(".npmrc"));
+        }
         assert!(remove_task_worktree(&worker, true).removed);
     }
 }

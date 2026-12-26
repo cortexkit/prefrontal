@@ -1,5 +1,5 @@
-//! What a checkout gets when its frozen install failed: a copy of the main checkout's
-//! packages, if its lockfile and manifests are the same, or a notice that nothing was
+//! When a lockfile-based install fails or is disabled, use a copy of the main checkout's
+//! packages if its lockfile and manifests are the same, or report that nothing was
 //! installed. Nobody checked the copy against the lockfile, so it gets no install receipt
 //! and never becomes a source for other checkouts.
 use super::super::{hydration_fs, HydrationStrategy};
@@ -70,9 +70,9 @@ fn remove_state(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Put a copy of `source`'s packages in place of what the failed install left. `source` is
+/// Put a copy of `source`'s packages in place of an install. `source` is
 /// the main checkout, or `None` if its lockfile or manifests differ. If no copy can be made,
-/// the result is the install's own error, and only the log says why.
+/// keep the original reason the packages were not installed.
 pub(super) fn copy_instead(
     root: &Path,
     source: Option<&Path>,
@@ -81,22 +81,28 @@ pub(super) fn copy_instead(
     expected: &TreeFingerprint,
     install_error: String,
     notes: &mut Vec<String>,
+    before_remove: Option<HydrationRemovalHook<'_>>,
 ) -> Result<(), String> {
+    let install_was_off = super::super::node_record::node_install_is_off(&install_error);
     let copied = source
         .ok_or_else(|| "its lockfile or manifests differ, or it is this checkout".to_owned())
-        .and_then(|source| copy(root, source, temp, config, expected));
+        .and_then(|source| copy(root, source, temp, config, expected, before_remove));
     if let Err(reason) = copied {
-        let reason: String = reason.chars().take(MAX_REASON_CHARS).collect();
-        eprintln!(
-            "[{PREFRONTAL_MODULE_ID}] node_modules hydration: {}: the install failed, and the main checkout's packages were not copied: {reason}",
-            root.display()
-        );
+        if !install_was_off {
+            let reason: String = reason.chars().take(MAX_REASON_CHARS).collect();
+            eprintln!(
+                "[{PREFRONTAL_MODULE_ID}] node_modules hydration: {}: the install failed, and the main checkout's packages were not copied: {reason}",
+                root.display()
+            );
+        }
         return Err(install_error);
     }
-    eprintln!(
-        "[{PREFRONTAL_MODULE_ID}] node_modules hydration: {}: the install failed; copied the main checkout's packages without checking them",
-        root.display()
-    );
+    if !install_was_off {
+        eprintln!(
+            "[{PREFRONTAL_MODULE_ID}] node_modules hydration: {}: the install failed; copied the main checkout's packages without checking them",
+            root.display()
+        );
+    }
     notes.push(super::super::node_record::copy_note(&install_error));
     Ok(())
 }
@@ -107,6 +113,7 @@ fn copy(
     temp: &Path,
     config: &WorktreesConfig,
     expected: &TreeFingerprint,
+    before_remove: Option<HydrationRemovalHook<'_>>,
 ) -> Result<(), String> {
     let _source_lease = tree_lease(source, false)?;
     if uses_plug_and_play(source, &expected.manager) {
@@ -140,9 +147,8 @@ fn copy(
     let admin = admin(root)?;
     atomic_state(&admin.join(COPY_MARK), &true)?;
     remove_state(&admin.join(RECEIPT))?;
-    // The caller's hook has already saved the worker's evidence, before the install. What is
-    // here now came from the failed install, and must not replace that evidence.
-    remove_module_directories(root, None)?;
+    // When no install ran, save any task-declared artifacts under node_modules before removal.
+    remove_module_directories(root, before_remove)?;
     let published = publish(root, temp, &directories);
     if published.is_err() {
         // Some folders may be in place already. No packages are better than half of them.

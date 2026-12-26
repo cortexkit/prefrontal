@@ -866,15 +866,18 @@ fn trusted_checkout(wt: &super::TaskWorktree, view: &Value) -> Result<bool, Stri
     let head = git_at_checkout_root(Path::new(&wt.path), &["rev-parse", "--verify", "HEAD"])?;
     let primary = primary_checkout(&wt.repo_root)?;
     let snapshot = shipping_branch_snapshot(&primary)?;
-    if snapshot.remapped_graph {
+    if snapshot.may_rewrite_commits {
         return Ok(false);
+    }
+    // A shallow checkout can hide ancestry, but it does not change the tree named by a tip.
+    let primary_head =
+        git_at_checkout_root(Path::new(&primary), &["rev-parse", "--verify", "HEAD"])?;
+    if snapshot.remapped_graph && head == primary_head {
+        return Ok(true);
     }
     let default = snapshot.default_branch(&primary)?;
     let release = view["release_branches"].as_array();
-    let mut tips = vec![(
-        "HEAD".into(),
-        git_at_checkout_root(Path::new(&primary), &["rev-parse", "--verify", "HEAD"])?,
-    )];
+    let mut tips = vec![("HEAD".into(), primary_head)];
     for (name, tip) in &snapshot.tips {
         let Some(branch) = name.strip_prefix("refs/heads/") else {
             continue;
@@ -903,6 +906,9 @@ fn trusted_checkout(wt: &super::TaskWorktree, view: &Value) -> Result<bool, Stri
         {
             tips.push(("refs/remotes/origin/HEAD".into(), origin.commit.clone()));
         }
+    }
+    if snapshot.remapped_graph && tips.iter().any(|(_, tip)| tip == &head) {
+        return Ok(true);
     }
     super::is_ancestor_of_any(&primary, &head, &tips).map_err(|error| error.message)
 }
@@ -2480,6 +2486,54 @@ mod tests {
         .unwrap();
         read(&unread);
         assert!(Path::new(&unread.path).join("built").is_file());
+    }
+
+    #[test]
+    fn shallow_checkout_prepares_trusted_tips_but_not_a_worker_only_commit() {
+        let (origin, mut wt) = fixture("shallow-prepare");
+        prepare_git(&origin, ["branch", "-M", "main"]).unwrap();
+        std::fs::write(origin.join(".gitignore"), "/prepared\n").unwrap();
+        fixture_commit(&origin);
+        let primary = origin.join("primary");
+        let url = reqwest::Url::from_file_path(&origin).unwrap();
+        prepare_git(&origin, ["clone", "--depth", "1", url.as_str(), "primary"]).unwrap();
+        assert!(primary.join(".git/shallow").is_file());
+
+        let worker = origin.join("worker");
+        prepare_git(
+            &primary,
+            [
+                "worktree",
+                "add",
+                "-b",
+                "alfonso/task/worker",
+                worker.to_str().unwrap(),
+                "HEAD",
+            ],
+        )
+        .unwrap();
+        wt.path = worker.to_string_lossy().into_owned();
+        wt.repo_root = primary.to_string_lossy().into_owned();
+        wt.branch = "alfonso/task/worker".into();
+        let view = serde_json::json!({"worktrees": {"prepare": ["printf ready > prepared"]}});
+        let launch = || {
+            let config = super::super::WorktreesConfig::default()
+                .for_preparation_with_view(&wt, Some(&view));
+            run_for_launch_with_path(&wt, &config, None).unwrap()
+        };
+
+        launch();
+        let marker = worker.join("prepared");
+        assert!(marker.is_file());
+        std::fs::remove_file(&marker).unwrap();
+        std::fs::write(worker.join("worker-only"), "not read").unwrap();
+        fixture_commit(&worker);
+        assert_eq!(launch().fact, UNREAD_BRANCH_FACT);
+        assert!(!marker.exists());
+
+        prepare_git(&primary, ["branch", "reviewed", &wt.branch]).unwrap();
+        launch();
+        assert!(marker.is_file());
     }
 
     #[test]

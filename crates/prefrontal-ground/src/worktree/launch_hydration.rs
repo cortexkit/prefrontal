@@ -78,6 +78,7 @@ pub fn hydrate_task_context_with_frozen_inputs(
         false,
         // A revived worker may still use its existing dependencies.
         ExistingDependencies::Keep,
+        &mut Default::default(),
         Some(&mut omissions),
         false,
         Some(&selected_sizes),

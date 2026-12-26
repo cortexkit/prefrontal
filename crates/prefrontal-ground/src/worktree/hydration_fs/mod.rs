@@ -779,6 +779,7 @@ fn symlink_digest(target: &[u8]) -> String {
     format!("symlink:{}", hex_digest(&sha256(target)))
 }
 
+#[derive(Clone)]
 pub(super) struct LeafInspection {
     pub(super) digest: String,
     pub(super) stamp: Option<HydrationStamp>,
@@ -793,6 +794,16 @@ pub(super) fn inspect_leaf(root: &Root, path: &Path) -> Option<LeafInspection> {
         path,
         entry_kind(&parent, &name, path).ok()??,
     )
+}
+
+pub(super) fn regular_fingerprint(root: &Root, path: &Path) -> Option<String> {
+    let (parent, name) = root.parent(path, false).ok()?;
+    #[cfg(test)]
+    HYDRATION_FINGERPRINT_IO.with(|io| io.borrow_mut().metadata_calls += 1);
+    let info = stat(&parent, &name).ok()??;
+    (info.kind()? == Kind::File)
+        .then(|| info.fingerprint("file").ok())
+        .flatten()
 }
 
 fn inspect_leaf_at(parent: &File, name: &OsStr, path: &Path, kind: Kind) -> Option<LeafInspection> {

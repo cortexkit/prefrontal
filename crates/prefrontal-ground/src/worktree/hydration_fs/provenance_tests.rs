@@ -41,6 +41,7 @@ fn hydrate_named_folder(repo: &Path, worker: &Path, keep_going: &mut dyn FnMut()
         None,
         false,
         node_hydration::ExistingDependencies::Keep,
+        &mut Default::default(),
         Some(&mut omissions),
         false,
         Some(&sizes),

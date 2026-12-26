@@ -707,12 +707,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
             crate::worktree::ensure_worktree_build_budget(&worktree, &cfg)
                 .map_err(|e| format!("worktree_prepare_failed: machine build budget: {e}"))?;
             let cfg = cfg.for_preparation_with_view(&worktree, prepare_view.as_ref());
-            if worktree.hydration_pending {
-                crate::worktree::hydrate_task_worktree(&mut worktree, &cfg);
-            } else if let Err(error) = crate::worktree::hydrate_task_dependencies(&mut worktree, &cfg, None, crate::worktree::ExistingDependencies::MayReplace) {
-                crate::worktree::record_node_hydration_failure(&mut worktree, &error);
-            }
-            let worktree_include = crate::worktree::worktree_include::hydrate(&worktree.repo_root, &worktree.path);
+            let worktree_include = crate::worktree::worktree_include::hydrate_for_launch(&mut worktree, &cfg);
             if continued_from.is_none() {
                 hydration_skips.extend(crate::worktree::hydrate_task_context_with_frozen_inputs(
                     &mut worktree, hydration_prompt.as_deref(), hydration_addendum.as_deref(), &frozen_inputs,

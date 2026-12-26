@@ -1,5 +1,6 @@
 //! Package-manager-owned dependency trees: clone a proven install or install
 //! from the lockfile. Never merge or copy package files individually.
+use super::worktree_include::{copy_before_dependencies_recorded, BeforeDependencies};
 use super::{prepare::InputRoot, HydrationRemovalHook, TaskWorktree, WorktreesConfig};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use serde::{Deserialize, Serialize};
@@ -2219,9 +2220,10 @@ pub(super) fn hydrate(
     before_remove: Option<HydrationRemovalHook<'_>>,
     existing: ExistingDependencies,
     notes: &mut Vec<String>,
+    listed: &mut BeforeDependencies,
 ) -> Result<TreeFingerprint, String> {
     if existing == ExistingDependencies::MayReplace {
-        super::worktree_include::copy_before_dependencies(&worktree.repo_root, &worktree.path);
+        copy_before_dependencies_recorded(&worktree.repo_root, &worktree.path, listed);
     }
     hydrate_recorded(worktree, config, before_remove, None, existing, notes)
 }
@@ -2568,7 +2570,17 @@ fn hydrate_recorded(
         reject(&candidate, "directory CoW clone unavailable");
         choice = "directory CoW clone unavailable; package-manager install replaces file-by-file copying";
     }
-    super::prepare::refuse_install_without_setup(primary, config)?;
+    let source = primary_inputs_match.then_some(primary);
+    let mut copy = |error, hook| {
+        failed_install::copy_instead(root, source, &temp, config, &expected, error, notes, hook)
+    };
+    if let Err(error) = super::prepare::refuse_install_without_setup(primary, config) {
+        if !super::node_record::node_install_is_off(&error) {
+            return Err(error);
+        }
+        copy(error, before_remove)?;
+        return Ok(expected);
+    }
     remove_module_directories(root, before_remove)?;
     let scripts = super::prepare::project_install_runs_scripts(primary, config)?;
     let command = install_command(
@@ -2585,8 +2597,7 @@ fn hydrate_recorded(
     };
     eprintln!("[{PREFRONTAL_MODULE_ID}] node_modules hydration: {} {} {}: frozen install into {} ({choice}); excluded .old_modules-*, {}", expected.manager, expected.manager_version, expected.layout, root.display(), EXCLUDED_DIRS.join(", "));
     if let Err(error) = super::prepare::run_node_install(task_worktree, config, command) {
-        let source = primary_inputs_match.then_some(primary);
-        failed_install::copy_instead(root, source, &temp, config, &expected, error, notes)?;
+        copy(error, None)?;
         return Ok(expected);
     }
     // Count each installed tree once and keep the number in the receipt, so
@@ -2777,6 +2788,7 @@ mod tests {
             None,
             ExistingDependencies::MayReplace,
             &mut Vec::new(),
+            &mut Default::default(),
         )
         .unwrap();
         assert!(admin(Path::new(&worker.path))

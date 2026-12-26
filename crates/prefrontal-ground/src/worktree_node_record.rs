@@ -4,7 +4,7 @@ use super::TaskWorktree;
 use std::path::Path;
 
 const NODE_HYDRATION_FAILED: &str = "worktree_node_hydration_failed:";
-/// The install failed as well, but a copy of the main checkout's packages stands in for it.
+/// A copy of the main checkout's packages stands in for an install.
 const NODE_PACKAGES_COPIED: &str = "worktree_node_packages_copied:";
 /// Why there are no packages when the settings hold an empty list of setup commands. It's kept
 /// like a failed install, because the worker has to be told in the same places.
@@ -46,7 +46,7 @@ pub(super) fn holds_copy(worktree: &TaskWorktree) -> bool {
     node_hydration_failure(worktree).is_some_and(is_copy_note)
 }
 
-/// The person's settings, not a failure, left this checkout without packages.
+/// The person's settings, not a failure, prevented an install.
 pub fn node_install_is_off(error: &str) -> bool {
     error.ends_with(SETUP_IS_NONE)
 }
@@ -86,7 +86,11 @@ pub fn take_node_hydration_failure(worktree: &mut TaskWorktree) -> Option<String
 /// What the worker is told about the line that `node_hydration_failure` returned.
 pub fn node_hydration_failure_notice(worktree: &TaskWorktree, error: &str) -> String {
     if node_install_is_off(error) {
-        return SETUP_IS_NONE.into();
+        return if is_copy_note(error) {
+            "This project's settings run no setup commands, so prefrontal installed nothing. It copied the main checkout's installed packages instead, without checking that they match this branch.".into()
+        } else {
+            SETUP_IS_NONE.into()
+        };
     }
     let root = Path::new(&worktree.path);
     match error.strip_prefix(NODE_PACKAGES_COPIED) {

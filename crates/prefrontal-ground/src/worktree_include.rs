@@ -1,10 +1,17 @@
 use super::{
-    core_git_command, git_failure, hex_digest, hydration_fs, record_hydrated_files, run_core_git,
-    HydrationStrategy, WorktreesConfig, CORE_GIT_TIMEOUT,
+    core_git_command, ensure_hydration_excludes, git_failure, hex_digest, hydration_fs,
+    read_hydration_manifest, record_hydrated_inspection, run_core_git, write_hydration_manifest,
+    HydrationManifest, HydrationStrategy, TaskWorktree, WorktreesConfig, CORE_GIT_TIMEOUT,
+    HYDRATION_MANIFEST_VERSION,
 };
 use cortexkit_worktree_include::{select, ListError, Options, Selection};
 use sha2::{Digest, Sha256};
-use std::{collections::HashSet, fs, io, path::Path, time::Instant};
+use std::{
+    collections::{HashMap, HashSet},
+    fs, io,
+    path::Path,
+    time::Instant,
+};
 #[cfg(unix)]
 use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
 
@@ -106,10 +113,26 @@ impl Hydration {
     }
 }
 
+#[derive(Default)]
+pub(super) struct BeforeDependencies(HashMap<String, ListedCopy>);
+
+struct ListedCopy {
+    source_stamp: Option<String>,
+    destination_stamp: String,
+    leaf: hydration_fs::LeafInspection,
+}
+
 /// Copy the listed files that an install or a setup command may need, such as the address of a
-/// private registry. `hydrate` still has to follow: it reports every file, and it copies the
-/// ones in `node_modules`, which an install replaces.
+/// private registry. The later pass also reports files and copies paths under `node_modules`.
 pub fn copy_before_dependencies(repo_root: &str, worktree: &str) {
+    copy_before_dependencies_recorded(repo_root, worktree, &mut BeforeDependencies::default());
+}
+
+pub(super) fn copy_before_dependencies_recorded(
+    repo_root: &str,
+    worktree: &str,
+    prior: &mut BeforeDependencies,
+) {
     let root = Path::new(repo_root);
     if root == Path::new(worktree) {
         return;
@@ -120,7 +143,7 @@ pub fn copy_before_dependencies(repo_root: &str, worktree: &str) {
             .retain(|file| !file.path.split('/').any(|part| part == "node_modules"));
         if !selected.selected.is_empty() {
             let mut outcome = Hydration::default();
-            let copied = copy_selected(root, worktree, &selected, &mut outcome);
+            let copied = copy_selected(root, worktree, &selected, &mut outcome, prior);
             if let Err(error) = copied {
                 eprintln!("[{}] WARN: listed files weren't copied before the dependencies of {worktree}: {error}", prefrontal_core::MODULE_ID);
             }
@@ -129,6 +152,42 @@ pub fn copy_before_dependencies(repo_root: &str, worktree: &str) {
 }
 
 pub fn hydrate(repo_root: &str, worktree: &str) -> Option<Hydration> {
+    hydrate_after_dependencies(repo_root, worktree, BeforeDependencies::default())
+}
+
+/// Keep the first pass's file stamps within this launch, including when dependency setup fails.
+pub fn hydrate_for_launch(
+    worktree: &mut TaskWorktree,
+    config: &WorktreesConfig,
+) -> Option<Hydration> {
+    let mut prior = BeforeDependencies::default();
+    if worktree.hydration_pending {
+        let remote_builds = crate::remote_workspaces::builds_remotely(&worktree.repo_root);
+        super::hydrate_task_worktree_recorded(
+            worktree,
+            config,
+            remote_builds,
+            None,
+            super::ExistingDependencies::MayReplace,
+            &mut prior,
+        );
+    } else if let Err(error) = super::task_dependency_hydration::hydrate_task_dependencies_recorded(
+        worktree,
+        config,
+        None,
+        super::ExistingDependencies::MayReplace,
+        &mut prior,
+    ) {
+        super::record_node_hydration_failure(worktree, &error);
+    }
+    hydrate_after_dependencies(&worktree.repo_root, &worktree.path, prior)
+}
+
+fn hydrate_after_dependencies(
+    repo_root: &str,
+    worktree: &str,
+    mut prior: BeforeDependencies,
+) -> Option<Hydration> {
     let root = Path::new(repo_root);
     let mut outcome = Hydration::default();
     let selected = match selection(root)? {
@@ -139,7 +198,7 @@ pub fn hydrate(repo_root: &str, worktree: &str) -> Option<Hydration> {
         }
     };
     if !selected.selected.is_empty() {
-        if let Err(error) = copy_selected(root, worktree, &selected, &mut outcome) {
+        if let Err(error) = copy_selected(root, worktree, &selected, &mut outcome, &mut prior) {
             outcome.fail(error);
         }
     }
@@ -190,10 +249,12 @@ fn copy_selected(
     worktree: &str,
     selection: &Selection,
     outcome: &mut Hydration,
+    prior: &mut BeforeDependencies,
 ) -> Result<(), String> {
     let src = hydration_fs::Root::open(root).map_err(|error| error.to_string())?;
     let dst = hydration_fs::Root::open(Path::new(worktree)).map_err(|error| error.to_string())?;
     let ignored = ignored_destinations(worktree, selection)?;
+    let mut recorded = HashMap::new();
     for file in &selection.selected {
         let relative = &file.path;
         if !ignored.contains(relative.as_bytes()) {
@@ -202,29 +263,85 @@ fn copy_selected(
             ));
             continue;
         }
-        match copy_regular(&src, &dst, Path::new(relative)) {
-            Ok(true) => outcome.copied.push(relative.clone()),
-            // An earlier pass of the same preparation brought it.
-            Ok(false) if same_contents(&src, &dst, relative) => {
+        match copy_and_inspect(&src, &dst, relative, prior.0.remove(relative)) {
+            Ok(Some(copy)) => {
                 outcome.copied.push(relative.clone());
+                recorded.insert(relative.clone(), copy);
             }
-            Ok(false) => outcome.fail(format!(
+            Ok(None) => outcome.fail(format!(
                 "{relative:?}: already exists in the worker's checkout and was left unchanged"
             )),
             Err(error) => outcome.fail(format!("{relative:?}: {error}")),
         }
     }
-    if !outcome.copied.is_empty() {
-        record_hydrated_files(worktree, &outcome.copied)?;
+    if !recorded.is_empty() {
+        // Dependency hydration may have written its own manifest since the first pass.
+        let mut manifest = read_hydration_manifest(worktree).unwrap_or_else(|| HydrationManifest {
+            version: HYDRATION_MANIFEST_VERSION,
+            ..Default::default()
+        });
+        for (relative, copy) in &recorded {
+            if !super::is_safe_relative_path(relative) {
+                return Err(format!("unsafe hydrated path: {relative}"));
+            }
+            let key = prefrontal_process::git_relative_key(relative);
+            record_hydrated_inspection(
+                &mut manifest,
+                &key,
+                copy.destination_stamp.clone(),
+                Some(copy.leaf.clone()),
+            )?;
+        }
+        write_hydration_manifest(worktree, &manifest)?;
+        ensure_hydration_excludes(worktree)?;
+        *prior = BeforeDependencies(recorded);
     }
     Ok(())
 }
 
-fn same_contents(src: &hydration_fs::Root, dst: &hydration_fs::Root, relative: &str) -> bool {
-    let digest = |root: &hydration_fs::Root| {
-        hydration_fs::digest(root, &root.path().join(relative), u64::MAX)
+fn copy_and_inspect(
+    src: &hydration_fs::Root,
+    dst: &hydration_fs::Root,
+    relative: &str,
+    prior: Option<ListedCopy>,
+) -> io::Result<Option<ListedCopy>> {
+    let source = src.path().join(relative);
+    let destination = dst.path().join(relative);
+    let source_before = hydration_fs::regular_fingerprint(src, &source);
+    let copied = copy_regular(src, dst, Path::new(relative))?;
+    let Some(destination_stamp) = hydration_fs::regular_fingerprint(dst, &destination) else {
+        return Ok(None);
     };
-    digest(src).is_some_and(|source| digest(dst).as_ref() == Some(&source))
+    let leaf = match prior.as_ref() {
+        Some(old) if !copied && old.destination_stamp == destination_stamp => old.leaf.clone(),
+        _ => match hydration_fs::inspect_leaf(dst, &destination) {
+            Some(leaf) if leaf.target.is_none() => leaf,
+            _ => return Ok(None),
+        },
+    };
+    if !copied {
+        let source_digest = match prior {
+            Some(old) if source_before.is_some() && old.source_stamp == source_before => {
+                Some(old.leaf.digest)
+            }
+            _ => hydration_fs::digest(src, &source, u64::MAX),
+        };
+        if source_digest.as_ref() != Some(&leaf.digest) {
+            return Ok(None);
+        }
+    }
+    if hydration_fs::regular_fingerprint(dst, &destination).as_ref() != Some(&destination_stamp) {
+        return Ok(None);
+    }
+    // The destination digest can also stand for the source if the source stayed stable
+    // while we copied it or checked that their contents matched.
+    let source_stamp = source_before
+        .filter(|stamp| hydration_fs::regular_fingerprint(src, &source).as_ref() == Some(stamp));
+    Ok(Some(ListedCopy {
+        source_stamp,
+        destination_stamp,
+        leaf,
+    }))
 }
 
 fn copy_regular(

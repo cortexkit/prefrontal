@@ -43,6 +43,7 @@ pub struct ShippingBranchSnapshot {
     pub tips: BTreeMap<String, BranchTip>,
     origin_head_may_be_hidden: bool,
     pub remapped_graph: bool,
+    pub(super) may_rewrite_commits: bool,
 }
 
 impl ShippingBranchSnapshot {
@@ -91,17 +92,20 @@ pub fn shipping_branch_snapshot(repo: &str) -> Result<ShippingBranchSnapshot, St
             may_exist(&dir.join("reftable")) || may_exist(&dir.join("refs/remotes/origin/HEAD"))
         });
     // Git can change a frozen commit's parents or tree without changing its ID.
-    let remapped_graph = has_replacements
+    let may_rewrite_commits = has_replacements
         || ["GIT_SHALLOW_FILE", "GIT_GRAFT_FILE", "GIT_REPLACE_REF_BASE"]
             .iter()
             .any(|key| std::env::var_os(key).is_some())
-        || common.as_ref().is_none_or(|dir| {
-            may_exist(&dir.join("shallow")) || may_exist(&dir.join("info/grafts"))
-        });
+        || common
+            .as_ref()
+            .is_none_or(|dir| may_exist(&dir.join("info/grafts")));
+    let remapped_graph =
+        may_rewrite_commits || common.is_some_and(|dir| may_exist(&dir.join("shallow")));
     Ok(ShippingBranchSnapshot {
         tips,
         origin_head_may_be_hidden,
         remapped_graph,
+        may_rewrite_commits,
     })
 }
 

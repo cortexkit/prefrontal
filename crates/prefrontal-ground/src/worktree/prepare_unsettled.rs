@@ -32,7 +32,7 @@ pub(super) fn run_for_launch(
     };
     let notice = node_hydration_failure_notice(wt, failure);
     let own = has_own_commands(wt, cfg);
-    if !own && !node_record::holds_copy(wt) {
+    if node_record::node_install_is_off(failure) || (!own && !node_record::holds_copy(wt)) {
         return Ok(LaunchPreparation {
             fact: notice,
             build_failure: None,
