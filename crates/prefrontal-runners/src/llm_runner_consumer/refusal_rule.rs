@@ -159,6 +159,12 @@ pub fn wait_refusal_code(code: &str) -> bool {
     cortexkit_role_llm_runner::errors::is_wait(code)
 }
 
+/// Whether the runner looked for the message's model or its provider's sign-in and found
+/// none, which it does before a run's first request.
+pub fn unusable_model_code(code: &str) -> bool {
+    matches!(code, "model_unknown" | "provider_not_signed_in")
+}
+
 /// The runner's refusal code says whether a retry is allowed, not whether an
 /// inbox hold covers one item or the whole agent.
 /// Malformed parameters and unsupported/oversized media belong to the refused

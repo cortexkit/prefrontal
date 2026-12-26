@@ -28,7 +28,8 @@ use super::scheduler::InboxAdapter;
 use crate::llm_runner_consumer::catalog_policy::CatalogPolicy;
 use crate::llm_runner_consumer::refusal_rule::{
     account_wait_code, admission_run_refusal, daemon_route_refusal, prewrite_refusal,
-    prewrite_run_refusal, retryable_refusal_code, send_retracted, wait_refusal_code,
+    prewrite_run_refusal, retryable_refusal_code, send_retracted, unusable_model_code,
+    wait_refusal_code,
 };
 use crate::scope_owner::upgrade_readiness::{self, current_readiness_owner, is_upgrade_refusal};
 use crate::upgrade_readiness::ReadinessOwner;
@@ -421,7 +422,8 @@ fn failed_run_refusal(status: &Value) -> Option<ErrorBody> {
     if let Some(refusal) = prewrite_run_refusal(error) {
         return Some(refusal);
     }
-    let refusal = admission_run_refusal(error).filter(|body| wait_refusal_code(&body.code))?;
+    let refusal = admission_run_refusal(error)
+        .filter(|body| wait_refusal_code(&body.code) || unusable_model_code(&body.code))?;
     // At routing admission there are no steps and no selected credential.
     // A provider's own quota error can have zero finished steps after a write.
     if status["usage"]["steps"].as_u64() != Some(0)

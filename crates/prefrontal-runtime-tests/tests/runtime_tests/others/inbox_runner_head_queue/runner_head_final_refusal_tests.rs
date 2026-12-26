@@ -1083,6 +1083,70 @@ async fn runner_head_inbox_treats_queued_start_account_refusal_like_an_error_fra
     }
 }
 
+/// Model Runner's recordings of a message whose model can't be used. It refuses one that is
+/// sent to an idle chat at once, and one that waited behind an answer when its turn comes.
+/// Neither reached the model, so both wait here and the person reads the same.
+#[tokio::test]
+async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_the_queue() {
+    macro_rules! recorded {
+        ($code:literal, $file:literal) => {
+            include_bytes!(concat!(
+                "../../../../../../test-vectors/broca-model-refused-v1/",
+                $code,
+                ".",
+                $file,
+                ".reply.json"
+            )) as &[u8]
+        };
+    }
+    let recordings = [
+        (
+            "provider_not_signed_in",
+            recorded!("provider_not_signed_in", "session.send"),
+            recorded!("provider_not_signed_in", "session.send_status"),
+            recorded!("provider_not_signed_in", "run.status"),
+        ),
+        (
+            "model_unknown",
+            recorded!("model_unknown", "session.send"),
+            recorded!("model_unknown", "session.send_status"),
+            recorded!("model_unknown", "run.status"),
+        ),
+    ];
+    for (code, refused, waited, run) in recordings {
+        let mut notices = vec![];
+        for in_queue in [false, true] {
+            let (f, sender, clock) = setup_on_runner("broca", "broca");
+            let item = f.sibling();
+            if in_queue {
+                *sender.reply.lock().unwrap() =
+                    Ok(json!({"state":"pending","submission_id":"waiting"}));
+                *sender.status.lock().unwrap() = Some(queued_refusal_sample(waited));
+                *sender.result.lock().unwrap() = Ok(queued_refusal_sample(run));
+            } else {
+                *sender.reply.lock().unwrap() = Err(serde_json::from_slice(refused).unwrap());
+            }
+            send_at(&f, &clock, "head", 10).await.unwrap();
+            assert_eq!(f.item(&item).state, ItemState::Pending, "{code} {in_queue}");
+            scan_refusals(&f, 300_010);
+            let shown = notice(&f, "head").unwrap();
+            notices.push((shown.title, shown.body));
+
+            f.store.inbox_supply_changed(300_020).unwrap();
+            *sender.reply.lock().unwrap() = Ok(
+                json!({"state":"active","run_id":"later","delivered":{"as":"turn","ref":"later"}}),
+            );
+            let again = retry_at(&f, &item).max(300_020);
+            send_at(&f, &clock, "head", again).await.unwrap();
+            assert_eq!(f.item(&item).state, ItemState::Landed, "{code} {in_queue}");
+        }
+        assert_eq!(notices[0], notices[1], "{code}");
+        if code == "provider_not_signed_in" {
+            assert_eq!(notices[0].0, "Head needs a sign-in");
+        }
+    }
+}
+
 #[tokio::test]
 async fn runner_head_inbox_does_not_resend_an_account_error_after_the_run_worked() {
     let (f, sender, clock) = setup_on_runner("broca", "broca");

@@ -1218,10 +1218,10 @@ impl CampaignService {
         let executed = executed_plan(snapshot)?;
         let (mut input, requested_panel_size) =
             self.round_zero_select_input(snapshot, &executed)?;
-        input.package_tokens = Some(
-            self.consult_seating_package_tokens(ports.as_ref(), snapshot)
-                .await?,
-        );
+        let package_tokens = self
+            .consult_seating_package_tokens(ports.as_ref(), snapshot)
+            .await?;
+        input.package_tokens = Some(package_tokens);
         if has_pictures_to_show(ports.store().as_ref(), &snapshot.consult, i64::MAX)? {
             if let Ok(consumer) = self
                 .work
