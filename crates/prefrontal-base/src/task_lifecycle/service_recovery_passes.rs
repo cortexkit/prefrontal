@@ -445,12 +445,19 @@ impl WorkService {
     ) -> usize {
         // Each task waits on its own runner. One after the other, a slow runner would keep
         // every launch behind it waiting for minutes.
-        futures_util::stream::iter(tasks.iter().map(Borrow::borrow))
-            .filter(|task| std::future::ready(task.task_state.as_deref() == Some("starting")))
+        // Collected before they run: rustc can't prove a stream of borrowing closures `Send`.
+        let starts: Vec<_> = tasks
+            .iter()
+            .map(Borrow::borrow)
+            .filter(|task| task.task_state.as_deref() == Some("starting"))
             .map(|task| heap_future(|| self.recover_settled_create(ports.as_ref(), task)))
+            .collect();
+        futures_util::stream::iter(starts)
             .buffer_unordered(STARTS_RECOVERED_AT_ONCE)
-            .filter(|recovered| std::future::ready(*recovered))
-            .count()
+            .fold(
+                0,
+                |recovered, one| async move { recovered + usize::from(one) },
+            )
             .await
     }
 
