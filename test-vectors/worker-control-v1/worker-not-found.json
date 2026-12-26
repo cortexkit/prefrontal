@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "worker_not_found",
-    "message": "TODO(ALF): no worker has that id"
+    "message": "This worker isn't on this computer."
   },
   "request": {
     "method": "worker.control",

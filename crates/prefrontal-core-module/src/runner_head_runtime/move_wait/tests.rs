@@ -71,9 +71,11 @@ impl RunnerHeadPort for Runner {
                     .unwrap()
                     .pop_front()
                     .expect("unexpected head read");
-                Ok(json!({"history_version":0,"last_run_state":{
-                    "run_id":RUN,"state":state,"reason":"account_limit"
-                }}))
+                Ok(
+                    json!({"history_version":0,"incarnation":"i","last_run_state":{
+                        "run_id":RUN,"state":state,"reason":"account_limit"
+                    }}),
+                )
             }
             OP_RUN_CANCEL => {
                 assert_eq!(args["run_id"], RUN);

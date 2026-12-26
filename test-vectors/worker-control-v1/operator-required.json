@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "operator_carrier_required",
-    "message": "TODO(ALF): only the person's app can use worker controls"
+    "message": "Workers can be paused, resumed and cancelled only from Alfonso, on this computer or on a paired device."
   },
   "request": {
     "method": "worker.control",

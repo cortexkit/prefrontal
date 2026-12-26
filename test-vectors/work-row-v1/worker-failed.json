@@ -1,0 +1,37 @@
+{
+  "reply": {
+    "result": {
+      "endedAtMs": 350,
+      "executions": [
+        {
+          "executionId": "bg_f_refused",
+          "harness": "broca",
+          "rawSession": "session-bg_f_refused",
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:session-bg_f_refused"
+        }
+      ],
+      "failure": "The model's provider refused the request under its usage rules. provider openai: cyber_policy",
+      "id": "wi_bg_f_refused",
+      "kind": "mason",
+      "model": "fixture/worker",
+      "ownerAgentId": "agent_99999999",
+      "pausedTotalMs": 0,
+      "prompt": "Port the parser",
+      "startedAtMs": 300,
+      "status": "error",
+      "title": "Port the parser"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_bg_f_refused"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

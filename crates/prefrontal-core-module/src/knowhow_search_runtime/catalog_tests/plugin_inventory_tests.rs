@@ -240,7 +240,8 @@ async fn a_server_the_person_added_is_explained_by_its_own_tools() {
     const TAG: &str = "plugin:local.example/v1";
     const GUIDE: &str = "tool-plugin-local-example-v1";
     let recorded = plugin_codemode_v2_catalog()["reply"].to_string();
-    let reply = serde_json::from_str(&recorded.replace("plugin:cortexkit.notion/v1", TAG)).unwrap();
+    assert!(recorded.contains("plugin:zeta/v1"));
+    let reply = serde_json::from_str(&recorded.replace("plugin:zeta/v1", TAG)).unwrap();
     let mut fixture = Fixture::new();
     let plexus = PlexusPluginCatalog::new(reply);
     let mut manager = (*fixture.state.manager).clone();

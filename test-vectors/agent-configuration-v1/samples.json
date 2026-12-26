@@ -5972,6 +5972,11 @@
           "id": "@example/existing-catalog-unavailable",
           "version": "1.0.0"
         },
+        "persona_in_effect": {
+          "id": "@cortexkit/persona-swe-head",
+          "title": "@cortexkit/persona-swe-head",
+          "version": "42.0.0"
+        },
         "plugins": [],
         "pluginsUnavailable": true,
         "revision": 3,
@@ -6390,6 +6395,11 @@
         "persona": {
           "id": "@example/existing-catalog-unavailable",
           "version": "1.0.0"
+        },
+        "persona_in_effect": {
+          "id": "@cortexkit/persona-swe-head",
+          "title": "@cortexkit/persona-swe-head",
+          "version": "42.0.0"
         },
         "plugins": [],
         "pluginsUnavailable": true,
@@ -7756,6 +7766,11 @@
         "persona": {
           "id": "@cortexkit/persona-swe-head",
           "version": null
+        },
+        "persona_in_effect": {
+          "id": "@cortexkit/persona-swe-head",
+          "title": "@cortexkit/persona-swe-head",
+          "version": "42.0.0"
         },
         "plugins": [],
         "pluginsUnavailable": true,
@@ -11078,6 +11093,11 @@
         "persona": {
           "id": "@example/persona",
           "version": null
+        },
+        "persona_in_effect": {
+          "id": "@cortexkit/persona-swe-head",
+          "title": "SWE head",
+          "version": "42.0.0"
         },
         "plugins": [],
         "pluginsUnavailable": true,

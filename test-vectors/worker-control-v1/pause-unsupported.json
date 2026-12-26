@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "pause_unsupported",
-    "message": "TODO(ALF): this worker cannot pause at a safe point"
+    "message": "This kind of worker can't be paused. You can let it finish or cancel it."
   },
   "request": {
     "method": "worker.control",

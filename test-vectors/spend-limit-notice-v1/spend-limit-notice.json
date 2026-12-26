@@ -2,7 +2,7 @@
   "samples": [
     {
       "name": "head-pending",
-      "text": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## spend_limit_reached\nPaid work waits while an approval card asks the person, because it could cost more than the daily overall spend limit of $11.00 has left ($2.00; $9.00 is used or held for running work). It continues on its own if they allow it, or when there is room again; the limit resets at 2026-01-02 00:00 UTC.\n</system-reminder>"
+      "text": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## Spending limits\nPaid work waits while an approval card asks the person, because it could cost more than the daily overall spend limit of $11.00 has left ($2.00; $9.00 is used or held for running work). It continues on its own if they allow it, or when there is room again; the limit resets at 2026-01-02 00:00 UTC.\n</system-reminder>"
     },
     {
       "method": "notice.list",

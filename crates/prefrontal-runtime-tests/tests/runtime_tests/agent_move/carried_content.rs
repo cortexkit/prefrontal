@@ -228,7 +228,7 @@ async fn carried_rows_match_fixtures_and_peer_links_follow_fresh_sequences() {
         INSERT INTO inbox_dnd_interval(agent_id,started_at_ms) VALUES('head',11);
         UPDATE runner_head_binding SET model_json='{"fixture":"model"}',probe=1,threads=1,
           system_append='fixture instructions',auth_json='{"fixture":"auth"}',refresh_generation=9 WHERE agent_id='head';
-        INSERT INTO runner_head_observation VALUES('head','{"primary_registered":true,"last_finished_run":"run-3","recent_finished_runs":["run-2","run-3"],"cursor":91}');
+        INSERT INTO runner_head_observation(agent_id,observation_json) VALUES('head','{"primary_registered":true,"last_finished_run":"run-3","recent_finished_runs":["run-2","run-3"],"cursor":91}');
         INSERT INTO ask_artifact(request_id,ordinal,artifact_id) VALUES('head-ask',0,'art_0000000000000001');
         INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at,answered_at,answer,thread_json)
           VALUES('thread-ask','user','session','Closed with thread',7,8,'done',

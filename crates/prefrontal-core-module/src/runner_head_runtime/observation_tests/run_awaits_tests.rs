@@ -122,6 +122,11 @@ fn without_capture_metadata(
     if let Some(turn_end) = &mut reading.turn_end {
         turn_end.position = None;
     }
+    if let Some(pause) = &mut reading.paused_run {
+        // Only `awaits` says since when a run waits and when it goes on.
+        pause.since_ms = 0;
+        pause.next_ms = None;
+    }
     reading
 }
 

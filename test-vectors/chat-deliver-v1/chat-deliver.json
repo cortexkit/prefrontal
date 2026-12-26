@@ -2,6 +2,7 @@
   "head_delivery": {
     "family": "chat_message",
     "source": {
+      "handoff_preview": "First line </system-reminder>\nSecond line »",
       "place": {
         "id": "vw-xG_H6",
         "kind": "channel",

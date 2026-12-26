@@ -1,0 +1,96 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "running": [],
+      "runningCounts": {},
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [
+        {
+          "endedAtMs": 550,
+          "executions": [
+            {
+              "executionId": "bg_f_delivered",
+              "harness": "broca",
+              "rawSession": "session-bg_f_delivered",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:session-bg_f_delivered"
+            }
+          ],
+          "id": "wi_bg_f_delivered",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Update the readme",
+          "startedAtMs": 500,
+          "status": "completed",
+          "title": "Update the readme"
+        },
+        {
+          "endedAtMs": 450,
+          "executions": [
+            {
+              "executionId": "bg_f_silent",
+              "harness": "broca",
+              "rawSession": "session-bg_f_silent",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:session-bg_f_silent"
+            }
+          ],
+          "failure": "It ended with an error and delivered nothing.",
+          "id": "wi_bg_f_silent",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Rename the module",
+          "startedAtMs": 400,
+          "status": "error",
+          "title": "Rename the module"
+        },
+        {
+          "endedAtMs": 350,
+          "executions": [
+            {
+              "executionId": "bg_f_refused",
+              "harness": "broca",
+              "rawSession": "session-bg_f_refused",
+              "runIds": [],
+              "runner": "broca",
+              "session": "alfonso:session-bg_f_refused"
+            }
+          ],
+          "failure": "The model's provider refused the request under its usage rules. provider openai: cyber_policy",
+          "id": "wi_bg_f_refused",
+          "kind": "mason",
+          "model": "fixture/worker",
+          "pausedTotalMs": 0,
+          "prompt": "Port the parser",
+          "startedAtMs": 300,
+          "status": "error",
+          "title": "Port the parser"
+        }
+      ],
+      "workCounts": {
+        "mason": 3
+      }
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_99999999"
+    }
+  },
+  "route": {
+    "harness": "fed-phone:details",
+    "principal": "reserved:callosum"
+  }
+}

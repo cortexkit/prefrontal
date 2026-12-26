@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "worker_finished",
-    "message": "TODO(ALF): that worker already ended; nothing to control"
+    "message": "This worker has already ended."
   },
   "request": {
     "method": "worker.control",

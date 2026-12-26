@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "invalid_params",
-    "message": "TODO(ALF): worker control request is invalid"
+    "message": "Give `worker` (a bg_ id) and, for worker.control, `action`: pause, resume or cancel. No other members."
   },
   "request": {
     "method": "worker.control",

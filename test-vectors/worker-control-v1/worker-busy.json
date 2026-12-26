@@ -5,7 +5,7 @@
     "detail": {
       "retry_after_ms": 1000
     },
-    "message": "TODO(ALF): worker is busy; try the control again shortly"
+    "message": "This worker is in the middle of another change. Try again in a moment."
   },
   "request": {
     "method": "worker.control",

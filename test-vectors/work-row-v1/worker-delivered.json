@@ -1,0 +1,36 @@
+{
+  "reply": {
+    "result": {
+      "endedAtMs": 550,
+      "executions": [
+        {
+          "executionId": "bg_f_delivered",
+          "harness": "broca",
+          "rawSession": "session-bg_f_delivered",
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:session-bg_f_delivered"
+        }
+      ],
+      "id": "wi_bg_f_delivered",
+      "kind": "mason",
+      "model": "fixture/worker",
+      "ownerAgentId": "agent_99999999",
+      "pausedTotalMs": 0,
+      "prompt": "Update the readme",
+      "startedAtMs": 500,
+      "status": "completed",
+      "title": "Update the readme"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_bg_f_delivered"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

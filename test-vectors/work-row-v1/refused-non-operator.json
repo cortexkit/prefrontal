@@ -1,7 +1,7 @@
 {
   "reply": {
     "code": "operator_carrier_required",
-    "message": "work.row requires an attested operator app route"
+    "message": "work.row is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
   },
   "request": {
     "method": "work.row",

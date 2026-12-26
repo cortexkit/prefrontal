@@ -1,0 +1,37 @@
+{
+  "reply": {
+    "result": {
+      "endedAtMs": 450,
+      "executions": [
+        {
+          "executionId": "bg_f_silent",
+          "harness": "broca",
+          "rawSession": "session-bg_f_silent",
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:session-bg_f_silent"
+        }
+      ],
+      "failure": "It ended with an error and delivered nothing.",
+      "id": "wi_bg_f_silent",
+      "kind": "mason",
+      "model": "fixture/worker",
+      "ownerAgentId": "agent_99999999",
+      "pausedTotalMs": 0,
+      "prompt": "Rename the module",
+      "startedAtMs": 400,
+      "status": "error",
+      "title": "Rename the module"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_bg_f_silent"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

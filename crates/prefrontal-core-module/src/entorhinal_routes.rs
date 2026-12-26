@@ -160,24 +160,6 @@ pub(super) async fn agent_data(
     envelope: &MethodEnvelope,
     connection_file: &Path,
 ) -> Option<HandlerOutcome> {
-    if envelope.method == END_ACCOUNT_WAIT {
-        if let Err(error) = require_end_account_wait(
-            route.is_some_and(|route| route.scope.is_some()),
-            route.and_then(|route| route.carrier.as_ref()),
-        ) {
-            return Some(error_body_outcome(error));
-        }
-        return Some(
-            match state
-                .manager
-                .runner_head_end_account_wait(envelope.params.clone())
-                .await
-            {
-                Ok(reply) => result_outcome(reply),
-                Err(error) => error_body_outcome(error),
-            },
-        );
-    }
     let route = route.filter(|route| route.surface == RouteSurface::AgentData);
     if route.is_none() && !envelope.method.starts_with("agent_data.") {
         return None;
@@ -188,6 +170,20 @@ pub(super) async fn agent_data(
             "agent-data requires the agent-data internal service",
         ));
     };
+    if envelope.method == END_ACCOUNT_WAIT {
+        if let Err(error) = require_end_account_wait(route.scope.is_some(), route.carrier.as_ref())
+        {
+            return Some(error_body_outcome(error));
+        }
+        let ended = state
+            .manager
+            .runner_head_end_account_wait(envelope.params.clone())
+            .await;
+        return Some(match ended {
+            Ok(reply) => result_outcome(reply),
+            Err(error) => error_body_outcome(error),
+        });
+    }
     let door = EngramDoor::new(connection_file);
     let root = prefrontal_core_module::artifacts_v2::artifact_store_location();
     let reply = agent_move::handle(
