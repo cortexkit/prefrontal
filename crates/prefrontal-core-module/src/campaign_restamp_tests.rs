@@ -4,7 +4,7 @@ use prefrontal_core::manager::task_record::{RecordTaskInput, SnapshotTaskResultI
 use prefrontal_core::work_graph::store::WorkGraphStore;
 use prefrontal_core_store::{
     dev_descriptor, open_migrated_for_tests, AlfonsoCoreStore, CampaignRestampInput,
-    CampaignRestampVerified, ScratchDir,
+    CampaignRestampRefusal, CampaignRestampVerified, CorrectionError, ScratchDir,
 };
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -925,11 +925,9 @@ async fn campaign_restamp_refuses_a_slice_version_changed_during_verification() 
             },
         )
         .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("the campaign changed while it was being verified; run the restamp again"),
-        "{error}"
+    assert_eq!(
+        error,
+        CorrectionError::Refused(CampaignRestampRefusal::CampaignChanged)
     );
     fixture.assert_unchanged();
     assert_eq!(fixture.version("s1"), versions[0]);
@@ -966,11 +964,10 @@ async fn campaign_restamp_refuses_owner_slice_set_or_status_changed_during_verif
                 },
             )
             .unwrap_err();
-        assert!(
-            error.to_string().contains(
-                "the campaign changed while it was being verified; run the restamp again"
-            ),
-            "{change}: {error}"
+        assert_eq!(
+            error,
+            CorrectionError::Refused(CampaignRestampRefusal::CampaignChanged),
+            "{change}"
         );
         fixture.assert_unchanged();
     }

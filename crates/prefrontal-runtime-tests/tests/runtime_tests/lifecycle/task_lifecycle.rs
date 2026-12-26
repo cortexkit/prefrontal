@@ -42842,7 +42842,11 @@ async fn runner_outage_current_run_progress_clears_wait_and_owner_notice() {
     );
     assert!(liveness.runner_wait.is_none());
     rt.work
-        .drain_one_runner_outage(rt.work_context().ports, &waiting, now_ms())
+        .drain_one_runner_outage(
+            rt.work_context().ports,
+            &waiting.background_task_id,
+            now_ms(),
+        )
         .await;
     assert!(
         parent_notices(&rt, "runner-outage-").is_empty(),
