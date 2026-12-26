@@ -115,10 +115,16 @@ pub(crate) fn correct_expired_handoff(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (recipient, message) in messages {
         let bounce = delivery_bounce_id(&recipient, &message);
-        let failure = tx.query_row(
-            "SELECT agent_id, state='accepted_delivered' FROM agent_delivery WHERE delivery_id=?1",
-            [&bounce], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
-        ).optional()?;
+        // The bounce went to the sender, whose id this computer may not have kept. One look
+        // per agent is cheap; no index starts with the message id.
+        let failure = tx
+            .query_row(
+                "SELECT b.agent_id, b.state='accepted_delivered' FROM agent a
+             CROSS JOIN agent_delivery b ON b.agent_id=a.agent_id AND b.delivery_id=?1",
+                [&bounce],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+            )
+            .optional()?;
         tx.execute("UPDATE agent_delivery SET bounced_at_ms=NULL,failure_reason=NULL
             WHERE agent_id=?1 AND delivery_id=?2 AND failure_reason='handoff_expired' AND bounced_at_ms=?3",
             params![recipient, message, expired_at])?;
