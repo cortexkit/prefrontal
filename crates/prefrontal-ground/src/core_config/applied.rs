@@ -52,6 +52,13 @@ pub async fn process_delivered(root: &Path, registered: &mut RegisteredRoots) ->
     process_settings()?.delivered(root, registered).await
 }
 
+pub fn process_delivered_from_blocking(root: &Path) -> Option<Value> {
+    match process_settings() {
+        Some(settings) => settings.delivered_from_blocking(root, &mut RegisteredRoots::default()),
+        None => Some(super::schema::managed_schema().defaults()),
+    }
+}
+
 /// The folders of the registered projects. They are asked for once, by the
 /// first folder that doesn't exist any more, so a caller with many such folders
 /// keeps this between its calls. A failure is kept as well: the caller starts
@@ -300,6 +307,36 @@ impl AppliedSettings {
             }
         }
         self.is_initialized().then(|| self.user_or_defaults())
+    }
+
+    /// Settings for code already running on a blocking worker, or standalone
+    /// when no project registry is configured.
+    pub fn delivered_from_blocking(
+        &self,
+        root: &Path,
+        registered: &mut RegisteredRoots,
+    ) -> Option<Value> {
+        if self.registry.get().is_some() {
+            tokio::runtime::Handle::current().block_on(self.delivered(root, registered))
+        } else {
+            use futures_util::FutureExt;
+            self.delivered_or_standalone(root, registered)
+                .now_or_never()
+                .flatten()
+        }
+    }
+
+    /// A standalone runtime has no daemon to publish its default user view.
+    /// A known project still needs its own view in this mode.
+    pub async fn delivered_or_standalone(
+        &self,
+        root: &Path,
+        registered: &mut RegisteredRoots,
+    ) -> Option<Value> {
+        self.delivered(root, registered).await.or_else(|| {
+            (self.registry.get().is_none() && self.project_id(root).is_none())
+                .then(|| self.user_or_defaults())
+        })
     }
 
     /// A stale project view cannot keep remote tools enabled after the user opts out.
@@ -610,6 +647,12 @@ pub mod fixtures {
 
     // These fixtures use unique scratch roots and never set a process user view.
     pub(super) static PROCESS_PROJECTS: OnceLock<AppliedSettings> = OnceLock::new();
+
+    pub fn bind_process_project(root: &Path) {
+        PROCESS_PROJECTS
+            .get_or_init(AppliedSettings::new)
+            .bind_project(root, &root.to_string_lossy());
+    }
 
     pub fn publish_process_project(root: &Path, value: Value) {
         publish_project(

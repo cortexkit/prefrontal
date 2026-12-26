@@ -1,6 +1,7 @@
 //! Periodic git-backed diagnosis of settled work that has not reached a shipping branch.
 //! Requests read only the last completed snapshot; neither git nor the scan runs there.
 
+use crate::awake_time::AwakeTime;
 use crate::core_config::AppliedSettings;
 use crate::diagnostics_findings::MAX_SAMPLES;
 use crate::worktree;
@@ -333,6 +334,7 @@ impl State {
             .expect("unshipped cadence poisoned") = Some(at);
         self.requested.store(false, Ordering::Release);
         let proofs = RefCell::new(self.proofs.lock().expect("unshipped patch index poisoned"));
+        let mut registered = Default::default();
         self.refresh_with_proofs(
             store,
             now,
@@ -372,14 +374,8 @@ impl State {
                     .clone();
                 let default_upstream = upstream(&branch);
                 let mut shipping = ShippingTips::from((branch, tip, default_upstream));
-                // The declared field is project-only. Production calls this
-                // sweep on a blocking worker, so a first read can wait for delivery.
-                let root = Path::new(repo);
-                if config.projects_enabled() {
-                    tokio::runtime::Handle::current().block_on(config.ensure_root(root))
-                        .map_err(|refusal| refusal.message())?;
-                }
-                let view = config.latest(Some(root)).map_err(|refusal| refusal.message())?;
+                let view = config.delivered_from_blocking(Path::new(repo), &mut registered)
+                    .ok_or_else(|| "project settings have not been delivered".to_owned())?;
                 let releases = view.get("release_branches")
                     .and_then(Value::as_array);
                 let mut missing = Vec::new();
@@ -494,9 +490,15 @@ impl State {
             &[(String, String)],
         ) -> Result<Vec<Option<LandingProof>>, String>,
     ) -> Result<(), String> {
-        // The sweep is bounded by settlement time. A slice already more than
-        // 14 days old when its campaign closes has aged out and won't warn.
-        let since = now.saturating_sub(SETTLEMENT_WINDOW_MS);
+        // Walk backward through the recorded sleeps to keep 14 waking days
+        // of settlements, even on the first pass after core restarts.
+        let mut since = now.saturating_sub(SETTLEMENT_WINDOW_MS);
+        for (from, to) in AwakeTime::load(store).sleeps(now).into_iter().rev() {
+            let to = to.min(now);
+            if to > since {
+                since = since.saturating_sub(to.saturating_sub(from).max(0));
+            }
+        }
         let before = now.saturating_sub(GRACE_MS);
         let mut sweep = self.sweep.lock().expect("unshipped sweep poisoned");
         // One extra row detects the end of a sweep without a count or git walk.

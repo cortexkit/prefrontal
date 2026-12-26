@@ -465,9 +465,16 @@ pub(super) async fn op_with_attestation(
         None
     };
     let root = route.caller_project_from_stamp_or_unstamped_route().folder;
-    crate::managed_settings::ensure_ask_settings(state, method, &params, root)
-        .await
-        .map_err(|error| ErrorBody::new(error.token(), error.message()))?;
+    let ask_settings = crate::managed_settings::ask_settings(
+        state,
+        method,
+        &params,
+        binding
+            .as_ref()
+            .map(|binding| binding.origin_path.as_path())
+            .or(root),
+    )
+    .await;
     if matches!(method, "ask.record" | "ask.update_user_ask") {
         crate::tool_call_dispatch::ask_pre_record::begin_recording()?;
     }
@@ -490,6 +497,7 @@ pub(super) async fn op_with_attestation(
                 observed,
                 caller_head_agent: ask_caller_head.as_deref(),
                 filing_head: filing_head.as_ref(),
+                settings: ask_settings.as_ref(),
             }),
         )
     }

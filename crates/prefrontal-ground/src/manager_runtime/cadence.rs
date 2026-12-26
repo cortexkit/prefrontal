@@ -167,12 +167,13 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
         }
 
         let mut ready = Vec::new();
+        let mut registered = Default::default();
         for (directory, asks) in by_directory {
-            if self.core_ctx.core_config.ensure_root(std::path::Path::new(&directory)).await.is_err() {
+            let Some(view) = self.core_ctx.core_config.delivered_or_standalone(std::path::Path::new(&directory), &mut registered).await else {
                 tracing::warn!("No project settings for ask cadence");
                 continue;
-            }
-            match crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_for_directory(&directory)
+            };
+            match crate::worker_liveness::worker_liveness_service_watch::quiet_hours_in(&view)
                 .and_then(|q| quiet_hours_contains_now(now, q.as_ref()))
             {
                 Ok(true) => continue,

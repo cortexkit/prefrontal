@@ -728,10 +728,18 @@ fn override_commands(
     repo: &Path,
     fallback: &super::WorktreesConfig,
 ) -> Result<Option<Vec<String>>, String> {
-    let view = crate::core_config::applied::process_effective(Some(repo))
-        .map_err(|refusal| refusal.message())?;
-    Ok(view
-        .pointer("/worktrees/prepare")
+    match fallback.preparation_policy {
+        Some(PreparationPolicy::Run) => return Ok(fallback.prepare.clone()),
+        Some(PreparationPolicy::Skip(reason)) => return Err(reason.fact().into()),
+        None => {}
+    }
+    let view = crate::core_config::applied::process_delivered_from_blocking(repo)
+        .ok_or_else(|| MISSING_SETTINGS_FACT.to_string())?;
+    Ok(configured_prepare(&view).or_else(|| fallback.prepare.clone()))
+}
+
+fn configured_prepare(view: &Value) -> Option<Vec<String>> {
+    view.pointer("/worktrees/prepare")
         .and_then(Value::as_array)
         .map(|items| {
             items
@@ -740,7 +748,6 @@ fn override_commands(
                 .map(str::to_owned)
                 .collect()
         })
-        .or_else(|| fallback.prepare.clone()))
 }
 
 /// Keep success records in Git's per-worktree admin directory so cache hydration
@@ -751,6 +758,9 @@ fn override_commands(
 /// succeeded. Worker launches use
 /// [`run_for_launch`], which lets a failing build step through.
 pub fn run(wt: &super::TaskWorktree, cfg: &super::WorktreesConfig) -> Result<String, String> {
+    if let Some(reason) = skip_preparation(wt, cfg) {
+        return Err(reason.fact().into());
+    }
     super::ensure_worktree_build_budget(wt, cfg)?;
     let path = prepare_process_path();
     run_with_path(wt, cfg, path.as_deref())
@@ -782,6 +792,120 @@ pub fn run_for_launch(
 
 /// What the worker is told when its checkout holds an earlier attempt's files.
 pub const CARRIED_CHECKOUT_FACT: &str = "This checkout continues an earlier attempt's files, so prefrontal ran no install, build or prepare step in it. Run the installs and builds you need yourself before you test.";
+const UNREAD_BRANCH_FACT: &str = "This checkout starts from a branch that isn't merged here, so prefrontal ran no install, build or prepare step in it. Run the installs and builds you need yourself before you test.";
+const MISSING_SETTINGS_FACT: &str = "This project's settings couldn't be loaded, so prefrontal ran no install, build or prepare step in this checkout. Run what you need yourself before you test.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SkipPreparation {
+    Carried,
+    UnreadBranch,
+    MissingSettings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreparationPolicy {
+    Run,
+    Skip(SkipPreparation),
+}
+
+impl SkipPreparation {
+    fn fact(self) -> &'static str {
+        match self {
+            Self::Carried => CARRIED_CHECKOUT_FACT,
+            Self::UnreadBranch => UNREAD_BRANCH_FACT,
+            Self::MissingSettings => MISSING_SETTINGS_FACT,
+        }
+    }
+}
+
+pub(super) fn skip_preparation(
+    wt: &super::TaskWorktree,
+    cfg: &super::WorktreesConfig,
+) -> Option<SkipPreparation> {
+    match cfg.preparation_policy {
+        Some(PreparationPolicy::Skip(reason)) => Some(reason),
+        _ => wt
+            .checkout_sha
+            .is_some()
+            .then_some(SkipPreparation::Carried),
+    }
+}
+
+impl super::WorktreesConfig {
+    /// Decide once for both dependency hydration and preparation. Read the
+    /// checkout's current commit because a rebuilt checkout uses the branch tip.
+    pub fn for_preparation(self, wt: &super::TaskWorktree) -> Self {
+        let view =
+            crate::core_config::applied::process_delivered_from_blocking(Path::new(&wt.repo_root));
+        self.for_preparation_with_view(wt, view.as_ref())
+    }
+
+    pub fn for_preparation_with_view(
+        mut self,
+        wt: &super::TaskWorktree,
+        view: Option<&Value>,
+    ) -> Self {
+        use PreparationPolicy::{Run, Skip};
+        self.preparation_policy = Some(match view {
+            None => Skip(SkipPreparation::MissingSettings),
+            Some(_) if wt.checkout_sha.is_some() => Skip(SkipPreparation::Carried),
+            Some(view) if !trusted_checkout(wt, view).unwrap_or(false) => {
+                Skip(SkipPreparation::UnreadBranch)
+            }
+            Some(view) => {
+                self.prepare = configured_prepare(view).or(self.prepare);
+                Run
+            }
+        });
+        self
+    }
+}
+
+fn trusted_checkout(wt: &super::TaskWorktree, view: &Value) -> Result<bool, String> {
+    use super::git_discovery::{git_at_checkout_root, primary_checkout, shipping_branch_snapshot};
+    let head = git_at_checkout_root(Path::new(&wt.path), &["rev-parse", "--verify", "HEAD"])?;
+    let primary = primary_checkout(&wt.repo_root)?;
+    let snapshot = shipping_branch_snapshot(&primary)?;
+    if snapshot.remapped_graph {
+        return Ok(false);
+    }
+    let default = snapshot.default_branch(&primary)?;
+    let release = view["release_branches"].as_array();
+    let mut tips = vec![(
+        "HEAD".into(),
+        git_at_checkout_root(Path::new(&primary), &["rev-parse", "--verify", "HEAD"])?,
+    )];
+    for (name, tip) in &snapshot.tips {
+        let Some(branch) = name.strip_prefix("refs/heads/") else {
+            continue;
+        };
+        // The ref just created for this checkout is not evidence that anyone read it.
+        if branch == wt.branch {
+            continue;
+        }
+        if !branch.starts_with("alfonso/task/") {
+            tips.push((name.clone(), tip.commit.clone()));
+        }
+        if (branch == default
+            || release.is_some_and(|branches| {
+                branches.iter().any(|value| value.as_str() == Some(branch))
+            }))
+            && !branch.starts_with("alfonso/task/")
+        {
+            if let Some(upstream) = snapshot.tips.get(&tip.upstream) {
+                tips.push((tip.upstream.clone(), upstream.commit.clone()));
+            }
+        }
+    }
+    if let Some(origin) = snapshot.tips.get("refs/remotes/origin/HEAD") {
+        if !default.starts_with("alfonso/task/")
+            && origin.symref_short.strip_prefix("origin/") == Some(&default)
+        {
+            tips.push(("refs/remotes/origin/HEAD".into(), origin.commit.clone()));
+        }
+    }
+    super::is_ancestor_of_any(&primary, &head, &tips).map_err(|error| error.message)
+}
 
 fn run_for_launch_with_path(
     wt: &super::TaskWorktree,
@@ -789,9 +913,9 @@ fn run_for_launch_with_path(
     path: Option<&str>,
 ) -> Result<LaunchPreparation, String> {
     // Install flags cannot stop a package manager from reading executable project config.
-    if wt.starts_from_worker_files() {
+    if let Some(reason) = skip_preparation(wt, cfg) {
         return Ok(LaunchPreparation {
-            fact: CARRIED_CHECKOUT_FACT.into(),
+            fact: reason.fact().into(),
             build_failure: None,
         });
     }
@@ -811,10 +935,6 @@ const BUILD_FAILURE_TAIL_LINES: usize = 40;
 const BUILD_FAILURE_TAIL_BYTES: usize = 6 * 1024;
 
 impl super::TaskWorktree {
-    pub(super) fn starts_from_worker_files(&self) -> bool {
-        self.checkout_sha.is_some()
-    }
-
     /// The record a failed prepare build step left when the launch went on without it.
     pub fn prepare_build_failure(&self) -> Option<&str> {
         self.hydration_errors
@@ -829,7 +949,7 @@ pub(super) fn exclude_worker_dependencies(
     cfg: &mut super::WorktreesConfig,
 ) {
     // Node hydration may start a package manager, even if no install is needed.
-    if wt.starts_from_worker_files() {
+    if skip_preparation(wt, cfg).is_some() {
         cfg.hydrate_exclude.push("node_modules".into());
     }
 }
@@ -2276,6 +2396,93 @@ mod tests {
     }
 
     #[test]
+    fn unread_branch_skips_preparation_until_a_local_branch_contains_it() {
+        use super::super::{TaskWorktree, WorktreesConfig};
+        let (root, _) = fixture("unread-branch");
+        prepare_git(&root, ["branch", "-M", "main"]).unwrap();
+        let source = root.join("source");
+        prepare_git(
+            &root,
+            [
+                "worktree",
+                "add",
+                "-b",
+                "alfonso/task/source",
+                source.to_str().unwrap(),
+                "main",
+            ],
+        )
+        .unwrap();
+        std::fs::write(
+            source.join("package.json"),
+            r#"{"workspaces":["packages/*"],"scripts":{"build":"printf unread > built"}}"#,
+        )
+        .unwrap();
+        fixture_commit(&source);
+        prefrontal_test_support::write_fake_tool(
+            &root,
+            "bun",
+            "#!/bin/sh\ncase \"$*\" in 'run build') printf built > built;; esac\n",
+        )
+        .unwrap();
+        let path = test_path(Some(&root));
+        let cfg = WorktreesConfig::default();
+        let checkout = |base: &str, branch: &str| {
+            let path = root.join(branch.rsplit('/').next().unwrap());
+            prepare_git(
+                &root,
+                [
+                    "worktree",
+                    "add",
+                    "-b",
+                    branch,
+                    path.to_str().unwrap(),
+                    base,
+                ],
+            )
+            .unwrap();
+            let sha = super::super::current_repo_head(path.to_str().unwrap()).unwrap();
+            TaskWorktree::new(
+                path.to_string_lossy().into(),
+                branch.into(),
+                sha,
+                root.to_string_lossy().into(),
+                false,
+                false,
+                Vec::new(),
+            )
+        };
+        let unread = checkout("alfonso/task/source", "alfonso/task/reader");
+        let read = |wt: &TaskWorktree| {
+            run_for_launch_with_path(wt, &cfg.clone().for_preparation(wt), Some(&path)).unwrap()
+        };
+        assert_eq!(read(&unread).fact, UNREAD_BRANCH_FACT);
+        assert!(!Path::new(&unread.path).join("built").exists());
+        assert!(unread.checkout_sha.is_none());
+
+        let untrusted_slot = checkout("alfonso/task/source", "alfonso/pool/untrusted");
+        assert_eq!(read(&untrusted_slot).fact, UNREAD_BRANCH_FACT);
+        prepare_git(&root, ["worktree", "remove", &untrusted_slot.path]).unwrap();
+        prepare_git(&root, ["branch", "-D", &untrusted_slot.branch]).unwrap();
+
+        let pool = checkout("main", "alfonso/pool/slot");
+        assert_eq!(
+            cfg.clone().for_preparation(&pool).preparation_policy,
+            Some(PreparationPolicy::Run)
+        );
+        read(&pool);
+        assert!(Path::new(&pool.path).join("built").is_file());
+
+        prepare_git(
+            &root,
+            ["branch", "campaign/integration", "alfonso/task/source"],
+        )
+        .unwrap();
+        read(&unread);
+        assert!(Path::new(&unread.path).join("built").is_file());
+    }
+
+    #[test]
     fn bun_workspace_prepare_runs_install_then_build_and_caches_pool_slot() {
         let (root, wt) = fixture("bun");
         let detected = commands(&root, &inputs(&root, InputRoot::Task).unwrap()).unwrap();
@@ -3294,6 +3501,40 @@ mod tests {
         );
         assert_eq!(std::fs::read_to_string(root.join("trace")).unwrap(), "ran");
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn preparation_waits_for_a_registered_projects_settings() {
+        use crate::core_config::applied::fixtures::{
+            bind_process_project, publish_process_project,
+        };
+        let (root, wt) = fixture("prepare-without-project-view");
+        bind_process_project(&root);
+        let user = super::super::WorktreesConfig {
+            prepare: Some(vec!["printf user > ran".into()]),
+            ..Default::default()
+        };
+        let blocked = user.clone().for_preparation(&wt);
+        assert_eq!(
+            blocked.preparation_policy,
+            Some(PreparationPolicy::Skip(SkipPreparation::MissingSettings))
+        );
+        assert_eq!(
+            run_for_launch(&wt, &blocked).unwrap().fact,
+            MISSING_SETTINGS_FACT
+        );
+        assert!(!root.join("ran").exists());
+
+        publish_process_project(
+            &root,
+            serde_json::json!({"worktrees":{"prepare":["printf project > ran"]}}),
+        );
+        let accepted = user.for_preparation(&wt);
+        run_for_launch(&wt, &accepted).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("ran")).unwrap(),
+            "project"
+        );
     }
 
     #[test]

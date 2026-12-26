@@ -353,10 +353,40 @@ async fn assert_filing_autonomy(
     };
 
     let root = sqlite_path.parent().unwrap();
-    prefrontal_base::core_config::applied::fixtures::publish_process_project(
-        root,
-        json!({"autonomy":{"level":0.9}}),
+    use prefrontal_base::core_config::applied::{
+        fixtures::{publish_project, view},
+        install_process_settings, SettingsRefusal,
+    };
+    let config = state.manager.core_config_files();
+    install_process_settings(Arc::clone(config));
+    config.publish(view(Some(json!({"autonomy":{"level":1.0}})), None));
+    config.bind_project(root, &root.to_string_lossy());
+    config.note_project_unavailable(
+        &root.to_string_lossy(),
+        Some(SettingsRefusal {
+            code: "invalid_config".into(),
+            reason: "refused project settings".into(),
+            at_ms: 1,
+        }),
     );
+    record_policy_ask(
+        state,
+        worker,
+        root,
+        decision("autonomy-project-unread", &worker.session, false),
+    )
+    .await;
+    let waiting = state
+        .store
+        .get("autonomy-project-unread")
+        .unwrap()
+        .unwrap()
+        .silence_policy
+        .unwrap();
+    assert_eq!(waiting.mode, SilencePolicyMode::Block);
+    assert!(waiting.wait_until.is_none());
+
+    publish_project(config, root, json!({"autonomy":{"level":0.9}}));
     let db = rusqlite::Connection::open(sqlite_path).unwrap();
     let machine = state.store.ensure_local_machine_binding().unwrap();
     db.execute(
@@ -526,6 +556,8 @@ async fn record_policy_ask(
     mut params: Value,
 ) {
     let filing = stamp_plain_ask_head(&mut params, Some(route), state).await;
+    let settings =
+        crate::managed_settings::ask_settings(state, "ask.record", &params, Some(root)).await;
     dispatch::dispatch_with_attestation(
         "ask.record",
         params,
@@ -538,6 +570,7 @@ async fn record_policy_ask(
         &[],
         Some(dispatch::ask::AskDispatchContext {
             filing_head: Some(&filing),
+            settings: settings.as_ref(),
             ..Default::default()
         }),
     )

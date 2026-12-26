@@ -387,14 +387,14 @@ pub struct WorktreesConfig {
     pub root: Option<String>,
     pub pool: WorktreePoolConfig,
     pub prepare: Option<Vec<String>>,
+    pub preparation_policy: Option<prepare::PreparationPolicy>,
     pub hydrate_enabled: bool,
     pub hydrate_strategy: HydrationStrategy,
     pub hydrate_copy: Vec<String>,
     pub hydrate_exclude: Vec<String>,
     pub inactive_timeout_ms: i64,
     pub review_grace_ms: i64,
-    /// Optional one-level containers that the disk-truth janitor may inspect in addition to the
-    /// built-in `<root>/<repo-hash>` layout. Paths are resolved when config is accepted.
+    /// Additional one-level containers the disk-truth janitor may inspect.
     pub reclaim_nested_containers: Vec<String>,
     pub build_output_cleanup: BuildOutputCleanupConfig,
 }
@@ -407,6 +407,7 @@ impl Default for WorktreesConfig {
                 .filter(|root| !root.is_empty()),
             pool: WorktreePoolConfig::default(),
             prepare: None,
+            preparation_policy: None,
             hydrate_enabled: true,
             hydrate_strategy: HydrationStrategy::CopyOnWrite,
             hydrate_copy: DEFAULT_HYDRATE_COPY.iter().map(|s| s.to_string()).collect(),
@@ -7305,7 +7306,6 @@ use launch_hydration::{
 };
 #[cfg(test)]
 use launch_hydration::{LAUNCH_INPUT_FILE_CAP, LAUNCH_INPUT_FILE_LIMIT, LAUNCH_INPUT_TOTAL_LIMIT};
-/// Heavy hydration step, split out of create so it runs off the launch critical path.
 /// Mutates the worktree's hydrated_paths/hydration_errors and clears hydration_pending.
 /// Idempotent: the merge-copy skips already-present files.
 pub fn hydrate_task_worktree(worktree: &mut TaskWorktree, config: &WorktreesConfig) {
@@ -7337,7 +7337,7 @@ pub fn hydrate_task_dependencies(
     existing: ExistingDependencies,
 ) -> Result<(), String> {
     let _attribution = crate::tracked_io::scope(worktree.project_id_hint.as_deref().unwrap_or(""));
-    if worktree.starts_from_worker_files()
+    if prepare::skip_preparation(worktree, config).is_some()
         || !config.hydrate_enabled_for(&worktree.repo_root)
         || config.hydrate_strategy == HydrationStrategy::None
         || !config
@@ -7431,7 +7431,7 @@ pub fn hydrate_task_worktree_with(
         Some(worktree),
         &local,
         before_remove,
-        !remote_builds && !worktree.starts_from_worker_files(),
+        !remote_builds && prepare::skip_preparation(worktree, config).is_none(),
         existing,
     );
     worktree.hydrated_paths = hydrated;

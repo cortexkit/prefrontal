@@ -2558,9 +2558,10 @@ async fn review_request_attachment_failure_discards_the_review() {
             .as_deref()
             .map(std::path::Path::new),
         None,
+        None,
     )
     .unwrap_err();
-    let error = match crate::file_review_request(&v.state.store, root, *prepared) {
+    let error = match crate::file_review_request(&v.state.store, root, None, *prepared) {
         Err(error) => error,
         Ok(_) => panic!("invalid attachment was filed"),
     };
@@ -2751,6 +2752,7 @@ async fn a_review_round_is_written_with_its_answer_or_not_at_all() {
                "question": "Plain question?", "options": [{"label": "Yes"}, {"label": "No"}]}),
         &state.store,
         Some(&root),
+        None,
         None,
         None,
     )

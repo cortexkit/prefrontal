@@ -747,6 +747,32 @@ async fn delivered_question_with_default(name: &str) -> Rig {
 }
 
 #[tokio::test]
+async fn a_due_question_waits_for_the_registered_projects_settings() {
+    use prefrontal_base::core_config::applied::fixtures::publish_project;
+    let rig = delivered_question_with_default("push-default-missing-project-settings").await;
+    let root = rig._dir.join("project");
+    let settings = rig.manager.core_config_files();
+    settings.bind_project(&root, &root.to_string_lossy());
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    assert!(rig.transport.take().is_empty());
+    let ask = prefrontal_core::ask::store::AskStore::get(rig.manager.store.as_ref(), ASK_ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ask.auto_proceeded_at, None);
+
+    publish_project(settings, &root, json!({}));
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    assert_eq!(
+        rig.transport
+            .take()
+            .into_iter()
+            .map(|sent| sent.kind)
+            .collect::<Vec<_>>(),
+        [PushKind::AskResolved]
+    );
+}
+
+#[tokio::test]
 async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
     let rig = delivered_question_with_default("push-default-taken").await;
     let store = &rig.manager.store;

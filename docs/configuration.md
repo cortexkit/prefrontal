@@ -96,7 +96,7 @@ Set `release_branches` in the repository's own file if you deploy from branches 
 { "release_branches": ["release/train", "stable"] }
 ```
 
-A finished change counts as shipped when its commit is in the default branch, in a listed local branch, or in the last fetched state of their upstreams. Names are local branch names without wildcards. Prefrontal never fetches. The check reports unshipped work 12 hours after it was settled. The Fonso that owns the work hears of each change once, in at most one notice a day.
+A finished change counts as shipped when its commit is in the default branch, in a listed local branch, in the last fetched state of their upstreams, or in any branch that has been pushed. Names are local branch names without wildcards. Prefrontal never fetches. The check reports unshipped work 12 hours after it was settled. The Fonso that owns the work hears of each change once, in at most one notice a day.
 
 ### Remote builds and tests
 

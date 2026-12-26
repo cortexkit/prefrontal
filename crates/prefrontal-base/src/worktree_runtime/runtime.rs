@@ -430,6 +430,7 @@ pub async fn acquire_pool_worktree(
                     let _slot_guard = slot_guard;
                     let _task_guard = task_guard;
                     let mut post = adopted;
+                    let config = config.for_preparation(&post);
                     match crate::worktree::ensure_worktree_build_budget(&post, &config) {
                         Ok(()) => crate::worktree::hydrate_task_worktree(&mut post, &config),
                         Err(error) => post.hydration_errors.push(error),
@@ -674,8 +675,8 @@ pub async fn worktree_runtime_materialize_pending_worktree(
         }
         let preparation_guard = preparation_guard.ok_or_else(|| WorktreeMaterializeError::Retry(
             ManagerOpError::store("worktree operation won the preparation guard; retry launch")))?;
-        self.core_ctx.core_config.ensure_root(std::path::Path::new(&worktree.repo_root)).await
-            .map_err(|refusal| WorktreeMaterializeError::Retry(ManagerOpError::invalid(refusal.message())))?;
+        // Use the same delivered settings for dependency hydration and preparation.
+        let prepare_view = self.core_ctx.core_config.delivered_or_standalone(std::path::Path::new(&worktree.repo_root), &mut Default::default()).await;
         let cfg = $crate::worktree_runtime::service_items::settings_for_repository(&self.core_ctx.worktrees.lock().expect("worktrees poisoned"), &worktree.repo_root, &self.core_ctx.project_root);
         task.initial_prompt_json = task.initial_prompt_json.as_deref().map(|body|
             crate::worktree::record_hydration_inputs(&worktree.repo_root, body, task.prompt.as_deref()));
@@ -705,6 +706,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
                 .map_err(|e| format!("worktree_prepare_failed: {e}"))?;
             crate::worktree::ensure_worktree_build_budget(&worktree, &cfg)
                 .map_err(|e| format!("worktree_prepare_failed: machine build budget: {e}"))?;
+            let cfg = cfg.for_preparation_with_view(&worktree, prepare_view.as_ref());
             if worktree.hydration_pending {
                 crate::worktree::hydrate_task_worktree(&mut worktree, &cfg);
             } else if let Err(error) = crate::worktree::hydrate_task_dependencies(&mut worktree, &cfg, None, crate::worktree::ExistingDependencies::MayReplace) {
@@ -2838,6 +2840,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 // Re-materialize a reclaimed directory from its surviving branch.
                 let recreated = $crate::worktree_runtime::recreated_checkout::make_if_gone(record_store.as_ref(), &mut wt, &cfg, &current, &mut worktree_version)
                     .map_err(|e| $crate::worktree_runtime::checkout_removed_detail(&task_id_for_blocking, e))?;
+                let cfg = cfg.for_preparation(&wt);
                 // Initial launch already tried dependency hydration and reported any
                 // failure in the first prompt. Do not retry it or defer that prompt.
                 // Revivals still protect dependency trees a worker may be using.
@@ -3811,8 +3814,7 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
             else {
                 return;
             };
-            // Checkout, hydration and prepare each make sure the container's
-            // sibling links exist; one memo lets them share one scan.
+            // Look up links to sibling repositories just once during pool fill.
             let launch = crate::worktree::LaunchMemo::new();
             let _launch = launch.enter();
             let result = crate::worktree::materialize_pool_worktree(
@@ -3831,6 +3833,7 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
                     false,
                     Vec::new(),
                 );
+                let config = config.for_preparation(&worktree);
                 crate::worktree::worktree_include::copy_before_dependencies(&worktree.repo_root, &worktree.path);
                 crate::worktree::hydrate_task_worktree(&mut worktree, &config);
                 crate::worktree::prepare::run(&worktree, &config)

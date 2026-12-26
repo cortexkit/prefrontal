@@ -102,7 +102,14 @@ pub(super) async fn handle_review_tool_call_controlled(
             crate::codemode_head_runtime::bound_unpaged_result(tool_success_record(value))
         }
         tool::ToolOutcome::Request(prepared) => {
-            match file_review_request(&state.store, folder, *prepared) {
+            let settings = crate::managed_settings::ask_settings(
+                state,
+                "ask.record",
+                &prepared.ask_params,
+                Some(folder),
+            )
+            .await;
+            match file_review_request(&state.store, folder, settings.as_ref(), *prepared) {
                 Ok(filed) => {
                     if let Some(ask) = &filed.ask {
                         maybe_push_ask_transition(state, "ask.record", &filed.ask_params, ask);
@@ -129,6 +136,7 @@ pub(super) struct FiledReviewRequest {
 pub(super) fn file_review_request(
     store: &SharedStore,
     route_directory: &Path,
+    settings: Option<&Value>,
     prepared: prefrontal_core_module::reviews::tool::PreparedRequest,
 ) -> Result<FiledReviewRequest, prefrontal_core_module::reviews::ReviewError> {
     use prefrontal_core::ask::store::AskStore;
@@ -166,6 +174,7 @@ pub(super) fn file_review_request(
         Some(route_directory),
         review.file_path.as_deref().map(Path::new),
         Some(&review),
+        settings,
     );
     // The copy of the subject was stored before, and stays only if the review uses it.
     if let Err(error) = store.release_unused_review_snapshot(review.snapshot.as_ref()) {

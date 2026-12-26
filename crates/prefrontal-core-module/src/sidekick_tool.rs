@@ -699,14 +699,29 @@ impl ManagerRuntime {
             let store = self.store.clone();
             let record_session = session.clone();
             let record = reply.to_record().to_string();
-            match progress.wait("worker_reply_record_timeout", &session,
-                tokio::time::Instant::now() + COMPLETION_WAIT,
-                tokio::task::spawn_blocking(move || store.settle_worker_tool_call(
-                    &record_session, &worker_call.call_key, &record, crate::clock::now_ms(),
-                )),
-            ).await {
-                Ok(Ok(Ok(_))) => progress.caller_stage("record_written", "foreground worker reply committed"),
-                error => eprintln!("[{PREFRONTAL_MODULE_ID}] sidekick session={session}: worker_reply_record_failed: {error:?}"),
+            match progress
+                .wait(
+                    "worker_reply_record_timeout",
+                    &session,
+                    tokio::time::Instant::now() + COMPLETION_WAIT,
+                    tokio::task::spawn_blocking(move || {
+                        store.settle_worker_tool_call(
+                            &record_session,
+                            &worker_call.call_key,
+                            &record,
+                            crate::clock::now_ms(),
+                        )
+                    }),
+                )
+                .await
+            {
+                Ok(Ok(Ok(_))) => {
+                    progress.caller_stage("record_written", "foreground worker reply committed")
+                }
+                error => {
+                    eprintln!("[{PREFRONTAL_MODULE_ID}] sidekick session={session}: worker_reply_record_failed: {error:?}");
+                    return SidekickToolReply::Error("The answer came, but this computer couldn't store it, so it's lost. Ask again if you still need it.".into());
+                }
             }
         }
         reply

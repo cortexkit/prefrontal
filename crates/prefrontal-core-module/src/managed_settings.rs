@@ -457,27 +457,28 @@ pub(super) async fn project_config_refusal(
 }
 
 /// Resolve the same caller directory the synchronous ask policy code will use.
-pub(super) async fn ensure_ask_settings(
+pub(super) async fn ask_settings(
     state: &CoreState,
     method: &str,
     params: &Value,
     route_root: Option<&Path>,
-) -> Result<(), core_config::ConfigRefusal> {
-    let replies = method == "ask.append_context";
-    if replies || matches!(method, "ask.record" | "ask.update_user_ask") {
-        if let Some(root) = dispatch::resolve_caller_directory(params, route_root, &state.store) {
-            let ready = state
-                .manager
-                .core_config_files()
-                .ensure_root(Path::new(&root))
-                .await;
-            // A reply only reads the quiet hours for its countdown, and it goes on without them.
-            if !replies {
-                ready?;
-            }
-        }
+) -> Option<Value> {
+    // A reply reads only the quiet hours for the question's countdown.
+    if !matches!(
+        method,
+        "ask.record" | "ask.update_user_ask" | "ask.append_context"
+    ) {
+        return None;
     }
-    Ok(())
+    let settings = state.manager.core_config_files();
+    match dispatch::resolve_caller_directory(params, route_root, &state.store) {
+        Some(root) => {
+            settings
+                .delivered_or_standalone(Path::new(&root), &mut Default::default())
+                .await
+        }
+        None => settings.latest(None).ok(),
+    }
 }
 
 /// A stored plan or program grant cannot keep a tool enabled after config removes it.

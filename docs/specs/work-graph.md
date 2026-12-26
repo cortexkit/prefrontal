@@ -173,7 +173,7 @@ The agent-facing tool supplies the route-bound head's identity before these call
 
 ### Self-diagnosis
 
-- `diagnostics.findings` reports what the module knows is wrong with itself: one finding per check that has rows, with a count, samples and a hint. (`crates/prefrontal-core-module/src/manager_runtime/findings_op.rs`, `diagnostics_findings_op`)
+- `diagnostics.findings` reports what the module knows is wrong with itself: one finding per check that has rows, with a count, samples and a hint. When present, `omitted` gives the count and check names of findings dropped to fit the reply, and `unread` names checks that could not complete; a missing finding from either list does not mean it was resolved. (`crates/prefrontal-core-module/src/manager_runtime/findings_op.rs`, `diagnostics_findings_op`)
 - Its checks for the work graph and its workers are `stuck_effect_intents` (an effect is unsettled past its deadline), `queued_launches` (a launch has waited over ten minutes for a slot), `contract_stalls` (a worker's completion declaration isn't accepted) and `preservation_exhausted` (a finished worktree can't be preserved). (`crates/prefrontal-base/src/diagnostics_findings.rs`, `summary_for`)
 
 ### Configuration

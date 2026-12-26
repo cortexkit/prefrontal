@@ -21,24 +21,43 @@ pub fn reader_agent(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     session: &str,
 ) -> Option<String> {
-    let task = store
+    reader_agent_checked(store, session)
+        .unwrap_or_else(|_| crate::entorhinal_sessions::initiating_agent(store, session))
+}
+
+/// A request waiting to resume must not mistake a failed read for an absent owner.
+pub fn reader_agent_checked(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    session: &str,
+) -> Result<Option<String>, String> {
+    let task = match store
         .get_task_by_session(session)
-        .ok()
-        .flatten()
-        .or_else(|| {
-            store
-                .get_task(session.strip_prefix("alfonso:").unwrap_or(session))
-                .ok()
-                .flatten()
-        });
-    let campaign_owner = task.and_then(|task| {
-        let item = store
+        .map_err(|error| error.to_string())?
+    {
+        Some(task) => Some(task),
+        None => store
+            .get_task(session.strip_prefix("alfonso:").unwrap_or(session))
+            .map_err(|error| error.to_string())?,
+    };
+    if let Some(task) = task {
+        if let Some(item) = store
             .work_item_for_execution(&task.background_task_id)
-            .ok()??;
-        let (campaign, _, _) = store.work_item_campaign(&item).ok()??;
-        store.work_owner_agent("consult", &campaign).ok().flatten()
-    });
-    campaign_owner.or_else(|| crate::entorhinal_sessions::initiating_agent(store, session))
+            .map_err(|error| error.to_string())?
+        {
+            if let Some((campaign, _, _)) = store
+                .work_item_campaign(&item)
+                .map_err(|error| error.to_string())?
+            {
+                if let Some(agent) = store
+                    .work_owner_agent("consult", &campaign)
+                    .map_err(|error| error.to_string())?
+                {
+                    return Ok(Some(agent));
+                }
+            }
+        }
+    }
+    crate::entorhinal_sessions::initiating_agent_checked(store, session)
 }
 
 pub async fn admit(

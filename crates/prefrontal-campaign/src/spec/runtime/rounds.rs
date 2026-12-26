@@ -2219,10 +2219,14 @@ pub fn spec_member_failure_is_retryable(error_json: Option<&str>) -> bool {
     {
         return true;
     }
+    is_member_transport_error(&error, code)
+}
+
+pub(crate) fn is_member_transport_error(error: &Value, code: &str) -> bool {
     let source = error
         .get("provider")
         .filter(|provider| provider.is_object())
-        .unwrap_or(&error);
+        .unwrap_or(error);
     let field = |key: &str| source.get(key).and_then(Value::as_str).unwrap_or_default();
     code == "transport"
         || field("code") == "transport"

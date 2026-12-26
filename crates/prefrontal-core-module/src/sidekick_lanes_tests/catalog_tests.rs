@@ -478,6 +478,30 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn a_held_lane_with_an_unreadable_answer_stays_due() {
+    let f = Fixture::new(&[Answer::Refuse, Answer::Answer]);
+    f.start_held().await;
+    let conn = rusqlite::Connection::open(&f.manager.core_ctx.sqlite_path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE agent_sidekick_task_session RENAME TO unreadable_lane_answers;",
+    )
+    .unwrap();
+    let next = f.manager.check_held_sidekick_lanes(None).await;
+    assert!(
+        next.is_some(),
+        "a failed answer read must schedule another pass"
+    );
+    assert_eq!(f.sent_ids().len(), 1);
+    conn.execute_batch(
+        "ALTER TABLE unreadable_lane_answers RENAME TO agent_sidekick_task_session;",
+    )
+    .unwrap();
+    f.verify();
+    f.pass(900_000).await;
+    assert_eq!(f.sent_ids().len(), 2);
+}
+
+#[tokio::test]
 async fn a_refused_lane_outlasts_thirty_minutes_and_goes_out_on_its_own_route() {
     let f = Fixture::new(&[Answer::Refuse, Answer::Answer]);
     f.start_held().await;

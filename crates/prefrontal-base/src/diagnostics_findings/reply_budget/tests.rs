@@ -12,6 +12,24 @@ fn reply_with(findings: Vec<Value>) -> Value {
 }
 
 #[test]
+fn reply_keeps_a_late_warning_ahead_of_omitted_info_findings() {
+    use crate::diagnostics_findings::{finish_reply, note_unread};
+    let mut reply = reply_with(vec![
+        json!({"check":"unshipped", "severity":"info", "summary":"x".repeat(350)}),
+        json!({"check":"unshipped", "severity":"info", "summary":"y".repeat(350)}),
+        json!({"check":"head_catalog_snapshot_unreadable", "severity":"warning", "summary":"Messages waiting"}),
+    ]);
+    note_unread(&mut reply, "contract_stalls");
+    assert!(finish_reply(&mut reply, 300));
+    assert!(json_size(&reply) <= 300);
+    let findings = reply["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0]["check"], "head_catalog_snapshot_unreadable");
+    assert_eq!(reply["omitted"], json!({"count":2, "checks":["unshipped"]}));
+    assert_eq!(reply["unread"], json!(["contract_stalls"]));
+}
+
+#[test]
 fn budget_trim_keeps_the_foreign_key_error_sample_before_warn_samples() {
     let evidence = json!([{"error": "FOREIGN KEY constraint failed: inbox_item -> agent"}]);
     let mut findings = vec![json!({

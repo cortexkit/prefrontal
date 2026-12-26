@@ -175,8 +175,8 @@ enum SeatRound {
     /// Never sent this round (for example skipped because routing refused its
     /// route at round start). Neither a verdict nor a miss.
     NotSent,
-    /// Its last attempt this round was a run Broca interrupted (a Broca restart).
-    /// The substrate stopped the seat, so this is neither a verdict nor a miss.
+    /// Its last attempt could not finish because the runner, connection or
+    /// account was unavailable. Neither a verdict nor a miss.
     Interrupted,
 }
 
@@ -209,18 +209,6 @@ pub fn slot_has_verdict(verdicts: &[MemberVerdictRecord], round: i64, slot: usiz
     })
 }
 
-/// The failure code recorded on an attempt, falling back to its state token when
-/// the attempt carries no structured error.
-fn attempt_failure_code(attempt: &LlmAttemptRecord) -> String {
-    attempt
-        .error_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
-        .and_then(|error| error.get("code")?.as_str().map(str::to_owned))
-        .filter(|code| !code.is_empty())
-        .unwrap_or_else(|| attempt.state.token().to_string())
-}
-
 fn seat_round(
     attempts: &[LlmAttemptRecord],
     verdicts: &[MemberVerdictRecord],
@@ -235,11 +223,24 @@ fn seat_round(
     match last {
         None => SeatRound::NotSent,
         Some(attempt) => {
-            let code = attempt_failure_code(attempt);
-            if prefrontal_base::worker_liveness::is_interrupted_run_code(&code) {
+            let error = attempt
+                .error_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok());
+            let code = error
+                .as_ref()
+                .and_then(|error| error["code"].as_str())
+                .filter(|code| !code.is_empty())
+                .unwrap_or_else(|| attempt.state.token());
+            if prefrontal_base::worker_liveness::is_interrupted_run_code(code)
+                || prefrontal_base::routing_wait::account_refusal_code(code)
+                || error
+                    .as_ref()
+                    .is_some_and(|error| super::runtime::is_member_transport_error(error, code))
+            {
                 SeatRound::Interrupted
             } else {
-                SeatRound::Missed(code)
+                SeatRound::Missed(code.to_owned())
             }
         }
     }
@@ -600,6 +601,26 @@ mod tests {
         );
         assert_eq!(carried.panel, roster());
         assert!(carried.retirements.is_empty(), "{:?}", carried.retirements);
+    }
+
+    #[test]
+    fn account_and_transport_failures_do_not_retire_a_seat() {
+        for code in ["account_limit_exhausted", "transport"] {
+            let (mut attempts, mut verdicts) = round_rows(0, &[0, 2], &[(1, code)]);
+            let (next_attempts, next_verdicts) = round_rows(1, &[0, 2], &[(1, "provider_error")]);
+            attempts.extend(next_attempts);
+            verdicts.extend(next_verdicts);
+            let carried = carry_spec_panel(
+                &roster(),
+                1,
+                Some(&roster()),
+                &attempts,
+                &verdicts,
+                &BTreeSet::new(),
+            );
+            assert_eq!(carried.panel, roster(), "{code}");
+            assert!(carried.retirements.is_empty(), "{code}");
+        }
     }
 
     #[test]

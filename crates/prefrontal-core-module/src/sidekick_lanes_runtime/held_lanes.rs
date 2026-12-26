@@ -240,9 +240,14 @@ impl ManagerRuntime {
                 .split(' ')
                 .nth(1)
                 .and_then(|task| task.parse::<u32>().ok());
-            let answered = task.is_some_and(|task| {
-                !matches!(self.store.sidekick_lane_answer(request, task), Ok(None))
-            });
+            let answered = match task {
+                Some(task) => self
+                    .store
+                    .sidekick_lane_answer(request, task)
+                    .map_err(|error| error.to_string())?
+                    .is_some(),
+                None => false,
+            };
             if !answered {
                 held.push((session, journal));
             }
@@ -263,7 +268,7 @@ impl ManagerRuntime {
         if request.starts_with("sk_worker_") {
             return Ok(false);
         }
-        let Some(agent) = worker_role::reader_agent(self.store.as_ref(), session) else {
+        let Some(agent) = worker_role::reader_agent_checked(self.store.as_ref(), session)? else {
             return Ok(false);
         };
         let owner = InboxTarget::Head(agent);

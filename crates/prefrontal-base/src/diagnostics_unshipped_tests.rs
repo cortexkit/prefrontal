@@ -1,5 +1,6 @@
 use super::*;
 use crate::diagnostics_findings::{self, Inputs};
+use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
@@ -146,6 +147,46 @@ fn diagnostic_git_cost_fixture() {
             .sum::<u64>(),
         24
     );
+}
+
+#[test]
+fn shipping_is_not_judged_without_a_registered_projects_settings() {
+    let fixture = Fixture::new("unshipped-no-project-view");
+    fixture.config.bind_project(&fixture.repo, "repo");
+    fixture.seed("wi_slice", None, OLD, true);
+    let state = State::default();
+    fixture.refresh(&state, NOW);
+    assert!(state.findings().is_empty());
+
+    fixture.release_branches(&[]);
+    fixture.refresh(&state, NOW);
+    assert_eq!(state.findings().len(), 1);
+}
+
+#[test]
+fn unshipped_work_does_not_age_out_during_a_shutdown() {
+    let fixture = Fixture::new("unshipped-after-shutdown");
+    let settled = NOW;
+    fixture.seed("wi_slice", None, settled, true);
+    let awake = AwakeTime::load(&fixture.store);
+    awake.note_pass(&fixture.store, settled + DAY_MS);
+    let restarted = settled + 22 * DAY_MS;
+    let state = State::default();
+    fixture.refresh(&state, restarted);
+    assert_eq!(state.findings().len(), 1);
+
+    let later = restarted + 14 * DAY_MS;
+    let clock = json!({"last_pass": later, "sleeps": [[settled + DAY_MS, restarted]]});
+    fixture
+        .store
+        .save_module_config(
+            prefrontal_core_store::change_feed::COMPUTER_SLEEPS_KEY,
+            &clock.to_string(),
+            later,
+        )
+        .unwrap();
+    fixture.refresh(&state, later);
+    assert!(state.findings().is_empty());
 }
 
 #[test]

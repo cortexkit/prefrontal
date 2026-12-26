@@ -561,6 +561,7 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
     crate::file_review_request(
         &state.store,
         &route.route_origin_path,
+        None,
         prefrontal_core_module::reviews::tool::PreparedRequest {
             review: CreateReviewInput {
                 review_id: Some("rv_photo_vector".into()),
@@ -1289,6 +1290,7 @@ fn file_review_ask(
     crate::file_review_request(
         store,
         root,
+        None,
         prefrontal_core_module::reviews::tool::PreparedRequest {
             review: CreateReviewInput {
                 review_id: Some(review_id.into()),

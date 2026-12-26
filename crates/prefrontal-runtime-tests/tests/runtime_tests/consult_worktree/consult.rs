@@ -7183,12 +7183,10 @@ async fn late_verdict_recovery_waits_for_a_run_that_is_still_running() {
     );
 }
 
-// A runner that cannot be placed says nothing about the member's answer, but
-// an unclaimed candidate would keep its place at the head of the small
-// candidate page for the whole recovery window and starve newer ones. Each
-// failed placement counts as a retry, up to the cap.
+// Back off so an unavailable runner does not block newer candidates, but keep
+// its retry budget intact until a runner can actually read the result.
 #[tokio::test]
-async fn late_verdict_recovery_counts_an_unplaceable_runner_as_a_retry_up_to_the_cap() {
+async fn late_verdict_recovery_defers_an_unplaceable_runner_without_spending_retries() {
     let runtime = runtime();
     let id = "ct_late_verdict_runner_unplaceable";
     let attempt_id = late_verdict_candidate(&runtime, id);
@@ -7204,18 +7202,31 @@ async fn late_verdict_recovery_counts_an_unplaceable_runner_as_a_retry_up_to_the
             (0, Err("scripted runner unavailable".into())),
         );
 
-    let last = run_late_verdict_retries(&runtime, &attempt_id).await;
-
+    let first = now_ms();
+    for probe in 0..=LATE_VERDICT_RETRY_CAP {
+        let now = first + probe * LATE_VERDICT_RETRY_STEP_MS + 1_000;
+        runtime
+            .campaign
+            .recover_late_verdicts(runtime.campaign_ports(), now)
+            .await;
+        assert_eq!(late_recovery_state(&runtime, &attempt_id), (None, 0));
+        assert!(runtime
+            .store
+            .list_late_verdict_recovery_candidates(now, 4)
+            .unwrap()
+            .is_empty());
+    }
     assert_eq!(
-        late_recovery_state(&runtime, &attempt_id),
-        (
-            Some("verdict_unreadable".to_owned()),
-            LATE_VERDICT_RETRY_CAP
-        )
+        runtime
+            .store
+            .list_late_verdict_recovery_candidates(first + 23 * 3_600_000, 4)
+            .unwrap()
+            .len(),
+        1
     );
     assert!(runtime
         .store
-        .list_late_verdict_recovery_candidates(last + 3_600_000, 4)
+        .list_late_verdict_recovery_candidates(first + 24 * 3_600_000 + 1, 4)
         .unwrap()
         .is_empty());
 }

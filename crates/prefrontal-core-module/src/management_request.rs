@@ -1259,16 +1259,16 @@ impl CoreHandler {
             && envelope.params["callerIsHead"].as_bool() == Some(true))
         .then(|| envelope.params["callerSession"].as_str())
         .flatten();
-        if let Err(refusal) = managed_settings::ensure_ask_settings(
+        let ask_settings = managed_settings::ask_settings(
             &state,
             &envelope.method,
             &envelope.params,
-            route_identity_context,
+            route_binding_snapshot
+                .as_ref()
+                .map(|binding| binding.origin_path.as_path())
+                .or(route_identity_context),
         )
-        .await
-        {
-            return error_outcome(refusal.token(), refusal.message());
-        }
+        .await;
         let dispatched = if prefrontal_base::attachments::commands::handles(&envelope.method) {
             use prefrontal_base::attachments::commands::{self, APPEND};
 
@@ -1369,6 +1369,7 @@ impl CoreHandler {
                     observed: None,
                     caller_head_agent: ask_caller_head.as_deref(),
                     filing_head: filing_head.as_ref(),
+                    settings: ask_settings.as_ref(),
                 }),
             )
         };

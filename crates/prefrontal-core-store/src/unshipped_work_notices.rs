@@ -404,11 +404,16 @@ impl AlfonsoCoreStore {
                 tx.commit()?;
                 Ok(Ok(()))
             });
-            match written {
-                Ok(Ok(())) => {}
-                Ok(Err(code)) => told.failed.push((agent, code)),
-                Err(error) => told.failed.push((agent, error.to_string())),
+            let failure = match written {
+                Ok(Ok(())) => continue,
+                Ok(Err(code)) => code,
+                Err(error) => error.to_string(),
+            };
+            // Leave work in the unshipped findings if its owner's notice failed.
+            for case in owned {
+                told.owned.remove(&case.item);
             }
+            told.failed.push((agent, failure));
         }
         Ok(told)
     }

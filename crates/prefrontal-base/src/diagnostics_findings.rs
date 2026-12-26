@@ -9,6 +9,7 @@
 //! A check with nothing to report contributes no finding, so a clean core answers
 //! with an empty list rather than a page of zeroes. Every row comes from a store
 //! method, so the SQL lives beside the schema it reads rather than here.
+//! A flow comparing replies must not treat a check in `unread` or `omitted.checks` as resolved.
 use crate::core_config::{
     applied::{AppliedSettings, SettingsRefusal},
     paths,
@@ -25,6 +26,7 @@ use prefrontal_core_store::diagnostics::{
 use prefrontal_core_store::inbox::OverdueRunnerQueueOwner;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 pub const OP: &str = "diagnostics.findings";
@@ -678,7 +680,12 @@ fn inbox_check(rows: Vec<StrandedInboxRow>, now: i64, name: &'static str) -> Opt
 /// for at least [`IDLE_MASON_MS`]. `idle_wait::idle_since` is the one reader of
 /// that record, so the finding reports the pass's own judgement and its
 /// exceptions (spend limit, substrate wait) rather than a second idle rule.
-fn idle_masons(store: &AlfonsoCoreStore, rows: Vec<DiagnosticsTaskRow>, now: i64) -> Option<Check> {
+fn idle_masons(
+    store: &AlfonsoCoreStore,
+    rows: Vec<DiagnosticsTaskRow>,
+    now: i64,
+    unread: &mut BTreeSet<&'static str>,
+) -> Option<Check> {
     let mut idle: Vec<(i64, Value)> = Vec::new();
     for row in rows {
         // Cheap pass over the projected row; `substrate_wait_for_task` inside
@@ -695,11 +702,21 @@ fn idle_masons(store: &AlfonsoCoreStore, rows: Vec<DiagnosticsTaskRow>, now: i64
         {
             continue;
         }
-        let Ok(Some(fresh)) = store.get_task(&row.task_id) else {
-            continue;
+        let fresh = match store.get_task(&row.task_id) {
+            Ok(Some(fresh)) => fresh,
+            Ok(None) => continue,
+            Err(_) => {
+                unread.insert("idle_masons");
+                continue;
+            }
         };
-        if store.is_task_paused(&row.task_id).unwrap_or(true) {
-            continue;
+        match store.is_task_paused(&row.task_id) {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(_) => {
+                unread.insert("idle_masons");
+                continue;
+            }
         }
         let Some(since) = idle_wait::idle_since(&fresh) else {
             continue;
@@ -1019,7 +1036,6 @@ pub fn attach_tool_call_latency(
     requests: &crate::request_liveness::RequestLiveness,
 ) {
     reply["tool_call_latency"] = requests.tool_latency_snapshot();
-    fit_reply(reply, REPLY_BUDGET_BYTES);
 }
 
 #[cfg(test)]
@@ -1036,6 +1052,7 @@ mod tool_latency_tests {
             "findings": [{"samples": ["x".repeat(REPLY_BUDGET_BYTES)]}],
         });
         attach_tool_call_latency(&mut reply, &requests);
+        finish_reply(&mut reply, REPLY_BUDGET_BYTES);
         assert_eq!(reply["tool_call_latency"]["scope"], "since_boot");
         assert_eq!(
             reply["tool_call_latency"]["active"]["work:show"]["count"],
@@ -1320,6 +1337,13 @@ fn slow_store_access(store: &AlfonsoCoreStore) -> impl Iterator<Item = Value> {
 
 /// Serve one `diagnostics.findings` request for an already-admitted caller.
 pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
+    let mut reply = collect_reply(inputs, params)?;
+    finish_reply(&mut reply, REPLY_BUDGET_BYTES);
+    Ok(reply)
+}
+
+/// Collect all available findings without trimming before the caller adds its own checks.
+pub fn collect_reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
     let Inputs {
         store,
         activity,
@@ -1331,7 +1355,11 @@ pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
     let since = now.saturating_sub(window);
     let store_error = FatalError::store;
 
-    let running = store.diagnostics_running_masons().map_err(store_error)?;
+    let mut unread = BTreeSet::new();
+    let running = store.diagnostics_running_masons().unwrap_or_else(|_| {
+        unread.extend(["idle_masons", "contract_stalls"]);
+        Vec::new()
+    });
     let checks = [
         runner_head_refresh_failed(store, now).map_err(|error| store_error(error.to_string()))?,
         overdue_runner_inbox_sends(
@@ -1347,8 +1375,8 @@ pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
                 .map_err(store_error)?,
             now,
         ),
-        idle_masons(store, running.clone(), now),
-        contract_stalls(contract_stall_rows(store, running, now)),
+        idle_masons(store, running.clone(), now, &mut unread),
+        contract_stalls(contract_stall_rows(store, running, now, &mut unread)),
         worker_infrastructure_failures(
             store
                 .diagnostics_terminal_tasks(since)
@@ -1371,7 +1399,11 @@ pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
         now,
         activity,
     );
-    let mut findings: Vec<Value> = checks
+    let dumps = tool_result_json_dumps(store, since).unwrap_or_else(|_| {
+        unread.insert("tool_result_json_dump");
+        Vec::new()
+    });
+    let findings: Vec<Value> = checks
         .into_iter()
         .chain(inbox)
         .flatten()
@@ -1384,9 +1416,24 @@ pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
         .chain(agents_not_imported(store, now).map_err(store_error)?)
         .chain(shared_room_numbers(store, now).map_err(store_error)?)
         .chain(slow_store_access(store))
-        .chain(tool_result_json_dumps(store, since).map_err(store_error)?)
+        .chain(dumps)
         .chain(unshipped_settled_work.iter().cloned())
         .collect();
+    let mut reply = json!({
+        "generated_at_ms": now,
+        "window_ms": window,
+        "findings": findings,
+    });
+    if !unread.is_empty() {
+        reply["unread"] = json!(unread);
+    }
+    Ok(reply)
+}
+
+pub fn finish_reply(reply: &mut Value, budget: usize) -> bool {
+    let Some(findings) = reply["findings"].as_array_mut() else {
+        return false;
+    };
     // Worst first, then the widest: a reader who reads one line reads the most
     // actionable one, and the tail is the smallest concern, which the size budget
     // may drop first.
@@ -1406,13 +1453,20 @@ pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
                     .cmp(right["check"].as_str().unwrap_or_default())
             })
     });
-    let mut reply = json!({
-        "generated_at_ms": now,
-        "window_ms": window,
-        "findings": findings,
-    });
-    fit_reply(&mut reply, REPLY_BUDGET_BYTES);
-    Ok(reply)
+    fit_reply(reply, budget)
+}
+
+pub fn note_unread(reply: &mut Value, check: &str) {
+    let mut names = reply["unread"]
+        .as_array_mut()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    let check = json!(check);
+    if !names.contains(&check) {
+        names.push(check);
+    }
+    names.sort_by(|left, right| left.as_str().cmp(&right.as_str()));
+    reply["unread"] = json!(names);
 }
 
 /// Masons that filed a contract-stall ask, or whose current run recorded a
@@ -1426,11 +1480,17 @@ fn contract_stall_rows(
     store: &Arc<AlfonsoCoreStore>,
     running: Vec<DiagnosticsTaskRow>,
     now: i64,
+    unread: &mut BTreeSet<&'static str>,
 ) -> Vec<Value> {
     let mut out = Vec::new();
     for row in running {
-        if store.task_has_held_worker_ask(&row.task_id).unwrap_or(true) {
-            continue;
+        match store.task_has_held_worker_ask(&row.task_id) {
+            Ok(false) => {}
+            Ok(true) => continue,
+            Err(_) => {
+                unread.insert("contract_stalls");
+                continue;
+            }
         }
         let Some(session) = row
             .session_id
@@ -1455,7 +1515,10 @@ fn contract_stall_rows(
         });
         let stalled_ask = store
             .diagnostics_contract_stall_ask(&row.task_id)
-            .unwrap_or(false);
+            .unwrap_or_else(|_| {
+                unread.insert("contract_stalls");
+                false
+            });
         if !unvalidated && !stalled_ask {
             continue;
         }

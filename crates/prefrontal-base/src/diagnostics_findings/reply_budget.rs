@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::severity_rank;
 
@@ -21,6 +22,14 @@ fn fit_reply_with(
     if size <= budget {
         return true;
     }
+    let previous = reply.get("omitted").cloned().unwrap_or_default();
+    let mut omitted = previous["count"].as_u64().unwrap_or_default();
+    let mut checks: BTreeSet<String> = previous["checks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|check| check.as_str().map(str::to_owned))
+        .collect();
     let Some(findings) = reply.get_mut("findings").and_then(Value::as_array_mut) else {
         return false;
     };
@@ -41,11 +50,26 @@ fn fit_reply_with(
 
     while size > budget {
         let Some(finding) = findings.pop() else {
-            return false;
+            break;
         };
         size -= measure(&finding) + usize::from(!findings.is_empty());
+        if omitted == 0 {
+            size += r#","omitted":{"checks":[],"count":0}"#.len();
+        }
+        let digits = omitted.to_string().len();
+        omitted += 1;
+        size += omitted.to_string().len() - digits;
+        if let Some(check) = finding["check"].as_str() {
+            let comma = usize::from(!checks.is_empty());
+            if checks.insert(check.to_owned()) {
+                size += comma + measure(&json!(check));
+            }
+        }
     }
-    true
+    if omitted != 0 {
+        reply["omitted"] = json!({"count": omitted, "checks": checks});
+    }
+    size <= budget
 }
 
 struct SampleRemoval {

@@ -2155,6 +2155,30 @@ fn keyed_worker(session: &str, call_key: &str) -> SidekickToolCaller {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn worker_sidekick_reports_a_foreground_reply_that_could_not_be_stored() {
+    let fixture = fixture();
+    seed_broca_worker(&fixture, "bg_unstored_reply", "broca-worker", "running");
+    rusqlite::Connection::open(fixture.root.join("store.sqlite"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_reply BEFORE UPDATE OF reply_json ON worker_tool_call
+            BEGIN SELECT RAISE(ABORT, 'reply refused'); END;",
+        )
+        .unwrap();
+    let reply = fixture
+        .runtime
+        .serve_sidekick_tool_with(
+            engine(|_| async { completed("the unavailable answer") }),
+            FOREGROUND_WAIT,
+            json!({"tasks":[{"explore":"Read src/lib.rs"}]}),
+            keyed_worker("broca-worker", "lineage:unstored"),
+            std::future::pending(),
+        )
+        .await;
+    assert_eq!(reply, SidekickToolReply::Error("The answer came, but this computer couldn't store it, so it's lost. Ask again if you still need it.".into()));
+}
+
 /// A repeat of a dispatch core already admitted (the same call key) gets the first
 /// dispatch's outcome back, the request id of research still running or the reply the
 /// first one got, and never starts the research a second time.

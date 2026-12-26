@@ -425,16 +425,7 @@ pub(crate) fn dispatch_with_attestation(
     )
 }
 
-/// File a review request's ask as `ask.record` does, and write `review` in that transaction.
-pub(crate) fn record_review_request_ask(
-    params: Value,
-    store: &SharedStore,
-    route_project_root: Option<&Path>,
-    source_path: Option<&Path>,
-    review: Option<&prefrontal_core_store::reviews::CreateReviewInput>,
-) -> Result<Value, OpError> {
-    ask::record_core_framed(params, store, route_project_root, source_path, review)
-}
+pub(crate) use ask::record_core_framed as record_review_request_ask;
 
 #[cfg(test)]
 mod test_entry;

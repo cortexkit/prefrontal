@@ -48,19 +48,29 @@ impl ManagerRuntime {
         })?;
         // Serialize cursor movement, including concurrent flow and interactive reads.
         let scan = crate::tool_result_diagnostics::SCAN_LOCK.lock().await;
-        if let Err(error) = self.diagnostics_scan_runner_heads(now).await {
-            tracing::warn!(%error, "tool-result diagnostics runner bindings unavailable");
-        }
+        let scan_unread = self
+            .diagnostics_scan_runner_heads(now)
+            .await
+            .err()
+            .is_some_and(|error| {
+                tracing::warn!(%error, "tool-result diagnostics runner bindings unavailable");
+                true
+            });
         let runtime = Arc::clone(self);
         tokio::task::spawn_blocking(move || {
             let _scan = scan;
-            runtime.diagnostics_findings_reply(params, now)
+            runtime.diagnostics_findings_reply(params, now, scan_unread)
         })
         .await
         .map_err(|error| ManagerOpError::executor(error.to_string()))?
     }
 
-    fn diagnostics_findings_reply(&self, params: Value, now: i64) -> Result<Value, ManagerOpError> {
+    fn diagnostics_findings_reply(
+        &self,
+        params: Value,
+        now: i64,
+        scan_unread: bool,
+    ) -> Result<Value, ManagerOpError> {
         let report = self.domain_health();
         let mut standing = self.work.unshipped_settled_work.findings();
         let settings = &self.core_ctx.core_config;
@@ -68,7 +78,7 @@ impl ManagerRuntime {
         standing.extend(diagnostics_findings::refused_project_settings(
             settings, now,
         ));
-        let mut reply = diagnostics_findings::reply(
+        let mut reply = diagnostics_findings::collect_reply(
             Inputs {
                 store: &self.store,
                 activity: &self.core_ctx.session_activity,
@@ -82,10 +92,13 @@ impl ManagerRuntime {
             code: error.code,
             message: error.message,
         })?;
-        let holds = self
-            .store
-            .inbox_head_catalog_holds()
-            .map_err(ManagerOpError::store)?;
+        if scan_unread {
+            diagnostics_findings::note_unread(&mut reply, "tool_result_json_dump");
+        }
+        let holds = self.store.inbox_head_catalog_holds().unwrap_or_else(|_| {
+            diagnostics_findings::note_unread(&mut reply, "head_catalog_snapshot_unreadable");
+            Vec::new()
+        });
         let mut reported = std::collections::BTreeSet::new();
         for hold in holds {
             use prefrontal_core_store::inbox::head_catalog::HeadCatalogState;
@@ -116,7 +129,7 @@ impl ManagerRuntime {
             .expect("findings array")
             .extend(self.module_permission_findings(now));
         diagnostics_findings::attach_tool_call_latency(&mut reply, &self.request_liveness);
-        diagnostics_findings::fit_reply(&mut reply, diagnostics_findings::REPLY_BUDGET_BYTES);
+        diagnostics_findings::finish_reply(&mut reply, diagnostics_findings::REPLY_BUDGET_BYTES);
         Ok(reply)
     }
 }

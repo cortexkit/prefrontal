@@ -70,12 +70,10 @@ fn merged_autonomy_from_paths(
 }
 
 pub(super) fn resolve_autonomy_source(
-    project_root: Option<&Path>,
+    effective: Option<&Value>,
 ) -> Result<(AutonomyConfig, SilenceConstants), String> {
-    let effective = prefrontal_core_module::core_config::applied::process_effective(project_root)
-        .map_err(|refusal| refusal.message())?;
     let block = effective
-        .get("autonomy")
+        .and_then(|view| view.get("autonomy"))
         .map(|value| serde_json::from_value(value.clone()).map_err(|error| error.to_string()))
         .transpose()?;
     resolve_autonomy_block(block)

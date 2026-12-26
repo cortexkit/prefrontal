@@ -351,6 +351,7 @@ pub(crate) struct AskDispatchContext<'a> {
     pub(crate) observed: Option<&'a crate::work_tool_runtime::ask_wake::ObservedAskWake>,
     pub(crate) caller_head_agent: Option<&'a str>,
     pub(crate) filing_head: Option<&'a prefrontal_core_store::FilingHead>,
+    pub(crate) settings: Option<&'a Value>,
 }
 
 fn attachment_limit_error(message: impl Into<String>) -> OpError {
@@ -1345,7 +1346,7 @@ fn prepare_record_input(
 fn filing_autonomy(
     store: &SharedStore,
     filing_head: &prefrontal_core_store::FilingHead,
-    project_root: Option<&Path>,
+    settings: Option<&Value>,
 ) -> Result<(AutonomyConfig, SilenceConstants), String> {
     use prefrontal_core_store::FilingHead;
     let level = match filing_head {
@@ -1364,20 +1365,20 @@ fn filing_autonomy(
                 })
         }
     };
-    super::autonomy_source::resolve_filing_autonomy(level, || {
-        super::autonomy_source::resolve_autonomy_source(project_root)
+    super::autonomy_source::resolve_filing_autonomy(level.map(|level| settings.and(level)), || {
+        super::autonomy_source::resolve_autonomy_source(settings)
     })
 }
 
 fn edited_ask_autonomy(
     store: &SharedStore,
     ask_id: &str,
-    project_root: Option<&Path>,
+    settings: Option<&Value>,
 ) -> Result<(AutonomyConfig, SilenceConstants), String> {
     let head = store
         .ask_filing_head(ask_id)
         .map_err(|error| error.to_string())?;
-    filing_autonomy(store, &head, project_root)
+    filing_autonomy(store, &head, settings)
 }
 
 thread_local! {
@@ -1395,12 +1396,13 @@ thread_local! {
 
 /// Files an ask that core built itself (a review request's ask) through
 /// the `record` handler, skipping the decision-field rule for agent asks.
-pub(super) fn record_core_framed(
+pub(crate) fn record_core_framed(
     params: Value,
     store: &SharedStore,
     route_project_root: Option<&Path>,
     source_path: Option<&Path>,
     review: Option<&CreateReviewInput>,
+    settings: Option<&Value>,
 ) -> Result<Value, OpError> {
     struct Reset;
     impl Drop for Reset {
@@ -1414,8 +1416,19 @@ pub(super) fn record_core_framed(
     let _reset = Reset;
     let attachments = parse_attachments(&params)?;
     validate_attachment_total(&attachments.inline, 0)?;
+    let context = Some(AskDispatchContext {
+        settings,
+        ..Default::default()
+    });
     if attachments.inline.is_empty() {
-        return dispatch_with_artifact_route("record", params, store, route_project_root, None);
+        return dispatch_with_evidence_root(
+            "record",
+            params,
+            store,
+            route_project_root,
+            None,
+            context,
+        );
     }
     let session = string_param(&params, "askerSessionID")?;
     let agent_id = string_param(&params, "__ask_head_agent_id")?;
@@ -1429,7 +1442,14 @@ pub(super) fn record_core_framed(
         project_id: agent.project_id.as_deref(),
     };
     // The record handler commits the ask and its ordered artifact links together.
-    dispatch_with_artifact_route("record", params, store, route_project_root, Some(route))
+    dispatch_with_evidence_root(
+        "record",
+        params,
+        store,
+        route_project_root,
+        Some(route),
+        context,
+    )
 }
 
 fn prepare_single_record_input(
@@ -1683,6 +1703,7 @@ pub(super) fn dispatch_with_evidence_root(
         observed,
         caller_head_agent,
         filing_head,
+        settings,
     } = context.unwrap_or_default();
     match op {
         "prompt_campaign" => {
@@ -1980,12 +2001,9 @@ pub(super) fn dispatch_with_evidence_root(
                 &FilingHead::Inherited
             };
             let mut prepared = prepare(wire.input, now_ms(), || {
-                filing_autonomy(store, creator, caller_directory.as_deref().map(Path::new))
+                filing_autonomy(store, creator, settings)
             })?;
-            hold_in_quiet_hours(
-                &mut prepared.input,
-                caller_directory.as_deref().map(Path::new),
-            );
+            hold_in_quiet_hours(&mut prepared.input, settings);
             maybe_auto_attach_links(
                 &link_fields,
                 &prepared.input.asker_session_id,
@@ -2338,8 +2356,7 @@ pub(super) fn dispatch_with_evidence_root(
             }
             // A runner that lost the reply repeats the call; an identical
             // append right after the first answers with the entry already there.
-            let project = resolve_caller_directory(&params, route_project_root, store);
-            let quiet = quiet_hours_of(project.as_deref().map(Path::new)).unwrap_or_default();
+            let quiet = quiet_hours_of(settings).unwrap_or_default();
             let appended = prefrontal_base::worker_liveness::quiet_countdown::with_countdown_clock(
                 quiet.as_ref(),
                 |clock| {
@@ -2700,18 +2717,10 @@ pub(super) fn dispatch_with_evidence_root(
                 )?;
                 let mut input = input;
                 input.asked_at = Some(at);
-                let caller_directory = resolve_caller_directory(&params, route_project_root, store);
                 let mut prepared = prepare_record_input(input, at, || {
-                    edited_ask_autonomy(
-                        store,
-                        &request_id,
-                        caller_directory.as_deref().map(Path::new),
-                    )
+                    edited_ask_autonomy(store, &request_id, settings)
                 })?;
-                hold_in_quiet_hours(
-                    &mut prepared.input,
-                    caller_directory.as_deref().map(Path::new),
-                );
+                hold_in_quiet_hours(&mut prepared.input, settings);
                 let result = store.follow_up_user_ask_form(
                     &request_id,
                     &existing.asker_session_id,
@@ -2781,7 +2790,6 @@ pub(super) fn dispatch_with_evidence_root(
                 None => None,
             };
             let recommended = recommended_option_param(&params)?;
-            let caller_directory = resolve_caller_directory(&params, route_project_root, store);
             let mut merged = params.clone();
             let stored = serde_json::to_value(&existing).map_err(|e| invalid(e.to_string()))?;
             let merged_object = merged
@@ -2881,16 +2889,9 @@ pub(super) fn dispatch_with_evidence_root(
                     prepare_single_record_input
                 };
             let mut prepared = prepare(desired, at, || {
-                edited_ask_autonomy(
-                    store,
-                    &request_id,
-                    caller_directory.as_deref().map(Path::new),
-                )
+                edited_ask_autonomy(store, &request_id, settings)
             })?;
-            hold_in_quiet_hours(
-                &mut prepared.input,
-                caller_directory.as_deref().map(Path::new),
-            );
+            hold_in_quiet_hours(&mut prepared.input, settings);
 
             // Either attachment representation supplied replaces the whole evidence
             // set; supplying neither keeps it, before text-discovered links are added.

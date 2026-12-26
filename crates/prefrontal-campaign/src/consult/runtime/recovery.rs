@@ -1135,10 +1135,7 @@ impl CampaignService {
         }
     }
 
-    /// A runner that cannot be placed is as unknown as a result that cannot be
-    /// read. Claim the candidate and release it as a retry, so it reaches
-    /// `LATE_VERDICT_RETRY_CAP` instead of holding the head of the small candidate
-    /// page, unclaimed, for the whole recovery window.
+    /// Back off when the runner cannot be placed so newer candidates can be read.
     fn retry_unplaceable_late_verdict(
         &self,
         ports: &dyn CampaignPorts,
@@ -1150,7 +1147,21 @@ impl CampaignService {
             .store()
             .claim_late_verdict_recovery(&attempt.attempt_id, claim_now)
         {
-            self.retry_late_verdict(ports, attempt, "verdict_unreadable", now);
+            self.defer_unavailable_late_verdict(ports, attempt, claim_now);
+        }
+    }
+
+    fn defer_unavailable_late_verdict(
+        &self,
+        ports: &dyn CampaignPorts,
+        attempt: &LlmAttemptRecord,
+        now: i64,
+    ) {
+        if let Err(error) = ports.store().defer_unavailable_late_verdict_probe(
+            &attempt.attempt_id,
+            now.saturating_add(LATE_VERDICT_RETRY_STEP_MS),
+        ) {
+            tracing::warn!(attempt = %attempt.attempt_id, %error, "could not release late verdict probe");
         }
     }
 
@@ -1233,7 +1244,7 @@ impl CampaignService {
                 }
                 Ok(Ok(result)) => late_verdict_read_from_state(Some(result.state)),
                 Ok(Err(error)) => late_verdict_read_from_error(error),
-                Err(_) => LateVerdictRead::Unreadable("run result timed out".to_owned()),
+                Err(_) => LateVerdictRead::Unavailable("run result timed out".to_owned()),
             }
         } else {
             match tokio::time::timeout(Duration::from_secs(10), async {
@@ -1255,7 +1266,7 @@ impl CampaignService {
                 }
                 Ok(Ok(snapshot)) => late_verdict_read_from_state(snapshot.lineage_state.state),
                 Ok(Err(error)) => late_verdict_read_from_error(error),
-                Err(_) => LateVerdictRead::Unreadable("session read timed out".to_owned()),
+                Err(_) => LateVerdictRead::Unavailable("session read timed out".to_owned()),
             }
         };
         self.settle_late_verdict(ports, &consult, attempt, read, now)
@@ -1325,6 +1336,11 @@ impl CampaignService {
             LateVerdictRead::Unreadable(reason) => {
                 report_unknown_consult_read("late verdict result", &attempt.consult_id, &reason);
                 self.retry_late_verdict(ports, attempt, "verdict_unreadable", now);
+                return false;
+            }
+            LateVerdictRead::Unavailable(reason) => {
+                report_unknown_consult_read("late verdict result", &attempt.consult_id, &reason);
+                self.defer_unavailable_late_verdict(ports, attempt, now);
                 return false;
             }
             // The runner (Broca) refused the read as failing the same way every time, so
@@ -2057,6 +2073,7 @@ pub enum LateVerdictRead {
     StillRunning,
     EndedWithoutVerdict,
     Unreadable(String),
+    Unavailable(String),
     PermanentlyUnreadable(String),
 }
 
@@ -2089,9 +2106,13 @@ pub fn late_verdict_read_from_state(state: Option<LlmRunnerLineageRunState>) -> 
 /// - `history_unreachable`: the session's history is gone, an observed absence.
 /// - `open_failed` with `detail.class` `permanent`: retrying cannot help, but nothing
 ///   was observed, so it is a permanent read failure rather than an absence.
-/// - anything else, including every other refusal code, a transport error or an
+/// - an unreachable runner: defer without spending a retry.
+/// - anything else, including every other refusal code or an
 ///   undecodable reply: an unreadable read that a later pass retries.
 pub fn late_verdict_read_from_error(error: LlmRunnerConsumerError) -> LateVerdictRead {
+    if let LlmRunnerConsumerError::Unavailable(reason) = error {
+        return LateVerdictRead::Unavailable(reason);
+    }
     if let LlmRunnerConsumerError::Module { code, detail, .. } = &error {
         if code == BROCA_HISTORY_UNREACHABLE {
             return LateVerdictRead::EndedWithoutVerdict;

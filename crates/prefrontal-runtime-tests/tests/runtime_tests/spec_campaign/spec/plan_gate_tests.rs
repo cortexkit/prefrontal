@@ -233,6 +233,13 @@ async fn a_refused_slice_plan_reask_parks_the_fold_instead_of_repeating() {
             "pass {pass}: the owner has the recovery question"
         );
     }
+    let ask_id = slice_plan_absent_ask_id(id);
+    let ask = AskStore::get(rt.store.as_ref(), &ask_id).unwrap().unwrap();
+    assert!(rt.store.proceed_elapsed_veto(&ask_id, ask.asked_at + 25 * 60 * 60 * 1_000, None)
+        .unwrap().is_none());
+    assert!(ask.default_decision.is_none());
+    assert_eq!(ask.silence_policy.unwrap().wait_until, None);
+    assert!(ask.options.unwrap().iter().any(|option| option.label == "refire" && option.recommended == Some(true)));
 }
 
 /// A re-ask that brought a plan in an earlier round doesn't spend the re-ask of a later

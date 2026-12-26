@@ -82,6 +82,28 @@ fn notices(store: &AlfonsoCoreStore) -> Vec<InboxItem> {
 }
 
 #[test]
+fn a_failed_notice_leaves_work_visible_until_the_notice_is_written() {
+    let (_scratch, store) = store("unshipped-work-notice-failure");
+    let first = case("wi_first");
+    settle(&store, &first);
+    sql(
+        &store,
+        "CREATE TRIGGER refuse_notice BEFORE INSERT ON inbox_item
+         WHEN NEW.family='unshipped_work' BEGIN SELECT RAISE(ABORT, 'notice refused'); END;",
+    );
+    let told = tell(&store, std::slice::from_ref(&first), NOW);
+    assert_eq!(told.failed.len(), 1);
+    assert!(!told.owned.contains(&first.item));
+    assert!(notices(&store).is_empty());
+
+    sql(&store, "DROP TRIGGER refuse_notice");
+    let told = tell(&store, std::slice::from_ref(&first), NOW + 1);
+    assert!(told.failed.is_empty());
+    assert!(told.owned.contains(&first.item));
+    assert_eq!(notices(&store).len(), 1);
+}
+
+#[test]
 fn a_notice_being_delivered_is_left_alone_until_its_outcome_is_known() {
     let (_scratch, store) = store("unshipped-work-in-flight");
     let (first, second) = (case("wi_first"), case("wi_second"));

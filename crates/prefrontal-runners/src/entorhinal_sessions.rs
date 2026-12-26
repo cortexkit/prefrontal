@@ -986,25 +986,42 @@ pub fn initiating_agent(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     session: &str,
 ) -> Option<String> {
+    initiating_agent_checked(store, session).ok().flatten()
+}
+
+pub(crate) fn initiating_agent_checked(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    session: &str,
+) -> Result<Option<String>, String> {
     use prefrontal_core::manager::store::ManagerTaskStore;
     let mut session = session.to_owned();
     for _ in 0..8 {
-        match store.resolve_live_agent_id_by_session_id(&session).ok()? {
+        match store
+            .resolve_live_agent_id_by_session_id(&session)
+            .map_err(|error| error.to_string())?
+        {
             prefrontal_core_store::agent_registry::ResolveSessionAgent::Live(agent) => {
-                return Some(agent)
+                return Ok(Some(agent))
             }
-            prefrontal_core_store::agent_registry::ResolveSessionAgent::Ambiguous => return None,
+            prefrontal_core_store::agent_registry::ResolveSessionAgent::Ambiguous => {
+                return Ok(None)
+            }
             prefrontal_core_store::agent_registry::ResolveSessionAgent::NotFound => {}
         }
         let native = session.strip_prefix("alfonso:").unwrap_or(&session);
-        let task = store
+        let task = match store
             .get_task_by_session(&session)
-            .ok()
-            .flatten()
-            .or_else(|| store.get_task(native).ok().flatten())?;
-        session = task.parent_session_id?;
+            .map_err(|error| error.to_string())?
+        {
+            Some(task) => Some(task),
+            None => store.get_task(native).map_err(|error| error.to_string())?,
+        };
+        let Some(parent) = task.and_then(|task| task.parent_session_id) else {
+            return Ok(None);
+        };
+        session = parent;
     }
-    None
+    Ok(None)
 }
 
 #[derive(Default)]

@@ -1,8 +1,28 @@
-use super::SELECT_ATTEMPT;
+use super::{err, AlfonsoCoreStore, ConsultStoreResult, SELECT_ATTEMPT};
 use crate::startup_indexes::LATE_VERDICT;
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use std::borrow::Cow;
 use std::sync::LazyLock;
+
+impl AlfonsoCoreStore {
+    /// Move an unavailable runner's probe off the front of the due page without
+    /// spending any of the retries used to read a reachable runner.
+    pub fn defer_unavailable_late_verdict_probe(
+        &self,
+        attempt_id: &str,
+        retry_at: i64,
+    ) -> ConsultStoreResult<()> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE llm_attempt SET late_recovery_status=NULL, late_recovery_retry_at=?2
+                 WHERE attempt_id=?1 AND late_recovery_status='probing'",
+                params![attempt_id, retry_at],
+            )?;
+            Ok(())
+        })
+        .map_err(err)
+    }
+}
 
 // Match the partial index's attempt predicates. Recovery only validates and saves
 // Athena verdicts, so require a terminal verdict consult within the recovery window.

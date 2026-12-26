@@ -1045,10 +1045,10 @@ impl CampaignService {
                 scope: Some("spec slice plan rejection ruling".to_string()),
                 material_damage: Some(false),
                 refs: Some(vec![format!("campaign:{}", snapshot.consult.consult_id)]),
-                default_decision: Some(recommended_option.to_string()),
+                default_decision: None,
                 silence_policy: Some(AskSilencePolicy {
-                    mode: SilencePolicyMode::VetoWindow,
-                    wait_until: Some(now.saturating_add(OWNER_LOOP_ASK_EXPIRY_MS)),
+                    mode: SilencePolicyMode::Block,
+                    wait_until: None,
                     effective_autonomy: 0.0,
                 }),
                 options: Some(vec![
@@ -1120,10 +1120,10 @@ impl CampaignService {
                 scope: Some("spec slice plan recovery".to_string()),
                 material_damage: Some(false),
                 refs: Some(vec![format!("campaign:{}", snapshot.consult.consult_id)]),
-                default_decision: Some("refire".to_string()),
+                default_decision: None,
                 silence_policy: Some(AskSilencePolicy {
-                    mode: SilencePolicyMode::VetoWindow,
-                    wait_until: Some(now.saturating_add(OWNER_LOOP_ASK_EXPIRY_MS)),
+                    mode: SilencePolicyMode::Block,
+                    wait_until: None,
                     effective_autonomy: 0.0,
                 }),
                 options: Some(vec![
@@ -1834,10 +1834,10 @@ impl CampaignService {
             scope: Some("spec finding detail recovery".to_string()),
             material_damage: Some(false),
             refs: Some(vec![format!("campaign:{campaign_id}")]),
-            default_decision: Some("keep parked".to_string()),
+            default_decision: None,
             silence_policy: Some(AskSilencePolicy {
-                mode: SilencePolicyMode::VetoWindow,
-                wait_until: Some(now.saturating_add(OWNER_LOOP_ASK_EXPIRY_MS)),
+                mode: SilencePolicyMode::Block,
+                wait_until: None,
                 effective_autonomy: 0.0,
             }),
             options: None,
@@ -1974,10 +1974,10 @@ impl CampaignService {
                 scope: Some("spec integration branch before mint".to_string()),
                 material_damage: Some(false),
                 refs: Some(vec![format!("campaign:{campaign_id}")]),
-                default_decision: Some("keep parked".to_string()),
+                default_decision: None,
                 silence_policy: Some(AskSilencePolicy {
-                    mode: SilencePolicyMode::VetoWindow,
-                    wait_until: Some(now.saturating_add(OWNER_LOOP_ASK_EXPIRY_MS)),
+                    mode: SilencePolicyMode::Block,
+                    wait_until: None,
                     effective_autonomy: 0.0,
                 }),
                 options: Some(vec![

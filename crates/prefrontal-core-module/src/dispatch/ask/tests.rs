@@ -2590,7 +2590,6 @@ fn a_question_filed_just_before_the_quiet_hours_keeps_its_countdown_for_after_th
     use chrono::{Local, TimeZone};
 
     let store = fresh_store("ask-quiet-countdown.db");
-    let scratch = prefrontal_test_support::ScratchDir::new("ask-quiet-countdown");
     let at = |day, hour, minute| {
         Local
             .with_ymd_and_hms(2026, 1, day, hour, minute, 0)
@@ -2598,31 +2597,28 @@ fn a_question_filed_just_before_the_quiet_hours_keeps_its_countdown_for_after_th
             .timestamp_millis()
     };
     let asked = at(15, 21, 59);
-    let deadline = |project: &str, settings: Value| {
-        let root = scratch.path().join(project);
-        std::fs::create_dir(&root).unwrap();
-        prefrontal_core_module::core_config::applied::fixtures::publish_process_project(
-            &root, settings,
-        );
+    let deadline = |settings: Value| {
         let params = json!({
             "recipientKind": "user", "askerSessionID": "ses_user", "question": "Choose?",
             "reversibility": 1.0, "options": ["Proceed", "Hold"], "defaultDecision": "Proceed",
             "whyItMatters": "Availability", "scope": "production", "askedAt": asked,
         });
-        dispatch("record", params, &store, Some(root.as_path())).unwrap()["request"]
-            ["silencePolicy"]["waitUntil"]
+        let context = AskDispatchContext {
+            settings: Some(&settings),
+            ..Default::default()
+        };
+        let filed =
+            dispatch_with_evidence_root("record", params, &store, None, None, Some(context));
+        filed.unwrap()["request"]["silencePolicy"]["waitUntil"]
             .as_i64()
             .unwrap()
     };
-    let wait = deadline("plain", json!({"autonomy": {"level": 0.372}})) - asked;
+    let wait = deadline(json!({"autonomy": {"level": 0.372}})) - asked;
     assert!(wait > 60_000);
-    let held = deadline(
-        "quiet",
-        json!({
-            "autonomy": {"level": 0.372},
-            "notices": {"quiet_hours": {"start": "22:00", "end": "07:00"}},
-        }),
-    );
+    let held = deadline(json!({
+        "autonomy": {"level": 0.372},
+        "notices": {"quiet_hours": {"start": "22:00", "end": "07:00"}},
+    }));
     assert_eq!(held, at(16, 7, 0) + wait - 60_000);
 }
 
