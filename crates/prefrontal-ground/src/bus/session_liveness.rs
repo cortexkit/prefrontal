@@ -144,9 +144,8 @@ async fn receive(
 /// it. The newest observation takes the place of the first, so a session that
 /// reports often still gets its turn.
 ///
-/// What follows a new connection goes into that connection's list of sessions. Its
-/// full pass ends by putting `_reconciled`, which would be wrong while a key is
-/// older than an observation that waits here.
+/// What follows a new connection goes into that connection's list of sessions, so
+/// that its full pass writes the newest state at once.
 fn take_all(receiver: &mut mpsc::UnboundedReceiver<Command>, waiting: &mut Vec<Command>) {
     while let Ok(command) = receiver.try_recv() {
         waiting.push(command);
@@ -355,6 +354,9 @@ struct Worker {
     projects: BTreeMap<String, Option<String>>,
     publications: BTreeMap<String, Publication>,
     retry_at: Option<Instant>,
+    /// A full pass has written every key, but `_reconciled` isn't back yet: what
+    /// arrived while the pass was writing has to be applied first.
+    marker_owed: bool,
     /// Live sessions the bucket can't hold (no valid key, or a value over the
     /// cap). While any is here the bucket is incomplete, so `_reconciled`
     /// stays down: a reader trusting it would read such a session as gone.
@@ -398,6 +400,7 @@ impl Worker {
             projects: BTreeMap::new(),
             publications: BTreeMap::new(),
             retry_at: None,
+            marker_owed: false,
             skipped: std::sync::Mutex::default(),
             written,
         }
@@ -643,8 +646,8 @@ impl Worker {
     }
 
     /// Rewrites the whole bucket from `live`. The marker comes down before the
-    /// first change and goes back up only after the last one, so a reader never
-    /// sees it while a key may still hold a state from before this pass.
+    /// first change, and `run` puts it back once nothing waits any more, so a
+    /// reader never sees it while a key may still hold a state from before.
     async fn reconcile(&mut self) -> Result<(), String> {
         // A full pass rewrites every key, whatever this writer last put.
         self.written.0.lock().unwrap().clear();
@@ -663,7 +666,8 @@ impl Worker {
             }
         }
         self.refresh_projects(true).await?;
-        self.put_marker().await
+        self.marker_owed = true;
+        Ok(())
     }
 
     async fn put_marker(&self) -> Result<(), String> {
@@ -698,6 +702,7 @@ impl Worker {
         // A key may now be stale, so take the marker down until the
         // retry's full pass puts it back. If this delete fails too, that
         // pass starts by deleting it.
+        self.marker_owed = false;
         let _ = self.delete(RECONCILED_KEY).await;
         self.failed(error);
     }
@@ -793,14 +798,25 @@ impl Worker {
     async fn run(mut self, mut receiver: mpsc::UnboundedReceiver<Command>, changed: Arc<Notify>) {
         let mut waiting = Vec::new();
         loop {
+            if self.marker_owed {
+                // A new connection may be among what arrived. It then runs a pass
+                // of its own, and the marker is put back after that one.
+                take_all(&mut receiver, &mut waiting);
+                if waiting.is_empty() {
+                    self.marker_owed = false;
+                    if let Err(error) = self.put_marker().await {
+                        self.handle_failure(error).await;
+                    }
+                }
+            }
             let deadline = self.retry_at.unwrap_or_else(|| Instant::now() + RETRY);
             let result = tokio::select! {
                 // A due retry comes first: traffic must not postpone it.
                 biased;
                 _ = tokio::time::sleep_until(deadline), if self.retry_at.is_some() => {
                     self.retry_at = None;
-                    // The pass ends by putting the marker, which would be wrong
-                    // while a key is older than an observation that waits here.
+                    // The pass writes all of `live`, so what waits doesn't need a
+                    // write of its own.
                     take_all(&mut receiver, &mut waiting);
                     self.take_into_live(&mut waiting);
                     self.reconcile().await
@@ -1612,6 +1628,113 @@ mod tests {
         );
         assert_eq!(last_minute(&kv, "s"), 4);
         assert_eq!(marker(&kv).unwrap()["sessions"], 1);
+    }
+
+    /// Runs a worker whose full pass over the idle sessions `a` and `b`, for a new
+    /// connection or a due retry, is held at its first put.
+    async fn held_pass(
+        kv: &Arc<MemoryKv>,
+        store: Arc<AlfonsoCoreStore>,
+        retry: bool,
+    ) -> (
+        mpsc::UnboundedSender<Command>,
+        oneshot::Sender<()>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let mut worker = Worker::new(store);
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let sessions: Vec<_> = ["a", "b"]
+            .into_iter()
+            .map(|session| SessionLivenessEntry {
+                state: SessionLivenessState::Idle,
+                ..entry(session, "/repo")
+            })
+            .collect();
+        if retry {
+            worker.kv = Some(kv.clone());
+            for session in sessions {
+                worker.observe(session).await.unwrap();
+            }
+            // Forget these two puts.
+            kv.put_started.notified().await;
+            kv.operations.lock().unwrap().clear();
+            worker.retry_at = Some(Instant::now());
+            tokio::time::advance(Duration::from_secs(1)).await;
+        } else {
+            sender
+                .send(Command::Connect {
+                    kv: kv.clone(),
+                    sessions,
+                })
+                .unwrap();
+        }
+        let (release, gate) = oneshot::channel();
+        *kv.gate.lock().unwrap() = Some(gate);
+        let task = tokio::spawn(worker.run(receiver, Arc::new(Notify::new())));
+        kv.put_started.notified().await;
+        (sender, release, task)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_changes_during_a_full_pass_is_written_before_the_marker() {
+        for retry in [false, true] {
+            let (_root, store) = store();
+            let kv = Arc::new(MemoryKv::default());
+            let (sender, release, task) = held_pass(&kv, store, retry).await;
+            sender.send(Command::Observe(entry("a", "/repo"))).unwrap();
+            sender.send(Command::Gone("b".into())).unwrap();
+            release.send(()).unwrap();
+            drop(sender);
+            task.await.unwrap();
+            assert_eq!(
+                kv.ops(),
+                [
+                    "delete:_reconciled",
+                    "keys",
+                    "put:broca.a",
+                    "put:broca.b",
+                    "put:broca.a",
+                    "delete:broca.b",
+                    "put:_reconciled"
+                ],
+                "retry: {retry}"
+            );
+            assert_eq!(written(&kv, "a")["state"], "active");
+            assert_eq!(marker(&kv).unwrap()["sessions"], 1);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_full_pass_leaves_the_marker_to_a_newer_connection() {
+        for retry in [false, true] {
+            let (_root, store) = store();
+            let kv = Arc::new(MemoryKv::default());
+            let (sender, release, task) = held_pass(&kv, store, retry).await;
+            let newer = Arc::new(MemoryKv::default());
+            sender
+                .send(Command::Connect {
+                    kv: newer.clone(),
+                    sessions: vec![entry("a", "/repo")],
+                })
+                .unwrap();
+            release.send(()).unwrap();
+            drop(sender);
+            task.await.unwrap();
+            assert_eq!(
+                kv.ops(),
+                ["delete:_reconciled", "keys", "put:broca.a", "put:broca.b"],
+                "retry: {retry}"
+            );
+            assert_eq!(
+                newer.ops(),
+                [
+                    "delete:_reconciled",
+                    "keys",
+                    "put:broca.a",
+                    "put:_reconciled"
+                ]
+            );
+        }
     }
 
     fn marker(kv: &MemoryKv) -> Option<serde_json::Value> {

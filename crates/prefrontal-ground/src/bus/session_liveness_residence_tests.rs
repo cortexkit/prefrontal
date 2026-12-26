@@ -58,6 +58,7 @@ async fn entorhinal_remote_hold_removes_liveness_and_blocks_republication_until_
     };
     store.record_entorhinal_residence(&claim).unwrap();
     worker.reconcile().await.unwrap();
+    worker.put_marker().await.unwrap();
     assert!(!kv.0.lock().unwrap().contains_key(&session_key));
     worker.observe(entry.clone()).await.unwrap();
     assert!(!kv.0.lock().unwrap().contains_key(&session_key));
@@ -296,6 +297,7 @@ async fn remote_claim_keeps_handover_active_until_it_is_terminal() {
         assert_eq!(published["state"], "active");
     }
     worker.reconcile().await.unwrap();
+    worker.put_marker().await.unwrap();
     let marker: serde_json::Value =
         serde_json::from_slice(&kv.0.lock().unwrap()[RECONCILED_KEY]).unwrap();
     assert_eq!(marker["sessions"], 1);

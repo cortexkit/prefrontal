@@ -81,8 +81,9 @@ later full pass. `_reconciled` is the exact literal key; a session key can't
 collide with it, because the writer refuses a harness name that starts with `_`.
 On each full pass (when the bus connects, and on the 60 s retry after a failed
 write) the writer first deletes `_reconciled`, then deletes keys for sessions it
-doesn't track, rewrites every live session, and puts `_reconciled` last, with
-`bootId` (this process's id) and `sessions` (the number of session keys it wrote).
+doesn't track, rewrites every live session, applies what changed meanwhile, and
+puts `_reconciled` last, with `bootId` (this process's id) and `sessions` (the
+number of session keys it wrote).
 After any failed write it deletes `_reconciled` again before waiting for the retry.
 A reader can trust the bucket only while the newest `_reconciled` entry is a put.
 The sample shows `<process incarnation>` in place of the real `bootId`, which
