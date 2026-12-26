@@ -12,7 +12,7 @@
       "card_id": "card:example--flow-watch_fa0c99df808d3088:v1:30dc624d2cf7cea7:a1",
       "flow_id": "example--flow-watch_fa0c99df808d3088",
       "generation": 1,
-      "seq": 1,
+      "seq": 20000,
       "state": "pending"
     }
   }

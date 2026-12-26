@@ -3,7 +3,7 @@
     "agent_id": "agent_0123456789abcdef",
     "flow_id": "example--flow-watch_fa0c99df808d3088",
     "package": "example--flow-watch",
-    "seq": 5,
+    "seq": 20252,
     "state": "not_installed"
   },
   "subject": "ck.account.event.basal.flow_copy_changed.v1"

@@ -179,23 +179,23 @@ async fn catalog_flow_copy_replays_recorded_events_and_replies_across_restart() 
     let client = BasalCoreClient::new(Arc::new(Dialer(basal.clone())));
 
     event(&runtime, vector!("01-pending-event")).await;
-    assert_state(&runtime, 1, "pending");
+    assert_state(&runtime, 20_000, "pending");
     let statuses = runtime.store.catalog_flow_status(AGENT).unwrap();
     let pending = statuses.get(PACKAGE).unwrap();
     assert_eq!(pending.state.as_deref(), Some("pending"));
     exchange(&runtime, &basal, &client, vector!("01-pending-ensure")).await;
     exchange(&runtime, &basal, &client, vector!("02-declined-ensure")).await;
-    assert_state(&runtime, 2, "declined");
+    assert_state(&runtime, 20_001, "declined");
     event(&runtime, vector!("02-declined-event")).await;
 
     exchange(&runtime, &basal, &client, vector!("03-retry-ensure")).await;
-    assert_state(&runtime, 3, "pending");
+    assert_state(&runtime, 20_002, "pending");
     event(&runtime, vector!("03-retry-event")).await;
     event(&runtime, vector!("04-ensured-event")).await;
     exchange(&runtime, &basal, &client, vector!("04-ensured-ensure")).await;
     exchange(&runtime, &basal, &client, vector!("03-retry-ensure")).await;
     event(&runtime, vector!("01-pending-event")).await;
-    assert_state(&runtime, 4, "ensured");
+    assert_state(&runtime, 20_003, "ensured");
     assert_eq!(
         runtime
             .store
@@ -210,7 +210,7 @@ async fn catalog_flow_copy_replays_recorded_events_and_replies_across_restart() 
 
     exchange(&runtime, &basal, &client, vector!("05-turned-off-remove")).await;
     event(&runtime, vector!("05-turned-off-event")).await;
-    assert_state(&runtime, 5, "not_installed");
+    assert_state(&runtime, 20_004, "not_installed");
     let statuses = runtime.store.catalog_flow_status(AGENT).unwrap();
     assert!(
         statuses.get(PACKAGE).unwrap().state.is_none(),
@@ -221,7 +221,7 @@ async fn catalog_flow_copy_replays_recorded_events_and_replies_across_restart() 
     let runtime = Arc::new(open(&root));
     apply_read(&runtime);
     event(&runtime, vector!("04-ensured-event")).await;
-    assert_state(&runtime, 5, "not_installed");
+    assert_state(&runtime, 20_004, "not_installed");
     exchange(
         &runtime,
         &basal,
@@ -229,12 +229,12 @@ async fn catalog_flow_copy_replays_recorded_events_and_replies_across_restart() 
         vector!("06-after-restart-ensure"),
     )
     .await;
-    assert_state(&runtime, 6, "pending");
+    assert_state(&runtime, 20_005, "pending");
     event(&runtime, vector!("06-after-restart-event")).await;
     event(&runtime, vector!("07-detached-event")).await;
-    assert_state(&runtime, 7, "not_installed");
+    assert_state(&runtime, 20_006, "not_installed");
     exchange(&runtime, &basal, &client, vector!("07-detached-ensure")).await;
-    assert_state(&runtime, 7, "not_installed");
+    assert_state(&runtime, 20_006, "not_installed");
 
     let mut legacy: Value = serde_json::from_slice(vector!("04-ensured-ensure")).unwrap();
     legacy["request"]["params"]["generation"] = json!(8);
@@ -251,13 +251,13 @@ async fn catalog_flow_copy_replays_recorded_events_and_replies_across_restart() 
     )
     .await;
     event(&runtime, vector!("06-after-restart-event")).await;
-    assert_state(&runtime, 7, "ensured");
+    assert_state(&runtime, 20_006, "ensured");
 
     let mut sequenced_remove: Value =
         serde_json::from_slice(vector!("05-turned-off-remove")).unwrap();
     sequenced_remove["request"]["params"]["generation"] = json!(9);
     sequenced_remove["response"]["result"]["generation"] = json!(9);
-    sequenced_remove["response"]["result"]["seq"] = json!(8);
+    sequenced_remove["response"]["result"]["seq"] = json!(20_007);
     exchange(
         &runtime,
         &basal,
@@ -265,7 +265,7 @@ async fn catalog_flow_copy_replays_recorded_events_and_replies_across_restart() 
         &serde_json::to_vec(&sequenced_remove).unwrap(),
     )
     .await;
-    assert_state(&runtime, 8, "not_installed");
+    assert_state(&runtime, 20_007, "not_installed");
 }
 
 macro_rules! catalog_flows_vector {
@@ -310,14 +310,14 @@ async fn catalog_flow_copy_catalog_install_ensured_has_no_card() {
     assert_eq!(flow.card_id, None);
     assert_eq!(flow.error, None);
     assert!(!flow.ensure_absent);
-    assert_state(&runtime, 1, "ensured");
+    assert_state(&runtime, 20_000, "ensured");
 
     catalog_event(
         &runtime,
         catalog_flows_vector!("flow-copy-changed-catalog-install"),
     )
     .await;
-    assert_state(&runtime, 1, "ensured");
+    assert_state(&runtime, 20_000, "ensured");
     let status = runtime.store.catalog_flow_status(AGENT).unwrap();
     let flow = status.get(PACKAGE).unwrap();
     assert_eq!(flow.state.as_deref(), Some("ensured"));
@@ -348,7 +348,7 @@ async fn catalog_flow_copy_catalog_install_replaces_pending_card() {
     let flow = status.get(PACKAGE).unwrap();
     assert_eq!(flow.state.as_deref(), Some("pending"));
     assert_eq!(flow.card_id.as_deref(), Some(pending_card));
-    assert_state(&runtime, 1, "pending");
+    assert_state(&runtime, 20_000, "pending");
 
     exchange(
         &runtime,
@@ -362,14 +362,14 @@ async fn catalog_flow_copy_catalog_install_replaces_pending_card() {
     assert_eq!(flow.state.as_deref(), Some("ensured"));
     assert_eq!(flow.card_id, None);
     assert_eq!(flow.error, None);
-    assert_state(&runtime, 3, "ensured");
+    assert_state(&runtime, 20_002, "ensured");
 
     catalog_event(
         &runtime,
         catalog_flows_vector!("flow-copy-changed-catalog-install-replaced-pending"),
     )
     .await;
-    assert_state(&runtime, 3, "ensured");
+    assert_state(&runtime, 20_002, "ensured");
     let status = runtime.store.catalog_flow_status(AGENT).unwrap();
     let flow = status.get(PACKAGE).unwrap();
     assert_eq!(flow.state.as_deref(), Some("ensured"));
@@ -402,7 +402,7 @@ async fn catalog_flow_copy_out_of_bound_pending_still_records_card() {
     let flow = status.get(PACKAGE).unwrap();
     assert_eq!(flow.state.as_deref(), Some("pending"));
     assert_eq!(flow.card_id.as_deref(), Some(expected_card.as_str()));
-    assert_state(&runtime, 1, "pending");
+    assert_state(&runtime, 20_000, "pending");
 }
 
 #[tokio::test]
@@ -429,7 +429,7 @@ async fn catalog_flow_copy_unknown_approval_kind_still_ensures() {
     assert_eq!(flow.state.as_deref(), Some("ensured"));
     assert_eq!(flow.card_id, None);
     assert_eq!(flow.error, None);
-    assert_state(&runtime, 1, "ensured");
+    assert_state(&runtime, 20_000, "ensured");
 }
 
 const DEFAULTS_ENSURE: &[u8] = include_bytes!(

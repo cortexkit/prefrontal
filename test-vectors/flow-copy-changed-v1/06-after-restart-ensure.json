@@ -9,10 +9,10 @@
   },
   "response": {
     "result": {
-      "card_id": "card:example--flow-watch_fa0c99df808d3088:v1:0a36da0e3435459b:a3",
+      "card_id": "card:example--flow-watch_fa0c99df808d3088:v1:692f562745b87e95:a3",
       "flow_id": "example--flow-watch_fa0c99df808d3088",
       "generation": 6,
-      "seq": 6,
+      "seq": 20005,
       "state": "pending"
     }
   }

@@ -1,7 +1,7 @@
 # Template instance fire time
 
-Copied byte for byte from the `basal` repository at commit `e5245b07`,
-directory `test-vectors/template-instance-fire-time-v1/`. `SHA256SUMS` is the
+Copied byte for byte from the `basal` repository, directory
+`test-vectors/template-instance-fire-time-v1.1/`. `SHA256SUMS` is the
 producer's checksum file.
 
 - `instantiate-reply.json` and `created-event-body.json` carry the same scheduled

@@ -330,7 +330,7 @@ async fn template_fire_time_rescheduled_body_advances_stored_schedule() {
     );
     let body = file_body.trim_end_matches('\n');
     let expected: InstanceRecord = serde_json::from_str(body).unwrap();
-    assert_eq!(expected.seq, 2);
+    assert_eq!(expected.seq, 1_777_593_660_000);
     assert_eq!(expected.next_fire_at_ms, Some(Some(1_777_593_720_000)));
     assert!(!expected.fire_is_due);
     let initial = InstanceRecord {
