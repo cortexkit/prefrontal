@@ -5060,7 +5060,7 @@ fn restamp_refuses_when_only_a_transitive_follower_has_launched() {
     assert!(store.list_dispatch_attempts(&middle, 4).unwrap().is_empty());
     let intent = store
         .claim_dispatch(&ClaimDispatchInput {
-            item_id: follower,
+            item_id: follower.clone(),
             revision: 4,
             launch_payload_json: "{}".into(),
         })
@@ -5077,13 +5077,7 @@ fn restamp_refuses_when_only_a_transitive_follower_has_launched() {
             ..Default::default()
         })
         .unwrap_err();
-    assert!(
-        result
-            .0
-            .ends_with("restamp refused because downstream effects exist"),
-        "{}",
-        result.0
-    );
+    assert_eq!(result.0, format!("Restamp refused: these items build on this one and are still open: {follower}. Restamp when they are finished. To move all slices of a finished campaign at once, call work(action=\"restamp\") with the campaign's id."));
     assert_eq!(
         store
             .settlement_context(&verifier)

@@ -2,7 +2,6 @@ use crate::manager_runtime::ManagerRuntime;
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::task_record::{RecordTaskInput, SnapshotTaskResultInput};
 use prefrontal_core::work_graph::store::WorkGraphStore;
-use prefrontal_core::work_graph::types::RestampWorkItemInput;
 use prefrontal_core_store::{
     dev_descriptor, open_migrated_for_tests, AlfonsoCoreStore, CampaignRestampInput,
     CampaignRestampVerified, ScratchDir,
@@ -46,6 +45,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::build(true)
+    }
+
+    fn build(overlapping_paths: bool) -> Self {
         let scratch = ScratchDir::new("campaign-restamp");
         let repo = scratch.join("repo");
         let db = scratch.join("store.db");
@@ -57,15 +60,38 @@ impl Fixture {
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-qm", "base"]);
         let base = git(&repo, &["rev-parse", "HEAD"]);
-        git(&repo, &["switch", "-qc", "campaign/stack"]);
-        std::fs::write(repo.join("a.txt"), "first slice\n").unwrap();
-        git(&repo, &["commit", "-qam", "slice one"]);
-        let first = git(&repo, &["rev-parse", "HEAD"]);
-        std::fs::write(repo.join("a.txt"), "second slice supersedes first\n").unwrap();
-        std::fs::write(repo.join("b[1].txt"), "second slice\n").unwrap();
-        std::fs::remove_file(repo.join("deleted.txt")).unwrap();
-        git(&repo, &["commit", "-qam", "slice two"]);
-        let second = git(&repo, &["rev-parse", "HEAD"]);
+        let (first, second, first_tip, second_tip) = if overlapping_paths {
+            git(&repo, &["switch", "-qc", "campaign/stack"]);
+            std::fs::write(repo.join("a.txt"), "first slice\n").unwrap();
+            git(&repo, &["commit", "-qam", "slice one"]);
+            let first = git(&repo, &["rev-parse", "HEAD"]);
+            std::fs::write(repo.join("a.txt"), "second slice supersedes first\n").unwrap();
+            write_second_slice(&repo);
+            let second = git(&repo, &["rev-parse", "HEAD"]);
+            (first.clone(), second, first, "f".repeat(40))
+        } else {
+            // Keep each delivery on its own branch so pruning can remove the
+            // campaign merges without touching the actual deliveries.
+            git(&repo, &["switch", "-qc", "slice-one", &base]);
+            std::fs::write(repo.join("a.txt"), "first slice\n").unwrap();
+            git(&repo, &["commit", "-qam", "slice one"]);
+            let first_tip = git(&repo, &["rev-parse", "HEAD"]);
+            git(&repo, &["switch", "-qc", "slice-two", &base]);
+            write_second_slice(&repo);
+            let second_tip = git(&repo, &["rev-parse", "HEAD"]);
+            git(&repo, &["switch", "-qc", "campaign/stack", &base]);
+            git(
+                &repo,
+                &["merge", "--no-ff", "-qm", "Merge slice one", &first_tip],
+            );
+            let first = git(&repo, &["rev-parse", "HEAD"]);
+            git(
+                &repo,
+                &["merge", "--no-ff", "-qm", "Merge slice two", &second_tip],
+            );
+            let second = git(&repo, &["rev-parse", "HEAD"]);
+            (first, second, first_tip, second_tip)
+        };
         git(&repo, &["switch", "-q", "main"]);
         git(&repo, &["merge", "--squash", "campaign/stack"]);
         git(&repo, &["commit", "-qm", "squashed release"]);
@@ -87,9 +113,13 @@ impl Fixture {
             params![CAMPAIGN, repo.to_string_lossy(), OLD],
         ).unwrap();
         conn.execute("INSERT INTO campaign (campaign_id,phase,created_at,updated_at,integration_ref) VALUES (?1,'done',?2,?2,'campaign/stack')", params![CAMPAIGN, OLD]).unwrap();
-        for (role, old, paths) in [
-            ("s1", &first, vec!["a.txt"]),
-            ("s2", &second, vec!["a.txt", "b[1].txt", "deleted.txt"]),
+        let mut second_paths = vec!["b[1].txt", "deleted.txt"];
+        if overlapping_paths {
+            second_paths.insert(0, "a.txt");
+        }
+        for (role, old, tip, paths) in [
+            ("s1", &first, first_tip, vec!["a.txt"]),
+            ("s2", &second, second_tip, second_paths),
         ] {
             conn.execute("INSERT INTO work_items (id,type,title,status,created_at,updated_at,campaign_id,campaign_revision,campaign_role) VALUES (?1,'task',?1,'open',?2,?2,?3,1,?1)", params![role, OLD, CAMPAIGN]).unwrap();
             let task = format!("bg_{role}");
@@ -120,19 +150,15 @@ impl Fixture {
                 })
                 .unwrap()
                 .is_some());
-            // The partial slice's delivery object is deliberately unavailable.
-            let provenance = if role == "s2" {
-                "f".repeat(40)
-            } else {
-                old.clone()
-            };
+            let partial = overlapping_paths && role == "s2";
             conn.execute(
-                "INSERT INTO work_settlement_saga (operation_id,idempotency_key,item_id,expected_state_version,state_version,phase,outcome,resolved_merged_ref,provenance_ref,affected_items_json,created_at,updated_at,execution_worktree_json,left_out_json,merged_with_changes_json)
-                 VALUES (?1,?1,?2,1,1,'store_completed','settled',?3,?4,json_array(?2),?5,?5,?6,?7,?8)",
-                params![format!("settle-{role}"), role, old, provenance, OLD,
-                    json!({"repoRoot": repo, "baseSha": base}).to_string(),
-                    if role == "s2" { "[\"deleted.txt\"]" } else { "[]" },
-                    if role == "s2" { "[\"b[1].txt\"]" } else { "[]" }],
+                "INSERT INTO work_settlement_saga (operation_id,idempotency_key,item_id,expected_state_version,state_version,phase,outcome,resolved_merged_ref,provenance_ref,affected_items_json,created_at,updated_at,execution_worktree_json,left_out_json,merged_with_changes_json,execution_generation)
+                 VALUES (?1,?1,?2,1,1,'store_completed','settled',?3,?4,json_array(?2),?5,?5,?6,?7,?8,?9)",
+                params![format!("settle-{role}"), role, old, tip, OLD,
+                    json!({"repoRoot": repo, "baseSha": base, "path": repo.with_file_name(format!("reclaimed-{role}")), "branch": role}).to_string(),
+                    if partial { "[\"deleted.txt\"]" } else { "[]" },
+                    if partial { "[\"b[1].txt\"]" } else { "[]" },
+                    (!overlapping_paths).then_some(1)],
             ).unwrap();
             conn.execute("UPDATE work_items SET status='done' WHERE id=?1", [role])
                 .unwrap();
@@ -182,6 +208,51 @@ impl Fixture {
         self.runtime.dispatch("work.restamp", args).await
     }
 
+    async fn restamp_slice(
+        &self,
+        role: &str,
+        merged: &str,
+    ) -> Result<Value, crate::op_error::ManagerOpError> {
+        self.runtime
+            .shared_projects_consumer()
+            .store(Arc::new(RegisteredRepo(
+                self.repo
+                    .canonicalize()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned(),
+            )));
+        self.restamp_with(
+            "owner",
+            json!({
+                "id": role, "merged_ref": merged, "idempotency_key": format!("restamp-{role}"),
+            }),
+        )
+        .await
+    }
+
+    fn advance_release(&self, changes: &[(&str, &str)]) -> String {
+        for (path, content) in changes {
+            std::fs::write(self.repo.join(path), content).unwrap();
+        }
+        git(&self.repo, &["commit", "-qam", "landing edits"]);
+        git(&self.repo, &["rev-parse", "HEAD"])
+    }
+
+    fn delete_integration_branch(&self) {
+        git(&self.repo, &["branch", "-D", "campaign/stack"]);
+    }
+
+    fn prune_integration_merges(&self) {
+        git(&self.repo, &["reflog", "expire", "--expire=now", "--all"]);
+        git(&self.repo, &["gc", "--prune=now"]);
+        assert!(
+            crate::worktree::repository_ref_sha(self.repo.to_str().unwrap(), &self.old_refs[1])
+                .is_err(),
+            "fixture must prune the last merge commit"
+        );
+    }
+
     fn squash_with_landing_changes(&mut self) {
         git(&self.repo, &["reset", "--soft", "HEAD~2"]);
         git(&self.repo, &["add", "."]);
@@ -226,6 +297,19 @@ impl Fixture {
     }
 }
 
+fn write_second_slice(repo: &Path) {
+    std::fs::write(repo.join("b[1].txt"), "second slice\n").unwrap();
+    std::fs::remove_file(repo.join("deleted.txt")).unwrap();
+    git(repo, &["commit", "-qam", "slice two"]);
+}
+
+fn comparison_id(message: &str) -> &str {
+    let (_, retry) = message
+        .split_once("comparison=\"")
+        .unwrap_or_else(|| panic!("no comparison id: {message}"));
+    retry.split('"').next().unwrap()
+}
+
 struct RegisteredRepo(String);
 
 impl crate::projects_consumer::ProjectsConsumer for RegisteredRepo {
@@ -240,6 +324,29 @@ impl crate::projects_consumer::ProjectsConsumer for RegisteredRepo {
         >,
     > {
         Box::pin(async { None })
+    }
+
+    fn resolve_admission<'a>(
+        &'a self,
+        root: &'a str,
+        _: Option<&'a crate::projects_consumer::ExecutionBinding>,
+    ) -> std::pin::Pin<
+        Box<dyn Future<Output = crate::projects_consumer::ProjectAdmission> + Send + 'a>,
+    > {
+        use crate::projects_consumer::{ProjectAdmission, ProjectResolveVia, ProjectScope};
+        Box::pin(async move {
+            assert_eq!(root, self.0);
+            ProjectAdmission::Resolved {
+                project_id: "fixture".into(),
+                via: ProjectResolveVia::Registered,
+                gone: Some(false),
+                workspace_root: None,
+                scope: ProjectScope {
+                    roots: vec![self.0.clone()],
+                    ..Default::default()
+                },
+            }
+        })
     }
 
     fn enumerate<'a>(
@@ -702,19 +809,6 @@ async fn commit_map_restamp_corrects_owned_settlements_without_delivery_checks()
 #[tokio::test]
 async fn campaign_restamp_repairs_dependent_squashed_slices_and_clears_diagnosis() {
     let fixture = Fixture::new();
-    let refusal = fixture
-        .store
-        .restamp_work_item(&RestampWorkItemInput {
-            item_id: "s1".into(),
-            idempotency_key: "single-item".into(),
-            expected_state_version: fixture.version("s1"),
-            new_ref: Some(fixture.release.clone()),
-            reason: "single item still guarded".into(),
-            ..Default::default()
-        })
-        .unwrap_err();
-    assert!(refusal.to_string().contains("downstream effects"));
-
     let state = crate::diagnostics_unshipped::State::default();
     let config = crate::core_config::AppliedSettings::new();
     let now = OLD + 13 * 60 * 60 * 1_000;
@@ -776,6 +870,15 @@ async fn campaign_restamp_refuses_an_open_slice_without_writes() {
     let error = fixture.restamp("owner").await.unwrap_err();
     assert_eq!(error.code, "restamp_refused");
     assert!(error.message.contains("s4 is still open"), "{error:?}");
+    fixture.delete_integration_branch();
+    let error = fixture
+        .restamp_slice("s1", &fixture.release)
+        .await
+        .unwrap_err();
+    assert_eq!(error.message, format!(
+        "The campaign's integration branch campaign/stack no longer exists in {}, and these items are still open: s4. Set an existing branch with work(action=\"integrate\", id=\"{CAMPAIGN}\", integration_ref=\"…\"), then restamp.",
+        fixture.repo.display()
+    ));
     fixture.assert_unchanged();
 }
 
@@ -1080,16 +1183,110 @@ async fn campaign_restamp_refuses_a_non_owner_even_on_replay() {
 }
 
 #[tokio::test]
-async fn campaign_restamp_refuses_a_missing_integration_branch() {
+async fn campaign_restamp_uses_last_settled_merge_after_the_branch_is_deleted() {
     let fixture = Fixture::new();
-    git(&fixture.repo, &["branch", "-D", "campaign/stack"]);
-    let error = fixture.restamp("owner").await.unwrap_err();
+    fixture.delete_integration_branch();
+    let changed = fixture.advance_release(&[("a.txt", "changed when shipping\n")]);
+    let error = fixture
+        .restamp_with("owner", json!({"merged_ref": changed}))
+        .await
+        .unwrap_err();
     assert!(
-        error.message.contains("integration branch unavailable"),
+        error
+            .message
+            .contains(&format!("integration tip {}", fixture.old_refs[1])),
         "{error:?}"
     );
-    assert!(error.message.contains("campaign/stack"), "{error:?}");
+    assert!(error.message.contains("[\"a.txt\"]"), "{error:?}");
+    assert!(comparison_id(&error.message).starts_with("cmp_"));
     fixture.assert_unchanged();
+    let corrected = fixture.restamp("owner").await.unwrap();
+    assert_eq!(corrected["affectedItemIds"], json!(["s1", "s2"]));
+    assert_eq!(corrected["resolvedMergedRef"], fixture.release);
+
+    fixture.prune_integration_merges();
+    let error = fixture.restamp("owner").await.unwrap_err();
+    assert_eq!(error.message, "Campaign restamp refused: the integration branch campaign/stack no longer exists, and the deliveries of s1, s2 can't be read any more. Restamp these slices one by one, with notes and left_out or unintegrated: true.");
+}
+
+#[tokio::test]
+async fn campaign_restamp_uses_each_delivery_after_the_last_merge_is_pruned() {
+    let fixture = Fixture::build(false);
+    fixture.delete_integration_branch();
+    fixture.prune_integration_merges();
+    let changed = fixture.advance_release(&[("b[1].txt", "changed when shipping\n")]);
+    let error = fixture
+        .restamp_with("owner", json!({"merged_ref": changed}))
+        .await
+        .unwrap_err();
+    assert!(
+        error.message.contains("the recorded slice deliveries"),
+        "{error:?}"
+    );
+    assert!(error.message.contains("[\"b[1].txt\"]"), "{error:?}");
+    fixture.assert_unchanged();
+    let corrected = fixture
+        .restamp_with(
+            "owner",
+            json!({
+                "merged_ref": changed, "comparison": comparison_id(&error.message),
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(corrected["affectedItemIds"], json!(["s1", "s2"]));
+    assert_eq!(corrected["resolvedMergedRef"], changed);
+    assert_eq!(
+        fixture.store.list_work_stamp_corrections("s1").unwrap()[0].merged_with_changes,
+        Some(vec![])
+    );
+    assert_eq!(
+        fixture.store.list_work_stamp_corrections("s2").unwrap()[0].merged_with_changes,
+        Some(vec!["b[1].txt".into()])
+    );
+}
+
+#[tokio::test]
+async fn campaign_restamp_each_slice_after_branch_deletion_allows_settled_but_not_running_followers(
+) {
+    let fixture = Fixture::build(false);
+    let conn = Connection::open(&fixture.db).unwrap();
+    conn.execute_batch(
+        "UPDATE work_items SET status='in_progress' WHERE id='s2';
+        UPDATE work_dispatch_intent SET state='launched' WHERE item_id='s2';",
+    )
+    .unwrap();
+    let error = fixture
+        .restamp_slice("s1", &fixture.old_refs[0])
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "restamp_refused");
+    assert_eq!(error.message, "Restamp refused: these items build on this one and are still open: s2. Restamp when they are finished. To move all slices of a finished campaign at once, call work(action=\"restamp\") with the campaign's id.");
+    conn.execute_batch(
+        "UPDATE work_items SET status='done' WHERE id='s2';
+        UPDATE work_dispatch_intent SET state='settled' WHERE item_id='s2';",
+    )
+    .unwrap();
+    fixture.delete_integration_branch();
+
+    let changed =
+        fixture.advance_release(&[("a.txt", "changed one\n"), ("b[1].txt", "changed two\n")]);
+    for (role, path) in [("s1", "a.txt"), ("s2", "b[1].txt")] {
+        let error = fixture.restamp_slice(role, &changed).await.unwrap_err();
+        assert!(error.message.contains(path), "{error:?}");
+        assert!(comparison_id(&error.message).starts_with("cmp_"));
+    }
+    fixture.assert_unchanged();
+    let first = fixture.restamp_slice("s1", &fixture.release).await.unwrap();
+    assert_eq!(first["affectedItemIds"], json!(["s1", "s2"]));
+    let second = fixture.restamp_slice("s2", &fixture.release).await.unwrap();
+    assert_eq!(second["affectedItemIds"], json!(["s2"]));
+    for role in ["s1", "s2"] {
+        assert_eq!(
+            fixture.stamp(role).as_deref(),
+            Some(fixture.release.as_str())
+        );
+    }
 }
 
 #[tokio::test]

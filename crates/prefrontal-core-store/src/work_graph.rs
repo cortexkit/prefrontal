@@ -33,6 +33,9 @@ pub(crate) use board_summary::board_work_summary_conn;
 #[cfg(test)]
 pub(crate) use board_summary::board_work_summary_sql;
 mod campaign_restamp;
+use campaign_restamp::{
+    item_restamp_refusal, open_downstream_restamp_refusal, restamp_downstream_tx,
+};
 mod campaign_retry;
 pub(crate) mod campaign_view;
 pub(crate) mod dispatch_discard;
@@ -1934,49 +1937,6 @@ fn has_blocks_path(
         params![from_id, target_id],
         |r| r.get::<_, bool>(0),
     )
-}
-
-fn restamp_downstream_tx(
-    tx: &rusqlite::Transaction<'_>,
-    item_id: &str,
-) -> rusqlite::Result<(Vec<String>, bool)> {
-    let mut statement = tx.prepare(
-        "WITH RECURSIVE roots(id) AS (
-             SELECT ?1
-             UNION
-             SELECT to_id FROM work_item_deps
-             WHERE from_id=?1 AND type='validates'
-         ),
-         downstream(id) AS (
-             SELECT dep.to_id
-             FROM work_item_deps dep
-             JOIN roots root ON dep.from_id=root.id
-             WHERE dep.type='blocks'
-             UNION
-             SELECT dep.to_id
-             FROM work_item_deps dep
-             JOIN downstream prior ON dep.from_id=prior.id
-             WHERE dep.type='blocks'
-         )
-         SELECT downstream.id,
-                EXISTS(SELECT 1 FROM work_dispatch_intent intent
-                       WHERE intent.item_id=downstream.id
-                         AND intent.state IN ('launched','settled'))
-         FROM downstream
-         WHERE downstream.id<>?1
-         ORDER BY downstream.id",
-    )?;
-    let rows = statement.query_map(params![item_id], |row| {
-        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
-    })?;
-    let mut affected_item_ids = vec![item_id.to_string()];
-    let mut has_downstream_effects = false;
-    for row in rows {
-        let (downstream_id, has_effects) = row?;
-        affected_item_ids.push(downstream_id);
-        has_downstream_effects |= has_effects;
-    }
-    Ok((affected_item_ids, has_downstream_effects))
 }
 
 enum AddDepOutcome {
@@ -6232,9 +6192,9 @@ impl WorkGraphStore for AlfonsoCoreStore {
                 // A rewritten commit supersedes the recorded ref, not any graph edge.
                 vec![input.item_id.clone()]
             } else {
-                let (ids, downstream) = restamp_downstream_tx(&tx, &input.item_id)?;
-                if downstream && !acceptance_correction {
-                    return Err(refuse("restamp refused because downstream effects exist".into()));
+                let (ids, open_dispatched) = restamp_downstream_tx(&tx, &input.item_id)?;
+                if !open_dispatched.is_empty() && !acceptance_correction {
+                    return Err(refuse(open_downstream_restamp_refusal(&open_dispatched)));
                 }
                 ids
             };
@@ -6286,9 +6246,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
         });
         match (result, refusal) {
             (Ok(outcome), _) => Ok(outcome),
-            (Err(_), Some(message)) => {
-                Err(WorkGraphStoreError(format!("restamp refused: {message}")))
-            }
+            (Err(_), Some(message)) => Err(item_restamp_refusal(message)),
             (Err(error), None) => Err(err(error)),
         }
     }

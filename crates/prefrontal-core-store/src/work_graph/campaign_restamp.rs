@@ -25,6 +25,8 @@ pub struct CampaignRestampDelivery {
     pub declared_paths: Option<Vec<String>>,
     pub base: Option<String>,
     pub tip: Option<String>,
+    /// Where this slice landed at settlement, before any restamps.
+    pub settled_ref: String,
 }
 
 pub struct CampaignRestampVerification {
@@ -37,7 +39,91 @@ fn refused(condition: impl std::fmt::Display) -> WorkGraphStoreError {
     WorkGraphStoreError(format!("Campaign restamp refused: {condition}"))
 }
 
+pub(super) fn restamp_downstream_tx(
+    tx: &rusqlite::Transaction<'_>,
+    item_id: &str,
+) -> rusqlite::Result<(Vec<String>, Vec<String>)> {
+    let mut statement = tx.prepare(
+        "WITH RECURSIVE roots(id) AS (
+             SELECT ?1
+             UNION
+             SELECT to_id FROM work_item_deps
+             WHERE from_id=?1 AND type='validates'
+         ),
+         downstream(id) AS (
+             SELECT dep.to_id
+             FROM work_item_deps dep
+             JOIN roots root ON dep.from_id=root.id
+             WHERE dep.type='blocks'
+             UNION
+             SELECT dep.to_id
+             FROM work_item_deps dep
+             JOIN downstream prior ON dep.from_id=prior.id
+             WHERE dep.type='blocks'
+         )
+         SELECT downstream.id,
+                EXISTS(SELECT 1 FROM work_dispatch_intent intent
+                       JOIN work_items item ON item.id=intent.item_id
+                       WHERE intent.item_id=downstream.id
+                         AND item.status NOT IN ('done','cancelled')
+                         AND intent.state IN ('launched','settled'))
+         FROM downstream
+         WHERE downstream.id<>?1
+         ORDER BY downstream.id",
+    )?;
+    let rows = statement.query_map(params![item_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+    })?;
+    let mut affected_item_ids = vec![item_id.to_string()];
+    let mut open_dispatched_ids = Vec::new();
+    for row in rows {
+        let (downstream_id, open_dispatched) = row?;
+        if open_dispatched {
+            open_dispatched_ids.push(downstream_id.clone());
+        }
+        affected_item_ids.push(downstream_id);
+    }
+    Ok((affected_item_ids, open_dispatched_ids))
+}
+
+pub(super) fn open_downstream_restamp_refusal(ids: &[String]) -> String {
+    let ids = ids.join(", ");
+    format!("Restamp refused: these items build on this one and are still open: {ids}. Restamp when they are finished. To move all slices of a finished campaign at once, call work(action=\"restamp\") with the campaign's id.")
+}
+
+pub(super) fn item_restamp_refusal(message: String) -> WorkGraphStoreError {
+    if message.starts_with("Restamp refused:") {
+        WorkGraphStoreError(message)
+    } else {
+        WorkGraphStoreError(format!("restamp refused: {message}"))
+    }
+}
+
 impl AlfonsoCoreStore {
+    pub fn open_campaign_restamp_slice_ids(
+        &self,
+        campaign_id: &str,
+    ) -> Result<Vec<String>, WorkGraphStoreError> {
+        self.with_read(|connection| {
+            let mut statement = connection.prepare(
+                "SELECT id,campaign_role FROM work_items
+                 WHERE campaign_id=?1 AND status NOT IN ('done','cancelled') ORDER BY id",
+            )?;
+            let rows = statement.query_map([campaign_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+            })?;
+            let mut ids = Vec::new();
+            for row in rows {
+                let (id, role) = row?;
+                if is_campaign_slice_role(role.as_deref()) {
+                    ids.push(id);
+                }
+            }
+            Ok(ids)
+        })
+        .map_err(err)
+    }
+
     /// Release the read connection before Git verification, then correct the
     /// campaign atomically only if its owner and slice states still match.
     pub fn restamp_campaign(
@@ -112,6 +198,7 @@ impl AlfonsoCoreStore {
                         .and_then(|value| value.get("baseSha").and_then(serde_json::Value::as_str).map(str::to_owned));
                     deliveries.push(CampaignRestampDelivery {
                         item_id: item.id.clone(), declared_paths, base, tip: Some(provenance.clone()),
+                        settled_ref: settled_ref.clone(),
                     });
                     let own_ref: Option<String> = connection.query_row(
                         "SELECT merged_ref FROM work_items WHERE id=?1", [&item.id], |row| row.get(0),

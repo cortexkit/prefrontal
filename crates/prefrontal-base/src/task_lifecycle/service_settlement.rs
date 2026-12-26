@@ -17,6 +17,7 @@ use crate::task_lifecycle::work_prompt_items::git_probe_off_runtime;
 use crate::task_lifecycle::work_prompt_items::is_terminal_state_token;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_settlement_items::require_settlement_repository;
+use crate::task_lifecycle::work_settlement_items::restamp_integration_head;
 use crate::task_lifecycle::work_settlement_items::settlement_claim_owner_is_live;
 use crate::task_lifecycle::work_settlement_items::settlement_effect_evidence;
 use crate::task_lifecycle::work_settlement_items::settlement_store_refusal;
@@ -1835,7 +1836,14 @@ impl WorkService {
             .map_err(ManagerOpError::store)?
             .map_err(|error| ManagerOpError {
                 code: "restamp_refused",
-                message: error.to_string(),
+                message: if error
+                    .0
+                    .starts_with("Campaign restamp refused: the integration branch ")
+                {
+                    error.0
+                } else {
+                    error.to_string()
+                },
             })?;
             return Ok(json!({
                 "outcome": "restamped", "phase": "store_completed",
@@ -1890,28 +1898,11 @@ impl WorkService {
             true,
         )
         .await?;
-        let expected_integration_head =
-            match expected_integration_head_param {
-                _ if unintegrated => String::new(),
-                Some(head) => head,
-                None => match context.integration_ref.as_deref() {
-                    Some(reference) => {
-                        crate::worktree::repository_ref_sha(&context.repo_path, reference).map_err(
-                            |error| {
-                                ManagerOpError::invalid(format!(
-                        "campaign integration ref {reference} does not resolve: {error}"
-                    ))
-                            },
-                        )?
-                    }
-                    None => crate::worktree::current_repo_head(&context.repo_path).map_err(
-                        |refusal| ManagerOpError {
-                            code: refusal.code,
-                            message: refusal.message,
-                        },
-                    )?,
-                },
-            };
+        let (integration_ref, expected_integration_head) = if unintegrated {
+            (None, String::new())
+        } else {
+            restamp_integration_head(&self.ctx.store, &context, expected_integration_head_param)?
+        };
         crate::execution_binding::recheck_local(&worktree)?;
         if acceptance_correction && recorded.is_none() {
             return Err(ManagerOpError::invalid(
@@ -2033,7 +2024,7 @@ impl WorkService {
                         merged_with_changes,
                         superseded_branch: None,
                         idempotency_key: &idempotency_key,
-                        integration_ref: context.integration_ref.as_deref(),
+                        integration_ref,
                         // An anchor's descendant carries the accepted integration as-is.
                         // Otherwise re-verify the original delivery and its partial lists.
                         delivery_tip: if preserves_anchor {
@@ -2107,6 +2098,12 @@ impl WorkService {
         .map_err(|error| {
             // A refusal the store names (stale version, downstream effects)
             // is the caller's to act on, not a storage failure.
+            if error.0.starts_with("Restamp refused:") {
+                return ManagerOpError {
+                    code: "restamp_refused",
+                    message: error.0,
+                };
+            }
             let message = error.to_string();
             ManagerOpError {
                 code: if message.contains("restamp refused:") {

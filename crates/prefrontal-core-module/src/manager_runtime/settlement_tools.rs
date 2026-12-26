@@ -108,7 +108,21 @@ impl ManagerRuntime {
         self.work
             .task_lifecycle_work_restamp_op(self.work_context().ports, params)
             .await
-            .map_err(|error| error.work_refusal("restamp"))
+            .map_err(|error| {
+                // These refusals already tell the caller how to retry the restamp.
+                if [
+                    "Restamp refused:",
+                    "The campaign's integration branch ",
+                    "Campaign restamp refused: the integration branch ",
+                ]
+                .into_iter()
+                .any(|prefix| error.message.starts_with(prefix))
+                {
+                    error
+                } else {
+                    error.work_refusal("restamp")
+                }
+            })
     }
 
     pub(super) async fn work_integrate_op_scoped(

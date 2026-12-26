@@ -1,5 +1,6 @@
 use crate::op_error::ManagerOpError;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
+use prefrontal_core::work_graph::types::WorkSettlementContext;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::json;
@@ -99,6 +100,45 @@ pub fn settlement_effect_evidence(recovery: &Value, reason: &str) -> Value {
         }
     }
     evidence
+}
+
+pub(super) fn restamp_integration_head<'a>(
+    store: &AlfonsoCoreStore,
+    context: &'a WorkSettlementContext,
+    expected: Option<String>,
+) -> Result<(Option<&'a str>, String), ManagerOpError> {
+    let repo = &context.repo_path;
+    if let Some(reference) = context.integration_ref.as_deref() {
+        let branch = reference.strip_prefix("refs/heads/").unwrap_or(reference);
+        match crate::worktree::campaign_branch_tip(repo, branch) {
+            Ok(head) => return Ok((Some(reference), expected.unwrap_or(head))),
+            Err(error) => {
+                let campaign = context.campaign_id.as_deref().ok_or_else(|| {
+                    ManagerOpError::invalid(format!(
+                        "campaign integration ref {reference} does not resolve: {}",
+                        error.message
+                    ))
+                })?;
+                let open = store
+                    .open_campaign_restamp_slice_ids(campaign)
+                    .map_err(ManagerOpError::store)?;
+                if !open.is_empty() {
+                    let ids = open.join(", ");
+                    return Err(ManagerOpError::invalid(format!(
+                        "The campaign's integration branch {reference} no longer exists in {repo}, and these items are still open: {ids}. Set an existing branch with work(action=\"integrate\", id=\"{campaign}\", integration_ref=\"…\"), then restamp."
+                    )));
+                }
+            }
+        }
+    }
+    let head = match expected {
+        Some(head) => head,
+        None => crate::worktree::current_repo_head(repo).map_err(|refusal| ManagerOpError {
+            code: refusal.code,
+            message: refusal.message,
+        })?,
+    };
+    Ok((None, head))
 }
 
 /// The Git facts a settlement resolves before verifying its effect.
