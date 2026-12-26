@@ -85,7 +85,42 @@ pub struct SpendGroup {
     pub usage_unknown_calls: u64,
 }
 
-/// The spend status, work show and close events print: one line per phase
+/// What the store can still say about a campaign's model calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CampaignSpend {
+    /// The calls are stored. An empty list says that there were none.
+    ByRole(Vec<SpendGroup>),
+    /// Retention deleted the calls and kept their sums.
+    Kept(KeptSpend),
+}
+
+/// The sums that outlive a campaign's model calls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeptSpend {
+    /// Always true: tells a reader of the structured view that a breakdown
+    /// existed, so its absence doesn't mean that nothing was spent.
+    pub details_expired: bool,
+    pub calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+}
+
+impl CampaignSpend {
+    pub fn text(&self) -> String {
+        match self {
+            Self::ByRole(groups) => spend_text(groups),
+            Self::Kept(kept) => format!(
+                "Spend: {} model calls, {} tokens in, {} tokens out. What each role spent is no longer kept.",
+                kept.calls,
+                tokens(kept.input_tokens),
+                tokens(kept.output_tokens),
+            ),
+        }
+    }
+}
+
+/// The spend that work show prints while the calls are stored: one line per phase
 /// and role, then the total. The structured groups travel beside it. A price
 /// is "unknown" when any call in it had no known rate, never a guessed zero.
 pub fn spend_text(groups: &[SpendGroup]) -> String {

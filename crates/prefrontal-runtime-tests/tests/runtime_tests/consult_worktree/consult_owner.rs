@@ -56,6 +56,10 @@ async fn quiet_consult_owner_reuses_the_empty_late_verdict_page() {
     let rt = runtime();
     let budget =
         schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
+    // Only the first pass after a start looks for missing reports.
+    rt.campaign
+        .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
+        .await;
     let before = rt.store.connection_access_call_count();
     assert_eq!(
         rt.campaign
@@ -183,7 +187,8 @@ async fn consult_recovery_pass_batches_admission_reads_for_phase_candidates() {
         .await;
     let calls = rt.store.connection_access_call_count() - before;
     assert_eq!(progress, 0);
-    assert!(calls <= 15, "one finite pass with 11 claimed phase candidates used {calls} store calls; admission must be part of its two pages, not 11 extra reads");
+    // One of the calls is the start's look for missing reports.
+    assert!(calls <= 16, "one finite pass with 11 claimed phase candidates used {calls} store calls; admission must be part of its two pages, not 11 extra reads");
     drop(claims);
 }
 
@@ -1241,4 +1246,105 @@ async fn a_stop_nobody_confirms_holds_up_neither_live_seats_nor_the_stops_behind
         .await;
     assert_eq!(stopped(), ids);
     assert_eq!(cancelled_runs(&runner).len(), 17 + 16);
+}
+
+/// A program can stop between a consult's ending and the move of its report. The
+/// owner's notice then names a file that isn't there, and the next start has to
+/// put it in place: the staged report of the ending that won, or one written
+/// again from the store. What a losing call left behind is never used.
+#[tokio::test]
+async fn a_start_puts_the_reports_in_place_that_ended_consults_promised() {
+    use prefrontal_campaign::consult::runtime::published_consult_output_path;
+
+    let rt = runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let (staged, lost, spec) = ("ct-report-staged", "ct-report-lost", "ct_report_spec");
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    for id in [staged, lost] {
+        create_runtime_consult(&rt, id, &[]);
+    }
+    crate::test_runtime::specs::create_test_campaign(&rt, spec, now_ms());
+    conn.execute(
+        "UPDATE consult SET consult_kind='spec',phase='merge',round=0,phase_epoch=4 WHERE consult_id=?1",
+        [spec],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE campaign SET phase='merge',round_cursor=0,phase_epoch=4 WHERE campaign_id=?1",
+        [spec],
+    )
+    .unwrap();
+
+    let project = rt.core_ctx.project_root.to_string_lossy().into_owned();
+    let report = |id: &str| published_consult_output_path(&project, id);
+    let mut published = Vec::new();
+    for id in [staged, lost, spec] {
+        let reply = rt
+            .campaign
+            .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId": id}))
+            .await
+            .unwrap();
+        assert_eq!(reply["state"], "canceled", "{id}: {reply}");
+        published.push(std::fs::read_to_string(report(id)).unwrap());
+    }
+
+    // Undo the last step of each ending, as a crash right before it would.
+    for id in [staged, lost] {
+        let folder = report(id).with_file_name(format!(".consult-{id}.1.999.tmp"));
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(
+            folder.join(report(id).file_name().unwrap()),
+            "a losing report",
+        )
+        .unwrap();
+    }
+    let folder: String = conn
+        .query_row(
+            "SELECT json_extract(source_json,'$.staged') FROM inbox_item
+             WHERE family='consult_completion' AND json_extract(source_json,'$.consult_id')=?1",
+            [staged],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let folder = report(staged).with_file_name(folder);
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::rename(
+        report(staged),
+        folder.join(report(staged).file_name().unwrap()),
+    )
+    .unwrap();
+    std::fs::remove_file(report(lost)).unwrap();
+    std::fs::remove_file(report(spec)).unwrap();
+
+    let budget =
+        schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
+    rt.campaign
+        .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
+        .await;
+
+    assert_eq!(
+        std::fs::read_to_string(report(staged)).unwrap(),
+        published[0]
+    );
+    assert!(!folder.exists());
+    let rebuilt = std::fs::read_to_string(report(lost)).unwrap();
+    assert!(
+        rebuilt.contains(lost) && rebuilt.contains("canceled"),
+        "{rebuilt}"
+    );
+    let rebuilt = std::fs::read_to_string(report(spec)).unwrap();
+    assert!(
+        rebuilt.contains("The spec campaign stopped because canceled."),
+        "{rebuilt}"
+    );
+    let notices: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM inbox_item WHERE family='spec_caller_notice'
+             AND json_extract(source_json,'$.key')=?1",
+            [prefrontal_core_store::inbox::spec_failure_notice_key(spec)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(notices, 1, "the owner was told when the campaign ended");
 }

@@ -186,12 +186,15 @@ fn proof_join(parent_column: &str) -> String {
     proof_join_with_hint(parent_column, "")
 }
 
+/// A campaign that closed as partial can be re-armed and end again. The stored
+/// proof keeps the first close, so the live row says when the latest one was.
 fn proof_eligibility(parent_column: &str) -> String {
     format!(
         "(c.phase IN ('done','failed','superseded') OR c.consult_id IS NULL)
          AND (t.terminal_at IS NOT NULL OR c.consult_id IS NOT NULL)
          AND NOT EXISTS (SELECT 1 FROM campaign successor WHERE successor.refired_from=x.{parent_column})
-         AND COALESCE(t.terminal_at,c.updated_at)<=?1"
+         AND CASE WHEN t.terminal_reason='partial' THEN COALESCE(c.updated_at,t.terminal_at)
+                  ELSE COALESCE(t.terminal_at,c.updated_at) END<=?1"
     )
 }
 
@@ -717,6 +720,7 @@ impl AlfonsoCoreStore {
                        LEFT JOIN consult c ON c.consult_id=t.consult_id
                        WHERE t.consult_id=?1 AND t.terminal_at<=?2
                          AND (c.consult_id IS NULL OR c.phase IN ('done','failed','superseded'))
+                         AND (t.terminal_reason!='partial' OR c.consult_id IS NULL OR c.updated_at<=?2)
                          AND NOT EXISTS (SELECT 1 FROM campaign WHERE refired_from=?1)
                          AND NOT EXISTS (
                            SELECT 1 FROM llm_attempt referenced INDEXED BY llm_attempt_consult_session_idx
@@ -1119,7 +1123,7 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE consult (consult_id TEXT PRIMARY KEY,phase TEXT,updated_at INTEGER);
-             CREATE TABLE consult_terminal_tombstone (consult_id TEXT PRIMARY KEY,terminal_at INTEGER);
+             CREATE TABLE consult_terminal_tombstone (consult_id TEXT PRIMARY KEY,terminal_at INTEGER,terminal_reason TEXT);
              CREATE TABLE campaign (refired_from TEXT);
              CREATE TABLE synthesis_result (consult_id TEXT,created_at INTEGER);
              CREATE INDEX idx_synthesis_result_retention ON synthesis_result(created_at,consult_id);
@@ -1244,7 +1248,7 @@ mod tests {
             assert_eq!(prune_fixture(&conn, 10), 0);
             writer
                 .execute_batch(
-                    "INSERT INTO consult_terminal_tombstone VALUES ('orphan-a',1);
+                    "INSERT INTO consult_terminal_tombstone VALUES ('orphan-a',1,'finished');
                      INSERT INTO synthesis_result VALUES ('orphan-c',1);",
                 )
                 .unwrap();

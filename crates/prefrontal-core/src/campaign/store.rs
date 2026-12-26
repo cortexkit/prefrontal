@@ -72,6 +72,17 @@ pub trait CampaignStore: Send + Sync {
         reason: &str,
         now: i64,
     ) -> CampaignStoreResult<MutationOutcome>;
+    /// [`Self::cancel_spec`] that also files the owner's notice in the same
+    /// transaction, so a campaign can't end without anybody being told.
+    fn cancel_spec_with_notice(
+        &self,
+        campaign_id: &str,
+        expected_phase: CampaignPhase,
+        expected_phase_epoch: i64,
+        reason: &str,
+        notice: Option<&SpecFailureNotice>,
+        now: i64,
+    ) -> CampaignStoreResult<MutationOutcome>;
     fn record_campaign_route_downgrade(
         &self,
         input: &RecordRouteDowngradeInput,

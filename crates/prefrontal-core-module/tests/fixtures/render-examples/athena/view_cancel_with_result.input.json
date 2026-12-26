@@ -1,0 +1,9 @@
+{
+  "operation": "cancel",
+  "consult_id": "ct_split",
+  "reply": {
+    "state": "canceled",
+    "phase": "done",
+    "terminalReason": "completed"
+  }
+}

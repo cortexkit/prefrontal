@@ -2502,7 +2502,7 @@ impl CampaignService {
                     );
                 }
                 let mut reply = json!({"consultId":row.consult_id,"state":"running"});
-                self.record_campaign_activity(ports.as_ref(), &row, None);
+                self.record_campaign_fired(ports.as_ref(), &row);
                 self.supersede_parked_campaigns_on_fresh_draft_fire(
                     ports.as_ref(),
                     input,
@@ -2525,11 +2525,10 @@ impl CampaignService {
         }
     }
 
-    pub fn record_campaign_activity(
+    fn record_campaign_fired(
         &self,
         ports: &dyn CampaignPorts,
         consult: &prefrontal_core::consult::types::ConsultRecord,
-        outcome: Option<&str>,
     ) {
         use prefrontal_base::activity_ledger::Activity;
         let snapshot = ports
@@ -2586,22 +2585,8 @@ impl CampaignService {
                     .and_then(|path| std::path::Path::new(path).file_name())
                     .map(|name| name.to_string_lossy().into_owned())
             });
-        let mut activity = match outcome {
-            Some(outcome) => Activity::campaign_closed(&consult.consult_id, &title, outcome),
-            None => Activity::campaign_fired(&consult.consult_id, &title, draft.as_deref()),
-        };
-        if let Some(outcome) = outcome {
-            let spend = ports
-                .store()
-                .get_consult_snapshot(&consult.consult_id)
-                .ok()
-                .flatten()
-                .map(|s| crate::spec::spend::breakdown(&s.attempts))
-                .unwrap_or_default();
-            activity.details=json!({"outcome":outcome,"spend":spend,"spend_text":prefrontal_core::campaign::spend::spend_text(&spend)}).as_object().cloned();
-        }
         self.ctx.activity.record_for_session(
-            activity,
+            Activity::campaign_fired(&consult.consult_id, &title, draft.as_deref()),
             Arc::clone(ports.store()),
             consult.caller_session.as_deref(),
         );

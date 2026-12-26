@@ -175,6 +175,41 @@ pub(super) fn ensure_spec_owner_notice_tx(
     Ok(true)
 }
 
+/// Tell the owner that a campaign's rounds ended with nothing left to block it
+/// and that its draft asked for no work. No slice or verification step follows,
+/// so nothing else would wake the owner. When the last round still had blocking
+/// findings, the owner has just answered the question about them and accepted
+/// the draft as it is, so that ending gets no notice.
+pub(crate) fn ensure_spec_validation_finished_notice_tx(
+    tx: &rusqlite::Transaction<'_>,
+    campaign_id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let clean: Option<bool> = tx
+        .query_row(
+            "SELECT json_extract(finding_counts_json,'$.blocking')=0 FROM spec_round
+             WHERE campaign_id=?1 ORDER BY round DESC LIMIT 1",
+            [campaign_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
+    if clean == Some(true) {
+        ensure_spec_owner_notice_tx(
+            tx,
+            campaign_id,
+            &format!("notify-spec-validation-finished-{campaign_id}"),
+            "spec_validation_finished",
+            "completed",
+            &format!(
+                "The rounds of spec campaign {campaign_id} are finished and found nothing that blocks it. No work was started, because the draft says validation_only. Read the result with work(action=\"show\", id=\"{campaign_id}\")."
+            ),
+            now,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) fn spec_owner_notice_exists(conn: &Connection, key: &str) -> rusqlite::Result<bool> {
     // The item can still record that the owner was notified after its receipt
     // has aged out.

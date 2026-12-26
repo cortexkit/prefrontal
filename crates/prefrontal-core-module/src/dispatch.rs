@@ -2731,7 +2731,7 @@ mod work_graph {
         } else if let Some(campaign) = tagged.strip_prefix("campaign_closed:") {
             (
                 "rearm_slice_campaign_closed",
-                format!("Campaign {campaign} is closed and is not eligible for partial-close reopening. Only a campaign closed as partial can reopen by re-arming a cancelled slice. Refire with work(action=\"spec\", id=\"{campaign}\") to change the plan in a successor campaign; a refire rebuilds every slice."),
+                format!("Campaign {campaign} is closed and is not eligible for partial-close reopening. Only a campaign closed as partial can reopen by re-arming a cancelled slice. To change the plan instead, start a new campaign from a corrected draft with work(action=\"spec\", draft=\"<path>\"): a closed campaign can't be refired."),
             )
         } else if tagged == "not_owner" {
             (
@@ -3265,9 +3265,8 @@ mod work_graph {
             .as_ref()
             .filter(|s| s.consult.kind == prefrontal_core::consult::types::ConsultKind::Spec)
         {
-            view["spend"] = json!(
-                prefrontal_core_module::manager_runtime::spec_spend_breakdown(&snapshot.attempts)
-            );
+            view["spend"] = prefrontal_campaign::spec::spend::campaign_spend(store, snapshot)
+                .map_err(store_err)?;
         }
         if open_attempts != json!([]) {
             view["openAttempts"] = open_attempts;
@@ -3543,6 +3542,7 @@ mod work_graph {
         use super::*;
         mod campaign_view_artifacts;
         mod campaign_view_batch;
+        mod campaign_view_spend;
         mod rearm_race_tests;
         mod rearm_slice_tests;
         use prefrontal_core::manager::store::ManagerTaskStore;

@@ -840,6 +840,76 @@ async fn consult_and_campaign_cancel_close_an_active_pause() {
     }
 }
 
+/// The drive can create the campaign's work items between a cancel's read and
+/// its write. That write ends nothing, so the cancel follows the campaign into
+/// its new step. If the campaign moves every time, the reply has to say that
+/// nothing was cancelled, because nothing would cancel it later either.
+#[tokio::test]
+async fn campaign_cancel_follows_the_step_that_won_or_says_that_it_did_not_cancel() {
+    use prefrontal_campaign::consult::runtime::set_before_cancel_hook_for_test;
+    use prefrontal_core_store::work_graph_fixtures as fx;
+    let id = fx::CAMPAIGN;
+    for (moves, expected) in [(1, "canceled"), (3, "racing")] {
+        let rt = runtime();
+        seed_executable_campaign(&rt);
+        let open = || rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        for table in [("consult", "consult_id"), ("campaign", "campaign_id")] {
+            open()
+                .execute(
+                    &format!("UPDATE {} SET phase='mint' WHERE {}=?1", table.0, table.1),
+                    [id],
+                )
+                .unwrap();
+        }
+        open()
+            .execute(
+                "UPDATE work_items SET parent_id=?2 WHERE campaign_id=?1 AND id!=?2",
+                [id, "wi:ct_wg_campaign:0:e"],
+            )
+            .unwrap();
+        let tries = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&tries);
+        let drive = open();
+        set_before_cancel_hook_for_test(id, move || {
+            if seen.fetch_add(1, Ordering::SeqCst) < moves {
+                for table in [("consult", "consult_id"), ("campaign", "campaign_id")] {
+                    drive
+                        .execute(
+                            &format!(
+                                "UPDATE {} SET phase='dispatch',phase_epoch=phase_epoch+1 WHERE {}=?1",
+                                table.0, table.1
+                            ),
+                            [id],
+                        )
+                        .unwrap();
+                }
+            }
+        });
+        let cancel = || {
+            rt.campaign
+                .athena_cancel_op(rt.owned_campaign_ports(), control(id))
+        };
+        let reply = cancel().await.unwrap();
+        assert_eq!(reply["state"], expected, "{reply}");
+        if expected == "racing" {
+            assert_eq!(tries.load(Ordering::SeqCst), 3);
+            let live = rt.store.get_consult(id).unwrap().unwrap();
+            assert!(!live.phase.is_terminal());
+            assert_eq!(cancel().await.unwrap()["state"], "canceled");
+        }
+        let ended = rt.store.get_consult(id).unwrap().unwrap();
+        assert_eq!(ended.phase.token(), "failed");
+        let verifier: String = open()
+            .query_row(
+                "SELECT status FROM work_items WHERE id='wi:ct_wg_campaign:0:s1v'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(verifier, "cancelled");
+    }
+}
+
 fn seed_executable_campaign(rt: &ManagerRuntime) {
     use prefrontal_core_store::work_graph_fixtures as fx;
     fx::seed_campaign(&rt.store).unwrap();

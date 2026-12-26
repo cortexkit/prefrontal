@@ -2816,11 +2816,15 @@ fn a_campaign_whose_last_live_slice_is_owner_cancelled_closes_as_partial_with_on
         !text.contains(&format!("work(action=\"run\", id=\"{}\")", item("s2v"))),
         "{text}"
     );
+    // A closed campaign can't be refired, so the notice must not recommend it.
     assert!(
-        text.contains("To change the plan instead, refire"),
+        text.contains("To change the plan instead, start a new campaign from a corrected draft with work(action=\"spec\", draft=\"<path>\"): a closed campaign can't be refired."),
         "{text}"
     );
-    assert!(text.contains("a refire rebuilds every slice"), "{text}");
+    assert!(
+        !text.contains(&format!("work(action=\"spec\", id=\"{campaign}\"")),
+        "{text}"
+    );
     assert!(
         text.contains("refs/alfonso/reclaimed/bg_cancelled"),
         "{text}"
@@ -3090,6 +3094,7 @@ mod awaiting_verification_rewake_tests;
 mod rearm_grace_tests;
 mod rescore_tests;
 mod slice_exhaustion_notice_tests;
+mod validation_finished_notice_tests;
 
 #[test]
 fn dead_graph_dispatch_consults_are_listed_and_live_graphs_are_spared() {

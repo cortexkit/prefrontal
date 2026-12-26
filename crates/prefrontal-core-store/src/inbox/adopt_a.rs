@@ -799,9 +799,16 @@ fn adopt_consult_completions_tx(
 /// consult terminal transaction built. `attempt` scopes the key: the phase
 /// epoch the terminal transition moved to, or `legacy` for an adoption.
 fn consult_notice(consult_id: &str, attempt: &str, payload_json: &str) -> CoreNotice {
-    let path = serde_json::from_str::<Value>(payload_json)
-        .ok()
-        .and_then(|payload| payload["path"].as_str().map(str::to_owned));
+    let payload = serde_json::from_str::<Value>(payload_json).unwrap_or(Value::Null);
+    let path = payload["path"].as_str().map(str::to_owned);
+    let mut source = json!({"consult_id": consult_id, "attempt": attempt});
+    // The report is moved into place after this notice commits. Keep where it
+    // belongs and where it waits, so a restart can finish an interrupted move.
+    for field in ["path", "staged"] {
+        if let Some(value) = payload[field].as_str() {
+            source[field] = json!(value);
+        }
+    }
     legacy_prompt_notice(
         CONSULT_COMPLETION,
         CONSULT_COMPLETION_TEMPLATE,
@@ -811,7 +818,7 @@ fn consult_notice(consult_id: &str, attempt: &str, payload_json: &str) -> CoreNo
             Some(path) => format!("the consult output at {path}"),
             None => format!("the consult record {consult_id}"),
         },
-        json!({"consult_id": consult_id, "attempt": attempt}),
+        source,
     )
 }
 

@@ -1,0 +1,1 @@
+Stopped the rest of consult ct_split. What was finished counts, and its result is ready: athena(action="show", consult_id="ct_split").

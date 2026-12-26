@@ -3,7 +3,7 @@ use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{
-    atomic::{AtomicI64, Ordering},
+    atomic::{AtomicBool, AtomicI64, Ordering},
     Arc, Mutex,
 };
 
@@ -70,10 +70,21 @@ pub struct Consult {
     partition_child_skip_cycles: Arc<Mutex<HashMap<String, u32>>>,
     consult_drive_failures: Arc<Mutex<HashMap<String, ConsultDriveFailureState>>>,
     last_consult_retention_at: Arc<AtomicI64>,
+    /// Whether this process has already looked for reports that an earlier one
+    /// left out of place.
+    reports_recovered: Arc<AtomicBool>,
     recovery: Arc<Mutex<RecoveryInputs>>,
 }
 
 impl Consult {
+    pub(super) fn reports_recovered(&self) -> bool {
+        self.reports_recovered.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn note_reports_recovered(&self) {
+        self.reports_recovered.store(true, Ordering::Relaxed);
+    }
+
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
         report.collection("consult.drive_caps", &self.consult_drive_caps);
         report.collection("consult.drive_failures", &self.consult_drive_failures);
@@ -209,6 +220,7 @@ impl Default for Consult {
             partition_child_skip_cycles: Arc::new(Mutex::new(HashMap::new())),
             consult_drive_failures: Arc::new(Mutex::new(HashMap::new())),
             last_consult_retention_at: Arc::new(AtomicI64::new(0)),
+            reports_recovered: Arc::new(AtomicBool::new(false)),
             recovery: Arc::new(Mutex::new(RecoveryInputs::default())),
         }
     }

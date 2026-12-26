@@ -13,6 +13,7 @@ fn athena_examples_render_byte_for_byte() {
             "view_detail_full",
             "view_spec_status",
             "view_cancel_racing",
+            "view_cancel_with_result",
         ],
         &[],
     ) {

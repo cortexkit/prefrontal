@@ -80,7 +80,7 @@ Use `athena(action="list")` for recent consults and `athena(action="show", consu
 - Dirty unpinned repositories are refused at evidence intake for evidence-bearing fires and terminalized as `dirty_repository` when classification selects gather or audit; refusals name the dirty entries. A named `evidence.ref` skips both checks because tracked files come from its pinned commit and working-tree includes are frozen at fire.
 - An empty panel without a typed shortfall fails as `panel_exhausted`; an unmeetable spec or audit diversity width fails as `panel_diversity_unmeetable`. (`crates/prefrontal-campaign/src/consult/runtime.rs`)
 - Repeated non-transient driver errors terminalize verdict consults directly, route spec failures through the spec publication path, and route campaign failures through campaign teardown rather than mixing phase vocabularies. (`crates/prefrontal-campaign/src/consult/runtime.rs`)
-- Cancellation races report `already_terminal`, `racing`, `cancel_recorded`, or `canceled` according to the durable winner instead of claiming an effect that lost its compare-and-set fence. (`crates/prefrontal-campaign/src/consult/runtime.rs`)
+- Cancellation races report `already_terminal`, `racing`, `cancel_recorded`, or `canceled` according to the durable winner instead of claiming an effect that lost its compare-and-set fence. A cancel that loses is tried again against the step that won, three times in all; `racing` then means that nothing was cancelled. (`crates/prefrontal-campaign/src/consult/runtime.rs`)
 
 ## Test evidence
 

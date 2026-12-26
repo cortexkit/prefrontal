@@ -1142,8 +1142,9 @@ impl CampaignService {
         )))
     }
 
-    /// Cancel a spec consult, then publish the report and deterministic terminal wake that
-    /// `cancel_spec` itself cannot write because SQLite has no filesystem transaction.
+    /// End a spec consult as failed and tell its owner in the same transaction. The
+    /// report is written right after, because SQLite has no filesystem transaction;
+    /// if the program stops in between, the next start writes it.
     pub async fn cancel_spec_and_publish_failure(
         &self,
         ports: &dyn CampaignPorts,
@@ -1151,18 +1152,35 @@ impl CampaignService {
         expected_phase: CampaignPhase,
         reason: &str,
     ) -> Result<MutationOutcome, ManagerOpError> {
+        // A notice that can't be built must not keep the campaign alive.
+        let prepared = self
+            .prepare_spec_failure(ports, snapshot, reason)
+            .map_err(|error| {
+                eprintln!(
+                    "[{PREFRONTAL_MODULE_ID}] WARN: the failure notice of {} could not be prepared: {}",
+                    snapshot.consult.consult_id, error.message
+                )
+            })
+            .ok();
         let outcome = ports
             .store()
-            .cancel_spec(
+            .cancel_spec_with_notice(
                 &snapshot.consult.consult_id,
                 expected_phase,
                 snapshot.consult.phase_epoch,
                 reason,
+                prepared.as_ref().map(|(_, notice)| notice),
                 now_ms(),
             )
             .map_err(|error| ManagerOpError::store(error))?;
         if outcome == MutationOutcome::Applied {
-            self.ensure_spec_failure_report(ports, snapshot, reason);
+            match &prepared {
+                Some((facts, _)) => crate::consult::runtime::log_consult_output_error(
+                    &snapshot.consult.consult_id,
+                    self.write_spec_failure_report(ports, snapshot, reason, facts),
+                ),
+                None => self.ensure_spec_failure_report(ports, snapshot, reason),
+            }
             self.reclaim_consult_evidence_worktree(&snapshot.consult)
                 .await;
         }

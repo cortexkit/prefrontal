@@ -1339,9 +1339,28 @@ fn render_pending_decision_section(
     }
 }
 
+/// The reply to a cancel that ended a consult with results: a finished part of a
+/// split consult makes it done. `None` when the cancel left nothing to read.
+pub fn canceled_consult_with_result(consult_id: &str, reply: &Value) -> Option<String> {
+    (string_field(reply, "phase") == Some("done")).then(|| {
+        format!(
+            "Stopped the rest of consult {consult_id}. What was finished counts, and its result is ready: athena(action=\"show\", consult_id=\"{consult_id}\")."
+        )
+    })
+}
+
+/// The reply to a cancel that lost against the consult's own steps every time.
+/// Nothing is stored that would cancel it later.
+pub fn consult_not_canceled(consult_id: &str) -> String {
+    format!(
+        "Consult {consult_id} wasn't cancelled: it was moving to its next step at that moment. Cancel it again."
+    )
+}
+
 fn render_cancel_outcome(consult_id: &str, reply: &Value) -> String {
     match string_field(reply, "state") {
-        Some("canceled") => format!("Athena consult {consult_id}: canceled."),
+        Some("canceled") => canceled_consult_with_result(consult_id, reply)
+            .unwrap_or_else(|| format!("Athena consult {consult_id}: canceled.")),
         Some("already_terminal") => {
             let phase = string_field(reply, "phase").unwrap_or("terminal");
             let reason = string_field(reply, "terminalReason")
@@ -1352,9 +1371,7 @@ fn render_cancel_outcome(consult_id: &str, reply: &Value) -> String {
         Some("cancel_recorded") => {
             format!("Athena consult {consult_id}: cancel recorded and being driven.")
         }
-        Some("racing") => format!(
-            "Athena consult {consult_id}: cancellation raced another lifecycle transition and is reconciling. The consult's terminal wake will report the winner; call athena(action=\"show\", consult_id=\"{consult_id}\") later only if you need the status before that wake."
-        ),
+        Some("racing") => consult_not_canceled(consult_id),
         _ => format!(
             "Athena consult {consult_id}: cancellation outcome is unknown and reconciling. The consult's terminal wake will report the outcome; call athena(action=\"show\", consult_id=\"{consult_id}\") later only if you need the status before that wake."
         ),

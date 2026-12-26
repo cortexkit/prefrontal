@@ -351,7 +351,7 @@ fn close_partial(
         "spec_campaign_closed_partial",
         "partial",
         &format!(
-            "Spec campaign {campaign_id} closed as partial: every other leaf is done, and these were cancelled and not re-armed within 24 hours: {listed}. Its epic is closed. {rebuild} Settled slices stay done and the original dependencies are kept.{saved} To change the plan instead, refire with work(action=\"spec\", id=\"{campaign_id}\"); a refire rebuilds every slice."
+            "Spec campaign {campaign_id} closed as partial: every other leaf is done, and these were cancelled and not re-armed within 24 hours: {listed}. Its epic is closed. {rebuild} Settled slices stay done and the original dependencies are kept.{saved} To change the plan instead, start a new campaign from a corrected draft with work(action=\"spec\", draft=\"<path>\"): a closed campaign can't be refired."
         ),
         now,
     )?;

@@ -1,9 +1,11 @@
 //! Spec settlement.
 
 use super::*;
+use crate::consult::runtime::log_consult_output_error;
 use prefrontal_base::task_lifecycle::work_settlement_items::{
     settlement_off_runtime, with_document_rollback, SettlementPhase,
 };
+use prefrontal_core::campaign::types::SpecFailureNotice;
 use prefrontal_core_store::spec_status::{SpecStatusCampaign, SpecStatusDispatch};
 
 fn spec_status_dispatch_row(task: &SpecStatusDispatch) -> Value {
@@ -593,9 +595,10 @@ impl CampaignService {
         Ok((epic, Value::Array(slices)))
     }
 
-    /// Publish every terminal spec consult's caller-visible artifact and inbox
-    /// notice. The output path and notice source key are deterministic, so a
-    /// publication retry preserves the first notice and its artifact pointer.
+    /// Publish a failed spec consult's caller-visible artifact, and its inbox
+    /// notice when none is stored yet. The transaction that fails a campaign
+    /// files the notice itself; this files it for a campaign that ended without
+    /// one.
     pub fn ensure_spec_failure_report(
         &self,
         ports: &dyn CampaignPorts,
@@ -603,132 +606,28 @@ impl CampaignService {
         reason: &str,
     ) {
         let report = (|| -> Result<(), ManagerOpError> {
-            let refire_recovery = self.spec_refire_failure_recovery(ports, &snapshot.consult)?;
-            let campaign = ports
+            let facts = self.spec_failure_facts(ports, snapshot)?;
+            let output = self.write_spec_failure_report(ports, snapshot, reason, &facts);
+            let key =
+                prefrontal_core_store::inbox::spec_failure_notice_key(&snapshot.consult.consult_id);
+            if ports
                 .store()
-                .get_campaign(&snapshot.consult.consult_id)
-                .map_err(|error| ManagerOpError::store(error))?
-                .ok_or_else(|| ManagerOpError::corrupt("terminal spec consult has no campaign"))?;
-            let refire_lineage = self.spec_refire_wake_label(ports, &campaign)?;
-            let rounds = ports
-                .store()
-                .list_spec_rounds(&snapshot.consult.consult_id)
-                .map_err(|error| ManagerOpError::store(error))?;
-            let panel_rounds = ports
-                .store()
-                .list_panel_rounds(&snapshot.consult.consult_id)
-                .map_err(|error| ManagerOpError::store(error))?;
-            let round_zero = panel_rounds.iter().find(|round| round.round == 0);
-            let panel_seating = panel_seating_from_snapshot_round(
-                snapshot,
-                round_zero,
-                Some(snapshot.member_verdicts.as_slice()),
-            );
-            let evidence = ports
-                .store()
-                .list_consult_evidence(&snapshot.consult.consult_id, None)
+                .inbox_group_f_notice_exists("spec_caller_notice", &key)
                 .map_err(ManagerOpError::store)?
-                .iter()
-                .filter_map(|record| evidence_record_to_unit(record).ok())
-                .collect::<Vec<_>>();
-            let current_drift = evidence_drift_context(&snapshot.consult, &evidence);
-            let rejected_aggregator_reply = snapshot
-                .attempts
-                .iter()
-                .filter(|attempt| {
-                    attempt.phase == ConsultPhase::Merge
-                        && attempt.subject_key.starts_with("spec-aggregator")
-                })
-                .filter_map(|attempt| {
-                    attempt
-                        .rejected_text
-                        .as_deref()
-                        .map(|text| (attempt.created_at, text))
-                })
-                .max_by_key(|(created_at, _)| *created_at)
-                .map(|(_, text)| text);
-            let (output_path, artifact_write_error) = match write_spec_failure_output(
-                &snapshot.consult,
-                &campaign,
-                &rounds,
-                reason,
-                panel_seating.as_ref(),
-                current_drift.as_ref(),
-                rejected_aggregator_reply,
-                &refire_recovery,
-                self.spec_gather_failure_facts(ports, snapshot, reason)
-                    .as_ref(),
-            ) {
-                Ok(path) => (Some(path), None),
-                Err(error) => (None, Some(error)),
-            };
-            let transport = campaign_notify_transport(&snapshot.consult);
-            let target_is_subagent = snapshot.consult.caller_kind != "primary";
-            let (known_sections, unreadable_line) = match spec_document_section_names(&campaign) {
-                Ok(sections) => (sections, None),
-                Err(line) => (Vec::new(), Some(line)),
-            };
-            let digest = spec_failure_notify_digest(
-                reason,
-                &rounds,
-                &known_sections,
-                panel_seating.as_ref(),
-            );
-            let digest = match unreadable_line {
-                Some(line) => format!("{line}\n{digest}"),
-                None => digest,
-            };
-            let lineage = refire_lineage
-                .as_deref()
-                .map(|label| format!("\n{label}"))
-                .unwrap_or_default();
-            let wake_text = match output_path.as_ref() {
-                Some(path) => system_reminder(&format!(
-                    "Spec consult {} failed: {}.\n{digest}{lineage}\n{refire_recovery}\nOutput: {}\n{}",
-                    snapshot.consult.consult_id,
-                    humanize_spec_terminal_reason(reason),
-                    path.display(),
-                    failed_spec_refire_guidance(),
-                )),
-                None => system_reminder(&format!(
-                    "Spec consult {} failed: {}.\n{digest}{lineage}\n{refire_recovery}\nThe failure report could not be published.",
-                    snapshot.consult.consult_id,
-                    humanize_spec_terminal_reason(reason),
-                )),
-            };
-            let notify_scope = ports
-                .store()
-                .consult_notify_scope(&snapshot.consult.consult_id)
-                .map_err(ManagerOpError::store)?;
-            let mut payload = json!({
-                "scope": notify_scope,
-                "campaign_id": snapshot.consult.consult_id,
-                "target_session_id": snapshot.consult.caller_session,
-                "no_reply": false,
-                "transport": transport,
-                "target_is_subagent": target_is_subagent,
-                "resolve_prompt_context": true,
-                "path": output_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
-                "artifact_write_error": artifact_write_error,
-                "parts": [{ "type": "text", "text": wake_text }],
-            });
-            if let Some(session) = snapshot.consult.caller_session.as_deref() {
-                board_notices::attach_board_notice_metadata(
-                    &mut payload,
-                    session,
-                    &[format!("consult:{}", snapshot.consult.consult_id)],
-                );
+            {
+                log_consult_output_error(&snapshot.consult.consult_id, output);
+                return Ok(());
             }
-            let now = now_ms();
+            let notice = self.spec_failure_notice(ports, snapshot, reason, &facts, output)?;
             ports
                 .store()
                 .inbox_group_f_notice(
                     "spec_caller_notice",
-                    &format!("notify-consult-{}", snapshot.consult.consult_id),
+                    &key,
                     None,
-                    snapshot.consult.caller_session.as_deref().unwrap_or(""),
-                    &payload,
-                    now,
+                    &notice.caller_session,
+                    &notice.payload,
+                    now_ms(),
                 )
                 .map_err(ManagerOpError::store)?;
             Ok(())
@@ -740,6 +639,204 @@ impl CampaignService {
             );
         }
     }
+
+    /// Write the report of a campaign that failed before its file was written.
+    /// Its owner was told when it failed, so this tells nobody again.
+    pub(crate) fn restore_spec_failure_report(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+    ) -> Result<PathBuf, String> {
+        let reason = snapshot
+            .consult
+            .terminal_reason
+            .as_deref()
+            .unwrap_or("spec terminal failure");
+        let facts = self
+            .spec_failure_facts(ports, snapshot)
+            .map_err(|error| error.message)?;
+        self.write_spec_failure_report(ports, snapshot, reason, &facts)
+    }
+
+    /// The owner's notice for a campaign that is about to fail, to be filed in
+    /// the transaction that fails it. It names the path where the report will be
+    /// written right after, because a file can't be part of that transaction.
+    pub(super) fn prepare_spec_failure(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+        reason: &str,
+    ) -> Result<(SpecFailureFacts, SpecFailureNotice), ManagerOpError> {
+        let facts = self.spec_failure_facts(ports, snapshot)?;
+        let output = prepare_spec_failure_output(&snapshot.consult);
+        let notice = self.spec_failure_notice(ports, snapshot, reason, &facts, output)?;
+        Ok((facts, notice))
+    }
+
+    fn spec_failure_facts(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+    ) -> Result<SpecFailureFacts, ManagerOpError> {
+        let refire_recovery = self.spec_refire_failure_recovery(ports, &snapshot.consult)?;
+        let campaign = ports
+            .store()
+            .get_campaign(&snapshot.consult.consult_id)
+            .map_err(ManagerOpError::store)?
+            .ok_or_else(|| ManagerOpError::corrupt("terminal spec consult has no campaign"))?;
+        let refire_lineage = self.spec_refire_wake_label(ports, &campaign)?;
+        let rounds = ports
+            .store()
+            .list_spec_rounds(&snapshot.consult.consult_id)
+            .map_err(ManagerOpError::store)?;
+        let panel_rounds = ports
+            .store()
+            .list_panel_rounds(&snapshot.consult.consult_id)
+            .map_err(ManagerOpError::store)?;
+        let panel_seating = panel_seating_from_snapshot_round(
+            snapshot,
+            panel_rounds.iter().find(|round| round.round == 0),
+            Some(snapshot.member_verdicts.as_slice()),
+        );
+        Ok(SpecFailureFacts {
+            campaign,
+            rounds,
+            panel_seating,
+            refire_recovery,
+            refire_lineage,
+        })
+    }
+
+    /// Write the report of a failed campaign from what the store holds.
+    pub(super) fn write_spec_failure_report(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+        reason: &str,
+        facts: &SpecFailureFacts,
+    ) -> Result<PathBuf, String> {
+        let evidence = ports
+            .store()
+            .list_consult_evidence(&snapshot.consult.consult_id, None)
+            .map_err(|error| error.to_string())?
+            .iter()
+            .filter_map(|record| evidence_record_to_unit(record).ok())
+            .collect::<Vec<_>>();
+        let current_drift = evidence_drift_context(&snapshot.consult, &evidence);
+        let rejected_aggregator_reply = snapshot
+            .attempts
+            .iter()
+            .filter(|attempt| {
+                attempt.phase == ConsultPhase::Merge
+                    && attempt.subject_key.starts_with("spec-aggregator")
+            })
+            .filter_map(|attempt| {
+                attempt
+                    .rejected_text
+                    .as_deref()
+                    .map(|text| (attempt.created_at, text))
+            })
+            .max_by_key(|(created_at, _)| *created_at)
+            .map(|(_, text)| text);
+        write_spec_failure_output(
+            &snapshot.consult,
+            &facts.campaign,
+            &facts.rounds,
+            reason,
+            facts.panel_seating.as_ref(),
+            current_drift.as_ref(),
+            rejected_aggregator_reply,
+            &facts.refire_recovery,
+            self.spec_gather_failure_facts(ports, snapshot, reason)
+                .as_ref(),
+        )
+    }
+
+    fn spec_failure_notice(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+        reason: &str,
+        facts: &SpecFailureFacts,
+        output: Result<PathBuf, String>,
+    ) -> Result<SpecFailureNotice, ManagerOpError> {
+        let (output_path, artifact_write_error) = match output {
+            Ok(path) => (Some(path), None),
+            Err(error) => (None, Some(error)),
+        };
+        let refire_recovery = &facts.refire_recovery;
+        let transport = campaign_notify_transport(&snapshot.consult);
+        let target_is_subagent = snapshot.consult.caller_kind != "primary";
+        let (known_sections, unreadable_line) = match spec_document_section_names(&facts.campaign) {
+            Ok(sections) => (sections, None),
+            Err(line) => (Vec::new(), Some(line)),
+        };
+        let digest = spec_failure_notify_digest(
+            reason,
+            &facts.rounds,
+            &known_sections,
+            facts.panel_seating.as_ref(),
+        );
+        let digest = match unreadable_line {
+            Some(line) => format!("{line}\n{digest}"),
+            None => digest,
+        };
+        let lineage = facts
+            .refire_lineage
+            .as_deref()
+            .map(|label| format!("\n{label}"))
+            .unwrap_or_default();
+        let wake_text = match output_path.as_ref() {
+            Some(path) => system_reminder(&format!(
+                "Spec consult {} failed: {}.\n{digest}{lineage}\n{refire_recovery}\nOutput: {}\n{}",
+                snapshot.consult.consult_id,
+                humanize_spec_terminal_reason(reason),
+                path.display(),
+                failed_spec_refire_guidance(),
+            )),
+            None => system_reminder(&format!(
+                "Spec consult {} failed: {}.\n{digest}{lineage}\n{refire_recovery}\nThe failure report could not be published.",
+                snapshot.consult.consult_id,
+                humanize_spec_terminal_reason(reason),
+            )),
+        };
+        let notify_scope = ports
+            .store()
+            .consult_notify_scope(&snapshot.consult.consult_id)
+            .map_err(ManagerOpError::store)?;
+        let mut payload = json!({
+            "scope": notify_scope,
+            "campaign_id": snapshot.consult.consult_id,
+            "target_session_id": snapshot.consult.caller_session,
+            "no_reply": false,
+            "transport": transport,
+            "target_is_subagent": target_is_subagent,
+            "resolve_prompt_context": true,
+            "path": output_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            "artifact_write_error": artifact_write_error,
+            "parts": [{ "type": "text", "text": wake_text }],
+        });
+        if let Some(session) = snapshot.consult.caller_session.as_deref() {
+            board_notices::attach_board_notice_metadata(
+                &mut payload,
+                session,
+                &[format!("consult:{}", snapshot.consult.consult_id)],
+            );
+        }
+        Ok(SpecFailureNotice {
+            caller_session: snapshot.consult.caller_session.clone().unwrap_or_default(),
+            payload,
+        })
+    }
+}
+
+/// What the notice and the report of a failed campaign are built from.
+pub(super) struct SpecFailureFacts {
+    campaign: CampaignRecord,
+    rounds: Vec<SpecRoundRecord>,
+    panel_seating: Option<PanelSeatingSummary>,
+    refire_recovery: String,
+    refire_lineage: Option<String>,
 }
 
 pub fn evidence_statuses(
@@ -1639,6 +1736,14 @@ pub fn render_spec_lost_detail_report(lost_nonblocking_details: &[String]) -> St
     }
 }
 
+/// Create the folder of a failed campaign's report and return the report's path.
+fn prepare_spec_failure_output(consult: &ConsultRecord) -> Result<PathBuf, String> {
+    let directory = consult_output_directory(&consult.caller_directory, &consult.consult_id);
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| format!("create spec failure output directory: {error}"))?;
+    Ok(directory.join(format!("consult-{}.md", consult.consult_id)))
+}
+
 pub fn write_spec_failure_output(
     consult: &ConsultRecord,
     campaign: &CampaignRecord,
@@ -1650,10 +1755,7 @@ pub fn write_spec_failure_output(
     refire_recovery: &str,
     gather_facts: Option<&Value>,
 ) -> Result<PathBuf, String> {
-    let directory = consult_output_directory(&consult.caller_directory, &consult.consult_id);
-    std::fs::create_dir_all(&directory)
-        .map_err(|error| format!("create spec failure output directory: {error}"))?;
-    let path = directory.join(format!("consult-{}.md", consult.consult_id));
+    let path = prepare_spec_failure_output(consult)?;
     let mut body = render_spec_failure_report(
         consult,
         campaign,

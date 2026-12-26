@@ -193,6 +193,59 @@ pub(crate) fn post_tx(
     post_with_origin_tx(tx, family, key, task, session, payload, None, now)
 }
 
+/// The identity of the notice about a failed campaign and its report.
+pub fn spec_failure_notice_key(campaign_id: &str) -> String {
+    format!("notify-consult-{campaign_id}")
+}
+
+/// Tell a campaign's owner, in the transaction that ends it, that it failed.
+/// No inbox outcome stops the ending; refusals are counted as alarms.
+pub(crate) fn post_spec_failure_notice_tx(
+    tx: &Transaction<'_>,
+    campaign_id: &str,
+    notice: &prefrontal_core::campaign::SpecFailureNotice,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let key = spec_failure_notice_key(campaign_id);
+    if adopted_spec_report_tx(tx, &key)?.is_none() {
+        post_tx(
+            tx,
+            "spec_caller_notice",
+            &key,
+            None,
+            &notice.caller_session,
+            &notice.payload,
+            now,
+        )?;
+    }
+    Ok(())
+}
+
+/// Earlier campaign adoption already owns some spec report identities. Changing
+/// the producer must not file a second item.
+fn adopted_spec_report_tx(
+    tx: &Transaction<'_>,
+    key: &str,
+) -> rusqlite::Result<Option<CoreNoticeOutcome>> {
+    let owned: Option<String> = tx
+        .query_row(
+            "SELECT item_id FROM inbox_item WHERE legacy_effect_id=?1 AND family IN ('campaign_notice','consult_completion') ORDER BY insert_seq LIMIT 1",
+            [key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    owned
+        .map(|item_id| {
+            let item = load_item(tx, &item_id)?.expect("indexed legacy item exists");
+            Ok(CoreNoticeOutcome::Inserted {
+                item_id,
+                target: item.target,
+                excerpt: false,
+            })
+        })
+        .transpose()
+}
+
 /// Record on the worker's slot prompt that the owner was told its send for `effect`
 /// keeps being refused, so the queue stops asking for the notice. A prompt for a
 /// different effect keeps its own flag.
@@ -693,12 +746,8 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             if family=="spec_caller_notice" {
-                // Earlier campaign adoption already owns some spec report
-                // identities. Changing the producer must not file a second item.
-                let owned:Option<String>=tx.query_row("SELECT item_id FROM inbox_item WHERE legacy_effect_id=?1 AND family IN ('campaign_notice','consult_completion') ORDER BY insert_seq LIMIT 1",[key],|r|r.get(0)).optional()?;
-                if let Some(item_id)=owned {
-                    let item=load_item(&tx,&item_id)?.expect("indexed legacy item exists");
-                    return Ok(CoreNoticeOutcome::Inserted{item_id,target:item.target,excerpt:false});
+                if let Some(outcome)=adopted_spec_report_tx(&tx,key)? {
+                    return Ok(outcome);
                 }
             }
             if let (Some(task),Some(expected))=(task,payload["worker_run"].as_i64()) {

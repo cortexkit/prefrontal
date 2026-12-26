@@ -6470,23 +6470,23 @@ pub mod runtime_behavior_tests {
         )
         .unwrap();
         drop(conn);
-        let snapshot = runtime.store.get_consult_snapshot(id).unwrap().unwrap();
-        assert!(matches!(
-            runtime
-                .campaign
-                .terminalize_consult(
-                    runtime.owned_campaign_ports(),
-                    &snapshot,
-                    ConsultPhase::Failed,
-                    "canceled",
-                    None
-                )
-                .await
-                .unwrap(),
-            ConsultCasOutcome::Applied { .. }
-        ));
+        let reply = runtime
+            .campaign
+            .athena_cancel_op(runtime.owned_campaign_ports(), json!({"consultId":id}))
+            .await
+            .unwrap();
         let parent = runtime.store.get_consult_snapshot(id).unwrap().unwrap();
         assert_eq!(parent.consult.phase, LifecyclePhase::Done);
+        // Finished partitions make a usable review, so the reply names the ending
+        // that was stored and not a failure.
+        assert_eq!(
+            reply,
+            json!({
+                "state": "canceled",
+                "phase": "done",
+                "terminalReason": parent.consult.terminal_reason,
+            })
+        );
         let result: Value =
             serde_json::from_str(&parent.synthesis_result.unwrap().result_json).unwrap();
         assert_eq!(

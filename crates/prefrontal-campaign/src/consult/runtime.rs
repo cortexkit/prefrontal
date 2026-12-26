@@ -6,6 +6,7 @@
 mod account_pause;
 mod admission;
 mod attempts;
+mod cancel;
 mod chair_credit;
 mod citation_wait;
 mod drive;
@@ -17,6 +18,7 @@ mod parent_stops;
 mod partitions;
 mod provider_wall;
 mod recovery;
+mod report_recovery;
 mod reporting;
 pub(crate) mod review_reseat;
 mod seating;
@@ -25,6 +27,8 @@ pub use super::state::{CONSULT_DRIVE_CAP_COOLDOWN_AFTER_PASSES, CONSULT_DRIVE_CA
 pub(crate) use account_pause::ACCOUNT_PAUSE_EXCEEDS_DEADLINE;
 pub use admission::*;
 pub use attempts::*;
+#[cfg(any(test, feature = "test-support"))]
+pub use cancel::set_before_cancel_hook_for_test;
 pub(crate) use chair_credit::{
     attempt_billing_exhausted, billing_exhausted_error, frozen_chair_variant, recovered_chair_pin,
 };

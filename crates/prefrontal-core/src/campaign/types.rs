@@ -480,6 +480,14 @@ pub struct RecordSpecRoundInput {
     pub now: i64,
 }
 
+/// What the owner of a failed campaign is told, ready to be filed together
+/// with the failure.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpecFailureNotice {
+    pub caller_session: String,
+    pub payload: serde_json::Value,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParkSpecMintPendingInput {
     pub campaign_id: String,

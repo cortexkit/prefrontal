@@ -143,9 +143,23 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
             .await
         {
             Ok(reply) => match reply["state"].as_str() {
-                Some("canceled") => lines.push(format!("Cancelled consult {target}.")),
+                Some("canceled") => {
+                    lines.push(
+                        prefrontal_base::athena_render::canceled_consult_with_result(&target, &reply)
+                            .unwrap_or_else(|| format!("Cancelled consult {target}.")),
+                    );
+                    // The campaign can have created its work items after the view
+                    // above was read. Their workers have to stop as well.
+                    if canonical.is_none() {
+                        view = work.campaign(&target).await?;
+                        canonical = view
+                            .as_ref()
+                            .and_then(|campaign| campaign["campaign"]["epicId"].as_str())
+                            .map(str::to_owned);
+                    }
+                }
                 Some("cancel_recorded") => lines.push(format!("Cancellation recorded for consult {target}.")),
-                Some("racing") => lines.push(format!("Consult {target} cancellation is already in progress.")),
+                Some("racing") => lines.push(prefrontal_base::athena_render::consult_not_canceled(&target)),
                 Some("already_terminal") => {}
                 // Missing workers is normal before mint, not evidence that the
                 // consult finished; only an explicit outcome justifies a no-op.

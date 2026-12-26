@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use prefrontal_core::consult::store::ConsultStoreError;
 
-use crate::AlfonsoCoreStore;
+use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub(crate) const AGGREGATION_VERSION: &str = "consult-usage-aggregation-v2";
 /// The v1 rule string, kept so historical summaries still validate their own
@@ -50,6 +50,14 @@ pub struct ConsultUsageModel {
     pub output_tokens: Option<i64>,
     pub reasoning_tokens: Option<i64>,
     pub retries_used: i64,
+}
+
+/// What is still known about the spend of a consult whose calls were deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptConsultUsage {
+    pub calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
 }
 
 #[derive(Default)]
@@ -333,6 +341,23 @@ fn aggregate_attempts_inner(
     Ok((attempt_count, total_elapsed_ms, anomaly_rows, models))
 }
 
+/// Whether the owner re-armed a slice of this campaign at or after `closed_at`.
+/// Only a partial close can be reopened that way, and the reopened campaign ends
+/// a second time under the same id.
+fn campaign_rearmed_since(
+    conn: &Connection,
+    campaign_id: &str,
+    closed_at: i64,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM work_items item
+           JOIN work_rearm_saga rearm ON rearm.item_id=item.id
+          WHERE item.campaign_id=?1 AND rearm.rearm_at>=?2)",
+        params![campaign_id, closed_at],
+        |row| row.get(0),
+    )
+}
+
 pub(crate) fn materialize_terminal_usage(
     tx: &Transaction<'_>,
     consult_id: &str,
@@ -386,6 +411,15 @@ pub(crate) fn materialize_terminal_usage(
         .optional()?
     {
         if phase != terminal_phase || reason != terminal_reason || existing_at != terminal_at {
+            if phase == "done"
+                && reason == "partial"
+                && campaign_rearmed_since(tx, consult_id, existing_at)?
+            {
+                // The first proof and its usage stay as they were written: its raw
+                // attempts may be gone already. The live campaign row holds the new
+                // outcome and its time.
+                return Ok(());
+            }
             return Err(rusqlite::Error::InvalidParameterName(
                 "terminal proof differs from durable tombstone".to_owned(),
             ));
@@ -703,6 +737,64 @@ impl AlfonsoCoreStore {
             Ok(valid)
         })
         .map_err(|error| ConsultStoreError(error.to_string()))
+    }
+
+    /// The usage of a consult whose model calls were deleted: the kept summary
+    /// plus the calls that came after it. `None` while the calls are stored, and
+    /// for a consult that never made one.
+    pub fn kept_consult_usage(
+        &self,
+        consult_id: &str,
+    ) -> Result<Option<KeptConsultUsage>, CoreStoreError> {
+        self.with_read(|conn| {
+            let Some(summary) = load_summary_tx(conn, consult_id)? else {
+                return Ok(None);
+            };
+            let (sealed, later) = conn.query_row(
+                "SELECT COALESCE(SUM(created_at<=?2),0),
+                        COALESCE(SUM(created_at>?2),0),
+                        MAX(0,COALESCE(SUM(CASE WHEN created_at>?2 AND json_valid(usage_json)
+                          THEN CAST(json_extract(usage_json,'$.input_tokens') AS INTEGER) END),0)),
+                        MAX(0,COALESCE(SUM(CASE WHEN created_at>?2 AND json_valid(usage_json)
+                          THEN CAST(json_extract(usage_json,'$.output_tokens') AS INTEGER) END),0))
+                 FROM llm_attempt WHERE consult_id=?1",
+                params![consult_id, summary.terminal_at],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        KeptConsultUsage {
+                            calls: crate::sql_int::get(row, 1)?,
+                            input_tokens: crate::sql_int::get(row, 2)?,
+                            output_tokens: crate::sql_int::get(row, 3)?,
+                        },
+                    ))
+                },
+            )?;
+            // Retention deletes all calls of a consult in one step.
+            if sealed > 0 || summary.attempt_count == 0 {
+                return Ok(None);
+            }
+            let sum = |pick: fn(&ConsultUsageModel) -> Option<i64>| {
+                summary
+                    .models
+                    .iter()
+                    .filter_map(pick)
+                    .fold(0u64, |total, tokens| {
+                        total.saturating_add(tokens.max(0) as u64)
+                    })
+            };
+            Ok(Some(KeptConsultUsage {
+                calls: later
+                    .calls
+                    .saturating_add(summary.attempt_count.max(0) as u64),
+                input_tokens: later
+                    .input_tokens
+                    .saturating_add(sum(|model| model.input_tokens)),
+                output_tokens: later
+                    .output_tokens
+                    .saturating_add(sum(|model| model.output_tokens)),
+            }))
+        })
     }
 
     /// Backfill at most `limit` legacy terminal consults in one transaction.

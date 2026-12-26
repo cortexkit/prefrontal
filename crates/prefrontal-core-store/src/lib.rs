@@ -88,6 +88,7 @@ mod queued_launch;
 pub mod user_ask_activity;
 pub use consult::{ConsultAdmission, ConsultNotifyScope, NOTIFY_STATUS_NO_LONGER_RETAINED};
 pub mod consent_card;
+mod consult_reports;
 mod consult_usage;
 mod dead_graph_dispatch;
 mod delivery_currentness;
@@ -386,7 +387,8 @@ pub use consult::seat_recording::{
 };
 pub use consult::{list::ConsultListRecord, ConsultGlance, ConsultObservationRecord};
 pub use consult::{CallerConsultActivity, StaleCallerConsult, GET_LLM_ATTEMPT_BY_SESSION_SQL};
-pub use consult_usage::{ConsultUsageModel, ConsultUsageSummary};
+pub use consult_reports::{AnnouncedConsultReport, EndedConsultReports};
+pub use consult_usage::{ConsultUsageModel, ConsultUsageSummary, KeptConsultUsage};
 pub use observe::ObserveRunRecord;
 /// Compatibility export for dispatch code that still uses directory-based scopes.
 /// Preserve the supplied path spelling exactly; do not canonicalize it or access

@@ -121,112 +121,15 @@ impl CampaignService {
         } else {
             String::new()
         };
-        let round_zero = ports
-            .store()
-            .list_panel_rounds(&snapshot.consult.consult_id)
-            .map_err(|error| ManagerOpError::store(error))?
-            .into_iter()
-            .find(|round| round.round == 0);
-        let frozen_shortfall = round_zero
-            .as_ref()
-            .and_then(|round| round.shortfall_json.as_deref())
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            .or(shortfall);
-        let selection_meta = round_zero
-            .as_ref()
-            .and_then(|round| round.selection_meta_json.as_deref())
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-        let panel_of_one = if snapshot.consult.role == ConsultRole::PartitionParent
-            || snapshot.plan_view.is_none()
-        {
-            false
-        } else {
-            frozen_panel_of_one(snapshot, round_zero.as_ref())?
-        };
-        let panel_seating = panel_seating_from_snapshot_round(
+        let result = self.terminal_consult_result(
+            ports.as_ref(),
             snapshot,
-            round_zero.as_ref(),
-            Some(snapshot.member_verdicts.as_slice()),
-        );
-        let mut result = if terminal_failure_reason(reason) {
-            terminal_failure_result_json(snapshot, reason)
-        } else if let Some(result) = &snapshot.synthesis_result {
-            serde_json::from_str::<Value>(&result.result_json)
-                .unwrap_or_else(|_| json!({ "body": result.result_json }))
-        } else {
-            match consult_result_json(snapshot, "", frozen_shortfall, selection_meta, panel_of_one)
-            {
-                Ok(result) => result,
-                Err(error) if terminal_phase == ConsultPhase::Failed => json!({
-                    "degraded": true,
-                    "terminal_reason": reason,
-                    "recovery_error": error.message,
-                }),
-                Err(error) => return Err(error),
-            }
-        };
-        if !refire_recovery.is_empty() {
-            if !result.is_object() {
-                result = json!({"body": result});
-            }
-            result["specRefireRecovery"] = json!(refire_recovery);
-        }
-        if let (Some(object), Some(panel_seating)) = (result.as_object_mut(), panel_seating) {
-            object
-                .entry("header".to_string())
-                .or_insert_with(|| json!({}))["panelSeating"] = json!(panel_seating);
-        }
-        let review_shortfall = if snapshot.consult.role == ConsultRole::PartitionParent {
-            self.partition_parent_review_shortfall(ports.as_ref(), snapshot)?
-        } else if routing_refusal.is_some() && snapshot.consult.fanout_started_at.is_none() {
-            // Routing rejected the request before review began. Lead with its
-            // refusal, not a shortfall for a review that did not start.
-            None
-        } else {
-            consult_review_shortfall(snapshot, round_zero.as_ref(), reason)
-        };
-        // Recompute from verdict rows, including when replaying an older synthesis.
-        if let Some(header) = result.get_mut("header").and_then(Value::as_object_mut) {
-            header.remove("reviewShortfall");
-        }
-        if let Some(line) = review_shortfall {
-            if !result.is_object() {
-                result = json!({"body": result});
-            }
-            result["header"]["reviewShortfall"] = json!(line);
-        }
-        if matches!(reason, "member_died" | "panel_exhausted") {
-            let events = output_ceiling_execution_events(&snapshot.attempts);
-            if !events.is_empty() {
-                if !result.is_object() {
-                    result = json!({"body": result});
-                }
-                result
-                    .as_object_mut()
-                    .unwrap()
-                    .entry("header")
-                    .or_insert_with(|| json!({}))["outputCeilingRecovery"] = json!(events);
-            }
-        }
-        if let Some(reason) = ports
-            .store()
-            .campaign_route_disposition_reason(&snapshot.consult.consult_id)?
-        {
-            if !result.is_object() {
-                result = json!({"body": result});
-            }
-            result["routeDisposition"] = json!({"route": "verdict", "reason": reason});
-        }
-        if snapshot.consult.kind == ConsultKind::Spec && terminal_phase == ConsultPhase::Done {
-            let missing = self.spec_mint_missing_details(ports.as_ref(), snapshot)?;
-            if !missing.nonblocking.is_empty() {
-                if !result.is_object() {
-                    result = json!({"body": result});
-                }
-                result["specLostDetailReport"] =
-                    json!(render_spec_lost_detail_report(&missing.nonblocking));
-            }
-        }
+            terminal_phase,
+            reason,
+            shortfall,
+            routing_refusal.is_some(),
+            &refire_recovery,
+        )?;
         let expected_phase = ConsultPhase::parse(snapshot.consult.phase.token())
             .ok_or_else(|| ManagerOpError::corrupt("verdict consult has campaign phase"))?;
         let now = now_ms();
@@ -337,6 +240,7 @@ impl CampaignService {
             "target_is_subagent": target_is_subagent,
             "resolve_prompt_context": true,
             "path": output_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            "staged": staged_output.as_ref().ok().and_then(StagedConsultOutput::folder_name),
             "artifact_write_error": artifact_write_error,
             "parts": [{ "type": "text", "text": wake_text }],
         });
@@ -374,13 +278,132 @@ impl CampaignService {
             if let Ok(staged) = staged_output {
                 log_consult_output_error(&snapshot.consult.consult_id, staged.publish());
             }
-            if matches!(snapshot.consult.kind, ConsultKind::Spec) {
-                self.record_campaign_activity(ports.as_ref(), &snapshot.consult, Some(reason));
-            }
             self.reclaim_consult_evidence_worktree(&snapshot.consult)
                 .await;
         }
         Ok(outcome)
+    }
+
+    /// The result an ended consult reports, from its stored rows. The report of a
+    /// consult that ended before its file was in place is built from it as well.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn terminal_consult_result(
+        &self,
+        ports: &dyn CampaignPorts,
+        snapshot: &ConsultSnapshot,
+        terminal_phase: ConsultPhase,
+        reason: &str,
+        shortfall: Option<Value>,
+        routing_refused: bool,
+        refire_recovery: &str,
+    ) -> Result<Value, ManagerOpError> {
+        let round_zero = ports
+            .store()
+            .list_panel_rounds(&snapshot.consult.consult_id)
+            .map_err(|error| ManagerOpError::store(error))?
+            .into_iter()
+            .find(|round| round.round == 0);
+        let frozen_shortfall = round_zero
+            .as_ref()
+            .and_then(|round| round.shortfall_json.as_deref())
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .or(shortfall);
+        let selection_meta = round_zero
+            .as_ref()
+            .and_then(|round| round.selection_meta_json.as_deref())
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+        let panel_of_one = if snapshot.consult.role == ConsultRole::PartitionParent
+            || snapshot.plan_view.is_none()
+        {
+            false
+        } else {
+            frozen_panel_of_one(snapshot, round_zero.as_ref())?
+        };
+        let panel_seating = panel_seating_from_snapshot_round(
+            snapshot,
+            round_zero.as_ref(),
+            Some(snapshot.member_verdicts.as_slice()),
+        );
+        let mut result = if terminal_failure_reason(reason) {
+            terminal_failure_result_json(snapshot, reason)
+        } else if let Some(result) = &snapshot.synthesis_result {
+            serde_json::from_str::<Value>(&result.result_json)
+                .unwrap_or_else(|_| json!({ "body": result.result_json }))
+        } else {
+            match consult_result_json(snapshot, "", frozen_shortfall, selection_meta, panel_of_one)
+            {
+                Ok(result) => result,
+                Err(error) if terminal_phase == ConsultPhase::Failed => json!({
+                    "degraded": true,
+                    "terminal_reason": reason,
+                    "recovery_error": error.message,
+                }),
+                Err(error) => return Err(error),
+            }
+        };
+        if !refire_recovery.is_empty() {
+            if !result.is_object() {
+                result = json!({"body": result});
+            }
+            result["specRefireRecovery"] = json!(refire_recovery);
+        }
+        if let (Some(object), Some(panel_seating)) = (result.as_object_mut(), panel_seating) {
+            object
+                .entry("header".to_string())
+                .or_insert_with(|| json!({}))["panelSeating"] = json!(panel_seating);
+        }
+        let review_shortfall = if snapshot.consult.role == ConsultRole::PartitionParent {
+            self.partition_parent_review_shortfall(ports, snapshot)?
+        } else if routing_refused && snapshot.consult.fanout_started_at.is_none() {
+            // Routing rejected the request before review began. Lead with its
+            // refusal, not a shortfall for a review that did not start.
+            None
+        } else {
+            consult_review_shortfall(snapshot, round_zero.as_ref(), reason)
+        };
+        // Recompute from verdict rows, including when replaying an older synthesis.
+        if let Some(header) = result.get_mut("header").and_then(Value::as_object_mut) {
+            header.remove("reviewShortfall");
+        }
+        if let Some(line) = review_shortfall {
+            if !result.is_object() {
+                result = json!({"body": result});
+            }
+            result["header"]["reviewShortfall"] = json!(line);
+        }
+        if matches!(reason, "member_died" | "panel_exhausted") {
+            let events = output_ceiling_execution_events(&snapshot.attempts);
+            if !events.is_empty() {
+                if !result.is_object() {
+                    result = json!({"body": result});
+                }
+                result
+                    .as_object_mut()
+                    .unwrap()
+                    .entry("header")
+                    .or_insert_with(|| json!({}))["outputCeilingRecovery"] = json!(events);
+            }
+        }
+        if let Some(reason) = ports
+            .store()
+            .campaign_route_disposition_reason(&snapshot.consult.consult_id)?
+        {
+            if !result.is_object() {
+                result = json!({"body": result});
+            }
+            result["routeDisposition"] = json!({"route": "verdict", "reason": reason});
+        }
+        if snapshot.consult.kind == ConsultKind::Spec && terminal_phase == ConsultPhase::Done {
+            let missing = self.spec_mint_missing_details(ports, snapshot)?;
+            if !missing.nonblocking.is_empty() {
+                if !result.is_object() {
+                    result = json!({"body": result});
+                }
+                result["specLostDetailReport"] =
+                    json!(render_spec_lost_detail_report(&missing.nonblocking));
+            }
+        }
+        Ok(result)
     }
 
     /// Fails a spec consult through the spec cancel verb and, when that write
@@ -1520,7 +1543,25 @@ impl Drop for StagedConsultOutput {
 }
 
 impl StagedConsultOutput {
-    fn publish(self) -> Result<PathBuf, String> {
+    /// The staged report that a stored notice names, if it is still there.
+    /// `folder` comes from the store, so it must be a plain staging name.
+    pub(super) fn left_behind(output_path: &Path, consult_id: &str, folder: &str) -> Option<Self> {
+        let plain = Path::new(folder).file_name() == Some(folder.as_ref())
+            && folder.starts_with(&format!(".consult-{consult_id}."));
+        let directory = output_path.parent()?.join(folder);
+        (plain && directory.join(output_path.file_name()?).is_file()).then(|| Self {
+            directory,
+            output_path: output_path.to_path_buf(),
+        })
+    }
+
+    fn folder_name(&self) -> Option<String> {
+        self.directory
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+    }
+
+    pub(super) fn publish(self) -> Result<PathBuf, String> {
         let name = self
             .output_path
             .file_name()

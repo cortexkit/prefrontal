@@ -38,13 +38,6 @@ pub enum ApprovalActivity {
         draft: Option<String>,
         scope: (String, u64),
     },
-    CampaignClosed {
-        campaign_id: String,
-        title: String,
-        outcome: String,
-        scope: (String, u64),
-        spend: Vec<prefrontal_core::campaign::spend::SpendGroup>,
-    },
     PackagePublished {
         package: String,
         version: i64,

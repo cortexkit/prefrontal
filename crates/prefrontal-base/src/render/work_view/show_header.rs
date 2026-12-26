@@ -1313,10 +1313,10 @@ pub(super) fn render_campaign_view(
             lines.push(text);
         }
     }
-    if let Some(groups) = value.get("spend").and_then(|v| {
-        serde_json::from_value::<Vec<prefrontal_core::campaign::spend::SpendGroup>>(v.clone()).ok()
+    if let Some(spend) = value.get("spend").and_then(|v| {
+        serde_json::from_value::<prefrontal_core::campaign::spend::CampaignSpend>(v.clone()).ok()
     }) {
-        lines.push(prefrontal_core::campaign::spend::spend_text(&groups));
+        lines.push(spend.text());
     }
     if let Some(artifacts) = campaign.get("reviewArtifacts").and_then(Value::as_array) {
         if artifacts.is_empty() {

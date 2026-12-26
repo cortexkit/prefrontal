@@ -2,8 +2,9 @@
 
 use prefrontal_base::llm_runner_consumer::BrocaUsage;
 use prefrontal_base::routing_cooldown::RouteCooldownRecorder;
-use prefrontal_core::campaign::spend::SpendGroup;
-use prefrontal_core::consult::types::{LlmAttemptRecord, LlmAttemptState};
+use prefrontal_core::campaign::spend::{CampaignSpend, KeptSpend, SpendGroup};
+use prefrontal_core::consult::types::{ConsultSnapshot, LlmAttemptRecord, LlmAttemptState};
+use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -66,6 +67,28 @@ fn settled_call(attempt: &LlmAttemptRecord) -> bool {
         | LlmAttemptState::Dead
         | LlmAttemptState::Canceled => attempt.sent_at.is_some(),
     }
+}
+
+/// What the store can still say about a campaign's spend, as `work show` returns
+/// it: the calls per role, the sums that outlive deleted calls, or an empty list
+/// when there were no calls.
+pub fn campaign_spend(
+    store: &AlfonsoCoreStore,
+    snapshot: &ConsultSnapshot,
+) -> Result<Value, String> {
+    let kept = store
+        .kept_consult_usage(&snapshot.consult.consult_id)
+        .map_err(|error| error.to_string())?;
+    let spend = match kept {
+        Some(kept) => CampaignSpend::Kept(KeptSpend {
+            details_expired: true,
+            calls: kept.calls,
+            input_tokens: kept.input_tokens,
+            output_tokens: kept.output_tokens,
+        }),
+        None => CampaignSpend::ByRole(breakdown(&snapshot.attempts)),
+    };
+    serde_json::to_value(spend).map_err(|error| error.to_string())
 }
 
 /// Spend grouped by phase and role. Reported usage always counts. A settled call

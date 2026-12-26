@@ -470,5 +470,9 @@ fn rearm_slice_preserves_typed_refusal_detail() {
     .unwrap_err();
     assert_eq!(closed.code, "rearm_slice_campaign_closed");
     assert!(closed.message.contains("is closed"));
-    assert!(closed.message.contains("Refire"));
+    assert!(
+        closed.message.contains("start a new campaign from a corrected draft with work(action=\"spec\", draft=\"<path>\"): a closed campaign can't be refired."),
+        "{}",
+        closed.message
+    );
 }

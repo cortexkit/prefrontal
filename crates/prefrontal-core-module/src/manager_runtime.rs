@@ -70,19 +70,14 @@ use wake_owner_hold::owner_hold_bound_for;
 pub mod user_notice_push;
 pub use crate::runner_head_runtime::spawn_watcher;
 pub use feature_adapters::schedule_reply_push;
-#[doc(hidden)]
-pub use user_notice_push::plaintext as notice_push_plaintext;
-pub fn spec_spend_breakdown(
-    attempts: &[prefrontal_core::consult::types::LlmAttemptRecord],
-) -> Vec<prefrontal_core::campaign::spend::SpendGroup> {
-    crate::spec::spend::breakdown(attempts)
-}
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 #[cfg(any(test, feature = "test-support"))]
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
+#[doc(hidden)]
+pub use user_notice_push::plaintext as notice_push_plaintext;
 
 use crate::aft_direct::AftDirectError;
 use crate::catalog_follower::{read_daemon_catalog_modules, read_daemon_catalog_modules_for};

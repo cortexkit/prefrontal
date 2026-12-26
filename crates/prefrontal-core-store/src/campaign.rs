@@ -1412,6 +1412,11 @@ impl CampaignStore for AlfonsoCoreStore {
                 crate::consult::finish_consult_pauses_and_asks_tx(&tx, campaign_id, now)?;
                 crate::consult_usage::rearm_terminal_usage_backfill(&tx, campaign_id)?;
             }
+            if (expected_phase, next_phase) == (CampaignPhase::Synthesize, CampaignPhase::Done) {
+                crate::work_graph::owner_notices::ensure_spec_validation_finished_notice_tx(
+                    &tx, campaign_id, now,
+                )?;
+            }
             tx.commit_input()?;
             Ok(MutationOutcome::Applied)
         })
@@ -2107,6 +2112,25 @@ impl CampaignStore for AlfonsoCoreStore {
         reason: &str,
         now: i64,
     ) -> CampaignStoreResult<MutationOutcome> {
+        self.cancel_spec_with_notice(
+            campaign_id,
+            expected_phase,
+            expected_phase_epoch,
+            reason,
+            None,
+            now,
+        )
+    }
+
+    fn cancel_spec_with_notice(
+        &self,
+        campaign_id: &str,
+        expected_phase: CampaignPhase,
+        expected_phase_epoch: i64,
+        reason: &str,
+        notice: Option<&SpecFailureNotice>,
+        now: i64,
+    ) -> CampaignStoreResult<MutationOutcome> {
         validate_timestamp(now)?;
         if reason.trim().is_empty() {
             return Err(err("spec cancellation reason must not be empty"));
@@ -2168,6 +2192,11 @@ impl CampaignStore for AlfonsoCoreStore {
                         record_spec_refire_supersession_tx(&tx, source_id, campaign_id, true, now)?;
                     }
                 }
+            }
+            // The inbox compares the notice with the campaign's stored state, so
+            // file it after the last change to that state.
+            if let Some(notice) = notice {
+                crate::inbox::adopt_f::post_spec_failure_notice_tx(&tx, campaign_id, notice, now)?;
             }
             tx.commit_input()?;
             for attempt_id in settled_canceling {

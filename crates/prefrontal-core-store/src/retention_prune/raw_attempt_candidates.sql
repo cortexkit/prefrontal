@@ -5,6 +5,8 @@ FROM consult_terminal_tombstone t
 LEFT JOIN consult c ON c.consult_id=t.consult_id
 WHERE t.terminal_at<=?1 AND t.consult_id>?3
   AND (c.consult_id IS NULL OR c.phase IN ('done','failed','superseded'))
+  -- A partial close can be reopened, and the campaign then ends again later.
+  AND (t.terminal_reason!='partial' OR c.consult_id IS NULL OR c.updated_at<=?1)
   AND EXISTS (SELECT 1 FROM llm_attempt a INDEXED BY llm_attempt_consult_session_idx
               WHERE a.consult_id=t.consult_id)
   AND NOT EXISTS (SELECT 1 FROM campaign successor WHERE successor.refired_from=t.consult_id)

@@ -311,16 +311,6 @@ impl Activity {
         )
     }
 
-    pub fn campaign_closed(id: &str, title: &str, outcome: &str) -> ActivityRecordRequest {
-        Self::new(
-            prefrontal_core::module_name!(".campaign_closed"),
-            format!("Spec campaign closed ({outcome}): {title}"),
-            "campaign",
-            id,
-            json!({"outcome": outcome}),
-        )
-    }
-
     pub fn flow_installed(
         name: &str,
         version: &str,
@@ -680,23 +670,6 @@ impl ActivityLedger {
                 } => {
                     ledger.record(
                         Activity::campaign_fired(&campaign_id, &title, draft.as_deref()),
-                        Some(ScopeCitation {
-                            scope_ref: scope.0,
-                            epoch: scope.1,
-                        }),
-                    );
-                }
-                ApprovalActivity::CampaignClosed {
-                    campaign_id,
-                    title,
-                    outcome,
-                    scope,
-                    spend,
-                } => {
-                    let mut request=Activity::campaign_closed(&campaign_id, &title, &outcome);
-                    request.details=json!({"outcome":outcome,"spend":spend,"spend_text":prefrontal_core::campaign::spend::spend_text(&spend)}).as_object().cloned();
-                    ledger.record(
-                        request,
                         Some(ScopeCitation {
                             scope_ref: scope.0,
                             epoch: scope.1,
@@ -1072,10 +1045,6 @@ mod tests {
                     &["s1".to_string(), "s2".to_string()],
                 ),
                 r#"{"op":"activity.record","kind":"prefrontal-core.campaign_slice_unblocked","summary":"Campaign slice s3 no longer waits for s1, s2","subject":{"type":"campaign","id":"c1"},"details":{"no_longer_waits_for":["s1","s2"],"slice":"s3"}}"#,
-            ),
-            (
-                Activity::campaign_closed("c1", "Routing", "completed"),
-                r#"{"op":"activity.record","kind":"prefrontal-core.campaign_closed","summary":"Spec campaign closed (completed): Routing","subject":{"type":"campaign","id":"c1"},"details":{"outcome":"completed"}}"#,
             ),
             (
                 Activity::flow_installed("triage", "1.2.0", "policy", None, Some("trusted")),

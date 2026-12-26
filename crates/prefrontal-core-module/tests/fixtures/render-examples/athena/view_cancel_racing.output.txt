@@ -1,1 +1,1 @@
-Athena consult ct_racing: cancellation raced another lifecycle transition and is reconciling. The consult's terminal wake will report the winner; call athena(action="show", consult_id="ct_racing") later only if you need the status before that wake.
+Consult ct_racing wasn't cancelled: it was moving to its next step at that moment. Cancel it again.
