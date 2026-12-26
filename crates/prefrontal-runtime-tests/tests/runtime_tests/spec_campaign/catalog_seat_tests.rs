@@ -1408,6 +1408,53 @@ async fn a_continuation_with_an_unknown_receipt_is_read_until_the_runner_finds_i
     assert_eq!(rig.attempt().state, LlmAttemptState::Replied);
 }
 
+/// The turn after a reply that could not be used, after a reply that broke its contract and
+/// after a pause are all followed by the same saved receipt.
+#[tokio::test]
+async fn a_later_turn_with_an_unknown_receipt_is_read_again_and_never_sent_twice() {
+    for key in ["mergeReplyContinuation", "replyRepair", "pauseResume"] {
+        let mut rig = Rig::started_seat(withdrawn(2), &[]);
+        let send_id = format!("{SEND}-later-turn");
+        let request = crate::llm_runner_consumer::RecordedSend {
+            send_id: send_id.clone(),
+            project_root: Some(rig.rt.core_ctx.project_root.clone()),
+            scope: None,
+            request: json!({"send_id":send_id, "prompt":"Go on."}).into(),
+        };
+        let marker = json!({"attemptId":ATTEMPT, "sendId":send_id, "claimedAt":1,
+            "continuationSeq":1, "request":request, "receipt":{"state":"unknown"}});
+        sql(
+            &rig.rt,
+            "UPDATE llm_attempt SET registry_context_json=json_set(registry_context_json,?2,json(?3)) WHERE attempt_id=?1",
+            &[&ATTEMPT, &format!("$.{key}"), &marker.to_string()],
+        );
+        // The runner has no record of the send at first, then reports its status as unknown.
+        rig.drive(10).await;
+        assert!(rig.calls().is_empty(), "{key}: {:?}", rig.sent_ids());
+        let running = json!({"state":"active", "run_id":"run-later"});
+        rig.runner.lock().unwrap().sent.push(Sent {
+            id: send_id,
+            status: json!({"state":"unknown"}),
+            run: running.clone(),
+            result: running,
+        });
+        rig.drive(70).await;
+        rig.restart(true);
+        assert_eq!(rig.context()[key]["receipt"]["state"], "unknown", "{key}");
+        assert_eq!(rig.attempt().state, LlmAttemptState::Sent, "{key}");
+        rig.finish(1);
+        rig.drive(70).await;
+        assert!(rig.calls().is_empty(), "{key}: {:?}", rig.sent_ids());
+        let done = rig.attempt();
+        assert_eq!(
+            done.state,
+            LlmAttemptState::Replied,
+            "{key}: {:?}",
+            done.error_json
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_withdrawal_that_is_not_held_cools_no_route() {
     // Synthetic: the runner's recorded withdrawals carry no HTTP status or retry time. The

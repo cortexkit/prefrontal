@@ -870,16 +870,20 @@ impl CampaignService {
             .ok_or_else(|| LlmRunnerConsumerError::Message("missing reply-repair claim".into()))?;
         let held = prepared_send::saved_runner_receipt(attempt)
             .filter(|reply| reply.runner_wait().is_some());
+        // An `unknown` receipt is not an outcome: the runner may have taken this turn.
+        // Ask about the same send again, but never send it a second time.
+        let mut delivery_uncertain = false;
         if let Some(receipt) = marker.get("receipt") {
-            let response = serde_json::from_value::<
+            match serde_json::from_value::<
                 prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse,
             >(receipt.clone())
-            .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?;
-            if !matches!(
-                response,
-                prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Pending { .. }
-            ) {
-                return Ok(response);
+            .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?
+            {
+                prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Pending { .. } => {}
+                prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Unknown => {
+                    delivery_uncertain = true;
+                }
+                response => return Ok(response),
             }
         }
         let mut recorded: prefrontal_base::llm_runner_consumer::RecordedSend =
@@ -910,6 +914,9 @@ impl CampaignService {
                 if held.is_none() || reply.response.updates_runner_owned_send() =>
             {
                 reply.response
+            }
+            Ok(_) if delivery_uncertain => {
+                return Ok(prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Unknown)
             }
             Ok(
                 Some(prefrontal_base::llm_runner_consumer::LlmRunnerSendFollow::UnknownSend) | None,

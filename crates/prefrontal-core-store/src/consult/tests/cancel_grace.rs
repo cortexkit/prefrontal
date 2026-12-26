@@ -46,3 +46,77 @@ fn overdue_canceling_attempts_use_separate_orphan_and_sent_deadlines() {
     );
     assert!(due.iter().all(|a| !a.send_payload_json.is_empty()));
 }
+
+#[test]
+fn a_consult_that_ends_owes_a_stop_to_every_send_that_may_have_arrived() {
+    let db = TestDb::new("parent-end-owes-stops");
+    let store = db.open();
+    create(&store, "ended", 1);
+    to_fanout(&store, "ended", 2);
+    let row = |id: &str| store.get_llm_attempt(id).unwrap().unwrap();
+    let ids = ["never-sent", "written", "answered", "uncertain", "expired"];
+    for (slot, id) in ids.into_iter().enumerate() {
+        let subject = format!("slot{slot}:model");
+        let input = attempt(id, "ended", ConsultPhase::Fanout, 0, &subject, 1, 0);
+        store.prepare_llm_attempt(&input, 10).unwrap();
+        if id != "never-sent" {
+            let sent = row(id);
+            assert!(store
+                .record_attempt_pending_broca_request(&sent.session_id, &sent.send_id, "{}")
+                .unwrap());
+        }
+    }
+    let receipt = |id: &str, receipt: serde_json::Value| {
+        let send_id = row(id).send_id;
+        assert!(store
+            .record_attempt_broca_receipt(id, &send_id, &receipt.to_string(), None)
+            .unwrap());
+    };
+    // The runner's answer is saved before the attempt moves on to `sent`.
+    receipt(
+        "answered",
+        json!({"state":"active","run_id":"run-answered"}),
+    );
+    receipt("uncertain", json!({"state":"unknown"}));
+    store.record_attempt_unknown_send("uncertain").unwrap();
+    send(&store, "uncertain", 11);
+    // A cancellation that ran out of time without the runner's confirmation, on a row
+    // whose earlier error isn't JSON.
+    send(&store, "expired", 11);
+    store.begin_canceling(&row("expired"), 12).unwrap();
+    assert!(store.mark_cancel_attempted("expired", 13, 13, 12).unwrap());
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE llm_attempt SET error_json='lost \"contact\"' WHERE attempt_id='expired'",
+                [],
+            )
+        })
+        .unwrap();
+
+    let epoch = store.get_consult("ended").unwrap().unwrap().phase_epoch;
+    assert!(matches!(
+        store.fail_consult("ended", ConsultPhase::Fanout, epoch, "canceled", 20),
+        Ok(ConsultCasOutcome::Applied { .. })
+    ));
+
+    let mut owed: Vec<_> = store
+        .list_parent_terminal_runs_to_cancel(20, 16)
+        .unwrap()
+        .into_iter()
+        .map(|attempt| attempt.attempt_id)
+        .collect();
+    owed.sort();
+    assert_eq!(owed, ["answered", "expired", "uncertain", "written"]);
+    let error = |id: &str| -> serde_json::Value {
+        serde_json::from_str(row(id).error_json.as_deref().unwrap()).unwrap()
+    };
+    assert_eq!(error("never-sent"), json!({"code":"parent_terminal"}));
+    let uncertain = error("uncertain");
+    assert_eq!(uncertain["code"], "parent_terminal");
+    assert_eq!(uncertain["cause"]["send_outcome"], "unknown");
+    assert_eq!(
+        error("expired"),
+        json!({"code":"parent_terminal","cause":"lost \"contact\""})
+    );
+}

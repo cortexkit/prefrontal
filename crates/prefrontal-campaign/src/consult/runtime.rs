@@ -13,6 +13,7 @@ mod evidence;
 #[path = "harvest.rs"]
 pub mod harvest;
 mod panelist_send;
+mod parent_stops;
 mod partitions;
 mod provider_wall;
 mod recovery;

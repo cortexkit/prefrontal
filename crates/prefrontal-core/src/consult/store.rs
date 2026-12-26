@@ -313,11 +313,13 @@ pub trait ConsultStore: Send + Sync {
         &self,
         now: i64,
     ) -> ConsultStoreResult<Vec<(String, String)>>;
-    /// Sent attempts that a terminalizing or parked consult settled straight to
-    /// `canceled` (`parent_terminal` or `parent_parked`) with no run cancel ever sent
-    /// to Broca, settled at or after `settled_since`, oldest first. That transaction moves a sent
-    /// attempt through `canceling` to `canceled` in one step, so the canceling driver
-    /// that sends `run.cancel` never sees it and its Broca run keeps generating.
+    /// Attempts that a terminalizing or parked consult settled straight to `canceled`
+    /// (`parent_terminal` or `parent_parked`) with no confirmed stop, settled at or after
+    /// `settled_since`, oldest first. That transaction moves an attempt through
+    /// `canceling` to `canceled` in one step, so the canceling driver that sends
+    /// `run.cancel` never sees it and its Broca run keeps generating. An attempt that was
+    /// still `prepared` counts when its send was written down before it went out, because
+    /// that send may have arrived; one without that note was never sent.
     fn list_parent_terminal_runs_to_cancel(
         &self,
         settled_since: i64,

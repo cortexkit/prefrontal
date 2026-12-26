@@ -1150,6 +1150,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             (NAMESPACE, VERSION),
             ("codemode_run_scope", 7),
             ("consult", 107),
+            ("consult", 108),
             ("dead_store_tables", 3),
             ("dead_store_tables", 4),
             ("dead_store_tables", 5),

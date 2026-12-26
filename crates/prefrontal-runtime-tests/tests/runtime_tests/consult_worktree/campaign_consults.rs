@@ -2298,6 +2298,79 @@ pub mod runtime_behavior_tests {
     }
 
     #[tokio::test]
+    async fn a_provider_wall_that_passed_during_a_pause_ends_with_the_pause() {
+        let rt = runtime();
+        let id = "ct_paused_provider_wall";
+        let start = now_ms() - 3 * 60 * 60 * 1000;
+        let (sent, error, ask) = start_answerable_provider_wall(&rt, id, start).await;
+        let until = ask.silence_policy.as_ref().unwrap().wait_until.unwrap();
+        // The run has failed, so its retry is prepared and waits for the same time.
+        let walled = rt.store.get_llm_attempt(&sent.attempt_id).unwrap().unwrap();
+        rt.store.begin_canceling(&walled, start).unwrap();
+        let failed = rt
+            .store
+            .settle_canceling(
+                &sent.attempt_id,
+                prefrontal_core::consult::ProbeDisposition::ConfirmedTerminal,
+                start,
+            )
+            .unwrap();
+        assert!(
+            rt.campaign
+                .park_spec_provider_retry_after(
+                    rt.owned_campaign_ports(),
+                    &failed,
+                    Some(&error),
+                    start,
+                )
+                .await
+        );
+        let retry = || {
+            rt.store
+                .get_consult_snapshot(id)
+                .unwrap()
+                .unwrap()
+                .attempts
+                .into_iter()
+                .find(|attempt| attempt.attempt_id != sent.attempt_id)
+                .unwrap()
+        };
+        assert_eq!(retry().state, LlmAttemptState::Prepared);
+        assert_eq!(retry().next_action_at, until);
+
+        let pause = "pause-provider-wall";
+        assert!(rt
+            .store
+            .record_consult_pause(id, pause, "parent", "Hold the merge", start + 10_000)
+            .unwrap());
+        assert!(until > start + 10_000, "the pause begins before the reset");
+        let now = now_ms();
+        assert!(rt.store.complete_consult_resume(pause, &[], now).unwrap());
+
+        let due = retry();
+        assert_eq!(
+            due.next_action_at, until,
+            "the provider's clock went on during the pause"
+        );
+        *rt.campaign.consult_probe_script.lock().unwrap() = Some(ConsultProbeScript {
+            send_acknowledged: true,
+            status: LlmRunnerStatusSnapshot {
+                state: Some(LlmRunnerLineageRunState::Active),
+                ..Default::default()
+            },
+            read: empty_aggregator_read_snapshot(LlmRunnerLineageRunState::Active),
+        });
+        rt.campaign
+            .drive_due_consult_attempt(rt.owned_campaign_ports(), &due, now)
+            .await;
+        let closed = AskStore::get(rt.store.as_ref(), &ask.request_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(closed.auto_proceeded_at, Some(now));
+        assert_eq!(closed.answered_at, None);
+    }
+
+    #[tokio::test]
     async fn spec_provider_wall_unanswered_deadline_removes_ask_from_parent_reminders() {
         let rt = runtime();
         let id = "ct_silent_provider_wall_reminder";

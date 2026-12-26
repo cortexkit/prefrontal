@@ -1007,3 +1007,238 @@ async fn consult_recovery_canceling_seat_still_harvests_from_the_page_during_rou
     assert_eq!(attempt.state, LlmAttemptState::Canceling);
     assert!(attempt.next_action_at > now && attempt.next_action_at < retry_at);
 }
+
+/// A consult in its first panel round with one prepared seat for each attempt id.
+fn seed_prepared_seats(rt: &ManagerRuntime, consult_id: &str, attempt_ids: &[String], now: i64) {
+    let consult = create_runtime_consult(rt, consult_id, &[]);
+    rt.store
+        .enter_fanout(
+            ConsultPhase::Classify,
+            consult.phase_epoch,
+            &PanelRoundInput {
+                consult_id: consult_id.into(),
+                round: 0,
+                panel_json: json!([{"routeKey":"mock/member", "promptParams":{}}]).to_string(),
+                runner_up_json: "[]".into(),
+                admission_snapshot_ref: "ended-consult".into(),
+                shortfall_json: None,
+                selection_meta_json: None,
+            },
+            now,
+        )
+        .unwrap();
+    for (slot, attempt_id) in attempt_ids.iter().enumerate() {
+        rt.store
+            .prepare_llm_attempt(
+                &prefrontal_core::consult::types::PrepareLlmAttemptInput {
+                    attempt_id: attempt_id.clone(),
+                    consult_id: consult_id.into(),
+                    phase: ConsultPhase::Fanout,
+                    round: 0,
+                    subject_key: format!("slot{slot}:mock/member"),
+                    attempt_n: 1,
+                    input_evidence_watermark: 0,
+                    payload_digest: prefrontal_core::consult::payload_digest("{}").unwrap(),
+                    send_payload_json: "{}".into(),
+                    registry_context_json: None,
+                    session_id: format!("session-{attempt_id}"),
+                    send_id: format!("send-{attempt_id}"),
+                    next_action_at: now,
+                },
+                now,
+            )
+            .unwrap();
+    }
+}
+
+fn save_receipt(rt: &ManagerRuntime, attempt_id: &str, receipt: Value) {
+    assert!(rt
+        .store
+        .record_attempt_broca_receipt(
+            attempt_id,
+            &format!("send-{attempt_id}"),
+            &receipt.to_string(),
+            None,
+        )
+        .unwrap());
+}
+
+fn end_consult(rt: &ManagerRuntime, consult_id: &str, now: i64) {
+    let epoch = rt
+        .store
+        .get_consult(consult_id)
+        .unwrap()
+        .unwrap()
+        .phase_epoch;
+    assert!(matches!(
+        rt.store
+            .fail_consult(consult_id, ConsultPhase::Fanout, epoch, "canceled", now)
+            .unwrap(),
+        prefrontal_core::consult::types::ConsultCasOutcome::Applied { .. }
+    ));
+}
+
+/// The runs a scripted runner was asked to cancel, sorted.
+fn cancelled_runs(runner: &ScriptedBroca) -> Vec<String> {
+    let mut runs: Vec<_> = runner
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(_, _, frame)| frame["method"] == "run.cancel")
+        .map(|(_, _, frame)| frame["params"]["run_id"].as_str().unwrap().to_owned())
+        .collect();
+    runs.sort();
+    runs
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_ended_consult_stops_the_seats_whose_send_may_have_arrived() {
+    let rt = consult_owner_runtime();
+    let now = rt.shared_ctx.clock.now_ms();
+    let runner = ScriptedBroca::new(Arc::new(|_, request| {
+        Box::pin(async move {
+            match request["method"].as_str().unwrap() {
+                "session.send_status" => {
+                    assert_eq!(request["params"]["send_id"], "send-uncertain");
+                    Ok(json!({"state":"active", "run_id":"run-uncertain"}))
+                }
+                "run.cancel" => Ok(json!({"state":"ack"})),
+                method => panic!("unexpected call while stopping an ended consult: {method}"),
+            }
+        })
+    }));
+    *runner.description.lock().unwrap() = json!({
+        "majors": [{"version":"llm-runner/v1", "ops":["session.send_status"]}],
+        "capabilities": ["send_status"],
+    });
+    rt.work
+        .set_llm_runner_consumer_for_test(runner.consumer_with_store(rt.store.clone()));
+    let ids = ["never-sent", "answered", "uncertain"].map(str::to_owned);
+    seed_prepared_seats(&rt, "ct-ended", &ids, now);
+    // The runner's answer is saved before the attempt moves on to `sent`.
+    save_receipt(
+        &rt,
+        "answered",
+        json!({"state":"active", "run_id":"run-answered"}),
+    );
+    save_receipt(&rt, "uncertain", json!({"state":"unknown"}));
+    rt.store.record_attempt_unknown_send("uncertain").unwrap();
+    rt.store
+        .transition_llm_attempt(
+            "uncertain",
+            prefrontal_core::consult::AttemptTrigger::SendAcknowledged,
+            now,
+        )
+        .unwrap();
+    end_consult(&rt, "ct-ended", now);
+
+    for _ in 0..2 {
+        rt.campaign
+            .run_consult_recovery(rt.owned_campaign_ports())
+            .await;
+        assert_eq!(cancelled_runs(&runner), ["run-answered", "run-uncertain"]);
+    }
+    for (id, stopped) in [
+        ("never-sent", false),
+        ("answered", true),
+        ("uncertain", true),
+    ] {
+        let attempt = rt.store.get_llm_attempt(id).unwrap().unwrap();
+        assert_eq!(attempt.state, LlmAttemptState::Canceled, "{id}");
+        assert_eq!(attempt.cancel_grace_at.is_some(), stopped, "{id}");
+        assert_eq!(
+            prefrontal_campaign::consult::query_items::attempt_error_code(&attempt).as_deref(),
+            Some("parent_terminal"),
+            "{id}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stop_nobody_confirms_holds_up_neither_live_seats_nor_the_stops_behind_it() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let rt = consult_owner_runtime();
+    let now = rt.shared_ctx.clock.now_ms();
+    let reachable = Arc::new(AtomicBool::new(false));
+    let running = Arc::new(AtomicUsize::new(0));
+    let most = Arc::new(AtomicUsize::new(0));
+    let runner = ScriptedBroca::new(Arc::new({
+        let (reachable, running, most) = (reachable.clone(), running.clone(), most.clone());
+        move |_, request| {
+            let (reachable, running, most) = (reachable.clone(), running.clone(), most.clone());
+            Box::pin(async move {
+                let run = request["params"]["run_id"].clone();
+                match request["method"].as_str().unwrap() {
+                    "run.cancel" => {
+                        most.fetch_max(
+                            running.fetch_add(1, Ordering::SeqCst) + 1,
+                            Ordering::SeqCst,
+                        );
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        let stops = run == "run-stop-16" || reachable.load(Ordering::SeqCst);
+                        Ok(json!({"state": if stops { "ack" } else { "not_active" }}))
+                    }
+                    "run.status" => Ok(json!({"state":"active", "run_id":run})),
+                    method => panic!("unexpected call while stopping an ended consult: {method}"),
+                }
+            })
+        }
+    }));
+    rt.work
+        .set_llm_runner_consumer_for_test(runner.consumer_with_store(rt.store.clone()));
+    // One stop more than the queue reads at a time, and only that last one succeeds.
+    let ids: Vec<String> = (0..17).map(|n| format!("stop-{n:02}")).collect();
+    seed_prepared_seats(&rt, "ct-stop-queue", &ids, now);
+    for id in &ids {
+        save_receipt(
+            &rt,
+            id,
+            json!({"state":"active", "run_id":format!("run-{id}")}),
+        );
+    }
+    end_consult(&rt, "ct-stop-queue", now);
+    let stopped = || {
+        ids.iter()
+            .filter(|id| {
+                let attempt = rt.store.get_llm_attempt(id).unwrap().unwrap();
+                attempt.cancel_grace_at.is_some()
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    // The pass that serves live seats ends before the slow stops do.
+    rt.campaign
+        .run_consult_owner_pass(rt.owned_campaign_ports())
+        .await
+        .unwrap();
+    assert!(stopped().is_empty());
+    // The next pass leaves that round alone. All 17 are tried once in it, and none of the
+    // sixteen that failed is tried again before its time.
+    for _ in 0..2 {
+        rt.campaign
+            .run_consult_recovery(rt.owned_campaign_ports())
+            .await;
+        assert_eq!(stopped(), ["stop-16"]);
+        assert_eq!(cancelled_runs(&runner).len(), 17);
+    }
+    assert_eq!(most.load(Ordering::SeqCst), 4);
+    let clock = &rt.shared_ctx.clock;
+    let due = rt
+        .campaign
+        .consult
+        .recovery_deadline(clock.now_ms())
+        .expect("the owner wakes for the next try");
+    assert!((now + 30_000..=clock.now_ms() + 30_000).contains(&due));
+
+    reachable.store(true, Ordering::SeqCst);
+    tokio::time::advance(Duration::from_secs(30)).await;
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+    assert_eq!(stopped(), ids);
+    assert_eq!(cancelled_runs(&runner).len(), 17 + 16);
+}

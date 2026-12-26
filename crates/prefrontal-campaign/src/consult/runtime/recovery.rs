@@ -234,7 +234,8 @@ impl CampaignService {
     }
 
     /// Runs the owner's pass once, for tests that step through recovery without
-    /// its task. Returns the next wake and how much the pass moved.
+    /// its task, and waits for the stops it started. Returns the next wake and how
+    /// much the pass moved.
     #[cfg(any(test, feature = "test-support"))]
     pub async fn run_consult_recovery(
         &self,
@@ -244,6 +245,9 @@ impl CampaignService {
             .consult_owner_pass(ports)
             .await
             .expect("the consult owner reads its clocks");
+        while self.consult.parent_stops_running() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
         (next, moved)
     }
 
@@ -320,7 +324,7 @@ impl CampaignService {
             };
         // Not counted as recovery progress: each attempt is marked once its cancel is
         // sent, so later passes skip it and the sweep never keeps recovery busy.
-        self.cancel_parent_terminal_runs(ports.as_ref(), now).await;
+        self.start_parent_stops(ports.clone(), now);
         let late_verdicts = self.recover_late_verdict_page(ports.as_ref(), now).await;
         // Settled attempts owe routing the outcome of the route it chose for them.
         // Counting only the reports that routing or the outbox took keeps this honest
@@ -868,7 +872,8 @@ impl CampaignService {
         let mut error = row
             .error_json
             .as_deref()
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .map(error_before_parent_end);
         if let Some(error) = error
             .as_mut()
             .and_then(Value::as_object_mut)
@@ -1451,84 +1456,6 @@ impl CampaignService {
         }
     }
 
-    /// Cancel the Broca runs of attempts that a terminalizing or parked consult
-    /// settled straight to `canceled`, or a phase advance retired as `superseded`.
-    /// Phase retirement also retains ambiguous prepared sends. These transactions skip the canceling
-    /// driver, the only path that sends `run.cancel`, so without this sweep such a run
-    /// keeps generating for a consult that can never use it (21 minutes in the OpenCode
-    /// V2 campaign). This cleanup only revisits recently retired attempts.
-    pub async fn cancel_parent_terminal_runs(&self, ports: &dyn CampaignPorts, now: i64) -> usize {
-        const PARENT_TERMINAL_RUN_CANCEL_WINDOW_MS: i64 =
-            prefrontal_core_store::AlfonsoCoreStore::PARENT_TERMINAL_RUN_CANCEL_WINDOW_MS;
-        let attempts = match ports.store().list_parent_terminal_runs_to_cancel(
-            now.saturating_sub(PARENT_TERMINAL_RUN_CANCEL_WINDOW_MS),
-            16,
-        ) {
-            Ok(attempts) if !attempts.is_empty() => attempts,
-            Ok(_) => return 0,
-            Err(error) => {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: parent-terminal run cancel sweep failed: {error}");
-                return 0;
-            }
-        };
-        // Tests drive consult attempts through a probe script with no Broca; the stamp
-        // still records that the sweep reached each attempt.
-        let scripted = self
-            .consult_probe_script
-            .lock()
-            .expect("consult probe script poisoned")
-            .is_some();
-        let mut cancelled = 0;
-        for attempt in attempts {
-            let Some(_guard) = self.consult.claim_drive(&attempt.consult_id) else {
-                continue;
-            };
-            let consumer = if scripted {
-                None
-            } else {
-                let Ok(consumer) = self
-                    .work
-                    .llm_runner_consumer_for_placement(&Self::consult_worker_placement(&attempt))
-                    .await
-                else {
-                    continue;
-                };
-                Some(consumer)
-            };
-            let root = consult_attempt_session_bind(
-                &attempt,
-                &ports
-                    .store()
-                    .get_consult(&attempt.consult_id)
-                    .ok()
-                    .flatten()
-                    .map(|consult| consult.caller_directory)
-                    .unwrap_or_else(|| self.ctx.project_root.to_string_lossy().into_owned()),
-            );
-            if let Some(consumer) = consumer.as_ref() {
-                if cancel_consult_attempt_run(consumer, ports.store().as_ref(), &root, &attempt)
-                    .await
-                    .is_err()
-                {
-                    continue;
-                }
-            }
-            if matches!(
-                ports
-                    .store()
-                    .mark_parent_terminal_run_cancel_sent(&attempt.attempt_id, now),
-                Ok(true)
-            ) {
-                eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] cancelled the run of parent-terminal attempt {} (consult {})",
-                attempt.attempt_id, attempt.consult_id
-            );
-                cancelled += 1;
-            }
-        }
-        cancelled
-    }
-
     pub async fn consult_runtime_drive_canceling_consult_attempt(
         &self,
         ports: Arc<dyn CampaignPorts>,
@@ -1893,6 +1820,16 @@ impl CampaignService {
                 false
             }
         }
+    }
+}
+
+/// The error an attempt already had when its consult ended. Ending the consult puts that
+/// error under `cause`, but what the provider said about the route still holds.
+fn error_before_parent_end(mut error: Value) -> Value {
+    if error["code"] == "parent_terminal" && error["cause"].is_object() {
+        error["cause"].take()
+    } else {
+        error
     }
 }
 

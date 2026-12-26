@@ -3,6 +3,7 @@ mod cancel_grace;
 mod catalog_hold;
 mod late_verdict;
 mod panel_one_fallback;
+mod resume_clocks;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};

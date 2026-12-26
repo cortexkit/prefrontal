@@ -340,6 +340,8 @@ impl AlfonsoCoreStore {
 
     /// Publish all continuation requests and the shifted clocks in one commit.
     /// Recovery cannot see an unpaused attempt without its saved same-session turn.
+    /// Our own waits go on for what was left of them. A time that a provider gave went on
+    /// while the consult was paused, so it stays, and one that has passed is due at once.
     pub fn complete_consult_resume(
         &self,
         pause: &str,
@@ -359,19 +361,26 @@ impl AlfonsoCoreStore {
                   ,cancel_requested_at=NULL,cancel_grace_at=NULL
                   WHERE attempt_id=?1 AND state IN ('prepared','sent','canceling')",params![attempt,marker])?;
             }
-            let waits: Vec<(String,Option<String>,Option<String>)> = tx.prepare(
-                "SELECT attempt_id,error_json,registry_context_json FROM llm_attempt WHERE consult_id=?1 AND state IN ('prepared','sent','canceling')")?
-                .query_map([&id],|row| Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
-            for (attempt,error,context) in waits {
-                tx.execute("UPDATE llm_attempt SET error_json=?2,registry_context_json=?3 WHERE attempt_id=?1",
-                    params![attempt,shift_routing_clock(error,elapsed),shift_routing_clock(context,elapsed)])?;
+            // The question about a provider's limit names the time its retry waits for.
+            let walls: Vec<i64> = tx.prepare(
+                "SELECT CASE WHEN json_valid(silence_policy_json) THEN json_extract(silence_policy_json,'$.waitUntil') END
+                 FROM ask_requests WHERE asker_session_id=?1 AND request_id GLOB 'owner-loop-wall-*'")?
+                .query_map([&id],|row|row.get::<_,Option<i64>>(0))?
+                .filter_map(Result::transpose).collect::<rusqlite::Result<_>>()?;
+            let waits: Vec<(String,Option<String>,Option<String>,i64)> = tx.prepare(
+                "SELECT attempt_id,error_json,registry_context_json,next_action_at FROM llm_attempt WHERE consult_id=?1 AND state IN ('prepared','sent','canceling')")?
+                .query_map([&id],|row| Ok((row.get(0)?,row.get(1)?,row.get(2)?,row.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+            for (attempt,error,context,next) in waits {
+                let provider = if walls.contains(&next) { Some(next) } else { routing_wait_provider_time(error.as_deref(),next) };
+                tx.execute("UPDATE llm_attempt SET error_json=?2,registry_context_json=?3,next_action_at=?4 WHERE attempt_id=?1",
+                    params![attempt,shift_routing_clock(error,elapsed),shift_routing_clock(context,elapsed),resumed_time(next,elapsed,provider)])?;
             }
-            let routing: Option<String> = tx.query_row("SELECT routing_wait_json FROM consult WHERE consult_id=?1",[&id],|row|row.get(0))?;
+            let (routing,retry): (Option<String>,Option<i64>) = tx.query_row("SELECT routing_wait_json,routing_retry_at FROM consult WHERE consult_id=?1",[&id],|row|Ok((row.get(0)?,row.get(1)?)))?;
+            let retry = retry.map(|at| resumed_time(at,elapsed,routing_wait_provider_time(routing.as_deref(),at)));
             tx.execute("UPDATE consult SET routing_wait_json=?2 WHERE consult_id=?1",params![id,shift_routing_clock(routing,elapsed)])?;
-            tx.execute("UPDATE llm_attempt SET next_action_at=next_action_at+?2,
-                 cancel_requested_at=cancel_requested_at+?2,cancel_grace_at=cancel_grace_at+?2
+            tx.execute("UPDATE llm_attempt SET cancel_requested_at=cancel_requested_at+?2,cancel_grace_at=cancel_grace_at+?2
                  WHERE consult_id=?1 AND state IN ('prepared','sent','canceling')",params![id,elapsed])?;
-            tx.execute("UPDATE consult SET updated_at=?2,routing_retry_at=routing_retry_at+?3 WHERE consult_id=?1",params![id,now,elapsed])?;
+            tx.execute("UPDATE consult SET updated_at=?2,routing_retry_at=?3 WHERE consult_id=?1",params![id,now,retry])?;
             tx.execute("UPDATE campaign SET updated_at=?2 WHERE campaign_id=?1",params![id,now])?;
             tx.execute("DELETE FROM consult_stall_notice WHERE consult_id=?1",[&id])?;
             tx.execute("UPDATE consult_pause SET resumed_at=?2 WHERE pause_id=?1",params![pause,now])?;
@@ -418,6 +427,37 @@ impl AlfonsoCoreStore {
     }
 }
 
+/// When something that waited for `at` is due after a pause. `provider` is a time from
+/// outside that ends the wait no matter how long the pause was.
+fn resumed_time(at: i64, elapsed: i64, provider: Option<i64>) -> i64 {
+    let shifted = at.saturating_add(elapsed);
+    provider.map_or(shifted, |provider| shifted.min(provider))
+}
+
+/// The time given by a provider, or by routing on its behalf, that the wait until `at`
+/// counts towards. None when `at` only comes from our own backoff.
+fn provider_time(wait: &serde_json::Value, at: i64) -> Option<i64> {
+    let reset = wait["provider_resets_at_ms"].as_i64();
+    [
+        reset,
+        wait["reading_resets_at_ms"].as_i64(),
+        wait["review_hold"]["routing_expected_at_ms"].as_i64(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|given| *given >= at)
+    .min()
+    .or_else(|| {
+        // The retry of a pinned model adds a short margin to the reset it was given.
+        (reset.is_some() && wait["pinned_route"]["resets_at_ms"].as_i64() == reset).then_some(at)
+    })
+}
+
+fn routing_wait_provider_time(raw: Option<&str>, at: i64) -> Option<i64> {
+    let value: serde_json::Value = serde_json::from_str(raw?).ok()?;
+    provider_time(&value["routingWait"], at)
+}
+
 fn shift_routing_clock(raw: Option<String>, elapsed: i64) -> Option<String> {
     let Some(mut value) = raw
         .as_deref()
@@ -427,11 +467,14 @@ fn shift_routing_clock(raw: Option<String>, elapsed: i64) -> Option<String> {
     };
     let mut changed = false;
     for key in ["routingWait", "routingWaitBudget"] {
-        for field in ["deadline", "retry_at"] {
-            if let Some(at) = value[key][field].as_i64() {
-                value[key][field] = at.saturating_add(elapsed).into();
-                changed = true;
-            }
+        if let Some(at) = value[key]["retry_at"].as_i64() {
+            let provider = provider_time(&value[key], at);
+            value[key]["retry_at"] = resumed_time(at, elapsed, provider).into();
+            changed = true;
+        }
+        if let Some(at) = value[key]["deadline"].as_i64() {
+            value[key]["deadline"] = at.saturating_add(elapsed).into();
+            changed = true;
         }
     }
     if changed {

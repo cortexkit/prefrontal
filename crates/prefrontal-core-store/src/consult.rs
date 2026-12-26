@@ -38,6 +38,7 @@ pub(crate) mod list;
 pub(super) mod merge_reads;
 use evidence_staging::{staged_row, unit_matches_existing};
 mod package_budget;
+mod parent_stop;
 use package_budget::package_budget_omission_json;
 pub(crate) mod partial_member_verdict;
 pub(crate) mod partition_display;
@@ -350,8 +351,12 @@ pub(crate) fn overdue_canceling_attempts_sql() -> String {
 }
 pub(crate) const PARENT_TERMINAL_CANCEL_SUFFIX: &str = "INDEXED BY llm_attempt_parent_cancel_idx
     WHERE cancel_grace_at IS NULL AND settled_at>=?1
-      AND ((state='canceled' AND sent_at IS NOT NULL
-            AND json_extract(error_json,'$.code') IN ('parent_terminal','parent_parked'))
+      AND ((state='canceled'
+            AND CASE WHEN json_valid(error_json)
+                     THEN json_extract(error_json,'$.code') END IN ('parent_terminal','parent_parked')
+            AND (sent_at IS NOT NULL
+                 OR CASE WHEN json_valid(registry_context_json)
+                         THEN json_extract(registry_context_json,'$.brocaSend.sendId')=send_id END))
         OR (state='superseded' AND json_extract(error_json,'$.phase_advanced')=1))
     ORDER BY settled_at, attempt_id LIMIT ?2";
 
@@ -642,7 +647,8 @@ pub(crate) fn finish_consult_pauses_and_asks_tx(
 /// it (state -> `canceled`, terminal reason `parent_terminal`). A terminal consult can never
 /// harvest the attempt's output, so the grace-probe lane has nothing left to prove; without
 /// this fence such rows would sit canceling forever while their probe_attempts
-/// kept growing. Returns the settled attempt ids so the caller logs them after commit.
+/// kept growing. An error the attempt already had moves under `cause`.
+/// Returns the settled attempt ids so the caller logs them after commit.
 pub(crate) fn settle_canceling_attempts_parent_terminal_tx(
     tx: &rusqlite::Transaction<'_>,
     consult_id: &str,
@@ -669,14 +675,8 @@ pub(crate) fn settle_canceling_attempts_parent_terminal_tx(
     if attempt_ids.is_empty() {
         return Ok(attempt_ids);
     }
-    let error_json = serde_json::json!({"code": "parent_terminal"}).to_string();
     for attempt_id in &attempt_ids {
-        tx.execute(
-            "UPDATE llm_attempt SET state='canceled',error_json=COALESCE(error_json,?3),
-              settled_at=?2,next_action_at=?2
-              WHERE attempt_id=?1 AND state='canceling'",
-            params![attempt_id, now, error_json],
-        )?;
+        tx.execute(parent_stop::SETTLE_SQL, params![attempt_id, now])?;
         tx.execute(
             "UPDATE evidence_staging SET retired_at=?2 WHERE attempt_id=?1 AND retired_at IS NULL",
             params![attempt_id, now],

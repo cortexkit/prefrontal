@@ -89,10 +89,12 @@ impl Consult {
                 recovery.deadlines.len()
                     + recovery.drive_retries.len()
                     + recovery.route_reports.len()
+                    + recovery.parent_stops.len()
                     + recovery.last_claim_skip.len(),
                 recovery.deadlines.held_bytes(meter)
                     + recovery.drive_retries.held_bytes(meter)
                     + recovery.route_reports.held_bytes(meter)
+                    + recovery.parent_stops.held_bytes(meter)
                     + recovery.last_claim_skip.held_bytes(meter)
                     + recovery.blocked_claims.held_bytes(meter),
             )
@@ -111,6 +113,12 @@ struct RecoveryInputs {
     /// times in a row, and when the next try is due. Kept in memory only; after a
     /// restart each listed report is tried once more before backing off again.
     route_reports: HashMap<String, RouteReportRetry>,
+    /// Stops of an ended consult's runs that the runner didn't confirm, by attempt id.
+    /// Kept in memory only: after a restart each one is tried again at once.
+    parent_stops: HashMap<String, ParentStopWait>,
+    /// Set while a round of such stops runs. True once the consult owner has to look
+    /// again when it ends.
+    parent_stop_round: Option<bool>,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -125,6 +133,36 @@ struct RouteReportRetry {
     next_at: i64,
 }
 prefrontal_core::held_bytes!(none: RouteReportRetry);
+
+const PARENT_STOP_RETRY_MS: i64 = 30_000;
+const PARENT_STOP_RETRY_MAX_MS: i64 = 10 * 60 * 1000;
+
+struct ParentStopWait {
+    failures: u32,
+    next_at: i64,
+}
+prefrontal_core::held_bytes!(none: ParentStopWait);
+
+/// Held while one round stops the runs of ended consults.
+pub(super) struct ParentStopRound {
+    recovery: Arc<Mutex<RecoveryInputs>>,
+}
+
+impl Drop for ParentStopRound {
+    fn drop(&mut self) {
+        let wake = {
+            let mut inputs = self
+                .recovery
+                .lock()
+                .expect("consult recovery inputs poisoned");
+            let look_again = inputs.parent_stop_round.take().unwrap_or(false);
+            look_again.then(|| inputs.wake.clone()).flatten()
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+}
 
 pub struct ConsultInflightGuard {
     guard: Option<CoreDriveGuard>,
@@ -305,6 +343,7 @@ impl Consult {
             .copied()
             .chain(inputs.drive_retries.values().map(|retry| retry.until))
             .chain(inputs.route_reports.values().map(|retry| retry.next_at))
+            .chain(inputs.parent_stops.values().map(|wait| wait.next_at))
             .filter(|at| *at > now)
             .min();
         drop(inputs);
@@ -317,6 +356,84 @@ impl Consult {
             .filter(|at| *at > now)
             .min();
         holds.into_iter().chain(cooldown).min()
+    }
+
+    /// Begin a round of stops. While another one runs there is none to begin, but its end
+    /// wakes the consult owner, because it may have read the queue before the newest rows.
+    pub(super) fn begin_parent_stops(&self) -> Option<ParentStopRound> {
+        let mut inputs = self
+            .recovery
+            .lock()
+            .expect("consult recovery inputs poisoned");
+        if let Some(look_again) = inputs.parent_stop_round.as_mut() {
+            *look_again = true;
+            return None;
+        }
+        inputs.parent_stop_round = Some(false);
+        Some(ParentStopRound {
+            recovery: Arc::clone(&self.recovery),
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn parent_stops_running(&self) -> bool {
+        self.recovery
+            .lock()
+            .expect("consult recovery inputs poisoned")
+            .parent_stop_round
+            .is_some()
+    }
+
+    /// The stops that wait for their own next time after `now`.
+    pub(super) fn held_parent_stops(&self, now: i64) -> HashSet<String> {
+        self.recovery
+            .lock()
+            .expect("consult recovery inputs poisoned")
+            .parent_stops
+            .iter()
+            .filter(|(_, wait)| wait.next_at > now)
+            .map(|(attempt_id, _)| attempt_id.clone())
+            .collect()
+    }
+
+    /// Record that a stop wasn't confirmed: it is due again after 30 s, then after twice
+    /// as long each time, up to 10 minutes.
+    pub(super) fn defer_parent_stop(&self, attempt_id: &str, now: i64) {
+        let mut inputs = self
+            .recovery
+            .lock()
+            .expect("consult recovery inputs poisoned");
+        let wait = inputs
+            .parent_stops
+            .entry(attempt_id.to_owned())
+            .or_insert(ParentStopWait {
+                failures: 0,
+                next_at: now,
+            });
+        let delay = PARENT_STOP_RETRY_MS << wait.failures.min(5);
+        wait.failures = wait.failures.saturating_add(1);
+        wait.next_at = now.saturating_add(delay.min(PARENT_STOP_RETRY_MAX_MS));
+        // The owner worked out its next wake without this one.
+        if let Some(look_again) = inputs.parent_stop_round.as_mut() {
+            *look_again = true;
+        }
+    }
+
+    pub(super) fn clear_parent_stop(&self, attempt_id: &str) {
+        self.recovery
+            .lock()
+            .expect("consult recovery inputs poisoned")
+            .parent_stops
+            .remove(attempt_id);
+    }
+
+    /// Keep waits only for the stops still owed.
+    pub(super) fn retain_parent_stops(&self, owed: &HashSet<&str>) {
+        self.recovery
+            .lock()
+            .expect("consult recovery inputs poisoned")
+            .parent_stops
+            .retain(|attempt_id, _| owed.contains(attempt_id.as_str()));
     }
 
     pub fn has_drive_retry(&self, consult_id: &str) -> bool {

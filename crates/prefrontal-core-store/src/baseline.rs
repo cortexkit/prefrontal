@@ -103,10 +103,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "consult",
-        &[Migration {
-            version: 107,
-            statements: include_str!("../migrations/898_switched_head_consults.sql"),
-        }],
+        &[
+            Migration {
+                version: 107,
+                statements: include_str!("../migrations/898_switched_head_consults.sql"),
+            },
+            Migration {
+                version: 108,
+                statements: include_str!("../migrations/930_parent_ended_stop_queue.sql"),
+            },
+        ],
     ),
     (
         "runner_head",
