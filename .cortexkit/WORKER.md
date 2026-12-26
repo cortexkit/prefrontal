@@ -73,7 +73,7 @@ The head's batch gates. Run one only when your brief names it.
 - TypeScript typecheck: `bun run typecheck` (checks `script/` against `script/tsconfig.json`). Ran when: exit 0 and no `error TS` in the output.
 - TypeScript tests: `bun test`. Ran when: it prints `N pass` with N > 0 and `0 fail`.
 - Census: `python3 -m unittest scripts/tests/test_census_drift.py` then `python3 scripts/census-drift.py`. The census is computed in memory; do not regenerate or commit a snapshot. New SQL `*_directory` spellings need a decision in `scripts/census-drift.py`: add the spelling to `SQL_IDENTITY_COLUMNS` as identity, or to `SQL_RETAINED_PATH_COLUMNS` with a one-line reason. Ordinary Rust/TypeScript tokens and file moves require no policy edit. Optional diagnostic artifact: `python3 scripts/census/generate_cutover_census.py --output /tmp/cutover-census.json` (never a gate input). Ran when: unittest prints `Ran N tests` with N > 0 and `OK`, and the last gate line starts with `census-drift: ok`.
-- Harness boundary: `python3 scripts/harness-boundary.py`. Ran when: the last line reports `0 failed checks`.
+- Harness boundary: `python3 scripts/harness-boundary.py`. It compiles the core crate, so run it on the build server like any other build, never on the Mac. Ran when: the last line reports `0 failed checks`.
 - Test scratch: `python3 scripts/test-scratch.py`. Ran when: it prints `test scratch root: all test constructors use the shared root`.
 - Orientation docs: `python3 scripts/orientation-docs.py`. Ran when: unittest prints `Ran N tests` with N > 0 and `OK`.
 
