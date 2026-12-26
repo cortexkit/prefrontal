@@ -144,6 +144,11 @@ differ by one ASCII byte in a YAML comment.
 | `valid-skills-only` | — |
 | `valid-third-party` | — |
 
+The samples check the format. For now the public registry also refuses every
+version with an `mcp.json` that doesn't come from the scope `cortexkit`
+(`400 plugin_connector_publisher`), so it would refuse `valid-third-party` and
+`valid-email-tools`, which are right as a format.
+
 ## r5: Email tool declarations
 
 `valid-email-tools` has three Gmail-like tools: `send_message` declares
