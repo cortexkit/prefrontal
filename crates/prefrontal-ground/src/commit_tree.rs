@@ -22,6 +22,9 @@ const READ_TIMEOUT: Duration = Duration::from_secs(600);
 pub struct CommitEntry {
     mode: String,
     object: String,
+    /// The path as Git spells it. The spelling that was asked for can differ, for example in
+    /// how it composes an accented character.
+    path: String,
 }
 
 impl CommitEntry {
@@ -41,7 +44,24 @@ fn is_plain(path: &str) -> bool {
     path.bytes()
         .all(|byte| byte == b' ' || byte.is_ascii_graphic() && byte != b'\\')
         && !path.starts_with(' ')
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && is_direct(path)
+}
+
+fn is_direct(path: &str) -> bool {
+    path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// Whether one `git cat-file --batch` can read this file along with others. Each request is a
+/// line with the object, white space and Git's own spelling of the path, which selects the
+/// filters.
+///
+/// A path like `a/../b` can be looked up, but Git refuses to read it. That has to stay so,
+/// because evidence is stored under the path that was asked for.
+fn fits_a_batch(asked: &str, entry: &CommitEntry) -> bool {
+    is_direct(asked)
+        && !(cfg!(windows) && asked.contains('\\'))
+        && !entry.path.starts_with(' ')
+        && !entry.path.contains(char::is_control)
 }
 
 fn git(repo_root: &Path, operation: &str) -> Result<Command, String> {
@@ -59,7 +79,7 @@ fn list(
     commit: &str,
     paths: &[&str],
     parents: bool,
-) -> Result<Vec<(String, CommitEntry)>, String> {
+) -> Result<Vec<CommitEntry>, String> {
     let mut command = git(repo_root, "ls-tree")?;
     command.arg("-z");
     if parents {
@@ -78,9 +98,11 @@ fn list(
         .filter_map(|entry| {
             let (details, path) = entry.split_once('\t')?;
             let mut details = details.split(' ');
-            let mode = details.next()?.to_string();
-            let object = details.nth(1)?.to_string();
-            Some((path.to_string(), CommitEntry { mode, object }))
+            Some(CommitEntry {
+                mode: details.next()?.to_string(),
+                object: details.nth(1)?.to_string(),
+                path: path.to_string(),
+            })
         })
         .collect())
 }
@@ -113,8 +135,12 @@ pub fn find_entries<'a>(
         let (batch, later) = rest.split_at(count);
         rest = later;
         // A folder that is asked for together with a file in it is only listed as a parent.
-        let listed = list(repo_root, commit, batch, true)
-            .map(|entries| entries.into_iter().collect::<BTreeMap<_, _>>());
+        let listed = list(repo_root, commit, batch, true).map(|entries| {
+            entries
+                .into_iter()
+                .map(|entry| (entry.path.clone(), entry))
+                .collect::<BTreeMap<_, _>>()
+        });
         for path in batch {
             let entry = match &listed {
                 Ok(entries) => Ok(entries.get(*path).cloned()),
@@ -125,7 +151,7 @@ pub fn find_entries<'a>(
     }
     for path in other {
         let entry = list(repo_root, commit, &[path], false).map(|entries| {
-            let (_, mut entry) = entries.into_iter().next()?;
+            let mut entry = entries.into_iter().next()?;
             if path.ends_with('/') {
                 // Git lists what is in the folder instead of the folder.
                 entry.mode = "040000".into();
@@ -156,15 +182,20 @@ pub fn read_files(
     files: &[(String, CommitEntry)],
     mut read: impl FnMut(usize, FilePiece<'_>),
 ) {
-    let (plain, other): (Vec<usize>, Vec<usize>) =
-        (0..files.len()).partition(|index| is_plain(&files[*index].0));
-    let mut rest = plain.as_slice();
+    let (together, alone): (Vec<usize>, Vec<usize>) = (0..files.len()).partition(|index| {
+        let (path, entry) = &files[*index];
+        fits_a_batch(path, entry)
+    });
+    let mut rest = together.as_slice();
     while !rest.is_empty() {
         let mut reader = BatchReader::new(rest);
         let mut input = String::new();
         for index in rest {
-            let (path, entry) = &files[*index];
-            input.push_str(&format!("{} {path}\n{}\n", entry.object, reader.end_name));
+            let entry = &files[*index].1;
+            input.push_str(&format!(
+                "{} {}\n{}\n",
+                entry.object, entry.path, reader.end_name
+            ));
         }
         let run = git(repo_root, "cat-file").and_then(|mut command| {
             command.args(["--batch", "--filters"]);
@@ -192,7 +223,9 @@ pub fn read_files(
             break;
         }
     }
-    for index in other {
+    for index in alone {
+        #[cfg(test)]
+        tests::GIT_RUNS.with(|runs| runs.set(runs.get() + 2));
         let bytes = crate::worktree::repository_tree_file_bytes(
             &repo_root.to_string_lossy(),
             commit,
