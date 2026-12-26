@@ -198,10 +198,11 @@ pub(crate) fn resume_unfinished(state: &CoreState) {
                     Ok((
                         opens,
                         store.open_quick_session_changes(None)?,
+                        store.quick_sessions_with_taken_change()?,
                         store.pending_quick_session_deletes()?,
                     ))
                 });
-                let (opens, changes, deletes) = match pending {
+                let (opens, changes, changed, deletes) = match pending {
                     Ok(pending) => pending,
                     Err(error) => {
                         store_error(error);
@@ -221,7 +222,18 @@ pub(crate) fn resume_unfinished(state: &CoreState) {
                     let manager = manager.clone();
                     tasks.spawn(async move {
                         let port = QuickRuntime(&manager);
-                        service.follow_change(&change.session_id, &port).await;
+                        service
+                            .follow_inherited_change(&change.session_id, &port)
+                            .await;
+                    });
+                }
+                for id in changed {
+                    let service = Arc::clone(&service);
+                    let manager = manager.clone();
+                    tasks.spawn(async move {
+                        service
+                            .check_changed_model(&id, &QuickRuntime(&manager))
+                            .await;
                     });
                 }
                 for (key, id, step) in deletes {

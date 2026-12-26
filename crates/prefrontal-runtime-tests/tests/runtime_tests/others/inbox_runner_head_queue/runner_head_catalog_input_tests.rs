@@ -299,9 +299,9 @@ async fn unknown_send_repeats_same_id_once_and_late_original_settles_without_tru
     let f = Fixture::new(true);
     let runner = Arc::new(Runner::default());
     let (adapter, _, trust, _) = compose(&f, runner.clone());
-    let adapter = adapter.with_recovery_cutoff(Some(6));
     let item = f.notice("late-original");
     let attempt = f.freeze_unreturned(&[item.clone()]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
     runner
         .statuses
         .lock()
@@ -712,9 +712,9 @@ async fn a_lost_send_is_repeated_again_after_a_temporary_refusal_of_its_repeat()
     let f = Fixture::new(true);
     let runner = Arc::new(Runner::default());
     let (adapter, _, _, clock) = compose(&f, runner.clone());
-    let adapter = adapter.with_recovery_cutoff(Some(6));
     let item = f.notice("lost-send");
     f.freeze_unreturned(&[item.clone()]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
     runner
         .statuses
         .lock()
@@ -748,9 +748,9 @@ async fn a_lost_send_held_by_sleep_is_repeated_when_the_head_wakes() {
     let f = Fixture::new(true);
     let runner = Arc::new(Runner::default());
     let (adapter, _, _, clock) = compose(&f, runner.clone());
-    let adapter = adapter.with_recovery_cutoff(Some(6));
     let item = f.notice("lost-before-sleep");
     f.freeze_unreturned(&[item.clone()]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
     let sleep = DndLayerKey::UserAgent("head".into());
     let wake = START + 2 * UNCONFIRMED_BOUND_MS;
     f.store
@@ -794,8 +794,8 @@ async fn a_lost_send_held_by_sleep_beside_an_earlier_episode_is_repeated_on_wake
     let f = Fixture::new(true);
     let runner = Arc::new(Runner::default());
     let (adapter, _, _, clock) = compose(&f, runner.clone());
-    let adapter = adapter.with_recovery_cutoff(Some(6));
     let earlier = f.freeze_unreturned(&[f.notice("earlier")]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
     runner.statuses.lock().unwrap().extend([
         no_record(),
         Ok(Some(json!({"state":"active", "run_id":"earlier-run",
@@ -822,6 +822,7 @@ async fn a_lost_send_held_by_sleep_beside_an_earlier_episode_is_repeated_on_wake
 
     let item = f.notice("lost-before-sleep");
     f.freeze_unreturned(&[item.clone()]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
     let sleep = DndLayerKey::UserAgent("head".into());
     let wake = START + 2 * UNCONFIRMED_BOUND_MS;
     f.store
@@ -866,9 +867,9 @@ async fn an_account_limit_on_a_repeat_does_not_use_up_its_hour() {
     let f = Fixture::new(true);
     let runner = Arc::new(Runner::default());
     let (adapter, _, _, clock) = compose(&f, runner.clone());
-    let adapter = adapter.with_recovery_cutoff(Some(6));
     let item = f.notice("lost-during-a-limit");
     f.freeze_unreturned(&[item.clone()]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
     let limited = |until: i64| {
         ErrorBody::new("account_limit_exhausted", "").with_detail(json!({"resets_at_ms": until}))
     };

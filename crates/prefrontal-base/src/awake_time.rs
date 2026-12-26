@@ -6,6 +6,7 @@
 //! Linux, but goes on on Windows. A timer that runs all the time can, by the gaps between its
 //! passes.
 
+use crate::routing_wait::{RoutingWait, ROUTING_OUTAGE, ROUTING_OUTAGE_LIMIT_MS};
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core_store::{change_feed::COMPUTER_SLEEPS_KEY, AlfonsoCoreStore};
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,20 @@ impl AwakeTime {
         }
     }
 
+    /// Call once when core starts. A store without a last pass comes from a version that didn't
+    /// keep one, so nobody knows since when core was stopped. All time since the last known sleep
+    /// then counts as sleep, because a limit may be a little longer but must not end early.
+    pub fn note_start(&self, store: &AlfonsoCoreStore, now: i64) {
+        {
+            let mut state = self.state();
+            if state.last_pass.is_some() {
+                return;
+            }
+            state.last_pass = Some(state.sleeps.last().map_or(0, |(_, woke)| *woke));
+        }
+        self.note_pass(store, now);
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("awake time poisoned")
     }
@@ -130,6 +145,21 @@ impl AwakeTime {
             .map(|(from, to)| (to.min(now) - from.max(since)).max(0))
             .sum();
         now.saturating_sub(since) - slept
+    }
+
+    /// `now`, but without the time that the computer slept since `since`.
+    pub fn clock_since(&self, since: i64, now: i64) -> i64 {
+        since.saturating_add(self.awake_between(since, now))
+    }
+
+    /// [`Self::clock_since`] the start of the outage of Routing that `wait` waits for. The wait's
+    /// deadline is on this clock: nobody could ask Routing during the sleep, so nothing may fail
+    /// right after it.
+    pub fn outage_clock(&self, wait: &RoutingWait, now: i64) -> i64 {
+        if wait.reason != ROUTING_OUTAGE {
+            return now;
+        }
+        self.clock_since(wait.deadline.saturating_sub(ROUTING_OUTAGE_LIMIT_MS), now)
     }
 }
 
@@ -202,6 +232,34 @@ mod tests {
             AwakeTime::load(&store).sleeps(T + 9 * HOUR),
             [(T, T + HOUR)]
         );
+    }
+
+    /// A version without the last pass left a limit that started one minute before it stopped.
+    #[test]
+    fn the_first_start_without_a_last_pass_counts_the_gap_as_sleep() {
+        let started = T + 20 * MINUTE;
+        for (name, sleeps) in [("none", None), ("list", Some([[T - 9 * HOUR, T - HOUR]]))] {
+            let scratch = ScratchDir::new(&format!("awake-time-first-{name}"));
+            let store = store(&scratch);
+            if let Some(sleeps) = sleeps {
+                let list = serde_json::json!(sleeps).to_string();
+                store
+                    .save_module_config(COMPUTER_SLEEPS_KEY, &list, T)
+                    .unwrap();
+            }
+            let awake = AwakeTime::load(&store);
+            awake.note_start(&store, started);
+            for awake in [&awake, &AwakeTime::load(&store)] {
+                assert_eq!(awake.awake_between(T, started + MINUTE), MINUTE, "{name}");
+            }
+            // With a last pass a later start leaves the measured gap as it is.
+            let next = AwakeTime::load(&store);
+            next.note_start(&store, started + 2 * MINUTE);
+            assert_eq!(
+                next.awake_between(started, started + 2 * MINUTE),
+                2 * MINUTE
+            );
+        }
     }
 
     /// The passes over the inbox and the reviews run again after a change of the settings, which

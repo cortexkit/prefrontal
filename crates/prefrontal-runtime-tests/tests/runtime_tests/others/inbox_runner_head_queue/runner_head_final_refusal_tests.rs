@@ -185,7 +185,7 @@ async fn direct_runner_outcome_cannot_be_separated_from_its_return_stamp() {
             }
 
             let restarted = RunnerHeadAdapter::new(f.store.clone(), sender.clone())
-                .with_recovery_cutoff(Some(11));
+                .with_recovered_sends(f.open_sends());
             restarted.recover_unreturned(11).await.unwrap();
             restarted.reconcile_queued(11).await.unwrap();
             let attempt = f.store.inbox_attempt(&attempt.attempt_id).unwrap().unwrap();
@@ -236,7 +236,7 @@ async fn broca_routing_refusal_error_frame_and_recovery_keep_inbox_items_pending
                     let first = f.freeze_unreturned(&[item.clone(), other.clone()]);
                     f.adapter
                         .clone()
-                        .with_recovery_cutoff(Some(9))
+                        .with_recovered_sends(f.open_sends())
                         .recover_unreturned(10)
                         .await
                         .unwrap();

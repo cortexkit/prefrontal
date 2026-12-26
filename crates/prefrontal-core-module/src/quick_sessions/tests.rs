@@ -34,6 +34,8 @@ struct Fixture {
     change_answers: Mutex<std::collections::VecDeque<Result<Value, subc_client_rs::CallError>>>,
     /// What the runner says became of a change, one for each time it's asked.
     change_fates: Mutex<std::collections::VecDeque<ChangeFate>>,
+    /// The model of the runner's session, and the number of its last change.
+    runner_model: Mutex<Option<(u64, ModelRef)>>,
     /// How many milliseconds have passed since `NOW`.
     passed_ms: std::sync::atomic::AtomicI64,
     picked_unavailable: std::sync::atomic::AtomicBool,
@@ -399,7 +401,19 @@ impl SessionPort for Fixture {
         live::read_change(row, &params["generation"], answer)
     }
 
-    async fn change_fate(&self, _: &StoredSession, _: u64) -> ChangeFate {
+    async fn session_model(&self, _: &StoredSession) -> Option<ModelRef> {
+        let model = self.runner_model.lock().unwrap().clone();
+        model.map(|(_, model)| model)
+    }
+
+    async fn change_fate(&self, _: &StoredSession, generation: u64) -> ChangeFate {
+        if let Some((accepted, model)) = self.runner_model.lock().unwrap().clone() {
+            return if accepted >= generation {
+                ChangeFate::Taken(model)
+            } else {
+                ChangeFate::NotTaken
+            };
+        }
         let fate = self.change_fates.lock().unwrap().pop_front();
         fate.unwrap_or(ChangeFate::Unknown)
     }

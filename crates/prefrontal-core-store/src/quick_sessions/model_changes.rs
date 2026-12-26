@@ -42,6 +42,25 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The sessions whose newest plan replaced another one and reached the runner.
+    /// An earlier version saved the new model in a write of its own after that, so
+    /// a stop in between left the old model in the row.
+    pub fn quick_sessions_with_taken_change(&self) -> Result<Vec<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare(
+                "SELECT s.id
+                   FROM quick_sessions s JOIN session_description d ON d.scope_ref=s.scope
+                  WHERE s.opened=1 AND s.delete_step=0
+                    AND d.replaced_at_ms IS NULL AND d.ended_at_ms IS NULL
+                    AND d.applied_at_ms>=d.recorded_at_ms
+                    AND EXISTS (SELECT 1 FROM session_description other
+                                 WHERE other.scope_ref=d.scope_ref AND other.plan_id<>d.plan_id)",
+            )?
+            .query_map([], |row| row.get(0))?
+            .collect()
+        })
+    }
+
     /// The runner took the plan `plan_id` of the session `row`. With
     /// `new_model`, save the model that `row` names now. The version is for the
     /// notice of `session.watch`; `None` when no model was saved.

@@ -61,13 +61,63 @@ pub(super) fn resolve(conn: &Connection, record: &HubRoomRecord) -> rusqlite::Re
     let (seq, id) = sent(record);
     // Builds before event ids were added send only the number.
     let Some(id) = id else {
-        return Ok(Target::At(seq));
+        return Ok(match &record.payload {
+            HubRoomPayload::Read { n, .. } if counts_differ(conn, &record.room_id, *n)? => {
+                Target::Unknown
+            }
+            _ => Target::At(seq),
+        });
     };
     let here: Option<i64> = conn
         .prepare_cached("SELECT seq FROM room_events WHERE room_id=?1 AND event_id=?2")?
         .query_row(params![record.room_id, id], |row| row.get(0))
         .optional()?;
     Ok(here.map_or(Target::Unknown, |seq| Target::At(Some(seq))))
+}
+
+/// Whether this computer knows that the record's author numbers the room
+/// differently, so that a read mark at the author's number `n` could take a
+/// message here as read that nobody has seen. It knows by an earlier record, or
+/// because it has no event `n`: the author had it when the mark was written, and
+/// the hub delivers every event before the mark.
+fn counts_differ(conn: &Connection, room_id: &str, n: i64) -> rusqlite::Result<bool> {
+    let noted: Option<bool> = conn
+        .prepare_cached("SELECT numbering_json IS NOT NULL FROM room_hub_subject WHERE room_id=?1")?
+        .query_row([room_id], |row| row.get(0))
+        .optional()?;
+    Ok(noted.unwrap_or(false) || n > head_seq(conn, room_id)?)
+}
+
+/// Give a queued record of this computer the event id of its target, if an older
+/// build queued it with the number only. The number still names the same event
+/// here unless this computer's copy of the room was ever rebuilt, and then the
+/// record stays as it is.
+pub(crate) fn name_queued_target(
+    conn: &Connection,
+    record: &mut HubRoomRecord,
+) -> rusqlite::Result<()> {
+    let room_id = record.room_id.as_str();
+    if record.reseed.is_some() || !matches!(sent(record), (Some(_), None)) {
+        return Ok(());
+    }
+    let rebuilt: bool = conn
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM room_hub_repair WHERE room_id=?1)")?
+        .query_row([room_id], |row| row.get(0))?;
+    if rebuilt {
+        return Ok(());
+    }
+    let id = event_id(conn, room_id, sent(record).0)?;
+    match &mut record.payload {
+        HubRoomPayload::Post { reply_event_id, .. } => *reply_event_id = id,
+        HubRoomPayload::Read { event_id, .. } => *event_id = id,
+        HubRoomPayload::State { command } => {
+            if let HubRoomCommand::Signal { event_id, .. } = command.as_mut() {
+                *event_id = id;
+            }
+        }
+        HubRoomPayload::History { .. } => {}
+    }
+    Ok(())
 }
 
 /// Remember that the record's author numbers the room differently, so that

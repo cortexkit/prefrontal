@@ -522,20 +522,23 @@ impl SessionPort for QuickRuntime<'_> {
     }
 
     async fn change_fate(&self, row: &StoredSession, generation: u64) -> ChangeFate {
-        use cortexkit_role_llm_runner::ops::{SESSION_BASELINE, SESSION_HEAD};
-        let ask = |method: &str| json!({"method":method,"params":{}});
-        let baseline = self
-            .call(row, &row.runner, ask(SESSION_BASELINE), true, false)
-            .await;
+        use cortexkit_role_llm_runner::ops::SESSION_BASELINE;
+        let ask = json!({"method":SESSION_BASELINE,"params":{}});
+        let baseline = self.call(row, &row.runner, ask, true, false).await;
         match lost_changes::read_accepted(baseline, generation) {
             Some(true) => {}
             Some(false) => return ChangeFate::NotTaken,
             None => return ChangeFate::Unknown,
         }
-        let head = self
-            .call(row, &row.runner, ask(SESSION_HEAD), true, false)
-            .await;
-        lost_changes::read_model(head).map_or(ChangeFate::Unknown, ChangeFate::Taken)
+        self.session_model(row)
+            .await
+            .map_or(ChangeFate::Unknown, ChangeFate::Taken)
+    }
+
+    async fn session_model(&self, row: &StoredSession) -> Option<ModelRef> {
+        use cortexkit_role_llm_runner::ops::SESSION_HEAD;
+        let ask = json!({"method":SESSION_HEAD,"params":{}});
+        lost_changes::read_model(self.call(row, &row.runner, ask, true, false).await)
     }
 
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody> {

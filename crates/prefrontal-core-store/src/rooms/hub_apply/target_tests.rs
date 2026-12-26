@@ -261,6 +261,74 @@ fn a_record_of_an_older_build_is_applied_by_its_number() {
     assert_eq!(pair.second.difference(), None);
 }
 
+/// An older build's mark says 3, and the message with that number here isn't the
+/// one that the person read.
+#[test]
+fn a_read_mark_with_only_a_number_moves_nothing_where_the_numbers_are_known_to_differ() {
+    for noted in [false, true] {
+        let mut pair = Pair::new("numbers-older-read");
+        if noted {
+            // A record with an event id shows the difference, and the message
+            // with the number 3 is there when the mark arrives.
+            pair.first.react(3, NOW + 2_000);
+            pair.publish_first(|_| {});
+            assert!(pair.second.difference().is_some());
+        }
+        pair.first.store.mark_room_read(ROOM, 3).unwrap();
+        pair.publish_first(|record| {
+            if let HubRoomPayload::Read { event_id, .. } = &mut record.payload {
+                *event_id = None;
+            }
+        });
+        assert_eq!(pair.first.read_through(), 3);
+        assert_eq!(pair.second.read_through(), 0, "noted: {noted}");
+    }
+}
+
+/// A build without event ids queued the records before the update.
+#[test]
+fn a_queued_record_gets_the_event_id_of_its_target_before_it_is_sent() {
+    let strip = "UPDATE bus_outbox SET payload_json=json_remove(payload_json,
+        '$.payload.event_id','$.payload.reply_event_id','$.payload.command.event_id')
+        WHERE family='hub_room' AND published_at IS NULL";
+    let mut pair = Pair::new("numbers-queued");
+    pair.first.post("Reply", Some(3), NOW + 2_000);
+    pair.first.react(3, NOW + 3_000);
+    pair.first.store.mark_room_read(ROOM, 3).unwrap();
+    pair.first
+        .store
+        .with_conn(|conn| {
+            assert_eq!(conn.execute(strip, [])?, 3);
+            Ok(())
+        })
+        .unwrap();
+    pair.publish_first(|_| {});
+    assert_eq!(targets(&pair.second, 3), (json!(2), json!(2)));
+    assert_eq!(pair.second.read_through(), 2);
+
+    // After a rebuild the number can name another event than the record meant.
+    pair.first.store.mark_room_read(ROOM, 4).unwrap();
+    pair.first
+        .store
+        .with_conn(|conn| {
+            conn.execute(strip, [])?;
+            conn.execute(
+                "INSERT INTO room_hub_repair(room_id,title,origin_box,generation,active)
+                 VALUES(?1,'Numbers','',1,0)",
+                [ROOM],
+            )
+        })
+        .unwrap();
+    let entry = pair.first.store.hub_room_outbox_head(NOW).unwrap().unwrap();
+    assert!(matches!(
+        entry.record.payload,
+        HubRoomPayload::Read {
+            n: 4,
+            event_id: None
+        }
+    ));
+}
+
 #[test]
 fn a_reply_loads_its_parent_under_the_number_here() {
     let mut pair = Pair::new("numbers-history");

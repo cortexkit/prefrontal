@@ -173,7 +173,22 @@ async fn mason_launch_routing_outage_fails_at_the_fifteen_minute_ceiling() {
     let failed = task(&rt);
     assert!(failed.finalized_at.is_some());
     assert!(failed.last_error.unwrap().contains("disconnected"));
-    assert_eq!(script.steps.lock().unwrap().len(), 1, "no call after the deadline");
+    assert!(script.steps.lock().unwrap().is_empty(), "one last call at the deadline");
+}
+
+/// Core can be stopped when the time runs out, and Routing can be back when it starts again.
+#[tokio::test]
+async fn mason_launch_past_the_ceiling_starts_when_routing_answers_the_last_question() {
+    let (rt, script, _) = launch([Step::SelectDisconnected, Step::Selected]).await;
+    let held = task(&rt);
+    let deadline = wait(&held)["deadline"].as_i64().unwrap();
+    assert!(rt
+        .work
+        .reprobe_account_launch(rt.work_context().ports, &held, deadline + 5 * 60_000)
+        .await
+        .is_some());
+    assert!(script.steps.lock().unwrap().is_empty());
+    assert!(task(&rt).finalized_at.is_none());
 }
 
 #[tokio::test]

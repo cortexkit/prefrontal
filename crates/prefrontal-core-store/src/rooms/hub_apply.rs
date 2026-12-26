@@ -10,7 +10,7 @@ use target::Target;
 pub(crate) mod moved_head;
 #[cfg(test)]
 mod replay_vector_tests;
-pub(super) mod target;
+pub(crate) mod target;
 #[cfg(test)]
 mod target_tests;
 #[cfg(test)]

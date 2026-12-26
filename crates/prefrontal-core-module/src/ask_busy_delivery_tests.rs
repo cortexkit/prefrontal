@@ -69,7 +69,7 @@ fn quiet_runner_head_recovery_reads_candidates_once_per_pass() {
         .unwrap();
     let rt = executor.block_on(async { enqueue_operation_runtime("ses_quiet_inbox") });
     assert!(rt.recover_inbox_on_boot());
-    assert!(rt.inbox.recovery_cutoff_ms().is_some());
+    assert!(rt.inbox.recovered_sends().is_some());
     for _ in 0..2 {
         let ((rows, _, failed), reads) =
             measure_inbox_reads(|| executor.block_on(rt.run_inbox_scheduler_pass_checked()));
@@ -100,12 +100,62 @@ async fn runner_inbox_wake_retries_boot_recovery_after_backoff() {
     rt.run_runner_head_inbox_wake_pass(&[]);
     assert!(rt.inbox.is_recovered(), "a healthy wake should retry recovery");
 
-    let cutoff = rt.inbox.recovery_cutoff_ms().unwrap();
+    let recovered = rt.inbox.recovered_sends().unwrap();
     rt.store.deny_sql_table_read("inbox_attempt", &DENIED);
     assert!(rt.recover_inbox_on_boot());
     rt.store.clear_sql_fault();
     assert_eq!(DENIED.load(Ordering::SeqCst), denials);
-    assert_eq!(rt.inbox.recovery_cutoff_ms(), Some(cutoff));
+    assert_eq!(rt.inbox.recovered_sends(), Some(recovered));
+}
+
+/// A clock set back before the restart makes an interrupted send look as if it
+/// started after the recovery. It still belongs to the previous process, so the
+/// runner is asked about it.
+#[tokio::test]
+async fn a_cut_send_dated_after_the_restart_is_still_followed() {
+    let rt = enqueue_operation_runtime("ses_answered_user");
+    let mut stream = subscribe_runner_head(&rt, "ses_answered_user");
+    set_pi_head_idle(&rt, "ses_answered_user", true);
+    let id = "ask-clock-set-back";
+    record_delivery_revision(&rt, id, 1);
+    rt.store
+        .persist_answer_by_at_revision(id, "Ship it", 3_000, None, Some(1))
+        .unwrap();
+    rt.work.deliver_answered_user_asks(now_ms()).await;
+    let sent = next_inbox_notice(&rt, &mut stream).await;
+    let returned_at = || {
+        rt.store
+            .inbox_attempt(&sent.attempt_id)
+            .unwrap()
+            .unwrap()
+            .send_returned_at_ms
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while returned_at().is_none() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the send returns");
+
+    let sent_at = now_ms();
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE inbox_attempt SET sending_at_ms=?2,send_returned_at_ms=NULL WHERE attempt_id=?1",
+            rusqlite::params![sent.attempt_id, sent_at],
+        )
+        .unwrap();
+    let restarted = crate::inbox_service::InboxService::new(Arc::clone(&rt.core_ctx));
+    assert!(restarted.recover_on_boot(false, || Ok(sent_at - 60_000)));
+    let sender = rt.test_head_sender.lock().unwrap().clone().unwrap();
+    let an_hour_later = sent_at + 3_600_000;
+    crate::inbox::runner_head::RunnerHeadAdapter::new(Arc::clone(&rt.store), sender)
+        .with_recovered_sends(restarted.recovered_sends())
+        .recover_unreturned(an_hour_later)
+        .await
+        .unwrap();
+    assert_eq!(returned_at(), Some(an_hour_later));
 }
 
 #[tokio::test]

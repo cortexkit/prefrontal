@@ -215,3 +215,53 @@ async fn prepared_review_selection_readiness_expires_with_the_saved_refusal() {
         );
     }
 }
+
+/// The time for an unreachable Routing can run out while core is stopped, so the seat fails only
+/// after one more question that Routing doesn't answer either.
+#[tokio::test]
+async fn a_prepared_seat_asks_an_unreachable_routing_once_more_past_the_limit() {
+    use cortexkit_role_routing::errors::{Refusal, RefusalCode};
+    for answers in [true, false] {
+        let (rt, router, consult, mut attempt) = fixture("routing_not_ready");
+        let started = attempt.next_action_at;
+        let outage = Refusal::with(
+            RefusalCode::RoutingUnavailable,
+            "Sample outage",
+            &json!({"routing_outage_since_ms": started}),
+        );
+        *router.refusal.lock().unwrap() = Some(v1_select_refusal_error(&outage));
+        let admit = |attempt: LlmAttemptRecord, now: i64| {
+            let (rt, consult) = (&rt, &consult);
+            async move {
+                let mut attempt = attempt;
+                rt.campaign
+                    .admit_frozen_consult_attempt(
+                        rt.owned_campaign_ports(),
+                        consult,
+                        &mut attempt,
+                        now,
+                    )
+                    .await
+            }
+        };
+        let id = attempt.attempt_id.clone();
+        assert!(!admit(attempt, started).await);
+        attempt = rt.store.get_llm_attempt(&id).unwrap().unwrap();
+        let wait = RoutingWait::from_error_json(attempt.error_json.as_deref()).unwrap();
+        assert_eq!(wait.reason, "routing_outage");
+        assert_eq!(wait.deadline, started + 15 * 60_000);
+
+        if answers {
+            *router.refusal.lock().unwrap() = None;
+        }
+        assert_eq!(admit(attempt, wait.deadline + 5 * 60_000).await, answers);
+        let state = rt.store.get_llm_attempt(&id).unwrap().unwrap().state;
+        let expected = if answers {
+            LlmAttemptState::Prepared
+        } else {
+            LlmAttemptState::Failed
+        };
+        assert_eq!(state, expected);
+        assert_eq!(router.requests.lock().unwrap().len(), 2);
+    }
+}

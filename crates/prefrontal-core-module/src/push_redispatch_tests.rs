@@ -722,6 +722,45 @@ async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
     assert_eq!(sent[0].collapse_id, ASK_ID);
 }
 
+/// After a start the question can be due before Alfonso's report of a person has been read.
+#[tokio::test]
+async fn a_default_due_at_the_start_waits_for_the_first_presence() {
+    let rig = delivered_question_with_default("push-default-first-presence").await;
+    std::env::set_var("ALFONSO_CORE_TEST_IDLE_SECONDS", "unknown");
+    let holder = rig.manager.status_line_holder();
+    holder.presence.disconnected();
+    holder.presence.await_first_read();
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    assert!(rig.transport.take().is_empty());
+
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    assert!(rig.transport.take().is_empty());
+
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    let kinds: Vec<_> = rig.transport.take().iter().map(|sent| sent.kind).collect();
+    assert_eq!(kinds, [PushKind::AskResolved]);
+}
+
+/// Without Connected Devices no presence ever comes, so the question goes on after a minute.
+#[tokio::test]
+async fn a_default_due_at_the_start_waits_a_minute_at_most() {
+    let rig = delivered_question_with_default("push-default-no-presence").await;
+    std::env::set_var("ALFONSO_CORE_TEST_IDLE_SECONDS", "unknown");
+    let holder = rig.manager.status_line_holder();
+    holder.presence.disconnected();
+    holder.presence.await_first_read();
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    assert!(rig.transport.take().is_empty());
+
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    let kinds: Vec<_> = rig.transport.take().iter().map(|sent| sent.kind).collect();
+    assert_eq!(kinds, [PushKind::AskResolved]);
+}
+
 /// A Linux desktop that never says that the person has left must not hold a question for good.
 #[tokio::test]
 async fn a_report_of_a_person_at_the_computer_holds_a_question_for_half_an_hour() {
@@ -1317,6 +1356,84 @@ async fn a_full_page_of_cards_for_a_phone_that_is_gone_does_not_hide_a_later_car
 
 const HOUR_MS: i64 = 3_600_000;
 
+/// Approvals that names each card's state: `closed` ones are answered, the rest wait.
+struct CardStates {
+    closed: &'static str,
+}
+
+#[async_trait::async_trait]
+impl crate::consent_client::ConsentTransport for CardStates {
+    async fn catalog(
+        &self,
+    ) -> Result<crate::consent_client::ConsentCatalog, subc_protocol::ErrorBody> {
+        Ok(crate::consent_client::ConsentCatalog::from_modules(&[
+            json!({"module_id":"cingulate","capabilities":{"provides":["consent/v1"]}}),
+        ]))
+    }
+
+    async fn call(
+        &self,
+        _: &str,
+        _: Option<&subc_protocol::scope::ScopeStamp>,
+        body: Value,
+    ) -> Result<Value, subc_protocol::ErrorBody> {
+        assert_eq!(body["method"], "consent.get");
+        let id = &body["params"]["elicitation_id"];
+        let state = if id == self.closed {
+            "answered"
+        } else {
+            "pending"
+        };
+        Ok(json!({"result":{"elicitation_id":id,"state":state}}))
+    }
+}
+
+/// Approvals gives up telling that a card closed after a day, so only Approvals
+/// itself knows whether an older one still waits.
+#[tokio::test]
+async fn only_a_card_that_still_waits_gets_a_late_first_alert() {
+    let mut rig = rig("push-card-late", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let now = crate::clock::now_ms();
+    let record = |id: &str, age: i64, expires_at: Option<i64>| {
+        let mut fields = json!({"card_kind":"config_plan","subject":"Grace in project CortexKit"});
+        if let Some(at) = expires_at {
+            fields["expires_at_ms"] = json!(at);
+        }
+        let body = json!({"elicitation_id":id,"purpose":"escalated","round":0,"fields":fields});
+        rig.manager
+            .store
+            .record_tool_permission_notice(
+                id,
+                "escalated",
+                &body.to_string(),
+                None,
+                None,
+                &[],
+                now - age,
+            )
+            .unwrap();
+    };
+    record("el_late_closed", 26 * HOUR_MS, None);
+    record("el_late_open", 25 * HOUR_MS, None);
+    record("el_late_expired", HOUR_MS, Some(now - 1));
+
+    // Without Approvals nobody confirms the old ones.
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 30_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+
+    rig.manager.set_consent_transport(Arc::new(CardStates {
+        closed: "el_late_closed",
+    }));
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 30_000).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    let receipts = |id: &str| rig.manager.store.ask_push_receipts(id).unwrap().len();
+    assert_eq!(
+        ["el_late_closed", "el_late_open", "el_late_expired"].map(receipts),
+        [0, 1, 0]
+    );
+}
+
 #[tokio::test]
 async fn a_card_that_told_nobody_is_pushed_once_after_a_start_even_a_day_later() {
     let name = "push-card-stopped";
@@ -1332,7 +1449,9 @@ async fn a_card_that_told_nobody_is_pushed_once_after_a_start_even_a_day_later()
                 .await;
         }
 
-        let rig = rig.restart(name);
+        let mut rig = rig.restart(name);
+        rig.manager
+            .set_consent_transport(Arc::new(CardStates { closed: "" }));
         let started_at = crate::clock::now_ms();
         if age == 0 {
             assert_eq!(rig.manager.redispatch_due_pushes(started_at).await, 0);
@@ -1367,7 +1486,9 @@ async fn a_card_that_opens_again_owes_its_own_first_alert() {
     // Prefrontal stops before it decides where round one is announced.
     record_card(&rig, "escalated", 1, opened_at);
 
-    let rig = rig.restart(name);
+    let mut rig = rig.restart(name);
+    rig.manager
+        .set_consent_transport(Arc::new(CardStates { closed: "" }));
     for sent in [1, 0] {
         let retry = crate::clock::now_ms() + 30_000;
         assert_eq!(rig.manager.redispatch_due_pushes(retry).await, sent);

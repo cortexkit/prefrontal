@@ -1,6 +1,11 @@
 SELECT x.id, x.work_item_id, x.background_task_id, x.created_at, x.terminal_state,
   x.terminalized_at, t.task_state, t.first_started_at, t.completed_at, t.model_json,
-  p.paused_at, p.reason,
+  -- A detached worker is stopped until its owner resumes it, without a pause row.
+  COALESCE(p.paused_at, CASE WHEN t.task_state IN ('detached_running','detached_pending')
+      AND t.finalized_at IS NULL AND x.terminal_state IS NULL
+    THEN COALESCE(CASE WHEN json_valid(t.progress_json)
+      THEN json_extract(t.progress_json,'$.hostCrashHold.at') END, t.time_updated) END),
+  p.reason,
   CASE WHEN t.task_state IN ('error','interrupt') THEN t.terminal_reason END,
   CASE WHEN t.task_state IN ('error','interrupt') THEN t.last_error END,
   CASE WHEN t.task_state IN ('error','interrupt') AND json_valid(t.progress_json)

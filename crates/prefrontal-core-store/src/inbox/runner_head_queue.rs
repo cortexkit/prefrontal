@@ -15,7 +15,8 @@ const PEER_READ_RETRACT_INTERVAL_MS: i64 = 60_000;
 macro_rules! runner_orphan_filter {
     () => {
         " FROM inbox_attempt a WHERE a.adapter=?1 AND a.phase='sending' AND a.body_cleared=0
-          AND a.send_returned_at_ms IS NULL AND a.sending_at_ms<?2
+          AND a.send_returned_at_ms IS NULL
+           AND a.attempt_id IN (SELECT value FROM json_each(?2))
           AND NOT EXISTS(SELECT 1 FROM agent h WHERE h.agent_id=a.target_id
                          AND a.target_kind='head' AND h.terminal_reason IS NOT NULL)"
     };
@@ -490,15 +491,16 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Runner sends that reached `sending` before `before_ms` and never had
-    /// their call return recorded. Only a previous process can have left one:
-    /// boot recovery passes this process's recovery time as `before_ms`.
+    /// The sends in `recovered` that still have no recorded call return.
+    /// `recovered` holds the attempt IDs that boot recovery found, because a
+    /// corrected clock can date a previous process's send after this start.
     pub fn inbox_runner_head_unreturned_attempts(
         &self,
-        before_ms: i64,
+        recovered: &[String],
     ) -> Result<Vec<InboxAttempt>, CoreStoreError> {
         #[cfg(any(test, feature = "test-support"))]
         super::read_metrics::record_row("runner_orphans");
+        let recovered = serde_json::json!(recovered).to_string();
         self.with_inbox_reader("runner_orphans", |c| {
             let ids = c
                 .prepare_cached(concat!(
@@ -506,7 +508,7 @@ impl AlfonsoCoreStore {
                     runner_orphan_filter!(),
                     " ORDER BY a.created_at_ms,a.attempt_id"
                 ))?
-                .query_map(rusqlite::params![RUNNER_HEAD_ADAPTER, before_ms], |row| {
+                .query_map(rusqlite::params![RUNNER_HEAD_ADAPTER, recovered], |row| {
                     row.get::<_, String>(0)
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -518,17 +520,18 @@ impl AlfonsoCoreStore {
 
     pub fn inbox_runner_head_has_unreturned_attempts(
         &self,
-        before_ms: i64,
+        recovered: &[String],
     ) -> Result<bool, CoreStoreError> {
         #[cfg(any(test, feature = "test-support"))]
         super::read_metrics::record_row("runner_orphans_exists");
+        let recovered = serde_json::json!(recovered).to_string();
         self.with_inbox_reader("runner_orphans_exists", |c| {
             c.prepare_cached(concat!(
                 "SELECT EXISTS(SELECT 1",
                 runner_orphan_filter!(),
                 ")"
             ))?
-            .query_row(rusqlite::params![RUNNER_HEAD_ADAPTER, before_ms], |r| {
+            .query_row(rusqlite::params![RUNNER_HEAD_ADAPTER, recovered], |r| {
                 r.get(0)
             })
         })

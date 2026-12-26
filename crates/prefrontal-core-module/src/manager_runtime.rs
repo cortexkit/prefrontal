@@ -7051,7 +7051,7 @@ impl ManagerRuntime {
             .unwrap_or(runner_sender);
         let runner_head_queues = Arc::new(
             RunnerHeadAdapter::new(Arc::clone(&self.store), runner_sender)
-                .with_recovery_cutoff(self.inbox.recovery_cutoff_ms())
+                .with_recovered_sends(self.inbox.recovered_sends())
                 .with_queue_state(self.inbox.runner_queue_state())
                 .with_head_catalog(self.catalog_policy.clone()),
         );

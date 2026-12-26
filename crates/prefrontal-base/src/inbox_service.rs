@@ -18,9 +18,9 @@ pub struct InboxService {
     /// Serializes recovery with legacy adoption, and keeps event-driven wakes
     /// from retrying a failed startup write on every event.
     last_boot_recovery_failure: Mutex<Option<tokio::time::Instant>>,
-    /// When inbox startup recovery ran, or `i64::MIN` before it has. Runner
-    /// sends that reached `sending` earlier belong to a previous process.
-    inbox_recovered_at_ms: Arc<std::sync::atomic::AtomicI64>,
+    /// The runner sends that a previous process left without a recorded return,
+    /// as startup recovery found them. Unset until recovery has run.
+    recovered_sends: std::sync::OnceLock<Arc<[String]>>,
     awaited_work_module_watch: std::sync::OnceLock<crate::awaited_work::module_gone::ModuleWatch>,
     runner_queue_state: Arc<crate::inbox::runner_head::RunnerHeadQueueState>,
     /// The inbox's Broca worker adapter. It keeps the attempts it follows in
@@ -53,7 +53,7 @@ impl InboxService {
             runner_inbox_wakes: Default::default(),
             inbox_recovered: Arc::new(AtomicBool::new(false)),
             last_boot_recovery_failure: Mutex::default(),
-            inbox_recovered_at_ms: Arc::new(std::sync::atomic::AtomicI64::new(i64::MIN)),
+            recovered_sends: Default::default(),
             awaited_work_module_watch: Default::default(),
             runner_queue_state: Arc::default(),
             inbox_broca: Arc::default(),
@@ -86,11 +86,10 @@ impl InboxService {
         }
         let recovery = adopt_legacy().and_then(|at| {
             crate::inbox::recovery::recover_on_boot(self.ctx.store.as_ref(), at)
-                .map(|report| (at, report))
                 .map_err(|error| format!("boot recovery failed; scheduler stays off: {error}"))
         });
         match recovery {
-            Ok((recovered_at, report)) => {
+            Ok(report) => {
                 if !report.sending.is_empty() {
                     eprintln!(
                         "[inbox] {} attempt(s) were sending at restart; their adapters follow them up",
@@ -98,8 +97,8 @@ impl InboxService {
                     );
                 }
                 self.inbox_broca_adapter().recover(&report);
-                self.inbox_recovered_at_ms
-                    .store(recovered_at, Ordering::Release);
+                self.recovered_sends
+                    .get_or_init(|| report.unreturned_runner_sends().into());
                 self.inbox_recovered.store(true, Ordering::Release);
                 if let Err(error) = self.ctx.store.background_pass_changed(
                     prefrontal_core_store::background_pass::PassOwner::Inbox,
@@ -143,8 +142,10 @@ impl InboxService {
         self.ctx.store.inbox_has_worker_work()
     }
 
-    pub fn recovery_cutoff_ms(&self) -> Option<i64> {
-        Some(self.inbox_recovered_at_ms.load(Ordering::Acquire)).filter(|at| *at != i64::MIN)
+    /// Attempt IDs of the runner sends that a previous process left without a
+    /// recorded return, or `None` before startup recovery has run.
+    pub fn recovered_sends(&self) -> Option<Arc<[String]>> {
+        self.recovered_sends.get().cloned()
     }
 
     pub fn inbox_broca_adapter(&self) -> Arc<crate::inbox::broca::BrocaWorkerAdapter> {

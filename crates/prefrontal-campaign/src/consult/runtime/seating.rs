@@ -6,7 +6,8 @@ use crate::gather_evidence::runtime::SeatEvidenceDrift;
 use crate::spec::runtime::SpecMemberRoundInputs;
 use prefrontal_base::routing_cooldown::{terminal_select_request_refusal, PANEL_REPLACEMENT};
 use prefrontal_base::routing_wait::{
-    concurrency_full_error_reset, is_routing_outage, RoutingWait, CONCURRENCY_FULL, ROUTING_OUTAGE,
+    concurrency_full_error_reset, is_routing_outage, outage_since, RoutingWait, CONCURRENCY_FULL,
+    ROUTING_OUTAGE,
 };
 
 #[path = "seating/panel_wait.rs"]
@@ -468,28 +469,6 @@ impl CampaignService {
     ) -> bool {
         let prior = RoutingWait::from_error_json(attempt.error_json.as_deref())
             .or_else(|| RoutingWait::from_budget_context(attempt.registry_context_json.as_deref()));
-        if prior
-            .as_ref()
-            .is_some_and(|wait| wait.reason == ROUTING_OUTAGE && now >= wait.deadline)
-        {
-            let mut evidence = json!({"code":"pinned_route_refused","detail":"routing stayed unreachable for 15 minutes while choosing this seat's pinned model"});
-            if let Some(raw) = attempt
-                .error_json
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            {
-                if let Some(detail) = raw.get("detail") {
-                    evidence["detail"] = detail.clone();
-                }
-            }
-            let _ = ports.store().fail_llm_attempt_send(
-                &attempt.attempt_id,
-                &evidence.to_string(),
-                now,
-            );
-            self.kick_consult(ports.as_ref(), attempt.consult_id.clone());
-            return false;
-        }
         if self.prepared_selection_readiness_pending(ports.as_ref(), attempt, prior.as_ref(), now) {
             return false;
         }
@@ -499,12 +478,32 @@ impl CampaignService {
         else {
             return true;
         };
-        if let Some(wait) = RoutingWait::routing_outage(
+        // The limit counts only while the computer is awake, and nothing asked Routing while core
+        // was stopped. So the seat fails only after this question, not when its time is up.
+        let awake = &self.work.awake;
+        let outage = prior.as_ref().filter(|wait| wait.reason == ROUTING_OUTAGE);
+        let clock = match (outage, outage_since(&error.message)) {
+            (Some(wait), _) => awake.outage_clock(wait, now),
+            (None, Some(since)) => awake.clock_since(since, now),
+            (None, None) => now,
+        };
+        if is_routing_outage(&error.message) && outage.is_some_and(|wait| clock >= wait.deadline) {
+            let evidence = json!({"code":"pinned_route_refused","detail":error.message});
+            let _ = ports.store().fail_llm_attempt_send(
+                &attempt.attempt_id,
+                &evidence.to_string(),
+                now,
+            );
+            self.kick_consult(ports.as_ref(), attempt.consult_id.clone());
+            return false;
+        }
+        if let Some(mut wait) = RoutingWait::routing_outage(
             &error.message,
-            now,
+            clock,
             prior.as_ref().map_or(i64::MAX, |wait| wait.deadline),
             attempt.probe_attempts,
         ) {
+            wait.retry_at += now - clock;
             let mut evidence: Value =
                 serde_json::from_str(&wait.error_json()).expect("routing wait is JSON");
             evidence["detail"] = json!(error.message);

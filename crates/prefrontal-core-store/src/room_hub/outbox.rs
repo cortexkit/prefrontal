@@ -126,8 +126,12 @@ impl AlfonsoCoreStore {
             }
             return Ok(None);
         };
-        let record: HubRoomRecord = serde_json::from_str(row.payload_json.as_deref().unwrap_or(""))
-            .map_err(|_| CoreStoreError::new("invalid stored hub room record".into()))?;
+        let mut record: HubRoomRecord =
+            serde_json::from_str(row.payload_json.as_deref().unwrap_or(""))
+                .map_err(|_| CoreStoreError::new("invalid stored hub room record".into()))?;
+        self.with_read(|conn| {
+            crate::rooms::hub_apply::target::name_queued_target(conn, &mut record)
+        })?;
         let matching_origin = self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let matches = match box_id(&tx, self.local_machine_id_source(), now)? {

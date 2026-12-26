@@ -625,7 +625,7 @@ async fn crash_after_runner_admission_follows_original_receipt_before_new_progre
     assert_eq!(rig.total_notices(), 1);
     assert!(store.inbox_pending_items(&head()).unwrap().is_empty());
     let adapter = runner_head::RunnerHeadAdapter::new(store.clone(), runner.clone())
-        .with_recovery_cutoff(Some(6));
+        .with_recovered_sends(Some(Arc::from([attempt.attempt_id.clone()])));
     adapter.recover_unreturned(7).await.unwrap();
     assert!(!runner.probes.lock().unwrap().is_empty());
     assert_eq!(
@@ -680,7 +680,7 @@ async fn result_already_queued_before_restart_is_stamped_only_after_landing() {
 
     let store = rig.restart();
     let adapter = runner_head::RunnerHeadAdapter::new(store.clone(), runner.clone())
-        .with_recovery_cutoff(Some(8));
+        .with_recovered_sends(Some(Arc::from([attempt.attempt_id.clone()])));
     adapter.recover_unreturned(9).await.unwrap();
     admit_pending(&store, 9).unwrap();
     assert_eq!(rig.delivered_at(), None);

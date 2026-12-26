@@ -7,7 +7,7 @@
 //! and a renderer or launcher that is somehow still alive is fenced by the
 //! bytes-commit and `sending` compare-and-sets.
 
-use prefrontal_core_store::inbox::InboxAttempt;
+use prefrontal_core_store::inbox::{InboxAttempt, RUNNER_HEAD_ADAPTER};
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 
 /// What startup recovery left for the delivery adapters.
@@ -18,6 +18,20 @@ pub struct RecoveryReport {
     pub sending: Vec<InboxAttempt>,
     /// Settled Broca attempts still owning an unconfirmed awaited-work result.
     pub unconfirmed_worker_notices: Vec<String>,
+}
+
+impl RecoveryReport {
+    /// Runner head sends that the previous process started and never saw return.
+    /// Recovery runs before this process sends anything, so all of them are orphans.
+    pub fn unreturned_runner_sends(&self) -> Vec<String> {
+        self.sending
+            .iter()
+            .filter(|attempt| {
+                attempt.adapter == RUNNER_HEAD_ADAPTER && attempt.send_returned_at_ms.is_none()
+            })
+            .map(|attempt| attempt.attempt_id.clone())
+            .collect()
+    }
 }
 
 pub fn recover_on_boot(

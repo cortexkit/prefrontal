@@ -30,7 +30,22 @@ pub struct Presence {
     reader: RwLock<Option<Arc<dyn PresenceGet>>>,
     connection_epoch: std::sync::atomic::AtomicU64,
     phones: Mutex<Phones>,
+    first_read: Mutex<FirstRead>,
 }
+
+/// Whether a question's default still waits for the first presence after a start. Until it is
+/// read, nobody knows whether a person is there to answer.
+#[derive(Default)]
+enum FirstRead {
+    #[default]
+    NotAwaited,
+    Awaited,
+    /// A default is due, and it waits until here.
+    AwaitedUntil(tokio::time::Instant),
+}
+
+/// How long a due default waits for the first presence. Without Connected Devices none comes.
+const FIRST_READ_LIMIT: Duration = Duration::from_secs(60);
 
 /// What Connected Devices said last about the phones. Until it has said that
 /// none can ring, there may be one, and it must not miss its alert.
@@ -71,6 +86,35 @@ impl Presence {
 
     pub fn update(&self, summary: Summary, fresh_until_ms: i64) {
         *self.latest.write().expect("presence poisoned") = Some((summary, fresh_until_ms));
+        *self.first_read() = FirstRead::NotAwaited;
+    }
+
+    fn first_read(&self) -> std::sync::MutexGuard<'_, FirstRead> {
+        self.first_read.lock().expect("first presence poisoned")
+    }
+
+    /// Call once when core starts, before anything looks for due defaults.
+    pub fn await_first_read(&self) {
+        *self.first_read() = FirstRead::Awaited;
+    }
+
+    /// Whether a due default has to wait because presence hasn't been read since the start. The
+    /// first call starts the time that it waits at most.
+    pub fn holds_defaults_until_first_read(&self) -> bool {
+        let now = tokio::time::Instant::now();
+        let mut first_read = self.first_read();
+        let until = match *first_read {
+            FirstRead::NotAwaited => return false,
+            FirstRead::Awaited => now + FIRST_READ_LIMIT,
+            FirstRead::AwaitedUntil(until) => until,
+        };
+        let holds = now < until;
+        *first_read = if holds {
+            FirstRead::AwaitedUntil(until)
+        } else {
+            FirstRead::NotAwaited
+        };
+        holds
     }
 
     pub fn disconnected(&self) {

@@ -28,7 +28,8 @@ use crate::schedule_driver_contract::SingleFlightRelease;
 const DUE_BATCH: usize = 64;
 
 /// A card that the computer announced isn't looked at again once it is older
-/// than this, as with asks.
+/// than this, as with asks. Approvals also stops trying to tell that a card
+/// closed after a day, so an older card counts as open only when it says so.
 const CARD_WINDOW_MS: i64 = 24 * 60 * 60_000;
 
 /// How long the first alert of a card stays owed. Nobody was told about such a
@@ -282,17 +283,83 @@ impl ManagerRuntime {
             }
         };
         let mut sent = 0;
-        for body in cards {
+        let mut approvals_answers = true;
+        for (body, opened_at) in cards {
             let Some(notice) = serde_json::from_str(&body)
                 .ok()
                 .and_then(|body| crate::session_notice::Notice::parse(body).ok())
             else {
                 continue;
             };
+            if notice.fields["expires_at_ms"]
+                .as_i64()
+                .is_some_and(|expires_at| expires_at <= now)
+            {
+                continue;
+            }
+            if now.saturating_sub(opened_at) > CARD_WINDOW_MS {
+                if !approvals_answers {
+                    continue;
+                }
+                match self.approvals_still_has_open(&notice).await {
+                    Some(true) => {}
+                    Some(false) => continue,
+                    None => {
+                        // The next pass asks again, and once is enough in this one.
+                        approvals_answers = false;
+                        continue;
+                    }
+                }
+            }
             let reached = self.push_tool_permission_notice_to(&notice, None).await;
             sent += usize::from(reached.is_some_and(|phones| !phones.is_empty()));
         }
         sent
+    }
+
+    /// Whether Approvals says that the card still waits, or `None` when it can't
+    /// be asked. It names only the cards that Prefrontal filed. Any other one
+    /// stays unconfirmed, and the person finds it in the app.
+    async fn approvals_still_has_open(
+        &self,
+        notice: &crate::session_notice::Notice,
+    ) -> Option<bool> {
+        // A card that isn't open never opens again in the same round, but it
+        // stays in the search for a week.
+        static CLOSED: std::sync::OnceLock<
+            std::sync::Mutex<crate::push_sender::BoundedSet<String>>,
+        > = std::sync::OnceLock::new();
+        let closed = prefrontal_core::held_memory::once("push.closed_cards", &CLOSED);
+        let id = &notice.elicitation_id;
+        let key = format!("{id}:{}", notice.round);
+        if closed.lock().expect("closed cards poisoned").contains(&key) {
+            return Some(false);
+        }
+        let open = match self
+            .consent_client()?
+            .call(
+                "consent.get",
+                serde_json::json!({"elicitation_id": id}),
+                None,
+                crate::clock::now_ms(),
+            )
+            .await
+        {
+            Ok(card) => card["state"] == "pending",
+            Err(error)
+                if matches!(
+                    error.code.as_str(),
+                    "elicitation_not_found" | "elicitation_not_owner"
+                ) =>
+            {
+                false
+            }
+            Err(_) => return None,
+        };
+        if !open {
+            closed.lock().expect("closed cards poisoned").insert(key);
+        }
+        Some(open)
     }
 
     async fn redispatch_ask(

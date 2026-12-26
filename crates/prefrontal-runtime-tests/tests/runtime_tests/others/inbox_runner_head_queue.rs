@@ -626,6 +626,21 @@ impl Fixture {
         self.store.inbox_attempt(&id).unwrap().unwrap()
     }
 
+    /// The head's sends without an outcome, as a restart would find them.
+    fn open_sends(&self) -> Option<Arc<[String]>> {
+        let epoch = self
+            .store
+            .inbox_target_residence(&InboxTarget::Head("head".into()))
+            .unwrap()
+            .unwrap()
+            .epoch;
+        let sends = self
+            .store
+            .inbox_runner_head_open_sends("head", epoch)
+            .unwrap();
+        Some(sends.into())
+    }
+
     fn answer(&self) {
         self.conn
             .execute(
@@ -4091,9 +4106,21 @@ async fn a_failed_send_return_stamp_still_applies_the_reply() {
 #[tokio::test]
 async fn runner_head_deadline_sees_an_orphan_that_appears_after_recovery() {
     let f = Fixture::new(true);
-    let adapter = f.adapter.clone().with_recovery_cutoff(Some(6));
+    let attempt = f.freeze_unreturned(&[f.notice("late-visible")]);
+    let adapter = f.adapter.clone().with_recovered_sends(f.open_sends());
+    f.conn
+        .execute(
+            "UPDATE inbox_attempt SET phase='claimed' WHERE attempt_id=?1",
+            [&attempt.attempt_id],
+        )
+        .unwrap();
     let recovered = adapter.recover_unreturned(10).await.unwrap();
-    f.freeze_unreturned(&[f.notice("late-visible")]);
+    f.conn
+        .execute(
+            "UPDATE inbox_attempt SET phase='sending' WHERE attempt_id=?1",
+            [&attempt.attempt_id],
+        )
+        .unwrap();
     adapter.reconcile_queued(10).await.unwrap();
     assert_eq!(
         adapter.next_action_after_recovery(10, recovered).unwrap(),
@@ -4146,14 +4173,14 @@ async fn orphaned_sends_from_a_previous_process_are_followed_or_bounded() {
             )),
             Answer::Known | Answer::NoStatusGroup => None,
         };
-        // A send this process started (sending at 5, recovery at 5) is not an orphan.
-        let current =
-            RunnerHeadAdapter::new(f.store.clone(), f.sender.clone()).with_recovery_cutoff(Some(5));
+        // A send that this process started isn't among those that recovery found.
+        let current = RunnerHeadAdapter::new(f.store.clone(), f.sender.clone())
+            .with_recovered_sends(Some(Arc::from(Vec::<String>::new())));
         current.recover_unreturned(10).await.unwrap();
         assert!(f.sender.status_ids.lock().unwrap().is_empty());
         assert_eq!(current.next_action_at(10).unwrap(), None);
-        let restarted =
-            RunnerHeadAdapter::new(f.store.clone(), f.sender.clone()).with_recovery_cutoff(Some(6));
+        let restarted = RunnerHeadAdapter::new(f.store.clone(), f.sender.clone())
+            .with_recovered_sends(f.open_sends());
         assert_eq!(restarted.next_action_at(10).unwrap(), Some(30_010));
         let recovered = restarted.recover_unreturned(10).await.unwrap();
         let probed = f.sender.status_ids.lock().unwrap().clone();
@@ -4192,7 +4219,7 @@ async fn orphaned_sends_from_a_previous_process_are_followed_or_bounded() {
         }
         assert!(f
             .store
-            .inbox_runner_head_unreturned_attempts(6)
+            .inbox_runner_head_unreturned_attempts(std::slice::from_ref(&attempt.attempt_id))
             .unwrap()
             .is_empty());
     }

@@ -239,6 +239,9 @@ impl CampaignService {
                 // An unparseable value is cleared too, so a corrupt wait cannot
                 // survive a successful pass. An unreadable preflight never drives.
                 let routing_wait_stored = routing_wait.is_some();
+                // A wait for an unreachable Routing whose time is up gets one more question, which
+                // this pass asks. The time can run out while core is stopped.
+                let mut outage_spent = false;
                 if let Some(mut wait) = prefrontal_base::routing_wait::RoutingWait::from_error_json(
                     routing_wait.as_deref(),
                 ) {
@@ -254,26 +257,20 @@ impl CampaignService {
                     );
                     let legacy_selection_due =
                         now >= wait.deadline && wait.is_legacy_review_selection();
+                    let outage = wait.reason == prefrontal_base::routing_wait::ROUTING_OUTAGE;
+                    outage_spent =
+                        outage && self.work.awake.outage_clock(&wait, now) >= wait.deadline;
                     // Refire waits recheck promotion even at the deadline: the
                     // predecessor may have completed its answer since the last pass.
                     if now >= wait.deadline
                         && !legacy_selection_due
+                        && !outage
                         && !wait
                             .reason
                             .starts_with("spec_refire_owner_answer_pending: ")
                     {
                         if let Ok(Some(snapshot)) = ports.store().get_consult_snapshot(consult_id) {
-                            let reason = if wait.reason
-                                == prefrontal_base::routing_wait::ROUTING_OUTAGE
-                            {
-                                routing_wait
-                                    .as_deref()
-                                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                                    .and_then(|value| value["refusal"].as_str().map(str::to_owned))
-                                    .unwrap_or_else(|| "routing stayed unreachable for 15 minutes while choosing this seat's model".into())
-                            } else {
-                                format!("{}: routing wait cap reached", wait.reason)
-                            };
+                            let reason = format!("{}: routing wait cap reached", wait.reason);
                             self.escalate_repeated_drive_failure(
                                 ports.clone(),
                                 consult_id,
@@ -671,12 +668,20 @@ impl CampaignService {
                             }
                             true
                         });
+                        let clock = prefrontal_base::routing_wait::outage_since(&error.message)
+                            .map_or(now, |since| self.work.awake.clock_since(since, now));
                         if let Some(mut wait) = pinned.or_else(|| {
-                            prefrontal_base::routing_wait::RoutingWait::select_for_review(
-                                &error.message,
-                                now,
-                                prior.as_ref(),
-                            )
+                            if outage && outage_spent {
+                                return None;
+                            }
+                            let mut wait =
+                                prefrontal_base::routing_wait::RoutingWait::select_for_review(
+                                    &error.message,
+                                    clock,
+                                    prior.as_ref(),
+                                )?;
+                            wait.retry_at += now - clock;
+                            Some(wait)
                         }) {
                             if wait.pinned_route.is_some() {
                                 eprintln!(

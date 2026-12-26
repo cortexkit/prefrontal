@@ -123,7 +123,6 @@ const QUEUED_PROBE_INTERVAL_MS: i64 = 30_000;
 
 /// Candidate rows shared by recovery and retry scheduling for a single pass.
 pub struct RunnerHeadOrphans {
-    before_ms: i64,
     revision: Option<u64>,
     attempts: Vec<InboxAttempt>,
 }
@@ -293,8 +292,8 @@ impl RunnerHeadQueueState {
 pub struct RunnerHeadAdapter {
     pub store: Arc<AlfonsoCoreStore>,
     sender: Arc<dyn RunnerHeadSender>,
-    /// See [`RunnerHeadAdapter::with_recovery_cutoff`].
-    recovered_before_ms: Option<i64>,
+    /// See [`RunnerHeadAdapter::with_recovered_sends`].
+    recovered_sends: Option<Arc<[String]>>,
     queue_state: Arc<RunnerHeadQueueState>,
     catalog: Option<Arc<CatalogPolicy>>,
     #[cfg(any(test, feature = "test-support"))]
@@ -878,18 +877,17 @@ impl RunnerHeadAdapter {
         now: i64,
         recovered: Option<RunnerHeadOrphans>,
     ) -> Result<Option<i64>, prefrontal_core_store::CoreStoreError> {
-        let orphaned = match self.recovered_before_ms {
-            Some(before) => match recovered {
+        let orphaned = match &self.recovered_sends {
+            Some(sends) => match recovered {
                 Some(rows)
-                    if rows.before_ms == before
-                        && rows.revision.is_some()
+                    if rows.revision.is_some()
                         && self.store.inbox_scheduler_revision().ok() == rows.revision =>
                 {
                     !rows.attempts.is_empty()
                 }
                 _ => self
                     .store
-                    .inbox_runner_head_has_unreturned_attempts(before)?,
+                    .inbox_runner_head_has_unreturned_attempts(sends)?,
             },
             None => false,
         } || !self.unstamped().is_empty();
@@ -1628,7 +1626,7 @@ impl RunnerHeadAdapter {
         Self {
             store,
             sender,
-            recovered_before_ms: None,
+            recovered_sends: None,
             queue_state: Arc::default(),
             catalog: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -1650,10 +1648,10 @@ impl RunnerHeadAdapter {
     }
 
     /// Sends that a previous process left `sending` before their call returned
-    /// have no task waiting on them. Attempts that reached `sending` before
-    /// `at_ms` (this process's inbox recovery time) are such orphans.
-    pub fn with_recovery_cutoff(mut self, at_ms: Option<i64>) -> Self {
-        self.recovered_before_ms = at_ms;
+    /// have no task waiting on them. `sends` holds their attempt IDs, as this
+    /// process's inbox recovery found them.
+    pub fn with_recovered_sends(mut self, sends: Option<Arc<[String]>>) -> Self {
+        self.recovered_sends = sends;
         self
     }
 
@@ -1664,13 +1662,13 @@ impl RunnerHeadAdapter {
         &self,
         now: i64,
     ) -> Result<Option<RunnerHeadOrphans>, prefrontal_core_store::CoreStoreError> {
-        let Some(before) = self.recovered_before_ms else {
+        let Some(sends) = &self.recovered_sends else {
             return Ok(None);
         };
         // Take the revision before reading candidates so any intervening commit,
         // including recovery's own writes, makes deadline calculation check again.
         let revision = self.store.inbox_scheduler_revision().ok();
-        let attempts = self.store.inbox_runner_head_unreturned_attempts(before)?;
+        let attempts = self.store.inbox_runner_head_unreturned_attempts(sends)?;
         for attempt in &attempts {
             let Some(head) = Self::head(attempt) else {
                 continue;
@@ -1745,11 +1743,7 @@ impl RunnerHeadAdapter {
                 }
             }
         }
-        Ok(Some(RunnerHeadOrphans {
-            before_ms: before,
-            revision,
-            attempts,
-        }))
+        Ok(Some(RunnerHeadOrphans { revision, attempts }))
     }
 
     /// The stored request is a refusal marker, or there is no request for this send id:

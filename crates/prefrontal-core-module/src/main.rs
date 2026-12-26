@@ -140,6 +140,7 @@ mod worker_describe_tests;
 #[path = "workspace_document_vectors_tests.rs"]
 mod workspace_document_vectors;
 mod workspace_tool;
+mod write_ledger_pass;
 // The knowhow catalog lives in the library, so the persona substrate resolves
 // attached skills using the library's established precedence rules. These
 // root-level imports keep library-owned dispatch modules available through this
@@ -1897,15 +1898,7 @@ fn start_background_tasks(
         std::time::Duration::from_secs(60),
         move || {
             let store = Arc::clone(&ledger_store);
-            async move {
-                let folded = tokio::task::spawn_blocking(move || store.fold_write_ledger()).await;
-                // Re-raise a panic from the blocking pool so the pass records it.
-                if let Err(error) = folded {
-                    if error.is_panic() {
-                        std::panic::resume_unwind(error.into_panic());
-                    }
-                }
-            }
+            write_ledger_pass::run(store)
         },
     );
     let flows = Arc::clone(&manager.flows);

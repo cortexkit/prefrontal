@@ -173,7 +173,7 @@ fn next_card_page(
     sql: &str,
     bounds: &[(&str, &dyn rusqlite::ToSql)],
     cursor: &mut Option<(i64, i64)>,
-) -> rusqlite::Result<Vec<String>> {
+) -> rusqlite::Result<Vec<(String, i64)>> {
     let mut statement = conn.prepare_cached(sql)?;
     let size = CARD_PAGE as i64;
     let mut page = |after: Option<(i64, i64)>| {
@@ -196,7 +196,10 @@ fn next_card_page(
         .last()
         .filter(|_| cards.len() == CARD_PAGE)
         .map(|(_, position)| *position);
-    Ok(cards.into_iter().map(|(body, _)| body).collect())
+    Ok(cards
+        .into_iter()
+        .map(|(body, (opened_at, _))| (body, opened_at))
+        .collect())
 }
 
 impl AlfonsoCoreStore {
@@ -509,8 +512,8 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// The opening notices of the cards that still wait for the person and that
-    /// the phones should be tried for:
+    /// The opening notices, each with its time, of the cards that still wait for
+    /// the person and that the phones should be tried for:
     /// - those kept off the phones, last before `off_phone_before`, and opened
     ///   after `off_phone_since`;
     /// - those whose first alert is owed, because they were meant for the phones
@@ -526,7 +529,7 @@ impl AlfonsoCoreStore {
         off_phone_before: i64,
         owed_since: i64,
         owed_before: i64,
-    ) -> Result<Vec<String>, CoreStoreError> {
+    ) -> Result<Vec<(String, i64)>, CoreStoreError> {
         let mut cursors = self
             .card_push_cursors
             .lock()

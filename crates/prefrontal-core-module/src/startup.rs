@@ -304,6 +304,11 @@ impl CoreHandler {
         if breaker.is_none() {
             manager.prepare_projects_registry_on_boot(self.inner.projects_registry.clone());
             manager.check_routing_before_inbox_retries();
+            manager.status_line_holder().presence.await_first_read();
+            manager
+                .work
+                .awake
+                .note_start(&store, prefrontal_base::clock::now_ms());
         }
         Ok(PreparedStartup {
             store,

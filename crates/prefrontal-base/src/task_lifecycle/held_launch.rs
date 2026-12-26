@@ -8,7 +8,7 @@ use crate::clock::now_ms;
 use crate::heap_future::heap_future;
 use crate::llm_runner_consumer::BROCA_MASON_WORKLOAD;
 use crate::project_worker_slots::ProjectSlot;
-use crate::routing_wait::{RoutingWait, ROUTING_OUTAGE, ROUTING_OUTAGE_LIMIT_MS};
+use crate::routing_wait::{RoutingWait, ROUTING_OUTAGE};
 use crate::task_lifecycle::work_delivery_items::QueuedTask;
 use crate::task_lifecycle::work_ports::WorkPorts;
 use crate::task_lifecycle::work_service::WorkService;
@@ -32,6 +32,9 @@ const MAX_LAUNCH_QUESTIONS: usize = 4;
 /// How long an answer keeps while the launch has no place. After that Routing is asked again,
 /// because the route it chose may be full by then.
 const LAUNCH_ANSWER_LIFETIME: Duration = Duration::from_secs(60);
+
+/// How long the last question may take whose hold has no time left.
+const LAST_QUESTION_MS: i64 = 30_000;
 
 /// The questions about queued tasks that are open: asked, or answered and not used yet.
 pub(super) struct LaunchAsks {
@@ -81,7 +84,7 @@ enum RouteAnswer {
     Chosen(Value),
     /// The parameters with Routing's evidence, and the refusal in words.
     Refused(Value, String),
-    /// Routing stayed unreachable until the hold's deadline, given here.
+    /// Routing gave no answer by the hold's deadline or to the last question. The time is here.
     DeadlinePassed(i64),
 }
 
@@ -347,15 +350,17 @@ impl WorkService {
                 Some((slot, route))
             }
             _ => {
-                if crate::routing_wait::held_routing_readiness(task).is_some_and(|wait| {
-                    wait.reason == ROUTING_OUTAGE && self.outage_clock(&wait, now) >= wait.deadline
-                }) {
-                    // Past the deadline this asks nothing more; it ends the launch.
-                    self.reprobe_account_launch(ports.as_ref(), task, now).await;
-                } else if may_ask
+                // Past the deadline the answer ends the launch or starts it, so the question
+                // doesn't wait for a free place.
+                let last_question =
+                    crate::routing_wait::held_routing_readiness(task).is_some_and(|wait| {
+                        wait.reason == ROUTING_OUTAGE
+                            && self.awake.outage_clock(&wait, now) >= wait.deadline
+                    });
+                if may_ask
                     && still_queued
                     && !queued_campaign_paused(ports.as_ref(), task_id, queued)
-                    && self.place_in_reach(task_id, queued)
+                    && (last_question || self.place_in_reach(task_id, queued))
                 {
                     self.ask_routing(ports, task.clone(), about);
                 }
@@ -414,17 +419,6 @@ impl WorkService {
     ) -> Option<HeldRoute> {
         let answer = self.ask_route(ports, task, now).await?;
         self.apply_route_answer(ports, task, answer, now).await
-    }
-
-    /// `now`, but without the time that the computer slept since Routing went away. The wait's
-    /// deadline is on this clock: nobody could ask Routing during the sleep, so the launch must
-    /// not fail right after it.
-    fn outage_clock(&self, wait: &RoutingWait, now: i64) -> i64 {
-        if wait.reason != ROUTING_OUTAGE {
-            return now;
-        }
-        let since = wait.deadline.saturating_sub(ROUTING_OUTAGE_LIMIT_MS);
-        since.saturating_add(self.awake.awake_between(since, now))
     }
 
     /// Ask Routing for a held launch's route. The launch's hold and its place in the queue stay
@@ -491,10 +485,12 @@ impl WorkService {
             .await
         };
         let result = if wait.reason == ROUTING_OUTAGE {
-            let left = wait.deadline.saturating_sub(self.outage_clock(&wait, now));
-            if left <= 0 {
-                return Some(RouteAnswer::DeadlinePassed(now));
-            }
+            // The time can run out while core is stopped or without a free place, so Routing may
+            // be back although nobody asked it since.
+            let left = wait
+                .deadline
+                .saturating_sub(self.awake.outage_clock(&wait, now));
+            let left = left.max(LAST_QUESTION_MS);
             match tokio::time::timeout(Duration::from_millis(left as u64), select).await {
                 Ok(result) => result,
                 Err(_) => return Some(RouteAnswer::DeadlinePassed(now.saturating_add(left))),
@@ -542,7 +538,7 @@ impl WorkService {
         let failures = hold["failures"].as_i64().unwrap_or(0).saturating_add(1);
         let evidence = params["_routing_launch_error"].as_str().unwrap_or(&message);
         let now = now.max(now_ms());
-        let clock = self.outage_clock(&wait, now);
+        let clock = self.awake.outage_clock(&wait, now);
         let next = RoutingWait::routing_outage(evidence, clock, wait.deadline, failures)
             .map(|mut wait| {
                 wait.retry_at += now - clock;

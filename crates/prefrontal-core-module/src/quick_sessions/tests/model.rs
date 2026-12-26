@@ -292,6 +292,58 @@ async fn the_next_change_first_settles_the_lost_one() {
     assert!(!session.open());
 }
 
+/// A version before this one read the clock again after it had numbered the
+/// change, so the store can name a time that the runner never got.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_the_runner_took_with_a_lower_number_is_saved_after_a_restart() {
+    // The runner's last number lies just below the recorded one, or so far below
+    // that only the session's model tells.
+    for behind in [1, 5_000] {
+        let session = opened().await;
+        session.answer([lost(), not_sent()]);
+        session.set(second()).await.unwrap_err();
+        let next = Service::new(Arc::clone(&session.service.store));
+        let open = next.store.open_quick_session_changes(None).unwrap();
+        let accepted = u64::try_from(open[0].generation - behind).unwrap();
+        *session.fixture.runner_model.lock().unwrap() =
+            Some((accepted, serde_json::from_value(second()).unwrap()));
+        next.follow_inherited_change("qs_chat", &session.fixture)
+            .await;
+        assert_eq!(json!(session.stored()), second(), "{behind} ms behind");
+        assert!(!session.open());
+    }
+}
+
+/// A version before this one marked the plan as taken first and saved the model
+/// afterwards, and it can have stopped in between.
+#[tokio::test(start_paused = true)]
+async fn a_change_marked_as_taken_without_its_model_is_saved_after_a_restart() {
+    let session = opened().await;
+    let before = session.stored();
+    let store = &session.service.store;
+    assert!(store.quick_sessions_with_taken_change().unwrap().is_empty());
+    session.set(second()).await.unwrap();
+    let row = store.quick_session("qs_chat").unwrap().unwrap();
+    let row = super::super::model::with_model(&row, &before);
+    store
+        .finish_quick_session_change(&row, true, None, NOW)
+        .unwrap();
+    assert_eq!(session.stored(), before);
+    assert!(!session.open());
+
+    let changed = store.quick_sessions_with_taken_change().unwrap();
+    assert_eq!(changed, ["qs_chat"]);
+    *session.fixture.runner_model.lock().unwrap() = Some((
+        u64::try_from(NOW).unwrap(),
+        serde_json::from_value(second()).unwrap(),
+    ));
+    session
+        .service
+        .check_changed_model("qs_chat", &session.fixture)
+        .await;
+    assert_eq!(json!(session.stored()), second());
+}
+
 /// The runner refuses the lost change only once it has a later one. When the next
 /// change is refused before it goes out, the lost one can still arrive.
 #[tokio::test(start_paused = true)]

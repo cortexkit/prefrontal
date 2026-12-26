@@ -160,7 +160,8 @@ pub fn is_routing_outage(error: &str) -> bool {
     outage_since(error).is_some()
 }
 
-fn outage_since(error: &str) -> Option<i64> {
+/// Since when Routing hasn't answered, if `error` says that.
+pub fn outage_since(error: &str) -> Option<i64> {
     let refusal = crate::routing_cooldown::v1_select_refusal(error)?;
     crate::routing_cooldown::routing_outage_since(&refusal)
 }

@@ -603,6 +603,8 @@ trait SessionPort: Send + Sync {
     /// What became of the change with the number `generation`. Asking changes
     /// nothing.
     async fn change_fate(&self, row: &StoredSession, generation: u64) -> ChangeFate;
+    /// The model of the session's next message, if the runner tells it.
+    async fn session_model(&self, row: &StoredSession) -> Option<ModelRef>;
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
     /// What became of the first send `send_id`. Asking never starts anything.
     async fn first_send_fate(&self, row: &StoredSession, send_id: &str) -> SendFate;

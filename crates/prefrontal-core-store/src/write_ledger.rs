@@ -925,20 +925,38 @@ fn fold(
     if let Some(delta) = process.zip(state.baseline).map(|(p, b)| p.delta(b)) {
         tx.execute("INSERT INTO write_ledger_process_minutes VALUES (?1, ?2, ?3) ON CONFLICT(minute) DO UPDATE SET read_bytes=read_bytes+excluded.read_bytes, written_bytes=written_bytes+excluded.written_bytes", params![minute, crate::sql_int::bind(delta.read_bytes)?, crate::sql_int::bind(delta.written_bytes)?])?;
     }
-    let cutoff = crate::sql_int::bind(now.saturating_sub(RETENTION_MS) / MINUTE_MS * MINUTE_MS)?;
-    tx.execute(
-        "DELETE FROM write_ledger_minutes WHERE minute < ?1",
-        [cutoff],
-    )?;
-    tx.execute(
-        "DELETE FROM write_ledger_process_minutes WHERE minute < ?1",
-        [cutoff],
-    )?;
     tx.commit()?;
     registry.acknowledge(&rows);
     state.baseline = process;
     Ok(())
 }
+
+/// How many expired rows one transaction deletes. After a week without a pass
+/// millions can be due, and no other write gets in while they are deleted.
+const PRUNE_BATCH: usize = 5_000;
+
+fn prune_cutoff(now: u64) -> rusqlite::Result<i64> {
+    crate::sql_int::bind(now.saturating_sub(RETENTION_MS) / MINUTE_MS * MINUTE_MS)
+}
+
+/// Delete at most `limit` rows from before `cutoff`, the oldest first.
+fn prune(conn: &Connection, cutoff: i64, limit: usize) -> rusqlite::Result<usize> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+    let mut deleted = 0;
+    for sql in [
+        "DELETE FROM write_ledger_minutes WHERE (minute, domain, scope_id) IN (
+             SELECT minute, domain, scope_id FROM write_ledger_minutes
+             WHERE minute < ?1 ORDER BY minute, domain, scope_id LIMIT ?2)",
+        "DELETE FROM write_ledger_process_minutes WHERE minute IN (
+             SELECT minute FROM write_ledger_process_minutes
+             WHERE minute < ?1 ORDER BY minute LIMIT ?2)",
+    ] {
+        deleted += tx.execute(sql, params![cutoff, (limit - deleted) as i64])?;
+    }
+    tx.commit()?;
+    Ok(deleted)
+}
+
 fn census(
     conn: &Connection,
     registry: &Registry,
@@ -1058,6 +1076,28 @@ impl AlfonsoCoreStore {
     /// A busy writer defers the fold without draining counters or changing the baseline.
     pub fn fold_write_ledger(&self) -> Result<bool, CoreStoreError> {
         ledger::with_store_label("diagnostics.fold", || self.fold_write_ledger_labelled())
+    }
+
+    /// Delete one batch of the rows that are older than a week. True when more
+    /// can be due: the caller then pauses, so that other writes get their turn,
+    /// and calls again.
+    pub fn prune_write_ledger(&self) -> Result<bool, CoreStoreError> {
+        ledger::with_store_label("diagnostics.prune", || {
+            let now = ledger::now_ms();
+            let due = self.with_read(|conn| {
+                conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM write_ledger_minutes WHERE minute < ?1)
+                         OR EXISTS(SELECT 1 FROM write_ledger_process_minutes WHERE minute < ?1)",
+                    [prune_cutoff(now)?],
+                    |row| row.get::<_, bool>(0),
+                )
+            })?;
+            if !due {
+                return Ok(false);
+            }
+            let deleted = self.with_conn(|conn| prune(conn, prune_cutoff(now)?, PRUNE_BATCH))?;
+            Ok(deleted >= PRUNE_BATCH)
+        })
     }
 
     fn fold_write_ledger_labelled(&self) -> Result<bool, CoreStoreError> {
@@ -2389,9 +2429,8 @@ mod tests {
     fn seven_day_prune_keeps_cutoff_bucket() {
         let conn = connection();
         conn.execute_batch("INSERT INTO write_ledger_minutes (minute,domain,scope_id,logical,physical) VALUES (0,'logs','expired',1,2),(60000,'logs','kept',3,4); INSERT INTO write_ledger_process_minutes VALUES (0,0,2),(60000,0,4)").unwrap();
-        let registry = Registry::default();
-        let mut state = FoldState::default();
-        fold(&conn, &registry, &mut state, RETENTION_MS + MINUTE_MS, None).unwrap();
+        let cutoff = prune_cutoff(RETENTION_MS + MINUTE_MS).unwrap();
+        assert_eq!(prune(&conn, cutoff, PRUNE_BATCH).unwrap(), 2);
         assert_eq!(
             conn.query_row("SELECT scope_id FROM write_ledger_minutes", [], |r| r
                 .get::<_, String>(0))
@@ -2407,6 +2446,46 @@ mod tests {
             .unwrap(),
             1
         );
+    }
+    #[test]
+    fn a_long_backlog_is_pruned_in_batches() {
+        let _isolated = IsolatedRegistry::install();
+        let scratch = crate::ScratchDir::new("write-ledger-backlog");
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+            "ledger-backlog",
+            scratch.path().join("backlog.db").to_string_lossy(),
+        ))
+        .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?1)
+                     INSERT INTO write_ledger_minutes(minute,domain,scope_id,logical,physical)
+                     SELECT 0,'logs','expired-'||x,1,1 FROM n",
+                    [PRUNE_BATCH as i64 + 1],
+                )?;
+                conn.execute("INSERT INTO write_ledger_process_minutes VALUES(0,1,1)", [])
+            })
+            .unwrap();
+        let expired = || {
+            store
+                .with_read(|conn| {
+                    conn.query_row(
+                        "SELECT (SELECT count(*) FROM write_ledger_minutes WHERE minute=0)
+                              + (SELECT count(*) FROM write_ledger_process_minutes WHERE minute=0)",
+                        [],
+                        |row| row.get::<_, i64>(0),
+                    )
+                })
+                .unwrap()
+        };
+        // The minute's own pass leaves the backlog to the batches.
+        assert!(store.fold_write_ledger().unwrap());
+        assert_eq!(expired(), PRUNE_BATCH as i64 + 2);
+        assert!(store.prune_write_ledger().unwrap(), "more is due");
+        assert_eq!(expired(), 2);
+        assert!(!store.prune_write_ledger().unwrap());
+        assert_eq!(expired(), 0);
     }
     #[test]
     fn unlabelled_opening_site_is_bounded_and_retained_through_nested_scopes() {

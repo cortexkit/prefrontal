@@ -740,6 +740,10 @@ fn item_state(item: &GraphItem, executions: &[State], live: bool) -> State {
     }
 }
 
+/// Why a worker is stopped that core left detached, for example after a crash
+/// of its host. Nothing starts it again by itself.
+const PARKED_REASON: &str = "It waits until its Fonso resumes it.";
+
 fn execution_state(execution: &GraphExecution) -> State {
     if execution.paused_at.is_some() {
         return State::Paused;
@@ -749,6 +753,10 @@ fn execution_state(execution: &GraphExecution) -> State {
         Some("error" | "interrupt") => State::Failed,
         Some("cancelled") => State::Cancelled,
         Some("pending") => State::Pending,
+        Some("detached_running" | "detached_pending") if execution.terminal_state.is_some() => {
+            State::Cancelled
+        }
+        Some("detached_running" | "detached_pending") => State::Paused,
         Some(_) => State::Running,
         None if execution.terminal_state.is_some() => State::Cancelled,
         None => State::Pending,
@@ -852,7 +860,14 @@ fn graph_nodes(
                     .paused_reason
                     .as_deref()
                     .filter(|reason| !reason.trim().is_empty())
-                    .map(|reason| reason.chars().take(200).collect());
+                    .map(|reason| reason.chars().take(200).collect())
+                    .or_else(|| {
+                        matches!(
+                            run.task_state.as_deref(),
+                            Some("detached_running" | "detached_pending")
+                        )
+                        .then(|| PARKED_REASON.to_owned())
+                    });
             }
             node.created_at = run.created_at;
             (node.model, node.variant) = task_model(run.model_json.as_deref());
@@ -1816,6 +1831,51 @@ mod tests {
     }
 
     #[test]
+    fn work_graph_shows_a_parked_worker_as_paused_until_it_is_resumed() {
+        let (dir, store) = store();
+        fx::seed_campaign(&store).unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("store.db")).unwrap();
+        let set = |state: &str, progress: Option<&str>| {
+            conn.execute(
+                "UPDATE manager_task SET task_state=?1,progress_json=?2,time_updated=?3
+                 WHERE background_task_id='bg_wg_s2b'",
+                rusqlite::params![state, progress, fx::T + 30_000],
+            )
+            .unwrap();
+        };
+        let hold = json!({"hostCrashHold": {"at": fx::T + 25_000}}).to_string();
+        for (progress, since) in [
+            (None, fx::T + 30_000),
+            (Some(hold.as_str()), fx::T + 25_000),
+        ] {
+            set("detached_running", progress);
+            let parked = graph(&store, fx::CAMPAIGN);
+            let execution = node(&parked, "execution:x_wg_s2b");
+            assert_eq!(execution["state"], "paused");
+            assert_eq!(execution["pausedAtMs"], since);
+            assert_eq!(
+                execution["pausedReason"],
+                "It waits until its Fonso resumes it."
+            );
+            assert_eq!(
+                execution["runState"],
+                json!({"state":"paused","sinceMs":since})
+            );
+            assert_eq!(
+                node(&parked, &format!("item:wi:{}:0:s2", fx::CAMPAIGN))["state"],
+                "paused"
+            );
+        }
+
+        set("running", None);
+        let resumed = graph(&store, fx::CAMPAIGN);
+        let execution = node(&resumed, "execution:x_wg_s2b");
+        assert_eq!(execution["state"], "running");
+        assert!(execution.get("pausedAtMs").is_none());
+        assert!(execution.get("pausedReason").is_none());
+    }
+
+    #[test]
     fn work_graph_run_state_live_paused_and_old_reader() {
         let (_dir, store) = store();
         fx::seed_campaign(&store).unwrap();
@@ -2481,7 +2541,12 @@ mod tests {
             (Some("cancelled"), None, State::Cancelled),
             (Some("pending"), None, State::Pending),
             (Some("running"), None, State::Running),
-            (Some("detached_running"), None, State::Running),
+            (Some("detached_running"), None, State::Paused),
+            (
+                Some("detached_running"),
+                Some("superseded_by_relaunch"),
+                State::Cancelled,
+            ),
             (None, Some("superseded_by_cancellation"), State::Cancelled),
             (None, None, State::Pending),
         ] {
