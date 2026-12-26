@@ -117,6 +117,10 @@ async fn non_head_dispatch_refuses_retired_relay_tools_and_ops() {
                     "{principal:?}/{stamped}/{name}: {reply}"
                 );
                 let expected = match (name, stamped) {
+                    // Any program of the same user can open such a route.
+                    (_, false) if matches!(principal, Principal::Direct) => {
+                        "session_scope_required"
+                    }
                     ("web_search", true) => NOT_PERMITTED,
                     ("web_search", false) => "web_search_caller_not_registered",
                     _ => "unknown_tool",

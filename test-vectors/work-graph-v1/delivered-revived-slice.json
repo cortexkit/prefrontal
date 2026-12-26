@@ -17,6 +17,7 @@
         {
           "detail": "relaunched",
           "endedAtMs": 1800000005000,
+          "failure": "It ended with an error.",
           "group": "item:wi:ct_wg_revived:0:s2",
           "id": "execution:x_wg_revived_prior",
           "kind": "execution",
@@ -67,7 +68,7 @@
       ],
       "state": "running",
       "title": "Review the revised loader",
-      "version": "1a43cf18e6846561b1824ab3"
+      "version": "6b6b7154e2692e76d5995a94"
     }
   },
   "request": {

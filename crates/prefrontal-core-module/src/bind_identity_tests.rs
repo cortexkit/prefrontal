@@ -1121,9 +1121,8 @@ async fn former_marker_matches_an_ordinary_unstamped_route_on_the_wire() {
             tools,
             json!({"name":"inbox","arguments":{"action":"dnd_set","minutes":1,"callerSession":"ses_head"}}),
         ).await;
-        assert_eq!(kind, FrameType::Response, "{inbox}");
-        assert_eq!(inbox["isError"], true, "{inbox}");
-        assert_eq!(inbox["errorCode"], "caller_not_found", "{inbox}");
+        assert_eq!(kind, FrameType::Error, "{inbox}");
+        assert_eq!(inbox["code"], "session_scope_required", "{inbox}");
         replies.push(inbox);
         let (kind, review_reply) = send(
             &mut module,
@@ -1131,7 +1130,10 @@ async fn former_marker_matches_an_ordinary_unstamped_route_on_the_wire() {
             json!({"name":"review","arguments":{"action":"reply","review":review.review_id,"note":review.notes[0].1,"text":"No change","callerSession":"ses_head"}}),
         ).await;
         assert_eq!(kind, FrameType::Error, "{review_reply}");
-        assert_eq!(review_reply["code"], "project_required", "{review_reply}");
+        assert_eq!(
+            review_reply["code"], "session_scope_required",
+            "{review_reply}"
+        );
         replies.push(review_reply);
         let (kind, read) = send(
             &mut module,

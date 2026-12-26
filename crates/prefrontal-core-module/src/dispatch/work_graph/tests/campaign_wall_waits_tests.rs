@@ -329,6 +329,8 @@ fn work_show_lists_every_open_question_of_a_campaign_with_its_id() {
             "requestID": request, "recipientKind": "parent_session", "askerSessionID": id,
             "taskID": id, "parentSessionID": "parent", "blocking": true,
             "question": format!("Seat {seat} waits for its provider."),
+            // Only questions of this kind may be open side by side for one campaign.
+            "scope": "spec provider retry_after wall",
         }))
         .unwrap();
         prefrontal_core::ask::store::AskStore::record(store.as_ref(), &input).unwrap();
@@ -360,7 +362,7 @@ async fn a_held_slice_names_the_question_it_waits_for_until_the_hold_is_gone() {
     std::fs::create_dir_all(repo.join("src")).unwrap();
     std::fs::write(repo.join("src/lib.rs"), "// existing code\n").unwrap();
     let git = |args: &[&str]| {
-        let output = std::process::Command::new("git")
+        let output = prefrontal_process::native_git_command()
             .arg("-C")
             .arg(&repo)
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])

@@ -512,6 +512,7 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-campaign/src/campaign/scaffolding.rs:create_rerouted_sidekick_successor:consumer:prefrontal-core.lab",
         "crates/prefrontal-campaign/src/consult/runtime/chair_credit.rs:synthesizer_route_input:consumer:prefrontal-core.athena.synthesizer",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:first_uncooled_runner_up:consumer:prefrontal-core.athena",
+        "crates/prefrontal-campaign/src/consult/runtime/seating.rs:prepare_member_attempt_in_visit:consumer:prefrontal-core.athena",
         "crates/prefrontal-campaign/src/consult/runtime/attempts.rs:prepare_classify_attempt:consumer:prefrontal-core.athena.classifier",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:round_zero_select_input:consumer:prefrontal-core.athena",
         "crates/prefrontal-campaign/src/consult/runtime/evidence.rs:enforce_include_intake_ceiling:consumer:prefrontal-core.athena",

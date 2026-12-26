@@ -129,6 +129,7 @@
         {
           "detail": "relaunched",
           "endedAtMs": 1800000093200,
+          "failure": "It ended with an error.",
           "group": "item:grouped-slice",
           "id": "execution:grouped-execution-first",
           "kind": "execution",
@@ -173,7 +174,7 @@
       ],
       "state": "running",
       "title": "Render delegated work as a tree",
-      "version": "68acab61fd2ef4503a1b32e6"
+      "version": "892486b7dfd4dce98dcb796c"
     }
   },
   "request": {

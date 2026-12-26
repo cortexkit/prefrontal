@@ -41,11 +41,12 @@ mod campaign_owner_prompt {
         store.inbox_adopt_group_b(AT).unwrap();
         let item = store.inbox_core_item_by_source("ask_wake", "key", id).unwrap().unwrap();
         let residence = store.inbox_target_residence(&item.target).unwrap().unwrap();
-        let ClaimReply::Claimed(claimed) = store.inbox_claim(&InboxClaim {
+        let reply = store.inbox_claim(&InboxClaim {
             target: item.target.clone(), candidate_ids: vec![item.item_id.clone()], trigger: ClaimTrigger::Wake,
             expected_residence_epoch: residence.epoch, observation: ActivityObservation { boot_id: "owner-test".into(), sequence: 1, idle: true, capabilities: json!({}) },
             ride_only_ids: vec![], now_ms: AT,
-        }).unwrap() else { panic!("the owner's ask notice must be claimable") };
+        }).unwrap();
+        let ClaimReply::Claimed(claimed) = reply else { panic!("the owner's ask notice must be claimable: {reply:?}") };
         let templates = CoreTemplates::new(store.clone());
         let mode = render::RenderMode::Idle;
         let prepared = render::PreparedItem::prepare(&item, None, mode, &templates, None).unwrap();
@@ -1093,7 +1094,9 @@ mod campaign_owner_prompt {
             input.options = Some(serde_json::from_value(json!([
                 {"label": "continue with the seats available"}, {"label": "refire with roster X"}
             ])).unwrap());
-            input.asked_at = Some(AT + at as i64);
+            // A notice can be claimed once its question has been asked.
+            input.asked_at = Some(AT - 1 + at as i64);
+            input.scope = Some("spec provider retry_after wall".into());
             register_owner_head(&store);
             store.record(&input).unwrap();
         }

@@ -77,6 +77,18 @@ fn told(rt: &ManagerRuntime) -> Vec<Told> {
     .unwrap()
 }
 
+/// The owner has got every notice so far.
+fn heard(rt: &ManagerRuntime) {
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE inbox_item SET state='landed',landing_kind='body',terminal_at_ms=created_at_ms
+             WHERE family='owned_execution_stall' AND state='pending'",
+            [],
+        )
+        .unwrap();
+}
+
 fn minutes(rt: &ManagerRuntime) -> Vec<i64> {
     told(rt).iter().map(|notice| notice.minute).collect()
 }
@@ -246,6 +258,7 @@ async fn the_end_of_a_wait_is_told_only_to_an_owner_who_heard_of_it() {
         let rt = owned_runner_stall_fixture("bg_open_wait_ends");
         report(&rt, held_since(0));
         passes(&rt, 0..=ended_at - 1).await;
+        heard(&rt);
         report(&rt, answered());
         passes(&rt, ended_at..=ended_at + 10).await;
         let seen: Vec<_> = told(&rt)

@@ -171,6 +171,7 @@
         {
           "detail": "relaunched",
           "endedAtMs": 1800000024500,
+          "failure": "Its model run ended with an error. provider code server_error; HTTP 500",
           "group": "item:wi:ct_wg_campaign:0:s2",
           "id": "execution:x_wg_s2a",
           "kind": "execution",
@@ -224,7 +225,7 @@
       ],
       "state": "running",
       "title": "Split the routing config loader into a reusable crate",
-      "version": "1920e3452d4ac430e31e4583"
+      "version": "6f33928fbc3478180080d9ee"
     }
   },
   "request": {

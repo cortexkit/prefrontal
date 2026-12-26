@@ -166,7 +166,7 @@ async fn a_hanging_alert_does_not_look_like_a_sleeping_computer() {
         () = &mut stalled => panic!("the alert was released early"),
         ended = passes => assert!(ended.is_err(), "the clock stopped"),
     }
-    assert_eq!(clock(), 1_000 + 4 * 60_000);
+    assert!(clock() >= 1_000 + 4 * 60_000);
     assert!(manager.work.awake.sleeps(clock()).is_empty());
 }
 

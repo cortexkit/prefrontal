@@ -1150,8 +1150,12 @@ async fn an_ended_consult_stops_the_seats_whose_send_may_have_arrived() {
         ("uncertain", true),
     ] {
         let attempt = rt.store.get_llm_attempt(id).unwrap().unwrap();
-        assert_eq!(attempt.state, LlmAttemptState::Canceled, "{id}");
         assert_eq!(attempt.cancel_grace_at.is_some(), stopped, "{id}");
+        if !stopped {
+            assert_eq!(attempt.state, LlmAttemptState::Superseded, "{id}");
+            continue;
+        }
+        assert_eq!(attempt.state, LlmAttemptState::Canceled, "{id}");
         assert_eq!(
             prefrontal_campaign::consult::query_items::attempt_error_code(&attempt).as_deref(),
             Some("parent_terminal"),

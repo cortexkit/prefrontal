@@ -1233,11 +1233,14 @@ impl WorkService {
     /// Go on reading the proof of a worker's refreshed plan when core starts to
     /// follow the worker. Without a missing proof this only reads the task.
     pub async fn resume_refresh_proof(&self, session_id: &str) -> Result<(), ManagerOpError> {
-        let task = self.ctx.store.get_task_by_session(session_id);
-        let Some(task) = task.map_err(|e| ManagerOpError::store(e.to_string()))? else {
+        let task = self
+            .worker_reads
+            .by_session(&self.ctx.store, session_id)
+            .map_err(|e| ManagerOpError::store(e.to_string()))?;
+        let Some(task) = task else {
             return Ok(());
         };
-        if !crate::llm_runner_consumer::parse_run_state(&task).misses_refresh_proof() {
+        if !task.state.misses_refresh_proof() {
             return Ok(());
         }
         let consumer = self

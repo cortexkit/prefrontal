@@ -361,7 +361,10 @@ async fn call(
     name: &str,
     args: Value,
 ) -> (FrameType, Value) {
-    call_keyed(module, route, name, args, &format!("runner-{name}")).await
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let n = CALLS.fetch_add(1, Ordering::Relaxed);
+    call_keyed(module, route, name, args, &format!("runner-{name}-{n}")).await
 }
 
 /// [`call`] with its own host call id, for tools that dedupe a replayed id.

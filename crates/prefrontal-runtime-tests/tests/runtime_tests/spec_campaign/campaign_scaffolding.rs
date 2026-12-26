@@ -43900,13 +43900,18 @@ Read the following references.
         .unwrap();
     }
 
-    fn authorize_gathered_mint_source(rt: &ManagerRuntime, source: &str) {
+    /// Give a seeded source the plan that a refire of it inherits.
+    fn classify_gathered_source(rt: &ManagerRuntime, source: &str) {
         let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
         conn.execute("UPDATE consult SET caller_project_id='pj-openai-auth',classified_plan_json=?2 WHERE consult_id=?1", rusqlite::params![source, json!({
             "schema": 1, "route": "spec", "class": "SPEC", "evidenceMode": "shared",
             "executionMode": "vocabulary-restricted", "panelSpec": {"size": 1, "iqFloor": 80, "diversity": "family", "class": "SPEC"}, "gather": true
         }).to_string()]).unwrap();
         conn.execute("UPDATE campaign SET spec_complexity_estimate='small',spec_rigor_assessed='standard' WHERE campaign_id=?1", [source]).unwrap();
+    }
+
+    fn authorize_gathered_mint_source(rt: &ManagerRuntime, source: &str) {
+        classify_gathered_source(rt, source);
         rt.store
             .insert_spec_decision(&InsertSpecDecisionInput {
                 campaign_id: source.to_string(),
@@ -44827,6 +44832,7 @@ Read the following references.
             &format!("root: {}\nevidence: {{ include: [{folder}] }}\n", f.second),
             &[folder],
         );
+        classify_gathered_source(&rt, source);
         let second = Path::new(&f.second);
         std::fs::write(second.join(REFERENCE_README), "changed after the gather\n").unwrap();
         std::fs::write(

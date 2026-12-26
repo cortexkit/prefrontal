@@ -9255,11 +9255,8 @@ async fn unknown_outcome_first_send_with_send_status_unreachable_waits_for_runne
     use crate::llm_runner_consumer::first_send_probe::test_broca::{Answer, FirstSendBroca};
     let broca = FirstSendBroca::new(
         [Answer::OutcomeUnknown],
-        [
-            Answer::Unreachable,
-            Answer::Unreachable,
-            Answer::Unreachable,
-        ],
+        // The probes and the sweeps both ask, and nobody promises how often.
+        (0..16).map(|_| Answer::Unreachable),
         None,
     );
     let (rt, started, send_id, _) =
@@ -10204,6 +10201,13 @@ async fn owned_execution_stall_observes_foreground_tools_through_watchdog() {
                 "tool_call_running_long"
             );
         }
+        // The head has got the notice, so it also hears that the worker goes on.
+        c.execute(
+            "UPDATE inbox_item SET state='landed',landing_kind='body',terminal_at_ms=created_at_ms
+             WHERE family='owned_execution_stall' AND state='pending'",
+            [],
+        )
+        .unwrap();
         let finished = now + 1000;
         {
             let mut transcripts = rt

@@ -10,7 +10,7 @@ async fn reader_catalog(state: &CoreState, root: &Path) -> Arc<CatalogConsumer> 
             "summary":"A quick-session persona for tests.", "license":"MIT", "source":"https://example.test/personas",
             "requires":{"capabilities":[], "packages":{SESSION_ROOT:"=1.0.0"}},
             "body":{"prompt":"PROMPT.md","skills":[],"flows":[],"capabilities":[
-                {"capability":"code.read/v1","need":"mandatory","delivery":"direct"},
+                {"capability":"code.read/v1","need":"mandatory"},
             ]},
         }),
         Some(SESSION_ROOT),

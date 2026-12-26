@@ -1784,7 +1784,8 @@ pub mod runtime_behavior_tests {
                     |(_, _, r)| r["method"] == cortexkit_role_llm_runner::ops::SESSION_SEND_STATUS
                 )
                 .count(),
-            1
+            2,
+            "each start asks once what became of the send"
         );
     }
 

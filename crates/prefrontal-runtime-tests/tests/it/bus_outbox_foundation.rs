@@ -1037,7 +1037,10 @@ async fn broca_store_publication_reaches_the_event_durable_with_core_grants() {
             .unwrap()
     );
     assert_eq!(handler.0.load(Ordering::SeqCst), 3);
-    assert!(!readers.cadence.poll_due("aft", Duration::from_secs(300)));
+    assert!(
+        readers.cadence.poll_due("aft", Duration::from_secs(300)),
+        "the event is only noted; the loop that reads the results says when it has"
+    );
     assert_eq!(
         consumer.info().await.unwrap().ack_floor.stream_sequence,
         published.sequence

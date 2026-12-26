@@ -3758,7 +3758,7 @@ mod work_graph {
             }
         }
 
-        mod campaign_wall_waits;
+        mod campaign_wall_waits_tests;
         mod delivery_snapshot_tests;
 
         // Store refusals ride inside a SQLite InvalidParameterName error; the

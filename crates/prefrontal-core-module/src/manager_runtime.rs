@@ -8283,7 +8283,7 @@ pub(crate) mod tests {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")] // The pass blocks in place, as in the program.
     async fn recovery_pass_records_room_deadlines_and_reconciled_intents() {
         let runtime = runtime();
         record_due_prompt_intent(

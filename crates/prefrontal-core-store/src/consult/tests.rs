@@ -2886,8 +2886,13 @@ fn phase_advance_retires_only_open_earlier_epoch_attempts() {
         .iter()
         .all(|a| a.consult_id != "ct-epoch"));
     let to_cancel = store.list_parent_terminal_runs_to_cancel(0, 20).unwrap();
-    assert_eq!(to_cancel.len(), 3);
-    assert!(to_cancel.iter().any(|a| a.attempt_id == "epoch-sent"));
+    let mut to_cancel: Vec<_> = to_cancel.iter().map(|a| a.attempt_id.as_str()).collect();
+    to_cancel.sort_unstable();
+    assert_eq!(
+        to_cancel,
+        ["epoch-canceling", "epoch-sent"],
+        "an attempt that was never sent has no run to stop"
+    );
     assert!(store
         .mark_parent_terminal_run_cancel_sent("epoch-sent", 21)
         .unwrap());
@@ -2899,7 +2904,7 @@ fn phase_advance_retires_only_open_earlier_epoch_attempts() {
             .list_parent_terminal_runs_to_cancel(0, 20)
             .unwrap()
             .len(),
-        2
+        1
     );
     assert!(matches!(
         store

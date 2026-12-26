@@ -2565,11 +2565,13 @@ mod tests {
 
     #[test]
     fn cargo_steps_get_the_only_compile_slot_and_still_wait_for_it() {
-        // A computer without a default toolchain needs the name of the one in use.
-        let cargo = match std::env::var("RUSTUP_TOOLCHAIN") {
-            Ok(toolchain) => format!("cargo +{toolchain} check --offline"),
-            Err(_) => "cargo check --offline".to_owned(),
-        };
+        // A step doesn't get these from the service. A build server keeps its toolchains
+        // in a folder of its own.
+        let toolchain: String = ["RUSTUP_HOME", "RUSTUP_TOOLCHAIN"]
+            .iter()
+            .filter_map(|name| Some(format!("{name}='{}' ", std::env::var(name).ok()?)))
+            .collect();
+        let cargo = format!("{toolchain}cargo check --offline");
         // These variables would replace the installed launcher for Cargo.
         for name in [
             "RUSTC_WRAPPER",
