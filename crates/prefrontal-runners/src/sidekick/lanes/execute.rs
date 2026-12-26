@@ -59,13 +59,17 @@ async fn open_when_runner_available<B: LaneBackend + ?Sized>(
 ) -> Result<Box<dyn super::LaneSession>, super::StageError> {
     spec.route_exclusions = plan.exclusions();
     loop {
+        let started = tokio::time::Instant::now();
         match backend.open_session(spec.clone()).await {
             Ok(mut session) => {
                 session.allow_silent_reroute(!plan.is_backstop_replacement());
                 return Ok(session);
             }
             Err(error) if error.runner_interruption() && !plan.is_backstop_replacement() => {
-                if !plan.runner_pause(&spec.route, &error).await {
+                if !plan
+                    .runner_open_pause(&spec.route, &error, started.elapsed())
+                    .await
+                {
                     return Err(error);
                 }
                 spec.attempt = plan.count_reopen();

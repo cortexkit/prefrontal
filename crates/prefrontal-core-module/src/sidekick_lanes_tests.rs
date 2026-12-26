@@ -2499,6 +2499,7 @@ struct BackendRouting {
     providers: Mutex<Vec<(String, crate::routing_wire::ProviderOutcome)>>,
     changed: tokio::sync::Notify,
     placement: Option<prefrontal_core::manager::substrate::WorkerPlacement>,
+    replacement: Option<prefrontal_core::manager::substrate::WorkerPlacement>,
     retry_workload: Option<&'static str>,
     /// Every pick names the same model, as when only one suits the lane.
     one_model: std::sync::atomic::AtomicBool,
@@ -2534,7 +2535,12 @@ impl crate::routing_cooldown::RouteCooldownRecorder for BackendRouting {
             } else {
                 "gpt-6-luna"
             };
-            let prompt_params = self.placement.as_ref().map_or_else(|| json!({}), |placement| {
+            let placement = if number == 1 {
+                self.placement.as_ref()
+            } else {
+                self.replacement.as_ref().or(self.placement.as_ref())
+            };
+            let prompt_params = placement.map_or_else(|| json!({}), |placement| {
                 json!({"runner":{"provider":"openai","model":model,"module":placement.module,"harness":placement.harness}})
             });
             Ok(crate::routing_cooldown::RouteSelectResult {
@@ -3073,6 +3079,72 @@ async fn lane_readiness_waits_through_a_forty_second_broca_restart() {
     assert!(runner.count("role.describe") > 1);
     assert_eq!(runner.count("session.send"), 1);
     assert_eq!(routing.inputs.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn lane_fails_over_when_the_runner_keeps_refusing_to_describe() {
+    use crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::ScriptedBroca;
+    use prefrontal_core::manager::substrate::WorkerPlacement;
+
+    let refused = ScriptedBroca::new(Arc::new(|_, request| {
+        Box::pin(
+            async move { panic!("the refusing runner should only see role.describe: {request}") },
+        )
+    }));
+    *refused.describe_error.lock().unwrap() = Some(json!({
+        "code": "scope_bind_proof_mismatch", "message": "worker binding refused"
+    }));
+    let event = sidekick_event_runner(
+        Duration::ZERO,
+        Duration::ZERO,
+        r#"{"answer":"replacement answered"}"#,
+    );
+    *event.description.lock().unwrap() = plans_description();
+    let first = WorkerPlacement::new("thalamus-harness", Some("opencode2"));
+    let routing = Arc::new(BackendRouting {
+        placement: Some(first.clone()),
+        replacement: Some(WorkerPlacement::default()),
+        ..Default::default()
+    });
+    let manager = routed_manager(&event, routing.clone());
+    manager
+        .work
+        .set_worker_runner_for_test(refused.placed_consumer(manager.store.clone(), first));
+    let task = Task::Explore {
+        explore: "read the repository".into(),
+        root: None,
+    };
+    let root = manager.core_ctx.project_root.clone();
+    let (call, stop) = backend_call(&manager, root.clone(), vec![task.clone()]);
+    bind_caller_scope(&manager, &call.caller_session);
+    let backend = BrocaLanesBackend::new(
+        manager,
+        &call,
+        call.request_id.clone(),
+        ToolModules::Fixed(reader_modules(false, false)),
+        stop,
+    );
+    let _pin = crate::sidekick::task_role_pin::CallPinGuard::new(call.request_id.clone());
+    let started = tokio::time::Instant::now();
+    let result = tokio::time::timeout(
+        Duration::from_secs(610),
+        crate::sidekick::lanes::execute_task(
+            &backend,
+            TaskContext {
+                position: 1,
+                task,
+                binding: root,
+                limits: LEAD_LIMITS,
+            },
+        ),
+    )
+    .await
+    .expect("a runner refusal must not keep the lane open indefinitely");
+    assert!(started.elapsed() >= Duration::from_secs(600));
+    assert!(result.answered, "{}", result.text);
+    assert!(refused.calls.lock().unwrap().len() > 1);
+    assert_eq!(routing.inputs.lock().unwrap().len(), 2);
+    assert_eq!(event.count("session.send"), 1);
 }
 
 #[tokio::test]

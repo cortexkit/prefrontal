@@ -5,12 +5,17 @@
 //! every coding worker alike.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
 use super::plan::{PlanItem, PlanSpec, SessionKind, ToolItem};
-use super::preflight::{Discovery, PreflightPort, Preflighter};
+use super::preflight::{Discovery, PreflightError, PreflightPort, Preflighter};
 use super::production::ComposeError;
+
+const COMPACTION_RETRY_BUDGET: Duration = Duration::from_secs(30);
+const LATE_FIRST_ATTEMPT: Duration = Duration::from_secs(5);
+const HOOK_RESERVE: Duration = Duration::from_secs(20);
 
 /// `spec` with the context provider's compacting tools, its text and the compaction
 /// item. The same `spec` comes back when the runner or the provider can't compact, or
@@ -23,6 +28,7 @@ pub(crate) async fn add<P: PreflightPort>(
     refresh: bool,
     deadline: tokio::time::Instant,
     spec: &PlanSpec,
+    worker_id: &str,
 ) -> Result<PlanSpec, ComposeError> {
     if !super::admission::catalog_advertises_compaction(modules, runner_module) {
         tracing::warn!(
@@ -47,13 +53,38 @@ pub(crate) async fn add<P: PreflightPort>(
     {
         return Ok(spec.clone());
     }
-    super::production::retry_preflight_until(deadline, || async {
-        preflighter.reset_required_fetches();
-        compacting(preflighter, modules, provider, cwd, refresh, spec)
-            .await
-            .map_err(ComposeError::Preflight)
-    })
-    .await
+    let started = tokio::time::Instant::now();
+    let remaining = deadline.saturating_duration_since(started);
+    let retry_deadline = started
+        + remaining
+            .saturating_sub(HOOK_RESERVE)
+            .min(COMPACTION_RETRY_BUDGET);
+    // Give a healthy compactor a chance even after a slow base plan. Retries must
+    // leave time for mandatory hooks. A session started without compaction stays
+    // without it: a refresh keeps the session's original compaction provider.
+    let first_deadline = if remaining < COMPACTION_RETRY_BUDGET {
+        started + remaining.min(LATE_FIRST_ATTEMPT)
+    } else {
+        retry_deadline
+    };
+    let result = super::production::retry_preflight_with_first_deadline(
+        Some(first_deadline),
+        retry_deadline,
+        || async {
+            preflighter.reset_required_fetches();
+            compacting(preflighter, modules, provider, cwd, refresh, spec)
+                .await
+                .map_err(ComposeError::Preflight)
+        },
+    )
+    .await;
+    match result {
+        Err(ComposeError::Preflight(PreflightError::RetryExhausted { last_cause, .. })) => {
+            tracing::warn!(worker_id, provider, reason = %last_cause, "plan_compaction_omitted");
+            Ok(spec.clone())
+        }
+        other => other,
+    }
 }
 
 async fn compacting<P: PreflightPort>(
@@ -63,7 +94,7 @@ async fn compacting<P: PreflightPort>(
     cwd: &Path,
     refresh: bool,
     spec: &PlanSpec,
-) -> Result<PlanSpec, super::preflight::PreflightError> {
+) -> Result<PlanSpec, PreflightError> {
     let kind = SessionKind::Worker;
     let omitted = |reason: &str| {
         tracing::warn!(provider, reason, "plan_compaction_omitted");

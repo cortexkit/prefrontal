@@ -16,11 +16,11 @@ pub(super) async fn check_lane_runner(
         .require_worker_fit(placement, root, session, needs)
         .await
         .map_err(|error| match error {
-            WorkerFitError::DescribeUnavailable(ref cause) => checked_runner_error(
-                consumer,
-                error.is_daemon_refusal(),
-                runner_admission_unavailable(&cause.to_string()),
-            ),
+            WorkerFitError::DescribeUnavailable(cause) => match consumer.runner_outage() {
+                Some(outage) if outage.is_gone() => runner_gone(),
+                Some(_) => restarting_runner(),
+                None => runner_admission_unavailable(&cause.to_string()).with_unanswered_describe(),
+            },
             WorkerFitError::CapabilityMissing {
                 capability: "plans", ..
             } if matches!(needs, crate::llm_runner_consumer::WorkerNeeds::ReaderLane) => StageError { detail: None, code: "lane_plan_unavailable".into(),
@@ -58,8 +58,12 @@ pub(super) fn checked_runner_error(
     } else if !daemon_refusal {
         error
     } else {
-        runner_admission_unavailable("The runner is restarting or draining. Prefrontal keeps this reader waiting while the daemon says the runner will come back.")
+        restarting_runner()
     }
+}
+
+fn restarting_runner() -> StageError {
+    runner_admission_unavailable("The runner is restarting or draining. Prefrontal keeps this reader waiting while the daemon says the runner will come back.")
 }
 
 pub(super) fn runner_gone() -> StageError {

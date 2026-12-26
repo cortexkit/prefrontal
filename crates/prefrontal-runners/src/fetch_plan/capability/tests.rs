@@ -19,6 +19,7 @@ struct Providers {
     /// naming a preset or carrying params.
     variantless: std::collections::HashSet<String>,
     honors_exclude: bool,
+    stall_compacting: std::sync::atomic::AtomicBool,
     requests: Mutex<Vec<(String, Value)>>,
     descriptions: Mutex<Vec<String>>,
     role_capabilities: Mutex<std::collections::HashMap<String, Vec<String>>>,
@@ -96,6 +97,13 @@ impl PreflightPort for Arc<Providers> {
                 .lock()
                 .unwrap()
                 .push((module.into(), request.clone()));
+            if request["params"]["compacting"] == true
+                && self
+                    .stall_compacting
+                    .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return std::future::pending().await;
+            }
             let mut answer = self.catalogs[module].clone();
             if self.honors_exclude {
                 if let Some(excluded) = request["params"]["exclude"].as_array() {
@@ -871,14 +879,17 @@ async fn catalog_mason_plan_admits_exact_grants_and_validates_joined_text_before
 
 /// A catalog role never asks for the context provider, so the compacting parts have to
 /// be added to its plan. A role whose tags pick a tool of that provider keeps exactly
-/// what it picked, and a runner without compaction gets the role's plan unchanged.
-#[tokio::test]
-async fn a_catalog_mason_gets_the_compaction_parts_unless_it_chose_the_providers_tools() {
+/// what it picked. A runner without compaction or an unreachable compactor leaves
+/// the role's original plan intact.
+#[tokio::test(start_paused = true)]
+async fn a_catalog_mason_adds_compaction_without_requiring_it() {
     use super::super::{catalog_compaction, catalog_mason, plan::*};
     use crate::catalog_generation::{CatalogPin, PackageKind};
     use crate::persona::role::launch::{
         CatalogRoleLaunch, WorkerRoleChoice, WorkerRoleSelection, WorkerRoleSource,
     };
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     let read = json!({"tools":[{"name":"read", "capabilities":["code.read/v1"]}]});
     let context = json!({"tools":[
@@ -914,11 +925,6 @@ async fn a_catalog_mason_gets_the_compaction_parts_unless_it_chose_the_providers
         honors_exclude: true,
         ..Default::default()
     });
-    let preflighter = Preflighter::new(
-        Arc::new(super::super::preflight::ManifestCache::new()),
-        fake,
-        "machine",
-    );
     let pin = CatalogPin {
         name: "@cortexkit/role-mason-test".into(),
         incarnation: None,
@@ -943,11 +949,22 @@ async fn a_catalog_mason_gets_the_compaction_parts_unless_it_chose_the_providers
         pin: Some(pin.clone()),
     };
     let own_search: &[&str] = &["code.read/v1", "plugin:notes.search/v1"];
-    for (tags, runner, compacted) in [
-        (&own_search[..1], compacts.clone(), true),
-        (own_search, compacts, false),
-        (&own_search[..1], runner(json!([])), false),
+    for (tags, runner, compacted, remaining, stall_for) in [
+        (&own_search[..1], compacts.clone(), true, 19, None),
+        (own_search, compacts.clone(), false, 75, None),
+        (&own_search[..1], runner(json!([])), false, 75, None),
+        (&own_search[..1], compacts.clone(), false, 75, Some(30)),
+        (&own_search[..1], compacts.clone(), false, 40, Some(20)),
+        (&own_search[..1], compacts, false, 19, Some(5)),
     ] {
+        fake.stall_compacting
+            .store(stall_for.is_some(), Ordering::Relaxed);
+        fake.requests.lock().unwrap().clear();
+        let preflighter = Preflighter::new(
+            Arc::new(super::super::preflight::ManifestCache::new()),
+            fake.clone(),
+            "machine",
+        );
         let modules = [module_fixture("reads", &read), provider.clone(), runner];
         let role = CatalogRoleLaunch::new(
             &selection,
@@ -972,17 +989,33 @@ async fn a_catalog_mason_gets_the_compaction_parts_unless_it_chose_the_providers
         )
         .await
         .unwrap();
+        let started = tokio::time::Instant::now();
         let spec = catalog_compaction::add(
             &preflighter,
             &modules,
             "broca",
             root,
             false,
-            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            started + Duration::from_secs(remaining),
             &chosen,
+            "catalog-worker",
         )
         .await
         .unwrap();
+        if let Some(seconds) = stall_for {
+            assert_eq!(started.elapsed(), Duration::from_secs(seconds));
+            assert!(fake
+                .requests
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(module, request)| {
+                    module == "notes" && request["params"]["compacting"] == true
+                }));
+            let plan = build_plan(&spec).unwrap();
+            assert!(plan.tool_names.iter().any(|tool| tool == "read"));
+            assert!(plan.value.get("compaction_item").is_none());
+        }
         if !compacted {
             assert_eq!(spec, chosen, "{tags:?}");
             continue;

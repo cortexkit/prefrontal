@@ -216,6 +216,7 @@ pub async fn compose_session_until(
                     refresh,
                     deadline,
                     &spec,
+                    &task.background_task_id,
                 )
             })
             .await

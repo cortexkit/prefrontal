@@ -1660,6 +1660,18 @@ pub async fn add_allowed_modules<P: PreflightPort>(
 
 pub async fn retry_preflight_until<T, F, Fut>(
     deadline: tokio::time::Instant,
+    fetch: F,
+) -> Result<T, ComposeError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, ComposeError>>,
+{
+    retry_preflight_with_first_deadline(None, deadline, fetch).await
+}
+
+pub(super) async fn retry_preflight_with_first_deadline<T, F, Fut>(
+    mut first_deadline: Option<tokio::time::Instant>,
+    deadline: tokio::time::Instant,
     mut fetch: F,
 ) -> Result<T, ComposeError>
 where
@@ -1673,12 +1685,12 @@ where
     let mut attempts = 0;
     let mut last_cause = None;
     loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        if remaining.is_zero() {
+        let first = first_deadline.take();
+        if first.is_none() && tokio::time::Instant::now() >= deadline {
             break;
         }
         attempts += 1;
-        match tokio::time::timeout(remaining, fetch()).await {
+        match tokio::time::timeout_at(first.unwrap_or(deadline), fetch()).await {
             Ok(Err(ComposeError::Preflight(error))) if error.is_retryable() => {
                 eprintln!(
                     "[preflight] launch preparation pending after attempt {attempts}: {error}"
@@ -1686,13 +1698,15 @@ where
                 last_cause = Some(error);
             }
             Ok(result) => return result,
+            Err(_) if first.is_some() => {}
             Err(_) => break,
         }
         let backoff = LAUNCH_PREFLIGHT_BACKOFF[(attempts - 1).min(2)];
-        tokio::time::sleep(
-            backoff.min(deadline.saturating_duration_since(tokio::time::Instant::now())),
-        )
-        .await;
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            break;
+        }
+        tokio::time::sleep(backoff.min(remaining)).await;
     }
     Err(ComposeError::Preflight(PreflightError::RetryExhausted {
         attempts,

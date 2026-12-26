@@ -175,6 +175,7 @@ pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// does not count.
 pub const LOST_RUN_BUDGET: Duration =
     Duration::from_millis(crate::routing_wait::MAX_ROUTING_WAIT_MS as u64);
+const UNANSWERED_DESCRIBE_BUDGET: Duration = Duration::from_secs(10 * 60);
 
 /// The member of [`StageError::detail`] that says a serving runner lost the run.
 const RUN_LOST: &str = "run_lost";
@@ -234,6 +235,18 @@ pub fn account_refusal(code: &str, detail: Option<&Value>, now_ms: i64) -> bool 
 }
 
 impl StageError {
+    /// Capability discovery failed without a daemon verdict that the runner is away.
+    pub fn with_unanswered_describe(mut self) -> Self {
+        self.detail = Some(serde_json::json!({"unanswered_describe": true}));
+        self
+    }
+
+    fn unanswered_describe(&self) -> bool {
+        self.detail
+            .as_ref()
+            .is_some_and(|detail| detail["unanswered_describe"] == true)
+    }
+
     fn runner_start_deadline_expired(&self) -> bool {
         self.code == "runner_unavailable"
             && self
@@ -498,17 +511,14 @@ fn clear_adequate_route_resets(refusal: &mut Refusal) {
     }
 }
 
-/// Where a slot stands on its one failover after its lost-run budget is spent
-/// or a send missed the runner's start deadline.
+/// Where a slot stands on its one failover after the runner missed a deadline.
 enum RunnerFailover {
     /// Neither has happened.
     NotNeeded,
     /// This runner gave no run in time; the next route is the failover pick.
     Pending {
         placement: prefrontal_core::manager::substrate::WorkerPlacement,
-        route: String,
-        cause: String,
-        start_deadline_expired: bool,
+        refusal: StageError,
     },
     /// The failover pick was made; there is no second one.
     Used,
@@ -584,6 +594,8 @@ pub(super) struct RoutePlan {
     /// Since when time counts against `lost_run_budget`: the end of the last
     /// pause, once the slot has lost a run.
     lost_run_since: Option<tokio::time::Instant>,
+    describe_budgets:
+        std::collections::HashMap<prefrontal_core::manager::substrate::WorkerPlacement, Duration>,
     runner_failover: RunnerFailover,
     /// Set when the slot has to stop because its runner gave it no run in time.
     runner_refusal: Option<StageError>,
@@ -626,6 +638,7 @@ impl RoutePlan {
             terminal_capacity_reset: None,
             lost_run_budget: LOST_RUN_BUDGET,
             lost_run_since: None,
+            describe_budgets: Default::default(),
             runner_failover: RunnerFailover::NotNeeded,
             runner_refusal: None,
             last_route_keys: Vec::new(),
@@ -827,24 +840,17 @@ impl RoutePlan {
         })
     }
 
-    /// The slot's one failover after its lost-run budget is spent or a send missed
-    /// the runner's start deadline: ask routing once, without the routes tried so
-    /// far. A route on the same runner would fail the same way, so it ends the slot
-    /// like no route at all.
+    /// Ask routing once after a runner misses a deadline, without the routes tried
+    /// so far. A route on the same runner ends the slot like no route at all.
     async fn failover_route<B: LaneBackend + ?Sized>(
         &mut self,
         backend: &B,
     ) -> Option<RouteChoice> {
-        let RunnerFailover::Pending {
-            placement,
-            route: failing,
-            cause,
-            start_deadline_expired,
-        } = std::mem::replace(&mut self.runner_failover, RunnerFailover::Used)
+        let RunnerFailover::Pending { placement, refusal } =
+            std::mem::replace(&mut self.runner_failover, RunnerFailover::Used)
         else {
             return None;
         };
-        let refusal = runner_unavailable_refusal(&failing, &cause, start_deadline_expired);
         match backend.select_route(self.slot, self.excluded.clone()).await {
             Ok(route) if runner_placement(&route) != placement => {
                 self.take_route(&route);
@@ -870,6 +876,54 @@ impl RoutePlan {
         self.attempts
     }
 
+    fn end_runner_wait(&mut self, route: &RouteChoice, refusal: StageError) {
+        match self.runner_failover {
+            RunnerFailover::NotNeeded => {
+                self.runner_failover = RunnerFailover::Pending {
+                    placement: runner_placement(route),
+                    refusal,
+                };
+            }
+            RunnerFailover::Pending { .. } | RunnerFailover::Used => {
+                self.runner_refusal = Some(refusal);
+            }
+        }
+    }
+
+    pub(super) async fn runner_open_pause(
+        &mut self,
+        route: &RouteChoice,
+        error: &StageError,
+        elapsed: Duration,
+    ) -> bool {
+        if !error.unanswered_describe() {
+            return self.runner_pause(route, error).await;
+        }
+        // Charge the failed check and its retry wait, not checks that confirmed a
+        // restart. Changing models on the same placement doesn't renew the budget.
+        let remaining = self
+            .describe_budgets
+            .entry(runner_placement(route))
+            .or_insert(UNANSWERED_DESCRIBE_BUDGET);
+        let pause =
+            BACKOFF[self.pauses.min(BACKOFF.len() - 1)].min(remaining.saturating_sub(elapsed));
+        let started = tokio::time::Instant::now();
+        if !pause.is_zero() {
+            self.pauses = (self.pauses + 1).min(BACKOFF.len() - 1);
+            tokio::time::sleep(pause).await;
+        }
+        *remaining = remaining.saturating_sub(elapsed + started.elapsed());
+        if remaining.is_zero() {
+            self.end_runner_wait(route, error.clone());
+            return false;
+        }
+        // A subsequent lost run must not count this separate wait as a lost run.
+        if self.lost_run_since.is_some() {
+            self.lost_run_since = Some(tokio::time::Instant::now());
+        }
+        true
+    }
+
     /// A runner interruption on `route`: its runner is away or lost the run. Wait
     /// the next backoff pause and answer true, so the same route can be asked
     /// again. An absent runner is asked for as long as the slot lives. Answer
@@ -887,23 +941,12 @@ impl RoutePlan {
         }
         if start_deadline_expired || (run_lost && self.lost_run_budget.is_zero()) {
             let cause = format!("{}: {}", error.code, short_line(&error.message, 350));
-            match self.runner_failover {
-                RunnerFailover::NotNeeded => {
-                    self.runner_failover = RunnerFailover::Pending {
-                        placement: runner_placement(route),
-                        route: route.model.route_key(),
-                        cause,
-                        start_deadline_expired,
-                    };
-                }
-                RunnerFailover::Pending { .. } | RunnerFailover::Used => {
-                    self.runner_refusal = Some(runner_unavailable_refusal(
-                        &route.model.route_key(),
-                        &cause,
-                        start_deadline_expired,
-                    ));
-                }
-            }
+            let refusal = runner_unavailable_refusal(
+                &route.model.route_key(),
+                &cause,
+                start_deadline_expired,
+            );
+            self.end_runner_wait(route, refusal);
             return false;
         }
         let mut pause = BACKOFF[self.pauses.min(BACKOFF.len() - 1)];
