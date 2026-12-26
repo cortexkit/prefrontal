@@ -243,7 +243,7 @@ fn a_page_of_settled_work_costs_what_its_own_rows_cost() {
     let page = || {
         let steps = Arc::new(AtomicUsize::new(0));
         let rows = store
-            .with_read(|conn| {
+            .with_conn_mut(|conn| {
                 let counted = Arc::clone(&steps);
                 conn.progress_handler(
                     1,
