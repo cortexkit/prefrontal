@@ -46,6 +46,48 @@ fn pending_card_settlements_recover_and_deliver_only_their_own_round() {
     assert!(store.pending_tool_permission_notices().unwrap().is_empty());
 }
 
+#[test]
+fn a_repeated_opening_notice_only_moves_the_cards_end_later() {
+    let (_directory, store) = store();
+    let record = |round: u32, end: i64| {
+        let body = serde_json::json!({"elicitation_id":"el_again","purpose":"escalated",
+            "round":round,"fields":{"subject":"Turn on","expires_at_ms":end}})
+        .to_string();
+        store
+            .record_tool_permission_notice("el_again", "escalated", &body, None, None, &[], 10)
+            .unwrap()
+    };
+    let end = |round: u32| -> i64 {
+        store
+            .with_conn(|conn| {
+                conn.query_row(
+                    "SELECT json_extract(body_json,'$.fields.expires_at_ms')
+                     FROM tool_permission_notice WHERE elicitation_id='el_again' AND round=?1",
+                    [round],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap()
+    };
+    assert!(matches!(
+        record(1, 500),
+        ToolPermissionNoticeReceipt::Recorded
+    ));
+    for (repeated, kept) in [(900, 900), (700, 900)] {
+        assert!(matches!(
+            record(1, repeated),
+            ToolPermissionNoticeReceipt::AlreadyRecorded
+        ));
+        assert_eq!(end(1), kept);
+    }
+    // A new round is a card of its own, with its own end.
+    assert!(matches!(
+        record(2, 600),
+        ToolPermissionNoticeReceipt::Recorded
+    ));
+    assert_eq!((end(1), end(2)), (900, 600));
+}
+
 const WORKER_SCOPE: &str = "44444444444444444444444444444444";
 
 fn running_worker(store: &AlfonsoCoreStore) {

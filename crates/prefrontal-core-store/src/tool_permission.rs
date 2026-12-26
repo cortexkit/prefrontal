@@ -597,6 +597,19 @@ impl AlfonsoCoreStore {
                 params![id,purpose,body, !matches!(purpose, "settled" | "consent_answered"), now],
             )?;
             if inserted == 0 {
+                // A module may file its card again while the first notice is on its way.
+                // Then only the card's end has moved, and a push that is still owed
+                // must not take the card for expired.
+                tx.execute(
+                    "UPDATE tool_permission_notice
+                     SET body_json=json_set(body_json,'$.fields.expires_at_ms',
+                         json_extract(?3,'$.fields.expires_at_ms'))
+                     WHERE elicitation_id=?1 AND purpose=?2
+                       AND round=COALESCE(json_extract(?3,'$.round'),0)
+                       AND json_extract(body_json,'$.fields.expires_at_ms')
+                           <json_extract(?3,'$.fields.expires_at_ms')",
+                    params![id, purpose, body],
+                )?;
                 tx.commit_input()?;
                 return Ok(ToolPermissionNoticeReceipt::AlreadyRecorded);
             }
