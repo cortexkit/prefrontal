@@ -100,6 +100,21 @@ pub enum ToolPermissionNoticeReceipt {
     SessionNotLive,
 }
 
+/// A card that opened again counts by its newest round. The decisions are few,
+/// so they are read first, and each card's notices are found by its id.
+const OPEN_CARDS_OFF_THE_PHONES_SQL: &str = "SELECT opened.body_json
+     FROM push_presence_delivery AS decision
+     CROSS JOIN tool_permission_notice AS opened
+       ON opened.elicitation_id=decision.item_id AND opened.purpose IN ('escalated','user_ask')
+     WHERE decision.kind='card' AND decision.deliver!='phone'
+       AND opened.created_at>?1 AND decision.decided_at_ms<=?2
+       AND NOT EXISTS (SELECT 1 FROM tool_permission_notice AS later
+         WHERE later.elicitation_id=opened.elicitation_id
+           AND later.purpose IN ('escalated','user_ask','settled','withdrawn')
+           AND (later.round>opened.round
+             OR later.round=opened.round AND later.purpose IN ('settled','withdrawn')))
+     ORDER BY opened.created_at LIMIT 64";
+
 impl AlfonsoCoreStore {
     /// Repair old receipts in indexed pages once, then inspect only tracked open
     /// seat asks. Each pass retires at most 64 asks, including receipts left by
@@ -358,6 +373,20 @@ impl AlfonsoCoreStore {
                 params![id, purpose, round],
                 |row| row.get(0),
             ).optional()
+        })
+    }
+
+    /// The opening notices of cards from after `since` that still wait for the
+    /// person and were kept off the phones, last before `decided_before`.
+    pub fn open_cards_kept_off_the_phones(
+        &self,
+        since: i64,
+        decided_before: i64,
+    ) -> Result<Vec<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare_cached(OPEN_CARDS_OFF_THE_PHONES_SQL)?
+                .query_map(params![since, decided_before], |row| row.get(0))?
+                .collect()
         })
     }
 

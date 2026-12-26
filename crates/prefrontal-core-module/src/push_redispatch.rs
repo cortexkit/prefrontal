@@ -24,7 +24,10 @@ use crate::push_sender::PushKind;
 /// Due receipts handled in one pass; the rest wait for the next tick.
 const DUE_BATCH: usize = 64;
 
-/// How long recovery waits before rechecking an ask kept off the phone.
+/// A card older than this isn't looked at again, as with asks.
+const CARD_WINDOW_MS: i64 = 24 * 60 * 60_000;
+
+/// How long recovery waits before rechecking an ask or a card kept off the phone.
 const OFF_PHONE_RECHECK_MS: i64 = 5 * 60_000;
 
 pub(crate) enum AskPushOutcome {
@@ -66,6 +69,7 @@ impl ManagerRuntime {
     pub async fn redispatch_due_pushes(&self, now: i64) -> usize {
         let recovered = self.dispatch_say_retractions(now).await
             + self.recover_missing_ask_pushes(now).await
+            + self.look_again_at_cards_off_the_phones(now).await
             + self.recover_user_notice_pushes(now).await;
         let due = match self.store.due_push_redispatches(now, DUE_BATCH) {
             Ok(due) => due,
@@ -244,6 +248,33 @@ impl ManagerRuntime {
             }
         }
         recovered
+    }
+
+    /// A card that the computer announced rings on the phones once the person has
+    /// left the computer without answering it.
+    async fn look_again_at_cards_off_the_phones(&self, now: i64) -> usize {
+        let cards = match self.store.open_cards_kept_off_the_phones(
+            now.saturating_sub(CARD_WINDOW_MS),
+            now.saturating_sub(OFF_PHONE_RECHECK_MS),
+        ) {
+            Ok(cards) => cards,
+            Err(error) => {
+                eprintln!("[push] cards kept off the phones can't be read: {error}");
+                return 0;
+            }
+        };
+        let mut sent = 0;
+        for body in cards {
+            let Some(notice) = serde_json::from_str(&body)
+                .ok()
+                .and_then(|body| crate::session_notice::Notice::parse(body).ok())
+            else {
+                continue;
+            };
+            let reached = self.push_tool_permission_notice_to(&notice, None).await;
+            sent += usize::from(reached.is_some_and(|phones| !phones.is_empty()));
+        }
+        sent
     }
 
     async fn redispatch_ask(

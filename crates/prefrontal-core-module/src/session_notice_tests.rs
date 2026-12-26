@@ -924,6 +924,45 @@ macro_rules! session_notice_manager_tests {
                 }
             }
 
+            /// The computer announces a card while the person is there. Once they have
+            /// left it without an answer, their phone rings, and only once.
+            #[tokio::test]
+            async fn an_unanswered_card_rings_on_the_phone_after_the_person_has_left() {
+                use cortexkit_presence::{Summary, Where};
+                for (answered, rings) in [(false, 2), (true, 0)] {
+                    let (_dir, rt, wire) = push_fixture();
+                    let stand = |location| rt.status_line_holder().presence.set_get_for_test(
+                        Summary { location, watching: Vec::new() },
+                        crate::clock::now_ms() + 120_000,
+                    );
+                    stand(Where::Computer);
+                    rt.dispatch_session_notice(Some(&cingulate()), card_notice("consent")).await.unwrap();
+                    notice(&rt, USER_ASK).await;
+                    if answered {
+                        for (id, asker) in [("el_example", Value::Null), ("acc_head", value(USER_ASK)["asker"].clone())] {
+                            let mut closing = value(WITHDRAWN);
+                            closing["elicitation_id"] = json!(id);
+                            closing["asker"] = asker;
+                            let closing = closing.as_object_mut().unwrap();
+                            closing.remove("head");
+                            closing.retain(|_, member| !member.is_null());
+                            rt.dispatch_session_notice(Some(&cingulate()), json!(closing)).await.unwrap();
+                        }
+                    }
+                    let sent = || wire.submissions.lock().unwrap().len();
+                    let later = crate::clock::now_ms() + 5 * 60_000;
+                    rt.redispatch_due_pushes(later).await;
+                    assert_eq!(sent(), 0, "the person is still at the computer");
+                    stand(Where::Away);
+                    rt.redispatch_due_pushes(crate::clock::now_ms()).await;
+                    assert_eq!(sent(), 0, "looked at a moment ago");
+                    for _ in 0..2 {
+                        rt.redispatch_due_pushes(crate::clock::now_ms() + 5 * 60_000).await;
+                        assert_eq!(sent(), rings);
+                    }
+                }
+            }
+
             /// A Fonso's own question about a file goes where its other cards go, and
             /// its notification leaves the phone once it's answered.
             #[tokio::test]
