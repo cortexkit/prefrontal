@@ -398,6 +398,11 @@ impl EntryInfo {
     }
 }
 
+/// Windows fingerprints hold no mode: there is no per-file execute bit to carry.
+pub(crate) fn recorded_owner_execute(_: &str) -> Option<bool> {
+    None
+}
+
 pub(crate) fn names(directory: &File) -> io::Result<Vec<OsString>> {
     const NAME_OFFSET: usize = offset_of!(FILE_ID_BOTH_DIR_INFO, FileName);
     let mut storage = [0u64; 4096];

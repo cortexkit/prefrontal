@@ -1,4 +1,4 @@
-use super::{leaf_fingerprint, Root};
+use super::{leaf_fingerprint, recorded_owner_execute, Root};
 use crate::worktree::{
     hydrate_worktree_with_refresh, hydration_context, hydration_stamp, node_hydration,
     read_hydration_manifest, record_hydrated_leaf, HydrationManifest, WorktreesConfig,
@@ -107,6 +107,30 @@ fn launch_hydration_pinned_parents_do_not_follow_a_replaced_ancestor() {
     assert_eq!(copied, 2);
     assert_eq!(fs::read(saved.join("b.md")).unwrap(), b"b.md");
     assert!(!outside.join("b.md").exists());
+}
+
+#[test]
+fn a_fingerprint_reads_back_the_owner_execute_bit() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = prefrontal_test_support::ScratchDir::new("fingerprint-mode");
+    let script = scratch.path().join("run.sh");
+    fs::write(&script, "exit 0\n").unwrap();
+    std::os::unix::fs::symlink("run.sh", scratch.path().join("link")).unwrap();
+    let root = Root::open(scratch.path()).unwrap();
+    // Only the owner's bit counts, so 0o611 must read as not executable.
+    for (mode, executable) in [(0o755, true), (0o100, true), (0o611, false), (0o644, false)] {
+        fs::set_permissions(&script, fs::Permissions::from_mode(mode)).unwrap();
+        let written = leaf_fingerprint(&root, &script).unwrap();
+        assert_eq!(
+            recorded_owner_execute(&written),
+            Some(executable),
+            "{written}"
+        );
+    }
+    let link = leaf_fingerprint(&root, &scratch.path().join("link")).unwrap();
+    for unreadable in [link.as_str(), "", "metadata-v1:file:1:2:3", "old-format"] {
+        assert_eq!(recorded_owner_execute(unreadable), None, "{unreadable}");
+    }
 }
 
 #[test]

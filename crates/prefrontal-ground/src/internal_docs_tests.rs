@@ -846,8 +846,8 @@ fn scratch_build_hold_and_copy_notes_cap_real_document_lists() {
     );
     assert!(rendered.contains("80"), "{rendered}");
     let copied = CopiedDocs {
-        created: Vec::new(),
-        replaced: Vec::new(),
+        published: Vec::new(),
+        kept_id: String::new(),
         kept_both: Vec::new(),
         no_launch_record: false,
         updated: (0..100)

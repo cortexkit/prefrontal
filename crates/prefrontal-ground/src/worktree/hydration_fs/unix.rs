@@ -134,6 +134,15 @@ impl EntryInfo {
     }
 }
 
+/// Whether the owner could execute a regular file when `EntryInfo::fingerprint` described it.
+pub(crate) fn recorded_owner_execute(fingerprint: &str) -> Option<bool> {
+    let fields: Vec<_> = fingerprint.split(':').collect();
+    let ["metadata-v1", "file", _, _, _, _, _, _, _, mode] = fields[..] else {
+        return None;
+    };
+    Some(mode.parse::<u32>().ok()? & 0o100 != 0)
+}
+
 fn c_name(name: &OsStr) -> io::Result<CString> {
     Ok(CString::new(name.as_bytes())?)
 }

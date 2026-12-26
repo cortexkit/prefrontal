@@ -29,7 +29,9 @@ use crate::task_lifecycle::work_settlement_items::SettlementGitInput;
 use crate::task_lifecycle::work_settlement_items::SettlementGitPlan;
 use crate::task_lifecycle::work_settlement_items::UndeclaredExecutionAttestation;
 use crate::task_lifecycle::work_settlement_items::WorkSettlementClaimGuard;
-use crate::task_lifecycle::work_settlement_items::{settlement_off_runtime, SettlementPhase};
+use crate::task_lifecycle::work_settlement_items::{
+    settlement_off_runtime, with_document_rollback, SettlementPhase,
+};
 use crate::work_run_state::runs_on_llm_runner;
 use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree::DerivedMergedChanges;
@@ -1199,8 +1201,10 @@ impl WorkService {
                     #[cfg(any(test, feature = "test-support"))]
                     settlement_threads::record(&task_id, "apply");
                     let mut marks = Vec::new();
+                    let mut worktree_docs = None;
+                    let mut copied_docs = None;
                     let applied = (|| {
-                        let worktree_docs = internal_docs
+                        worktree_docs = internal_docs
                             .as_ref()
                             .zip(worktree_staging)
                             .map(|(docs, staged)| docs.publish_worktree_fallback(staged))
@@ -1239,7 +1243,7 @@ impl WorkService {
                             })?;
                         }
                         marks.push(("apply_git_effect", std::time::Instant::now()));
-                        let copied_docs = internal_docs
+                        copied_docs = internal_docs
                             .as_ref()
                             .map(|docs| docs.copy())
                             .transpose()
@@ -1279,14 +1283,17 @@ impl WorkService {
                             &settlement_input.item_id,
                             Some(&settled.operation_id),
                         );
-                        if let Some(copied) = copied_docs {
+                        if let Some(copied) = copied_docs.take() {
                             copied.commit();
                         }
-                        if let Some(copied) = worktree_docs {
+                        if let Some(copied) = worktree_docs.take() {
                             copied.commit();
                         }
                         Ok::<_, ManagerOpError>(settled)
                     })();
+                    let applied = applied.map_err(|error| {
+                        with_document_rollback(error, [copied_docs, worktree_docs])
+                    });
                     // Disarm beside the success record: if the settle future was
                     // dropped meanwhile, this guard is dropped with the result.
                     if applied.is_ok() {

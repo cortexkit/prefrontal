@@ -78,7 +78,7 @@ fn carry_documents(
             match result {
                 Ok(mut reference) => {
                     hashes.insert(carried_path(&reference, &doc.path), hash.to_owned());
-                    copied.created.append(&mut reference.created);
+                    copied.published.append(&mut reference.published);
                     copied.kept_both.append(&mut reference.kept_both);
                 }
                 Err(reason) => skips.push(format!(

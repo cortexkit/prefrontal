@@ -10,18 +10,18 @@ use std::rc::Rc;
 
 #[cfg(unix)]
 mod unix;
-#[cfg(unix)]
-pub(super) use unix::copy_file;
 #[cfg(all(test, target_os = "macos"))]
 pub(super) use unix::MACOS_CLONE_ERRNO;
 #[cfg(unix)]
 use unix::*;
+#[cfg(unix)]
+pub(super) use unix::{copy_file, recorded_owner_execute};
 #[cfg(windows)]
 pub mod windows;
 #[cfg(all(windows, test))]
 pub(super) use windows::junction_for_test;
 #[cfg(windows)]
-pub(super) use windows::{copy_file, delete_open_windows_entry};
+pub(super) use windows::{copy_file, delete_open_windows_entry, recorded_owner_execute};
 
 #[cfg(all(unix, test))]
 mod provenance_tests;

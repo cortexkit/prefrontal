@@ -145,15 +145,33 @@ pub(super) fn campaign_restamp_error(
             }
         }
     };
-    let refused = |message| ManagerOpError {
+    let error = ManagerOpError {
         code: "restamp_refused",
-        message,
+        message: refusal.to_string(),
     };
-    let error = refused(refusal.to_string());
     match refusal {
         CampaignRestampRefusal::UnreadableDeliveries { .. } => RestampError::with_remedy(error),
         _ => error.into(),
     }
+}
+
+/// Undo the documents a failed settlement published, the last batch first, and add to its
+/// error where rollback had to leave a version under another name.
+pub fn with_document_rollback(
+    mut error: ManagerOpError,
+    copied: [Option<crate::internal_docs::CopiedDocs>; 2],
+) -> ManagerOpError {
+    for kept in copied
+        .into_iter()
+        .flatten()
+        .flat_map(|docs| docs.roll_back())
+    {
+        let length = error.message.trim_end_matches('.').len();
+        error.message.truncate(length);
+        error.message.push_str("; ");
+        error.message.push_str(&kept);
+    }
+    error
 }
 
 pub(super) fn restamp_integration_head<'a>(

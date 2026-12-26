@@ -698,6 +698,33 @@ pub fn copy_launch_attachment(
         Err(err) => hydration_fs::over_limit_size(&err).map(Some).ok_or(err),
     }
 }
+
+/// What the hydration record says about the input files copied into a worker's checkout.
+#[derive(Default)]
+pub struct HydratedInputs {
+    pub content_digests: BTreeMap<String, String>,
+    /// Whether the owner could execute each copied script. A script is missing here if its
+    /// record holds no mode.
+    pub script_owner_execute: BTreeMap<String, bool>,
+}
+
+pub fn hydrated_inputs(worktree_path: &str) -> HydratedInputs {
+    let Some(manifest) = read_hydration_manifest(worktree_path) else {
+        return HydratedInputs::default();
+    };
+    HydratedInputs {
+        script_owner_execute: manifest
+            .files
+            .into_iter()
+            .filter(|(path, _)| crate::internal_docs::is_script(path))
+            .filter_map(|(path, recorded)| {
+                Some((path, hydration_fs::recorded_owner_execute(&recorded)?))
+            })
+            .collect(),
+        content_digests: manifest.content_digests,
+    }
+}
+
 /// Keep Git's worktree-local ignores aligned with the provenance manifest.
 pub fn ensure_hydration_excludes(worktree_path: &str) -> Result<(), String> {
     check_hydration_excludes(

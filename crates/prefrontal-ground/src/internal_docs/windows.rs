@@ -1,5 +1,7 @@
+use super::rollback::{is_published, kept_names, TakenBack};
 use super::{content_hash, copy_temp_name};
 use crate::worktree::hydration_fs::windows as rooted;
+use crate::worktree::platform::FileIdentity;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
@@ -52,16 +54,52 @@ pub(super) fn delete_backup(_: &File, backup: ReplacementBackup) {
     let _ = rooted::delete_open_windows_entry(&backup.displaced);
 }
 
-pub(super) fn restore_backup(directory: &File, name: &OsStr, backup: ReplacementBackup) {
-    let result = rooted::delete_open_windows_entry(&backup.published);
+/// These handles share only reading, so while one is open nobody can edit, move or replace its
+/// file. That holds for a replacement from its publication on; a file published at a free path
+/// is opened and compared here. Neither has to be moved aside first.
+pub(super) fn take_back_at(
+    directory: &File,
+    name: &OsStr,
+    identity: FileIdentity,
+    digest: &str,
+    displaced: Option<ReplacementBackup>,
+    id: &str,
+) -> TakenBack {
+    let Some(backup) = displaced else {
+        let error = match rooted::open_for_rename(directory, name) {
+            Ok(mut file) => {
+                let ours = is_published(&mut file, identity, digest);
+                ours.then(|| rooted::delete_open_windows_entry(&file).err())
+                    .flatten()
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => Some(error),
+        };
+        return TakenBack {
+            error,
+            ..Default::default()
+        };
+    };
+    let error = rooted::delete_open_windows_entry(&backup.published).err();
     drop(backup.published);
-    if let Err(error) =
-        result.and_then(|()| rooted::publish(&backup.displaced, directory, name, false))
-    {
-        eprintln!(
-            "could not put the original internal document back after a failed replace; the original is kept at {}: {error}",
-            backup.sibling.to_string_lossy()
-        );
+    if error.is_none() && rooted::publish(&backup.displaced, directory, name, false).is_ok() {
+        return TakenBack::default();
+    }
+    let mut earlier = backup.sibling;
+    for kept in kept_names(name, id) {
+        match rooted::publish(&backup.displaced, directory, &kept, false) {
+            Ok(()) => {
+                earlier = kept;
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(_) => break,
+        }
+    }
+    TakenBack {
+        earlier: Some(earlier),
+        error,
+        ..Default::default()
     }
 }
 
@@ -183,7 +221,17 @@ mod tests {
         assert_eq!(fs::read(scratch.join("report.md")).unwrap(), b"old bytes");
         drop(writer);
         let backup = replace(&dir, b"old bytes").unwrap();
-        restore_backup(&dir, "report.md".as_ref(), backup);
+        let identity = super::super::file_identity(&backup.published).unwrap();
+        let digest = format!("file:{}", content_hash(b"new bytes"));
+        let taken = take_back_at(
+            &dir,
+            "report.md".as_ref(),
+            identity,
+            &digest,
+            Some(backup),
+            "id",
+        );
+        assert!(taken.earlier.is_none() && taken.error.is_none());
         assert_eq!(fs::read(scratch.join("report.md")).unwrap(), b"old bytes");
     }
 

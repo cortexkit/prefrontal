@@ -31,6 +31,8 @@ pub(crate) use windows::{inspect_child, open_directory};
 
 mod retry;
 pub use retry::{carry_retry_documents, carry_snapshot_documents};
+mod rollback;
+use rollback::PublishedDoc;
 
 static COPY_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -76,7 +78,7 @@ pub fn is_carried_path(path: &str) -> bool {
         .any(|root| Path::new(path).starts_with(root))
 }
 
-fn is_script(path: &str) -> bool {
+pub(crate) fn is_script(path: &str) -> bool {
     Path::new(path).starts_with(SCRIPT_ROOT)
 }
 pub const FILE_CAP: usize = 1024 * 1024;
@@ -776,7 +778,7 @@ pub fn capture(worktree: &str, primary: Option<&str>) -> Result<Vec<InternalDoc>
             matches!((file_identity(&directory), file_identity(root)),
                 (Ok(source), Ok(destination)) if source != destination)
         });
-    let digests = crate::worktree::hydrated_content_digests(worktree);
+    let hydrated = crate::worktree::hydrated_inputs(worktree);
     let mut candidates = Vec::new();
     for root in CARRIED_ROOTS {
         let opened = (|| {
@@ -793,7 +795,7 @@ pub fn capture(worktree: &str, primary: Option<&str>) -> Result<Vec<InternalDoc>
                     &root_directory,
                     primary_directory.as_ref(),
                     root,
-                    &digests,
+                    &hydrated,
                     &mut candidates,
                     &mut result,
                 );
@@ -989,7 +991,7 @@ fn capture_directory(
     directory: &File,
     primary_directory: Option<&File>,
     relative: &str,
-    hydrated: &BTreeMap<String, String>,
+    hydrated: &crate::worktree::HydratedInputs,
     candidates: &mut Vec<CaptureCandidate>,
     result: &mut Vec<InternalDoc>,
 ) {
@@ -1060,7 +1062,12 @@ fn capture_directory(
             continue;
         }
         // Unchanged hydrated inputs are not worker output, even when they exceed the file cap.
-        if let Some(expected) = hydrated.get(&path) {
+        // Making a script executable, or the reverse, is a change even with the same bytes.
+        let same_mode = hydrated
+            .script_owner_execute
+            .get(&path)
+            .is_none_or(|recorded| *recorded == script_is_executable(&metadata));
+        if let Some(expected) = hydrated.content_digests.get(&path).filter(|_| same_mode) {
             if unchanged(&mut file, expected) {
                 continue;
             }
@@ -1439,6 +1446,8 @@ pub struct StagedDocs {
 struct StagedFile {
     directory: File,
     temporary: Option<OsString>,
+    identity: FileIdentity,
+    digest: String,
 }
 
 impl Drop for StagedFile {
@@ -1449,9 +1458,12 @@ impl Drop for StagedFile {
     }
 }
 
+/// Files a settlement has put in place but not yet recorded as accepted. Until `commit`,
+/// dropping this takes them back, except where somebody saved a newer version meanwhile.
 pub struct CopiedDocs {
-    created: Vec<(File, OsString)>,
-    replaced: Vec<(File, OsString, ReplacementBackup)>,
+    published: Vec<PublishedDoc>,
+    /// Ends the names of versions that rollback has to keep beside their path.
+    kept_id: String,
     updated: Vec<String>,
     kept_both: Vec<(String, String)>,
     no_launch_record: bool,
@@ -1482,20 +1494,31 @@ impl CopiedDocs {
     }
 
     pub fn commit(mut self) {
-        self.created.clear();
-        for (directory, _, backup) in self.replaced.drain(..) {
-            delete_backup(&directory, backup);
+        for doc in self.published.drain(..) {
+            doc.commit();
         }
+    }
+
+    /// Take the files back now. Returns one sentence for each path where a newer save or
+    /// the earlier version had to stay under another name, for the refusal to repeat.
+    pub fn roll_back(mut self) -> Vec<String> {
+        self.take_back()
+    }
+
+    fn take_back(&mut self) -> Vec<String> {
+        let id = &self.kept_id;
+        self.published
+            .drain(..)
+            .rev()
+            .filter_map(|doc| doc.take_back(id))
+            .collect()
     }
 }
 
 impl Drop for CopiedDocs {
     fn drop(&mut self) {
-        for (directory, name, backup) in self.replaced.drain(..).rev() {
-            restore_backup(&directory, &name, backup);
-        }
-        for (parent, name) in self.created.iter().rev() {
-            unlink_at(parent, name);
+        for kept in self.take_back() {
+            eprintln!("[prefrontal] WARN: {kept}");
         }
     }
 }
@@ -1520,8 +1543,8 @@ impl DisposalDocs {
     ) -> Self {
         let mut result = Self {
             copied: CopiedDocs {
-                created: Vec::new(),
-                replaced: Vec::new(),
+                published: Vec::new(),
+                kept_id: short_item_id(work_item_id),
                 updated: Vec::new(),
                 kept_both: Vec::new(),
                 no_launch_record: launch_hashes.is_none(),
@@ -1589,8 +1612,7 @@ impl DisposalDocs {
                 // the task's terminal close succeeds. Strict settlement still copies atomically.
                 match prepared.copy_files(&files) {
                     Ok(mut copied) => {
-                        result.copied.created.append(&mut copied.created);
-                        result.copied.replaced.append(&mut copied.replaced);
+                        result.copied.published.append(&mut copied.published);
                         result.copied.updated.append(&mut copied.updated);
                         result.copied.kept_both.append(&mut copied.kept_both);
                         result.carried_count += 1;
@@ -1692,6 +1714,21 @@ pub struct DocRefusal {
 }
 
 impl DocRefusal {
+    /// Add what rollback had to leave under another name.
+    fn with_kept_versions(mut self, kept: Vec<String>) -> Self {
+        if kept.is_empty() {
+            return self;
+        }
+        // This refusal's message lists `paths` and ignores `detail`.
+        if self.code == "internal_doc_worktree_refused" {
+            self.paths.extend(kept);
+        } else {
+            let facts = self.detail.take().into_iter().chain(kept);
+            self.detail = Some(facts.collect::<Vec<_>>().join("; "));
+        }
+        self
+    }
+
     fn launch_message(&self) -> String {
         let facts = self.detail.clone().unwrap_or_else(|| self.paths.join("; "));
         format!("internal_doc_input_refused: {facts}. The continued worker's internal documents couldn't be carried into the new checkout, so nothing was launched.")
@@ -2540,8 +2577,8 @@ impl PreparedDocs {
             }
         })?;
         let mut copied = CopiedDocs {
-            created: Vec::new(),
-            replaced: Vec::new(),
+            published: Vec::new(),
+            kept_id: short_item_id(&self.work_item_id),
             updated: Vec::new(),
             kept_both: Vec::new(),
             no_launch_record: self.launch_hashes.is_none(),
@@ -2617,7 +2654,7 @@ impl PreparedDocs {
                         .as_deref()
                         .unwrap_or("unsafe or unwritable destination")
                 )),
-                Err(refusal) => return Err(refusal),
+                Err(refusal) => return Err(refusal.with_kept_versions(copied.roll_back())),
             }
         }
         if !failures.is_empty() {
@@ -2625,7 +2662,8 @@ impl PreparedDocs {
                 code: "internal_doc_worktree_refused",
                 paths: failures,
                 detail: None,
-            });
+            }
+            .with_kept_versions(copied.roll_back()));
         }
         Ok(copied)
     }
@@ -2797,6 +2835,12 @@ fn safe_work_item_id(work_item_id: &str) -> String {
     }
 }
 
+/// Enough of the work item's id to tell whose settlement left a file behind.
+fn short_item_id(work_item_id: &str) -> String {
+    let id = safe_work_item_id(work_item_id);
+    id[id.len().saturating_sub(8)..].to_string()
+}
+
 fn suffixed_path(path: &str, work_item_id: &str, counter: usize) -> String {
     let path = Path::new(path);
     let name = path
@@ -2887,20 +2931,6 @@ type ReplacementBackup = OsString;
 #[cfg(unix)]
 fn delete_backup(directory: &File, backup: ReplacementBackup) {
     unlink_at(directory, &backup);
-}
-
-#[cfg(unix)]
-fn restore_backup(directory: &File, name: &OsStr, backup: ReplacementBackup) {
-    let name = CString::new(name.as_bytes()).unwrap();
-    let backup = CString::new(backup.as_bytes()).unwrap();
-    unsafe {
-        libc::renameat(
-            directory.as_raw_fd(),
-            backup.as_ptr(),
-            directory.as_raw_fd(),
-            name.as_ptr(),
-        );
-    }
 }
 
 // Unix exchanges the names and verifies the displaced file. Windows denies write and delete
@@ -3026,9 +3056,12 @@ fn stage_worktree_file(
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         };
+        let identity = file_identity(&file).inspect_err(|_| unlink_at(&directory, &temporary))?;
         let staged = StagedFile {
             directory,
             temporary: Some(temporary),
+            identity,
+            digest: format!("file:{}", content_hash(&captured.bytes)),
         };
         #[cfg(any(test, feature = "test-support"))]
         run_copy_before_write_hook(root, path);
@@ -3072,7 +3105,7 @@ fn publish_worktree_file(
         .temporary
         .as_ref()
         .expect("unpublished fallback has a temporary file");
-    if updating {
+    let displaced = if updating {
         let mut backup_retained = false;
         let backup = match replace_unchanged(
             &directory,
@@ -3091,14 +3124,21 @@ fn publish_worktree_file(
                 return Err(error);
             }
         };
-        staged.temporary.take();
-        copied.replaced.push((directory, name, backup));
         copied.updated.push(path.into());
+        Some(backup)
     } else {
         rename_noreplace(&directory, temporary, &name)?;
-        staged.temporary.take();
-        copied.created.push((directory, name));
-    }
+        None
+    };
+    staged.temporary.take();
+    copied.published.push(PublishedDoc {
+        directory,
+        name,
+        path: path.into(),
+        identity: staged.identity,
+        digest: staged.digest.clone(),
+        displaced,
+    });
     Ok(())
 }
 
@@ -3158,13 +3198,17 @@ fn copy_one(
                 set_script_mode(&file, mode)?;
             }
             file.write_all(&captured.bytes)?;
-            file.sync_all()
+            file.sync_all()?;
+            file_identity(&file)
         })();
         drop(file);
-        if let Err(error) = staged {
-            unlink_at(&directory, &temporary);
-            return Err(error);
-        }
+        let identity = match staged {
+            Ok(identity) => identity,
+            Err(error) => {
+                unlink_at(&directory, &temporary);
+                return Err(error);
+            }
+        };
         let renamed = if updating {
             replace_unchanged(
                 &directory,
@@ -3180,13 +3224,18 @@ fn copy_one(
             rename_noreplace(&directory, &temporary, &name).map(|()| None)
         };
         match renamed {
-            Ok(backup) => {
-                if let Some(backup) = backup {
-                    copied.replaced.push((directory, name, backup));
+            Ok(displaced) => {
+                if displaced.is_some() {
                     copied.updated.push(path.into());
-                } else {
-                    copied.created.push((directory, name));
                 }
+                copied.published.push(PublishedDoc {
+                    directory,
+                    name,
+                    path: path.into(),
+                    identity,
+                    digest: format!("file:{}", content_hash(&captured.bytes)),
+                    displaced,
+                });
                 return Ok(());
             }
             Err(error) => {

@@ -1,6 +1,7 @@
 //! Spec settlement.
 
 use super::*;
+use prefrontal_base::task_lifecycle::work_settlement_items::with_document_rollback;
 use prefrontal_core_store::spec_status::{SpecStatusCampaign, SpecStatusDispatch};
 
 fn spec_status_dispatch_row(task: &SpecStatusDispatch) -> Value {
@@ -134,7 +135,7 @@ impl CampaignService {
         let mut provenance = merged.clone();
         let mut receipt = None;
         let mut base = merged.clone();
-        let mut accepted_task_id = None;
+        let mut accepted = None;
         let attribution;
         if let Some(replacement) = replaced_by.as_deref() {
             if replacement == context.item_id || !replacement.starts_with("wi") {
@@ -147,7 +148,6 @@ impl CampaignService {
                 .settlement_context(replacement)
                 .map_err(ManagerOpError::store)?;
             let source_task_id = source.execution_task_id.as_deref().ok_or_else(|| ManagerOpError::invalid("replaced_by has no captured delivery; omit it only for owner-attested manual work"))?;
-            accepted_task_id = Some(source_task_id.to_string());
             let task = ports
                 .store()
                 .get_task(source_task_id)
@@ -194,7 +194,7 @@ impl CampaignService {
             {
                 return Err(ManagerOpError::invalid("replaced_by belongs to another repository; use a delivery in the campaign repository"));
             }
-            base = worktree.base_sha;
+            base.clone_from(&worktree.base_sha);
             let integration_ref = format!("refs/heads/{branch}");
             let verified = prefrontal_base::worktree::verify_and_apply_git_effect(prefrontal_base::worktree::VerifyAndApplyGitEffectInput {
                 repo_path: &context.repo_path, merged_ref: &merged, expected_integration_head: &tip,
@@ -205,6 +205,7 @@ impl CampaignService {
             }).map_err(|error| ManagerOpError { code: "replacement_not_integrated", message: format!("replaced_by {replacement} is not contained at merged_ref {requested}: {}. Merge that delivery into the campaign branch, then retry settle.", error.message) })?;
             receipt = verified.git_receipt;
             attribution = format!("replaced_by: {replacement}; captured delivery {provenance}");
+            accepted = Some((source_task_id.to_string(), worktree));
         } else {
             attribution = "owner attested; no captured delivery".to_string();
         }
@@ -237,56 +238,83 @@ impl CampaignService {
                 digest(""),
             )
             .map_err(|error| ManagerOpError::invalid(error.to_string()))?;
-        let internal_docs = self.work.prepare_accepted_delivery_internal_docs(
-            accepted_task_id.as_deref(),
-            &context.item_id,
-            &context.repo_path,
-            None,
-            &[],
-        )?;
-        let copied_docs = internal_docs
-            .as_ref()
-            .map(|docs| docs.copy())
-            .transpose()
-            .map_err(|refusal| ManagerOpError {
-                code: refusal.code,
-                message: refusal.message(&context.repo_path),
-            })?;
-        let mut settlement_notes = Some(format!("{notes}\nOutside completion: {attribution}"));
-        if let Some(docs) = &internal_docs {
-            settlement_notes = docs.settlement_notes(settlement_notes);
-        }
-        if let Some(copied) = copied_docs.as_ref() {
-            settlement_notes = copied.settlement_notes(settlement_notes);
-        }
-        let outcome = ports
-            .store()
-            .settle_work_item(&SettleWorkItemInput {
-                scorer_agent_id: None,
-                item_id: context.item_id.clone(),
-                execution_generation: None,
-                idempotency_key,
-                expected_state_version,
-                merged_ref: merged,
-                provenance_ref: provenance,
-                outside_graph: true,
-                replaced_by,
-                git_receipt: receipt,
-                integrated: true,
-                accepted_ref: None,
-                left_out: vec![],
-                merged_with_changes: vec![],
-                candidate_identity,
-                work_quality: None,
-                unscored,
-                notes: settlement_notes,
-                evaluator_session_id: caller,
-                attested_without_declaration: false,
-            })
-            .map_err(ManagerOpError::store)?;
-        if let Some(copied) = copied_docs {
-            copied.commit();
-        }
+        let internal_docs = match &accepted {
+            Some((task_id, worktree)) => {
+                if Path::new(&worktree.path).exists() {
+                    prefrontal_base::execution_binding::verify(
+                        ports.projects_consumer().as_ref(),
+                        ports.store(),
+                        worktree,
+                        true,
+                    )
+                    .await?;
+                }
+                // The replacement may be settled already, so its checkout can be removed at any
+                // time. A file missing from a half-removed checkout would look like one its owner
+                // deleted, and would be left out. Everything needed is in memory afterwards.
+                let hold = prefrontal_base::worktree::hold_checkout(&worktree.path);
+                self.work.prepare_accepted_delivery_internal_docs(
+                    Some(task_id.as_str()),
+                    &context.item_id,
+                    &context.repo_path,
+                    hold.as_ref().map(|_| worktree.path.as_str()),
+                    &[],
+                )?
+            }
+            None => None,
+        };
+        let refused = |refusal: prefrontal_base::internal_docs::DocRefusal| ManagerOpError {
+            code: refusal.code,
+            message: refusal.message(&context.repo_path),
+        };
+        let mut worktree_docs = None;
+        let mut copied_docs = None;
+        let settled = (|| {
+            let mut settlement_notes = Some(format!("{notes}\nOutside completion: {attribution}"));
+            if let Some(docs) = &internal_docs {
+                let staged = docs.stage_worktree_fallback().map_err(refused)?;
+                let from_worktree = docs.publish_worktree_fallback(staged).map_err(refused)?;
+                let from_worktree = worktree_docs.insert(from_worktree);
+                let captured = copied_docs.insert(docs.copy().map_err(refused)?);
+                settlement_notes = docs.settlement_notes(settlement_notes);
+                settlement_notes = captured.settlement_notes(settlement_notes);
+                settlement_notes = from_worktree.settlement_notes(settlement_notes);
+            }
+            ports
+                .store()
+                .settle_work_item(&SettleWorkItemInput {
+                    scorer_agent_id: None,
+                    item_id: context.item_id.clone(),
+                    execution_generation: None,
+                    idempotency_key,
+                    expected_state_version,
+                    merged_ref: merged,
+                    provenance_ref: provenance,
+                    outside_graph: true,
+                    replaced_by,
+                    git_receipt: receipt,
+                    integrated: true,
+                    accepted_ref: None,
+                    left_out: vec![],
+                    merged_with_changes: vec![],
+                    candidate_identity,
+                    work_quality: None,
+                    unscored,
+                    notes: settlement_notes,
+                    evaluator_session_id: caller,
+                    attested_without_declaration: false,
+                })
+                .map_err(ManagerOpError::store)
+        })();
+        let outcome = match settled {
+            Ok(outcome) => {
+                for copied in [copied_docs, worktree_docs].into_iter().flatten() {
+                    copied.commit();
+                }
+                outcome
+            }
+            Err(error) => return Err(with_document_rollback(error, [copied_docs, worktree_docs])),
+        };
         self.work
             .unshipped_settled_work
             .request_if_settlement_in_window(

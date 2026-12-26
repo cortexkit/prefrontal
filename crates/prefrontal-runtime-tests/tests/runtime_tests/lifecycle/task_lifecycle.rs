@@ -17568,6 +17568,65 @@ async fn settle_internal_docs_worktree_fallback_rolls_back_and_keeps_source_afte
     assert_eq!(std::fs::metadata(destination).unwrap().len(), 1048577);
 }
 
+/// The copied fallback file displaced the main checkout's launch version when a later file
+/// makes the settlement fail. The owner has saved that path again by then.
+#[cfg(unix)] // Windows refuses to save a file while the settlement holds it.
+#[tokio::test]
+async fn failed_settlement_keeps_a_newer_save_and_names_the_version_it_displaced() {
+    let rt = runtime();
+    let task_id = "bg_fallback_newer_save";
+    let (worktree, item) = oversized_settle_fixture(&rt, task_id);
+    let primary = Path::new(&worktree.repo_root);
+    let destination = primary.join(SETTLE_OVERSIZED_LOG);
+    std::fs::create_dir_all(destination.parent().unwrap()).unwrap();
+    std::fs::write(&destination, "launch log").unwrap();
+    let hashes = json!({(SETTLE_OVERSIZED_LOG): crate::internal_docs::content_hash(b"launch log")});
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    rt.store
+        .set_worktree_and_initial_prompt(
+            task_id,
+            task.worktree_json.as_deref().unwrap(),
+            None,
+            Some(&hashes.to_string()),
+            task.worktree_version,
+            now_ms(),
+        )
+        .unwrap();
+    let saved = destination.clone();
+    let obstruction = primary.join(SETTLE_CHOICE_REPORT);
+    crate::internal_docs::set_copy_before_write_hook_for_test(
+        primary,
+        Some(SETTLE_CHOICE_REPORT.into()),
+        Some(Arc::new(move || {
+            assert_eq!(std::fs::metadata(&saved).unwrap().len(), 1048577);
+            std::fs::write(&saved, "owner's new log").unwrap();
+            std::fs::create_dir(&obstruction).unwrap();
+        })),
+    );
+    let error = rt
+        .work_settle_op(json!({"id": item, "idempotency_key": "newer-save", "work_quality": 90}))
+        .await
+        .unwrap_err();
+    crate::internal_docs::set_copy_before_write_hook_for_test(primary, None, None);
+    assert_eq!(
+        std::fs::read(&destination).unwrap(),
+        b"owner's new log",
+        "{error:?}"
+    );
+    let kept = std::fs::read_dir(destination.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .find(|name| name.starts_with("raw.log.before-settle-"))
+        .expect("the displaced version stays beside the newer save");
+    assert_eq!(
+        std::fs::read(destination.with_file_name(&kept)).unwrap(),
+        b"launch log"
+    );
+    for expected in [SETTLE_OVERSIZED_LOG, kept.as_str()] {
+        assert!(error.message.contains(expected), "{error:?}");
+    }
+}
+
 #[tokio::test]
 async fn settle_internal_docs_worktree_fallback_publish_failure_refuses_before_git_effect() {
     let rt = runtime();
@@ -29155,6 +29214,73 @@ async fn cancelled_campaign_slice_settles_contained_replacement_delivery() {
         .unwrap();
     assert_eq!(durable.replaced_by.as_deref(), Some(replacement.as_str()));
     assert!(!durable.owner_attested);
+}
+
+/// Add a report that is too large to store at delivery to the replacement of a cancelled slice.
+fn replacement_with_a_large_report(rt: &ManagerRuntime, replacement: &str) -> TaskWorktree {
+    let context = rt.store.settlement_context(replacement).unwrap();
+    let worktree: TaskWorktree =
+        serde_json::from_str(&context.execution_worktree_json.unwrap()).unwrap();
+    let report = Path::new(&worktree.path).join(LARGE_REPLACEMENT_REPORT);
+    std::fs::write(report, vec![b'r'; crate::internal_docs::FILE_CAP + 1]).unwrap();
+    crate::delivery_snapshot::build_delivery_snapshot(&rt.store, replacement, 1).unwrap();
+    worktree
+}
+
+const LARGE_REPLACEMENT_REPORT: &str = ".cortexkit/internal-docs/audits/large.md";
+
+#[tokio::test]
+async fn cancelled_campaign_slice_carries_a_replacements_large_report() {
+    let rt = runtime();
+    let (slice, replacement, merged, _) = outside_completion_campaign_fixture(&rt, true);
+    let worktree = replacement_with_a_large_report(&rt, &replacement);
+    let folder = Path::new(&worktree.repo_root).join(".cortexkit/internal-docs/audits");
+    let mut params = json!({"id": slice, "idempotencyKey": "replacement-large", "merged_ref": merged, "replaced_by": replacement, "notes": "Equivalent work already landed in the outside item", "evaluatorSessionId": "parent", "expected_state_version": 999});
+    rt.work_settle_op(params.clone()).await.unwrap_err();
+    assert_eq!(
+        std::fs::read_dir(&folder).unwrap().count(),
+        0,
+        "a settlement the store refused leaves no copied file behind"
+    );
+    params
+        .as_object_mut()
+        .unwrap()
+        .remove("expected_state_version");
+    let settled = rt.work_settle_op(params).await.unwrap();
+    assert_eq!(settled["outcome"], "settled", "{settled}");
+    assert_eq!(
+        std::fs::read(folder.join("large.md")).unwrap(),
+        vec![b'r'; crate::internal_docs::FILE_CAP + 1]
+    );
+    assert!(
+        settled["notes"]
+            .as_str()
+            .unwrap()
+            .contains(LARGE_REPLACEMENT_REPORT),
+        "{settled}"
+    );
+}
+
+#[tokio::test]
+async fn cancelled_campaign_slice_refuses_a_replacement_whose_large_report_is_gone() {
+    let rt = runtime();
+    let (slice, replacement, merged, _) = outside_completion_campaign_fixture(&rt, true);
+    let worktree = replacement_with_a_large_report(&rt, &replacement);
+    std::fs::remove_dir_all(&worktree.path).unwrap();
+    settle_git(&worktree.repo_root, &["worktree", "prune"]);
+    let error = rt.work_settle_op(json!({"id": slice, "idempotencyKey": "replacement-large-gone", "merged_ref": merged, "replaced_by": replacement, "notes": "Equivalent work already landed in the outside item", "evaluatorSessionId": "parent"})).await.unwrap_err();
+    assert_eq!(error.code, "internal_doc_worktree_refused", "{error:?}");
+    assert!(
+        error.message.contains(LARGE_REPLACEMENT_REPORT),
+        "{error:?}"
+    );
+    assert_eq!(
+        rt.store.get_item(&slice).unwrap().unwrap().status,
+        WorkItemStatus::Cancelled
+    );
+    assert!(!Path::new(&worktree.repo_root)
+        .join(".cortexkit/scripts/outside.sh")
+        .exists());
 }
 
 #[tokio::test]

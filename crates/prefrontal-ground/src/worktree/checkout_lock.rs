@@ -139,6 +139,17 @@ impl Drop for CheckoutOperation {
     }
 }
 
+/// Keeps a finished worker's checkout from being removed while its files are read.
+pub struct CheckoutHold {
+    _operation: CheckoutOperation,
+}
+
+/// `None` while the checkout is being created or removed.
+pub fn hold_checkout(path: &str) -> Option<CheckoutHold> {
+    let _operation = CheckoutOperation::claim(path).ok()?;
+    Some(CheckoutHold { _operation })
+}
+
 fn registration_admin(repo: &str, path: &Path) -> io::Result<Option<File>> {
     if let Some((_, admin)) = linked_registration::registration(repo.as_ref(), path) {
         return Ok(Some(admin));
