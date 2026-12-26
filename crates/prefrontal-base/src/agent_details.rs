@@ -349,7 +349,13 @@ fn work_entry(
     let failure = task
         .as_ref()
         .filter(|_| matches!(row.status.as_str(), "error" | "interrupt"))
-        .map(|task| app_failure(task.terminal_reason.as_deref(), task.last_error.as_deref()));
+        .map(|task| {
+            app_failure(
+                task.terminal_reason.as_deref(),
+                task.last_error.as_deref(),
+                task.progress_json.as_deref(),
+            )
+        });
     let ended = task
         .as_ref()
         .and_then(crate::llm_runner_consumer::ended_run::for_task);
@@ -1179,6 +1185,28 @@ mod tests {
             .unwrap();
         prefrontal_core_store::agent_details_fixtures::seed(&store).unwrap();
         (dir, store)
+    }
+
+    #[test]
+    fn a_failed_worker_names_the_cause_but_not_the_run() {
+        let (_dir, store) = fixture();
+        prefrontal_core_store::agent_details_fixtures::seed_failed(&store).unwrap();
+        let shown = || {
+            let reply = build(&store, json!({"agentId":"agent_99999999"}), 1_000).unwrap();
+            let row = reply["work"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["id"] == "wi_bg_f_refused")
+                .unwrap()
+                .clone();
+            row["failure"].clone()
+        };
+        let expected = "The model's provider refused the request under its usage rules. provider openai: cyber_policy";
+        assert_eq!(shown(), expected);
+        // A finalized task is read without its whole progress.
+        store.mark_finalized("bg_f_refused", 900).unwrap();
+        assert_eq!(shown(), expected);
     }
 
     #[test]

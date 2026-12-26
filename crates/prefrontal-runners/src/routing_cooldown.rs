@@ -1053,8 +1053,9 @@ const V1_REFUSAL_MARKER: &str = "routing_v1_refusal=";
 #[path = "routing_refusal_summary.rs"]
 mod refusal_summary;
 pub use refusal_summary::{
-    policy_routing_refusal_summary, routing_refusal_summary, stored_routing_refusal_summary,
-    PROVIDER_POLICY_REFUSAL_NO_ROUTE, ROUTING_LAUNCH_REFUSED, ROUTING_REFUSAL_STORAGE_NOTICE,
+    no_route_cause, policy_routing_refusal_summary, routing_refusal_summary,
+    stored_routing_refusal_summary, PROVIDER_POLICY_REFUSAL_NO_ROUTE, ROUTING_LAUNCH_REFUSED,
+    ROUTING_REFUSAL_STORAGE_NOTICE,
 };
 
 /// Assert that prompt-cache affinity survives the public selection boundary.

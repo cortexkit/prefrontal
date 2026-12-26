@@ -50,7 +50,11 @@ WHERE t.background_task_id=?1";
 const DETAILS_TASK_RUN_SQL: &str = "WITH task AS MATERIALIZED (
     SELECT t.background_task_id,t.session_id,t.parent_session_id,t.substrate,t.model_json,
         t.task_state,t.status_snapshot,t.finalized_at,t.started_at,t.time_created,
-        CASE WHEN t.finalized_at IS NULL THEN t.progress_json END AS progress_json,
+        CASE WHEN t.finalized_at IS NULL THEN t.progress_json
+            WHEN COALESCE(t.task_state,t.status_snapshot) IN ('error','interrupt')
+                AND json_valid(t.progress_json)
+            THEN json_object('providerPolicyRefusal', t.progress_json -> '$.providerPolicyRefusal')
+            END AS progress_json,
         CASE WHEN t.finalized_at IS NULL AND json_valid(t.substrate_run_json)
             AND json_type(t.substrate_run_json)='object' THEN jsonb(t.substrate_run_json) END AS run,
         CASE WHEN json_valid(h.run_observation_json) AND json_type(h.run_observation_json)='object'
@@ -142,7 +146,8 @@ pub struct TaskSessionPlacement {
 impl AlfonsoCoreStore {
     /// Only the lifecycle and run fields used by Details, without restoring
     /// finalized task payloads. Finalized tasks show pause totals but no turn state.
-    /// `last_error` is filled only for a task that failed.
+    /// `last_error` is filled only for a task that failed, and a finalized one
+    /// that failed keeps the record of a provider's policy refusal as its progress.
     pub fn details_task_run_summary(
         &self,
         task_id: &str,

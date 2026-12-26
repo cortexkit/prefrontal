@@ -121,6 +121,8 @@ pub struct GraphExecution {
     /// every other state.
     pub terminal_reason: Option<String>,
     pub last_error: Option<String>,
+    /// The task's progress with only its record of a provider's policy refusal.
+    pub policy_refusal_json: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -317,6 +319,7 @@ fn execution_row(row: &Row<'_>) -> rusqlite::Result<GraphExecution> {
         paused_reason: row.get(11)?,
         terminal_reason: row.get(12)?,
         last_error: row.get(13)?,
+        policy_refusal_json: row.get(14)?,
     })
 }
 

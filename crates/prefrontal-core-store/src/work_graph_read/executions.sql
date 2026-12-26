@@ -2,7 +2,9 @@ SELECT x.id, x.work_item_id, x.background_task_id, x.created_at, x.terminal_stat
   x.terminalized_at, t.task_state, t.first_started_at, t.completed_at, t.model_json,
   p.paused_at, p.reason,
   CASE WHEN t.task_state IN ('error','interrupt') THEN t.terminal_reason END,
-  CASE WHEN t.task_state IN ('error','interrupt') THEN t.last_error END
+  CASE WHEN t.task_state IN ('error','interrupt') THEN t.last_error END,
+  CASE WHEN t.task_state IN ('error','interrupt') AND json_valid(t.progress_json)
+    THEN json_object('providerPolicyRefusal', t.progress_json -> '$.providerPolicyRefusal') END
 FROM work_items w JOIN work_item_executions x ON x.work_item_id=w.id
 LEFT JOIN manager_task t ON t.background_task_id=x.background_task_id
 LEFT JOIN manager_task_pause p ON p.background_task_id=t.background_task_id AND p.resumed_at IS NULL AND t.finalized_at IS NULL

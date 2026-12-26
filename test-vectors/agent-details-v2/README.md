@@ -13,12 +13,13 @@ with `work.row`, as well as its 300-character sidekick label limit. This sample
 shows a longer label on a legacy sidekick execution with no stored task position.
 
 A worker row has the optional string `failure` when the worker failed: a plain
-sentence that says why, and after it the technical detail that the worker's head
-got, when there is one. Show the first sentence and let a person copy the whole.
-It has at most 600 Unicode scalars, cut at a word. It is absent for a worker that
+sentence that says why, and after it what is known about the cause, such as the
+provider and its code, when there is something. Show the first sentence and let a
+person copy the whole. It has at most 600 Unicode scalars and never names a run,
+a session, an account or a task. It is absent for a worker that
 delivered, still runs, is paused, or was cancelled, and for consults and sidekick
 requests. `work.row` and later work pages carry it too. `failed-work.json` has a
-failed worker with a detail, one without, and one that delivered.
+failed worker with a known cause, one without, and one that delivered.
 
 The [v1 captures](../agent-details-v1/) remain pinned. From the repository root,
 record these samples and `SHA256SUMS` with:

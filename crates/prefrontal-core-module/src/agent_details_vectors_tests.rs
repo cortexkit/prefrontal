@@ -687,7 +687,7 @@ async fn agent_details_vectors_match_real_serving_builder() {
             ),
             (
                 "wi_bg_f_refused",
-                Some("The model's provider refused the request under its usage rules. provider openai: cyber_policy in run run-sid-refused")
+                Some("The model's provider refused the request under its usage rules. provider openai: cyber_policy")
             ),
         ]
     );

@@ -843,6 +843,7 @@ fn graph_nodes(
                 node.failure = Some(app_failure(
                     run.terminal_reason.as_deref(),
                     run.last_error.as_deref(),
+                    run.policy_refusal_json.as_deref(),
                 ));
             }
             if state == State::Paused {
@@ -1469,8 +1470,13 @@ mod tests {
         let sql = rusqlite::Connection::open(dir.path().join("store.db")).unwrap();
         let end = |reason: Option<&str>, error: Option<&str>| {
             sql.execute(
-                "UPDATE manager_task SET terminal_reason=?1,last_error=?2 WHERE background_task_id='bg_wg_s2a'",
-                [reason, error],
+                "UPDATE manager_task SET terminal_reason=?1,last_error=?2,progress_json=?3
+                 WHERE background_task_id='bg_wg_s2a'",
+                [
+                    reason,
+                    error,
+                    Some(r#"{"providerPolicyRefusal":{"provider":"openai","providerCode":"cyber_policy","refusedAt":1}}"#),
+                ],
             )
             .unwrap();
             graph(&store, fx::CAMPAIGN)
@@ -1480,10 +1486,13 @@ mod tests {
             node(&silent, "execution:x_wg_s2a")["failure"],
             "It ended with an error."
         );
-        let told = end(Some("zombie_start"), Some("no answer in ten minutes"));
+        let told = end(
+            Some("provider_policy_refusal"),
+            Some("provider_policy_refusal: provider openai: cyber_policy in run run-sid-secret"),
+        );
         assert_eq!(
             node(&told, "execution:x_wg_s2a")["failure"],
-            "It started but never answered. no answer in ten minutes"
+            "The model's provider refused the request under its usage rules. provider openai: cyber_policy"
         );
         assert_ne!(told["version"], silent["version"]);
         for id in ["execution:x_wg_s1", "execution:x_wg_s2b"] {
@@ -2425,6 +2434,7 @@ mod tests {
             paused_reason: None,
             terminal_reason: None,
             last_error: None,
+            policy_refusal_json: None,
         };
         for (task, terminal, expected) in [
             (Some("completed"), None, State::Done),

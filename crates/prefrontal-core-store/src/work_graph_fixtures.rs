@@ -992,7 +992,7 @@ pub fn seed_campaign(store: &AlfonsoCoreStore) -> Result<(), CoreStoreError> {
         task(c, "bg_wg_s2a", "error", at + 4_100, Some(at + 4_500))?;
         c.execute(
             "UPDATE manager_task SET terminal_reason='session_error',
-               last_error='APIError: the stream ended before the answer was complete'
+               last_error='broca run run-sid-wg-s2a ended in error: class transient; provider code server_error; HTTP 500; the runner said: Internal error'
              WHERE background_task_id='bg_wg_s2a'",
             [],
         )?;

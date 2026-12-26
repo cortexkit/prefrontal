@@ -24,35 +24,15 @@ pub fn routing_refusal_summary(evidence: &str) -> String {
     let Some(refusal) = v1_select_refusal(evidence) else {
         return field(evidence, 240);
     };
-    let cause = match (
-        refusal.code == RefusalCode::NoRoute,
-        refusal.detail.get("reason").and_then(Value::as_str),
-    ) {
-        (true, Some("all_inadequate")) => "No model meets the requested iq and eq.".into(),
-        (true, Some("no_available_model")) => "No model is available for this work.".into(),
-        (true, Some("harness_unavailable")) => {
-            "No runner and harness can host this kind of work.".into()
-        }
-        (true, Some("missing_capability")) => {
-            "No model has the capabilities this work needs.".into()
-        }
-        (true, Some("context_too_small")) => {
-            "No model has a large enough context window for this work.".into()
-        }
-        (true, Some("quota_or_cooldown")) => {
-            "Every model that meets the request is out of quota or cooling down.".into()
-        }
-        (true, Some("concurrency_full")) => {
-            "Every model that meets the request is at its concurrency limit.".into()
-        }
-        (true, Some("accounts_blocked")) => {
-            "Every account for a model that meets the request is blocked.".into()
-        }
-        (true, Some(reason)) => {
-            format!("Routing found no model ({}).", field(reason, 48))
-        }
-        (true, None) => "Routing found no model.".into(),
-        (false, _) => field(&refusal.message, 180),
+    let cause = if refusal.code != RefusalCode::NoRoute {
+        field(&refusal.message, 180)
+    } else if let Some(reason) = refusal.detail.get("reason").and_then(Value::as_str) {
+        no_route_sentence(reason).map_or_else(
+            || format!("Routing found no model ({}).", field(reason, 48)),
+            str::to_owned,
+        )
+    } else {
+        "Routing found no model.".to_owned()
     };
     let undecided = undecided_paid_plans(&refusal);
     format!(
@@ -68,6 +48,29 @@ pub fn routing_refusal_summary(evidence: &str) -> String {
         ),
         retry_advice(&refusal)
     )
+}
+
+/// Why Routing found no model, when it gave one of the known reasons.
+pub fn no_route_cause(evidence: &str) -> Option<&'static str> {
+    let refusal =
+        v1_select_refusal(evidence).filter(|refusal| refusal.code == RefusalCode::NoRoute)?;
+    no_route_sentence(refusal.detail.get("reason")?.as_str()?)
+}
+
+fn no_route_sentence(reason: &str) -> Option<&'static str> {
+    Some(match reason {
+        "all_inadequate" => "No model meets the requested iq and eq.",
+        "no_available_model" => "No model is available for this work.",
+        "harness_unavailable" => "No runner and harness can host this kind of work.",
+        "missing_capability" => "No model has the capabilities this work needs.",
+        "context_too_small" => "No model has a large enough context window for this work.",
+        "quota_or_cooldown" => {
+            "Every model that meets the request is out of quota or cooling down."
+        }
+        "concurrency_full" => "Every model that meets the request is at its concurrency limit.",
+        "accounts_blocked" => "Every account for a model that meets the request is blocked.",
+        _ => return None,
+    })
 }
 
 /// The pay-per-use plans that could do the job, while the person hasn't said yet

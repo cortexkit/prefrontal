@@ -1,26 +1,25 @@
 //! Why a worker failed, in words: the detail in the notice to its head, and the
 //! text the apps show for it.
 
-use crate::routing_cooldown::{routing_refusal_summary, ROUTING_LAUNCH_REFUSED};
+use prefrontal_core::manager::provider_policy::{ProviderPolicyRefusal, PROVIDER_POLICY_REFUSAL};
+
+use crate::routing_cooldown::{no_route_cause, routing_refusal_summary, ROUTING_LAUNCH_REFUSED};
 use crate::task_lifecycle::work_recovery_items::notice_failure_detail;
 use crate::worker_liveness::{parse_host_rate_limit_text, PROVIDER_QUOTA_EXHAUSTED};
-
-/// The most characters of [`app_failure`].
-pub const APP_FAILURE_MAX_CHARS: usize = 600;
 
 /// What a person reads first about a failed worker, by the code its task ended
 /// with. Every other code reads as [`OTHER_FAILURE`].
 const FAILURE_SENTENCES: &[(&str, &str)] = &[
     (
-        "provider_policy_refusal",
+        PROVIDER_POLICY_REFUSAL,
         "The model's provider refused the request under its usage rules.",
     ),
-    ("provider_quota_exhausted", "Its account ran out of quota."),
+    (PROVIDER_QUOTA_EXHAUSTED, "Its account ran out of quota."),
     (
         "quota_model_move",
         "Its account ran out of quota, so the work went on with another model.",
     ),
-    ("routing_launch_refused", NO_MODEL),
+    (ROUTING_LAUNCH_REFUSED, NO_MODEL),
     ("account_selection_final", NO_MODEL),
     ("no_route", NO_MODEL),
     (
@@ -39,9 +38,9 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
     ("zombie_start", "It started but never answered."),
     ("runner_unavailable", RUNNER_UNREACHABLE),
     ("runner_capability_missing", RUNNER_UNREACHABLE),
-    (RUN_PAUSED, "Its run was paused and didn't go on."),
+    ("run_paused", "Its run was paused and didn't go on."),
     (
-        PROMPT_DELIVERY_REFUSED,
+        "prompt_delivery_refused",
         "The program that runs it refused the run.",
     ),
     ("worktree_prepare_failed", CHECKOUT_FAILED),
@@ -61,8 +60,6 @@ const NO_MODEL: &str = "No model was available for it.";
 const NEVER_STARTED: &str = "It never started, because its first instructions didn't arrive.";
 const RUNNER_UNREACHABLE: &str = "The program that runs it couldn't be reached.";
 const CHECKOUT_FAILED: &str = "Its copy of the project couldn't be prepared.";
-const RUN_PAUSED: &str = "run_paused";
-const PROMPT_DELIVERY_REFUSED: &str = "prompt_delivery_refused";
 
 /// The reason of a failure notice without the code in front of it.
 pub(super) struct NoticeReason {
@@ -90,12 +87,7 @@ pub(super) fn notice_reason(
     let quota = last_error
         .filter(|_| terminal_reason == PROVIDER_QUOTA_EXHAUSTED)
         .and_then(parse_host_rate_limit_text)
-        .map(|quota| {
-            format!(
-                "provider {} was rate-limited; quota resets in {}",
-                quota.provider, quota.reset_window
-            )
-        });
+        .map(|quota| rate_limited(&quota.provider, &quota.reset_window));
     NoticeReason {
         detail: quota.or_else(|| {
             last_error
@@ -106,27 +98,72 @@ pub(super) fn notice_reason(
     }
 }
 
-/// What the apps show for a failed worker: a plain sentence, then the detail its
-/// head's notice has, when there is one that says more than a code or an id.
-pub fn app_failure(terminal_reason: Option<&str>, last_error: Option<&str>) -> String {
+/// What the apps show for a failed worker: a plain sentence, then what is known
+/// about the cause. The stored error text itself never gets there: it can name a
+/// run, a session or an account anywhere in it, and it is written for the head.
+pub fn app_failure(
+    terminal_reason: Option<&str>,
+    last_error: Option<&str>,
+    progress_json: Option<&str>,
+) -> String {
     let code = terminal_reason.unwrap_or_default();
     let sentence = failure_sentence(code);
-    // These two store only a run id or the runner's code.
-    let says_more = !matches!(code, RUN_PAUSED | PROMPT_DELIVERY_REFUSED);
-    let detail = notice_reason(code, last_error, None)
-        .detail
-        .filter(|_| says_more);
-    let detail = detail
-        .as_deref()
-        .map(without_leading_codes)
-        .filter(|detail| detail.contains(char::is_whitespace));
-    clip_at_word(
-        match detail {
-            Some(detail) => format!("{sentence} {detail}"),
-            None => sentence.to_owned(),
-        },
-        APP_FAILURE_MAX_CHARS,
-    )
+    match known_cause(code, last_error, progress_json) {
+        Some(cause) => format!("{sentence} {cause}"),
+        None => sentence.to_owned(),
+    }
+}
+
+fn known_cause(
+    code: &str,
+    last_error: Option<&str>,
+    progress_json: Option<&str>,
+) -> Option<String> {
+    match code {
+        PROVIDER_POLICY_REFUSAL => {
+            let refusal = ProviderPolicyRefusal::from_progress(progress_json)?;
+            Some(format!(
+                "provider {}: {}",
+                name(&refusal.provider)?,
+                name(&refusal.provider_code)?
+            ))
+        }
+        PROVIDER_QUOTA_EXHAUSTED => {
+            let quota = parse_host_rate_limit_text(last_error?)?;
+            Some(rate_limited(name(&quota.provider)?, &quota.reset_window))
+        }
+        ROUTING_LAUNCH_REFUSED => no_route_cause(last_error?).map(str::to_owned),
+        "session_error" => run_error_fields(last_error?),
+        _ => None,
+    }
+}
+
+/// The provider's code and the HTTP status that `describe_broca_run_error` put
+/// in the error text, read from in front of the provider's own message.
+fn run_error_fields(error: &str) -> Option<String> {
+    let fields = error
+        .split_once("the runner said: ")
+        .map_or(error, |(fields, _)| fields);
+    let value = |label: &str| {
+        let (_, rest) = fields.split_once(label)?;
+        name(rest.split([';', ')']).next()?.trim())
+    };
+    let code = value("provider code ").map(|code| format!("provider code {code}"));
+    let status = value("HTTP ")
+        .filter(|status| status.len() == 3 && status.bytes().all(|b| b.is_ascii_digit()))
+        .map(|status| format!("HTTP {status}"));
+    let known: Vec<_> = code.into_iter().chain(status).collect();
+    (!known.is_empty()).then(|| known.join("; "))
+}
+
+/// A short name or code; anything longer or with other characters is no name.
+fn name(text: &str) -> Option<&str> {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/');
+    (!text.is_empty() && text.len() <= 64 && text.chars().all(plain)).then_some(text)
+}
+
+fn rate_limited(provider: &str, reset_window: &str) -> String {
+    format!("provider {provider} was rate-limited; quota resets in {reset_window}")
 }
 
 fn failure_sentence(code: &str) -> &'static str {
@@ -134,28 +171,6 @@ fn failure_sentence(code: &str) -> &'static str {
         .iter()
         .find(|(known, _)| *known == code)
         .map_or(OTHER_FAILURE, |(_, sentence)| sentence)
-}
-
-/// `no_route: No model …` and `APIError: …` start with a code name.
-fn without_leading_codes(detail: &str) -> &str {
-    let is_code = |head: &str| {
-        let word = !head.is_empty() && head.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        word && (head.contains('_') || head.ends_with("Error"))
-    };
-    let mut rest = detail.trim();
-    while let Some((_, tail)) = rest.split_once(": ").filter(|(head, _)| is_code(head)) {
-        rest = tail.trim_start();
-    }
-    rest
-}
-
-fn clip_at_word(text: String, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text;
-    }
-    let kept: String = text.chars().take(max - 1).collect();
-    let end = kept.rfind(char::is_whitespace).unwrap_or(kept.len());
-    format!("{}…", kept[..end].trim_end())
 }
 
 #[cfg(test)]
@@ -175,57 +190,58 @@ mod tests {
     }
 
     #[test]
-    fn an_apps_text_starts_with_the_sentence_and_keeps_a_detail_that_says_more() {
-        for (code, error, expected) in [
+    fn an_apps_text_names_the_known_cause_and_never_an_id() {
+        let policy = r#"{"providerPolicyRefusal":{"provider":"openai","providerCode":"cyber_policy","refusedAt":1}}"#;
+        for (code, error, progress, expected) in [
             (
-                Some("provider_policy_refusal"),
-                Some("provider openai: cyber_policy in run run-sid-1"),
-                "The model's provider refused the request under its usage rules. provider openai: cyber_policy in run run-sid-1",
+                "provider_policy_refusal",
+                "provider_policy_refusal: provider openai: cyber_policy in run run-sid-secret (HTTP 400); refused",
+                Some(policy),
+                "The model's provider refused the request under its usage rules. provider openai: cyber_policy",
             ),
             (
-                Some("session_error"),
-                Some("APIError: provider_error: the stream was cut"),
-                "Its model run ended with an error. the stream was cut",
+                "provider_policy_refusal",
+                "provider_policy_refusal: provider openai: cyber_policy in run run-sid-secret",
+                None,
+                "The model's provider refused the request under its usage rules.",
             ),
             (
-                Some("session_error"),
-                Some("Note: the stream was cut"),
-                "Its model run ended with an error. Note: the stream was cut",
+                "session_error",
+                "broca run run-sid-secret ended in error: class transient; provider code server_error; HTTP 500; the runner said: ask for help with request req_secret, HTTP 429",
+                None,
+                "Its model run ended with an error. provider code server_error; HTTP 500",
             ),
-            // Only a code, or a code and an id, is left out.
             (
-                Some("session_error"),
-                Some("UnknownError: overloaded_error"),
+                "session_error",
+                "session ses_secret disappeared before auto-resume",
+                None,
                 "Its model run ended with an error.",
             ),
             (
-                Some("run_paused"),
-                Some("run_paused: run run-sid-1 is paused (budget)"),
+                "provider_quota_exhausted",
+                "the pinned model openai/large ran out of quota (account acct_secret)",
+                None,
+                "Its account ran out of quota.",
+            ),
+            (
+                "run_paused",
+                "run_paused: run run-sid-secret is paused (budget)",
+                None,
                 "Its run was paused and didn't go on.",
             ),
-            (
-                Some("prompt_delivery_refused"),
-                Some("host refusal: writer_too_old"),
-                "The program that runs it refused the run.",
-            ),
-            (
-                Some("work_execution_reconciled_error_without_delivery"),
-                None,
-                "It ended with an error and delivered nothing.",
-            ),
-            (Some("a_new_code"), Some("a_new_code"), OTHER_FAILURE),
-            (None, None, OTHER_FAILURE),
+            ("a_new_code", "worker bg_secret broke", None, OTHER_FAILURE),
         ] {
-            assert_eq!(app_failure(code, error), expected);
+            let shown = app_failure(Some(code), Some(error), progress);
+            assert_eq!(shown, expected);
+            assert!(!shown.contains("secret"), "{shown}");
+            // The head's own text keeps the evidence.
+            assert_eq!(
+                notice_reason(code, Some(error), None)
+                    .detail
+                    .is_some_and(|detail| detail.contains("secret")),
+                error.contains("secret")
+            );
         }
-    }
-
-    #[test]
-    fn a_long_text_is_cut_at_a_word() {
-        // The worktree reason is the one that a notice keeps at its full length.
-        let command = format!("worktree_prepare_failed: command `{}`", "word ".repeat(300));
-        let text = app_failure(Some("worktree_prepare_failed"), Some(&command));
-        assert!(text.chars().count() <= APP_FAILURE_MAX_CHARS);
-        assert!(text.ends_with(" word…"), "{text}");
+        assert_eq!(app_failure(None, None, None), OTHER_FAILURE);
     }
 }
