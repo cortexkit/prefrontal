@@ -1291,8 +1291,8 @@ pub fn final_step_finish_reason_of_unit(unit: &Value) -> Option<&str> {
 
 mod provider_names;
 pub use provider_names::{
-    is_anthropic_family, is_anthropic_family_from_parts, normalize_llm_runner_model_id,
-    provider_display_name, provider_refusal_reason,
+    is_anthropic_family, is_anthropic_family_from_parts, is_first_party_anthropic,
+    normalize_llm_runner_model_id, provider_display_name, provider_refusal_reason,
 };
 
 // PartialEq only: lineage_state carries the f64 retry hint (no Eq for f64).

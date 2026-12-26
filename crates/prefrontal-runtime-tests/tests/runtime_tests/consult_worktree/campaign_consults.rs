@@ -16044,6 +16044,7 @@ mod athena_v2_driver_tests {
     fn test_wire_shape_cache_params() {
         for provider in [
             "anthropic/claude-test",
+            "anthropic-platform/claude-test",
             "openai/gpt-test",
             "google/antigravity-claude-test",
             "bedrock/claude-test",
@@ -16074,7 +16075,7 @@ mod athena_v2_driver_tests {
                     assert_eq!(cache.get("key").is_some(), had_key);
                     assert_eq!(
                         cache.get("ttl"),
-                        provider.starts_with("anthropic/").then_some(&json!("1h"))
+                        provider.starts_with("anthropic").then_some(&json!("1h"))
                     );
                     assert!(cache.get("role").is_none());
                     assert!(cache.get("tail").is_none());

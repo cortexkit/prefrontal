@@ -3712,7 +3712,7 @@ pub fn spec_merge_tool_loop_cache_value(route_key: &str, native_provider: Option
 }
 
 fn is_first_party_anthropic(native_provider: Option<&str>) -> bool {
-    native_provider == Some("anthropic")
+    native_provider.is_some_and(prefrontal_base::llm_runner_consumer::is_first_party_anthropic)
 }
 
 /// Single-invocation phases disable cache writes; recurring seats keep the same

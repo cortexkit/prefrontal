@@ -24,9 +24,14 @@ pub fn provider_display_name(provider: &str) -> String {
 /// paid `anthropic-platform` key variants, and Google's Anthropic-compatible
 /// `antigravity-claude` models. Cache policy and spend metering key off this.
 pub fn is_anthropic_family_from_parts(provider: &str, model: &str) -> bool {
-    provider == "anthropic"
-        || is_anthropic_platform_provider(provider)
+    is_first_party_anthropic(provider)
         || (provider == "google" && model.starts_with("antigravity-claude"))
+}
+
+/// Whether a run goes to Anthropic's own API, on a subscription or an API key.
+/// Runners list the API keys under their own provider name, `anthropic-platform`.
+pub fn is_first_party_anthropic(provider: &str) -> bool {
+    provider == "anthropic" || is_anthropic_platform_provider(provider)
 }
 
 /// The routing providers for the paid Anthropic API keys (`anthropic-platform`,
