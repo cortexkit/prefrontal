@@ -2,15 +2,18 @@ use super::*;
 use prefrontal_core::ask::form::{sort_form_errors, validate_form, AskForm, FormError};
 use prefrontal_core_module::ask_attachment_refresh::{refresh_with_failure_notes, FailureNotes};
 use prefrontal_core_module::head_directory::HeadDirectory;
+use prefrontal_core_store::reviews::CreateReviewInput;
 mod answer;
 use answer::require_answer_authority;
 mod operations;
 mod photo_response;
+mod quiet_countdown;
 mod record_purpose;
 use answer::{persist_result_to_json, record_answer_activity_after_commit};
 pub use operations::operations;
 use photo_response::photo_response;
 use prefrontal_campaign::spec::runtime::owner_loop_veto_notice;
+use quiet_countdown::hold_in_quiet_hours;
 
 /// Shared by the missing and not-yours cases, so a reply never shows which.
 pub(crate) const ASK_NOT_VISIBLE: &str =
@@ -1358,6 +1361,8 @@ thread_local! {
     /// which is for asks an agent writes, doesn't apply. A thread-local
     /// rather than a parameter keeps it out of every wire request.
     static CORE_FRAMED_ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The review that is written together with the core-framed ask.
+    static REVIEW_WITH_ASK: std::cell::RefCell<Option<CreateReviewInput>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Files an ask that core built itself (a review request's ask) through
@@ -1367,14 +1372,17 @@ pub(super) fn record_core_framed(
     store: &SharedStore,
     route_project_root: Option<&Path>,
     source_path: Option<&Path>,
+    review: Option<&CreateReviewInput>,
 ) -> Result<Value, OpError> {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
             CORE_FRAMED_ASK.with(|flag| flag.set(false));
+            REVIEW_WITH_ASK.with(|slot| slot.take());
         }
     }
     CORE_FRAMED_ASK.with(|flag| flag.set(true));
+    REVIEW_WITH_ASK.with(|slot| slot.replace(review.cloned()));
     let _reset = Reset;
     let attachments = parse_attachments(&params)?;
     validate_attachment_total(&attachments.inline, 0)?;
@@ -1943,9 +1951,13 @@ pub(super) fn dispatch_with_evidence_root(
             } else {
                 &FilingHead::Inherited
             };
-            let prepared = prepare(wire.input, now_ms(), || {
+            let mut prepared = prepare(wire.input, now_ms(), || {
                 filing_autonomy(store, creator, caller_directory.as_deref().map(Path::new))
             })?;
+            hold_in_quiet_hours(
+                &mut prepared.input,
+                caller_directory.as_deref().map(Path::new),
+            );
             maybe_auto_attach_links(
                 &link_fields,
                 &prepared.input.asker_session_id,
@@ -1975,8 +1987,18 @@ pub(super) fn dispatch_with_evidence_root(
                     Ok(request) => request,
                     Err(error) => return form_write_reply(error),
                 },
-                None => store
-                    .record_with_head_routing(
+                None => match REVIEW_WITH_ASK.with(|slot| slot.take()) {
+                    Some(review) => store.record_with_review(
+                        purpose,
+                        &prepared.input,
+                        &artifact_ids,
+                        ASK_ATTACHMENTS_MAX_BYTES,
+                        completion.as_ref(),
+                        routing_head.as_deref(),
+                        creator,
+                        &review,
+                    ),
+                    None => store.record_with_head_routing(
                         purpose,
                         &prepared.input,
                         &[],
@@ -1985,8 +2007,9 @@ pub(super) fn dispatch_with_evidence_root(
                         completion.as_ref(),
                         routing_head.as_deref(),
                         creator,
-                    )
-                    .map_err(|e| store_err(e.to_string()))?,
+                    ),
+                }
+                .map_err(|e| store_err(e.to_string()))?,
             };
             if let Some(head) = &head_agent_id {
                 let newly_bound = store
@@ -2643,13 +2666,17 @@ pub(super) fn dispatch_with_evidence_root(
                 let mut input = input;
                 input.asked_at = Some(at);
                 let caller_directory = resolve_caller_directory(&params, route_project_root, store);
-                let prepared = prepare_record_input(input, at, || {
+                let mut prepared = prepare_record_input(input, at, || {
                     edited_ask_autonomy(
                         store,
                         &request_id,
                         caller_directory.as_deref().map(Path::new),
                     )
                 })?;
+                hold_in_quiet_hours(
+                    &mut prepared.input,
+                    caller_directory.as_deref().map(Path::new),
+                );
                 let result = store.follow_up_user_ask_form(
                     &request_id,
                     &existing.asker_session_id,
@@ -2818,13 +2845,17 @@ pub(super) fn dispatch_with_evidence_root(
                 } else {
                     prepare_single_record_input
                 };
-            let prepared = prepare(desired, at, || {
+            let mut prepared = prepare(desired, at, || {
                 edited_ask_autonomy(
                     store,
                     &request_id,
                     caller_directory.as_deref().map(Path::new),
                 )
             })?;
+            hold_in_quiet_hours(
+                &mut prepared.input,
+                caller_directory.as_deref().map(Path::new),
+            );
 
             // Either attachment representation supplied replaces the whole evidence
             // set; supplying neither keeps it, before text-discovered links are added.

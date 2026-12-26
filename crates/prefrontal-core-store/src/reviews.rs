@@ -1152,6 +1152,21 @@ fn current_ask_artifact(c: &Connection, review: &ReviewRecord) -> rusqlite::Resu
     .optional()
 }
 
+/// Write a requested review in the transaction that files its question, so that neither can
+/// exist without the other. Only an earlier version could leave the review alone, and then a
+/// repeat of that call finds it here and adds the question.
+pub(crate) fn create_with_question_tx(
+    tx: &Transaction<'_>,
+    input: &CreateReviewInput,
+) -> rusqlite::Result<()> {
+    match create_tx(tx, input)? {
+        Ok(write) if input.review_id.as_ref() == Some(&write.review_id) => Ok(()),
+        _ => Err(rusqlite::Error::InvalidParameterName(
+            "the review could not be written".into(),
+        )),
+    }
+}
+
 impl AlfonsoCoreStore {
     fn review_write<T>(
         &self,
@@ -1503,12 +1518,6 @@ impl AlfonsoCoreStore {
             )
             .optional()
         })
-    }
-
-    /// Remove a review that never got its ask: filing the review-request ask
-    /// failed after the review was written.
-    pub fn review_discard_unfiled(&self, review_id: &str) -> Result<(), CoreStoreError> {
-        self.review_delete(review_id)
     }
 
     /// Delete a review and its owned snapshot artifacts in one transaction.

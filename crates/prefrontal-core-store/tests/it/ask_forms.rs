@@ -930,3 +930,39 @@ fn form_stale_update_and_follow_up_and_single_conversion_write_nothing() {
         "follow_up_not_allowed",
     );
 }
+
+/// The person can ask for a clarification and then answer without waiting for it.
+#[test]
+fn form_clarification_from_an_answered_round_does_not_hold_the_next_one() {
+    let (_scratch, store) = fresh();
+    record(&store, &questions());
+    let due = |now| store.due_user_veto_request_ids(now, 8).unwrap();
+    let ask_back = |at| {
+        store
+            .request_ask_clarification("ask_form", "Which plan do you mean?", at)
+            .unwrap()
+    };
+    ask_back(1500);
+    assert!(due(2500).is_empty(), "it holds its own round");
+    assert!(matches!(
+        answer(&store, json!({}), 1),
+        PersistAnswerResult::Ok { .. }
+    ));
+
+    follow(&store, "next", 1, false);
+    assert!(due(3999).is_empty());
+    assert_eq!(due(4000), ["ask_form"]);
+
+    ask_back(3500);
+    assert!(due(4000).is_empty());
+    assert!(store
+        .proceed_elapsed_veto("ask_form", 4000, None)
+        .unwrap()
+        .is_none());
+    store
+        .append_ask_context_with_artifacts("ask_form", "The second one.", &[], &[], 4096, 3600)
+        .unwrap();
+    let proceed = || store.proceed_elapsed_veto("ask_form", 4000, None).unwrap();
+    assert!(proceed().is_some());
+    assert!(proceed().is_none());
+}

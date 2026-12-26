@@ -137,7 +137,7 @@ fn queue_release(
     )
 }
 
-fn session_has_live_residence(
+pub(crate) fn session_has_live_residence(
     conn: &Connection,
     harness: &str,
     session: &str,

@@ -12,6 +12,11 @@ app and phone routes.
 - `get-kept.json` and `pending-kept.json` show the mark in the ask and pending
   list. An unmarked ask omits `kept_for_later` from read and watch rows.
 
+While a question is kept, its countdown stands still: the served `silencePolicy` has no
+`waitUntil`, and the default doesn't apply. Clearing the mark sets a new `waitUntil` with
+the time that was left, at least five minutes. When the question closes, the mark goes
+and the note stays readable as `kept_note`.
+
 The server-generated `at_ms` is replaced with `<served-at>`. The pending list's
 process-local `asOf` watermark uses `<watch-incarnation>` and `<watch-seq>`.
 `SHA256SUMS` pins the files. To regenerate from the repository root:

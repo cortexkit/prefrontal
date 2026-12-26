@@ -1158,6 +1158,7 @@ impl WorkService {
                 if count > 0 {
                     tracing::warn!(count, "queued cancels for runner runs left behind by ended workers and sidekick readers");
                 }
+                self.ctx.store.requeue_expired_agent_releases(now)?;
                 Ok::<_, prefrontal_core_store::CoreStoreError>(())
             })
             .await

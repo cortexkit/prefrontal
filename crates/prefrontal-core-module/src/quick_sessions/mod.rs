@@ -45,6 +45,10 @@ const PERSONAS: &str = "session.personas";
 const SET_PERSONAS: &str = "session.set_personas";
 const SET_MODEL: &str = "session.set_model";
 
+/// The code for an open whose first message may have reached the runner. Unlike a refusal,
+/// it tells the app to keep its request: a new one would start a second session.
+const OPEN_UNCONFIRMED: &str = "session_open_unconfirmed";
+
 pub(super) fn handles(method: &str) -> bool {
     matches!(
         method,
@@ -175,7 +179,7 @@ pub(super) async fn serve(
             });
             if opening {
                 work.await
-                    .unwrap_or_else(|_| Err(refusal("session_store_unavailable")))
+                    .unwrap_or_else(|_| Err(refusal(OPEN_UNCONFIRMED)))
             } else {
                 deleted_in_time(work).await
             }
@@ -223,6 +227,7 @@ fn refusal(code: &str) -> ErrorBody {
         }
         "model_unavailable" => "The chosen model isn't offered for this runner.",
         "change_unconfirmed" => "It isn't known yet whether the change arrived. The next answer may already come from the new model. Look again in a minute.",
+        OPEN_UNCONFIRMED => "It isn't known yet whether your first message arrived. The session may already be running, so look at the list in a minute before you send it again.",
         "request_key_reused" => {
             "This request key was already used for a different request. Use a new key."
         }
@@ -249,6 +254,16 @@ fn refusal(code: &str) -> ErrorBody {
 fn store_error(error: CoreStoreError) -> ErrorBody {
     tracing::warn!(%error, "quick session store operation failed");
     refusal("session_store_unavailable")
+}
+
+/// What a failure means once the first message may have arrived: a store that couldn't be
+/// read or written says nothing about the message. Every other refusal stays as it is.
+fn unconfirmed(error: ErrorBody) -> ErrorBody {
+    if error.code == "session_store_unavailable" {
+        refusal(OPEN_UNCONFIRMED)
+    } else {
+        error
+    }
 }
 
 type Reply = Result<Value, ErrorBody>;
@@ -330,11 +345,33 @@ impl Service {
         port: &dyn SessionPort,
         catalog: Option<&CatalogConsumer>,
     ) -> Reply {
-        let receipt = self.open_once(params, port, catalog).await?;
+        let key = params["request_key"].as_str().map(str::to_owned);
+        let sent_before = key.as_deref().is_some_and(|key| self.first_send_saved(key));
+        let receipt = match self.open_once(params, port, catalog).await {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                // Also when this attempt failed before its own send, because an earlier
+                // one, perhaps of the process before this one, can have arrived.
+                let may_have_arrived =
+                    sent_before || key.is_some_and(|key| self.first_sends().contains_key(&key));
+                return Err(if may_have_arrived {
+                    unconfirmed(error)
+                } else {
+                    error
+                });
+            }
+        };
         let id = receipt["id"]
             .as_str()
-            .ok_or_else(|| refusal("session_store_unavailable"))?;
-        Ok(json!({"session": self.listed(id, port)?}))
+            .ok_or_else(|| refusal(OPEN_UNCONFIRMED))?;
+        Ok(json!({"session": self.listed(id, port).map_err(unconfirmed)?}))
+    }
+
+    /// Whether an earlier attempt at request `key` got as far as its first send.
+    fn first_send_saved(&self, key: &str) -> bool {
+        let row = self.store.pending_quick_session_open(key).ok().flatten();
+        row.and_then(|row| self.store.saved_quick_session_first_send(&row.id).ok()?)
+            .is_some()
     }
 
     /// Open the session once and answer with its receipt. The receipt is kept
@@ -435,7 +472,7 @@ impl Service {
             Err(FirstSendError::BackupUnsupported) => {
                 self.abandon_open(&key, &row, refusal("host_unavailable"))
             }
-            Err(FirstSendError::Uncertain) => Err(refusal("session_store_unavailable")),
+            Err(FirstSendError::Uncertain) => Err(refusal(OPEN_UNCONFIRMED)),
         }
     }
 

@@ -182,13 +182,13 @@ fn remote_or_changed_files_report_why_the_snapshot_is_unavailable() {
 }
 
 #[test]
-fn discarding_an_unfiled_review_removes_its_snapshot_artifacts() {
+fn deleting_a_review_removes_its_snapshot_artifacts() {
     let rig = Rig::new("review-discard-snapshots");
     let review = create(&rig, b"discard me");
     let id = stored_bytes(&rig, &review["rounds"][0], b"discard me");
     let path = blob_path(&rig, &id);
     assert!(path.is_file());
-    super::discard_unfiled(&rig.store, review["id"].as_str().unwrap()).unwrap();
+    super::delete(&rig.store, review["id"].as_str().unwrap()).unwrap();
     assert!(rig.store.artifact(&id).unwrap().is_none());
     assert!(
         !path.exists(),
@@ -350,7 +350,7 @@ fn attachment_rounds_reference_the_subject_and_discard_keeps_its_bytes() {
         round["review"]["rounds"][1]["snapshot"],
         view["rounds"][0]["snapshot"]
     );
-    super::discard_unfiled(&rig.store, view["id"].as_str().unwrap()).unwrap();
+    super::delete(&rig.store, view["id"].as_str().unwrap()).unwrap();
     assert_eq!(
         crate::artifacts_v2::read_core_file(&rig.store, &id).unwrap(),
         bytes
@@ -386,7 +386,7 @@ fn pending_blob_collection_preserves_a_new_owner_of_the_same_bytes() {
     let id = stored_bytes(&rig, &review["rounds"][0], bytes);
     let path = blob_path(&rig, &id);
     rig.store
-        .review_discard_unfiled(review["id"].as_str().unwrap())
+        .review_delete(review["id"].as_str().unwrap())
         .unwrap();
     assert!(
         path.is_file(),

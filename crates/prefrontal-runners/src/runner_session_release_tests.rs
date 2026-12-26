@@ -452,6 +452,39 @@ async fn an_intent_older_than_the_longest_policy_expires_without_a_call() {
     assert_eq!(row.outcome.as_deref(), Some("expired"));
 }
 
+/// The runner keeps a head's chat for as long as nobody releases it.
+#[tokio::test]
+async fn a_retired_agents_chat_is_released_however_long_the_runner_was_away() {
+    let store = fresh_store();
+    let placement = WorkerPlacement::new("thalamus-harness", Some("opencode2"));
+    store
+        .record_placed_runner_session_releases(
+            &[("/project".into(), "ses_terminal".into(), placement)],
+            reason::AGENT_TERMINAL,
+            0,
+        )
+        .unwrap();
+    let away = run_placed_release_pass(
+        &store,
+        GIVE_UP_AFTER_MS,
+        may_release,
+        |_, _, _, _, _, _, _| async { None },
+    )
+    .await;
+    assert_eq!((away.expired, away.deferred), (0, 1));
+    let back = run_placed_release_pass(
+        &store,
+        2 * GIVE_UP_AFTER_MS,
+        may_release,
+        |_, _, session, _, _, _, _| async move {
+            assert_eq!(session, "ses_terminal");
+            Some(Ok(CleanupOutcome::Released(ReleaseState::deleted())))
+        },
+    )
+    .await;
+    assert_eq!(back.released, 1);
+}
+
 #[tokio::test]
 async fn unavailable_cleanup_keeps_an_outstanding_run_past_the_expiry_age() {
     let store = fresh_store();

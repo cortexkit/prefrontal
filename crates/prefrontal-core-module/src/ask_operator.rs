@@ -1,16 +1,28 @@
-use prefrontal_core_store::{AlfonsoCoreStore, KeepForLaterChange};
+use prefrontal_base::worker_liveness::{
+    quiet_countdown::{countdown_end, countdown_left},
+    worker_liveness_service_watch::{merged_quiet_hours_for_directory, QuietHoursConfig},
+};
+use prefrontal_core::ask::store::AskStore;
+use prefrontal_core_store::{CountdownClock, KeepForLaterChange};
 use serde_json::{json, Value};
 
 use crate::op_error::ManagerOpError;
 use crate::{
     error_outcome, now_ms, operator_app_authority, result_outcome, stamp_transport_caller_identity,
-    HandlerOutcome, RouteContext,
+    CoreState, HandlerOutcome, RouteContext,
 };
 
 pub(super) const KEEP_FOR_LATER: &str = "ask.keep_for_later";
 
+/// The quiet hours of the project that question `id` belongs to, if it has any.
+fn quiet_hours(state: &CoreState, id: &str) -> Option<QuietHoursConfig> {
+    let ask = state.store.get(id).ok().flatten()?;
+    let project = state.manager.work.ask_head_project_root(&ask)?;
+    merged_quiet_hours_for_directory(&project).ok().flatten()
+}
+
 pub(super) fn keep_for_later(
-    store: &AlfonsoCoreStore,
+    state: &CoreState,
     route: Option<&RouteContext>,
     params: Value,
 ) -> HandlerOutcome {
@@ -41,7 +53,22 @@ pub(super) fn keep_for_later(
         }
         Some(_) => return invalid(),
     };
-    match store.set_ask_keep_for_later(id, change, now_ms() as i64) {
+    let quiet = quiet_hours(state, id);
+    let left = |from: i64, until: i64| {
+        countdown_left(from, until, quiet.as_ref())
+            .unwrap_or_else(|_| until.saturating_sub(from).max(0))
+    };
+    let end = |from: i64, left: i64| {
+        countdown_end(from, left, quiet.as_ref()).unwrap_or_else(|_| from.saturating_add(left))
+    };
+    let clock = CountdownClock {
+        left: &left,
+        end: &end,
+    };
+    match state
+        .store
+        .set_ask_keep_for_later_at(id, change, now_ms() as i64, &clock)
+    {
         Ok(mark) => result_outcome(json!({"id": id, "kept_for_later": mark})),
         Err(error) => match error.refusal() {
             Some(refusal) => error_outcome(refusal.code, refusal.message.as_str()),

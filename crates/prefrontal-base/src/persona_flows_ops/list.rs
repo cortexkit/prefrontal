@@ -312,11 +312,12 @@ fn catalog_row(flow: CatalogFlow, mandatory: bool) -> ListedFlow {
 /// The state words of `agent.configuration` for this flow, in the words this
 /// list has always used.
 fn catalog_state(flow: &CatalogFlow) -> (&'static str, Option<String>) {
-    if !flow.wanted {
-        return ("off", None);
-    }
+    // Also for a flow that isn't wanted any more: its copy may still run.
     if let Some(error) = &flow.error {
         return ("error", Some(error.clone()));
+    }
+    if !flow.wanted {
+        return ("off", None);
     }
     match flow.answer.as_deref() {
         Some("ensured") => ("on", None),

@@ -22,6 +22,7 @@ pub const HIRE_APPROVAL_INPUTS: &[&str] = &["hire_decisions", "ask_requests", "h
 mod catalog;
 pub(crate) use catalog::freeze_marker;
 pub use catalog::{CatalogHireMarker, DeferredCatalogHire};
+pub(crate) mod given_up;
 mod start_status;
 pub use start_status::CatalogHireStartStatus;
 pub(crate) use start_status::{start_statuses, START_STATUS_INPUTS};
@@ -848,6 +849,7 @@ fn project_head_holder(
     now: i64,
 ) -> rusqlite::Result<Option<PlaceHolder>> {
     let claim_key = format!("head:{project}");
+    given_up::end_unsent(conn, &claim_key, now)?;
     // Retired agents no longer occupy the seat, including when a committed create
     // was retired before the hire had a chance to record the relay's agent id.
     conn.execute(

@@ -2579,6 +2579,48 @@ fn missing_caller_directory_param_falls_back_to_route_project_root_for_ask_recor
     );
 }
 
+/// The person can object for the whole countdown, so quiet hours inside it don't use it up.
+#[test]
+fn a_question_filed_just_before_the_quiet_hours_keeps_its_countdown_for_after_them() {
+    use chrono::{Local, TimeZone};
+
+    let store = fresh_store("ask-quiet-countdown.db");
+    let scratch = prefrontal_test_support::ScratchDir::new("ask-quiet-countdown");
+    let at = |day, hour, minute| {
+        Local
+            .with_ymd_and_hms(2026, 1, day, hour, minute, 0)
+            .unwrap()
+            .timestamp_millis()
+    };
+    let asked = at(15, 21, 59);
+    let deadline = |project: &str, settings: Value| {
+        let root = scratch.path().join(project);
+        std::fs::create_dir(&root).unwrap();
+        prefrontal_core_module::core_config::applied::fixtures::publish_process_project(
+            &root, settings,
+        );
+        let params = json!({
+            "recipientKind": "user", "askerSessionID": "ses_user", "question": "Choose?",
+            "reversibility": 1.0, "options": ["Proceed", "Hold"], "defaultDecision": "Proceed",
+            "whyItMatters": "Availability", "scope": "production", "askedAt": asked,
+        });
+        dispatch("record", params, &store, Some(root.as_path())).unwrap()["request"]
+            ["silencePolicy"]["waitUntil"]
+            .as_i64()
+            .unwrap()
+    };
+    let wait = deadline("plain", json!({"autonomy": {"level": 0.372}})) - asked;
+    assert!(wait > 60_000);
+    let held = deadline(
+        "quiet",
+        json!({
+            "autonomy": {"level": 0.372},
+            "notices": {"quiet_hours": {"start": "22:00", "end": "07:00"}},
+        }),
+    );
+    assert_eq!(held, at(16, 7, 0) + wait - 60_000);
+}
+
 /// The artifact root is a process-global environment variable; tests
 /// that scope it run one at a time.
 /// Reads on this arm are authorized from the ask. The operator's device is never an agent,

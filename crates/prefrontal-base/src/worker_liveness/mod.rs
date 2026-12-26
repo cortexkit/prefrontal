@@ -11,6 +11,7 @@ pub mod idle_wait;
 use crate::worktree::native_process;
 pub mod owned_stall;
 mod progress_files;
+pub mod quiet_countdown;
 mod runtime;
 pub mod stall_watchdog;
 pub mod tool_wait_diagnostics;

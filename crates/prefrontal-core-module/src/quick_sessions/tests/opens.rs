@@ -82,7 +82,7 @@ impl Lost {
         let opened = service(&state)
             .open(without_project("lost"), &fixture, Some(&catalog))
             .await;
-        assert_eq!(opened.unwrap_err().code, "session_store_unavailable");
+        assert_eq!(opened.unwrap_err().code, OPEN_UNCONFIRMED);
         let row = state.store.pending_quick_session_open("lost").unwrap();
         let folder = PathBuf::from(row.unwrap().folder);
         assert!(folder.is_dir());
@@ -190,7 +190,7 @@ async fn a_repeated_send_makes_the_runners_earlier_no_worthless() {
         let repeated = service
             .open(without_project("lost"), &lost.fixture, None)
             .await;
-        assert_eq!(repeated.unwrap_err().code, "session_store_unavailable");
+        assert_eq!(repeated.unwrap_err().code, OPEN_UNCONFIRMED);
     };
     tokio::join!(service.settle_open("lost", &lost.fixture), repeat);
     assert_eq!(lost.sends(), 2);
@@ -248,10 +248,7 @@ async fn an_open_that_lost_its_answer_is_settled_without_another_request() {
         .await;
     let (_, mut changes) = service(&state).subscribe().unwrap();
     let opened = exchange(&mut module, desktop, &json!({}), OPEN, open(SESSION_CHAT)).await;
-    assert_eq!(
-        opened["reply"]["code"], "session_store_unavailable",
-        "{opened}"
-    );
+    assert_eq!(opened["reply"]["code"], OPEN_UNCONFIRMED, "{opened}");
     let change = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await;
     assert_eq!(change.unwrap().unwrap().id, "qs_chat");
     assert_eq!(fixture.sent.lock().unwrap().len(), 1);

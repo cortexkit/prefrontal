@@ -462,5 +462,36 @@
       "principal": "reserved:callosum",
       "surface": "management"
     }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "session_open_unconfirmed",
+      "message": "It isn't known yet whether your first message arrived. The session may already be running, so look at the list in a minute before you send it again."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-session_open_unconfirmed"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
   }
 ]

@@ -178,3 +178,60 @@ fn an_ability_automation_has_one_row_when_automations_lists_the_package_too() {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0]["package"], PACKAGE);
 }
+
+/// Automations can be opening its store when the person turns the ability off. The copy
+/// still runs then, and only a confirmed removal ends it.
+#[tokio::test(start_paused = true)]
+async fn a_stop_that_automations_could_not_take_yet_is_sent_until_it_is_confirmed() {
+    let _fixture = test_support::use_configuration_fixture(true);
+    let root = ScratchDir::new("ability-flow-stop-refused");
+    let runtime = open(&root);
+    let agent = seed(&runtime);
+    apply_read(&runtime);
+    let basal = Arc::new(Basal::default());
+    let client = BasalCoreClient::new(Arc::new(Dialer(basal.clone())));
+    give(&runtime, &agent);
+    basal.reply(ensured(1));
+    let (_, projection) = runtime.store.catalog_projection_version();
+    let unavailable = TemplatesRead {
+        projection,
+        choices: None,
+    };
+    runtime
+        .advance_catalog_flows(&agent, &mut Retries::new(), &client, Some(&unavailable))
+        .await
+        .unwrap();
+
+    assert!(runtime.store.replace_ability_flows(&[]).unwrap());
+    let mut retries = Retries::new();
+    for pause in [RETRY_INITIAL, RETRY_INITIAL * 2] {
+        basal.reply(Reply::Error("module_warming"));
+        runtime
+            .advance_catalog_flows(&agent, &mut retries, &client, None)
+            .await
+            .unwrap();
+        assert_eq!(retries[PACKAGE].delay, pause);
+        let statuses = runtime.store.catalog_flow_status(&agent).unwrap();
+        let status = statuses.get(PACKAGE).unwrap();
+        assert_eq!(status.error.as_deref(), Some("module_warming"));
+        assert!(status.stopping);
+        tokio::time::advance(pause).await;
+    }
+    drop(runtime);
+
+    let runtime = open(&root);
+    apply_read(&runtime);
+    basal.reply(Reply::Result(
+        json!({"flow_id": "copy", "generation": 2, "removed": true}),
+    ));
+    // The second sweep has nothing left to send.
+    for _ in 0..2 {
+        sweep(&runtime, &agent, &client).await;
+    }
+    basal.expect_calls(
+        &agent,
+        &[("ensure", 1), ("remove", 2), ("remove", 2), ("remove", 2)],
+    );
+    let statuses = runtime.store.catalog_flow_status(&agent).unwrap();
+    assert!(statuses.get(PACKAGE).unwrap().error.is_none());
+}

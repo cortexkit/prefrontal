@@ -1319,3 +1319,65 @@ async fn an_unfinished_hire_taken_up_again_waits_only_briefly_for_the_install_li
         [std::time::Duration::from_secs(4)]
     );
 }
+
+/// A hire that was cut off before its create request left no Fonso that the person could
+/// retire to get the project's place back.
+#[tokio::test]
+async fn a_day_old_hire_that_never_asked_for_its_fonso_gives_its_place_back() {
+    for asked in [false, true] {
+        let f = Fixture::new(false);
+        let relay = f.relay(if asked {
+            Effect::LoseReply
+        } else {
+            Effect::Commit
+        });
+        let checks = f.checks(PersonaEffect::Activate);
+        let sql = rusqlite::Connection::open(f.dir.join("store.db")).unwrap();
+        if !asked {
+            sql.execute_batch(
+                "CREATE TRIGGER cut_before_create BEFORE INSERT ON agent_identity_relay
+                 BEGIN SELECT RAISE(FAIL, 'injected cut'); END;",
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            run(&f.store, &relay, &checks, head("old")).await,
+            HireReply::failed(HireStep::B, "identity_pending", None)
+        );
+        sql.execute_batch("DROP TRIGGER IF EXISTS cut_before_create;")
+            .unwrap();
+        let taken = placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.");
+        assert_eq!(
+            run(&f.store, &relay, &checks, head("same-day")).await,
+            taken
+        );
+
+        sql.execute(
+            "UPDATE hire_requests SET updated_at_ms=updated_at_ms-25*60*60*1000
+             WHERE request_key='old'",
+            [],
+        )
+        .unwrap();
+        let next = run(&f.store, &relay, &checks, head("next-day")).await;
+        if asked {
+            assert_eq!(next, taken, "its Fonso may exist");
+            continue;
+        }
+        assert!(matches!(next, HireReply::Started { .. }), "{next:?}");
+        let given_up = HireReply::refused("hire_abandoned");
+        let old = f.store.hire_request("old").unwrap().unwrap();
+        assert_eq!(old.reply, Some(given_up.clone()));
+        // The request that was on its way all the time creates nothing either.
+        let late = agent_identity_relay::new_intent(
+            OP_CREATE,
+            json!({"name":"Ada"}),
+            Some("hire:old".into()),
+        );
+        assert!(f
+            .store
+            .freeze_agent_identity_relay(&late, None, None, None, now_ms())
+            .is_err());
+        assert_eq!(run(&f.store, &relay, &checks, head("old")).await, given_up);
+        assert_eq!(relay.identities.lock().unwrap().len(), 1);
+    }
+}

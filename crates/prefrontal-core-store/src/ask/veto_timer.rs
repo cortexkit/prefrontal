@@ -1,7 +1,7 @@
 use prefrontal_core::ask::{store::AskStoreError, AskSilencePolicy, SilencePolicyMode};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{err, parse_json, AskThreadEntry};
+use super::{err, parse_json, stored_policy::StoredPolicy, AskThreadEntry};
 use crate::{startup_indexes::USER_VETO_DEADLINE, AlfonsoCoreStore};
 
 const DUE_USER_VETOES_SQL: &str = "
@@ -17,7 +17,9 @@ const DUE_USER_VETOES_SQL: &str = "
       AND (?2 IS NULL OR (asked_at, rowid) > (?2, ?3))
     ORDER BY asked_at, rowid";
 
-fn timer_suspended(conn: &Connection, request_id: &str) -> rusqlite::Result<bool> {
+/// Whether the person asked for a clarification in the current round and has no reply yet. One
+/// from an earlier round holds nothing: the person has answered that round since.
+pub(super) fn timer_suspended(conn: &Connection, request_id: &str) -> rusqlite::Result<bool> {
     #[cfg(test)]
     tests::THREAD_READS.set(tests::THREAD_READS.get() + 1);
     let thread = conn
@@ -25,9 +27,11 @@ fn timer_suspended(conn: &Connection, request_id: &str) -> rusqlite::Result<bool
         .query_row([request_id], |row| row.get::<_, Option<String>>(0))
         .optional()?
         .flatten();
-    Ok(parse_json::<Vec<AskThreadEntry>>(thread)
-        .and_then(|entries| entries.last().map(|entry| entry.who == "user"))
-        .unwrap_or(false))
+    let entries = parse_json::<Vec<AskThreadEntry>>(thread).unwrap_or_default();
+    if entries.last().is_none_or(|entry| entry.who != "user") {
+        return Ok(false);
+    }
+    Ok(entries.len() > StoredPolicy::read(conn, request_id)?.earlier_entries())
 }
 
 #[derive(Default)]

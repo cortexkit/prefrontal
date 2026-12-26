@@ -2557,6 +2557,7 @@ async fn review_request_attachment_failure_discards_the_review() {
             .file_path
             .as_deref()
             .map(std::path::Path::new),
+        None,
     )
     .unwrap_err();
     let error = match crate::file_review_request(&v.state.store, root, *prepared) {
@@ -2577,6 +2578,39 @@ async fn review_request_attachment_failure_discards_the_review() {
         .get("ask_rv_attachment_failure")
         .unwrap()
         .is_none());
+}
+
+/// The process can end at any point of a request, and then nothing cleans up after it.
+#[tokio::test]
+async fn a_review_request_cut_off_at_its_question_leaves_no_review() {
+    let v = Vectors::new().await;
+    let path = v.head_route.route_origin_path.join("design.md");
+    std::fs::write(&path, "# Design\n").unwrap();
+    let arguments =
+        json!({"action": "request", "text": "Ready?", "subject": {"kind": "file", "path": path}});
+    let sql = |sql: &str| {
+        v.state
+            .store
+            .with_board_write_for_test(|conn| conn.execute_batch(sql))
+            .unwrap()
+    };
+    let reviews = || {
+        let store = &v.state.store;
+        store.review_list(&Default::default(), 10).unwrap().len()
+    };
+    sql("CREATE TRIGGER cut_off BEFORE INSERT ON ask_requests
+           BEGIN SELECT RAISE(ABORT, 'cut off'); END;
+         CREATE TRIGGER no_cleanup BEFORE DELETE ON review
+           BEGIN SELECT RAISE(ABORT, 'cut off'); END;");
+    let cut_off = v.keyed_tool(arguments.clone(), Some("call-1")).await;
+    assert!(cut_off["error"]["code"].is_string(), "{cut_off}");
+    assert_eq!(reviews(), 0);
+
+    sql("DROP TRIGGER cut_off; DROP TRIGGER no_cleanup;");
+    let filed = v.keyed_tool(arguments, Some("call-1")).await;
+    let ask = filed["result"]["ask"].as_str().unwrap();
+    assert!(v.state.store.get(ask).unwrap().is_some(), "{filed}");
+    assert_eq!(reviews(), 1);
 }
 
 #[tokio::test]
@@ -2717,6 +2751,7 @@ async fn a_review_round_is_written_with_its_answer_or_not_at_all() {
                "question": "Plain question?", "options": [{"label": "Yes"}, {"label": "No"}]}),
         &state.store,
         Some(&root),
+        None,
         None,
     )
     .unwrap();

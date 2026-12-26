@@ -787,7 +787,7 @@ pub fn review_view(store: &AlfonsoCoreStore, review: &ReviewRecord, open_first: 
     if open_first {
         notes.sort_by_key(|note| (note.state != "open", note.seq));
     }
-    json!({
+    let mut view = json!({
         "id": review.review_id,
         "agentId": review.agent_id,
         "openedBy": party_value(&review.opened_by),
@@ -812,7 +812,24 @@ pub fn review_view(store: &AlfonsoCoreStore, review: &ReviewRecord, open_first: 
             value
         }).collect::<Vec<_>>(),
         "notes": notes.into_iter().map(note_view).collect::<Vec<_>>(),
-    })
+    });
+    if lacks_its_question(store, review) {
+        view["askMissing"] = json!(QUESTION_NEVER_FILED);
+    }
+    view
+}
+
+const QUESTION_NEVER_FILED: &str = "its question was never filed; request the review again";
+
+/// Whether the review names a question that doesn't exist. A review and its question are
+/// written together now, but an earlier version could stop between the two.
+fn lacks_its_question(store: &AlfonsoCoreStore, review: &ReviewRecord) -> bool {
+    use prefrontal_core::ask::store::AskStore;
+    review.answer_round.is_none()
+        && review
+            .ask_request_id
+            .as_deref()
+            .is_some_and(|ask| matches!(store.get(ask), Ok(None)))
 }
 
 fn load(store: &AlfonsoCoreStore, review_id: &str) -> Result<ReviewRecord, ReviewError> {
@@ -1240,14 +1257,6 @@ pub fn collect_snapshot_garbage(store: &AlfonsoCoreStore) {
 pub fn delete(store: &AlfonsoCoreStore, review_id: &str) -> Result<(), ReviewError> {
     store
         .review_delete(review_id)
-        .map_err(ReviewError::write_store)?;
-    crate::artifacts_v2::collect_unreferenced_blobs(store)
-        .map_err(|error| ReviewError::new(error.code, error.message))
-}
-
-pub fn discard_unfiled(store: &AlfonsoCoreStore, review_id: &str) -> Result<(), ReviewError> {
-    store
-        .review_discard_unfiled(review_id)
         .map_err(ReviewError::write_store)?;
     crate::artifacts_v2::collect_unreferenced_blobs(store)
         .map_err(|error| ReviewError::new(error.code, error.message))

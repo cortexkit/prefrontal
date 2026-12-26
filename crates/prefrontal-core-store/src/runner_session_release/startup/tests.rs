@@ -289,3 +289,56 @@ fn startup_commits_at_most_32_intents_per_writer_checkout() {
         counts.1.len()
     );
 }
+
+#[test]
+fn an_agents_expired_release_is_queued_again_unless_a_living_agent_uses_the_chat() {
+    use crate::agent_registry::{
+        AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
+    };
+    use prefrontal_core::manager::substrate::WorkerPlacement;
+
+    let store = fresh_store();
+    let machine = store.ensure_local_machine_binding().unwrap();
+    store
+        .create_agent_row(&CreateAgentRow {
+            name: "head".into(),
+            tag: "fixture".into(),
+            role: AgentRole::Head,
+            project_id: Some("project".into()),
+            workspace_id: None,
+            persona_ref: None,
+            residence: AgentResidence {
+                machine_id: machine.machine_id,
+                harness: ResidenceHarness::OpenCode2,
+                address_json: r#"{"session":"ses_living"}"#.into(),
+                epoch: 0,
+                state: ResidenceState::Live,
+            },
+            created_at_ms: 1,
+        })
+        .unwrap();
+    let placement = WorkerPlacement::new("thalamus-harness", Some("opencode2"));
+    for (session, why) in [
+        ("ses_retired", reason::AGENT_TERMINAL),
+        ("ses_living", reason::AGENT_TERMINAL),
+        ("sidekick-old", reason::REQUEST_FINISHED),
+    ] {
+        store
+            .record_placed_runner_session_releases(
+                &[("/project".into(), session.into(), placement.clone())],
+                why,
+                1,
+            )
+            .unwrap();
+        assert!(store
+            .finish_runner_session_release("/project", session, "expired", 2)
+            .unwrap());
+    }
+
+    assert_eq!(store.requeue_expired_agent_releases(10).unwrap(), 1);
+    assert_eq!(store.requeue_expired_agent_releases(11).unwrap(), 0);
+    let due = store.due_runner_session_releases(10, 10).unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].session_id, "ses_retired");
+    assert_eq!(due[0].requested_at_ms, 1);
+}

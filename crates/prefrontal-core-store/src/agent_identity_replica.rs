@@ -391,6 +391,9 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = c.unchecked_transaction()?;
             let inserted = tx.execute("INSERT OR IGNORE INTO agent_identity_relay(request_key,key_origin,op,frozen_body_json,caller_harness,caller_session,admitted_at_ms,created_at_ms,updated_at_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?7,?7)",params![intent.request_key,intent.key_origin,intent.op,intent.body.to_string(),harness,session,now])?;
+            if inserted == 1 && crate::hire_request::given_up::ended(&tx, &intent.request_key)? {
+                return Err(invalid(crate::hire_request::given_up::CODE));
+            }
             let saved = load_relay(&tx,&intent.request_key)?.ok_or_else(||invalid("relay insert failed"))?;
             if saved.op != intent.op { return Err(invalid("request_key_reused_across_ops")); }
             if let Some(local) = local {

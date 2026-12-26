@@ -864,7 +864,11 @@ impl Inventory {
                     }
                     if let Some(status) = status {
                         if let Some(error) = &status.error {
-                            row["ensure"] = json!({"state":"error", "error":error, "notice":"Setting up this flow for this Fonso failed. The error says why."});
+                            row["ensure"] = json!({"state":"error", "error":error});
+                            // The notice is about setting up a flow, not about stopping one.
+                            if !status.stopping {
+                                row["ensure"]["notice"] = json!("Setting up this flow for this Fonso failed. The error says why.");
+                            }
                         } else if let Some(state) = &status.state {
                             let mut ensure = json!({"state":state});
                             if let Some(card) = &status.card_id {

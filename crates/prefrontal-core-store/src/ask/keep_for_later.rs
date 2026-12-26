@@ -4,7 +4,11 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::{refuse, AskRefusal, AskWriteError, ASK_NOT_FOUND, ASK_NOT_OPEN, ASK_NOT_USER_ASK};
+use super::stored_policy::{Kept, StoredPolicy};
+use super::{
+    err, refuse, AskRefusal, AskStoreError, AskWriteError, ASK_NOT_FOUND, ASK_NOT_OPEN,
+    ASK_NOT_USER_ASK,
+};
 use crate::AlfonsoCoreStore;
 
 pub(crate) const UNSETTLED_SQL: &str = "a.answered_at IS NULL AND a.canceled_at IS NULL
@@ -22,12 +26,47 @@ pub enum KeepForLaterChange<'a> {
     Clear,
 }
 
+/// What a question has at least left once it's no longer kept for later, so that its default
+/// doesn't apply right after the person took it up again.
+const MIN_COUNTDOWN_AFTER_KEEPING_MS: i64 = 5 * 60_000;
+
+/// How a countdown runs, because it can stand still at times that only the settings know.
+pub struct CountdownClock<'a> {
+    /// What is left at the first time of a countdown that ends at the second.
+    pub left: &'a dyn Fn(i64, i64) -> i64,
+    /// When a countdown that starts at the first time ends, with this much of it left.
+    pub end: &'a dyn Fn(i64, i64) -> i64,
+}
+
+pub(super) fn is_kept(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM ask_kept_for_later WHERE request_id=?1)")?
+        .query_row([id], |row| row.get(0))
+}
+
 impl AlfonsoCoreStore {
-    pub fn set_ask_keep_for_later(
+    #[cfg(test)]
+    pub(crate) fn set_ask_keep_for_later(
         &self,
         id: &str,
         change: KeepForLaterChange<'_>,
         at_ms: i64,
+    ) -> Result<Option<KeptForLater>, AskWriteError> {
+        let clock = CountdownClock {
+            left: &|from: i64, until: i64| (until - from).max(0),
+            end: &|from: i64, left: i64| from + left,
+        };
+        self.set_ask_keep_for_later_at(id, change, at_ms, &clock)
+    }
+
+    /// Keep an open question for later, or stop keeping it. While it's kept its countdown
+    /// stands still and its default doesn't apply. Afterwards it has the time that was left,
+    /// and at least five minutes.
+    pub fn set_ask_keep_for_later_at(
+        &self,
+        id: &str,
+        change: KeepForLaterChange<'_>,
+        at_ms: i64,
+        clock: &CountdownClock<'_>,
     ) -> Result<Option<KeptForLater>, AskWriteError> {
         self.with_ask_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
@@ -49,8 +88,18 @@ impl AlfonsoCoreStore {
             if !is_open {
                 return Err(refuse(AskRefusal::new(ASK_NOT_OPEN, "This question is already answered or closed, so it can't be kept for later.")));
             }
+            let was_kept = is_kept(&tx, id)?;
+            let stored = StoredPolicy::read(&tx, id)?;
+            let mut policy = stored.clone();
+            let mut stands_still = policy.kept();
             let kept = match change {
                 KeepForLaterChange::Keep(note) => {
+                    if !was_kept {
+                        stands_still.countdown =
+                            policy.take_deadline().map(|deadline| (at_ms, deadline));
+                    }
+                    // The schema deletes the mark when the question closes; the copy stays.
+                    stands_still.note = note.map(str::to_owned);
                     tx.execute(
                         "INSERT INTO ask_kept_for_later(request_id,at_ms,note) VALUES (?1,?2,?3)
                          ON CONFLICT(request_id) DO UPDATE SET at_ms=excluded.at_ms,note=excluded.note",
@@ -59,13 +108,58 @@ impl AlfonsoCoreStore {
                     Some(KeptForLater { at_ms, note: note.map(str::to_owned) })
                 }
                 KeepForLaterChange::Clear => {
+                    if was_kept {
+                        if let Some((from, deadline)) = stands_still.countdown {
+                            let left = (clock.left)(from, deadline);
+                            policy.set_deadline((clock.end)(
+                                at_ms,
+                                left.max(MIN_COUNTDOWN_AFTER_KEEPING_MS),
+                            ));
+                        }
+                        stands_still = Kept::default();
+                    }
                     tx.execute("DELETE FROM ask_kept_for_later WHERE request_id=?1", [id])?;
                     None
                 }
             };
+            policy.set_kept(stands_still)?;
+            if policy != stored {
+                policy.write(&tx, id)?;
+            }
             tx.commit()?;
             Ok(kept)
         })
+    }
+
+    /// Stop the countdowns of the questions that were kept for later while those still ran
+    /// on, and save their notes. What was done already isn't done again.
+    pub fn stop_countdowns_of_kept_asks(&self) -> Result<(), AskStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction(conn)?;
+            let marks = tx
+                .prepare("SELECT request_id,at_ms,note FROM ask_kept_for_later")?
+                .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<(String, i64, Option<String>)>>>()?;
+            for (id, at_ms, note) in marks {
+                // A question that is moving, or has moved, belongs to the other computer.
+                if crate::agent_move::ask_write(&tx, &id).is_err() {
+                    continue;
+                }
+                let stored = StoredPolicy::read(&tx, &id)?;
+                let mut policy = stored.clone();
+                let mut kept = policy.kept();
+                if let Some(deadline) = policy.take_deadline() {
+                    kept.countdown = Some((at_ms, deadline));
+                }
+                kept.note = note;
+                policy.set_kept(kept)?;
+                if policy != stored {
+                    policy.write(&tx, &id)?;
+                }
+            }
+            tx.commit()
+        })
+        .map_err(err)
     }
 }
 
@@ -89,13 +183,27 @@ pub(super) fn add_to_projections_in(
             ))
         })?
         .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    let mut statement = conn.prepare(
+        "SELECT request_id,json_extract(silence_policy_json,'$.kept.note') FROM ask_requests
+         WHERE request_id IN (SELECT value FROM json_each(?1))
+           AND CASE WHEN json_valid(silence_policy_json)
+               THEN json_type(silence_policy_json,'$.kept.note')='text' END",
+    )?;
+    let notes = statement
+        .query_map([ids], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<HashMap<String, String>>>()?;
     for projection in projections {
-        if let Some(mark) = projection["requestID"]
-            .as_str()
-            .and_then(|id| marks.get(id))
-        {
+        let Some(id) = projection["requestID"].as_str() else {
+            continue;
+        };
+        if let Some(mark) = marks.get(id) {
             projection["kept_for_later"] = serde_json::to_value(mark).map_err(super::json_err)?;
+        } else if let Some(note) = notes.get(id) {
+            projection["kept_note"] = note.as_str().into();
         }
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -611,7 +611,7 @@ impl AlfonsoCoreStore {
                    silence_policy_json=?6
                  WHERE request_id=?1 AND revision=?2 AND canceled_at IS NULL
                    AND (answered_at IS NOT NULL OR auto_proceeded_at IS NOT NULL)",
-                params![id, form.revision, at, serde_json::to_string(&revisions).map_err(json_err)?, auto_proceeded_at, to_json(&policy)?],
+                params![id, form.revision, at, serde_json::to_string(&revisions).map_err(json_err)?, auto_proceeded_at, stored_policy::asked_again(&tx, id, &policy, extras.thread.len())?],
             )?;
             if changed == 0 { return Err(refuse(AskRefusal::new("conflict", "The form changed before the follow-up."))); }
             form.round += 1;
@@ -682,7 +682,7 @@ impl AlfonsoCoreStore {
             }) { return Ok(None); }
             // A clarification can arrive after candidate selection. Recheck it
             // under the write lock rather than proceeding past the person's reply.
-            if ask_extras_conn(&tx, id)?.and_then(|extras| extras.thread.last().map(|e| e.who == "user")).unwrap_or(false) { return Ok(None); }
+            if veto_timer::timer_suspended(&tx, id)? { return Ok(None); }
             let changed = tx.execute(
                 "UPDATE ask_requests SET auto_proceeded_at=?2, resolution_at=?2
                  WHERE request_id=?1 AND recipient_kind<>'supervisor' AND answered_at IS NULL AND canceled_at IS NULL AND auto_proceeded_at IS NULL", params![id, at],

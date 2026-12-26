@@ -697,3 +697,46 @@ fn template_answer_keeps_a_copy_that_may_still_run() {
     };
     assert_eq!((send.ensure, send.generation), (true, 4));
 }
+
+/// Earlier versions counted a removal as done when Basal only said that it couldn't take it yet.
+#[test]
+fn a_removal_settled_by_a_passing_refusal_is_sent_again() {
+    let scratch = crate::ScratchDir::new("catalog-flow-reopened-stop");
+    let store = open(&scratch);
+    apply_read(&store);
+    let list = [ListedFlow {
+        package: PACKAGE.into(),
+        need: Need::Mandatory,
+    }];
+    for (project, code, reopened) in [
+        ("warming", "module_warming", 1),
+        ("refused", "package_owned_by_other_module", 0),
+    ] {
+        let agent = seed_in_project(&store, false, project);
+        let on = claim(&store, &agent, &list).unwrap();
+        assert!(store
+            .settle_catalog_flow(&on, Answer::State(State::Ensured, None, None), 2)
+            .unwrap());
+        let off = claim(&store, &agent, &[]).unwrap();
+        assert!(store
+            .settle_catalog_flow(&off, Answer::Refused(code.into()), 3)
+            .unwrap());
+        assert!(claim(&store, &agent, &[]).is_none());
+
+        assert_eq!(
+            store.reopen_unconfirmed_catalog_flow_stops().unwrap(),
+            reopened,
+            "{code}"
+        );
+        let again = claim(&store, &agent, &[]);
+        assert_eq!(again.is_some(), reopened == 1, "{code}");
+        if let Some(again) = again {
+            assert_eq!(again.generation, off.generation);
+            assert!(!again.ensure);
+            assert!(store
+                .settle_catalog_flow(&again, Answer::Removed(None), 4)
+                .unwrap());
+        }
+        assert_eq!(store.reopen_unconfirmed_catalog_flow_stops().unwrap(), 0);
+    }
+}

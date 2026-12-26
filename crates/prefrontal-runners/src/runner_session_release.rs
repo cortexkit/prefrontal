@@ -63,7 +63,8 @@ pub(crate) const FIRST_WAIT_RETRY_MS: i64 = 60_000;
 /// Longest delay between retries of one release.
 const MAX_RETRY_MS: i64 = 60 * 60 * 1_000;
 /// After this long core stops trying. The runner's retention policy is the
-/// fallback when a release cannot be delivered.
+/// fallback when a release cannot be delivered. Releases of a retired agent's
+/// chat have no such fallback, so they don't end by age.
 const GIVE_UP_AFTER_MS: i64 = 31 * 24 * 60 * 60 * 1_000;
 /// The outcome recorded for an intent dropped unsent because its session may
 /// not be released (it is kept, or core never named it and sent no policy).
@@ -265,10 +266,13 @@ where
                 now_ms,
             )
         };
+        // A runner keeps a head's chat until it's told to release it, so no retention
+        // policy makes up for a release that core stops asking for.
         let never_expires = matches!(
             target,
             ReleaseTarget::PublishedSwitchSource | ReleaseTarget::LeftSession
-        ) || intent.history_agent_id.is_some();
+        ) || intent.reason == reason::AGENT_TERMINAL
+            || intent.history_agent_id.is_some();
         if may_live_again
             || matches!(
                 target,

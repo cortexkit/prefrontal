@@ -238,11 +238,7 @@ impl CoreHandler {
         };
 
         if envelope.method == ask_operator::KEEP_FOR_LATER {
-            return ask_operator::keep_for_later(
-                &state.store,
-                route_context.as_ref(),
-                envelope.params,
-            );
+            return ask_operator::keep_for_later(&state, route_context.as_ref(), envelope.params);
         }
 
         // A confirmation belongs to this request, not to the bound route.

@@ -59,7 +59,13 @@ pub(super) fn statuses(c: &Connection, agent: &str) -> rusqlite::Result<Statuses
             // than as a failed setup.
             let skipped_template = row.desired == "absent"
                 && status.error.as_deref() == Some(catalog_reconcile::SWE_HEAD_ROLLOUT_TEMPLATE);
-            if row.desired == "off" || skipped_template {
+            if row.desired == "off" && !row.answered && status.error.is_some() {
+                status = Status {
+                    error: status.error,
+                    stopping: true,
+                    ..Status::default()
+                };
+            } else if row.desired == "off" || skipped_template {
                 status = Status {
                     template: skipped_template,
                     ..Status::default()

@@ -764,6 +764,40 @@ fn a_file_request_prepares_a_review_and_its_ask() {
     assert_eq!(prepared.ask_params["askerSessionID"], "ses-a");
 }
 
+/// An earlier version could stop after it wrote the review and before it filed the question.
+#[test]
+fn a_review_whose_question_was_never_filed_says_so_when_read() {
+    use prefrontal_core::ask::store::AskStore;
+
+    let rig = Rig::new("reviews-without-question");
+    std::fs::write(rig.plan_path(), "hello\n").unwrap();
+    let request = json!({"action": "request", "text": "Is the plan clear?",
+        "subject": {"kind": "file", "path": rig.plan_path()}});
+    let ToolOutcome::Request(prepared) = rig.tool("ses-a", request, T0).unwrap() else {
+        panic!("a request files an ask");
+    };
+    rig.store.review_create(&prepared.review).unwrap().unwrap();
+    let read = || {
+        let arguments = json!({"action": "read", "review": "rv_req1"});
+        let ToolOutcome::Done { value, .. } = rig.tool("ses-a", arguments, T0).unwrap() else {
+            panic!("a read answers at once");
+        };
+        value
+    };
+    assert_eq!(
+        read()["askMissing"],
+        "its question was never filed; request the review again"
+    );
+
+    let question = serde_json::from_value(json!({
+        "requestID": "ask_rv_req1", "recipientKind": "user", "askerSessionID": "ses-a",
+        "question": "Is the plan clear?", "askedAt": T0,
+    }))
+    .unwrap();
+    rig.store.record(&question).unwrap();
+    assert!(read().get("askMissing").is_none());
+}
+
 #[test]
 fn a_round_core_cannot_deliver_shows_as_held_with_its_reason() {
     let rig = Rig::new("reviews-held");

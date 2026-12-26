@@ -373,7 +373,7 @@ pub use ask::{
     parse_campaign_approval_answer, AskAnswerAuthority, AskArtifactPointer, AskAttachment,
     AskAttachmentDigest, AskClosedState, AskContextAppend, AskExtras, AskProceedSnapshot,
     AskPushDelivery, AskRefusal, AskReminderState, AskRevision, AskThreadEntry, AskWriteError,
-    CampaignApprovalAnswer, KeepForLaterChange, KeptForLater, UpdateUserAskInput,
+    CampaignApprovalAnswer, CountdownClock, KeepForLaterChange, KeptForLater, UpdateUserAskInput,
     UpdateUserAskResult, WorkSurfacePendingAsks, ASK_APPEND_REPEAT_WINDOW_MS,
     ASK_ATTACHMENT_TOO_LARGE, ASK_CAMPAIGN_APPROVAL_IMMUTABLE,
     ASK_INVALID_CAMPAIGN_APPROVAL_ANSWER, ASK_NOT_FOUND, ASK_NOT_OPEN, ASK_NOT_USER_ASK,

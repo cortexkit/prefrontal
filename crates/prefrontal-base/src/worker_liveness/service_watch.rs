@@ -2815,7 +2815,7 @@ pub fn merged_quiet_hours_from_paths(
 }
 
 #[cfg(unix)]
-fn local_minutes_since_midnight(now_ms_value: i64) -> Option<i32> {
+pub(super) fn local_minutes_since_midnight(now_ms_value: i64) -> Option<i32> {
     let secs: libc::time_t = (now_ms_value / 1000) as libc::time_t;
     let mut out = std::mem::MaybeUninit::<libc::tm>::uninit();
     let ptr = unsafe { libc::localtime_r(&secs, out.as_mut_ptr()) };
@@ -2827,7 +2827,7 @@ fn local_minutes_since_midnight(now_ms_value: i64) -> Option<i32> {
 }
 
 #[cfg(windows)]
-fn local_minutes_since_midnight(now_ms_value: i64) -> Option<i32> {
+pub(super) fn local_minutes_since_midnight(now_ms_value: i64) -> Option<i32> {
     windows_local_minutes(now_ms_value, None)
 }
 
@@ -2864,7 +2864,7 @@ fn windows_local_minutes(
 }
 
 #[cfg(not(any(unix, windows)))]
-fn local_minutes_since_midnight(_now_ms_value: i64) -> Option<i32> {
+pub(super) fn local_minutes_since_midnight(_now_ms_value: i64) -> Option<i32> {
     None
 }
 

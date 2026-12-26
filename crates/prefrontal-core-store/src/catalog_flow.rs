@@ -14,12 +14,14 @@ pub(crate) mod builtin_supersede;
 mod intent;
 mod legacy;
 mod observation;
+mod stop;
 mod template_check;
 pub use ability::AbilityFlow;
 pub(crate) use intent::change_pending;
 pub use intent::{TurnOn, TurnOnOutcome};
 pub(crate) use legacy::{catalog_pairs, mark_legacy_flow_rewrite_handled, rewrite_legacy_flows};
 pub use observation::{CopyChanged, Statuses};
+pub use stop::says_not_now;
 pub(crate) use template_check::record_skipped_template;
 pub use template_check::{Claim, FlowTemplates};
 
@@ -157,6 +159,8 @@ pub struct Status {
     pub ensure_absent: bool,
     /// Basal serves this flow only as a template, so no copy of it runs.
     pub template: bool,
+    /// The copy should stop, and Basal hasn't confirmed that it did.
+    pub stopping: bool,
 }
 
 pub struct FlowSelection<'a> {
@@ -205,6 +209,7 @@ fn desired(c: &Connection, agent: &str) -> rusqlite::Result<BTreeMap<String, Des
                     error: r.get(9)?,
                     ensure_absent: target == "absent",
                     template: false,
+                    stopping: false,
                 },
             },
         ))

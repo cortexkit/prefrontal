@@ -3,7 +3,10 @@ use std::borrow::Cow;
 use rusqlite::{params, Connection};
 
 use super::reason;
-use crate::{startup_indexes::LIVE_RUNNERS, AlfonsoCoreStore, CoreStoreError};
+use crate::{
+    agent_identity_replica::terminal_residence::session_has_live_residence,
+    startup_indexes::LIVE_RUNNERS, AlfonsoCoreStore, CoreStoreError,
+};
 
 const BATCH_KEYS: usize = 32;
 
@@ -86,6 +89,39 @@ impl AlfonsoCoreStore {
     pub fn enqueue_terminal_runner_cleanup(&self, now_ms: i64) -> Result<usize, CoreStoreError> {
         let candidates = self.terminal_cleanup_candidates()?;
         self.write_terminal_cleanup_candidates(&candidates, now_ms)
+    }
+
+    /// Queue the releases of retired agents' chats again that earlier versions gave up on
+    /// because of their age. A runner keeps such a chat until it's told to release it, so
+    /// the age settles nothing. A chat that a living agent uses stays. These releases no
+    /// longer expire, so each row is found only once.
+    pub fn requeue_expired_agent_releases(&self, now_ms: i64) -> Result<usize, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let expired = tx
+                .prepare(
+                    "SELECT project_root, session_id, harness FROM runner_session_release
+                     WHERE reason=?1 AND outcome='expired' AND run_id=''",
+                )?
+                .query_map([reason::AGENT_TERMINAL], |row| {
+                    Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                })?
+                .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
+            let mut queued = 0;
+            for (root, session, harness) in expired {
+                if session_has_live_residence(&tx, &harness, &session)? {
+                    continue;
+                }
+                queued += tx.execute(
+                    "UPDATE runner_session_release SET finished_at_ms=NULL, outcome=NULL,
+                         attempts=0, next_attempt_at_ms=?3
+                     WHERE project_root=?1 AND session_id=?2 AND run_id=''",
+                    params![root, session, now_ms],
+                )?;
+            }
+            tx.commit()?;
+            Ok(queued)
+        })
     }
 
     fn terminal_cleanup_candidates(&self) -> Result<Vec<Candidate>, CoreStoreError> {

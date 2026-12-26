@@ -46,7 +46,7 @@ mod attribution_tests;
 mod drains_tests;
 mod forms;
 pub(crate) mod keep_for_later;
-pub use keep_for_later::{KeepForLaterChange, KeptForLater};
+pub use keep_for_later::{CountdownClock, KeepForLaterChange, KeptForLater};
 mod tool_completion;
 pub use tool_completion::{AskCompletionCall, AskCompletionOrigin, AskToolCompletion};
 pub(crate) mod lineage;
@@ -54,6 +54,7 @@ pub(crate) mod list;
 mod parent_reminder;
 pub(crate) mod response_photos;
 mod retention;
+mod stored_policy;
 pub mod supervisor;
 pub(crate) mod thread;
 mod veto_timer;
@@ -1859,6 +1860,35 @@ impl AlfonsoCoreStore {
             completion,
             head,
             filing_head,
+            None,
+        )
+        .map(|(request, _)| request)
+    }
+
+    /// Record the question of a requested review and the review itself, or neither.
+    pub fn record_with_review(
+        &self,
+        purpose: AskPurpose,
+        input: &RecordAskInput,
+        artifact_ids: &[String],
+        max_total_bytes: i64,
+        completion: Option<&AskCompletionCall>,
+        head: Option<&str>,
+        filing_head: &FilingHead,
+        review: &crate::reviews::CreateReviewInput,
+    ) -> Result<AskRequest, AskStoreError> {
+        let associations = existing_associations(artifact_ids);
+        self.record_ask_and_hold(
+            purpose,
+            input,
+            &[],
+            &associations,
+            max_total_bytes,
+            None,
+            completion,
+            head,
+            filing_head,
+            Some(review),
         )
         .map(|(request, _)| request)
     }
@@ -1902,6 +1932,7 @@ impl AlfonsoCoreStore {
             None,
             None,
             &FilingHead::Inherited,
+            None,
         )
     }
 
@@ -1923,6 +1954,7 @@ impl AlfonsoCoreStore {
             None,
             None,
             &FilingHead::Inherited,
+            None,
         )
     }
 
@@ -1937,6 +1969,7 @@ impl AlfonsoCoreStore {
         completion: Option<&AskCompletionCall>,
         head: Option<&str>,
         filing_head: &FilingHead,
+        review: Option<&crate::reviews::CreateReviewInput>,
     ) -> Result<(AskRequest, Vec<String>), AskStoreError> {
         let total: i64 = attachments
             .iter()
@@ -1998,6 +2031,9 @@ impl AlfonsoCoreStore {
                             != work
                     {
                         return Ok(None);
+                    }
+                    if let Some(review) = review {
+                        crate::reviews::create_with_question_tx(&transaction, review)?;
                     }
                     let routing = if purpose == AskPurpose::General {
                         supervisor::routed_input(
@@ -2815,7 +2851,7 @@ impl AlfonsoCoreStore {
                     to_json(&input.options)?,
                     answer_kind.as_str(),
                     urgency.as_str(),
-                    to_json(&silence_policy)?,
+                    stored_policy::updated(&transaction, &input.request_id, &silence_policy, input.at)?,
                     attachments_json,
                     auto_proceeded_at,
                     input.at,

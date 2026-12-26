@@ -1026,7 +1026,6 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         refusals.push(refused);
     }
     *fixture.hook_module.lock().unwrap() = None;
-    samples.insert("refusals.json", json!(refusals));
 
     // One session works, one is idle again, and no event told of the third.
     let code = |kind, seq| activity::broca_event("quick-session-code", kind, "epoch", seq);
@@ -1380,6 +1379,16 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         "list-last-turn-failed.json",
         turn_failures::sample(&state, &mut module, paired, &paired_label).await,
     );
+
+    // Last, because this open stays pending until the runner tells what became of it.
+    fixture
+        .lose_first_reply
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let request = without_project(&format!("refusal-{OPEN_UNCONFIRMED}"));
+    let lost = exchange(&mut module, paired, &paired_label, OPEN, request).await;
+    assert_eq!(lost["reply"]["code"], OPEN_UNCONFIRMED, "{lost}");
+    refusals.push(lost);
+    samples.insert("refusals.json", json!(refusals));
     module.shutdown().await;
     assert_samples("quick-sessions-v1", samples);
 }

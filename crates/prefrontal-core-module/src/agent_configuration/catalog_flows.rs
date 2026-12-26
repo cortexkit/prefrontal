@@ -11,8 +11,8 @@ use prefrontal_base::catalog_install::InstalledPackages;
 use prefrontal_base::persona::catalog::loader::{head_persona_package, legacy_swe_head_package};
 use prefrontal_core_store::agent_configuration::{ConfigurationItemKind, ConfigurationOutcome};
 use prefrontal_core_store::catalog_flow::{
-    mapped_id, Answer, Claim, FlowSelection, FlowTemplates, ListedFlow, Need, Send, TurnOnOutcome,
-    INPUT_TABLES,
+    mapped_id, says_not_now, Answer, Claim, FlowSelection, FlowTemplates, ListedFlow, Need, Send,
+    TurnOnOutcome, INPUT_TABLES,
 };
 use prefrontal_core_store::CoreStoreError;
 use serde_json::{json, Value};
@@ -163,6 +163,11 @@ impl ManagerRuntime {
         mut selections: watch::Receiver<u64>,
         basal: &BasalCoreClient,
     ) {
+        if let Err(error) = self.store.reopen_unconfirmed_catalog_flow_stops() {
+            eprintln!(
+                "[catalog flows] removals that Automations never confirmed stay settled: {error}"
+            );
+        }
         let changes = self.store.change_feed().subscribe(Some(INPUT_TABLES));
         let ready = Arc::new(Notify::new());
         let waker = Arc::clone(&ready);
@@ -347,7 +352,14 @@ impl ManagerRuntime {
                 Claim::ReadTemplates => return Ok(true),
                 Claim::Nothing => break,
             };
-            if let Some(answer) = Self::send_catalog_flow(basal, &send).await {
+            let mut answer = Self::send_catalog_flow(basal, &send).await;
+            if let Some(Answer::Refused(code)) = &answer {
+                if !send.ensure && says_not_now(code) {
+                    self.store.note_unconfirmed_catalog_flow_stop(&send, code)?;
+                    answer = None;
+                }
+            }
+            if let Some(answer) = answer {
                 self.store
                     .settle_catalog_flow(&send, answer, crate::clock::now_ms())?;
                 retries.remove(&send.package);

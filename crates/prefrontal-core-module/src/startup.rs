@@ -419,6 +419,10 @@ impl CoreHandler {
             if reattached + requeued > 0 {
                 eprintln!("[{PREFRONTAL_MODULE_ID}] rehydrated {reattached} reattached + {requeued} requeued tasks on boot");
             }
+            // Before the timers start, so that none of them takes the default of such a question.
+            if let Err(error) = store.stop_countdowns_of_kept_asks() {
+                eprintln!("[{PREFRONTAL_MODULE_ID}] the countdowns of questions kept for later still run: {error}");
+            }
             prefrontal_core_module::scope_owner::scope_set_changed();
         }
 
