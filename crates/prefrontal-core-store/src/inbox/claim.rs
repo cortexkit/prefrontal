@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{
     account_gate::{self, AccountCheckSnapshot},
-    attempt, decode, encode, fold, load_item, target_parts, worker_catalog, InboxAttempt,
+    attempt, decode, encode, fold, load_item, send_id, target_parts, worker_catalog, InboxAttempt,
     InboxItem, InboxTarget, RUNNER_HEAD_ADAPTER, RUNNER_HEAD_QUEUE,
 };
 use crate::awaited_work::delivery::{is_terminal_result_notice, IDLE_RESULT_TURN_MODE};
@@ -1330,7 +1330,7 @@ impl AlfonsoCoreStore {
                 Err(reply) => { tx.commit()?; return Ok(reply); }
             };
             let id = format!("inbox-{}", mint_id(&tx, "attempt")?);
-            let send = mint_id(&tx, "inbox-send")?;
+            let send = send_id::mint(&tx, &items)?;
             let (kind, target) = target_parts(&request.target);
             let trigger = encode(&request.trigger)?;
             tx.execute("INSERT INTO inbox_attempt(attempt_id,send_id,target_kind,target_id,trigger,adapter,address_json,

@@ -1,7 +1,10 @@
 use prefrontal_core::ask::{store::AskStoreError, AskSilencePolicy, SilencePolicyMode};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{err, parse_json, stored_policy::StoredPolicy, AskThreadEntry, CountdownClock};
+use super::{
+    err, parse_json, row_to_ask, stored_policy::StoredPolicy, AskThreadEntry, CountdownClock,
+    MissingAskPush,
+};
 use crate::{startup_indexes::USER_VETO_DEADLINE, AlfonsoCoreStore};
 
 pub(super) const DUE_USER_VETOES_SQL: &str = "
@@ -147,6 +150,69 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
+    /// Give every open question with a running countdown its full time again from `now`, and
+    /// return them, so that they ring again. For a store that is an older copy of itself: the
+    /// person may have answered after the copy was made, and then the default must not apply
+    /// only because the answer is missing.
+    pub fn restart_user_veto_countdowns(
+        &self,
+        now: i64,
+    ) -> Result<Vec<MissingAskPush>, AskStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction(conn)?;
+            let open = tx
+                .prepare(&USER_VETO_DEADLINE.sql(&tx, DUE_USER_VETOES_SQL)?)?
+                .query_map(params![i64::MAX, None::<i64>, None::<i64>], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            let mut restarted = Vec::new();
+            for id in open {
+                // A question that is moving, or has moved, belongs to the other computer.
+                if crate::agent_move::ask_write(&tx, &id).is_err() {
+                    continue;
+                }
+                let mut policy = StoredPolicy::read(&tx, &id)?;
+                let Some(deadline) = policy.take_deadline() else {
+                    continue;
+                };
+                // The countdown started when the question was asked, changed or passed on to
+                // the person, whichever came last.
+                let started: i64 = tx.query_row(
+                    "SELECT MAX(asked_at,COALESCE(updated_at,asked_at),COALESCE(escalated_at,asked_at))
+                     FROM ask_requests WHERE request_id=?1",
+                    [&id],
+                    |row| row.get(0),
+                )?;
+                policy.set_deadline(now.saturating_add(deadline.saturating_sub(started).max(0)));
+                policy.write(&tx, &id)?;
+                tx.execute(
+                    "UPDATE ask_requests SET updated_at=?2 WHERE request_id=?1",
+                    params![id, now],
+                )?;
+                // A phone isn't sent the same round twice. These receipts are from before the
+                // person saw or answered it, so they don't count for the new countdown.
+                tx.execute(
+                    "DELETE FROM ask_push_delivery WHERE ask_id=?1 AND kind='delivery'",
+                    [&id],
+                )?;
+                restarted.push(tx.query_row(
+                    "SELECT * FROM ask_requests WHERE request_id=?1",
+                    [&id],
+                    |row| {
+                        Ok(MissingAskPush {
+                            ask: row_to_ask(row)?,
+                            revision: row.get("revision")?,
+                            round: row.get::<_, Option<i64>>("form_round")?.unwrap_or(1),
+                            event_at_ms: now,
+                        })
+                    },
+                )?);
+            }
+            tx.commit()?;
+            Ok(restarted)
+        })
+        .map_err(err)
+    }
+
     #[cfg(feature = "test-support")]
     #[doc(hidden)]
     pub fn ask_body_reads_for_test() -> usize {
@@ -266,6 +332,57 @@ mod tests {
         assert_candidates();
         store.prepare_deferred_migration_indexes().unwrap();
         assert_candidates();
+    }
+
+    #[test]
+    fn an_older_store_gives_every_countdown_its_full_time_again() {
+        let store = fresh_store("veto-timer-older-store");
+        let mut input = refs_input("answered-after-the-copy");
+        input.asked_at = Some(1_000);
+        input.default_decision = Some("Delete it".into());
+        input.silence_policy = Some(AskSilencePolicy {
+            mode: SilencePolicyMode::VetoWindow,
+            wait_until: Some(1_500),
+            effective_autonomy: 0.5,
+        });
+        store.record(&input).unwrap();
+        store
+            .record_ask_push_delivery_with_key(
+                &crate::ask::AskPushDelivery {
+                    ask_id: "answered-after-the-copy".into(),
+                    device: "fp-a".into(),
+                    sent_at: 1_001,
+                    kind: "delivery".into(),
+                    apns_status: "200".into(),
+                    device_fingerprint: Some("fp-a".into()),
+                    device_name: None,
+                },
+                Some("answered-after-the-copy:revision:1:round:1"),
+            )
+            .unwrap();
+
+        // A start that ends early is repeated. The countdown must not grow with each start.
+        for now in [9_000, 9_100] {
+            let restarted = store.restart_user_veto_countdowns(now).unwrap();
+            assert_eq!(restarted.len(), 1);
+            let policy = restarted[0].ask.silence_policy.as_ref().unwrap();
+            assert_eq!(policy.wait_until, Some(now + 500));
+            assert_eq!(restarted[0].event_at_ms, now);
+        }
+        let id = "answered-after-the-copy";
+        assert!(store
+            .due_user_veto_request_ids(9_599, 8)
+            .unwrap()
+            .is_empty());
+        assert!(store
+            .proceed_elapsed_veto(id, 9_599, None)
+            .unwrap()
+            .is_none());
+        assert!(
+            !store.ask_has_accepted_push(id, "delivery").unwrap(),
+            "the old receipt would keep the phone silent"
+        );
+        assert_eq!(store.due_user_veto_request_ids(9_600, 8).unwrap(), [id]);
     }
 
     #[test]

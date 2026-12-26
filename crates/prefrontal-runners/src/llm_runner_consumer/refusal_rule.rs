@@ -24,6 +24,13 @@ pub(crate) fn send_retracted(code: &str) -> bool {
     code == cortexkit_role_llm_runner::errors::SEND_RETRACTED
 }
 
+/// The chat has a send with this ID, but it was taken back or carried other content. The
+/// first send of a bundle takes its ID from the items, so a store put back from an older
+/// copy can meet one. The next attempt has a new ID, so nothing else needs to wait.
+pub fn send_id_spent(code: &str) -> bool {
+    send_retracted(code) || code == cortexkit_role_llm_runner::errors::SEND_ID_REUSE
+}
+
 /// Evidence from a refusal, not from the existence or terminal state of a run.
 pub fn prewrite_refusal(code: &str, message: &str, detail: Option<&Value>) -> bool {
     fn no_write_text(message: &str) -> bool {

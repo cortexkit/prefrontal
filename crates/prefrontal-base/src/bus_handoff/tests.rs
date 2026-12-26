@@ -1518,6 +1518,41 @@ async fn custody_refusal_readdresses_after_first_publish_without_stream_dedupe_c
     assert!(a.publish(&bus, NOW + HOUR).await.is_empty());
 }
 
+/// The sending computer's store is put back to a copy from before the hand-off.
+#[tokio::test]
+async fn a_notice_that_an_older_store_hands_over_again_arrives_once() {
+    let a = BoxStore::new(A);
+    let b = BoxStore::new(B);
+    a.claim(B, 2);
+    b.claim(B, 2);
+    let local = a.wake("twice", "twice", "Deliver this only once", NOW);
+    let older = BoxStore {
+        _root: tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap(),
+        store: Arc::new(prefrontal_test_support::copy_store_for_restart(
+            &a._root.path().join("store.db"),
+            "fed-test",
+        )),
+        names: AccountNames::derive(&acct(A)).unwrap(),
+    };
+    older.store.set_entorhinal_residence_current(true);
+
+    // Each bus stands for a time after the last one forgot the IDs it had seen.
+    let bus = FakeBus::default();
+    a.pass(NOW);
+    let frame = a.publish(&bus, NOW).await.pop().unwrap();
+    assert_eq!(consume_at(&b, &frame, NOW).await, Settled::Ack);
+    assert_eq!(b.publish(&bus, NOW).await.len(), 1);
+
+    let bus = FakeBus::default();
+    older.pass(NOW + HOUR);
+    let again = older.publish(&bus, NOW + HOUR).await.pop().unwrap();
+    assert_eq!(consume_at(&b, &again, NOW + HOUR).await, Settled::Ack);
+    assert_eq!(b.store.inbox_listing(AGENT, NOW).unwrap().entries.len(), 1);
+    let custody = b.publish(&bus, NOW + HOUR).await.pop().unwrap();
+    assert_eq!(consume_at(&older, &custody, NOW + HOUR).await, Settled::Ack);
+    assert_eq!(older.item(&local).state.as_str(), "delivered_remote");
+}
+
 async fn delivered_handoff_with_delayed_custody() -> (BoxStore, String, Stored) {
     let a = BoxStore::new(A);
     let b = BoxStore::new(B);

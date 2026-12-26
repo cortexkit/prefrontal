@@ -44,6 +44,10 @@ mod outbox_enqueues;
 /// pass that reads the settings.
 pub const COMPUTER_SLEEPS_KEY: &str = "computer_sleeps";
 
+/// The row of `module_config` that keeps the store's own time. It is written every minute in
+/// which anything else changed, so its writes aren't reported either.
+pub const STORE_TIME_KEY: &str = "store_time";
+
 pub(crate) const BOARD_REVIEW_TABLES: &[&str] = &[
     "work_item_executions",
     "work_items",
@@ -426,10 +430,10 @@ impl ChangeFeed {
                 };
                 let condition = match (*table, event) {
                     ("module_config", "DELETE") => {
-                        format!("WHEN OLD.key IS NOT '{COMPUTER_SLEEPS_KEY}'")
+                        format!("WHEN OLD.key IS NOT '{COMPUTER_SLEEPS_KEY}' AND OLD.key IS NOT '{STORE_TIME_KEY}'")
                     }
                     ("module_config", _) => {
-                        format!("WHEN NEW.key IS NOT '{COMPUTER_SLEEPS_KEY}'")
+                        format!("WHEN NEW.key IS NOT '{COMPUTER_SLEEPS_KEY}' AND NEW.key IS NOT '{STORE_TIME_KEY}'")
                     }
                     _ => String::new(),
                 };

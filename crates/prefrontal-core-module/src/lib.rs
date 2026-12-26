@@ -319,6 +319,7 @@ pub mod sidekick_module_stop;
 pub mod spec;
 pub mod startup_args;
 pub use prefrontal_base::status_line;
+pub mod store_set_back;
 pub use prefrontal_base::structured_output;
 pub(crate) use prefrontal_base::subscription_hub;
 pub(crate) use prefrontal_base::task_lifecycle;

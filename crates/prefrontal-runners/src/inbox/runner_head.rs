@@ -28,8 +28,8 @@ use super::scheduler::InboxAdapter;
 use crate::llm_runner_consumer::catalog_policy::CatalogPolicy;
 use crate::llm_runner_consumer::refusal_rule::{
     account_wait_code, admission_run_refusal, daemon_route_refusal, prewrite_refusal,
-    prewrite_run_refusal, retryable_refusal_code, send_retracted, unusable_model_code,
-    wait_refusal_code,
+    prewrite_run_refusal, retryable_refusal_code, send_id_spent, send_retracted,
+    unusable_model_code, wait_refusal_code,
 };
 use crate::scope_owner::upgrade_readiness::{self, current_readiness_owner, is_upgrade_refusal};
 use crate::upgrade_readiness::ReadinessOwner;
@@ -2437,10 +2437,9 @@ impl RunnerHeadAdapter {
                     self.stamp_for_followup(id, now).await;
                     self.record_host_refusal(&attempt, reply.as_ref().unwrap(), now)
                         .await
-                } else if reply
-                    .as_ref()
-                    .is_err_and(|body| session_refusal(body) || upgrade_transient(body))
-                {
+                } else if reply.as_ref().is_err_and(|body| {
+                    session_refusal(body) || upgrade_transient(body) || send_id_spent(&body.code)
+                }) {
                     self.record_retry_refusal(id, &reply, Some(&reason), now)
                 } else if let Some(plan) = refused_plan.filter(|_| {
                     reply

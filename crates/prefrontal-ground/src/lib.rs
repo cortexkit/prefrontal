@@ -208,6 +208,7 @@ pub mod sidekick_task_progress;
 pub mod skill_inventory;
 pub mod state_token;
 pub mod status_line;
+pub mod store_clock;
 pub mod system_reminder;
 pub mod task_output;
 #[cfg(any(test, feature = "test-support"))]

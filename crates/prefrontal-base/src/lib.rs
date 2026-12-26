@@ -288,6 +288,7 @@ pub use prefrontal_runners::sidekick_lane_plan;
 pub mod spec_attempts;
 pub use prefrontal_ground::state_token;
 pub use prefrontal_ground::status_line;
+pub use prefrontal_ground::store_clock;
 pub use prefrontal_runners::structured_output;
 pub mod subscription_hub;
 pub use prefrontal_ground::system_reminder;

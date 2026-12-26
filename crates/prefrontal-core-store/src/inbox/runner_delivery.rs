@@ -121,6 +121,7 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
         | "campaign_notice"
         | "sidekick_answer"
         | crate::awaited_work::delivery::AWAITED_WORK_RESULT
+        | crate::store_set_back::INBOX_FAMILY
         | "ask_auto_resolved"
         | "stale_user_ask"
         | "parent_answer_to_worker"

@@ -48,6 +48,7 @@ mod supply_changed;
 pub(crate) use runner_head_refusals::{refusal_model_sql, same_account_route_sql};
 pub use supply_changed::sign_in_refusal;
 mod scan;
+mod send_id;
 mod stranded;
 pub use stranded::StrandedSweep;
 #[cfg(test)]

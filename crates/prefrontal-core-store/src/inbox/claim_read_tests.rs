@@ -6,7 +6,10 @@ use rusqlite::params;
 use serde_json::json;
 
 fn fixture() -> crate::AlfonsoCoreStore {
-    let dir = crate::ScratchDir::new("inbox-claim-reads");
+    fixture_in(crate::ScratchDir::new("inbox-claim-reads"))
+}
+
+fn fixture_in(dir: crate::ScratchDir) -> crate::AlfonsoCoreStore {
     let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
         "inbox-claim-reads",
         dir.join("store.db").to_string_lossy(),
@@ -177,4 +180,59 @@ fn a_follow_up_claim_reads_each_winner_once() {
         panic!("expected a claim, found {reply:?}");
     };
     assert_read_once(&store, &claimed, &read, &ids);
+}
+
+/// A runner recognizes a repeated send only by its ID.
+#[test]
+fn a_store_put_back_sends_the_same_bundle_under_the_same_id() {
+    let dir = crate::ScratchDir::new("inbox-claim-restored");
+    let path = dir.join("store.db");
+    let restored = dir.join("restored").join("store.db");
+    std::fs::create_dir(restored.parent().unwrap()).unwrap();
+    let store = fixture_in(dir);
+    for key in ["first", "second"] {
+        post(&store, &head(), "claim-test", key);
+    }
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("VACUUM INTO ?1", [restored.to_string_lossy()])
+        .unwrap();
+    let claim = |store: &crate::AlfonsoCoreStore, now_ms| {
+        let candidate_ids = store
+            .with_read(|c| {
+                c.prepare(
+                    "SELECT item_id FROM inbox_item WHERE state='pending' ORDER BY insert_seq",
+                )?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()
+            })
+            .unwrap();
+        let reply = store
+            .inbox_claim(&InboxClaim {
+                target: head(),
+                candidate_ids,
+                trigger: ClaimTrigger::Wake,
+                expected_residence_epoch: 1,
+                observation: observation(true),
+                ride_only_ids: Vec::new(),
+                now_ms,
+            })
+            .unwrap();
+        let ClaimReply::Claimed(claimed) = reply else {
+            panic!("{reply:?}")
+        };
+        assert_eq!(claimed.items.len(), 2);
+        claimed.attempt
+    };
+    let sent = claim(&store, 10);
+    let older = crate::AlfonsoCoreStore::open(&crate::dev_descriptor(
+        "inbox-claim-reads",
+        restored.to_string_lossy(),
+    ))
+    .unwrap();
+    assert_eq!(claim(&older, 20).send_id, sent.send_id);
+
+    // Taken back and sent again on purpose: the runner must not answer for the first send.
+    assert!(store.inbox_abandon(&sent.attempt_id, 30).unwrap());
+    assert_ne!(claim(&store, 1_000_000).send_id, sent.send_id);
 }

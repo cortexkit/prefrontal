@@ -3,6 +3,9 @@ use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
 use crate::{manager::cas_outcome, AlfonsoCoreStore, CoreStoreError};
 
+// An open row whose result is dropped no longer holds anything: its result may have arrived
+// while the store was a newer copy of itself, and the owner was told to look for it.
+//
 // An unacknowledged result can hold even if the decision is newer: a synthetic
 // completion decision can be newer than delivery without the worker taking a turn.
 // Acknowledgement also cannot make an older decision safe to commit.
@@ -10,8 +13,8 @@ pub(crate) fn completion_hold_sql(task: &str, watermark: &str) -> String {
     format!(
         "EXISTS (SELECT 1 FROM awaited_work
           WHERE owner_kind = 'worker' AND owner_id = {task}
+            AND result_dropped_at_ms IS NULL
             AND (state = 'open' OR (state IN ('done', 'failed', 'lost')
-                AND result_dropped_at_ms IS NULL
                 AND (result_consumed_at_ms IS NULL OR delivered_at_ms >= {watermark}))))"
     )
 }
@@ -98,7 +101,8 @@ impl AlfonsoCoreStore {
                 &format!(
                     "SELECT EXISTS (SELECT 1 FROM awaited_work
                   WHERE owner_kind='worker' AND owner_id=?1 AND
-                    (state='open' OR ({UNDELIVERED_RESULT} AND NOT ({SUPERSEDED_RESULT}))))"
+                    ((state='open' AND result_dropped_at_ms IS NULL)
+                      OR ({UNDELIVERED_RESULT} AND NOT ({SUPERSEDED_RESULT}))))"
                 ),
                 params![task_id, stranded_cutoff(submitted_run_start)],
                 |r| r.get(0),
@@ -228,7 +232,7 @@ fn reminders_held_query(
         &format!(
             "SELECT EXISTS (SELECT 1 FROM awaited_work
           WHERE owner_kind = 'worker' AND owner_id = ?1
-            AND (state = 'open' OR ({UNDELIVERED_RESULT}
+            AND ((state = 'open' AND result_dropped_at_ms IS NULL) OR ({UNDELIVERED_RESULT}
                 AND (?2 IS NULL OR ended_at_ms > ?2))))"
         ),
         params![task_id, cutoff],
@@ -276,8 +280,9 @@ pub(crate) fn worker_completion_waits_conn(
                     WHEN delivered_at_ms IS NULL THEN ' (result not delivered to the worker)'
                     ELSE ' (waiting for the worker to read the result)' END
            FROM awaited_work WHERE owner_kind='worker' AND owner_id=+?1
+             AND result_dropped_at_ms IS NULL
              AND (state='open' OR (state IN ('done','failed','lost')
-               AND result_dropped_at_ms IS NULL AND result_consumed_at_ms IS NULL))
+               AND result_consumed_at_ms IS NULL))
            ORDER BY opened_at_ms, module_id, work_key LIMIT +?2",
     )?;
     let rows = stmt.query_map(params![task_id, limit], |row| row.get(0))?;

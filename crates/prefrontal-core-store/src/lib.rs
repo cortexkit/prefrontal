@@ -191,9 +191,11 @@ mod statement_cache;
 use statement_cache::size_statement_caches;
 #[cfg(test)]
 mod statement_count;
+pub mod store_set_back;
 pub mod store_snapshot;
 #[cfg(test)]
 mod store_snapshot_tests;
+pub mod store_time;
 mod task_output_retention;
 mod task_projection;
 pub use task_projection::{

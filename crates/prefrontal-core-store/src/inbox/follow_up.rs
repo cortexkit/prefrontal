@@ -601,7 +601,7 @@ impl AlfonsoCoreStore {
                 |r| r.get(0),
             )?;
             let id = format!("inbox-{}", mint_id(&tx, "attempt")?);
-            let send = mint_id(&tx, "inbox-send")?;
+            let send = super::send_id::mint(&tx, &ordered)?;
             tx.execute(
                 "INSERT INTO inbox_attempt(attempt_id,send_id,target_kind,target_id,trigger,adapter,address_json,
                  residence_epoch,delivery_mode,phase,prior_task_json,task_row_version,created_at_ms)

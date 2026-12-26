@@ -167,6 +167,7 @@ impl AlfonsoCoreStore {
             Outcome::Failed => ItemState::Failed,
         };
         self.mutate_open_awaited_work(module_id, &request.instance, &request.key, |tx| {
+            // The result came after all, so it's delivered even if nobody waited for it any more.
             // Drop staged progress now. The inbox handoff can also replace a
             // progress notice still pending when it admits the result.
             tx.execute(
@@ -174,7 +175,7 @@ impl AlfonsoCoreStore {
                     card_id = NULL,
                     notice_record_writer = ?7, notice_record_id = ?8,
                     progress_text = NULL, progress_notice_record_writer = NULL,
-                    progress_notice_record_id = NULL
+                    progress_notice_record_id = NULL, result_dropped_at_ms = NULL
                  WHERE module_id = ?1 AND work_key = ?2",
                 params![
                     module_id,

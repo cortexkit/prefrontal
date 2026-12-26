@@ -1527,6 +1527,7 @@ impl AlfonsoCoreStore {
                 [&candidate.item.item_id], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional()?;
             let (delivery_id, attempt) = match prior {
                 Some((id, attempt)) => (id, attempt + 1),
+                None if frame.peer_messages.is_none() => (first_delivery_id(&candidate.item.item_id), 1),
                 None => (crate::mint_id(&tx,"handoff")?, 1),
             };
             let expiry: Option<i64> = tx.query_row("SELECT expires_at_ms FROM inbox_item WHERE item_id=?1",
@@ -1590,6 +1591,15 @@ impl AlfonsoCoreStore {
     }
 }
 
+/// The ID of an item's first hand-off comes from the item. A store that was put back from an
+/// older copy hands the item over again, and the other computer knows the item only by this
+/// ID. Messages between agents have IDs of their own, which it compares instead.
+fn first_delivery_id(item_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hex = format!("{:x}", Sha256::digest(item_id.as_bytes()));
+    format!("handoff_{}", &hex[..16])
+}
+
 fn supervisor_custody(tx: &Connection, origin: &str, answer: &Custody) -> rusqlite::Result<bool> {
     let delivery = tx
         .query_row(
@@ -1638,16 +1648,25 @@ fn publish_custody(
     answer: Custody,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let msg_id = if frame.supervisor_ask.is_some() {
-        // A retry needs a fresh receipt if the bus has already discarded the earlier one.
+    let msg_id = format!(
+        "{}:custody:{}:{}",
+        answer.delivery_id,
+        answer.outcome.as_str(),
+        answer.gen.unwrap_or(frame.gen)
+    );
+    // The bus and the outbox send one ID only once. A sender that asks again after its
+    // acceptance went out has lost that answer, for example with a store put back from an
+    // older copy, and would report the message as not delivered.
+    let msg_id = if frame.supervisor_ask.is_some()
+        || (answer.outcome == CustodyOutcome::Accepted
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM bus_outbox WHERE msg_id=?1 AND published_at IS NOT NULL)",
+                [&msg_id],
+                |row| row.get(0),
+            )?) {
         crate::mint_id(tx, "handoff_custody")?
     } else {
-        format!(
-            "{}:custody:{}:{}",
-            answer.delivery_id,
-            answer.outcome.as_str(),
-            answer.gen.unwrap_or(frame.gen)
-        )
+        msg_id
     };
     publish(
         tx,

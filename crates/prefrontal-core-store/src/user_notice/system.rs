@@ -47,6 +47,7 @@ system_notice_prefixes! {
     StalledMove => ("stalled-move", "agents waiting for the old computer to release their data"),
     Import => ("import", "chat imports"),
     ModuleStopped => ("module-stopped", "modules your chats go on without"),
+    SetBack => ("records-set-back", "CortexKit's records set back"),
 }
 
 pub(crate) fn import_end_notice_key(import_id: &str, terminal_count: u32) -> String {

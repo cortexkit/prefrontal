@@ -203,6 +203,8 @@ pub(super) struct PreparedStartup {
     manager: Arc<ManagerRuntime>,
     breaker: Option<BreakerEvidence>,
     sqlite_path: PathBuf,
+    /// This computer's ID, as the daemon named it.
+    machine_id: Option<String>,
 }
 
 impl PreparedStartup {
@@ -318,6 +320,7 @@ impl CoreHandler {
             manager,
             breaker,
             sqlite_path,
+            machine_id: acked_machine_id.map(str::to_owned),
         })
     }
 
@@ -332,7 +335,9 @@ impl CoreHandler {
             manager,
             breaker,
             sqlite_path,
+            machine_id,
         } = prepared;
+        let mut store_clock = None;
         if breaker.is_none() {
             // node_modules hydration clones only from checkouts whose tasks the
             // ledger shows as finished; it reads task state through this lookup.
@@ -426,11 +431,32 @@ impl CoreHandler {
             if let Err(error) = store.stop_countdowns_of_kept_asks() {
                 eprintln!("[{PREFRONTAL_MODULE_ID}] the countdowns of questions kept for later still run: {error}");
             }
+            // Also before the timers and before any connection: a store that went back must
+            // not act on what it only seems to know.
+            store_clock = prefrontal_core_module::store_set_back::start(
+                &store,
+                sqlite_path.parent().unwrap_or(Path::new(".")),
+                machine_id.as_deref(),
+                now_ms() as i64,
+            )
+            .inspect_err(|error| {
+                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: whether the store is an older copy couldn't be checked: {error}");
+            })
+            .ok();
             prefrontal_core_module::scope_owner::scope_set_changed();
         }
 
         let mut background_tasks =
             start_background_tasks(&manager, Arc::clone(&store), breaker.is_some());
+        if let Some(started) = store_clock {
+            background_tasks
+                ._handles
+                .push(prefrontal_core_module::store_set_back::spawn(
+                    Arc::clone(&manager),
+                    Arc::clone(&store),
+                    started,
+                ));
+        }
         let bus_health = Arc::new(std::sync::Mutex::new(
             prefrontal_core_module::bus::health::BusHealth::default(),
         ));
