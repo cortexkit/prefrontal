@@ -4,6 +4,7 @@ use super::{
 };
 use crate::internal_docs::{inspect_child, names, open_directory, open_root};
 use std::collections::hash_map::{Entry, HashMap};
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
