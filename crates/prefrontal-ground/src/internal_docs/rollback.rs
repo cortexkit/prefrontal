@@ -174,13 +174,13 @@ pub(super) fn undo_exchange(
     let recover = |error: std::io::Error| {
         if rename_noreplace(directory, temporary, name).is_ok() {
             return changed(format!(
-                "TODO(ALF): {} was saved and removed while settle was copying over it; that save is back at its path",
+                "someone saved {} and then removed it while settle was putting the worker's version there; their save is back at its path",
                 name.to_string_lossy()
             ));
         }
         let kept = keep(directory, temporary.to_owned(), name, id);
         changed(format!(
-            "TODO(ALF): {} was saved while settle was copying over it and couldn't be put back ({error}); that save is at {}",
+            "someone saved {} while settle was putting the worker's version there, and their save couldn't be put back ({error}); it is at {}",
             name.to_string_lossy(),
             kept.to_string_lossy()
         ))
@@ -196,7 +196,7 @@ pub(super) fn undo_exchange(
     }
     let older = keep(directory, temporary.to_owned(), name, id);
     changed(format!(
-        "TODO(ALF): {} was saved twice while settle was copying over it: the newer save is at its path, the older one at {}",
+        "someone saved {} twice while settle was putting the worker's version there; the newer save is at its path, the older one at {}",
         name.to_string_lossy(),
         older.to_string_lossy()
     ))
