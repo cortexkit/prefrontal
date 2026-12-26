@@ -1608,7 +1608,7 @@ impl WorkService {
     /// When routing last said that the providers and accounts it can use, or the person's
     /// choices about them, have changed.
     pub(super) fn supply_changed_at(&self) -> i64 {
-        *self.routing_preferences.borrow()
+        *tokio::sync::watch::Sender::borrow(&self.routing_preferences)
     }
 
     /// Exclude, from a retry of `item`, the route that refused the item's
