@@ -255,6 +255,29 @@ pub(crate) mod owner_loop_unit_tests {
         std::fs::write(&path, &body).unwrap();
         root.spec_draft_path = Some(path.to_string_lossy().into_owned());
         assert!(root_draft_declares_validation_only(&root));
+        // The fire accepts every spelling of the value, so the refire must too:
+        // otherwise the successor of a rounds-only campaign could start work.
+        for spelling in ["TRUE", "True", "\"true\""] {
+            let respelled = body.replacen(
+                "validation_only: true",
+                &format!("validation_only: {spelling}"),
+                1,
+            );
+            assert!(
+                validate_spec_draft_snapshot_for_fire(
+                    path.clone(),
+                    respelled.clone().into_bytes(),
+                    None,
+                    true,
+                )
+                .unwrap()
+                .validation_only,
+                "{spelling}"
+            );
+            std::fs::write(&path, &respelled).unwrap();
+            assert!(root_draft_declares_validation_only(&root), "{spelling}");
+        }
+        std::fs::write(&path, &body).unwrap();
         let validated =
             validate_spec_draft_snapshot_for_fire(path.clone(), body.into_bytes(), None, true)
                 .unwrap();

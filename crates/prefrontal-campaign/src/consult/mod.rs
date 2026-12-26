@@ -56,6 +56,7 @@ pub mod query_items;
 
 pub(crate) mod evidence_images;
 mod evidence_intake_items;
+pub(crate) mod evidence_refire;
 pub(crate) mod evidence_text;
 
 #[cfg(test)]

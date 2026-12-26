@@ -99,6 +99,7 @@ async fn seed_committed_spec_fire(
             &input,
             &caller,
             Some((&CampaignService::spec_fire_identity(&input), &completion)),
+            &Default::default(),
             now_ms(),
         )
         .unwrap()
@@ -42616,6 +42617,45 @@ Read the following references.
         );
     }
 
+    /// A stop between a campaign and its frozen files must leave neither. The refused
+    /// insert stands for that stop.
+    #[tokio::test]
+    async fn a_spec_fire_is_never_stored_without_its_include_evidence() {
+        let f = campaign_root_project_with_reference();
+        let rt = campaign_root_runtime(&f);
+        let draft = campaign_root_draft(
+            &f,
+            "atomic-evidence.md",
+            &format!(
+                "root: {}\nevidence: {{ include: [{REFERENCE_README}] }}\n",
+                f.second
+            ),
+        );
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TRIGGER stop_before_evidence BEFORE INSERT ON consult_evidence
+                 BEGIN SELECT RAISE(ABORT, 'stopped before the evidence'); END;",
+            )
+            .unwrap();
+        let before = consult_count(&rt);
+        let error = rt
+            .campaign
+            .start_athena_request(
+                rt.owned_campaign_ports(),
+                campaign_root_fire_params(&f.home, &draft),
+                "athena.consult",
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error.message.contains("stopped before the evidence"),
+            "{}",
+            error.message
+        );
+        assert_eq!(consult_count(&rt), before);
+    }
+
     /// Each bad `evidence.include` refuses the fire, names the path, and records
     /// no consult: a missing path, a path that exists only in the caller's home
     /// (paths resolve against the campaign root), a parent traversal, an absolute
@@ -43006,6 +43046,96 @@ Read the following references.
             .unwrap();
         assert!(!future.contains("C3."));
         assert!(future.contains("C1."));
+    }
+
+    /// A refused refire records nothing, so the corrected one obeys the same rulings
+    /// as if the refused one had never been sent.
+    #[tokio::test]
+    async fn refused_spec_refire_withdraws_nothing_from_the_next_one() {
+        let f = campaign_root_project_with_reference();
+        let rt = campaign_root_runtime(&f);
+        let source_id = "ct_refused_withdrawal";
+        seed_refire_source_with_front_matter(&rt, &f, source_id, "");
+        let source = rt.store.get_campaign(source_id).unwrap().unwrap();
+        rt.campaign
+            .retain_spec_refire_ruling_inputs(
+                rt.campaign_ports(),
+                &source,
+                vec![(
+                    "work prompt".into(),
+                    "C3. One review round checks the changes.".into(),
+                    false,
+                )],
+            )
+            .unwrap();
+        let before = rt.store.list_spec_decisions(source_id).unwrap();
+
+        let refused = f.dir.join("refused-withdrawal.md");
+        std::fs::write(
+            &refused,
+            "---\nwithdraw: [C3]\nintegration_ref: campaign/no-such-branch\n---\nC4. Only the refused refire says this.",
+        )
+        .unwrap();
+        let error = mint_only_refire_receipt(&rt, &f, source_id, Some(&refused))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "integration_ref_not_found", "{}", error.message);
+        assert_eq!(rt.store.list_spec_decisions(source_id).unwrap(), before);
+
+        let successor = mint_only_refire(&rt, &f, source_id, None).await.unwrap();
+        let draft = rt
+            .store
+            .get_spec_draft_snapshot(&successor)
+            .unwrap()
+            .unwrap();
+        let draft = String::from_utf8(draft.draft_bytes).unwrap();
+        assert!(
+            draft.contains("C3. One review round checks the changes."),
+            "{draft}"
+        );
+        assert!(!draft.contains("C4."), "{draft}");
+        for id in [source_id, successor.as_str()] {
+            assert_eq!(
+                prefrontal_campaign::spec::runtime::spec_ruling_withdrawal_view(&rt.store, id)
+                    .unwrap(),
+                json!([]),
+                "{id}"
+            );
+        }
+    }
+
+    /// Two refires of one source can pass their checks at the same time. One of them
+    /// starts, and only its rulings are recorded.
+    #[tokio::test]
+    async fn racing_spec_refires_record_only_the_winners_ruling() {
+        let f = campaign_root_project_with_reference();
+        let rt = campaign_root_runtime(&f);
+        let source_id = "ct_racing_refires";
+        seed_refire_source_with_front_matter(&rt, &f, source_id, "");
+        let rulings = ["R1. Keep the first design.", "R2. Keep the second design."];
+        let files = rulings.map(|text| {
+            let path = f.dir.join(format!("racing-{}.md", &text[..2]));
+            std::fs::write(&path, text).unwrap();
+            path
+        });
+        let (first, second) = tokio::join!(
+            Box::pin(mint_only_refire(&rt, &f, source_id, Some(&files[0]))),
+            Box::pin(mint_only_refire(&rt, &f, source_id, Some(&files[1]))),
+        );
+        let winner = match (&first, &second) {
+            (Ok(_), Err(_)) => 0,
+            (Err(_), Ok(_)) => 1,
+            other => panic!("exactly one refire may start: {other:?}"),
+        };
+        let recorded = rt
+            .store
+            .list_spec_decisions(source_id)
+            .unwrap()
+            .into_iter()
+            .filter(|decision| decision.kind == SpecDecisionKind::SuppliedRuling)
+            .map(|decision| decision.payload_text)
+            .collect::<Vec<_>>();
+        assert_eq!(recorded, [rulings[winner]]);
     }
 
     #[tokio::test]
@@ -44612,6 +44742,139 @@ Read the following references.
         assert!(
             !gather_root.join(a).exists(),
             "A is no longer in the evidence"
+        );
+    }
+
+    /// A folder that git ignores keeps the files its campaign was fired with. What
+    /// is put into it or changed there later is nothing a refire asked to send, so
+    /// it must not be in the request the first panel seat gets.
+    #[tokio::test]
+    async fn refire_sends_its_first_panel_only_what_the_inherited_folder_froze() {
+        let f = campaign_root_project_with_reference();
+        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
+        *recorder.panel_select_result.lock().unwrap() = Some(Ok(selected_panel(3, None)));
+        let rt = campaign_root_runtime_from(runtime_with_cooldown_recorder(recorder), &f);
+        rt.campaign.consult.use_manual_drives_for_test();
+        let folder = ".cortexkit/prefrontal/reference/";
+        let source = "ct_refire_inherited_folder";
+        seed_gathered_refire_source_with_front_matter(
+            &rt,
+            &f,
+            source,
+            &format!("root: {}\nevidence: {{ include: [{folder}] }}\n", f.second),
+            &[folder],
+        );
+        let second = Path::new(&f.second);
+        std::fs::write(second.join(REFERENCE_README), "changed after the gather\n").unwrap();
+        std::fs::write(
+            second.join(folder).join("private-notes.md"),
+            "added after the gather\n",
+        )
+        .unwrap();
+        // Front matter alone: a numbered ruling would first go to the pass that
+        // applies it, before any panel seat is asked.
+        let rulings = f.dir.join("one-more-round.md");
+        std::fs::write(&rulings, "---\nrounds: 1\n---\n").unwrap();
+
+        let id = rounds_refire(&rt, &f, source, &rulings).await.unwrap();
+        assert_eq!(
+            frozen_include_paths(&rt, &id),
+            vec![REFERENCE_README.to_string()]
+        );
+        promote_gathered_mint_refire(&rt, &id).await;
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute(
+            "UPDATE consult SET phase='spec_rounds_pending',gather_done_at=?2 WHERE consult_id=?1",
+            rusqlite::params![id, now_ms()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE campaign SET phase='spec_rounds_pending' WHERE campaign_id=?1",
+            [&id],
+        )
+        .unwrap();
+        drop(conn);
+        let snapshot = rt.store.get_consult_snapshot(&id).unwrap().unwrap();
+        assert!(rt
+            .campaign
+            .spec_drive_rounds_pending_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        let snapshot = rt.store.get_consult_snapshot(&id).unwrap().unwrap();
+        rt.campaign
+            .spec_drive_fanout_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap();
+        let seats = rt
+            .store
+            .get_consult_snapshot(&id)
+            .unwrap()
+            .unwrap()
+            .attempts
+            .into_iter()
+            .filter(|attempt| attempt.subject_key.starts_with("slot"))
+            .collect::<Vec<_>>();
+        assert_eq!(seats.len(), 3);
+        for seat in &seats {
+            let request = frozen_payload(&rt, seat).to_string();
+            assert!(request.contains(REFERENCE_FROZEN.trim()), "{request}");
+            assert!(!request.contains("private-notes.md"), "{request}");
+            assert!(!request.contains("after the gather"), "{request}");
+        }
+    }
+
+    /// A refire that selects more lines of a file reads the old and the new lines
+    /// from one version of it.
+    #[tokio::test]
+    async fn refire_adding_lines_of_a_frozen_file_reads_all_its_lines_again() {
+        let f = campaign_root_project_with_reference();
+        let rt = campaign_root_runtime(&f);
+        let readme = Path::new(&f.second).join(REFERENCE_README);
+        std::fs::write(&readme, "first\nsecond\nthird\nfourth\n").unwrap();
+        let source = "ct_refire_more_lines";
+        let inherited = format!("{REFERENCE_README}:2-2");
+        seed_gathered_refire_source_with_front_matter(
+            &rt,
+            &f,
+            source,
+            &format!(
+                "root: {}\nevidence: {{ include: [\"{inherited}\"] }}\n",
+                f.second
+            ),
+            &[&inherited],
+        );
+        authorize_gathered_mint_source(&rt, source);
+        std::fs::write(&readme, "first\nsecond again\nthird\nfourth again\n").unwrap();
+        let rulings = f.dir.join("more-lines.md");
+        std::fs::write(
+            &rulings,
+            format!("---\nevidence: {{ include: [\"{REFERENCE_README}:4-4\"] }}\n---\n"),
+        )
+        .unwrap();
+        let id = mint_only_refire(&rt, &f, source, Some(&rulings))
+            .await
+            .unwrap();
+        let consult = rt.store.get_consult(&id).unwrap().unwrap();
+        let records: Vec<EvidenceIncludeRecord> =
+            serde_json::from_str(&consult.evidence_includes_json).unwrap();
+        assert_eq!(records.len(), 1);
+        let selection = records[0].selection.as_ref().unwrap();
+        assert_eq!(selection.ranges, vec![(2, 2), (4, 4)]);
+        assert!(
+            selection
+                .notes
+                .iter()
+                .any(|note| note == "read again because this refire selects more of it"),
+            "{selection:?}"
+        );
+        let root = rt
+            .campaign
+            .evidence_read_root(rt.campaign_ports(), &consult)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join(REFERENCE_README)).unwrap(),
+            "2: second again\n... lines 3-3 omitted ...\n4: fourth again\n"
         );
     }
 

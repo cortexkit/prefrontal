@@ -417,7 +417,8 @@ pub struct SpecDraftDeferral {
     pub(super) acceptance_depends_on_it: bool,
 }
 
-/// Whether the root draft file, as it stands on disk, declares `validation_only: true`.
+/// Whether the root draft file, as it stands on disk, declares `validation_only`,
+/// read with the parsers that read it at the fire.
 /// Read at refire assembly so an owner can turn a running lineage rounds-only by
 /// editing the root draft; a missing or unreadable file reads as not declared.
 pub fn root_draft_declares_validation_only(root_campaign: &CampaignRecord) -> bool {
@@ -428,17 +429,15 @@ pub fn root_draft_declares_validation_only(root_campaign: &CampaignRecord) -> bo
     else {
         return false;
     };
-    let Some(front_matter) = text
-        .strip_prefix("---")
-        .and_then(|rest| rest.split_once("\n---"))
-        .map(|(front, _)| front)
-    else {
-        return false;
-    };
-    front_matter.lines().any(|line| {
-        line.split_once(':')
-            .is_some_and(|(key, value)| key.trim() == "validation_only" && value.trim() == "true")
-    })
+    parse_spec_draft_front_matter(&text)
+        .filter(|front_matter| front_matter.closed)
+        .and_then(|front_matter| {
+            front_matter
+                .fields
+                .get("validation_only")
+                .and_then(|value| parse_validation_only(value).ok())
+        })
+        .unwrap_or(false)
 }
 
 pub fn normalize_spec_include_path(value: &str) -> Result<String, String> {
@@ -1231,6 +1230,206 @@ pub fn validate_spec_draft_snapshot_with_section_gate(
     )
 }
 
+/// A draft's front matter as written, before its values are checked.
+struct SpecDraftFrontMatter<'a> {
+    fields: BTreeMap<String, String>,
+    questions: Vec<String>,
+    /// Every line between the delimiters, for the parsers that read whole blocks.
+    lines: Vec<&'a str>,
+    closed: bool,
+    /// The text after the closing delimiter; empty when there is none.
+    body: String,
+    violations: Vec<String>,
+}
+
+/// Read the front matter a draft opens with, or `None` when it opens without
+/// one. A fire and a refire both read `validation_only` through this function,
+/// so that a refire can't drop a restriction the fire accepted.
+fn parse_spec_draft_front_matter(text: &str) -> Option<SpecDraftFrontMatter<'_>> {
+    let mut lines = text.lines();
+    if lines.next() != Some("---") {
+        return None;
+    }
+    let mut violations = Vec::new();
+    let mut fields = BTreeMap::<String, String>::new();
+    let mut questions = Vec::new();
+    let mut front_matter_lines = Vec::<&str>::new();
+    let mut current_list = None::<String>;
+    let mut current_open_question = None::<String>;
+    let mut current_open_question_indent = 0;
+    let mut closed = false;
+    for line in &mut lines {
+        if line.trim() != "---" {
+            front_matter_lines.push(line);
+        }
+        if line.trim() == "---" {
+            if let Some(question) = current_open_question.take() {
+                questions.push(question);
+            }
+            closed = true;
+            break;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(list) = current_list.as_deref() {
+            if let Some(item) = trimmed.strip_prefix('-').map(str::trim) {
+                match list {
+                    "open_questions" => {
+                        let indent = line.len() - line.trim_start().len();
+                        if indent > current_open_question_indent {
+                            if let Some(question) = current_open_question.as_mut() {
+                                question.push('\n');
+                                question.push_str(trimmed);
+                                continue;
+                            }
+                        }
+                        if let Some(previous) = current_open_question.take() {
+                            questions.push(previous);
+                        }
+                        if !item.is_empty() {
+                            current_open_question = Some(item.to_string());
+                            current_open_question_indent = indent;
+                        }
+                    }
+                    // Parsed as a whole by spec_front_matter_evidence_includes.
+                    "evidence" => {}
+                    _ => unreachable!("front matter list vocabulary is closed"),
+                }
+                continue;
+            }
+            let starts_new_field = !line.starts_with(' ')
+                && !line.starts_with('\t')
+                && trimmed.split_once(':').is_some_and(|(key, _)| {
+                    !key.is_empty()
+                        && key
+                            .chars()
+                            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+                });
+            if !starts_new_field {
+                if list == "open_questions" {
+                    if let Some(question) = current_open_question.as_mut() {
+                        question.push('\n');
+                        question.push_str(trimmed);
+                    } else {
+                        violations.push("open_questions list item is missing a bullet".to_string());
+                    }
+                }
+                // Any other line belongs to an `evidence:` or `includes:` block,
+                // which spec_front_matter_evidence_includes parses and checks.
+                continue;
+            }
+            if let Some(question) = current_open_question.take() {
+                questions.push(question);
+            }
+            current_list = None;
+        }
+        let Some((key, raw)) = trimmed.split_once(':') else {
+            violations.push(format!("front matter line is not key: value: {trimmed}"));
+            current_list = None;
+            continue;
+        };
+        let key = key.trim();
+        let raw_value = raw.trim();
+        let value = raw_value.trim_matches(|ch| ch == '"' || ch == '\'');
+        if key.is_empty() {
+            violations.push("front matter contains an empty key".to_string());
+            current_list = None;
+            continue;
+        }
+        // The key set is closed so a misspelled `evidence:` refuses instead of
+        // silently carrying nothing. `date`, `rigor_proposed`, `resolution`, and
+        // `foundation` are informational keys every scaffolded draft carries and
+        // the refire assembler emits; they are admitted and never read.
+        if !matches!(
+            key,
+            "title"
+                | "status"
+                | "date"
+                | "rigor_proposed"
+                | "resolution"
+                | "foundation"
+                | "intent"
+                | "rounds_cap"
+                | "refired_from"
+                | "integration_ref"
+                | "root"
+                | "validation_only"
+                | "mint"
+                | "model"
+                | "iq"
+                | "eq"
+                | "open_questions"
+                | "evidence"
+                | "includes"
+                | "append_only_files"
+                | "read_only"
+                | "fence_units"
+                | "deferred_own_artifact"
+                | "acceptance_depends_on_deferred"
+        ) {
+            violations.push(format!("front matter contains unknown key {key:?}"));
+        }
+        if key == "open_questions" && value.is_empty() {
+            current_list = Some(key.to_string());
+            continue;
+        }
+        // `evidence:` (and its older spelling `includes:`) is parsed from the
+        // collected front matter after this loop; here its block lines are only
+        // skipped so they are not read as fields.
+        if matches!(key, "evidence" | "includes") {
+            if value.is_empty() {
+                current_list = Some("evidence".to_string());
+            }
+            continue;
+        }
+        if key == "open_questions" {
+            if value != "[]" {
+                questions.extend(
+                    value
+                        .trim_matches(['[', ']'])
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|item| !item.is_empty())
+                        .map(str::to_string),
+                );
+            }
+            continue;
+        }
+        // Decode the escaped backslashes in generated refire drafts before
+        // checking whether the Windows drive or UNC path is absolute.
+        #[cfg(windows)]
+        if key == "root" {
+            let decoded = serde_json::from_str::<String>(raw_value)
+                .ok()
+                .filter(|root| !root.chars().any(char::is_control));
+            fields.insert(
+                key.to_string(),
+                decoded.unwrap_or_else(|| value.to_string()),
+            );
+            continue;
+        }
+        let value = if key == "fence_units" {
+            raw_value
+        } else {
+            value
+        };
+        let previous = fields.insert(key.to_string(), value.to_string());
+        if key == "fence_units" && previous.is_some() {
+            violations.push("duplicate front matter fence_units".to_string());
+        }
+    }
+    Some(SpecDraftFrontMatter {
+        fields,
+        questions,
+        lines: front_matter_lines,
+        closed,
+        body: lines.collect::<Vec<_>>().join("\n"),
+        violations,
+    })
+}
+
 pub fn validate_spec_draft_snapshot_with_section_gate_and_known_sections(
     path: PathBuf,
     bytes: Vec<u8>,
@@ -1249,182 +1448,19 @@ pub fn validate_spec_draft_snapshot_with_section_gate_and_known_sections(
         .map_err(|error| refuse(format!("draft is not UTF-8: {error}")))?;
 
     let mut violations = Vec::new();
-    let mut lines = text.lines();
-    let front_matter_present = lines.next() == Some("---");
     let mut fields = BTreeMap::<String, String>::new();
     let mut front_matter_questions = Vec::new();
     let mut front_matter_includes = Vec::new();
     let mut evidence_excludes = Vec::new();
     let mut front_matter_lines = Vec::<&str>::new();
     let mut body_checks_ran = true;
-    let body = if front_matter_present {
-        let mut current_list = None::<String>;
-        let mut current_open_question = None::<String>;
-        let mut current_open_question_indent = 0;
-        let mut closed = false;
-        for line in &mut lines {
-            if line.trim() != "---" {
-                front_matter_lines.push(line);
-            }
-            if line.trim() == "---" {
-                if let Some(question) = current_open_question.take() {
-                    front_matter_questions.push(question);
-                }
-                closed = true;
-                break;
-            }
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
-                continue;
-            }
-            if let Some(list) = current_list.as_deref() {
-                if let Some(item) = trimmed.strip_prefix('-').map(str::trim) {
-                    match list {
-                        "open_questions" => {
-                            let indent = line.len() - line.trim_start().len();
-                            if indent > current_open_question_indent {
-                                if let Some(question) = current_open_question.as_mut() {
-                                    question.push('\n');
-                                    question.push_str(trimmed);
-                                    continue;
-                                }
-                            }
-                            if let Some(previous) = current_open_question.take() {
-                                front_matter_questions.push(previous);
-                            }
-                            if !item.is_empty() {
-                                current_open_question = Some(item.to_string());
-                                current_open_question_indent = indent;
-                            }
-                        }
-                        // Parsed as a whole by spec_front_matter_evidence_includes.
-                        "evidence" => {}
-                        _ => unreachable!("front matter list vocabulary is closed"),
-                    }
-                    continue;
-                }
-                let starts_new_field = !line.starts_with(' ')
-                    && !line.starts_with('\t')
-                    && trimmed.split_once(':').is_some_and(|(key, _)| {
-                        !key.is_empty()
-                            && key
-                                .chars()
-                                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
-                    });
-                if !starts_new_field {
-                    if list == "open_questions" {
-                        if let Some(question) = current_open_question.as_mut() {
-                            question.push('\n');
-                            question.push_str(trimmed);
-                        } else {
-                            violations
-                                .push("open_questions list item is missing a bullet".to_string());
-                        }
-                    }
-                    // Any other line belongs to an `evidence:` or `includes:` block,
-                    // which spec_front_matter_evidence_includes parses and checks.
-                    continue;
-                }
-                if let Some(question) = current_open_question.take() {
-                    front_matter_questions.push(question);
-                }
-                current_list = None;
-            }
-            let Some((key, raw)) = trimmed.split_once(':') else {
-                violations.push(format!("front matter line is not key: value: {trimmed}"));
-                current_list = None;
-                continue;
-            };
-            let key = key.trim();
-            let raw_value = raw.trim();
-            let value = raw_value.trim_matches(|ch| ch == '"' || ch == '\'');
-            if key.is_empty() {
-                violations.push("front matter contains an empty key".to_string());
-                current_list = None;
-                continue;
-            }
-            // The key set is closed so a misspelled `evidence:` refuses instead of
-            // silently carrying nothing. `date`, `rigor_proposed`, `resolution`, and
-            // `foundation` are informational keys every scaffolded draft carries and
-            // the refire assembler emits; they are admitted and never read.
-            if !matches!(
-                key,
-                "title"
-                    | "status"
-                    | "date"
-                    | "rigor_proposed"
-                    | "resolution"
-                    | "foundation"
-                    | "intent"
-                    | "rounds_cap"
-                    | "refired_from"
-                    | "integration_ref"
-                    | "root"
-                    | "validation_only"
-                    | "mint"
-                    | "model"
-                    | "iq"
-                    | "eq"
-                    | "open_questions"
-                    | "evidence"
-                    | "includes"
-                    | "append_only_files"
-                    | "read_only"
-                    | "fence_units"
-                    | "deferred_own_artifact"
-                    | "acceptance_depends_on_deferred"
-            ) {
-                violations.push(format!("front matter contains unknown key {key:?}"));
-            }
-            if key == "open_questions" && value.is_empty() {
-                current_list = Some(key.to_string());
-                continue;
-            }
-            // `evidence:` (and its older spelling `includes:`) is parsed from the
-            // collected front matter after this loop; here its block lines are only
-            // skipped so they are not read as fields.
-            if matches!(key, "evidence" | "includes") {
-                if value.is_empty() {
-                    current_list = Some("evidence".to_string());
-                }
-                continue;
-            }
-            if key == "open_questions" {
-                if value != "[]" {
-                    front_matter_questions.extend(
-                        value
-                            .trim_matches(['[', ']'])
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|item| !item.is_empty())
-                            .map(str::to_string),
-                    );
-                }
-                continue;
-            }
-            // Decode the escaped backslashes in generated refire drafts before
-            // checking whether the Windows drive or UNC path is absolute.
-            #[cfg(windows)]
-            if key == "root" {
-                let decoded = serde_json::from_str::<String>(raw_value)
-                    .ok()
-                    .filter(|root| !root.chars().any(char::is_control));
-                fields.insert(
-                    key.to_string(),
-                    decoded.unwrap_or_else(|| value.to_string()),
-                );
-                continue;
-            }
-            let value = if key == "fence_units" {
-                raw_value
-            } else {
-                value
-            };
-            let previous = fields.insert(key.to_string(), value.to_string());
-            if key == "fence_units" && previous.is_some() {
-                violations.push("duplicate front matter fence_units".to_string());
-            }
-        }
+    let front_matter = parse_spec_draft_front_matter(text);
+    let front_matter_present = front_matter.is_some();
+    let body = if let Some(front_matter) = front_matter {
+        violations = front_matter.violations;
+        fields = front_matter.fields;
+        front_matter_questions = front_matter.questions;
+        front_matter_lines = front_matter.lines;
         match parse_front_matter_evidence(&front_matter_lines.join("\n"), false) {
             Ok(Some(evidence)) => {
                 front_matter_includes = evidence.include;
@@ -1433,8 +1469,8 @@ pub fn validate_spec_draft_snapshot_with_section_gate_and_known_sections(
             Ok(None) => {}
             Err(errors) => violations.extend(errors),
         }
-        if closed {
-            lines.collect::<Vec<_>>().join("\n")
+        if front_matter.closed {
+            front_matter.body
         } else {
             violations.push("draft front matter is missing its closing ---".to_string());
             violations.push(

@@ -435,17 +435,19 @@ impl CampaignService {
                     && snapshot.attempts.is_empty()
                     && snapshot.consult.evidence_head_sha.is_some()
                 {
-                    // The fire commits the row, then seeds its include evidence. A
-                    // recovery pass landing between the two must wait for the seed
-                    // rather than create a checkout without the frozen bytes; the
-                    // fire kicks the consult again once the seed is written.
-                    if self.fire_include_evidence_pending(ports.as_ref(), &snapshot.consult) {
-                        break 'drive false;
-                    }
-                    if let Err(error) = self
-                        .evidence_read_root(ports.as_ref(), &snapshot.consult)
-                        .await
-                    {
+                    // The fire stores the include evidence together with the row. Older
+                    // versions stored it afterwards, and a stop in between left a
+                    // consult whose bytes nobody will write any more, so end it here
+                    // rather than review without the files its caller named.
+                    let read =
+                        match self.missing_include_evidence(ports.as_ref(), &snapshot.consult) {
+                            Some(error) => Err(error),
+                            None => self
+                                .evidence_read_root(ports.as_ref(), &snapshot.consult)
+                                .await
+                                .map(|_| ()),
+                        };
+                    if let Err(error) = read {
                         let message = format!("{EVIDENCE_CHECKOUT_FAILED}: {}", error.message);
                         eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: consult {consult_id} {message}");
                         self.escalate_repeated_drive_failure(

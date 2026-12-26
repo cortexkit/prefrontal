@@ -2702,8 +2702,8 @@ pub(crate) fn withdraw_obsolete_spec_park_asks_conn(
 pub struct SpecRefireSuccessor {
     pub campaign_id: String,
     pub created_at_ms: i64,
-    /// The successor recorded a failed ruling application: its rulings never
-    /// changed the fold.
+    /// The successor's rulings never changed the fold: it recorded a failed ruling
+    /// application, or its fire was refused before it could run.
     pub ruling_application_failed: bool,
 }
 
@@ -2725,6 +2725,10 @@ const SPEC_REFIRE_SUCCESSORS_SQL: &str = "
     SELECT source, consult_id, created_at, EXISTS(
         SELECT 1 FROM spec_ruling_application a
         WHERE a.campaign_id=links.consult_id AND (a.outcome!='applied' OR a.reason IS NOT NULL))
+      OR EXISTS(
+        SELECT 1 FROM consult f WHERE f.consult_id=links.consult_id
+          AND f.fire_state='committed' AND f.phase='failed'
+          AND json_extract(f.fire_completion_json, '$.legacy_incomplete') IS NULL)
     FROM links WHERE source!=consult_id ORDER BY source, created_at, consult_id";
 
 impl AlfonsoCoreStore {

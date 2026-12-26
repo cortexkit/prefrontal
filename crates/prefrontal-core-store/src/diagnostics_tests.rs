@@ -1194,6 +1194,7 @@ fn seed_seat_attempt(
             },
             &identity,
             None,
+            &Default::default(),
             settled_at - 100,
         )
         .expect("the consult is created");

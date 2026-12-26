@@ -31,6 +31,8 @@ mod chair_reselection;
 mod draft_reads;
 use draft_reads::find_consult_fire_conn;
 mod evidence_reads;
+mod evidence_seed;
+pub use evidence_seed::ConsultAdmission;
 mod evidence_staging;
 pub(crate) mod head_session;
 pub(crate) mod late_verdict_sql;
@@ -1964,134 +1966,6 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
-    /// Idempotently publish frozen includes before gatherer units claim a sequence.
-    pub fn seed_include_evidence(
-        &self,
-        consult_id: &str,
-        drafts: &[EvidenceDraft],
-        now: i64,
-    ) -> Result<Vec<String>, ConsultStoreError> {
-        let kinds = &["include", "image_include"];
-        self.seed_module_evidence(consult_id, "include", kinds, drafts, now)
-    }
-
-    /// Reserve the module-produced comparison diff before whole-file context.
-    pub fn seed_comparison_evidence(
-        &self,
-        consult_id: &str,
-        drafts: &[EvidenceDraft],
-        now: i64,
-    ) -> Result<Vec<String>, ConsultStoreError> {
-        self.seed_module_evidence(consult_id, "comparison", &["git_fact"], drafts, now)
-    }
-
-    /// Publish the units that record how the files a consult prompt mentions were
-    /// sent to the panel (whole includes, symbol signatures, search-selected
-    /// snippets and traces, and omissions for what was left out), all in one
-    /// transaction so a placement is recorded entirely or not at all. Repeated
-    /// calls are idempotent for byte-identical drafts.
-    pub fn seed_named_path_evidence(
-        &self,
-        consult_id: &str,
-        drafts: &[EvidenceDraft],
-        now: i64,
-    ) -> Result<Vec<String>, ConsultStoreError> {
-        self.seed_module_evidence(
-            consult_id,
-            "named-path",
-            &[
-                "include",
-                "signature",
-                "snippet",
-                "search_trace",
-                "omission",
-            ],
-            drafts,
-            now,
-        )
-    }
-
-    /// Publish evidence units the module produced itself (not a gatherer) under
-    /// `producer_key`, refusing any unit whose kind is not in `kinds`.
-    fn seed_module_evidence(
-        &self,
-        consult_id: &str,
-        producer_key: &str,
-        kinds: &[&str],
-        drafts: &[EvidenceDraft],
-        now: i64,
-    ) -> Result<Vec<String>, ConsultStoreError> {
-        self.with_conn(|conn| {
-            let tx = crate::board_generations::transaction(conn)?;
-            let mut next: i64 = tx
-                .query_row(
-                    "SELECT next_unit_seq FROM consult WHERE consult_id=?1",
-                    params![consult_id],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .ok_or_else(|| invariant(format!("{producer_key} evidence consult does not exist")))?;
-            let mut published = Vec::with_capacity(drafts.len());
-            for draft in drafts {
-                if !kinds.contains(&draft.kind.as_str()) {
-                    return Err(invariant(format!(
-                        "seed {producer_key} evidence received a {} unit",
-                        draft.kind
-                    )));
-                }
-                let mut value: Value = serde_json::from_str(&draft.unit_json).map_err(invariant)?;
-                if value.get("kind").and_then(Value::as_str) != Some(draft.kind.as_str()) {
-                    return Err(invariant(format!(
-                        "{producer_key} evidence JSON kind does not match its draft"
-                    )));
-                }
-                let source_fingerprint = evidence_source_fingerprint(&value).map_err(invariant)?;
-                if source_fingerprint != draft.source_fingerprint {
-                    return Err(invariant(format!(
-                        "{producer_key} evidence source fingerprint does not match its bytes"
-                    )));
-                }
-                let fingerprint =
-                    evidence_publication_fingerprint(&source_fingerprint, &draft.unit_json);
-                if let Some(unit_id) =
-                    existing_evidence_id(&tx, consult_id, producer_key, &fingerprint)?
-                {
-                    published.push(unit_id);
-                    continue;
-                }
-                let unit_id = format!("ev-{next}");
-                if let Some(object) = value.as_object_mut() {
-                    object.insert("id".into(), Value::String(unit_id.clone()));
-                }
-                serde_json::from_value::<EvidenceUnit>(value.clone()).map_err(invariant)?;
-                tx.execute(
-                    "INSERT INTO consult_evidence
-                     (consult_id,unit_id,unit_seq,kind,unit_json,producer_key,source_fingerprint,created_at)
-                     VALUES (?1,?2,?3,?7,?4,?8,?5,?6)",
-                    params![
-                        consult_id,
-                        unit_id,
-                        next,
-                        serde_json::to_string(&value).map_err(invariant)?,
-                        fingerprint,
-                        now,
-                        draft.kind,
-                        producer_key
-                    ],
-                )?;
-                published.push(unit_id);
-                next += 1;
-            }
-            tx.execute(
-                "UPDATE consult SET next_unit_seq=?2,updated_at=?3 WHERE consult_id=?1",
-                params![consult_id, next, now],
-            )?;
-            tx.commit_input()?;
-            Ok(published)
-        })
-        .map_err(err)
-    }
-
     pub fn controller_work_id(
         &self,
         consult_id: &str,
@@ -3182,16 +3056,18 @@ impl AlfonsoCoreStore {
         caller_identity: &ProjectIdentitySnapshot,
         now: i64,
     ) -> ConsultStoreResult<ConsultRecord> {
-        self.create_consult_fire(input, caller_identity, None, now)
+        self.create_consult_fire(input, caller_identity, None, &Default::default(), now)
     }
 
-    /// Atomically retain the semantic request and exact completion inputs with
-    /// the draft snapshot. A committed fire is not yet eligible for the pump.
+    /// Atomically retain the semantic request, exact completion inputs and
+    /// admitted evidence with the draft snapshot. A committed fire is not yet
+    /// eligible for the pump.
     pub fn create_consult_fire(
         &self,
         input: &CreateConsultInput,
         caller_identity: &ProjectIdentitySnapshot,
         fire: Option<(&Value, &Value)>,
+        admission: &ConsultAdmission<'_>,
         now: i64,
     ) -> ConsultStoreResult<ConsultRecord> {
         caller_identity.validate().map_err(|error| err(error))?;
@@ -3214,6 +3090,7 @@ impl AlfonsoCoreStore {
             }
             insert_consult_row_tx(&tx, input, caller_identity, now)?;
             insert_spec_draft_snapshot_tx(&tx, input, now)?;
+            admission.write_tx(&tx, &input.consult_id, now)?;
             if let Some((identity, completion)) = fire {
                 tx.execute("UPDATE consult SET fire_state='committed', fire_identity_json=?2, fire_completion_json=?3 WHERE consult_id=?1",
                     params![input.consult_id, identity.to_string(), completion.to_string()])?;
@@ -3250,6 +3127,7 @@ impl AlfonsoCoreStore {
         input: &CreateConsultInput,
         caller_identity: &ProjectIdentitySnapshot,
         request_identity: &Value,
+        admission: &ConsultAdmission<'_>,
         now: i64,
     ) -> ConsultStoreResult<(ConsultRecord, bool)> {
         caller_identity.validate().map_err(|error| err(error))?;
@@ -3268,6 +3146,7 @@ impl AlfonsoCoreStore {
                 return Ok((consult, true));
             }
             insert_consult_row_tx(&tx, input, caller_identity, now)?;
+            admission.write_tx(&tx, &input.consult_id, now)?;
             // fire_state stays 'ready': a prompt consult has no completion step,
             // and only spec fires read fire_identity_json as a spec fire identity.
             tx.execute(

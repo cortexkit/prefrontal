@@ -1306,6 +1306,11 @@ pub struct AthenaConsultParams {
     /// A refire that only adds entries leaves this false. Never read from the wire.
     #[serde(skip)]
     pub evidence_include_replaced: bool,
+    /// Set by a spec refire: the evidence entries its source campaign was fired with.
+    /// Entries of this fire that are among them keep the files frozen for them, and
+    /// nothing of those is read from disk. Never read from the wire.
+    #[serde(skip)]
+    pub evidence_include_inherited: Vec<String>,
     /// Set by a spec refire: where the evidence list it runs on came from (the
     /// source campaign's draft, a rulings file's front matter, or the draft's
     /// list with front matter entries added). Recorded in
@@ -1318,6 +1323,10 @@ pub struct AthenaConsultParams {
     /// since the source fired. Never read from the wire.
     #[serde(skip)]
     pub inherited_evidence_pin: Option<InheritedEvidencePin>,
+    /// Set by a spec refire: the rulings and withdrawals it adds to the ledger of its
+    /// source campaign, stored together with the successor. Never read from the wire.
+    #[serde(skip)]
+    pub(crate) refire_ledger_entries: Vec<prefrontal_core_store::InsertSpecDecisionInput>,
     /// Set by a spec refire whose source campaign runs on a branch nobody named. The
     /// assembled draft writes that branch down, and it still isn't a branch the
     /// owner chose. Never read from the wire.

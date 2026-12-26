@@ -2108,29 +2108,50 @@ impl CampaignService {
         Ok(root)
     }
 
-    /// Whether a newly created consult names include files whose frozen bytes are not
-    /// yet stored as include evidence. athena.consult stores that evidence just after
-    /// it commits the consult row, and the pinned checkout's include files are written
-    /// from it. An `evidence_includes_json` that does not parse counts as not
-    /// pending, so the checkout step runs and reports the parse error.
-    pub fn fire_include_evidence_pending(
+    /// The refusal for a consult that has not started yet and names include files
+    /// whose frozen bytes are not stored. The pinned checkout's include files are
+    /// written from those bytes. An `evidence_includes_json` that does not parse
+    /// refuses nothing here, so the checkout step runs and reports the parse error.
+    pub fn missing_include_evidence(
         &self,
         ports: &dyn CampaignPorts,
         consult: &ConsultRecord,
-    ) -> bool {
-        let Ok(includes) =
+    ) -> Option<ManagerOpError> {
+        let includes =
             serde_json::from_str::<Vec<EvidenceIncludeRecord>>(&consult.evidence_includes_json)
-        else {
-            return false;
-        };
+                .ok()?;
         let expected = includes.iter().filter(|record| record.is_frozen()).count();
         if expected == 0 {
-            return false;
+            return None;
         }
-        ports
-            .store()
+        // The count alone answers the usual case without loading any file.
+        let store = ports.store();
+        if !store
             .count_consult_include_evidence(&consult.consult_id)
             .is_ok_and(|count| count < expected as i64)
+        {
+            return None;
+        }
+        let stored = store
+            .list_consult_include_evidence(&consult.consult_id)
+            .unwrap_or_default()
+            .iter()
+            .filter_map(
+                |record| match evidence_record_to_unit(record).ok()?.payload {
+                    EvidencePayload::Include(include) => Some(include.path),
+                    EvidencePayload::ImageInclude(include) => Some(include.path),
+                    _ => None,
+                },
+            )
+            .collect::<Vec<_>>();
+        let missing = includes
+            .iter()
+            .find(|record| record.is_frozen() && !stored.contains(&record.path))?;
+        Some(ManagerOpError::executor(format!(
+            "frozen evidence include {} cannot be read: {}",
+            missing.path,
+            std::io::Error::from(std::io::ErrorKind::NotFound)
+        )))
     }
 
     /// Materialize `owner`'s pinned evidence checkout and return its root.

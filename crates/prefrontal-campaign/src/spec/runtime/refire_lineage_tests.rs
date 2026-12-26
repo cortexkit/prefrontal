@@ -402,3 +402,33 @@ fn refire_lineage_walks_share_successors_but_read_new_rulings() {
     }
     assert!(successors.unwrap().contains_key("ct_mid"));
 }
+
+/// A ruling whose refire never took effect is still stored, but it binds nobody. When
+/// the owner sends it again, it must be recorded again.
+#[test]
+fn a_ruling_sent_again_after_its_refire_failed_is_recorded_again() {
+    let (_scratch, store, conn) = lineage();
+    let source = store.get_campaign("ct_mid").unwrap().unwrap();
+    let ruling = "R5. Keep the public contract.";
+    record(
+        &store,
+        "ct_mid",
+        SpecDecisionKind::SuppliedRuling,
+        r#"{"source_path":"work prompt","provenance":"supplied_file"}"#,
+        ruling,
+        25,
+    );
+    let sent_again = || {
+        let mut ledger = SpecRefireLedger::load(&store, &source).unwrap();
+        ledger.supply("work prompt", ruling.into(), false);
+        ledger.added().len()
+    };
+    assert_eq!(sent_again(), 0, "a ruling that counts is kept once");
+    conn.execute(
+        "INSERT INTO spec_ruling_application(campaign_id,outcome,applied_sections_json,reason,created_at_ms)
+         VALUES('ct_view','fallback','[]','refused',31)",
+        [],
+    )
+    .unwrap();
+    assert_eq!(sent_again(), 1);
+}

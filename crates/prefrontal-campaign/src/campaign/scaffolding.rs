@@ -462,6 +462,33 @@ fn attach_draft_evidence_paths(
     Ok(())
 }
 
+/// Split a snapshot's drafts the way the store takes them: the comparison diff, when
+/// there is one, is the first draft.
+fn consult_admission<'a>(
+    snapshot: &PreparedEvidenceSnapshot,
+    drafts: &'a [EvidenceDraft],
+) -> ConsultAdmission<'a> {
+    let (comparison, includes) = drafts.split_at(usize::from(snapshot.comparison.is_some()));
+    ConsultAdmission {
+        comparison,
+        includes,
+        refire_decisions: &[],
+    }
+}
+
+fn refuse_foreign_evidence(refused: Vec<String>) -> Result<(), ManagerOpError> {
+    if refused.is_empty() {
+        return Ok(());
+    }
+    Err(evidence_intake_error(
+        "evidence_path_refused",
+        format!(
+            "evidence paths refused before consult submission:\n{}",
+            refused.join("\n")
+        ),
+    ))
+}
+
 impl CampaignService {
     pub async fn prepare_athena_evidence(
         &self,
@@ -497,22 +524,40 @@ impl CampaignService {
             };
 
         let mut public_evidence = params.evidence.clone().unwrap_or_default();
+        // A refire that adds to its source's evidence list keeps what is frozen for the
+        // entries it inherits; those must not depend on what the disk holds now.
+        let keeps_frozen =
+            params.evidence_reused_from.is_some() && !params.evidence_include_replaced;
+        let mut kept_local = Vec::new();
+        let mut kept_foreign = Vec::new();
         let mut foreign_requests = Vec::new();
         let mut path_refusals = Vec::new();
         public_evidence.include.retain_mut(|requested| {
+            let kept = keeps_frozen
+                && params
+                    .evidence_include_inherited
+                    .iter()
+                    .any(|entry| evidence_refire::same_entry(entry, requested));
             let path = if let Some(rest) = requested.strip_prefix("~/") {
                 prefrontal_base::user_home().map(|home| home.join(rest)).unwrap_or_else(|| PathBuf::from(&*requested))
             } else { PathBuf::from(&*requested) };
             let explicit_absolute = path.is_absolute();
+            if kept && !explicit_absolute {
+                kept_local.push(requested.clone());
+                return true;
+            }
             let requested_path = if explicit_absolute { path } else { repo_root.join(path) };
             let candidate = match evidence_range_path(&requested_path) {
                 Ok((path, _)) => path,
+                Err(_) if kept => requested_path.clone(),
                 Err(error) => { path_refusals.push(error.message); return false; }
             };
             if candidate.canonicalize().unwrap_or_else(|_| candidate.clone()).starts_with(&repo_root) {
                 if requested.starts_with("~/") { *requested = requested_path.to_string_lossy().into_owned(); }
+                if kept { kept_local.push(requested.clone()); }
                 true
             } else {
+                if kept { kept_foreign.push(requested_path.to_string_lossy().into_owned()); }
                 if !explicit_absolute {
                     path_refusals.push(format!("{requested}: relative evidence.include escapes the repository; name registered sibling evidence by absolute path"));
                 } else {
@@ -560,12 +605,41 @@ impl CampaignService {
         } else {
             Vec::new()
         };
+        let foreign_to_read: Vec<PathBuf> = if keeps_frozen {
+            // Frozen files of another project still need that project's approval.
+            if let Err(error) = self
+                .admit_kept_foreign_evidence(
+                    ports,
+                    &repo_root,
+                    &evidence_refire::frozen_repositories(&foreign_requests, &inherited_foreign),
+                )
+                .await
+            {
+                path_refusals.push(error.message);
+            }
+            let added = foreign_requests
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .filter(|path| !kept_foreign.contains(path))
+                .collect::<Vec<_>>();
+            evidence_refire::entries_to_read(&repo_root, &kept_foreign, &added, &inherited_foreign)
+                .into_iter()
+                .map(PathBuf::from)
+                .collect()
+        } else {
+            foreign_requests.clone()
+        };
         let mut foreign_includes = match self
             .prepare_foreign_athena_evidence(
                 ports,
                 &repo_root,
-                &foreign_requests,
-                &inherited_foreign,
+                &foreign_to_read,
+                // The entries that match a frozen file are already left out here.
+                if keeps_frozen {
+                    &[]
+                } else {
+                    &inherited_foreign
+                },
                 images.as_mut(),
             )
             .await
@@ -679,7 +753,8 @@ impl CampaignService {
             // inherited files that list still names (a named directory covers
             // the files under it). Local includes are refreshed below; files
             // the prompt merely mentioned are not part of that list and stay.
-            // A refire that only added entries keeps every inherited file.
+            // A refire that only added entries keeps every inherited file, except one
+            // frozen in part that an added entry selects more of.
             if params.evidence_include_replaced {
                 let requested = params
                     .evidence
@@ -695,43 +770,53 @@ impl CampaignService {
                 .iter()
                 .map(|include| prefrontal_process::git_relative_key(&include.record.path))
                 .collect::<std::collections::HashSet<_>>();
-            let additional = public_evidence
-                .include
-                .iter()
-                .filter(|path| {
-                    let requested = PathBuf::from(path);
-                    let requested = if requested.is_absolute() {
-                        requested
-                    } else {
-                        repo_root.join(requested)
-                    };
-                    let spelling = requested.to_string_lossy();
-                    let base = evidence_range_suffix(&spelling)
-                        .map(|(base, _)| PathBuf::from(base))
-                        .unwrap_or_else(|| requested.clone());
-                    // A replacing list refreshes files still on disk, but a
-                    // deleted source file keeps its frozen attachment.
-                    if params.evidence_include_replaced && base.exists() {
-                        return true;
-                    }
-                    let literal = requested
-                        .strip_prefix(&repo_root)
-                        .unwrap_or(&requested)
-                        .to_string_lossy();
-                    if inherited_paths
-                        .contains(prefrontal_process::git_relative_key(&literal).as_ref())
-                    {
-                        return false;
-                    }
-                    let relative = base
-                        .strip_prefix(&repo_root)
-                        .unwrap_or(&base)
-                        .to_string_lossy();
-                    !inherited_paths
-                        .contains(prefrontal_process::git_relative_key(&relative).as_ref())
-                })
-                .cloned()
-                .collect::<Vec<_>>();
+            let additional = if keeps_frozen {
+                let added = public_evidence
+                    .include
+                    .iter()
+                    .filter(|entry| !kept_local.contains(entry))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                evidence_refire::entries_to_read(&repo_root, &kept_local, &added, &records)
+            } else {
+                public_evidence
+                    .include
+                    .iter()
+                    .filter(|path| {
+                        let requested = PathBuf::from(path);
+                        let requested = if requested.is_absolute() {
+                            requested
+                        } else {
+                            repo_root.join(requested)
+                        };
+                        let spelling = requested.to_string_lossy();
+                        let base = evidence_range_suffix(&spelling)
+                            .map(|(base, _)| PathBuf::from(base))
+                            .unwrap_or_else(|| requested.clone());
+                        // A replacing list refreshes files still on disk, but a
+                        // deleted source file keeps its frozen attachment.
+                        if base.exists() {
+                            return true;
+                        }
+                        let literal = requested
+                            .strip_prefix(&repo_root)
+                            .unwrap_or(&requested)
+                            .to_string_lossy();
+                        if inherited_paths
+                            .contains(prefrontal_process::git_relative_key(&literal).as_ref())
+                        {
+                            return false;
+                        }
+                        let relative = base
+                            .strip_prefix(&repo_root)
+                            .unwrap_or(&base)
+                            .to_string_lossy();
+                        !inherited_paths
+                            .contains(prefrontal_process::git_relative_key(&relative).as_ref())
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            };
             // Reuse carries the source's gathered evidence, so the pin must be
             // the source's commit. A spec refire whose integration ref now
             // names another commit is fired without reuse and gathers afresh
@@ -762,12 +847,16 @@ impl CampaignService {
             // An explicit local include list reads tracked files at the pin
             // and ignored or untracked files from disk, just like a first
             // fire. Replace inherited copies before deduplicating by path.
-            let fresh = freeze_evidence_includes_with_images(
+            let mut fresh = freeze_evidence_includes_with_images(
                 &repo_root,
                 &additional,
                 &head_sha,
                 images.as_mut(),
             )?;
+            if keeps_frozen {
+                evidence_refire::settle_fresh_reads(&mut includes, &mut fresh);
+                evidence_refire::settle_fresh_reads(&mut includes, &mut foreign_includes);
+            }
             let refreshed_paths = fresh
                 .iter()
                 .map(|include| include.record.path.as_str())
@@ -966,7 +1055,7 @@ impl CampaignService {
         // The pinned checkout is not materialized here: `git worktree add` can take
         // seconds on a large repository, and the caller's reply waited on it. The
         // pump materializes it in the consult's first phase and writes the frozen
-        // include bytes into it from the include evidence the fire seeds (see
+        // include bytes into it from the include evidence the fire stores (see
         // materialize_evidence_checkout).
         let symbols = crate::consult::named_paths::prompt_path_symbols(&params.prompt, &|token| {
             evidence_prompt_path(token, &repo_root)
@@ -1033,6 +1122,104 @@ impl CampaignService {
         })
     }
 
+    /// The registered workspace of the checkout a consult reads, when it has one.
+    async fn evidence_workspace(
+        &self,
+        ports: &dyn CampaignPorts,
+        caller_root: &Path,
+    ) -> Option<String> {
+        use prefrontal_base::projects_consumer::{ProjectAdmission, ProjectResolveVia};
+        let consumer = ports.projects_consumer();
+        let admission = tokio::time::timeout(
+            prefrontal_base::projects_consumer::PROJECTS_CONSUMER_TIMEOUT,
+            consumer.resolve_admission(&caller_root.to_string_lossy(), None),
+        )
+        .await;
+        match admission {
+            Ok(ProjectAdmission::Resolved {
+                workspace_root: Some(root),
+                gone: Some(false),
+                via,
+                ..
+            }) if via != ProjectResolveVia::Implicit => Some(root),
+            _ => None,
+        }
+    }
+
+    /// Check that a repository may supply evidence to a caller in `workspace`: it is
+    /// registered there, and the operator has approved it.
+    async fn admit_foreign_evidence_root(
+        &self,
+        ports: &dyn CampaignPorts,
+        workspace: Option<&str>,
+        foreign_root: &Path,
+    ) -> Result<(), String> {
+        use prefrontal_base::projects_consumer::{ProjectAdmission, ProjectResolveVia};
+        let consumer = ports.projects_consumer();
+        let foreign = tokio::time::timeout(
+            prefrontal_base::projects_consumer::PROJECTS_CONSUMER_TIMEOUT,
+            consumer.resolve_admission(&foreign_root.to_string_lossy(), None),
+        )
+        .await
+        .map_err(|_| "project registry unavailable".to_string())?;
+        let foreign_workspace = match foreign {
+            ProjectAdmission::Resolved {
+                workspace_root,
+                gone: Some(false),
+                via,
+                ..
+            } if via != ProjectResolveVia::Implicit => workspace_root,
+            ProjectAdmission::NotAProject => {
+                return Err("path is not in an Entorhinal-registered project".to_string())
+            }
+            _ => return Err("project identity unavailable".to_string()),
+        };
+        let caller_workspace = workspace.ok_or("caller has no registered workspace")?;
+        if foreign_workspace.as_deref() != Some(caller_workspace) {
+            return Err(
+                "path belongs to another workspace (or has no registered workspace)".to_string(),
+            );
+        }
+        // Require operator approval and verify the registered checkout's incarnation
+        // against its on-disk token, using the secondary-root launch checks.
+        prefrontal_base::task_lifecycle::launch_admission::admit(
+            &self.ctx.projects_consumer,
+            &foreign_root.to_string_lossy(),
+            Some(&foreign_root.to_string_lossy()),
+            true,
+            false,
+            None,
+            true,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Repeat that check for the repositories of frozen files a refire keeps, without
+    /// reading the files again. Each repository comes with one of its files, which a
+    /// refusal names.
+    async fn admit_kept_foreign_evidence(
+        &self,
+        ports: &dyn CampaignPorts,
+        caller_root: &Path,
+        repositories: &[(&str, &str)],
+    ) -> Result<(), ManagerOpError> {
+        if repositories.is_empty() {
+            return Ok(());
+        }
+        let workspace = self.evidence_workspace(ports, caller_root).await;
+        let mut refused = Vec::new();
+        for (repository, file) in repositories {
+            if let Err(reason) = self
+                .admit_foreign_evidence_root(ports, workspace.as_deref(), Path::new(repository))
+                .await
+            {
+                refused.push(format!("{file}: {reason}"));
+            }
+        }
+        refuse_foreign_evidence(refused)
+    }
+
     /// Read-only evidence may come from another registered project only within the
     /// caller's workspace. Its checkout must pass the identity and operator approval
     /// checks used for secondary launch roots; this operation does not launch work
@@ -1045,25 +1232,10 @@ impl CampaignService {
         inherited: &[EvidenceIncludeRecord],
         mut images: Option<&mut ImageBudget>,
     ) -> Result<Vec<FrozenEvidenceInclude>, ManagerOpError> {
-        use prefrontal_base::projects_consumer::{ProjectAdmission, ProjectResolveVia};
         if requested.is_empty() {
             return Ok(Vec::new());
         }
-        let consumer = ports.projects_consumer();
-        let workspace = match tokio::time::timeout(
-            prefrontal_base::projects_consumer::PROJECTS_CONSUMER_TIMEOUT,
-            consumer.resolve_admission(&caller_root.to_string_lossy(), None),
-        )
-        .await
-        {
-            Ok(ProjectAdmission::Resolved {
-                workspace_root: Some(root),
-                gone: Some(false),
-                via,
-                ..
-            }) if via != ProjectResolveVia::Implicit => Some(root),
-            _ => None,
-        };
+        let workspace = self.evidence_workspace(ports, caller_root).await;
         let mut refused = Vec::new();
         let mut frozen = Vec::new();
         let mut pins = std::collections::HashMap::<PathBuf, String>::new();
@@ -1130,45 +1302,8 @@ impl CampaignService {
                     .canonicalize()
                     .map_err(|e| e.to_string())?;
                 let registry_started = std::time::Instant::now();
-                let foreign = tokio::time::timeout(
-                    prefrontal_base::projects_consumer::PROJECTS_CONSUMER_TIMEOUT,
-                    consumer.resolve_admission(&foreign_root.to_string_lossy(), None),
-                )
-                .await
-                .map_err(|_| "project registry unavailable".to_string())?;
-                let foreign_workspace = match foreign {
-                    ProjectAdmission::Resolved {
-                        workspace_root,
-                        gone: Some(false),
-                        via,
-                        ..
-                    } if via != ProjectResolveVia::Implicit => workspace_root,
-                    ProjectAdmission::NotAProject => {
-                        return Err("path is not in an Entorhinal-registered project".to_string())
-                    }
-                    _ => return Err("project identity unavailable".to_string()),
-                };
-                let caller_workspace = workspace
-                    .as_ref()
-                    .ok_or("caller has no registered workspace")?;
-                if foreign_workspace.as_ref() != Some(caller_workspace) {
-                    return Err(
-                        "path belongs to another workspace (or has no registered workspace)"
-                            .to_string(),
-                    );
-                }
-                // Require operator approval and verify the registered checkout's incarnation
-                // against its on-disk token, using the secondary-root launch checks.
-                prefrontal_base::task_lifecycle::launch_admission::admit(
-                    &self.ctx.projects_consumer,
-                    &foreign_root.to_string_lossy(),
-                    Some(&foreign_root.to_string_lossy()),
-                    true,
-                    false,
-                    None,
-                    true,
-                )
-                .await?;
+                self.admit_foreign_evidence_root(ports, workspace.as_deref(), &foreign_root)
+                    .await?;
                 eprintln!(
                     "[{PREFRONTAL_MODULE_ID}] foreign evidence admission elapsed_ms={} path={}",
                     registry_started.elapsed().as_millis(),
@@ -1223,15 +1358,7 @@ impl CampaignService {
                 Err(reason) => refused.push(format!("{}: {reason}", path.display())),
             }
         }
-        if !refused.is_empty() {
-            return Err(evidence_intake_error(
-                "evidence_path_refused",
-                format!(
-                    "evidence paths refused before consult submission:\n{}",
-                    refused.join("\n")
-                ),
-            ));
-        }
+        refuse_foreign_evidence(refused)?;
         frozen.sort_by(|a, b| a.record.path.cmp(&b.record.path));
         frozen.dedup_by(|a, b| a.record.path == b.record.path);
         enforce_evidence_include_total(&frozen)?;
@@ -2099,6 +2226,7 @@ impl CampaignService {
                     &Self::spec_fire_identity(&input),
                     post_commit_draft.as_ref(),
                     &evidence_snapshot,
+                    &params.refire_ledger_entries,
                 )?;
                 let evidence_notice = (!draft_pin_gaps.is_empty()).then(|| {
                     format!(
@@ -2131,11 +2259,13 @@ impl CampaignService {
                 }
                 return Ok(reply);
             }
+            let evidence = frozen_include_evidence_drafts(&evidence_snapshot)?;
+            let admission = consult_admission(&evidence_snapshot, &evidence);
             match prompt_identity.as_ref() {
                 Some(identity) => {
                     let (consult, adopted) = ports
                         .store()
-                        .create_prompt_consult(&input, &caller_identity, identity, now)
+                        .create_prompt_consult(&input, &caller_identity, identity, &admission, now)
                         .map_err(ManagerOpError::delegated_launch_store)?;
                     if adopted {
                         return Ok(adopted_prompt_consult_reply(&consult.consult_id));
@@ -2144,23 +2274,10 @@ impl CampaignService {
                 }
                 None => ports
                     .store()
-                    .create_consult_with_project_identity(&input, &caller_identity, now)
+                    .create_consult_fire(&input, &caller_identity, None, &admission, now)
                     .map_err(ManagerOpError::delegated_launch_store)?,
             }
         };
-        if let Err(error) = seed_frozen_include_evidence(
-            ports.store().as_ref(),
-            &_consult.consult_id,
-            &evidence_snapshot,
-        ) {
-            self.terminalize_refused_fire(
-                ports.as_ref(),
-                &consult_id,
-                "evidence_include_seed_refused",
-                &error,
-            )?;
-            return Err(error);
-        }
         if caller_requested_draft {
             // The consult row is already committed. A refused pin mint must not leave it
             // for the pump to drive with a partial pin set (a gather pinned, no member
@@ -2301,6 +2418,7 @@ impl CampaignService {
         identity: &Value,
         publication: Option<&(SpecRefireDraft, PathBuf)>,
         evidence_snapshot: &PreparedEvidenceSnapshot,
+        refire_decisions: &[InsertSpecDecisionInput],
     ) -> Result<Value, ManagerOpError> {
         let map_error = |error: prefrontal_core::consult::ConsultStoreError| {
             let message = error.to_string();
@@ -2330,6 +2448,7 @@ impl CampaignService {
             find(&unrecorded).map_err(|_| conflict)
         })?;
         if let Some(existing) = existing {
+            // A campaign fired by an older version may still lack its include bytes.
             seed_frozen_include_evidence(
                 ports.store().as_ref(),
                 &existing.consult_id,
@@ -2359,6 +2478,11 @@ impl CampaignService {
             "evidence_head": input.evidence_head_sha,
             "publication": publication.map(|(draft, path)| json!({"path":path, "directory":draft.directory, "body":draft.body})),
         });
+        let evidence = frozen_include_evidence_drafts(evidence_snapshot)?;
+        let admission = ConsultAdmission {
+            refire_decisions,
+            ..consult_admission(evidence_snapshot, &evidence)
+        };
         loop {
             let row = ports
                 .store()
@@ -2366,15 +2490,11 @@ impl CampaignService {
                     input,
                     caller_identity,
                     Some((identity, &completion)),
+                    &admission,
                     now_ms(),
                 )
                 .map_err(map_error)?;
             let adopted = row.consult_id != input.consult_id;
-            seed_frozen_include_evidence(
-                ports.store().as_ref(),
-                &row.consult_id,
-                evidence_snapshot,
-            )?;
             if self.finish_spec_fire(ports.clone(), &row.consult_id)? {
                 if adopted {
                     return Ok(
@@ -3081,6 +3201,7 @@ enum LeaseMaintenance {
 
 use crate::campaign::SLOW_SWEEP_MS;
 use crate::consult::evidence_images::{enforce_combined_image_budget, ImageBudget};
+use crate::consult::evidence_refire;
 use crate::consult::runtime::absolute_evidence_path;
 use crate::consult::runtime::adopted_prompt_consult_reply;
 use crate::consult::runtime::effective_athena_config;
@@ -3092,6 +3213,7 @@ use crate::consult::runtime::evidence_prompt_tokens;
 use crate::consult::runtime::evidence_range_path;
 use crate::consult::runtime::evidence_range_suffix;
 use crate::consult::runtime::foreign_evidence_git;
+use crate::consult::runtime::frozen_include_evidence_drafts;
 use crate::consult::runtime::include_spellings;
 use crate::consult::runtime::mention_is_included;
 use crate::consult::runtime::mention_note;
@@ -3141,11 +3263,14 @@ use prefrontal_core::consult::types::ConsultPhase;
 use prefrontal_core::consult::types::ConsultRecord;
 use prefrontal_core::consult::types::ConsultSnapshot;
 use prefrontal_core::consult::types::CreateConsultInput;
+use prefrontal_core::consult::types::EvidenceDraft;
 use prefrontal_core::consult::types::LlmAttemptRecord;
 use prefrontal_core::consult::types::SpecDraftSnapshot;
 use prefrontal_core::consult::LifecyclePhase;
 use prefrontal_core::manager::WorkerSubstrate;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use prefrontal_core_store::ConsultAdmission;
+use prefrontal_core_store::InsertSpecDecisionInput;
 use prefrontal_core_store::ProjectIdentitySnapshot;
 #[cfg(any(test, feature = "test-support"))]
 use prefrontal_process::Command;

@@ -1867,8 +1867,10 @@ async fn pinned_consult_gather_covers_citations_in_source_coordinates() {
     assert_eq!(snippet.text, expected);
 }
 
+// The files are stored with the consult, so nothing is left that could still write
+// them later: a consult without them ends, and doesn't wait.
 #[tokio::test]
-async fn first_classify_waits_for_include_rows_without_reading_bodies() {
+async fn first_classify_ends_without_its_include_rows_and_checks_without_reading_bodies() {
     let rt = runtime();
     rt.campaign.consult.use_manual_drives_for_test();
     let repo = prepare_evidence_test_repo(&rt, "include-count-classify");
@@ -1883,44 +1885,25 @@ async fn first_classify_waits_for_include_rows_without_reading_bodies() {
         .unwrap();
     let id = ack["consultId"].as_str().unwrap();
     let consult = rt.store.get_consult(id).unwrap().unwrap();
-    let pending = |consult: &ConsultRecord| {
+    let missing = |consult: &ConsultRecord| {
         rt.campaign
-            .fire_include_evidence_pending(rt.campaign_ports(), consult)
+            .missing_include_evidence(rt.campaign_ports(), consult)
+            .map(|error| error.message)
     };
     let baseline = rt.store.verdict_basis_reads_for_test()[2];
     for manifest in ["[]", "not JSON"] {
         let mut consult = consult.clone();
         consult.evidence_includes_json = manifest.into();
-        assert!(!pending(&consult));
+        assert_eq!(missing(&consult), None);
     }
+    assert_eq!(missing(&consult), None);
 
     let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
-    // Stand in for a recovery pass after only one include has been seeded.
-    assert_eq!(
-        conn.execute(
-            "UPDATE consult_evidence SET kind='snippet' WHERE consult_id=?1 AND unit_seq=2",
-            [id]
-        )
-        .unwrap(),
-        1
-    );
-    assert!(pending(&consult));
-    rt.campaign
-        .drive_consult(rt.owned_campaign_ports(), id)
-        .await;
-    let waiting = rt.store.get_consult_snapshot(id).unwrap().unwrap();
-    assert_eq!(waiting.consult.phase, LifecyclePhase::Classify);
-    assert!(waiting.attempts.is_empty());
-
-    conn.execute(
-        "UPDATE consult_evidence SET kind='include' WHERE consult_id=?1 AND unit_seq=2",
-        [id],
-    )
-    .unwrap();
     conn.execute("UPDATE consult_evidence SET superseded_by=(SELECT unit_id FROM consult_evidence WHERE consult_id=?1 AND unit_seq=2) WHERE consult_id=?1 AND unit_seq=1", [id]).unwrap();
-    assert!(
-        !pending(&consult),
-        "the superseded include still counts as seeded"
+    assert_eq!(
+        missing(&consult),
+        None,
+        "the superseded include still counts as stored"
     );
     assert_eq!(
         rt.store.verdict_basis_reads_for_test()[2],
@@ -1937,6 +1920,81 @@ async fn first_classify_waits_for_include_rows_without_reading_bodies() {
     assert_eq!(failed.consult.phase, LifecyclePhase::Failed);
     let reason = failed.consult.terminal_reason.unwrap();
     assert!(reason.contains("drifted from recorded sha256"), "{reason}");
+
+    // An older version could stop before it stored a consult's files. README.md is
+    // in the pinned commit, so only the missing evidence can tell this apart from a
+    // sound consult.
+    let mut params = evidence_test_params(&rt, &repo, "Review the attached readme");
+    params["evidence"] = json!({"include": ["README.md"]});
+    let ack = rt
+        .campaign
+        .athena_consult_op(rt.owned_campaign_ports(), params)
+        .await
+        .unwrap();
+    let id = ack["consultId"].as_str().unwrap();
+    conn.execute("DELETE FROM consult_evidence WHERE consult_id=?1", [id])
+        .unwrap();
+    rt.campaign
+        .drive_consult(rt.owned_campaign_ports(), id)
+        .await;
+    let failed = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+    assert!(failed.attempts.is_empty());
+    assert_eq!(failed.consult.phase, LifecyclePhase::Failed);
+    let reason = failed.consult.terminal_reason.unwrap();
+    assert!(
+        reason.starts_with(
+            "evidence_checkout_failed: frozen evidence include README.md cannot be read: "
+        ),
+        "{reason}"
+    );
+}
+
+// A stop between the consult and its files must leave neither. The refused insert
+// stands for that stop.
+#[tokio::test]
+async fn a_consult_is_never_stored_without_its_include_evidence() {
+    let rt = runtime();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let repo = prepare_evidence_test_repo(&rt, "include-atomic-create");
+    std::fs::write(repo.join("notes.md"), "untracked notes\n").unwrap();
+    let mut params = evidence_test_params(&rt, &repo, "Review the attached notes");
+    params["evidence"] = json!({"include": ["notes.md"]});
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER stop_before_evidence BEFORE INSERT ON consult_evidence
+         BEGIN SELECT RAISE(ABORT, 'stopped before the evidence'); END;",
+    )
+    .unwrap();
+    let consults = || -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM consult", [], |row| row.get(0))
+            .unwrap()
+    };
+    let before = consults();
+    let error = rt
+        .campaign
+        .athena_consult_op(rt.owned_campaign_ports(), params.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        error.message.contains("stopped before the evidence"),
+        "{}",
+        error.message
+    );
+    assert_eq!(consults(), before);
+
+    conn.execute_batch("DROP TRIGGER stop_before_evidence")
+        .unwrap();
+    let ack = rt
+        .campaign
+        .athena_consult_op(rt.owned_campaign_ports(), params)
+        .await
+        .unwrap();
+    assert_eq!(
+        rt.store
+            .count_consult_include_evidence(ack["consultId"].as_str().unwrap())
+            .unwrap(),
+        1
+    );
 }
 
 #[tokio::test]

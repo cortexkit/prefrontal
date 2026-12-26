@@ -1,5 +1,6 @@
 //! Spec refire.
 
+use super::refire_ledger::SpecRefireLedger;
 use super::refire_ruling_ids::*;
 use super::*;
 use crate::campaign::default_branch::is_unnamed_integration_ref;
@@ -469,24 +470,24 @@ impl CampaignService {
             .as_ref()
             .map(|parts| parts.withdraw.clone())
             .unwrap_or_default();
-        // Unknown ids refuse before importing new rulings or starting a successor.
+        // Unknown ids refuse before a successor is started.
         // Include the source fold because older campaigns have not yet imported
         // their supplied rulings into the durable ledger.
         let mut successors = None;
-        let mut load_owner_answers = || {
+        let mut load_owner_answers = |added: &[SpecDecisionRecord]| {
             self.spec_refire_owner_answers_with(
                 ports.as_ref(),
                 &source,
                 None,
                 SpecLineageProjection::Refire(&mut successors),
+                added,
             )
         };
-        let inherited = load_owner_answers()?;
+        let inherited = load_owner_answers(&[])?;
         let withdrawals =
             resolve_requested_withdrawals(&inherited, &document, requested_withdrawals)?;
         // A rulings file that repeats an id would fail the application's
-        // ruling_ambiguity guard after it was already recorded; refuse it here,
-        // before anything is written.
+        // ruling_ambiguity guard after it was already recorded; refuse it here.
         let supplied_items = requested_front_matter
             .as_ref()
             .map(|parts| spec_ruling_items(&parts.body))
@@ -542,12 +543,9 @@ impl CampaignService {
         // rounds. A refire must still satisfy the draft pre-gate, so add provenance-only stubs
         // for required sections that the newest-wins union no longer contains.
         ensure_spec_refire_required_sections(&mut document);
-        let mut current_supplies = self.retain_spec_refire_rulings(
-            ports.as_ref(),
-            &source,
-            &stored_document,
-            params.rulings.as_deref(),
-        )?;
+        let mut ledger = SpecRefireLedger::load(ports.store(), &source)?;
+        let mut current_supplies =
+            ledger.supply_rulings(&source, &stored_document, params.rulings.as_deref())?;
         if let Some(path) = params.prompt_file.as_deref() {
             // The prompt file's rulings enter the ledger under their own path,
             // like a rulings file's do. A front-matter-only file sets the
@@ -556,15 +554,11 @@ impl CampaignService {
                 .as_ref()
                 .filter(|parts| !parts.body.trim().is_empty())
             {
-                current_supplies.extend(self.retain_spec_refire_ruling_inputs(
-                    ports.as_ref(),
-                    &source,
-                    vec![(path.to_string(), parts.body.clone(), false)],
-                )?);
+                current_supplies.extend(ledger.supply(path, parts.body.clone(), false));
             }
         }
         if let Some(sections) = edited_sections {
-            let used_ids = load_owner_answers()?
+            let used_ids = load_owner_answers(ledger.added())?
                 .iter()
                 .flat_map(|decision| spec_ruling_items(&refire_record_ruling_text(decision)))
                 .map(|item| item.id)
@@ -582,11 +576,8 @@ impl CampaignService {
                     json!({"section": section, "text": text})
                 ));
             }
-            current_supplies.extend(self.retain_spec_refire_ruling_inputs(
-                ports.as_ref(),
-                &source,
-                vec![(params.draft.clone().unwrap(), body, false)],
-            )?);
+            let path = params.draft.as_deref().unwrap_or_default();
+            current_supplies.extend(ledger.supply(path, body, false));
         }
         // An inline ruling is the owner's own text, kept byte for byte. Only a
         // leading front-matter block is control rather than ruling, so a prompt
@@ -598,32 +589,10 @@ impl CampaignService {
             } else {
                 text.to_string()
             };
-            current_supplies.extend(self.retain_spec_refire_ruling_inputs(
-                ports.as_ref(),
-                &source,
-                vec![("work prompt".into(), body, false)],
-            )?);
+            current_supplies.extend(ledger.supply("work prompt", body, false));
         }
-        if !withdrawals.is_empty() {
-            ports
-                .store()
-                .insert_spec_decision(&InsertSpecDecisionInput {
-                    campaign_id: source_id.clone(),
-                    round_index: source.round_cursor.max(0),
-                    kind: SpecDecisionKind::Override,
-                    verdict: None,
-                    trigger: Some(SPEC_RULING_WITHDRAWAL_TRIGGER.to_string()),
-                    trajectory_json: "[]".into(),
-                    novelty_rate: None,
-                    chair_supply_ids_json: "[]".into(),
-                    section_citations_json: "[]".into(),
-                    payload_text: json!(withdrawals).to_string(),
-                    actor: "campaign_owner".into(),
-                    created_at_ms: now_ms(),
-                })
-                .map_err(ManagerOpError::store)?;
-        }
-        let owner_answers = load_owner_answers()?;
+        ledger.withdraw(&withdrawals);
+        let owner_answers = load_owner_answers(ledger.added())?;
         let rulings =
             spec_refire_rulings_for_launch(&owner_answers, &source_id, &current_supplies)?;
         // Assembly must not re-import legacy bodies that the ledger has filtered.
@@ -738,6 +707,7 @@ impl CampaignService {
             &params.caller_directory,
         )?;
         params.evidence_include_replaced = evidence_replaced;
+        params.evidence_include_inherited = declared_includes.clone();
         params.evidence_include_source = Some(evidence_source.describe());
         // Ruling-only refires keep their source's snapshot. An owner integrate
         // explicitly requests a new tree, including when it selects the same
@@ -790,6 +760,7 @@ impl CampaignService {
         // promotes it, which is when the fire is written as the campaign's own
         // owner answer (see `record_spec_mint_only_fire_decision`).
         params.refired_from = Some(source_id);
+        params.refire_ledger_entries = ledger.into_inserts();
         let mut receipt = self
             .start_athena_request_with_post_commit(
                 ports.clone(),
@@ -988,20 +959,27 @@ impl CampaignService {
         source: &CampaignRecord,
         viewer: Option<&str>,
     ) -> Result<Vec<SpecDecisionRecord>, ManagerOpError> {
-        self.spec_refire_owner_answers_with(ports, source, viewer, SpecLineageProjection::Full)
+        self.spec_refire_owner_answers_with(ports, source, viewer, SpecLineageProjection::Full, &[])
     }
 
+    /// `added` holds entries of the source's own ledger that are not stored yet. They
+    /// read as they will once their successor exists.
     fn spec_refire_owner_answers_with(
         &self,
         ports: &dyn CampaignPorts,
         source: &CampaignRecord,
         viewer: Option<&str>,
         projection: SpecLineageProjection<'_>,
+        added: &[SpecDecisionRecord],
     ) -> Result<Vec<SpecDecisionRecord>, ManagerOpError> {
         let mut answers = Vec::new();
-        for mut decisions in
-            spec_lineage_decisions_with(ports.store().as_ref(), source, viewer, projection)?
-        {
+        let mut lineage =
+            spec_lineage_decisions_with(ports.store().as_ref(), source, viewer, projection)?;
+        if let Some(own) = lineage.last_mut() {
+            own.extend_from_slice(added);
+            own.sort_by_key(|decision| (decision.round_index, decision.seq));
+        }
+        for mut decisions in lineage {
             // A legacy draft projection follows its ancestors' decisions but precedes
             // owner answers recorded during this campaign's own rounds.
             decisions.sort_by_key(|decision| {
@@ -1053,94 +1031,6 @@ impl CampaignService {
             );
         }
         Ok(answers)
-    }
-
-    pub fn retain_spec_refire_rulings(
-        &self,
-        ports: &dyn CampaignPorts,
-        source: &CampaignRecord,
-        document: &SpecDocument,
-        path: Option<&str>,
-    ) -> Result<Vec<(i64, i64)>, ManagerOpError> {
-        let mut inputs = legacy_supplied_rulings(document)
-            .into_iter()
-            .map(|body| {
-                (
-                    source.spec_draft_path.clone().unwrap_or_default(),
-                    body,
-                    true,
-                )
-            })
-            .collect::<Vec<_>>();
-        if let Some(path) = path {
-            // A rulings file holding only front matter sets the evidence list and
-            // records no ruling.
-            let body = read_spec_ruling_file(path)?;
-            if !body.trim().is_empty() {
-                inputs.push((path.to_string(), body, false));
-            }
-        }
-        self.retain_spec_refire_ruling_inputs(ports, source, inputs)
-    }
-
-    /// Return the round and sequence of each explicitly supplied input, including
-    /// an identical input already recorded. Legacy imports are not fresh rulings.
-    pub fn retain_spec_refire_ruling_inputs(
-        &self,
-        ports: &dyn CampaignPorts,
-        source: &CampaignRecord,
-        inputs: Vec<(String, String, bool)>,
-    ) -> Result<Vec<(i64, i64)>, ManagerOpError> {
-        let mut supplied = Vec::new();
-        for (path, body, legacy) in inputs {
-            let decisions = ports
-                .store()
-                .list_spec_decisions(&source.campaign_id)
-                .map_err(ManagerOpError::store)?;
-            let provenance = if legacy {
-                "legacy_generated_section"
-            } else {
-                "supplied_file"
-            };
-            if let Some(record) = decisions
-                .iter()
-                .rev()
-                .take(if legacy { usize::MAX } else { 1 })
-                .find(|d| {
-                    d.kind == SpecDecisionKind::SuppliedRuling
-                        && d.payload_text == body
-                        && serde_json::from_str::<Value>(d.trigger.as_deref().unwrap_or(""))
-                            .ok()
-                            .is_some_and(|p| {
-                                p["source_path"] == path && p["provenance"] == provenance
-                            })
-                })
-            {
-                if !legacy {
-                    supplied.push((record.round_index, record.seq));
-                }
-                continue;
-            }
-            let order = decisions.iter().map(|d| d.seq).max().unwrap_or(-1) + 1;
-            let round_index = decisions
-                .iter()
-                .map(|d| d.round_index)
-                .max()
-                .unwrap_or(0)
-                .max(source.round_cursor);
-            let record = ports.store().insert_spec_decision(&InsertSpecDecisionInput {
-                campaign_id: source.campaign_id.clone(), round_index,
-                kind: SpecDecisionKind::SuppliedRuling, verdict: None,
-                trigger: Some(json!({"source_path":path,"provenance":provenance,"order":order,"body_bytes":body.len(),"boundary":"ledger_payload"}).to_string()),
-                trajectory_json: "[]".into(), novelty_rate: None, chair_supply_ids_json: "[]".into(),
-                section_citations_json: "[]".into(), payload_text: body,
-                actor: "chair".into(), created_at_ms: now_ms(),
-            }).map_err(ManagerOpError::store)?;
-            if !legacy {
-                supplied.push((record.round_index, record.seq));
-            }
-        }
-        Ok(supplied)
     }
 
     pub fn spec_recorded_chair_ruling_counts(
@@ -1959,18 +1849,19 @@ fn strip_inherited_refire_guidance(decision: &mut SpecDecisionRecord) {
     }
 }
 
-/// A refire records its supplied rulings and withdrawals on its source campaign
-/// before the successor exists, because the successor's draft is projected from
-/// that ledger. They take effect only if the successor's ruling application
-/// commits. When the successor records a failed application instead, its fold
-/// never changed, so those entries are dropped here on load: the ledger reads
-/// exactly as it did before that refire, and the owner's next refire supplies
-/// the rulings again. Campaigns that recorded such entries before this filter
-/// existed recover the same way, with no store repair.
+/// A refire's supplied rulings and withdrawals are recorded on its source campaign
+/// together with the successor. They take effect only if the successor's ruling
+/// application commits. When the successor records a failed application instead,
+/// or its fire was refused before it could run, its fold never changed, so those
+/// entries are dropped here on load: the ledger reads exactly as it did before that
+/// refire, and the owner's next refire supplies the rulings again. Campaigns that
+/// recorded such entries before this filter existed recover the same way, with no
+/// store repair.
 ///
 /// An entry belongs to the first successor created at or after it was
-/// recorded; refires of one source are serialized, so no later refire can
-/// claim it first. `viewer` keeps the entries recorded for that one successor,
+/// recorded. Older versions recorded entries before the successor, so a refused
+/// refire of theirs left entries that the next successor claims.
+/// `viewer` keeps the entries recorded for that one successor,
 /// so a failed successor's own views still count the rulings it tried to apply.
 fn retain_effective_refire_rulings(
     decisions: &mut Vec<SpecDecisionRecord>,

@@ -63,3 +63,33 @@ fn spec_refire_history_reads_once_for_a_lineage_without_entering_writer() {
         })
         .unwrap();
 }
+
+/// A fire that was refused after it was stored never ran, so none of the rulings it
+/// brought may bind the next refire.
+#[test]
+fn a_refused_fire_is_a_successor_whose_rulings_never_applied() {
+    let db = TestDb::new("spec-refire-refused-fire");
+    let store = db.open();
+    for id in ["source", "ct_ran", "ct_refused"] {
+        store.seed_spec_campaign(&input(id), 20).unwrap();
+    }
+    store
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "UPDATE consult SET phase='failed',prompt_json='{\"refiredFrom\":\"source\"}'
+                 WHERE consult_id!='source';
+                 UPDATE consult SET fire_state='committed',fire_completion_json='{}'
+                 WHERE consult_id='ct_refused';",
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .list_spec_refire_successors("source")
+            .unwrap()
+            .iter()
+            .map(|s| (s.campaign_id.as_str(), s.ruling_application_failed))
+            .collect::<Vec<_>>(),
+        [("ct_ran", false), ("ct_refused", true)],
+    );
+}

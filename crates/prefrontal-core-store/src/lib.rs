@@ -86,7 +86,7 @@ pub mod owned_execution_stall;
 pub mod presence_delivery;
 mod queued_launch;
 pub mod user_ask_activity;
-pub use consult::{ConsultNotifyScope, NOTIFY_STATUS_NO_LONGER_RETAINED};
+pub use consult::{ConsultAdmission, ConsultNotifyScope, NOTIFY_STATUS_NO_LONGER_RETAINED};
 pub mod consent_card;
 mod consult_usage;
 mod dead_graph_dispatch;

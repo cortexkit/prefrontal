@@ -113,7 +113,7 @@ fn frozen_agents_cannot_start_a_new_consult() {
     .unwrap();
     let error = rig
         .store
-        .create_prompt_consult(&input, &project, &json!({}), 30)
+        .create_prompt_consult(&input, &project, &json!({}), &Default::default(), 30)
         .map_err(ManagerOpError::delegated_launch_store)
         .expect_err("the freeze must prevent consult creation");
     assert_eq!(error.code, "agent_move_frozen");
