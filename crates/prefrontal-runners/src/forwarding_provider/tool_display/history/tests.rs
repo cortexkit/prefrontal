@@ -216,7 +216,7 @@ fn room_views_keep_the_mute_header_only_on_schemas_with_mute() {
 fn tool_views_history_schemas_recompute_and_pass_chat_views_own_check() {
     for entry in HISTORY.iter() {
         let pin = entry.tp1_pin();
-        let manifest: ViewManifest = serde_json::from_value(view(&pin).unwrap()).unwrap();
+        let manifest: ViewManifest = serde_json::from_value(view(&pin).unwrap().clone()).unwrap();
         manifest.record_schema.validate().unwrap();
         let checked = manifest.clone();
         let served = manifest.tool.unwrap();
