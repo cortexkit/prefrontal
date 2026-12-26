@@ -6474,10 +6474,10 @@ pub fn materialize_task_worktree(
             )));
         }
     }
-    // A crash can land the branch creation before the path becomes usable. Prune any stale
+    // A crash can land the branch creation before the path becomes usable. Drop this path's stale
     // registration, then reuse that branch rather than retrying `worktree add -b` and failing.
     remove_hydration_manifest(&worktree.path);
-    let _ = git(&worktree.repo_root, &["worktree", "prune"]);
+    let _ = removal::forget_missing_checkout(&worktree.repo_root, &worktree.path);
     if let Some(parent) = worktree_path.parent() {
         secure_worktree_parent(&worktree_path)?;
         maybe_write_worktree_cargo_config(&worktree.repo_root, parent);
@@ -6489,7 +6489,7 @@ pub fn materialize_task_worktree(
     )
     .is_ok();
     let add_result = if branch_exists {
-        if let Some(owner) = registered_branch_owner(&worktree.repo_root, &worktree.branch)
+        if let Some(owner) = task_checkout::live_branch_owner(&worktree.repo_root, &worktree.branch)
             .map_err(WorktreeError::Git)?
         {
             return Err(WorktreeError::Git(format!(
@@ -6576,7 +6576,7 @@ pub fn materialize_pool_worktree(
         }
         return Ok(());
     }
-    let _ = git(repo_root, &["worktree", "prune"]);
+    let _ = removal::forget_missing_checkout(repo_root, &path.to_string_lossy());
     if let Some(parent) = path.parent() {
         secure_worktree_parent(path)?;
         maybe_write_worktree_cargo_config(repo_root, parent);
@@ -12029,7 +12029,7 @@ pub fn reclaim_husk_worktree_after_teardown(
     remove_hydration_manifest(&worktree.path);
     let mut branch_deleted = !delete_branch;
     if !worktree.repo_root.is_empty() {
-        let _ = git(&worktree.repo_root, &["worktree", "prune"]);
+        let _ = removal::forget_missing_checkout(&worktree.repo_root, &worktree.path);
         if delete_branch {
             match git(&worktree.repo_root, &["branch", "-D", &worktree.branch]) {
                 Ok(_) => branch_deleted = true,
@@ -12203,9 +12203,9 @@ fn remove_admitted_worktree_after_teardown(
                 TeardownRemoval::Directory { repo_root, .. } => {
                     remove_hydration_manifest(worktree_path);
                     if let Some(repo_root) = repo_root {
-                        if let Err(error) = git(repo_root, &["worktree", "prune"]) {
-                            errors.push(format!("git worktree prune failed: {error}"));
-                        }
+                        errors.extend(
+                            removal::forget_missing_checkout(repo_root, worktree_path).err(),
+                        );
                     }
                 }
             }

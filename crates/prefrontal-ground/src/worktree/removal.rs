@@ -24,7 +24,7 @@ pub fn remove_pool_worktree(
             "injected pool worktree removal failure".to_string(),
         ));
     }
-    // Skip prune and the branch probe when the directory and the local ref are already
+    // Skip Git and the branch probe when the directory and the local ref are already
     // gone so a clean slot does not launch git.
     if Path::new(path).exists() {
         let seal = CheckoutSealCleanup::capture(Path::new(path));
@@ -40,7 +40,6 @@ pub fn remove_pool_worktree(
             ],
         )
         .map_err(WorktreeError::Git)?;
-        let _ = pool_cleanup_git(repo_root, &["worktree", "prune"]);
         seal.forget();
     }
     if crate::worktree_reclaim::path_entry_is_absent(Path::new(path)) {
@@ -50,6 +49,29 @@ pub fn remove_pool_worktree(
         pool_cleanup_git(repo_root, &["branch", "-D", branch]).map_err(WorktreeError::Git)?;
     }
     Ok(())
+}
+
+/// Drop Git's registration of one checkout of ours whose folder is gone. Never use
+/// `git worktree prune` for that: it drops the registration of every missing checkout of the
+/// repository. The person's own one, on a disk that isn't connected right now, would lose what is
+/// staged there and stop being a checkout.
+pub(super) fn forget_missing_checkout(repo: &str, path: &str) -> Result<(), String> {
+    if !super::task_checkout_is_missing(path) || registered_worktree_for_path(repo, path)?.is_none()
+    {
+        return Ok(());
+    }
+    git(
+        repo,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            "--",
+            &prefrontal_process::git_path_str(path),
+        ],
+    )
+    .map(|_| ())
+    .map_err(|error| format!("drop the registration of the missing checkout {path}: {error}"))
 }
 
 pub(super) fn remove_registered_checkout(
@@ -90,12 +112,11 @@ pub(super) fn remove_registered_checkout(
     };
     operation.is_initializing(repo)?;
     if allow_prune {
-        // Only an already absent task directory admits stale-registration pruning.
+        // Only an already absent task directory admits dropping a stale registration.
         match Path::new(path).try_exists() {
-            Ok(false) => match git(repo, &["worktree", "prune"])
-                .and_then(|_| registered_worktree_for_path(repo, path))
+            Ok(false) => match forget_missing_checkout(repo, path)
+                .and_then(|()| registered_worktree_for_path(repo, path))
             {
-                // Prune can succeed without dropping a locked registration.
                 Ok(None) => return Ok((true, errors)),
                 Ok(Some(_)) => {}
                 Err(error) => errors.push(error),

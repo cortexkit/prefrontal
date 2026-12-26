@@ -68,12 +68,12 @@ pub fn with_materialized_evidence_worktree<T>(
         if !Path::new(&path).try_exists().map_err(|error| {
             WorktreeError::Io(format!("cannot inspect evidence worktree path: {error}"))
         })? {
-            let _ = git(&worktree.repo_root, &["worktree", "prune"]);
             if let Some(parent) = parent {
                 std::fs::create_dir_all(parent)
                     .map_err(|error| WorktreeError::Io(error.to_string()))?;
                 maybe_write_worktree_cargo_config(&worktree.repo_root, parent);
             }
+            let _ = super::removal::forget_missing_checkout(&worktree.repo_root, &path);
             git_commands::add(
                 &worktree.repo_root,
                 &path,

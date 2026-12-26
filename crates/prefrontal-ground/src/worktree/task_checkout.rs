@@ -1,8 +1,8 @@
 use super::{
     branch_head_sha, ensure_worktree_build_budget, exclude_from_time_machine, git, git_commands,
-    maybe_write_worktree_cargo_config, registered_worktree_for_path, remove_hydration_manifest,
-    secure_worktree_parent, validate_existing_task_worktree, TaskWorktree, WorktreeError,
-    WorktreesConfig,
+    maybe_write_worktree_cargo_config, registered_branch_owner, registered_worktree_for_path,
+    removal::forget_missing_checkout, remove_hydration_manifest, secure_worktree_parent,
+    validate_existing_task_worktree, TaskWorktree, WorktreeError, WorktreesConfig,
 };
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use std::path::{Path, PathBuf};
@@ -10,6 +10,22 @@ use std::path::{Path, PathBuf};
 /// A dangling replacement symlink is still an entry at the recorded checkout path.
 pub fn task_checkout_is_missing(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// The checkout that holds this task branch. The branch is our own, so an earlier checkout of it
+/// whose folder is gone was ours, too, and gives it up.
+pub(super) fn live_branch_owner(repo_root: &str, branch: &str) -> Result<Option<String>, String> {
+    let owner = registered_branch_owner(repo_root, branch)?;
+    match owner
+        .as_deref()
+        .filter(|path| task_checkout_is_missing(path))
+    {
+        Some(path) => {
+            let _ = forget_missing_checkout(repo_root, path);
+            registered_branch_owner(repo_root, branch)
+        }
+        None => Ok(owner),
+    }
 }
 
 /// Restore a missing checkout from its branch tip and flag it for hydration before prompting.

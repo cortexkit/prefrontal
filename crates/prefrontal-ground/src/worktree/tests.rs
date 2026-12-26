@@ -1,4 +1,5 @@
 mod checkout_locks;
+mod missing_checkouts;
 mod retry_carry;
 mod retry_ignored;
 mod settlement_ref;
