@@ -702,7 +702,9 @@ fn artifact_reader_v1_1_vectors_match_unbound_operator_and_agent_routes() {
         surface: RouteSurface::Management,
         fed_operator: false,
         principal: None,
-        carrier: None,
+        carrier: Some(subc_protocol::Principal::Reserved {
+            module_id: "thalamus-harness".into(),
+        }),
         scope: None,
     };
     let simulator = RouteContext {
@@ -742,7 +744,9 @@ fn artifact_reader_v1_1_vectors_match_unbound_operator_and_agent_routes() {
         surface: RouteSurface::Management,
         fed_operator: false,
         principal: None,
-        carrier: None,
+        carrier: Some(subc_protocol::Principal::Reserved {
+            module_id: "callosum".into(),
+        }),
         scope: None,
     };
     assert!(phone.classified_project_id.is_none());

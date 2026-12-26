@@ -32,14 +32,22 @@ fn ask_record_uses_the_bound_worker_route_project_not_a_foreign_registered_proje
 
     let foreign = record_user_ask(&store, &foreign_root, None);
     assert_eq!(foreign["request"]["silencePolicy"]["mode"], "fyi");
+    let params = json!({
+        "recipientKind": "user", "askerSessionID": "ses_user", "taskID": "bg_ask_route",
+        "callerDirectory": foreign_root, "question": "Choose?", "reversibility": 1.0,
+        "options": ["Proceed", "Hold"], "defaultDecision": "Proceed",
+        "whyItMatters": "Availability", "scope": "production",
+    });
+    // The request handler reads the settings of the same folder.
+    let folder = crate::dispatch::resolve_caller_directory(&params, Some(&route_root), &store);
+    assert_eq!(folder.as_deref(), route_root.to_str());
+    let settings = prefrontal_core_module::core_config::applied::process_effective(
+        folder.as_deref().map(Path::new),
+    )
+    .unwrap();
     let bound = dispatch_with_attestation(
         "ask.record",
-        json!({
-            "recipientKind": "user", "askerSessionID": "ses_user", "taskID": "bg_ask_route",
-            "callerDirectory": foreign_root, "question": "Choose?", "reversibility": 1.0,
-            "options": ["Proceed", "Hold"], "defaultDecision": "Proceed",
-            "whyItMatters": "Availability", "scope": "production",
-        }),
+        params,
         &store,
         Some(&route_root),
         Some("ses_user"),
@@ -52,7 +60,10 @@ fn ask_record_uses_the_bound_worker_route_project_not_a_foreign_registered_proje
         None,
         false,
         &[],
-        None,
+        Some(AskDispatchContext {
+            settings: Some(&settings),
+            ..Default::default()
+        }),
     )
     .unwrap();
     assert_eq!(bound["request"]["silencePolicy"]["mode"], "block");

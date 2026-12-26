@@ -1599,13 +1599,24 @@ fn record_mode(request: &AskRequest) -> Result<&'static str, OpError> {
     }
 }
 
+/// For unit tests, which have no request handler that reads the settings first.
+#[cfg(test)]
 pub fn dispatch(
     op: &str,
     params: Value,
     store: &SharedStore,
     route_project_root: Option<&Path>,
 ) -> Result<Value, OpError> {
-    dispatch_with_artifact_route(op, params, store, route_project_root, None)
+    let root = super::resolve_caller_directory(&params, route_project_root, store);
+    let settings = prefrontal_core_module::core_config::applied::process_effective(
+        root.as_deref().map(Path::new),
+    )
+    .ok();
+    let context = AskDispatchContext {
+        settings: settings.as_ref(),
+        ..Default::default()
+    };
+    dispatch_with_evidence_root(op, params, store, route_project_root, None, Some(context))
 }
 
 /// Answer a review-request ask together with the round of notes the

@@ -1,0 +1,22 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "held": false,
+      "woke": false
+    }
+  },
+  "request": {
+    "method": "agent.person_wrote",
+    "params": {
+      "harness": "broca",
+      "runner": "broca",
+      "session": "ses_example_quick",
+      "written_at_ms": 1700000001000
+    }
+  },
+  "route": {
+    "principal": "reserved:occipital",
+    "surface": "management"
+  }
+}

@@ -4988,6 +4988,8 @@ mod caller_identity_stamp_tests {
     use prefrontal_core::ask::store::AskStore;
     use prefrontal_core::ask::types::{AskRequest, RecordAskInput};
 
+    /// A session that a runner bound: the daemon verified the module, so the session that
+    /// it names counts.
     fn route(harness: &str, session: &str) -> RouteContext {
         RouteContext {
             held_reply_v1: false,
@@ -5006,7 +5008,9 @@ mod caller_identity_stamp_tests {
             surface: RouteSurface::Management,
             fed_operator: false,
             principal: None,
-            carrier: None,
+            carrier: Some(subc_protocol::Principal::Reserved {
+                module_id: "thalamus-harness".into(),
+            }),
             scope: None,
         }
     }

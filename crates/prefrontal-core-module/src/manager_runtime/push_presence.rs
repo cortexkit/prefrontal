@@ -1,7 +1,7 @@
 //! Whether an item is announced on the computer or on the phones.
 
 use super::ManagerRuntime;
-use prefrontal_ground::callosum_consumer::RingingPhones;
+use crate::callosum_consumer::RingingPhones;
 
 impl ManagerRuntime {
     /// Whether no phone can get an alert, by Connected Devices' answer now or,

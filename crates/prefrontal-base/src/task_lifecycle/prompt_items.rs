@@ -1,4 +1,3 @@
-use crate::llm_runner_consumer::LlmRunnerRunState;
 use crate::op_error::ManagerOpError;
 use crate::task_lifecycle::work_delivery_items::QueuedTask;
 use crate::worktree::task_checkout::parse_worktree;

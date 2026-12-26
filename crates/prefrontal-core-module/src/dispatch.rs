@@ -541,7 +541,7 @@ fn dispatch_with_route_binding_with_workspace_roster(
         );
     }
     if let Some(op) = method.strip_prefix("ask.") {
-        return ask::dispatch(op, params, store, route_project_root);
+        return ask::dispatch_with_artifact_route(op, params, store, route_project_root, None);
     }
     if method.starts_with("notice.") {
         return prefrontal_core_module::notice_app::call(store, method, &params, now_ms()).map_err(

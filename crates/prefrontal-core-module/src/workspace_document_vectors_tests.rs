@@ -101,13 +101,19 @@ async fn workspace_document_wire_admission_and_retryable_errors() {
         assert_eq!(reply["detail"]["retry_after_ms"], 60_000, "{reply}");
     }
     for (i, harness, session, principal, expected_code) in [
-        (962, "magic-context", "dreamer", None, "unauthorized_caller"),
+        (
+            962,
+            "magic-context",
+            "dreamer",
+            None,
+            "operator_carrier_required",
+        ),
         (
             963,
             "magic-context",
             "dreamer",
             Some(subc_protocol::Principal::Unverified),
-            "unauthorized_caller",
+            "operator_carrier_required",
         ),
         (
             964,

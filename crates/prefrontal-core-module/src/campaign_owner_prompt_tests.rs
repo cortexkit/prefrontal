@@ -312,8 +312,8 @@ mod campaign_owner_prompt {
     }
 
     #[test]
-    fn answer_routes_explain_the_default_after_the_veto_window() {
-        for proceeded in [false, true] {
+    fn an_answer_after_the_default_counts_while_the_campaign_is_parked_and_is_explained_later() {
+        for (proceeded, went_on) in [(false, false), (true, false), (true, true)] {
             let ScratchPath { scratch, path } = temp_path("owner-veto-prompt.sqlite");
             let root = path.parent().unwrap();
             let store = Arc::new(prefrontal_core_store::open_migrated_for_tests(&dev_descriptor("owner-veto-prompt", path.to_string_lossy())).unwrap().with_test_scratch(scratch));
@@ -334,26 +334,37 @@ mod campaign_owner_prompt {
             if proceeded {
                 assert!(AskStore::mark_auto_proceeded(store.as_ref(), &id, now_ms()).unwrap());
             }
+            if went_on {
+                let successor = "spec-owner-prompt-successor";
+                seed_prompt_campaign_as(&store, root, successor);
+                rusqlite::Connection::open(&path).unwrap().execute(
+                    "UPDATE campaign SET refired_from=?2 WHERE campaign_id=?1", [successor, CAMPAIGN],
+                ).unwrap();
+            }
             let reply = dispatch("persist_answer", json!({
                 "requestID": id, "answer": "fold and mint as-is", "callerSession": OWNER,
             }), &store, None).unwrap();
-            assert_eq!(reply["ok"], !proceeded, "{reply}");
-            let notice = reply[if proceeded { "error" } else { "ownerLoopOutcome" }].as_str().unwrap();
-            assert!(notice.contains("park") && notice.contains("refire"), "{notice}");
-            if proceeded {
+            assert_eq!(reply["ok"], !went_on, "{reply}");
+            let notice = reply[if went_on { "error" } else { "ownerLoopOutcome" }].as_str().unwrap();
+            if went_on {
+                assert!(notice.contains("park") && notice.contains("refire"), "{notice}");
                 let reply = dispatch("prompt_campaign", json!({
                     "taskID": CAMPAIGN, "prompt": "fold and mint as-is", "callerSession": OWNER,
                 }), &store, None).unwrap();
                 assert!(reply["rendered_text"].as_str().unwrap().contains(notice), "{reply}");
             } else {
-                assert!(notice.contains("late"), "{notice}");
+                assert!(notice.starts_with("Minting the current fold."), "{notice}");
             }
         }
     }
 
     fn seed_prompt_spec_campaign(store: &SharedStore, root: &Path) {
+        seed_prompt_campaign_as(store, root, CAMPAIGN);
+    }
+
+    fn seed_prompt_campaign_as(store: &SharedStore, root: &Path, id: &str) {
         store.seed_spec_campaign(&prefrontal_core_store::work_graph_fixtures::spec_test::SpecCampaignFixture {
-            campaign_id: CAMPAIGN.into(), caller_kind: "primary".into(), caller_session: Some(OWNER.into()),
+            campaign_id: id.into(), caller_kind: "primary".into(), caller_session: Some(OWNER.into()),
             caller_directory: root.to_string_lossy().into_owned(), prompt_json: json!({"prompt":"test campaign"}).to_string(),
             resolved_scope_json: "{}".into(), roster_json: "[]".into(), selection_mode: "roster".into(),
             effective_config_json: None, available_models_json: "[\"test-provider/test-model\"]".into(),

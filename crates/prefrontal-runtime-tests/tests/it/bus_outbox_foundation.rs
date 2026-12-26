@@ -1181,6 +1181,8 @@ async fn agent_and_flow_commits_round_trip_wire_samples() {
         .await
         .unwrap();
     let store = store(root.path());
+    // An event's number is at least the time of its write, so each write below names the
+    // number that its sample has.
     let machine = store.ensure_local_machine_binding().unwrap();
     prefrontal_core_module::identity_test_support::await_first_identity_import(&store);
     let epoch = store.begin_agent_identity_sync("sample").unwrap();
@@ -1231,7 +1233,7 @@ async fn agent_and_flow_commits_round_trip_wire_samples() {
                 state: ResidenceState::Live
             },
             None,
-            4
+            3
         )
         .unwrap());
     agent.status = "merged".into();
@@ -1260,7 +1262,7 @@ async fn agent_and_flow_commits_round_trip_wire_samples() {
                     }],
                 },
                 epoch,
-                seq + 10,
+                seq + 2,
             )
             .unwrap();
     }
@@ -1278,7 +1280,7 @@ async fn agent_and_flow_commits_round_trip_wire_samples() {
                 fire_is_due: false,
                 params: None,
             },
-            20,
+            6,
         )
         .unwrap();
     let publisher = NatsPublisher(js);

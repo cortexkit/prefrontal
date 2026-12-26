@@ -20,6 +20,7 @@ pub fn attach_daemon_id(store: &AlfonsoCoreStore) {
             .adopt_daemon_machine_id("0123456789abcdef0123456789abcdef", 1)
             .unwrap();
     }
+    prefrontal_core_store::room_hub_fixtures::fix_post_numbers(store);
 }
 
 pub fn echo(store: &AlfonsoCoreStore, path: &Path) -> HubIntake {

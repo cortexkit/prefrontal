@@ -100,7 +100,11 @@ async fn peer_thread_admission_and_query_registration() {
         (959, "fed-app:spoof", subc_protocol::Principal::Direct),
         (960, "fed-app:", callosum()),
     ] {
-        let expected_message = if principal == subc_protocol::Principal::Direct {
+        // Whom the daemon doesn't vouch for is a program on this computer, too.
+        let expected_message = if matches!(
+            principal,
+            subc_protocol::Principal::Direct | subc_protocol::Principal::Unverified
+        ) {
             "peer.thread is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
         } else {
             "peer.thread requires an attested operator app route"

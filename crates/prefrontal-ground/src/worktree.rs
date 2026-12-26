@@ -7403,7 +7403,9 @@ fn hydrate_task_worktree_recorded(
         Some(worktree),
         &local,
         before_remove,
-        !remote_builds && prepare::skip_preparation(worktree, config).is_none(),
+        // Bringing build output back runs nothing, so it doesn't matter here whether anybody
+        // has read the branch. Only a checkout with another worker's files brings its own.
+        !remote_builds && worktree.checkout_sha.is_none(),
         existing,
         listed,
     );

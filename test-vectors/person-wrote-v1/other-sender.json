@@ -1,0 +1,20 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "occipital_required",
+    "message": "Only Chat Views on this computer can report that the person wrote."
+  },
+  "request": {
+    "method": "agent.person_wrote",
+    "params": {
+      "harness": "broca",
+      "runner": "broca",
+      "session": "ses_example_other_sender",
+      "written_at_ms": 1700000001000
+    }
+  },
+  "route": {
+    "principal": "reserved:other-module",
+    "surface": "management"
+  }
+}
