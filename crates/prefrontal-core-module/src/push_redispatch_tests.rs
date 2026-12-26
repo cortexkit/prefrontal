@@ -1133,22 +1133,61 @@ async fn a_card_whose_first_push_tried_no_phone_is_pushed_once_while_it_is_open(
     }
 }
 
-#[tokio::test]
-async fn a_card_stored_just_before_a_stop_is_pushed_once_after_the_start() {
-    let name = "push-card-stopped";
-    let rig = rig(name, &[("phone-a", "iPhone")]).await;
-    acknowledge(&rig, "phone-a").await;
-    record_card(&rig, "escalated", 0, crate::clock::now_ms());
+const HOUR_MS: i64 = 3_600_000;
 
-    let rig = rig.restart(name);
-    let started_at = crate::clock::now_ms();
-    assert_eq!(rig.manager.redispatch_due_pushes(started_at).await, 0);
-    assert!(rig.transport.take().is_empty());
-    let retry = started_at + 30_000;
-    assert_eq!(rig.manager.redispatch_due_pushes(retry).await, 1);
-    assert_eq!(rig.transport.take().len(), 1);
-    let later = crate::clock::now_ms() + 3_600_000;
-    assert_eq!(rig.manager.redispatch_due_pushes(later).await, 0);
+#[tokio::test]
+async fn a_card_that_told_nobody_is_pushed_once_after_a_start_even_a_day_later() {
+    let name = "push-card-stopped";
+    for (age, decided) in [(0, false), (25 * HOUR_MS, false), (25 * HOUR_MS, true)] {
+        let mut rig = rig(name, &[("phone-a", "iPhone")]).await;
+        acknowledge(&rig, "phone-a").await;
+        let opened = record_card(&rig, "escalated", 0, crate::clock::now_ms() - age);
+        if decided {
+            let roster = flaky_roster(&mut rig);
+            roster.down.store(true, Ordering::SeqCst);
+            rig.manager
+                .push_tool_permission_notice_to(&opened, None)
+                .await;
+        }
+
+        let rig = rig.restart(name);
+        let started_at = crate::clock::now_ms();
+        if age == 0 {
+            assert_eq!(rig.manager.redispatch_due_pushes(started_at).await, 0);
+        }
+        assert!(rig.transport.take().is_empty());
+        let retry = started_at + 30_000;
+        assert_eq!(
+            rig.manager.redispatch_due_pushes(retry).await,
+            1,
+            "age {age}, decided: {decided}"
+        );
+        assert_eq!(rig.transport.take().len(), 1);
+        for later in [retry, crate::clock::now_ms() + HOUR_MS] {
+            assert_eq!(rig.manager.redispatch_due_pushes(later).await, 0);
+            assert!(rig.transport.take().is_empty());
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_card_the_computer_announced_a_day_ago_does_not_ring_on_the_phone() {
+    let rig = rig("push-card-announced", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let id = "acc_announced";
+    let body = serde_json::to_string(&notice(id)).unwrap();
+    let opened_at = crate::clock::now_ms() - 25 * HOUR_MS;
+    rig.manager
+        .store
+        .record_tool_permission_notice(id, "escalated", &body, None, None, &[], opened_at)
+        .unwrap();
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    rig.manager
+        .push_tool_permission_notice_to(&notice(id), None)
+        .await;
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    let recheck = crate::clock::now_ms() + OFF_PHONE_RECHECK_MS;
+    assert_eq!(rig.manager.redispatch_due_pushes(recheck).await, 0);
     assert!(rig.transport.take().is_empty());
 }
 

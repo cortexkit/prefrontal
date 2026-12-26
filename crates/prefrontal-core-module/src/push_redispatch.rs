@@ -24,8 +24,14 @@ use crate::push_sender::PushKind;
 /// Due receipts handled in one pass; the rest wait for the next tick.
 const DUE_BATCH: usize = 64;
 
-/// A card older than this isn't looked at again, as with asks.
+/// A card that the computer announced isn't looked at again once it is older
+/// than this, as with asks.
 const CARD_WINDOW_MS: i64 = 24 * 60 * 60_000;
+
+/// How long the first alert of a card stays owed. Nobody was told about such a
+/// card, so a day offline must not end its alert. A week bounds the search, and
+/// a card that waited longer is found in the app.
+const OWED_CARD_WINDOW_MS: i64 = 7 * CARD_WINDOW_MS;
 
 /// How long recovery waits before rechecking an ask or a card kept off the phone.
 const OFF_PHONE_RECHECK_MS: i64 = 5 * 60_000;
@@ -259,6 +265,7 @@ impl ManagerRuntime {
         let cards = match self.store.open_cards_owed_a_push(
             now.saturating_sub(CARD_WINDOW_MS),
             now.saturating_sub(OFF_PHONE_RECHECK_MS),
+            now.saturating_sub(OWED_CARD_WINDOW_MS),
             now.saturating_sub(prefrontal_core_store::push_retry_backoff_ms(1)),
         ) {
             Ok(cards) => cards,

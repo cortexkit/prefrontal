@@ -125,9 +125,10 @@ const OPEN_CARDS_OWED_A_PUSH_SQL: &str = concat!(
      FROM push_presence_delivery AS decision
      CROSS JOIN tool_permission_notice AS opened
        ON opened.elicitation_id=decision.item_id AND opened.purpose IN ('escalated','user_ask')
-     WHERE decision.kind='card' AND opened.created_at>?1
-       AND CASE WHEN decision.deliver!='phone' THEN decision.decided_at_ms<=?2
-         ELSE decision.decided_at_ms<=?3 AND opened.created_at<=?3
+     WHERE decision.kind='card'
+       AND CASE WHEN decision.deliver!='phone'
+         THEN opened.created_at>?1 AND decision.decided_at_ms<=?2
+         ELSE opened.created_at>?3 AND opened.created_at<=?4 AND decision.decided_at_ms<=?4
            AND NOT EXISTS (SELECT 1 FROM ask_push_delivery AS receipt
              WHERE receipt.ask_id=opened.elicitation_id
                AND receipt.delivery_key=opened.elicitation_id || ':elicitation:delivery' ||
@@ -411,27 +412,31 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// The opening notices of cards from after `since` that still wait for the
-    /// person and that the phones should be tried for: those kept off the
-    /// phones, last before `off_phone_before`, those meant for the phones before
-    /// `phone_before` without any attempt since, and those stored before
-    /// `phone_before` for which no place was decided yet.
+    /// The opening notices of the cards that still wait for the person and that
+    /// the phones should be tried for:
+    /// - those kept off the phones, last before `off_phone_before`, and opened
+    ///   after `off_phone_since`;
+    /// - those whose first alert is owed, because they were meant for the phones
+    ///   before `owed_before` without any attempt since, or were stored before it
+    ///   and no place was decided yet, and opened after `owed_since`.
     pub fn open_cards_owed_a_push(
         &self,
-        since: i64,
+        off_phone_since: i64,
         off_phone_before: i64,
-        phone_before: i64,
+        owed_since: i64,
+        owed_before: i64,
     ) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|conn| {
             let mut cards = conn
                 .prepare_cached(OPEN_CARDS_OWED_A_PUSH_SQL)?
-                .query_map(params![since, off_phone_before, phone_before], |row| {
-                    row.get(0)
-                })?
+                .query_map(
+                    params![off_phone_since, off_phone_before, owed_since, owed_before],
+                    |row| row.get(0),
+                )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for body in conn
                 .prepare_cached(OPEN_CARDS_WITHOUT_A_DECISION_SQL)?
-                .query_map(params![since, phone_before], |row| row.get(0))?
+                .query_map(params![owed_since, owed_before], |row| row.get(0))?
             {
                 cards.push(body?);
             }
