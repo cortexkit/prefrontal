@@ -263,4 +263,46 @@ mod tests {
         }
         assert_eq!(passes, [vec![], vec!["eligible".to_owned()], vec![]]);
     }
+
+    /// The timer reads settings and presence between choosing a question and going ahead.
+    #[test]
+    fn a_question_changed_after_the_timer_chose_it_stays_open() {
+        let store = fresh_store("veto-timer-changed");
+        let veto = |wait_until| AskSilencePolicy {
+            mode: SilencePolicyMode::VetoWindow,
+            wait_until: Some(wait_until),
+            effective_autonomy: 0.5,
+        };
+        for (id, policy) in [
+            (
+                "now-blocks",
+                AskSilencePolicy {
+                    mode: SilencePolicyMode::Block,
+                    wait_until: None,
+                    effective_autonomy: 0.5,
+                },
+            ),
+            ("waits-longer", veto(30)),
+        ] {
+            let mut input = refs_input(id);
+            input.default_decision = Some("Delete it".into());
+            input.silence_policy = Some(veto(10));
+            store.record(&input).unwrap();
+            assert_eq!(store.due_user_veto_request_ids(20, 8).unwrap(), [id]);
+            store
+                .with_conn(|conn| {
+                    conn.execute(
+                        "UPDATE ask_requests SET silence_policy_json=?2 WHERE request_id=?1",
+                        params![id, serde_json::to_string(&policy).unwrap()],
+                    )
+                })
+                .unwrap();
+            assert!(store.proceed_elapsed_veto(id, 20, None).unwrap().is_none());
+            assert!(store.get(id).unwrap().unwrap().auto_proceeded_at.is_none());
+        }
+        assert!(store
+            .proceed_elapsed_veto("waits-longer", 30, None)
+            .unwrap()
+            .is_some());
+    }
 }

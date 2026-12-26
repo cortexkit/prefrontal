@@ -213,11 +213,11 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
                 continue;
             }
             let claimed =
-                match self.store.mark_auto_proceeded_at_revision(&ask.request_id, now, revision) {
+                match self.store.proceed_elapsed_veto(&ask.request_id, now, revision) {
                     Ok(v) => v,
                     Err(e) => {
                         eprintln!(
-                            "[ask] mark_auto_proceeded failed for {}: {e}",
+                            "[ask] proceed_elapsed_veto failed for {}: {e}",
                             ask.request_id
                         );
                         continue;

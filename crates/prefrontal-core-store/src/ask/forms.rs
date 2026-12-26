@@ -652,9 +652,34 @@ impl AlfonsoCoreStore {
         at: i64,
         expected_revision: Option<i64>,
     ) -> Result<Option<AskProceedSnapshot>, AskStoreError> {
+        self.auto_proceed(id, at, expected_revision, false)
+    }
+
+    /// Let a question go ahead by its default because the time for a veto is over. Between the
+    /// timer's choice and this write its head can have updated it, so that it waits longer or
+    /// needs the person after all. Such a question stays open.
+    pub fn proceed_elapsed_veto(
+        &self,
+        id: &str,
+        at: i64,
+        expected_revision: Option<i64>,
+    ) -> Result<Option<AskProceedSnapshot>, AskStoreError> {
+        self.auto_proceed(id, at, expected_revision, true)
+    }
+
+    fn auto_proceed(
+        &self,
+        id: &str,
+        at: i64,
+        expected_revision: Option<i64>,
+        only_elapsed_veto: bool,
+    ) -> Result<Option<AskProceedSnapshot>, AskStoreError> {
         self.with_ask_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
             if !revision_matches_conn(&tx, id, expected_revision)? { return Ok(None); }
+            if only_elapsed_veto && !get_ask_conn(&tx, id)?.and_then(|ask| ask.silence_policy).is_some_and(|policy| {
+                policy.mode == SilencePolicyMode::VetoWindow && policy.wait_until.is_some_and(|until| until <= at)
+            }) { return Ok(None); }
             // A clarification can arrive after candidate selection. Recheck it
             // under the write lock rather than proceeding past the person's reply.
             if ask_extras_conn(&tx, id)?.and_then(|extras| extras.thread.last().map(|e| e.who == "user")).unwrap_or(false) { return Ok(None); }
