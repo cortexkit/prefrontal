@@ -4,7 +4,7 @@
 //!
 //! Run this gate alone from a checkout with the sibling daemon checkout:
 //! ```sh
-//! cargo nextest run --locked -p prefrontal-core-module --test e2e --run-ignored all --success-output immediate -E 'test(=routing_project_stamp::project_routing_binds_share_process_store_and_trusted_stamp)'
+//! cargo nextest run --locked -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all --success-output immediate -E 'test(=routing_project_stamp::project_routing_binds_share_process_store_and_trusted_stamp)'
 //! ```
 //! `CK_PREFRONTAL_ROUTING_BIN` may instead name an already-built routing binary.
 //! A real supervised core receives launches from a head in project A, creates

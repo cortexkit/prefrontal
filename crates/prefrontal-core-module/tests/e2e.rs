@@ -1,10 +1,10 @@
 //! Single-binary harness for the prefrontal-core-module end-to-end suite.
 //!
 //! Nextest applies the `core-module-e2e` serial group from `.config/nextest.toml`:
-//! `cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all`
+//! `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all`
 //!
 //! The libtest runner must be serialized explicitly:
-//! `cargo test -p prefrontal-core-module --test e2e -- --include-ignored --test-threads 1`
+//! `cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e -- --include-ignored --test-threads 1`
 
 #[path = "e2e/common/mod.rs"]
 mod common;

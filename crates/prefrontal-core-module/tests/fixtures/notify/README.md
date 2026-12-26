@@ -14,7 +14,7 @@ Tool texts, refusal messages and the reply sentences are the production strings.
 Regenerate from the worktree root with:
 
 ```sh
-UPDATE_NOTIFY_SAMPLES=1 cargo nextest run --locked -p prefrontal-core-module --lib --bins -E 'test(=notify::tests::captured_head_tool_samples)'
+UPDATE_NOTIFY_SAMPLES=1 cargo nextest run --locked -p prefrontal-core-module --features fault-seams,test-support --lib --bins -E 'test(=notify::tests::captured_head_tool_samples)'
 ```
 
 For a remote run, name `crates/prefrontal-core-module/tests/fixtures/notify/head-tool.json`

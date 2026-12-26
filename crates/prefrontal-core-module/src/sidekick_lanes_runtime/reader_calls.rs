@@ -30,7 +30,7 @@ impl ManagerRuntime {
             .await
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn register_sidekick_reader_for_test(&self, session: &str, root: PathBuf) -> impl Drop {
         let (binding, tools) = self.sidekick_tools.bind(
             session.to_string(),

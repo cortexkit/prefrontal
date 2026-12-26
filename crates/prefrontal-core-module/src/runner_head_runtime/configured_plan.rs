@@ -82,7 +82,7 @@ impl ManagerRuntime {
     }
 }
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::agent_configuration::test_support::use_plugin_fixture;

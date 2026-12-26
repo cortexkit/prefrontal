@@ -196,4 +196,4 @@ background tasks.
 ### Tests
 
 - `python3 script/tests/profile-core/test_profile_core.py` checks the profiler against a synthetic `sample` text: top threads, symbols and module totals, malformed trees, recursion, Linux perf parsing, and a symbol source that doesn't match.
-- `cargo nextest run -p prefrontal-core-module --lib --bins -E 'test(/stall_watchdog::/)'` checks the watchdog: waiting, waking and cancelled requests, the removed credentials, both cooldowns, how many captures are kept, and the CPU threshold.
+- `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --lib --bins -E 'test(/stall_watchdog::/)'` checks the watchdog: waiting, waking and cancelled requests, the removed credentials, both cooldowns, how many captures are kept, and the CPU threshold.

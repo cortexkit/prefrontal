@@ -4,7 +4,7 @@
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 pub(crate) mod ability_access_events;
 mod access_hints;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use ability_access_events::watch as watch_ability_access_hints_for_tests;
 mod agent_durables;

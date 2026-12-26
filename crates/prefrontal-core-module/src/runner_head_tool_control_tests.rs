@@ -717,7 +717,6 @@ fn restarted(f: Fixture) -> Fixture {
     }
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn stop_session_pauses_worker_records_all_outcomes_and_replays_after_restart() {
     use prefrontal_core::manager::{ManagerTaskStore, RecordTaskInput};
@@ -839,7 +838,6 @@ async fn stop_session_pauses_worker_records_all_outcomes_and_replays_after_resta
     module.shutdown().await;
 }
 
-#[cfg(feature = "test-support")]
 fn stop_samples(request: &impl Serialize, first: &Value, repeated: &Value) {
     use sha2::{Digest, Sha256};
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

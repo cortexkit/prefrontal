@@ -222,6 +222,6 @@ pub(super) async fn run(watch: Watch) -> HandlerOutcome {
     }
 }
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 #[path = "../plugin_access/configuration_watch_tests.rs"]
 mod tests;

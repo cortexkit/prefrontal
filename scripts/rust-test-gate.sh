@@ -1705,7 +1705,7 @@ python3 scripts/e2e-runner-config.py \"\$PWD/scripts/e2e-test-runner.sh\" x86_64
 export LLMR_REQUIRE_ACCEPTANCE=1
 cargo nextest --version
 PREFRONTAL_GATE_SIBLING_PREBUILD=\"subconscious:ck-subc:\$PWD/../subconscious,$gate_companion_sibling:$gate_companion_bin:\$AI_PROVIDER_QUOTA_REPO,striatum:ck-striatum:\$PWD/../striatum\" cargo --config \"\$TMPDIR/e2e-cargo-config.toml\" test -p prefrontal-test-support --lib -- --ignored --exact sibling_cache::tests::gate_prebuild_siblings --nocapture
-cargo --config \"\$TMPDIR/e2e-cargo-config.toml\" test --locked -p prefrontal-core-module --test e2e -- --ignored --exact manager_llm_runner_acceptance_e2e::gate_prebuild_pinned_broca --nocapture
+cargo --config \"\$TMPDIR/e2e-cargo-config.toml\" test --locked -p prefrontal-core-module --features fault-seams,test-support --test e2e -- --ignored --exact manager_llm_runner_acceptance_e2e::gate_prebuild_pinned_broca --nocapture
 $excluded_phase
 cargo nextest run --config \"\$TMPDIR/e2e-cargo-config.toml\" -p prefrontal-test-support --lib --no-fail-fast --status-level all --final-status-level all -E $(shell_words 'test(=sibling_cache::tests::git_failure_reports_stderr_for_missing_worktree_gitdir) | test(=tests::snapshot_git_command_trust_is_exact_and_does_not_persist)')
 cargo nextest list --config \"\$TMPDIR/e2e-cargo-config.toml\" $(shell_words "${lane_args[@]}") --run-ignored all -E $(shell_words "($e2e_filter) and not ($darwin_e2e_filter)") --message-format json > \"\$TMPDIR/e2e-list.json\"
@@ -1827,7 +1827,8 @@ for package in json.load(sys.stdin)["packages"]:
 INNER_CFG = re.compile(r"^\s*#!\[cfg\((.*)\)\]\s*$")
 
 for package, root in sorted(roots.items()):
-    files = sorted(root.rglob("*.rs"))
+    # tests/it runs in the integration lane, all of it on this machine.
+    files = sorted(path for path in root.rglob("*.rs") if root / "it" not in path.parents)
     gated_paths = []
     for path in files:
         attrs = []
@@ -1923,9 +1924,12 @@ for entry in json.load(sys.stdin)["packages"]:
             continue
         name = target["name"]
         e2e = name == "e2e" or name.endswith("_e2e")
-        if mode == "all" or (mode == "e2e" and e2e) or (mode == "non-e2e" and not e2e):
+        # The other programs of this package hold library tests and run in the library lanes.
+        library = package == "prefrontal-runtime-tests" and name != "it"
+        kind = "library" if library else "e2e" if e2e else "non-e2e"
+        if mode in ("all", kind):
             print(name)
-        elif mode not in ("all", "e2e", "non-e2e"):
+        elif mode not in ("library", "e2e", "non-e2e"):
             raise SystemExit("unknown mode: " + mode)
 ' "$package" "$mode" | sort -u
 }
@@ -1969,10 +1973,13 @@ collect_nextest_test_args() {
 
 append_package_args() {
   nextest_package_args=()
-  local package
+  local package core=0
   for package in "$@"; do
     nextest_package_args+=(-p "$package")
+    if [ "$package" = prefrontal-core-module ]; then core=1; fi
   done
+  # Its tests need both; without them the build stops with a message that says so.
+  if [ "$core" -eq 1 ]; then nextest_package_args+=(--features fault-seams,test-support); fi
 }
 
 # prefrontal-process is in both lists: its Linux-safe library tests run in the
@@ -1998,6 +2005,7 @@ integration_lane_packages=(
   prefrontal-core-store
   prefrontal-core
   prefrontal-core-module
+  prefrontal-runtime-tests
 )
 e2e_lane_packages=(
   prefrontal-core-module
@@ -2006,11 +2014,12 @@ e2e_lane_packages=(
 # Append the target selection of the library lanes for the given packages. The
 # tests of prefrontal-runtime-tests are prefrontal-core-module's library tests
 # that need its whole runtime: five programs in a package without a library.
+# Its sixth, `it`, holds the integration tests and runs in the integration lane.
 append_lib_target_args() {
   local package lib=0
   for package in "$@"; do
     if [ "$package" = prefrontal-runtime-tests ]; then
-      collect_nextest_test_args all "$package"
+      collect_nextest_test_args library "$package"
       if [ "${#nextest_test_args[@]}" -gt 0 ]; then lane_args+=("${nextest_test_args[@]}"); fi
     else
       lib=1
@@ -2088,7 +2097,7 @@ select_local_e2e_lane() {
   select_e2e_lane || return 1
   if [ "$gate_remote" -eq 1 ]; then
     package_is_in_scope prefrontal-core-module || return 1
-    lane_args=(-p prefrontal-core-module --test e2e -E "$darwin_e2e_filter")
+    lane_args=(-p prefrontal-core-module --features fault-seams,test-support --test e2e -E "$darwin_e2e_filter")
   else
     lane_args+=(-E "$e2e_filter")
   fi
@@ -2270,7 +2279,7 @@ run_ignored_e2e_tests() {
     prebuild_e2e_siblings "subconscious:ck-subc:$subc_source,$gate_companion_sibling:$gate_companion_bin:$AI_PROVIDER_QUOTA_REPO,striatum:ck-striatum:$striatum_source"
     if package_is_in_scope prefrontal-core-module; then
       run_bounded_lane "prebuild pinned Broca for acceptance" \
-        env LLMR_REQUIRE_ACCEPTANCE=1 "${gate_cargo_command[@]}" test --locked -p prefrontal-core-module --test e2e -- \
+        env LLMR_REQUIRE_ACCEPTANCE=1 "${gate_cargo_command[@]}" test --locked -p prefrontal-core-module --features fault-seams,test-support --test e2e -- \
         --ignored --exact manager_llm_runner_acceptance_e2e::gate_prebuild_pinned_broca --nocapture
     fi
     if [ "$gate_scope" = "full" ]; then
@@ -3004,11 +3013,12 @@ run_public_gate() {
   disable_phase_memoization "public runs cannot reuse trusted phase stamps"
   run_phase "cargo fmt --check" run_fmt_check
   if [ "$gate_scope" = "full" ] || [ "$gate_scope" = "scoped" ]; then
-    local filter package
+    local filter
     local -a targets=(--workspace)
     if [ "$gate_scope" = "scoped" ]; then
       targets=()
-      for package in "${scope_packages[@]}"; do targets+=(-p "$package"); done
+      append_package_args "${scope_packages[@]}"
+      targets=("${nextest_package_args[@]}")
     fi
     filter="$(python3 scripts/ci/public-tests.py filter)" || return 1
     run_phase "public nextest tests" run_scaled_bounded_lane "public nextest tests" 7 \

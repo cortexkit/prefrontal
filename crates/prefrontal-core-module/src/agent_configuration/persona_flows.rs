@@ -17,7 +17,7 @@ use super::{
     check_persona_ready, choices, persona, refusal, store_refusal, ChangeRequest, ManagerRuntime,
 };
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod tests;
 
 /// Another edit can commit between reading the revision and taking the head

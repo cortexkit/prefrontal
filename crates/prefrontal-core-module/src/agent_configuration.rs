@@ -34,9 +34,9 @@ pub use knowhow_bridge::{knowhow_refusal, KnowhowInventory};
 pub use plan::compose_persona_direct_tools;
 pub(crate) use plan::HeadPlanInput;
 use plugin_delivery::PluginUpdate;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod tests;
 
 pub const READ: &str = "agent.configuration";
@@ -453,7 +453,7 @@ impl ManagerRuntime {
             .persona
             .catalog_consumer()
             .map(|catalog| catalog.installed_packages());
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if installed.as_ref().is_none_or(|installed| {
             installed.pins().next().is_none()
                 && installed.flows().is_none_or(|flows| flows.is_empty())

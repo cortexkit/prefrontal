@@ -13,11 +13,11 @@ Entorhinal's v2 records byte for byte.
 does not rerun that client.
 
 To check the v3 core serving contract, run the
-[Rust parity test](../../crates/prefrontal-core-module/tests/it/fleet_contract_vectors.rs)
+[Rust parity test](../../crates/prefrontal-runtime-tests/tests/it/fleet_contract_vectors.rs)
 from the repository root:
 
 ```sh
-cargo nextest run --locked -p prefrontal-core-module --test it -E 'test(=fleet_contract_vectors::served_payload_matches_published_vectors)'
+cargo nextest run --locked -p prefrontal-runtime-tests --test it -E 'test(=fleet_contract_vectors::served_payload_matches_published_vectors)'
 ```
 
 The test exercises `FleetView::read`, compares rows and refusals to

@@ -13,7 +13,7 @@
 //! used to land.
 //!
 //! `#[ignore]` by default (builds subc-core in ../subconscious):
-//!   cargo test -p prefrontal-core-module --test e2e daemon_env_fence_e2e:: -- --ignored --nocapture
+//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e daemon_env_fence_e2e:: -- --ignored --nocapture
 
 use crate::common;
 

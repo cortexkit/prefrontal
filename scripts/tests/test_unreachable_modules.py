@@ -418,16 +418,20 @@ impl Store {
             f"{tests}/runtime_tests/runner/sends.rs": "",
             f"{tests}/runtime_tests/runner/placed.rs": "",
             f"{tests}/runtime_tests/area/other.rs": "",
+            f"{tests}/it/main.rs": "mod inbox;\n",
+            f"{tests}/it/inbox.rs": "",
+            f"{tests}/it/forgotten.rs": "",
         }
         shared = f"duplicate:{tests}/library/mod.rs  # one list of re-exports\n"
         refused = self.run_gate(files, shared)
         self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
         self.assertIn("no `mod` declaration", refused.stderr)
         self.assertIn(f"{tests}/runtime_tests/area/other.rs", refused.stderr)
-        for declared in ("runner.rs", "library/mod.rs", "sends.rs", "placed.rs"):
+        self.assertIn(f"{tests}/it/forgotten.rs", refused.stderr)
+        for declared in ("it/main.rs", "it/inbox.rs", "runner.rs", "library/mod.rs", "sends.rs", "placed.rs"):
             self.assertNotIn(declared, refused.stderr)
 
-        del files[f"{tests}/runtime_tests/area/other.rs"]
+        del files[f"{tests}/runtime_tests/area/other.rs"], files[f"{tests}/it/forgotten.rs"]
         accepted = self.run_gate(files, shared)
         self.assertEqual(accepted.returncode, 0, accepted.stdout + accepted.stderr)
         # A file with tests that two programs declare would run them twice.

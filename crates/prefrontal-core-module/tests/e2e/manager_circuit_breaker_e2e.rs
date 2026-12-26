@@ -6,7 +6,7 @@
 //! calls must NOT trip it.
 //!
 //! `#[ignore]` by default:
-//!   cargo test -p prefrontal-core-module --test e2e manager_circuit_breaker_e2e:: -- --ignored --test-threads=1
+//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e manager_circuit_breaker_e2e:: -- --ignored --test-threads=1
 
 use crate::manager_llm_runner_substrate_e2e::{
     init_git_project_at, llm_control, start_mason_rig, wait_for_llm_subscription,

@@ -251,7 +251,7 @@ impl Client<'_> {
             params: P,
         }
         let request = Request { method, params };
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(reply) = crate::agent_configuration::test_support::plugin_reply(
             &serde_json::to_value(&request).map_err(|_| refusal(UNAVAILABLE))?,
         ) {

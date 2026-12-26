@@ -12,6 +12,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = "prefrontal-core-module"
+# Every command that builds the library's tests names these; the other package always has them.
+LIBRARY_FEATURES = "fault-seams,test-support"
 TESTS = "prefrontal-runtime-tests"
 
 
@@ -27,8 +29,9 @@ def parse(tree):
 
 
 def resolve(package, root=ROOT):
+    features = ["--features", LIBRARY_FEATURES] if package == LIBRARY else []
     return parse(subprocess.check_output(
-        ["cargo", "tree", "--color=never", "--locked", "--package", package, "--edges", "normal,build,dev",
+        ["cargo", "tree", "--color=never", "--locked", "--package", package, *features, "--edges", "normal,build,dev",
          "--target", "all", "--prefix", "none", "--format", "{p}|{f}"], cwd=root, text=True))
 
 

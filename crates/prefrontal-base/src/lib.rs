@@ -3,6 +3,22 @@
 //! The work service, worker watching, checkout lifecycle, code programs and head tools of the
 //! Prefrontal runtime.
 
+/// Stops the build of a crate that lacks its own `test-support` feature while this crate has it,
+/// with a message that says what to do. The compiler would report missing trait methods instead.
+/// Without the feature here the macro does nothing.
+#[cfg(feature = "test-support")]
+#[macro_export]
+macro_rules! refuse_test_support_below {
+    ($message:literal) => {
+        compile_error!($message);
+    };
+}
+#[cfg(not(feature = "test-support"))]
+#[macro_export]
+macro_rules! refuse_test_support_below {
+    ($message:literal) => {};
+}
+
 pub mod activity_ledger;
 pub mod aft_direct;
 pub mod agent_details;

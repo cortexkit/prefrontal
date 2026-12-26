@@ -23,7 +23,7 @@ use tokio::time::Instant;
 use super::swe_head_rollout::template_flows;
 use super::{refusal, store_refusal, ManagerRuntime, RequestedChange};
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod tests;
 
 const RETRY_INITIAL: Duration = Duration::from_secs(1);

@@ -12,7 +12,7 @@
 //!
 //! `#[ignore]` by default (shells out to build subc-core in ../subconscious and
 //! binds loopback ports):
-//!   cargo test -p prefrontal-core-module --test e2e real_daemon_e2e:: -- --ignored --nocapture --test-threads=1
+//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e real_daemon_e2e:: -- --ignored --nocapture --test-threads=1
 
 use crate::common;
 

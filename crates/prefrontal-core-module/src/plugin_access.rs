@@ -297,7 +297,7 @@ impl Client<'_> {
 
     async fn call<T: DeserializeOwned>(&self, method: &str, params: Value) -> Result<T, String> {
         let request = json!({"method": method, "params": params});
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(reply) = crate::agent_configuration::test_support::plugin_reply(&request) {
             return decode(&reply?);
         }
@@ -339,9 +339,9 @@ fn decode<T: DeserializeOwned>(reply: &[u8]) -> Result<T, String> {
         .map_err(|error| error.to_string())
 }
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod knowhow_tests;
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod notice_tests;
 pub(crate) mod notices;
 mod request_notices;

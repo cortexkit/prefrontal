@@ -1,5 +1,10 @@
 //! Process startup after the doctor's deliberately minimal dispatch.
 
+#[cfg(all(test, not(all(feature = "fault-seams", feature = "test-support"))))]
+compile_error!(
+    "The tests of ck-prefrontal need two features. Run `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --lib --bins`."
+);
+
 use std::process::ExitCode;
 
 use super::*;

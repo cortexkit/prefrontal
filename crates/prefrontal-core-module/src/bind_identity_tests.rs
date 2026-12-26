@@ -511,7 +511,6 @@ async fn no_project_recording_tools_keep_their_session_validation() {
     module.shutdown().await;
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn no_project_sidekick_catalog_and_reader_use_the_stored_checkout() {
     use subc_client_rs::test_support::{FrameType, ModuleHarness};

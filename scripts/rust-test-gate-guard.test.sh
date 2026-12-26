@@ -567,18 +567,18 @@ for source in source_files:
         )
     )
 sources = sorted(path.stem for path in source_files if path.name not in nested_sources)
-if len(declared) != 24:
-    raise SystemExit(f"expected 24 declared e2e modules, found {len(declared)}")
+if len(declared) != 25:
+    raise SystemExit(f"expected 25 declared e2e modules, found {len(declared)}")
 if declared != sources:
     missing = sorted(set(sources) - set(declared))
     extra = sorted(set(declared) - set(sources))
     raise SystemExit(f"harness/source mismatch: missing={missing}, extra={extra}")
 source_text = "\n".join(path.read_text() for path in source_dir.glob("*_e2e.rs"))
 test_count = len(re.findall(r"#\[(?:tokio::)?test(?:\([^]]*\))?\]", source_text))
-if test_count != 160:
-    raise SystemExit(f"expected 160 tests across the e2e sources, found {test_count}")
+if test_count != 143:
+    raise SystemExit(f"expected 143 tests across the e2e sources, found {test_count}")
 PY
-echo "ok: consolidated e2e harness declares all 24 modules and 160 tests"
+echo "ok: consolidated e2e harness declares all 25 modules and 143 tests"
 
 python3 - "$timings_file" <<'PY' || fail "timing ledger contains invalid rows"
 import json

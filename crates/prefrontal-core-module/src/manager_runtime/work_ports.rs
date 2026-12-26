@@ -6,7 +6,7 @@ use subc_protocol::scope::ScopeStamp;
 
 impl ManagerRuntime {
     /// One reclaim tick, for the tests of the binary.
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn reclaim_worktrees_for_test(&self, now: i64) {
         self.worktree_runtime_reclaim_with_project_io(now).await;
     }

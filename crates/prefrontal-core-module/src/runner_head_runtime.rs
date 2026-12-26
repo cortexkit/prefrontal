@@ -23,7 +23,7 @@ use crate::flow_relay::{FlowScopeDirectory, HeadScope};
 use crate::manager_runtime::ManagerRuntime;
 
 mod agent_move;
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub use agent_move::check_move_providers;
 mod switch_harness;
 pub(crate) use agent_move::new_runner_session_id;

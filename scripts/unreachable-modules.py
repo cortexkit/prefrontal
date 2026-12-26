@@ -49,8 +49,8 @@ BINARY_CRATES = {
 }
 
 # Packages whose test programs share a module tree. Each file directly in the
-# package's tests/ folder is a program; every other one needs a `mod`, or its
-# tests silently never run.
+# package's tests/ folder is a program, and so is tests/it/main.rs; every other
+# one needs a `mod`, or its tests silently never run.
 TEST_PACKAGES = ("prefrontal-runtime-tests",)
 
 CRATE_ALIASES = {
@@ -255,7 +255,8 @@ def production_source(text: str) -> str:
 
 
 def is_test_program(path: Path) -> bool:
-    return path.parent in {ROOT / "crates" / package / "tests" for package in TEST_PACKAGES}
+    folders = {ROOT / "crates" / package / "tests" for package in TEST_PACKAGES}
+    return path.parent in folders or path in {folder / "it/main.rs" for folder in folders}
 
 
 def module_directory(path: Path) -> Path:

@@ -1,7 +1,6 @@
 use super::*;
 
 mod placed_packages;
-#[cfg(feature = "test-support")]
 mod plugin_inventory_tests;
 use prefrontal_base::{
     catalog_blob::{digest, BlobCache, CatalogWire},
@@ -260,7 +259,6 @@ fn response(outcome: HandlerOutcome) -> Value {
     }
 }
 
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn plugin_knowhow_search_and_fetch_follow_live_grants_without_a_plan_change() {
     use prefrontal_base::skill_inventory::{Delivery, Lookup};
@@ -470,23 +468,19 @@ async fn plugin_knowhow_search_and_fetch_follow_live_grants_without_a_plan_chang
         .unwrap());
 }
 
-#[cfg(feature = "test-support")]
 fn plugin_source(package: &str) -> Value {
     json!({"kind":"plugin_package", "package":package, "plugin_title": package})
 }
 
-#[cfg(feature = "test-support")]
 fn plugin_row(package: &str, id: &str, title: &str, guide: bool) -> Value {
     json!({"id":id,"name":"same-name","description":"Read the workspace", "title":title,
         "guide":guide,"source":plugin_source(package)})
 }
 
-#[cfg(feature = "test-support")]
 fn plugin_listing(skills: Vec<Value>) -> Value {
     json!({"result":{"revision":"manifest-1", "skills":skills,"unavailable_sources":[]}})
 }
 
-#[cfg(feature = "test-support")]
 fn plugin_file(package: &str, text: &str) -> Value {
     use sha2::{Digest, Sha256};
     json!({"result":{"source":plugin_source(package),"text":text,"size":text.len(),
@@ -494,7 +488,6 @@ fn plugin_file(package: &str, text: &str) -> Value {
 }
 
 /// Synthetic grants in the `plugin_access` reply format, checked against their sums.
-#[cfg(feature = "test-support")]
 fn sample_plugin_access() -> (Value, Value, Value) {
     use sha2::{Digest, Sha256};
     const SUMS: &str =
@@ -529,7 +522,6 @@ fn sample_plugin_access() -> (Value, Value, Value) {
 
 /// Service Connections' recorded `tool.catalog` exchange for a plugin tool
 /// read by a code program, checked against its sum.
-#[cfg(feature = "test-support")]
 fn plugin_codemode_v2_catalog() -> Value {
     use sha2::{Digest, Sha256};
     let bytes = include_bytes!(
@@ -546,7 +538,6 @@ fn plugin_codemode_v2_catalog() -> Value {
 
 /// A grant made after a search reaches the next search on both the head's
 /// scope and the recorded scope of a program it runs.
-#[cfg(feature = "test-support")]
 #[tokio::test]
 async fn two_plugin_grants_reach_knowhow_search_and_fetch_on_head_and_program_routes() {
     use prefrontal_core_module::agent_configuration::test_support::{
@@ -760,7 +751,6 @@ async fn two_plugin_grants_reach_knowhow_search_and_fetch_on_head_and_program_ro
 
 /// A knowhow outcome as JSON, a refusal included, so one run can report
 /// every route and operation that went wrong.
-#[cfg(feature = "test-support")]
 fn outcome_json(outcome: HandlerOutcome) -> Value {
     match outcome {
         HandlerOutcome::Response(bytes) => serde_json::from_slice(&bytes).unwrap(),

@@ -6,6 +6,13 @@
 //! outbound seam the manager logic will use to invoke host effects once it moves
 //! module-side).
 
+// Cargo builds the crates below with their test code for every test of this package, and this
+// library then has to have its own.
+#[cfg(not(any(test, feature = "test-support")))]
+prefrontal_base::refuse_test_support_below!(
+    "The tests of this package need two features. Run `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --lib --bins`."
+);
+
 pub use prefrontal_base::activity_ledger;
 pub mod ability_automations;
 pub mod ability_guides;

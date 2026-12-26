@@ -86,6 +86,7 @@ class QuickGate(unittest.TestCase):
         for index, name in enumerate(gate.GUARDS, 1):
             self.assertIn("--no-tests=fail", commands[index])
             self.assertEqual(commands[index][-1], f"test(/{name}$/)")
+            self.assertIn("fault-seams,test-support", commands[index])
         self.assertTrue(all(command[0] == "cargo" for command in commands))
 
     def test_touched_core_module_selects_compiled_module_including_path_override(self):
@@ -101,7 +102,8 @@ class QuickGate(unittest.TestCase):
                      gate.CORE + "src/test_runtime/runtime.rs", "crates/prefrontal-core-store/src/lib.rs"):
             self.assertTrue((ROOT / path).is_file(), path)
             selection = gate.plan(metadata(), [path, gate.RUNTIME + "tests/runtime_tests/runner.rs"])
-            self.assertIn({"package": gate.RUNTIME_PACKAGE, "target": "--tests"}, selection["targets"], path)
+            self.assertIn({"package": gate.RUNTIME_PACKAGE, "target": "--tests",
+                           "programs": sorted(gate.RUNTIME_PROGRAMS)}, selection["targets"], path)
         selection = gate.plan(metadata(), [gate.CORE + "tests/it/main.rs"])
         self.assertNotIn(gate.RUNTIME_PACKAGE, [target["package"] for target in selection["targets"]])
 
@@ -114,6 +116,7 @@ class QuickGate(unittest.TestCase):
             ("runtime_tests/agent_move/board.rs", "others"),
             ("manager_runtime/tests/tool_permission_tests.rs", "others"),
             ("push_redispatch/tests/user_notice_tests/say.rs", "others"),
+            ("it/inbox_gate.rs", "it"),
         ]:
             path = gate.RUNTIME + "tests/" + path
             self.assertTrue((ROOT / path).is_file(), path)

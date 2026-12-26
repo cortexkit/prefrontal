@@ -23,10 +23,14 @@ GROUND = "crates/prefrontal-ground/"
 RUNNERS = "crates/prefrontal-runners/"
 BASE = "crates/prefrontal-base/"
 CAMPAIGN = "crates/prefrontal-campaign/"
-# The core library's tests that need its whole runtime: five programs, no library.
+# Without these the library's test build stops with a message that names them.
+CORE_FEATURES = ("--features", "fault-seams,test-support")
+# The core library's tests that need its whole runtime: five programs, no library. A sixth,
+# `it`, holds its integration tests, which only a change of their own selects.
 RUNTIME_PACKAGE = "prefrontal-runtime-tests"
 RUNTIME = f"crates/{RUNTIME_PACKAGE}/"
 RUNTIME_AREAS = ("runner", "lifecycle", "spec_campaign", "consult_worktree")
+RUNTIME_PROGRAMS = {*RUNTIME_AREAS, "others"}
 SOURCE_PACKAGES = {
     "prefrontal-core-module": CORE,
     "prefrontal-ground": GROUND,
@@ -113,6 +117,8 @@ def runtime_programs(paths):
             programs.add("others")
         elif path.startswith(RUNTIME + "tests/manager_runtime/"):
             programs.add("runner")
+        elif path.startswith(RUNTIME + "tests/it/"):
+            programs.add("it")
         else:
             return []
     return sorted(programs)
@@ -146,10 +152,12 @@ def plan(metadata, paths):
         kinds = {kind for t in package["targets"] for kind in t["kind"]}
         target = {"package": package["name"],
                   "target": "--lib" if kinds & {"lib", "proc-macro"} else "--bins" if "bin" in kinds else "--tests"}
-        if package["name"] == RUNTIME_PACKAGE and not global_rust and not library_changed:
-            programs = runtime_programs([p for p in paths if p.startswith(RUNTIME)])
-            if programs:
-                target["programs"] = programs
+        if package["name"] == RUNTIME_PACKAGE:
+            changed = [p for p in paths if p.startswith(RUNTIME)]
+            programs = runtime_programs(changed)
+            if programs or not changed:
+                target["programs"] = sorted(
+                    RUNTIME_PROGRAMS.union(programs) if global_rust or library_changed else programs)
         source_package = SOURCE_PACKAGES.get(package["name"])
         if source_package and not global_rust and not whole_core:
             owners = core_modules(source_package)
@@ -187,14 +195,15 @@ def execute(selection):
         # already proves it builds. Library targets must still contain tests.
         no_tests = "--no-tests=warn" if target["target"] == "--bins" else "--no-tests=fail"
         selected = [flag for name in target.get("programs", ()) for flag in ("--test", name)] or [target["target"]]
-        command = ["cargo", "nextest", "run", "--locked", "-p", target["package"], *selected,
+        features = CORE_FEATURES if target["package"] == "prefrontal-core-module" else ()
+        command = ["cargo", "nextest", "run", "--locked", "-p", target["package"], *features, *selected,
                    "--no-fail-fast", no_tests]
         if target.get("filter"):
             command += ["-E", target["filter"]]
         run("unit " + target["package"], command)
     for name in GUARDS:
         run("guard " + name, ["cargo", "nextest", "run", "--locked", "-p",
-            "prefrontal-core-module", "--lib", "--no-tests=fail", "-E", f"test(/{name}$/)"])
+            "prefrontal-core-module", *CORE_FEATURES, "--lib", "--no-tests=fail", "-E", f"test(/{name}$/)"])
     if selection["migrations"]:
         # Run the portable schema/preservation tests before touching a copy of
         # the installed store. The native rehearsal is run by the caller on Mac.

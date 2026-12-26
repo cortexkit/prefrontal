@@ -30,16 +30,23 @@ path = "tests/consult_worktree.rs"
 name = "others"
 path = "tests/others.rs"
 
+# The library's integration tests, one module per former program.
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
 # The same dependencies with the same features as prefrontal-core-module's tests. With other
 # features Cargo would build everything below a second time for this package.
 # scripts/test-package-features.py compares the two.
 [dev-dependencies]
+async-nats = { workspace = true, default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
 async-trait = { workspace = true }
 base64 = { workspace = true }
 blake3 = { workspace = true }
 chrono = { workspace = true }
 cortexkit-bus-inmemory = { workspace = true }
 cortexkit-bus-naming = { workspace = true }
+cortexkit-bus-nats = { workspace = true }
 cortexkit-bus-trait = { workspace = true }
 cortexkit-claustrum-client = { workspace = true }
 cortexkit-presence = { workspace = true }
@@ -53,12 +60,15 @@ cortexkit-role-routing = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-tool-provider = { workspace = true, features = ["test-vectors"] }
 cortexkit-store-types = { workspace = true }
+ed25519-dalek = { workspace = true }
 futures-util = { workspace = true }
 glob = "0.3"
 image = { workspace = true }
 jsonschema = { version = "=0.58.6", default-features = false }
 libc = { workspace = true }
+minijinja = { workspace = true }
 prefrontal-base = { path = "../prefrontal-base", features = ["test-support"] }
+prefrontal-bus-rig = { path = "../prefrontal-bus-rig" }
 prefrontal-campaign = { path = "../prefrontal-campaign", features = ["test-support"] }
 prefrontal-core = { path = "../prefrontal-core" }
 prefrontal-core-module = { path = "../prefrontal-core-module", features = ["fault-seams", "test-support"] }
@@ -67,8 +77,10 @@ prefrontal-process = { path = "../prefrontal-process" }
 prefrontal-test-support = { path = "../prefrontal-test-support", features = ["test-support"] }
 quote = "1"
 rand_core = { workspace = true }
+regex = "1"
 rusqlite = { workspace = true }
 serde = { workspace = true }
+serde_jcs = "0.2"
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
 subc-client-rs = { workspace = true, features = ["test-support"] }

@@ -36,10 +36,9 @@ members = [
 [workspace.metadata.motor]
 warm-commands = [
     "cargo nextest run --workspace --no-run",
-    "cargo nextest run -p prefrontal-core-module --lib --bins --no-run",
+    "cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --lib --bins --no-run",
     "cargo nextest run -p prefrontal-runtime-tests --no-run",
     "cargo nextest run -p prefrontal-core-store --no-run",
-    "cargo nextest run -p prefrontal-core-module --test persona_material_contract --test it --no-run",
 ]
 
 # Test/dev binaries carry line-tables only: full debuginfo dominated macOS link

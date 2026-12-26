@@ -9,7 +9,7 @@
 //! daemon accepting every record. Cancelling the worker removes its scope.
 //!
 //! `#[ignore]` by default (builds subc-core in ../subconscious, binds loopback):
-//!   cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all -E 'test(scope_owner)'
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all -E 'test(scope_owner)'
 
 use crate::common;
 

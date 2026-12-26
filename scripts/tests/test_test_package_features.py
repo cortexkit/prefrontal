@@ -20,9 +20,10 @@ class TestPackageFeatures(unittest.TestCase):
             f'[workspace]\nresolver = "2"\nmembers = ["dep", "{gate.LIBRARY}", "{gate.TESTS}"]\n')
         manifests = {
             "dep": "[features]\nfixtures = []\n",
-            gate.LIBRARY: '[dependencies]\ndep = { path = "../dep" }\n\n'
+            gate.LIBRARY: '[features]\nfault-seams = []\ntest-support = []\n\n[dependencies]\ndep = { path = "../dep" }\n\n'
                           '[dev-dependencies]\ndep = { path = "../dep", features = ["fixtures"] }\n',
-            gate.TESTS: f'[dev-dependencies]\n{gate.LIBRARY} = {{ path = "../{gate.LIBRARY}" }}\n'
+            gate.TESTS: f'[dev-dependencies]\n{gate.LIBRARY} = {{ path = "../{gate.LIBRARY}", '
+                        'features = ["fault-seams", "test-support"] }\n'
                         f'dep = {{ path = "../dep", features = {json.dumps(features)} }}\n',
         }
         for name, body in manifests.items():

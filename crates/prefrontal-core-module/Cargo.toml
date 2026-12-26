@@ -42,17 +42,19 @@ path = "src/bin/heap_profile_smoke.rs"
 required-features = ["heap-profile"]
 test = false
 
+# These tests start ck-prefrontal and need what only its test build offers: the diagnostic
+# operations and stores in test scratch. Cargo builds a package's programs for all its tests
+# with the same features, so whoever runs them names the features:
+# cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test it
 [[test]]
-name = "role_check"
-path = "tests/role_check/main.rs"
+name = "it"
+path = "tests/it/main.rs"
+required-features = ["fault-seams", "test-support"]
 
 [[test]]
-name = "role_pinning"
-path = "tests/role_pinning/main.rs"
-
-[[test]]
-name = "role_migration_spec"
-path = "tests/role_migration_spec/main.rs"
+name = "e2e"
+path = "tests/e2e.rs"
+required-features = ["fault-seams", "test-support"]
 
 [build-dependencies]
 sha2 = { workspace = true }
@@ -98,7 +100,6 @@ cortexkit-agent-identity = { workspace = true }
 cortexkit-push-seal = { workspace = true }
 image = { workspace = true }
 cortexkit-persona = "=0.3.0"
-minijinja = { workspace = true }
 semver = { workspace = true }
 base64 = { workspace = true }
 blake3 = { workspace = true }
@@ -157,7 +158,6 @@ cortexkit-role-step-transform-provider = { workspace = true, features = ["test-v
 cortexkit-session-description = { workspace = true, features = ["test-vectors"] }
 subc-daemon = { workspace = true }
 subc-client-rs = { workspace = true, features = ["test-support"] }
-prefrontal-core-module = { path = ".", features = ["fault-seams", "test-support"] }
 cortexkit-bus-inmemory = { workspace = true }
 prefrontal-bus-rig = { path = "../prefrontal-bus-rig" }
 syn = { version = "2", features = ["full", "visit"] }
@@ -166,7 +166,6 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 prefrontal-test-support = { path = "../prefrontal-test-support", features = ["test-support"] }
 prefrontal-core-store = { path = "../prefrontal-core-store", features = ["fault-seams", "test-support"] }
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
-ed25519-dalek = { workspace = true }
 rusqlite = { workspace = true }
 cortexkit-role-tool-provider-conformance = { workspace = true }
 cortexkit-doctor-conformance = { workspace = true }

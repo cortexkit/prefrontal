@@ -246,7 +246,7 @@ impl ManagerRuntime {
         installed: &InstalledPackages,
         use_applied_defaults: bool,
     ) -> Result<Inventory, ErrorBody> {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(mut inventory) = super::test_support::inventory(lists) {
             inventory.catalog = self.catalog_skills(installed, lists);
             inventory.catalog_flow_provider = Some(State::NeedsSetup);

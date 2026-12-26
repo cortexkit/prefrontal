@@ -527,7 +527,11 @@ class RuntimeTestsPlan(unittest.TestCase):
         self.assertIn("--lib", remote[0][1].split())
         self.assertEqual(self.programs(remote[0][1]), self.PROGRAMS)
         lanes = dict(local_lanes(output))
-        self.assertNotIn("prefrontal-runtime-tests", lanes["default integration tests"])
+        # Its integration tests run once too, in the integration lane.
+        self.assertEqual(self.programs(lanes["default integration tests"]), ["it"])
+        for selection in (remote[0][1], lanes["default integration tests"], lanes["ignored e2e tests"]):
+            # Bash 3 puts a backslash before the comma when it prints a command.
+            self.assertIn("--features fault-seams,test-support", selection.replace("\\,", ","))
         # The tests that mean something only on macOS still run on this machine.
         self.assertIn("darwin-only test: prefrontal-runtime-tests\t", output)
         self.assertEqual(self.programs(lanes["Darwin-only library tests"]), self.PROGRAMS)
@@ -535,7 +539,8 @@ class RuntimeTestsPlan(unittest.TestCase):
 
     def test_the_programs_alone_ask_for_no_library(self):
         lanes = dict(local_lanes(plan(scope="prefrontal-runtime-tests", GATE_LOCAL="1")))
-        self.assertEqual(list(lanes), ["library tests"])
+        self.assertEqual(list(lanes), ["library tests", "default integration tests"])
+        self.assertEqual(self.programs(lanes["default integration tests"]), ["it"])
         self.assertNotIn("--lib", lanes["library tests"].split())
         self.assertEqual(self.programs(lanes["library tests"]), self.PROGRAMS)
 

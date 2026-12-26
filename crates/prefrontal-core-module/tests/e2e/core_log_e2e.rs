@@ -6,7 +6,7 @@
 //! observable on its stderr. Without the subscriber, the event is discarded.
 //!
 //! `#[ignore]` by default:
-//!   cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all core_log_e2e::
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all core_log_e2e::
 
 use std::time::{Duration, Instant};
 

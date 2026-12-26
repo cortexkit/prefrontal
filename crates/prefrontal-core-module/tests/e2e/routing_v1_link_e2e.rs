@@ -20,7 +20,7 @@
 //!
 //! The test uses `ck-striatum` from the sibling build cache. Override it with
 //! `CK_PREFRONTAL_ROUTING_BIN` when testing a specific executable:
-//!   cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all routing_v1_link_e2e::
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all routing_v1_link_e2e::
 
 use crate::common;
 

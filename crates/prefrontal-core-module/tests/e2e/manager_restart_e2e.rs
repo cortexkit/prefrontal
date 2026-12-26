@@ -11,7 +11,7 @@
 //! real process boundary.
 //!
 //! `#[ignore]` by default (builds subc-core in ../subconscious, binds loopback):
-//!   cargo test -p prefrontal-core-module --test e2e manager_restart_e2e:: -- --ignored --nocapture --test-threads=1
+//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e manager_restart_e2e:: -- --ignored --nocapture --test-threads=1
 
 use crate::common;
 

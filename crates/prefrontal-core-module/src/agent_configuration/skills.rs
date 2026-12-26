@@ -21,7 +21,7 @@ use crate::plugin_access::{Plugin, State};
 use crate::plugin_skills;
 
 pub(super) mod choices;
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod tests;
 pub(super) mod view;
 
@@ -239,7 +239,7 @@ fn packages_where(
                 })
             }),
     );
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     inputs.extend(super::test_support::skill_package_pins());
     let mut represented: BTreeSet<_> = inputs
         .iter()

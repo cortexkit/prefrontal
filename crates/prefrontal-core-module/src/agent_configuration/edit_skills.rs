@@ -15,7 +15,7 @@ use super::{
     RequestedDelivery,
 };
 
-#[cfg(all(test, feature = "test-support"))]
+#[cfg(test)]
 mod tests;
 
 pub(super) fn is_skill(change: &RequestedChange) -> bool {

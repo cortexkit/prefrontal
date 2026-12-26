@@ -14,7 +14,7 @@
 //! `sleep` child holding stderr, so every test here runs with both in place.
 //!
 //! `#[ignore]` by default:
-//!   cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all core_shutdown_e2e::
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all core_shutdown_e2e::
 
 use crate::common;
 

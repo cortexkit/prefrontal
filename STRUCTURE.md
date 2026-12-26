@@ -39,7 +39,7 @@ tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 - **Migration:** the next free number in `crates/prefrontal-core-store/migrations`, tested with a representative fixture database first.
 - **New code:** in the lowest crate that fits, from `prefrontal-ground` up: campaign code in `prefrontal-campaign`, and only runtime wiring in `prefrontal-core-module`.
 - **A test that needs the whole runtime** (`runtime()`): `crates/prefrontal-runtime-tests/tests/runtime_tests/`, by area. A base test across modules: `crates/prefrontal-base/src/cross_module_tests/`.
-- **Integration test:** a file in the crate's `it` test binary (for core, `crates/prefrontal-core-module/tests/it`) with a `mod` line in its `main.rs`. `scripts/test-binary-fold.py` refuses new standalone test binaries.
+- **Integration test:** a file in the crate's `it` test binary (for core, `crates/prefrontal-runtime-tests/tests/it`) with a `mod` line in its `main.rs`. `scripts/test-binary-fold.py` refuses new standalone test binaries.
 - **Specification:** a page in `docs/specs`, linked from `docs/README.md`.
 
 ## Conventions
