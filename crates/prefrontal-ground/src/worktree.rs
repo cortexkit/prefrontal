@@ -7393,9 +7393,8 @@ fn hydrate_task_worktree_recorded(
     let mut local = config.clone();
     prepare::exclude_worker_dependencies(worktree, &mut local);
     if remote_builds {
-        local
-            .hydrate_copy
-            .retain(|rel| rel != "target" && !rel.starts_with("target/"));
+        let copied = &mut local.hydrate_copy;
+        copied.retain(|rel| rel != "target" && !rel.starts_with("target/"));
     }
     let (hydrated, errors) = hydrate_worktree_with(
         &worktree.repo_root,
@@ -7403,8 +7402,7 @@ fn hydrate_task_worktree_recorded(
         Some(worktree),
         &local,
         before_remove,
-        // Bringing build output back runs nothing, so it doesn't matter here whether anybody
-        // has read the branch. Only a checkout with another worker's files brings its own.
+        // Copying build output runs nothing, so an unread branch gets it, too.
         !remote_builds && worktree.checkout_sha.is_none(),
         existing,
         listed,
