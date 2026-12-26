@@ -329,3 +329,32 @@ async fn a_get_started_before_the_watch_drops_cannot_restore_presence() {
     );
     assert_eq!(presence.segment("a", 100), None);
 }
+
+/// Connected Devices can start together with this program, or alone. Until Alfonso
+/// reports to it again, it knows of nobody, and a question must not go ahead for that.
+#[tokio::test(start_paused = true)]
+async fn an_unknown_location_or_a_lost_connection_holds_defaults_for_a_minute() {
+    let presence = Presence::default();
+    let update = |location| {
+        let watching = vec![];
+        presence.update(Summary { location, watching }, i64::MAX);
+    };
+    let second = Duration::from_secs(1);
+
+    presence.await_first_read();
+    update(Where::Unknown);
+    assert!(presence.holds_defaults_until_first_read());
+    update(Where::Computer);
+    assert!(!presence.holds_defaults_until_first_read());
+
+    presence.disconnected();
+    tokio::time::advance(FIRST_READ_LIMIT - second).await;
+    // A failed attempt to connect again doesn't start the minute anew.
+    presence.disconnected();
+    update(Where::Unknown);
+    assert!(presence.holds_defaults_until_first_read());
+    tokio::time::advance(second).await;
+    assert!(!presence.holds_defaults_until_first_read());
+    presence.disconnected();
+    assert!(!presence.holds_defaults_until_first_read());
+}

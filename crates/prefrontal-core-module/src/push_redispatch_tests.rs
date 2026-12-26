@@ -1403,6 +1403,7 @@ async fn a_full_page_of_cards_for_a_phone_that_is_gone_does_not_hide_a_later_car
 const HOUR_MS: i64 = 3_600_000;
 
 /// Approvals that names each card's state: `closed` ones are answered, the rest wait.
+/// Like the real one, it doesn't answer about a tool permission, which another module filed.
 struct CardStates {
     closed: &'static str,
 }
@@ -1425,6 +1426,12 @@ impl crate::consent_client::ConsentTransport for CardStates {
     ) -> Result<Value, subc_protocol::ErrorBody> {
         assert_eq!(body["method"], "consent.get");
         let id = &body["params"]["elicitation_id"];
+        if id.as_str().unwrap().starts_with("acc_") {
+            return Err(subc_protocol::ErrorBody::new(
+                "elicitation_not_owner",
+                "ask has no matching principal",
+            ));
+        }
         let state = if id == self.closed {
             "answered"
         } else {
@@ -1435,7 +1442,7 @@ impl crate::consent_client::ConsentTransport for CardStates {
 }
 
 /// Approvals gives up telling that a card closed after a day, so only Approvals
-/// itself knows whether an older one still waits.
+/// itself knows whether an older one still waits, and it tells only who filed the card.
 #[tokio::test]
 async fn only_a_card_that_still_waits_gets_a_late_first_alert() {
     let mut rig = rig("push-card-late", &[("phone-a", "iPhone")]).await;
@@ -1460,6 +1467,7 @@ async fn only_a_card_that_still_waits_gets_a_late_first_alert() {
             )
             .unwrap();
     };
+    record("acc_late_foreign", 27 * HOUR_MS, None);
     record("el_late_closed", 26 * HOUR_MS, None);
     record("el_late_open", 25 * HOUR_MS, None);
     record("el_late_expired", HOUR_MS, Some(now - 1));
@@ -1475,8 +1483,14 @@ async fn only_a_card_that_still_waits_gets_a_late_first_alert() {
     assert_eq!(rig.transport.take().len(), 1);
     let receipts = |id: &str| rig.manager.store.ask_push_receipts(id).unwrap().len();
     assert_eq!(
-        ["el_late_closed", "el_late_open", "el_late_expired"].map(receipts),
-        [0, 1, 0]
+        [
+            "acc_late_foreign",
+            "el_late_closed",
+            "el_late_open",
+            "el_late_expired"
+        ]
+        .map(receipts),
+        [0, 0, 1, 0]
     );
 }
 

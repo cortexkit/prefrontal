@@ -770,7 +770,7 @@ pub(crate) fn apply(
         if mode.as_deref() == Some("hub") {
             crate::room_hub::wakes::advance_below_floor(tx, room_id, after, hub_seq)?;
         }
-        super::hub_push::record(tx, room_id, before + 1, after, &record.origin_box)?;
+        super::hub_push::record(tx, record, before + 1, after, received_at)?;
     }
     tx.execute_batch("RELEASE hub_room_mutation")?;
     save_receipt(tx, record, hub_seq, "applied")?;

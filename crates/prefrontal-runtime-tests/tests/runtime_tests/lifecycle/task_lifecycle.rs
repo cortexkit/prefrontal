@@ -62651,8 +62651,8 @@ async fn quota_model_move_standalone_preserves_tip_dirt_demand_and_restart_recei
         "account_pool_exhausted",
         false,
     );
-    // What the first worker was told after its brief. The last message still waited for an
-    // account when the work moved on.
+    // What the first worker was told after its brief. The last message was queued behind a
+    // send that still waited for an account when the work moved on.
     let later = [
         "Only touch the parser.",
         "Keep the old flag.",
@@ -62664,30 +62664,28 @@ async fn quota_model_move_standalone_preserves_tip_dirt_demand_and_restart_recei
     rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
         .unwrap()
         .execute(
-            "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,question,asked_at,answered_at,answer)
-             VALUES('ask_before_move','parent_session','worker','bg_failed_retry','Which flag?',?1,?1,?2)",
+            "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,question,asked_at,answered_at,consumed_at,answer)
+             VALUES('ask_before_move','parent_session','worker','bg_failed_retry','Which flag?',?1,?1,?1,?2)",
             rusqlite::params![now_ms() - 2_000, later[1]],
         )
         .unwrap();
     rt.store
         .draft_worker_prompt("bg_failed_retry", "waiting", later[2], now_ms() - 1_000)
         .unwrap();
-    rt.store
-        .record_intent(
-            &RecordIntentInput {
-                effect_id: "waiting".into(),
-                task_id: Some("bg_failed_retry".into()),
-                effect_type: "prompt_session".into(),
-                target_session: None,
-                owner_provider: BROCA_SUBSTRATE_OWNER.into(),
-                intent_epoch: 0,
-                transport: None,
-                payload_json: "{}".into(),
-                reconcile_deadline: None,
-            },
-            now_ms(),
+    let queued = rt
+        .work
+        .task_lifecycle_prompt_op(
+            rt.owned_work_ports(),
+            json!({
+                "backgroundTaskId": "bg_failed_retry",
+                "prompt": later[2],
+                "idempotencyKey": "waiting",
+                "steerOnly": true,
+            }),
         )
+        .await
         .unwrap();
+    assert_eq!(queued["delivery"], "queued_slot", "{queued}");
     let task = rt.store.get_task("bg_failed_retry").unwrap().unwrap();
     rt.work
         .reconcile_mason_account_pause(rt.work_context().ports, &task, now_ms())

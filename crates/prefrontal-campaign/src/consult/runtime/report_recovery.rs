@@ -8,8 +8,9 @@
 //!
 //! A report that somebody deleted comes back at the next start as well: the file
 //! is theirs to delete, but for seven days a deleted file can't be told from one
-//! that was never put in place. One that is shorter than it was when it was
-//! announced counts as missing, too, because an interrupted write leaves that.
+//! that was never put in place. An empty file counts as missing, too. Any other
+//! file stays as it is, however short: a report gets its name only once it is
+//! finished, so somebody shortened it.
 
 use super::*;
 use prefrontal_core_store::{AnnouncedConsultReport, FailedSpecReport};
@@ -63,7 +64,7 @@ impl CampaignService {
         let path = prefrontal_core::stored_path::resolve_stored_path(&report.path);
         // A report that is there belongs to the ending that won. The folder existed
         // when the consult ended; if it is gone, its project was removed.
-        if report_is_whole(&path, report.bytes) || !path.parent().is_some_and(Path::is_dir) {
+        if report_is_there(&path) || !path.parent().is_some_and(Path::is_dir) {
             return true;
         }
         let consult_id = &report.consult_id;
@@ -81,14 +82,14 @@ impl CampaignService {
             .announced_report_folder(ports, &snapshot.consult, &path)
             .await;
         let target = folder.path.join(format!("consult-{consult_id}.md"));
-        if report_is_whole(&target, report.bytes) {
+        if report_is_there(&target) {
             return folder.answered;
         }
         let staged = report
             .staged
             .as_deref()
             .and_then(|folder| StagedConsultOutput::left_behind(&target, consult_id, folder))
-            .filter(|staged| report_is_whole(&staged.staged_path(), report.bytes));
+            .filter(|staged| staged_is_whole(&staged.staged_path(), report.bytes));
         let written = match staged {
             Some(staged) => staged.publish(),
             None => self.rebuild_consult_report(ports, &snapshot, &folder.path),
@@ -151,12 +152,12 @@ impl CampaignService {
             || published_consult_output_path(&consult.caller_directory, campaign_id),
             prefrontal_core::stored_path::resolve_stored_path,
         );
-        if report_is_whole(&path, report.bytes) {
+        if report_is_there(&path) {
             return true;
         }
         let folder = self.announced_report_folder(ports, consult, &path).await;
         let target = folder.path.join(format!("consult-{campaign_id}.md"));
-        if report_is_whole(&target, report.bytes) {
+        if report_is_there(&target) {
             return folder.answered;
         }
         let written = self.restore_spec_failure_report(ports, &snapshot, &folder.path);
@@ -166,8 +167,14 @@ impl CampaignService {
     }
 }
 
-/// Whether the report at `path` is there and no shorter than it was announced.
-fn report_is_whole(path: &Path, announced_bytes: Option<u64>) -> bool {
+/// Whether somebody can read a report at `path`, as it was written or edited since.
+fn report_is_there(path: &Path) -> bool {
+    staged_is_whole(path, None)
+}
+
+/// Whether the staged report at `path` is there and no shorter than it was announced.
+/// Nobody edits a staged report, so a shorter one is an interrupted write.
+fn staged_is_whole(path: &Path, announced_bytes: Option<u64>) -> bool {
     std::fs::metadata(path)
         .is_ok_and(|file| file.is_file() && file.len() >= announced_bytes.unwrap_or(1))
 }

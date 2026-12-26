@@ -96,6 +96,7 @@ fn post(author: RoomIdentity, reply_to_seq: Option<i64>) -> HubRoomPayload {
         verified: Vec::new(),
         via_flow: None,
         reply_event_id: None,
+        writer_sends_alerts: true,
     }
 }
 

@@ -1514,20 +1514,25 @@ async fn a_report_that_could_not_be_published_is_tried_again_until_it_is() {
     assert_eq!(rt.campaign.consult.recovery_deadline(clock.now_ms()), None);
 }
 
-/// A start also completes a report that was cut short, and finds one whose notice
-/// has the path only in the payload it renders from, as older versions wrote it.
+/// A start rebuilds an empty report, and finds one whose notice has the path only in
+/// the payload it renders from, as older versions wrote it. A report that somebody
+/// shortened is theirs and stays.
 #[tokio::test]
-async fn a_start_repairs_a_short_report_and_one_from_an_older_version() {
+async fn a_start_repairs_an_empty_report_and_keeps_a_shortened_one() {
     use prefrontal_campaign::consult::runtime::published_consult_output_path;
 
     let rt = runtime();
     rt.store.register_inbox_test_heads_for_parents().unwrap();
     rt.campaign.consult.use_manual_drives_for_test();
-    let (short, older) = ("ct-report-short", "ct-report-older");
+    let (empty, older) = ("ct-report-empty", "ct-report-older");
+    let (short, short_spec) = ("ct-report-short", "ct_report_short_spec");
     let project = rt.core_ctx.project_root.to_string_lossy().into_owned();
     let report = |id: &str| published_consult_output_path(&project, id);
-    for id in [short, older] {
+    seed_merging_campaign(&rt, short_spec);
+    for id in [empty, older, short] {
         create_runtime_consult(&rt, id, &[]);
+    }
+    for id in [empty, older, short, short_spec] {
         let reply = rt
             .campaign
             .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId": id}))
@@ -1535,7 +1540,10 @@ async fn a_start_repairs_a_short_report_and_one_from_an_older_version() {
             .unwrap();
         assert_eq!(reply["state"], "canceled", "{id}: {reply}");
     }
-    std::fs::write(report(short), "# Cons").unwrap();
+    std::fs::write(report(empty), "").unwrap();
+    for id in [short, short_spec] {
+        std::fs::write(report(id), "# Still open").unwrap();
+    }
     std::fs::remove_file(report(older)).unwrap();
     let rewritten = rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
         .unwrap()
@@ -1553,7 +1561,10 @@ async fn a_start_repairs_a_short_report_and_one_from_an_older_version() {
     rt.campaign
         .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
         .await;
-    for id in [short, older] {
+    for id in [short, short_spec] {
+        assert_eq!(std::fs::read_to_string(report(id)).unwrap(), "# Still open");
+    }
+    for id in [empty, older] {
         let rebuilt = std::fs::read_to_string(report(id)).unwrap();
         assert!(
             rebuilt.contains(id) && rebuilt.contains("canceled"),

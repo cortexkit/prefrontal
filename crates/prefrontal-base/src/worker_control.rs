@@ -36,6 +36,9 @@ pub enum Refusal {
     Finished,
     Unsupported,
     Busy,
+    /// Core left the worker detached, for example after a crash of its host. Only its
+    /// Fonso can continue it, so trying again doesn't help.
+    Parked,
     InvalidParams,
     CampaignHeld,
     CampaignWorker,
@@ -64,6 +67,8 @@ pub struct ControlState {
     /// Core holds the worker until a model account is free, and then continues it. A
     /// pause makes that hold the user's own, so it isn't a repeat of an earlier pause.
     automatic_hold: bool,
+    /// Core left the worker detached and nobody paused it.
+    parked: bool,
     busy: bool,
     runnable: bool,
     can_pause: bool,
@@ -103,6 +108,7 @@ impl ControlState {
                 Err(Refusal::Busy)
             }
             Resume if self.campaign_held => Err(Refusal::CampaignHeld),
+            Resume if self.parked => Err(Refusal::Parked),
             Resume if self.state != State::Paused => Err(Refusal::Busy),
             _ => Ok(Admission::Change),
         }
@@ -129,6 +135,7 @@ impl WorkService {
             .ok_or(Refusal::NotFound)?;
         let task_state = task.task_state.as_deref().unwrap_or(&task.status_snapshot);
         let runnable = task_state == "running";
+        let mut parked = false;
         let state = if task_state == "cancelled" {
             State::Cancelled
         } else if task.finalized_at.is_some()
@@ -142,6 +149,9 @@ impl WorkService {
             } else {
                 State::Paused
             }
+        } else if matches!(task_state, "detached_running" | "detached_pending") {
+            parked = true;
+            State::Paused
         } else {
             State::Running
         };
@@ -172,6 +182,7 @@ impl WorkService {
             campaign,
             campaign_held,
             automatic_hold,
+            parked,
             busy,
             runnable,
             can_pause,

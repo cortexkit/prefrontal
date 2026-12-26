@@ -104,6 +104,7 @@ fn post(seq: u64, days_ago: i64, text: &str) -> (HubRoomDelivery, HubRoomOpen) {
         verified: Vec::new(),
         via_flow: None,
         reply_event_id: None,
+        writer_sends_alerts: true,
     };
     record(seq, days_ago, payload)
 }

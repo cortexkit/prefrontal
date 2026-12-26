@@ -361,6 +361,7 @@ fn a_reply_loads_its_parent_under_the_number_here() {
             verified: vec![],
             via_flow: None,
             reply_event_id: parent,
+            writer_sends_alerts: true,
         },
         reseed: None,
     };

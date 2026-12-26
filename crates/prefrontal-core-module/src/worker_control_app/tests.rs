@@ -332,6 +332,37 @@ async fn worker_control_vectors_match_serving_handler() {
     write_or_compare(recorder.vectors);
 }
 
+/// A crash of its host leaves a worker parked. The Work page shows it as paused, so its
+/// controls have to say the same, and a resume must not ask the app to try again.
+#[tokio::test]
+async fn a_parked_worker_is_paused_and_only_its_fonso_can_resume_it() {
+    let (handler, _root) = crate::bind_identity_tests::initialized_handler_at();
+    let state = handler.state().unwrap();
+    fixture(&state);
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let route = bind(&mut module, 943, Principal::Direct).await;
+    let mut recorder = Recorder {
+        module: &mut module,
+        route,
+        vectors: BTreeMap::new(),
+    };
+    for status in ["detached_running", "detached_pending"] {
+        let id = format!("bg_{status}");
+        seed(&state, &id, "broca", status, true, None);
+        assert_eq!(
+            recorder.read(None, &id).await,
+            json!({"worker":id,"state":"paused","actions":["cancel"]})
+        );
+        let refused = recorder.control(None, &id, "resume").await;
+        assert_eq!(refused["code"], "worker_busy", "{refused}");
+        assert_eq!(
+            refused["message"],
+            "Only its Fonso can start this worker again. Ask it in its chat."
+        );
+        assert!(refused["detail"].is_null(), "{refused}");
+    }
+}
+
 async fn assert_shown_as_operator_paused(state: &Arc<CoreState>) {
     let head = crate::RouteContext::from_project_stamp(
         state.manager.core_ctx.project_root.clone(),

@@ -32,9 +32,13 @@ const DUE_BATCH: usize = 64;
 /// closed after a day, so an older card counts as open only when it says so.
 const CARD_WINDOW_MS: i64 = 24 * 60 * 60_000;
 
-/// How long the first alert of a card stays owed. Nobody was told about such a
-/// card, so a day offline must not end its alert. A week bounds the search, and
-/// a card that waited longer is found in the app.
+/// How long the first alert of a card stays owed. Within the first day every card
+/// rings. After that only Approvals knows whether a card still waits, and it tells
+/// Prefrontal only about the cards that Prefrontal filed itself: `package`,
+/// `consent` and its own `flow_install` cards. Those ring for up to a week, so a day
+/// offline doesn't end their alert. Every other card, such as one that Automations,
+/// the vault or a plugin filed, and every tool permission (`acc_` ids) no longer
+/// rings after a day; the person finds it in the app.
 const OWED_CARD_WINDOW_MS: i64 = 7 * CARD_WINDOW_MS;
 
 /// How long recovery waits before rechecking an ask or a card kept off the phone.
@@ -330,8 +334,10 @@ impl ManagerRuntime {
     }
 
     /// Whether Approvals says that the card still waits, or `None` when it can't
-    /// be asked. It names only the cards that Prefrontal filed. Any other one
-    /// stays unconfirmed, and the person finds it in the app.
+    /// be asked. It answers only about the cards that Prefrontal filed; any other
+    /// one counts as closed here, as `OWED_CARD_WINDOW_MS` explains. The module that
+    /// runs a tool files its permission question, never Prefrontal, so the states of
+    /// those questions (`pending:user`) don't come up.
     async fn approvals_still_has_open(
         &self,
         notice: &crate::session_notice::Notice,

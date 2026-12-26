@@ -2943,6 +2943,9 @@ impl ManagerTaskStore for AlfonsoCoreStore {
                 ],
             )?;
             if changed == 1 {
+                if let Some(message_key) = &update.queued_prompt {
+                    crate::worker_prompt::accept_draft(&tx, background_task_id, message_key)?;
+                }
                 if update.task_state.as_deref() == Some("starting") {
                     crate::attribution::jobs::start_worker(&tx, background_task_id, now)?;
                 }

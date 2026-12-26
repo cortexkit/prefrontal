@@ -200,6 +200,7 @@ fn post(room_id: &str) -> HubRoomRecord {
             lane: Some(BoardLane::Status),
             via_flow: None,
             reply_event_id: None,
+            writer_sends_alerts: true,
             input: RoomPostInput {
                 text: "plaintext sentinel never enters the hub".into(),
                 reply_to_seq: None,

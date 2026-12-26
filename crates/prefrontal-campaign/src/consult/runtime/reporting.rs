@@ -1658,7 +1658,15 @@ impl StagedConsultOutput {
             )
             .map_err(|error| format!("publish consult diagnostics: {error}"))?;
         }
-        std::fs::rename(self.staged_path(), &self.output_path).map_err(|error| {
+        // Without this, losing power right after the rename can leave an empty or
+        // half report under its final name, and recovery keeps a file that isn't empty.
+        let staged = self.staged_path();
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)
+            .and_then(|file| file.sync_all())
+            .map_err(|error| format!("sync {}: {error}", staged.display()))?;
+        std::fs::rename(&staged, &self.output_path).map_err(|error| {
             format!(
                 "publish consult output {}: {error}",
                 self.output_path.display()

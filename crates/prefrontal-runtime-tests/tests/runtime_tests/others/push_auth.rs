@@ -1285,6 +1285,7 @@ async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_rest
             verified: vec![],
             via_flow: None,
             reply_event_id: None,
+            writer_sends_alerts: true,
         },
     );
     // The computer that created the room isn't needed any more.
@@ -1323,7 +1324,8 @@ async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_rest
 /// A shared-room post that names the person is queued on the computer that wrote
 /// it, in the transaction that applies it, and pushed once. The hub delivering the
 /// same record again queues nothing and sends nothing more. A post that comes back
-/// from the hub more than an hour after it was written alerts nobody.
+/// from the hub more than an hour after it was written, because its computer was
+/// offline, alerts as well: only then can anybody read it.
 #[tokio::test(flavor = "multi_thread")]
 async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
     use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind, RoomPostInput};
@@ -1399,6 +1401,7 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
         verified: vec![],
         via_flow: None,
         reply_event_id: None,
+        writer_sends_alerts: true,
     };
     assert_eq!(deliver(2, A, NOW + 9_000, post()), HubIntake::Applied);
     assert_eq!(
@@ -1450,6 +1453,6 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
     crate::bus::dispatch_hub_pushes(&a, &manager, late)
         .await
         .unwrap();
-    assert_eq!(capture.0.lock().unwrap().len(), 1);
+    assert_eq!(capture.0.lock().unwrap().len(), 2);
     assert!(a.hub_room_push_intents(32).unwrap().is_empty());
 }

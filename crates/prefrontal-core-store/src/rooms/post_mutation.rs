@@ -155,6 +155,7 @@ impl AlfonsoCoreStore {
                     verified: verified.to_vec(),
                     via_flow: None,
                     reply_event_id: hub_apply::target::event_id(tx, room_id, input.reply_to_seq)?,
+                    writer_sends_alerts: true,
                 };
                 let event_id =
                     pending::reserve(tx, room_id, origin, at, payload, mode == "seeding")?;

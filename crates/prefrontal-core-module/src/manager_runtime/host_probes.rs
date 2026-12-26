@@ -28,7 +28,8 @@ impl ManagerRuntime {
     /// How long a question whose time is up still waits because the person is at a computer
     /// and can answer it, or `None` when nobody is there. macOS says how long keyboard and
     /// mouse have rested, so there it waits until the person leaves. Elsewhere only Alfonso
-    /// knows, and its report counts for a limited time. After a start that report is waited for.
+    /// knows, and its report counts for a limited time. After a start or a lost connection that
+    /// report is waited for.
     pub(crate) async fn elapsed_ask_hold_ms(&self, now: i64) -> Option<i64> {
         match read_local_idle_seconds().await {
             Some(idle) => (idle < PRESENCE_HOLD_SECONDS).then_some(i64::MAX),

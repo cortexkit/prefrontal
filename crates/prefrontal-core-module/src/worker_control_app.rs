@@ -143,6 +143,10 @@ fn refusal_outcome(refusal: Refusal) -> HandlerOutcome {
             "campaign_worker",
             "This worker is one step of a larger plan. Its Fonso can pause or stop the whole plan.",
         ),
+        Refusal::Parked => (
+            "worker_busy",
+            "Only its Fonso can start this worker again. Ask it in its chat.",
+        ),
         Refusal::Busy => {
             return HandlerOutcome::ErrorWithDetail {
                 code: "worker_busy".into(),

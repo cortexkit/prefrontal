@@ -29,7 +29,7 @@ pub struct WorkerAnswer {
 }
 
 /// Counts a drafted prompt as sent. Whoever records the send under `message_key`, or
-/// queues it for a paused worker, calls this in the same transaction, so the text and
+/// queues it in the task or for a paused worker, calls this in the same transaction, so the text and
 /// the send exist together or not at all.
 pub(crate) fn accept_draft(
     conn: &rusqlite::Connection,

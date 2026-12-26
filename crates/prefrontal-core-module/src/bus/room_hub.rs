@@ -440,7 +440,7 @@ pub(super) async fn recover_pushes(
 }
 
 /// Send the queued room-mention pushes: every local room's, and those of the
-/// shared-room posts that this computer wrote. The store queues them in the transaction
+/// shared-room posts that this computer has to alert about. The store queues them in the transaction
 /// that commits the post, so this is the only place a mention push starts.
 /// `recover_pushes` runs this whenever a commit writes the queue, and on a
 /// backstop timer.

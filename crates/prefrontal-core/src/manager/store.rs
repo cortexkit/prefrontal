@@ -1142,6 +1142,9 @@ pub struct TaskStateUpdate {
     pub started_at: Option<i64>,
     pub completed_at: Option<i64>,
     pub finalized_at: Option<i64>,
+    /// The key of a drafted prompt that `progress_json` queues with this write. The draft
+    /// counts as sent in the same transaction.
+    pub queued_prompt: Option<String>,
 }
 
 /// The parent-context columns a steer/resume/follow-up refreshes (so a later wake targets the most

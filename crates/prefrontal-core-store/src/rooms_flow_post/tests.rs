@@ -533,6 +533,7 @@ fn an_older_build_reads_a_flow_post_as_an_ordinary_one() {
     let wire = serde_json::to_string(&record).unwrap();
     assert!(wire
         .contains(r#""via_flow":{"flow_id":"flow-x","version":7,"mentions":["agent_mentioned"]}"#));
+    assert!(wire.contains(r#""writer_sends_alerts":true"#));
     let OlderPayload::Post {
         author: seat,
         author_agent_id,

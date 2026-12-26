@@ -8,33 +8,44 @@
 //! Local rooms write the intent when the post is appended. A shared room's
 //! posts are written by the hub apply path instead, and only on the computer
 //! that wrote the post, so one phone gets one push for a post every computer
-//! applies, and the computer that must send it is running. An older version sends
-//! it from the computer that created the room; both pushes carry the same id, so
-//! the phone shows one. The row is keyed by room and sequence, so a repeated
-//! commit or a hub re-delivery can never queue a second push for the same post.
+//! applies, and the computer that must send it is running. A computer with an
+//! older version leaves the push to the computer that created the room, so that
+//! one sends it for every post whose record doesn't say that its writer does. If
+//! both send, the pushes carry the same id and the phone shows one. The row is
+//! keyed by room and sequence, so a repeated commit or a hub re-delivery can
+//! never queue a second push for the same post.
 
 use super::*;
+use crate::room_hub::{HubRoomPayload, HubRoomRecord};
 
 const MAX_AGE_MS: i64 = 60 * 60 * 1000;
 const MIN_RETRY_MS: i64 = 30 * 1000;
 const MAX_RETRY_MS: i64 = 5 * 60 * 1000;
 
-/// Queue the pushes for events that a hub record of `writer` appended, only on
-/// that computer. They age from when they were written: after a time offline the
-/// record can come back from the hub much later.
+/// Queue the pushes for the events `first` to `last` that a hub record appended,
+/// if this computer has to send them.
 pub(super) fn record(
     tx: &Connection,
-    room: &str,
+    record: &HubRoomRecord,
     first: i64,
     last: i64,
-    writer: &str,
+    received_at: i64,
 ) -> rusqlite::Result<()> {
-    let wrote: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM room_hub_store WHERE singleton=1 AND box_id=?1)",
-        [writer],
+    let room = record.room_id.as_str();
+    let writer_leaves_it = matches!(
+        &record.payload,
+        HubRoomPayload::Post {
+            writer_sends_alerts: false,
+            ..
+        }
+    );
+    let sends: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM room_hub_store WHERE singleton=1 AND (box_id=?1
+            OR (?2 AND box_id=(SELECT hub_origin_box FROM rooms WHERE room_id=?3))))",
+        params![record.origin_box, writer_leaves_it, room],
         |row| row.get(0),
     )?;
-    if !wrote {
+    if !sends {
         return Ok(());
     }
     let mut stmt = tx.prepare_cached(
@@ -47,10 +58,21 @@ pub(super) fn record(
     if events.is_empty() {
         return Ok(());
     }
+    // A post written without a connection reaches everybody only when it comes back
+    // from the hub, so its push ages from then. An invitation to speak ages from when
+    // it was given, and so do the old posts that a repair or a new hub sends again.
+    let first_arrival = matches!(record.payload, HubRoomPayload::Post { .. })
+        && record.reseed.is_none()
+        && !crate::room_hub::repair::active(tx, room)?;
     let person = room_person_mention_names(tx, room)?;
     for event in events {
         if pushes_person(tx, room, event.seq, event.kind, &event.author, &event.body)? {
-            insert(tx, room, &event, &person, event.created_at)?;
+            let since = if first_arrival {
+                received_at
+            } else {
+                event.created_at
+            };
+            insert(tx, room, &event, &person, since)?;
         }
     }
     Ok(())
@@ -308,5 +330,134 @@ mod tests {
             queued[0].2["events"][0]["body"]["text"],
             "@User the notice is out"
         );
+    }
+
+    const HERE: &str = "00000000000000000000000000000001";
+    const ELSEWHERE: &str = "00000000000000000000000000000002";
+    const SHARED: &str = "rm_shared_mentions";
+    const HOUR: i64 = 60 * 60 * 1000;
+    const NOW: i64 = 1_800_000_000_000;
+
+    /// A store of the computer `HERE`, with a shared channel that `HERE` created.
+    fn shared_room() -> (AlfonsoCoreStore, std::path::PathBuf) {
+        let (store, path) = super::super::tests::presence_test_store("shared-mention-intent");
+        store.adopt_daemon_machine_id(HERE, 1).unwrap();
+        store.hub_room_box_id(1).unwrap();
+        let mut input = CreateRoomInput::meeting("Shared mentions", vec![]);
+        input.mode = RoomKind::Channel;
+        let create = HubRoomPayload::State {
+            command: Box::new(crate::room_hub::HubRoomCommand::Create {
+                chair: RoomIdentity::new("opencode", "mention-owner"),
+                input,
+                operator: None,
+            }),
+        };
+        receive(&store, 1, HERE, NOW - 24 * HOUR, create);
+        (store, path)
+    }
+
+    /// Apply the hub's record `seq`, written by `writer` at `created_at`, at `NOW`.
+    fn receive(
+        store: &AlfonsoCoreStore,
+        seq: u64,
+        writer: &str,
+        created_at: i64,
+        payload: HubRoomPayload,
+    ) {
+        use crate::room_hub::{
+            hub_room_event_id, hub_room_subject, HubIntake, HubRoomDelivery, HubRoomOpen,
+        };
+        let record = HubRoomRecord {
+            event_id: hub_room_event_id(SHARED, writer, "l", &seq.to_string()),
+            room_id: SHARED.into(),
+            origin_box: writer.into(),
+            created_at,
+            payload,
+            reseed: None,
+        };
+        let delivery = HubRoomDelivery {
+            stream_seq: seq,
+            subject: hub_room_subject(SHARED).unwrap(),
+            wire: vec![],
+        };
+        let opened = HubRoomOpen::Opened(record.clear(1, seq - 1), Box::new(record));
+        assert_eq!(
+            store.hub_room_intake(&delivery, &opened, NOW).unwrap(),
+            HubIntake::Applied
+        );
+    }
+
+    fn mention(writer_sends_alerts: bool) -> HubRoomPayload {
+        HubRoomPayload::Post {
+            author: RoomIdentity::new("opencode", "mention-owner"),
+            author_agent_id: None,
+            input: RoomPostInput {
+                text: "@User can you look at this?".into(),
+                reply_to_seq: None,
+                lease_generation: None,
+                send_id: None,
+                now: None,
+            },
+            operator: None,
+            urgent: false,
+            deliver: None,
+            lane: None,
+            verified: vec![],
+            via_flow: None,
+            reply_event_id: None,
+            writer_sends_alerts,
+        }
+    }
+
+    /// Without the member that says so, nobody knows that the writing computer sends
+    /// the push, so the computer that created the room does.
+    #[test]
+    fn a_mention_from_an_older_version_is_queued_where_the_room_was_created() {
+        let (store, _path) = shared_room();
+        receive(&store, 2, ELSEWHERE, NOW - 10_000, mention(true));
+        assert!(store.hub_room_push_intents(32).unwrap().is_empty());
+
+        assert!(!serde_json::to_string(&mention(false))
+            .unwrap()
+            .contains("writer_sends_alerts"));
+        receive(&store, 3, ELSEWHERE, NOW - 5_000, mention(false));
+        assert_eq!(store.hub_room_push_intents(32).unwrap().len(), 1);
+    }
+
+    /// The hour of a push counts from when its post reached the others. A repair
+    /// brings old posts back, and those must not ring again.
+    #[test]
+    fn a_mention_written_offline_ages_from_its_arrival_but_a_repaired_one_does_not() {
+        let (store, _path) = shared_room();
+        receive(&store, 2, HERE, NOW - 2 * HOUR, mention(true));
+        let expiries = |store: &AlfonsoCoreStore| {
+            let due = store.hub_room_push_intents_due(32, NOW).unwrap();
+            due.iter().map(|intent| intent.3).collect::<Vec<_>>()
+        };
+        assert_eq!(expiries(&store), [NOW + HOUR]);
+
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "INSERT INTO room_hub_repair(room_id,title,origin_box,generation,active)
+                     VALUES (?1,'Shared mentions',?2,1,1)",
+                    params![SHARED, HERE],
+                )?;
+                let tx = conn.unchecked_transaction()?;
+                let again = HubRoomRecord {
+                    event_id: "again".into(),
+                    room_id: SHARED.into(),
+                    origin_box: HERE.into(),
+                    created_at: NOW - 2 * HOUR,
+                    payload: mention(true),
+                    reseed: None,
+                };
+                tx.execute("DELETE FROM room_hub_push_intent", [])?;
+                let head = head_seq(&tx, SHARED)?;
+                record(&tx, &again, head, head, NOW)?;
+                tx.commit()
+            })
+            .unwrap();
+        assert_eq!(expiries(&store), [NOW - HOUR]);
     }
 }

@@ -17,6 +17,8 @@ struct Cursor {
     settled: Vec<Settlement>,
     completed: Arc<Mutex<Vec<String>>>,
     raw_headers: async_nats::HeaderMap,
+    delivery_count: u64,
+    published_at_ms: Option<i64>,
 }
 impl Cursor {
     fn new(messages: Vec<(Message, Vec<u8>)>, completed: Arc<Mutex<Vec<String>>>) -> Self {
@@ -26,6 +28,8 @@ impl Cursor {
             settled: Vec::new(),
             completed,
             raw_headers: Default::default(),
+            delivery_count: 1,
+            published_at_ms: None,
         }
     }
     fn settle(&mut self, value: Settlement) {
@@ -42,7 +46,7 @@ impl StreamCursor for Cursor {
             StreamDelivery {
                 message,
                 stream_seq: 1,
-                delivery_count: 1,
+                delivery_count: self.delivery_count,
             }
         }))
     }
@@ -70,6 +74,10 @@ impl EventCursor for Cursor {
 
     fn single_header(&self, name: &str) -> Option<&str> {
         crate::bus::event_cursor::single_nats_header(&self.raw_headers, name)
+    }
+
+    fn published_at_ms(&self) -> Option<i64> {
+        self.published_at_ms
     }
 }
 
@@ -101,6 +109,9 @@ impl EventReader for Handler {
     async fn flow_owner_notice(&self, params: Value) -> Result<(), ReadFailure> {
         assert_eq!(params, json!({}));
         self.read("owner_notice").await
+    }
+    async fn flow_owner_cards(&self, _params: Value) -> Result<(), ReadFailure> {
+        self.read(FLOW_OWNER_CARDS).await
     }
     async fn card_settled(&self) -> Result<(), ReadFailure> {
         self.read("consent").await
@@ -305,6 +316,45 @@ async fn failed_or_timed_out_reads_nak_thirty_seconds_and_do_not_block_broca() {
             assert_eq!(hub.health()["applied"], 1);
             assert_eq!(cursor.settled.len(), 2);
         }
+    }
+}
+
+/// Automations sends the message about an arrived agent's automations once, and the agent's
+/// move can go on much longer than a minute. Other events still end at the third attempt.
+#[tokio::test]
+async fn owner_cards_are_tried_again_for_a_day() {
+    const MINUTE: i64 = 60_000;
+    const DAY: i64 = 24 * 60 * MINUTE;
+    let nak = |seconds| Settlement::Nak(Duration::from_secs(seconds));
+    for (module, name, attempt, age_ms, expected) in [
+        ("basal", FLOW_OWNER_CARDS, 1, 0, nak(30)),
+        ("basal", FLOW_OWNER_CARDS, 2, MINUTE, nak(60)),
+        ("basal", FLOW_OWNER_CARDS, 3, 2 * MINUTE, nak(120)),
+        ("basal", FLOW_OWNER_CARDS, 4, 4 * MINUTE, nak(300)),
+        ("basal", FLOW_OWNER_CARDS, 5, 9 * MINUTE, nak(600)),
+        ("basal", FLOW_OWNER_CARDS, 148, DAY - MINUTE, nak(600)),
+        ("basal", FLOW_OWNER_CARDS, 149, DAY, Settlement::Term),
+        // Sent while this program was stopped for two days.
+        ("basal", FLOW_OWNER_CARDS, 1, 2 * DAY, nak(30)),
+        ("basal", "flow_owner_notice", 3, MINUTE, Settlement::Term),
+    ] {
+        let (readers, handler) = readers(Err(ReadFailure::Retry("still moving".into())), false);
+        let mut cursor = Cursor::new(
+            vec![message(module, name, None, b"{}")],
+            handler.completed.clone(),
+        );
+        cursor.delivery_count = attempt;
+        cursor.published_at_ms = Some(crate::clock::now_ms() - age_ms);
+        consume_routed(
+            &mut cursor,
+            &BrocaRunEvents::default(),
+            None,
+            Some(&readers),
+            &account(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(cursor.settled, [expected], "{name}, attempt {attempt}");
     }
 }
 

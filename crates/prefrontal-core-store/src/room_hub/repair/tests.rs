@@ -184,6 +184,7 @@ fn chair_post(
             verified: Vec::new(),
             via_flow: None,
             reply_event_id: None,
+            writer_sends_alerts: true,
         },
         reseed: None,
     };

@@ -17,6 +17,8 @@ pub const FLOW_OWNER_CARDS: &str = "flow_owner_cards";
 pub const PLUGIN_ACCESS_CHANGED: &str = "plugin_access_changed";
 pub const PLUGIN_SKILLS_CHANGED: &str = "plugin_skills_changed";
 const MAX_ATTEMPTS: u64 = 3;
+/// How long a message about an agent's automations is tried again.
+const OWNER_CARDS_RETRY_MS: i64 = 24 * 60 * 60 * 1000;
 const LOG_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,15 +69,49 @@ impl DeliveryFailures {
     ) -> BusResult<()> {
         // A delayed NAK still owns a slot in MaxAckPending. Give up after two
         // retries so unavailable readers cannot starve the shared durable.
-        if delivery.delivery_count >= MAX_ATTEMPTS {
+        let retry = (delivery.delivery_count < MAX_ATTEMPTS).then_some(delay);
+        self.settle(cursor, delivery, reader, retry, reason).await
+    }
+
+    /// Nak with the delay in `retry`, or end the event if there is none.
+    async fn settle<C: StreamCursor>(
+        &self,
+        cursor: &mut C,
+        delivery: &StreamDelivery,
+        reader: &'static str,
+        retry: Option<Duration>,
+        reason: &str,
+    ) -> BusResult<()> {
+        let Some(delay) = retry else {
             cursor.term(Some("event_retry_limit")).await?;
             self.record(reader, "terminated", &delivery.message.subject, reason);
-        } else {
-            cursor.nak(delay).await?;
-            self.record(reader, "nak", &delivery.message.subject, reason);
-        }
+            return Ok(());
+        };
+        cursor.nak(delay).await?;
+        self.record(reader, "nak", &delivery.message.subject, reason);
         Ok(())
     }
+}
+
+/// When a message about an agent's automations is tried again, or `None` once it is too
+/// old. It waits for the agent's move to end, which can take much longer than the other
+/// events' two retries. Automations sends it only once and nothing polls for it, so giving
+/// up loses it. A few of them can't fill the consumer's 1,000 open deliveries.
+fn owner_cards_retry(attempts: u64, published_at_ms: Option<i64>, now_ms: i64) -> Option<Duration> {
+    let old = published_at_ms
+        .is_none_or(|published| now_ms.saturating_sub(published) >= OWNER_CARDS_RETRY_MS);
+    // One that was sent while this program was stopped gets its first retries all the same.
+    if old && attempts >= MAX_ATTEMPTS {
+        return None;
+    }
+    let seconds = match attempts {
+        0 | 1 => 30,
+        2 => 60,
+        3 => 2 * 60,
+        4 => 5 * 60,
+        _ => 10 * 60,
+    };
+    Some(Duration::from_secs(seconds))
 }
 
 #[async_trait]
@@ -293,6 +329,18 @@ pub async fn consume<C: EventCursor>(
                 .failures
                 .record(key, "skipped", &message.subject, reason);
         }),
+        Err(ReadFailure::Retry(reason)) if key == FLOW_OWNER_CARDS => {
+            let retry = owner_cards_retry(
+                delivery.delivery_count,
+                cursor.published_at_ms(),
+                crate::clock::now_ms(),
+            );
+            readers
+                .cadence
+                .failures
+                .settle(cursor, delivery, key, retry, &reason)
+                .await
+        }
         Err(ReadFailure::Retry(reason)) => {
             readers
                 .cadence

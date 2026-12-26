@@ -3041,6 +3041,9 @@ impl WorkService {
                 task_id,
                 &TaskStateUpdate {
                     progress_json: Some(progress),
+                    // The head reads that the message is queued. If the worker's model
+                    // changes before it goes out, the next worker gets it from its text.
+                    queued_prompt: Some(effect_id.into()),
                     ..Default::default()
                 },
                 task.row_version,

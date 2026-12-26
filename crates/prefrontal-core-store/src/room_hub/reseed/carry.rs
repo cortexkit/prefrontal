@@ -72,6 +72,7 @@ pub(super) fn stage(
                 verified: Vec::new(),
                 via_flow: None,
                 reply_event_id: None,
+                writer_sends_alerts: true,
             },
             reseed: Some(HubRoomReseed::CarriedPost {
                 previous_hub_id: previous_hub.into(),
@@ -102,6 +103,7 @@ pub(super) fn stage(
                 verified: Vec::new(),
                 via_flow: None,
                 reply_event_id: None,
+                writer_sends_alerts: true,
             },
             reseed: Some(HubRoomReseed::OmittedState {
                 count: differences.len(),

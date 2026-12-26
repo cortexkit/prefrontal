@@ -175,6 +175,10 @@ pub enum HubRoomPayload {
         /// The number can belong to another event elsewhere.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_event_id: Option<String>,
+        /// Whether the computer that wrote the post alerts the person's phones about
+        /// it. Older versions don't: there the computer that created the room does.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        writer_sends_alerts: bool,
     },
     State {
         command: Box<HubRoomCommand>,
