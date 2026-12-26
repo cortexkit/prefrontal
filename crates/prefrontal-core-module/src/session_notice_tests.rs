@@ -964,7 +964,9 @@ macro_rules! session_notice_manager_tests {
                         crate::clock::now_ms() + 120_000,
                     );
                     stand(Where::Computer);
-                    rt.dispatch_session_notice(Some(&cingulate()), card_notice("consent")).await.unwrap();
+                    let mut card = card_notice("consent");
+                    card["fields"]["expires_at_ms"] = json!(crate::clock::now_ms() + 3_600_000);
+                    rt.dispatch_session_notice(Some(&cingulate()), card).await.unwrap();
                     notice(&rt, USER_ASK).await;
                     if answered {
                         for (id, asker) in [("el_example", Value::Null), ("acc_head", value(USER_ASK)["asker"].clone())] {

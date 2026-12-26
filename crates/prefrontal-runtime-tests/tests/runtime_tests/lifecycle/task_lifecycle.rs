@@ -53427,7 +53427,7 @@ async fn a_long_wait_for_a_sign_in_never_ends_the_worker_and_frees_its_slot_betw
     rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
         .unwrap()
         .execute(
-            "UPDATE manager_task SET concurrency_group='pj-long-auth', parent_directory=?2
+            "UPDATE manager_task SET agent='mason', concurrency_group='pj-long-auth', parent_directory=?2
              WHERE background_task_id=?1",
             rusqlite::params![task_id, rt.core_ctx.project_root.to_string_lossy()],
         )
@@ -62669,7 +62669,11 @@ async fn quota_model_move_standalone_preserves_tip_dirt_demand_and_restart_recei
     for text in later {
         for first_message in [&successor.prompt, &successor.initial_prompt_json] {
             let first_message = first_message.as_deref().unwrap();
-            assert_eq!(first_message.matches(text).count(), 1, "{first_message}");
+            assert_eq!(
+                first_message.matches(text).count(),
+                1,
+                "{text}: {first_message}"
+            );
         }
     }
     let calls = recorder.select_calls.lock().unwrap().clone();

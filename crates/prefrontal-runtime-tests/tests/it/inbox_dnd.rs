@@ -351,6 +351,7 @@ fn manifest_and_store_agree_on_family_dnd_exemptions() {
             "worker_queue",
             "worker_scope_stop",
             "worker_completion",
+            "delegated_worker_control",
             "consult_completion",
             "campaign_notice",
             "sidekick_answer",

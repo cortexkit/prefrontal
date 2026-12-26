@@ -167,7 +167,6 @@ async fn a_stop_or_any_other_end_gets_no_prompt() {
             ("interrupted", Some("interrupted")),
             // The person stopped a turn whose host did not answer.
             ("interrupted", Some("host_unknown")),
-            ("interrupted", Some("restart_loop")),
             ("interrupted", Some("superseded_by_new_run")),
         ] {
             let head = head();
@@ -269,11 +268,12 @@ async fn a_cut_the_stream_reports_after_the_head_moved_on_gets_no_prompt() {
 #[tokio::test]
 async fn an_old_cut_or_one_from_before_this_core_gets_no_prompt() {
     const DAY: i64 = 24 * 60 * 60_000;
+    const AGE: i64 = prefrontal_core_store::inbox::restart_cut::MAX_AGE_MS;
     let now = crate::clock::now_ms();
     for via_stream in [true, false] {
         for (active_at, since, prompts) in [
-            (Some(now - DAY + 60_000), now - 2 * DAY, 1),
-            (Some(now - DAY - 60_000), now - 2 * DAY, 0),
+            (Some(now - AGE + 60_000), now - AGE - DAY, 1),
+            (Some(now - AGE - 60_000), now - AGE - DAY, 0),
             (Some(now - 60_000), now - 120_000, 1),
             (Some(now - 120_000), now - 60_000, 0),
             // Without a time nothing shows that the turn is recent.

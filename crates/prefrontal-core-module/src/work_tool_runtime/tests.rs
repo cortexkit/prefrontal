@@ -759,7 +759,7 @@ async fn work_prompt_keeps_an_instruction_for_a_retry_only_once_its_send_is_reco
                         store
                             .record_intent(
                                 &RecordIntentInput {
-                                    effect_id: key.into(),
+                                    effect_id: format!("work-prompt-ses_caller-{key}"),
                                     task_id: Some("bg_prompt_context".into()),
                                     effect_type: "prompt_session".into(),
                                     target_session: None,

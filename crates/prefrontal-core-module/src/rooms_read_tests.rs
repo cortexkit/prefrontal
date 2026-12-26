@@ -1285,7 +1285,14 @@ async fn an_invitation_to_speak_is_dropped_once_the_floor_or_the_meeting_is_gone
     );
     input.room_id = Some(meeting.into());
     input.min_quorum = Some(1);
-    state.store.create_room_with_events(&host, &input).unwrap();
+    let context = prefrontal_core_store::bus_outbox::RoomAnnounceContext {
+        caller: host.clone(),
+        caller_directory: "/project".into(),
+    };
+    prefrontal_core_store::bus_outbox::with_room_announce_context(&context, || {
+        state.store.create_room_with_events(&host, &input)
+    })
+    .unwrap();
     state
         .store
         .rsvp_with_events(

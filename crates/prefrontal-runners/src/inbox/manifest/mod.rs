@@ -300,12 +300,13 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
     },
     FamilyRow {
         family: "legacy_undelivered_wake_diagnostics",
-        group: Some(Group::Excluded("read-only diagnostics of historical effect outcomes; never mints a notice")),
+        group: Some(Group::Excluded("read-only diagnostics of historical effect outcomes, and the shared record of a send that a producer asked for; neither mints a notice")),
         #[cfg(any(test, feature = "test-support"))]
         sites: &[
             site("crates/prefrontal-core-store/src/effects.rs", "UNDELIVERED_WAKE_PREDICATE", "'notify_parent'"),
             site("crates/prefrontal-core-store/src/effects.rs", "UNDELIVERED_WAKE_PREDICATE", "'renudge_parent'"),
             site("crates/prefrontal-core-store/src/effects.rs", "UNDELIVERED_WAKE_PREDICATE", "'prompt_session'"),
+            site("crates/prefrontal-core-store/src/effects.rs", "AlfonsoCoreStore::record_intent", "\"prompt_session\""),
         ],
         ..EXCLUDED
     },

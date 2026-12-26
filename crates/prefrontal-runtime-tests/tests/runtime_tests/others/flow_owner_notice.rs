@@ -401,7 +401,10 @@ fn owner_notice_transitions_replace_and_recovery_clears_the_failure() {
     let disabled = pending(&store);
     assert_eq!(disabled.len(), 1);
     assert_ne!(disabled[0].item_id, first);
-    assert!(notice_body(&disabled[0]).contains("turned off"));
+    assert_eq!(
+        notice_body(&disabled[0]),
+        "flow-x was paused, because it ran far too often. Look for a loop before it's turned on again."
+    );
     send(&store, vector("recovered")).unwrap();
     let recovered = pending(&store);
     assert_eq!(recovered.len(), 1);

@@ -67,6 +67,11 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         ),
         (
             "athena",
+            "crates/prefrontal-campaign/src/consult/runtime/seating.rs:prepare_member_attempt_in_visit",
+            prefrontal_core::module_name!(".athena"),
+        ),
+        (
+            "athena",
             "crates/prefrontal-campaign/src/consult/runtime/chair_credit.rs:synthesizer_route_input",
             prefrontal_core::module_name!(".athena.synthesizer"),
         ),

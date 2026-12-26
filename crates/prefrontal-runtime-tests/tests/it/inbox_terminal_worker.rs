@@ -286,7 +286,10 @@ impl Fixture {
             .unwrap()
     }
 
+    /// The answer to a permission question of a worker that finishes right after it.
+    /// A worker that has finished before gets no message for it.
     fn settled_permission_result(&self) -> InboxItem {
+        self.set_running();
         let body = json!({
             "asker": {"scope_ref": "0123456789abcdef0123456789abcdef", "scope_epoch": 7},
             "fields": {"answered_by": "parent"},
@@ -309,6 +312,14 @@ impl Fixture {
             .unwrap();
         assert_eq!(result.state, ItemState::Pending);
         assert_eq!(result.source["currentness"]["kind"], "permission_result");
+        self.conn
+            .execute(
+                "UPDATE manager_task SET task_state='completed',status_snapshot='completed',
+                 recovery_state='terminal',started_at=100,completed_at=500,row_version=row_version+1
+                 WHERE background_task_id=?1",
+                [TASK],
+            )
+            .unwrap();
         result
     }
 }

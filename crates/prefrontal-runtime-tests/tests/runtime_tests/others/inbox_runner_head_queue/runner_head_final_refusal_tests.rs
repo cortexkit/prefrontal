@@ -1140,7 +1140,8 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
                 "{code} {in_queue:?}"
             );
             scan_refusals(&f, 300_010);
-            let shown = notice(&f, "head").unwrap();
+            let shown = notice(&f, "head")
+                .unwrap_or_else(|| panic!("{code} {in_queue:?}: streak {:?}", streak(&f, "head")));
             notices.push((shown.title, shown.body));
 
             f.store.inbox_supply_changed(300_020).unwrap();
