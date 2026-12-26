@@ -962,6 +962,20 @@ async fn steer(
         let question = question_preview(line);
         format!("Your head's answer to your question {question}. That question's call ended before the answer came, so it arrives as this message:\n\n{answer}")
     });
+    if supplied.is_some() {
+        // A retry of this item starts a new session and gets this text from here. The
+        // record of the send makes the draft count, so a draft that can't be kept has
+        // to stop the prompt: it would reach this worker and be missing from the next.
+        work.state
+            .store
+            .draft_worker_prompt(
+                target,
+                &work.key,
+                framed_answer.as_deref().unwrap_or(&text),
+                work.now,
+            )
+            .map_err(prompt_store_error)?;
+    }
     let reply = work
         .call(
             "manager.prompt",
@@ -996,17 +1010,6 @@ async fn steer(
             return Ok(message);
         }
         return Ok(format!("Error: {message}"));
-    }
-    if supplied.is_some() {
-        // A retry of this item starts a new session and gets this text from here.
-        let sent = framed_answer.as_deref().unwrap_or(&text);
-        if let Err(error) = work
-            .state
-            .store
-            .record_worker_prompt(target, &work.key, sent, work.now)
-        {
-            tracing::warn!(%error, "a prompt to a worker wasn't kept for a later retry");
-        }
     }
     let (status, has_session) = prompt_receipt(work, target).await;
     let mut view = json!({

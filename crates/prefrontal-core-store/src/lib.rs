@@ -299,11 +299,11 @@ pub use rooms::{
     BOARD_LANE_STATUS_CAP, BOARD_LANE_TITLE_CAP, BOARD_LIVE_BLOCKS_SQL,
     BOARD_STATUS_TEXT_MAX_CHARS, FLEET_BOARD_STATUSES_SQL, ROOM_HEAD_SEQ_SQL,
 };
-pub use worker_pause::{TaskPause, PAUSE_BLOCKED_EFFECT_TYPES};
+pub use worker_pause::{TaskHold, TaskPause, PAUSE_BLOCKED_EFFECT_TYPES};
 mod sidekick;
 pub mod sidekick_progress;
 pub mod sidekick_title;
-pub use sidekick::WorkerToolCallRow;
+pub use sidekick::{SessionStopTargets, WorkerToolCallRow};
 mod spec_decision;
 mod spec_evidence_regather;
 mod spec_merge_emission;

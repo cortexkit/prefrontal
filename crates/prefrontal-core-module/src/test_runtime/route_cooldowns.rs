@@ -85,6 +85,8 @@ pub struct FakeRouteCooldownRecorder {
     pub account_reset_reading: Arc<Mutex<Option<i64>>>,
     pub account_reset_calls: Arc<Mutex<Vec<(String, String)>>>,
     pub on_restore_decision: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    /// Runs once while the next route selection is being answered.
+    pub on_select_route: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
 }
 
 impl Default for FakeRouteCooldownRecorder {
@@ -124,6 +126,7 @@ impl Default for FakeRouteCooldownRecorder {
             account_reset_reading: Default::default(),
             account_reset_calls: Default::default(),
             on_restore_decision: Default::default(),
+            on_select_route: Default::default(),
         }
     }
 }
@@ -411,6 +414,10 @@ impl RouteCooldownRecorder for FakeRouteCooldownRecorder {
                 .lock()
                 .expect("select calls poisoned")
                 .push(input);
+            let callback = self.on_select_route.lock().unwrap().take();
+            if let Some(callback) = callback {
+                callback();
+            }
             self.select_result
                 .lock()
                 .expect("select result poisoned")

@@ -765,7 +765,7 @@ fn insert_prompt_intent(
             now,
         ],
     )?;
-    Ok(())
+    crate::worker_prompt::accept_draft(tx, background_task_id, &spec.effect_id)
 }
 
 /// A managed parent that is already terminal or finalized cannot admit a new child.
@@ -4394,6 +4394,12 @@ impl AlfonsoCoreStore {
             } else {
                 ""
             };
+            // Nobody asked for a change of model, so a pause recorded in the meantime wins.
+            let pause_guard = if update.terminal_reason.as_deref() == Some("quota_model_move") {
+                " AND NOT EXISTS (SELECT 1 FROM manager_task_pause p WHERE p.background_task_id = manager_task.background_task_id AND p.resumed_at IS NULL)"
+            } else {
+                ""
+            };
             let changed = tx.execute(
                 &format!("UPDATE manager_task SET
                     task_state = COALESCE(?1, task_state),
@@ -4412,7 +4418,7 @@ impl AlfonsoCoreStore {
                     finalized_at = COALESCE(?10, finalized_at),
                     row_version = row_version + 1,
                     time_updated = ?11
-                 WHERE background_task_id = ?12 AND row_version = ?13{unbound_guard}{landed_create_guard}{result_guard}"),
+                 WHERE background_task_id = ?12 AND row_version = ?13{unbound_guard}{landed_create_guard}{result_guard}{pause_guard}"),
                 params![
                     update.task_state,
                     update.status_snapshot,

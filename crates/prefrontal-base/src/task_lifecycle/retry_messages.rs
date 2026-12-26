@@ -20,19 +20,32 @@ const MIN_SHORTENED_BYTES: usize = 500;
 const INTRO: &str = "## Messages to the earlier worker\n\nAn earlier worker had this task and got these messages after the brief. They still count; where two disagree, the later one does.";
 const SHORTENED: &str = "\n[The rest of this message is left out. Ask if you need it.]";
 
-/// Whether a prompt reached its worker, or may have. The failure notice names
-/// the ones that didn't, so the head knows to send those again itself.
-fn may_have_arrived(task: &ManagerTaskRecord, prompt: &WorkerPrompt) -> bool {
+/// Whether the next worker is told a prompt that this one was sent. It is when the prompt
+/// arrived, or may have. The failure notice names the ones that didn't arrive, so the head
+/// knows to send those again itself. A change of model ends a worker without that notice, so
+/// then the ones that still waited go along as well.
+fn passes_on(task: &ManagerTaskRecord, prompt: &WorkerPrompt) -> bool {
     let key = &prompt.message_key;
     if prompt.waits_for_resume {
         return false;
     }
+    let moved = task.terminal_reason.as_deref() == Some("quota_model_move");
     match prompt.send_status.as_deref() {
         Some("completed") => return true,
-        Some("terminal" | "not_sent" | "superseded") => return false,
+        Some("terminal" | "not_sent") => return false,
+        // Ending the worker closed its open sends this way.
+        Some("superseded") if !moved => return false,
         _ => {}
     }
     let state = parse_run_state(task);
+    // Dropped with a worker that finished while paused; the head was told to send again
+    // what still matters.
+    if state.retired_sends.contains(key) {
+        return false;
+    }
+    if moved {
+        return true;
+    }
     let waits_in_task = startup_steer_records(task).iter().any(|record| {
         record["effectId"] == *key
             && !matches!(
@@ -44,7 +57,7 @@ fn may_have_arrived(task: &ManagerTaskRecord, prompt: &WorkerPrompt) -> bool {
     !waits_in_task && !state.pending_steers.contains_key(key)
 }
 
-/// The messages to `executions` that reached their worker, as one section for
+/// What the workers of `executions` were told and still counts, as one section for
 /// the next worker's brief, or `None` when there were none.
 pub fn earlier_messages(
     store: &AlfonsoCoreStore,
@@ -69,7 +82,7 @@ pub fn earlier_messages(
                 && refused_send_input(&task) == SendInput::OwnerPrompt;
             let last = prompts.len() - 1;
             for (index, prompt) in prompts.iter().enumerate() {
-                if may_have_arrived(&task, prompt) || (refused && index == last) {
+                if passes_on(&task, prompt) || (refused && index == last) {
                     messages.push((
                         prompt.sent_at_ms,
                         format!("instruction\n{}", prompt.body.trim()),

@@ -71,6 +71,55 @@ fn prompts_keep_their_order_and_what_became_of_their_send() {
 }
 
 #[test]
+fn a_draft_counts_once_its_send_or_its_place_in_the_queue_is_on_record() {
+    use prefrontal_core::effects::store::EffectStore;
+    use prefrontal_core::effects::types::RecordIntentInput;
+
+    let (_scratch, store) = store();
+    for (key, at) in [("checked", 10), ("sent", 20), ("queued", 30)] {
+        store.draft_worker_prompt("worker", key, key, at).unwrap();
+    }
+    assert!(store.worker_prompts("worker").unwrap().is_empty());
+    store
+        .record_intent(
+            &RecordIntentInput {
+                effect_id: "sent".into(),
+                task_id: Some("worker".into()),
+                effect_type: "prompt_session".into(),
+                target_session: None,
+                owner_provider: "p".into(),
+                intent_epoch: 0,
+                transport: None,
+                payload_json: "{}".into(),
+                reconcile_deadline: None,
+            },
+            40,
+        )
+        .unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO manager_task_pause(background_task_id,paused_by,paused_at,reason)
+                 VALUES('worker','head',35,'hold')",
+                [],
+            )
+        })
+        .unwrap();
+    assert!(store
+        .queue_paused_task_message("worker", "queued", "queued", 50)
+        .unwrap());
+    assert_eq!(
+        store
+            .worker_prompts("worker")
+            .unwrap()
+            .into_iter()
+            .map(|prompt| (prompt.body, prompt.sent_at_ms))
+            .collect::<Vec<_>>(),
+        [("sent".into(), 20), ("queued".into(), 30)]
+    );
+}
+
+#[test]
 fn prompts_go_when_the_workers_instructions_are_deleted() {
     let (_scratch, store) = store();
     store

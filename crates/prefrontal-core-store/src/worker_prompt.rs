@@ -28,9 +28,46 @@ pub struct WorkerAnswer {
     pub answer: String,
 }
 
+/// Counts a drafted prompt as sent. Whoever records the send under `message_key`, or
+/// queues it for a paused worker, calls this in the same transaction, so the text and
+/// the send exist together or not at all.
+pub(crate) fn accept_draft(
+    conn: &rusqlite::Connection,
+    task_id: &str,
+    message_key: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE worker_prompt SET sent_at_ms = -sent_at_ms
+         WHERE background_task_id = ?1 AND message_key = ?2 AND sent_at_ms < 0",
+        params![task_id, message_key],
+    )?;
+    Ok(())
+}
+
 impl AlfonsoCoreStore {
-    /// Keep a prompt that core accepted for the worker. A repeated call with
-    /// the same key keeps the first text.
+    /// Keep a prompt's text before it is sent. It is a draft, stored with a negative
+    /// time, until its send is on record: the checks before a send can go on after the
+    /// head got its reply, and still refuse it. A repeated call with the same key keeps
+    /// the first text.
+    pub fn draft_worker_prompt(
+        &self,
+        task_id: &str,
+        message_key: &str,
+        body: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT OR IGNORE INTO worker_prompt(background_task_id, message_key, sent_at_ms, body)
+                 SELECT background_task_id, ?2, ?3, ?4 FROM manager_task WHERE background_task_id = ?1",
+                params![task_id, message_key, -now.max(1), body],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// A prompt whose send went on record at `sent_at_ms`.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn record_worker_prompt(
         &self,
         task_id: &str,
@@ -38,17 +75,12 @@ impl AlfonsoCoreStore {
         body: &str,
         sent_at_ms: i64,
     ) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT OR IGNORE INTO worker_prompt(background_task_id, message_key, sent_at_ms, body)
-                 SELECT background_task_id, ?2, ?3, ?4 FROM manager_task WHERE background_task_id = ?1",
-                params![task_id, message_key, sent_at_ms, body],
-            )?;
-            Ok(())
-        })
+        self.draft_worker_prompt(task_id, message_key, body, sent_at_ms)?;
+        self.with_conn(|conn| accept_draft(conn, task_id, message_key))
     }
 
-    /// The recorded prompts of a worker, oldest first, with what became of them.
+    /// The prompts sent to a worker, oldest first, with what became of them. Drafts
+    /// whose send never went on record are left out.
     pub fn worker_prompts(&self, task_id: &str) -> Result<Vec<WorkerPrompt>, CoreStoreError> {
         self.with_read(|conn| {
             conn.prepare(
@@ -61,7 +93,7 @@ impl AlfonsoCoreStore {
                  FROM worker_prompt p
                  LEFT JOIN effect_intent e ON e.effect_id = p.message_key
                  LEFT JOIN effect_intent_tombstone t ON t.effect_id = p.message_key
-                 WHERE p.background_task_id = ?1
+                 WHERE p.background_task_id = ?1 AND p.sent_at_ms > 0
                  ORDER BY p.sent_at_ms, p.message_key",
             )?
             .query_map([task_id], |row| {

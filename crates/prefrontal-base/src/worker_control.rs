@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use prefrontal_core::manager::{task_record::ManagerTaskRecord, ManagerTaskStore};
+use prefrontal_core_store::TaskHold;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -60,6 +61,9 @@ pub struct ControlState {
     pub state: State,
     campaign: Option<String>,
     campaign_held: bool,
+    /// Core holds the worker until a model account is free, and then continues it. A
+    /// pause makes that hold the user's own, so it isn't a repeat of an earlier pause.
+    automatic_hold: bool,
     busy: bool,
     runnable: bool,
     can_pause: bool,
@@ -78,7 +82,9 @@ impl ControlState {
         match (self.state, action) {
             (State::Cancelled, Cancel) => return Ok(Admission::Repeat(State::Cancelled)),
             (State::Cancelled | State::Finished, _) => return Err(Refusal::Finished),
-            (State::Paused, Pause) => return Ok(Admission::Repeat(State::Paused)),
+            (State::Paused, Pause) if !self.automatic_hold => {
+                return Ok(Admission::Repeat(State::Paused))
+            }
             (State::Resuming, Resume) => return Ok(Admission::Repeat(State::Resuming)),
             (State::Running, Resume) if self.runnable => {
                 return Ok(Admission::Repeat(State::Running))
@@ -148,6 +154,10 @@ impl WorkService {
             .transpose()
             .map_err(|_| Refusal::Busy)?
             .unwrap_or(false);
+        let automatic_hold = matches!(
+            store.task_hold(id).map_err(|_| Refusal::Busy)?,
+            Some(TaskHold::Automatic { .. })
+        );
         let busy = checkout_busy || self.prompts_in_flight.lock().unwrap().contains(id);
         let can_pause = task
             .parent_session_id
@@ -161,6 +171,7 @@ impl WorkService {
             state,
             campaign,
             campaign_held,
+            automatic_hold,
             busy,
             runnable,
             can_pause,

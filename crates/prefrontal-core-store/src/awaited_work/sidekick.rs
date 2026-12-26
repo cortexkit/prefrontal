@@ -361,31 +361,23 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// A stop follows the durable owner, including open items whose runner
-    /// is not registered in this process.
-    pub fn cancel_session_sidekick_items(
+    /// The open items of a session, for a stop. This follows the durable owner, so it
+    /// includes open items whose runner is not registered in this process.
+    pub fn open_session_sidekick_items(
         &self,
         session: &str,
-        now: i64,
     ) -> Result<Vec<String>, CoreStoreError> {
-        self.with_conn(|conn| {
-            let tx = crate::board_generations::transaction_with_behavior(
-                conn,
-                TransactionBehavior::Immediate,
-            )?;
-            let Some((kind, owner_id)) = owner(&tx, session)? else {
+        self.with_read(|conn| {
+            let Some((kind, owner_id)) = owner(conn, session)? else {
                 return Ok(Vec::new());
             };
-            let cancelled = tx
-                .prepare(
-                    "UPDATE awaited_work SET state='cancelled', ended_at_ms=?3, card_id=NULL
-                     WHERE module_id='prefrontal' AND owner_kind=?1 AND owner_id=?2
-                       AND state='open' AND boot_owned=0 RETURNING work_key",
-                )?
-                .query_map(params![kind, owner_id, now], |r| r.get(0))?
-                .collect::<rusqlite::Result<Vec<String>>>()?;
-            tx.commit_input()?;
-            Ok(cancelled)
+            conn.prepare_cached(
+                "SELECT work_key FROM awaited_work
+                 WHERE module_id='prefrontal' AND owner_kind=?1 AND owner_id=?2
+                   AND state='open' AND boot_owned=0 ORDER BY work_key",
+            )?
+            .query_map(params![kind, owner_id], |r| r.get(0))?
+            .collect()
         })
     }
 

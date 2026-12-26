@@ -554,23 +554,35 @@ impl CampaignService {
                 {
                     continue;
                 }
+                // Core ends an automatic hold by itself once a model account is free, so
+                // only taking it over keeps the worker stopped with its campaign.
+                let Ok(hold) = ports.store().task_hold(&id) else {
+                    confirmed = false;
+                    continue;
+                };
+                let automatic = matches!(
+                    hold,
+                    Some(prefrontal_core_store::TaskHold::Automatic { .. })
+                );
                 // An active worker pause with a different reason is independent
                 // of this campaign's pause and must not be replaced.
-                if ports
-                    .store()
-                    .get_task_pause(&id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|held| {
-                        (held.resumed_at.is_none()
-                            && held.reason != Self::campaign_pause_reason(pause))
-                            || (held.resumed_at.is_some()
-                                && held.reason == Self::campaign_pause_reason(pause))
-                    })
+                if !automatic
+                    && ports
+                        .store()
+                        .get_task_pause(&id)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|held| {
+                            (held.resumed_at.is_none()
+                                && held.reason != Self::campaign_pause_reason(pause))
+                                || (held.resumed_at.is_some()
+                                    && held.reason == Self::campaign_pause_reason(pause))
+                        })
                 {
                     continue;
                 }
-                if self.work.owner_pause_stop_confirmed(&task)
+                if !automatic
+                    && self.work.owner_pause_stop_confirmed(&task)
                     && ports.store().is_task_paused(&id).unwrap_or(false)
                 {
                     continue;

@@ -126,6 +126,76 @@ fn paused_worker_account_reprobe_guards_the_pause_and_task_version() {
 }
 
 #[test]
+fn a_stop_takes_over_an_automatic_hold_and_keeps_its_messages() {
+    use crate::TaskHold;
+    use prefrontal_core::manager::ManagerTaskStore;
+    for person in [false, true] {
+        let (_dir, store) = fixture();
+        store.end_task_pause(ID, "resumed", PAUSED + 1).unwrap();
+        let opened = PAUSED + 2;
+        assert!(store
+            .record_task_account_pause(ID, "head", REASON, "account_limit_exhausted", opened)
+            .unwrap());
+        assert_eq!(
+            store.task_hold(ID).unwrap(),
+            Some(TaskHold::Automatic { paused_at: opened })
+        );
+        assert!(store
+            .queue_paused_task_message(ID, "steer", "Use the new design.", PAUSED + 3)
+            .unwrap());
+        let held = store.get_task(ID).unwrap().unwrap();
+        let stopped = PAUSED + 4;
+        assert!(if person {
+            store.record_operator_task_pause(ID, "head", "stop", None, stopped, None)
+        } else {
+            store.record_task_pause(ID, "head", "stop", None, stopped)
+        }
+        .unwrap());
+
+        assert_eq!(store.task_hold(ID).unwrap(), Some(TaskHold::Explicit));
+        let pause = store.get_task_pause(ID).unwrap().unwrap();
+        assert_eq!(
+            (
+                pause.reason.as_str(),
+                pause.paused_at,
+                pause.operator_paused
+            ),
+            ("stop", stopped, person)
+        );
+        let task = store.get_task(ID).unwrap().unwrap();
+        for version in [held.row_version, task.row_version] {
+            assert!(
+                !store
+                    .reprobe_task_account_pause(
+                        ID,
+                        opened,
+                        version,
+                        held.progress_json.as_deref().unwrap(),
+                        PAUSED + HOUR,
+                    )
+                    .unwrap(),
+                "a free account must not end the stop"
+            );
+        }
+        assert_eq!(
+            store.paused_task_messages(ID).unwrap(),
+            ["Use the new design."]
+        );
+        assert!(
+            !store
+                .record_task_pause(ID, "head", "again", None, PAUSED + 5)
+                .unwrap(),
+            "a repeated stop changes nothing"
+        );
+        assert_eq!(
+            store.task_paused_total_ms(ID, PAUSED + 10).unwrap(),
+            9,
+            "taking the hold over must not count its time twice"
+        );
+    }
+}
+
+#[test]
 fn paused_worker_reminder_account_reprobes_keep_the_outage_clock() {
     let (_dir, store) = fixture();
     store.end_task_pause(ID, "resumed", PAUSED).unwrap();

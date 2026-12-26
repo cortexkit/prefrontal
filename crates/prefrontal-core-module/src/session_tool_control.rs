@@ -1,6 +1,7 @@
 //! Session-bound controls derive their session identity from the route context.
 use super::*;
 use cortexkit_role_tool_provider::scope::ScopeIdentity;
+use prefrontal_core_store::SessionStopTargets;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use subc_protocol::scope::ScopeKind;
@@ -265,15 +266,22 @@ impl Controls {
         Ok(call.finished.subscribe())
     }
 
-    fn stop_waits(
-        &self,
-        session: &SessionKey,
-    ) -> Vec<cortexkit_role_tool_provider::stop_session::StopItem> {
+    /// The calls of a session that wait for something, each with its call key.
+    fn waiting_calls(&self, session: &SessionKey) -> Vec<(u64, Option<String>)> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, call)| call.session == *session && call.waiting)
+            .map(|(id, call)| (*id, call.call_key.clone()))
+            .collect()
+    }
+
+    fn stop_waits(&self, ids: &[u64]) -> Vec<cortexkit_role_tool_provider::stop_session::StopItem> {
         use cortexkit_role_tool_provider::stop_session::StopItem;
         let calls = self.calls.lock().unwrap();
-        calls
-            .values()
-            .filter(|call| call.session == *session && call.waiting)
+        ids.iter()
+            .filter_map(|id| calls.get(id))
             .filter_map(|call| {
                 let outcome = if call.tx.send(Signal::Stop).is_ok() {
                     "stopped"
@@ -490,11 +498,31 @@ async fn stop_session(
         Ok(None) => {}
         Err(error) => return error_body_outcome(storage(error)),
     }
-    let mut items = state.tool_control.stop_waits(&key);
-    for (id, outcome) in state
-        .manager
-        .stop_session_research(&key.harness, &key.session)
-    {
+    let mut waiting = state.tool_control.waiting_calls(&key);
+    let found = match running_work(state, &key, &waiting) {
+        Ok(found) => found,
+        Err(error) => return error_body_outcome(error),
+    };
+    let (targets, first) = match state.store.fix_session_stop_targets(
+        &key.principal,
+        &key.harness,
+        &key.session,
+        &args.request_id,
+        &found,
+    ) {
+        Ok(fixed) => fixed,
+        Err(error) => return error_body_outcome(storage(error)),
+    };
+    if !first {
+        // Asked again: what this session started since the first time goes on.
+        waiting.retain(|(_, call)| {
+            call.as_ref()
+                .is_some_and(|call| targets.calls.contains(call))
+        });
+    }
+    let waiting: Vec<u64> = waiting.into_iter().map(|(id, _)| id).collect();
+    let mut items = state.tool_control.stop_waits(&waiting);
+    for (id, outcome) in state.manager.stop_research(targets.research) {
         let item = StopItem::new("sidekick", "Sidekick research", outcome).with_id(id);
         items.push(if outcome == "could_not_stop" {
             item.with_reason(
@@ -504,24 +532,18 @@ async fn stop_session(
             item
         });
     }
-    // Only the session's live workers: a long-lived head has thousands of
-    // finished ones, and this read uses a reader connection, not the writer.
-    let tasks = match state.store.list_nonterminal_children(&key.session) {
-        Ok(tasks) => tasks,
-        Err(error) => return error_body_outcome(storage(error)),
-    };
     use futures_util::{stream, StreamExt};
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-    let paused: Vec<_> = stream::iter(tasks)
-        .map(|task| {
+    let paused: Vec<_> = stream::iter(targets.workers)
+        .map(|worker| {
             let manager = state.manager.clone();
             let session = key.session.clone();
             async move {
                 let mut item = StopItem::new("worker", "Worker", "already_finished")
-                    .with_id(&task.background_task_id);
+                    .with_id(&worker);
                 {
                     let pause = manager.work.pause_worker_op(manager.work_context(), json!({
-                        "backgroundTaskId": task.background_task_id,
+                        "backgroundTaskId": worker,
                         "callerSessionID":session,
                         "reason":"The user stopped this agent's work.",
                     }));
@@ -558,10 +580,7 @@ async fn stop_session(
         .collect()
         .await;
     items.extend(paused);
-    match pause_session_consults(state, &key).await {
-        Ok(unsupported) => items.extend(unsupported),
-        Err(error) => return error_body_outcome(storage(error)),
-    }
+    items.extend(pause_session_consults(state, &key, targets.consults, &found.consults).await);
     items.sort_by(|a, b| (&a.kind, &a.id).cmp(&(&b.kind, &b.id)));
     let more = items.len().saturating_sub(stop_session::MAX_ITEMS);
     items.truncate(stop_session::MAX_ITEMS);
@@ -582,21 +601,51 @@ async fn stop_session(
     }
 }
 
+/// The work of a session that may be running now.
+fn running_work(
+    state: &CoreState,
+    key: &SessionKey,
+    waiting: &[(u64, Option<String>)],
+) -> Result<SessionStopTargets, subc_protocol::ErrorBody> {
+    Ok(SessionStopTargets {
+        calls: waiting
+            .iter()
+            .filter_map(|(_, call)| call.clone())
+            .collect(),
+        research: state
+            .manager
+            .session_research(&key.harness, &key.session)
+            .map_err(storage)?,
+        // Only the session's live workers: a long-lived head has thousands of
+        // finished ones, and this read uses a reader connection, not the writer.
+        workers: state
+            .store
+            .list_nonterminal_children(&key.session)
+            .map_err(storage)?
+            .into_iter()
+            .map(|task| task.background_task_id)
+            .collect(),
+        consults: state
+            .store
+            .session_consult_stop_items(&key.harness, &key.session)
+            .map_err(storage)?
+            .into_iter()
+            .map(|(id, kind, _)| (id, kind))
+            .collect(),
+    })
+}
+
 async fn pause_session_consults(
     state: &CoreState,
     key: &SessionKey,
-) -> Result<
-    Vec<cortexkit_role_tool_provider::stop_session::StopItem>,
-    prefrontal_core_store::CoreStoreError,
-> {
+    targets: Vec<(String, String)>,
+    running: &[(String, String)],
+) -> Vec<cortexkit_role_tool_provider::stop_session::StopItem> {
     use cortexkit_role_tool_provider::stop_session::StopItem;
     use futures_util::{stream, StreamExt};
-    let targets = state
-        .store
-        .session_consult_stop_items(&key.harness, &key.session)?;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-    Ok(stream::iter(targets)
-        .map(|(id, kind, _)| async move {
+    stream::iter(targets)
+        .map(|(id, kind)| async move {
             // Verdict targets are Athena consults; the remaining targets are spec
             // campaigns, the multi-slice build runs started by `work(spec)`.
             let label = match kind.as_str() {
@@ -613,6 +662,10 @@ async fn pause_session_consults(
                 "could_not_stop",
             )
             .with_id(&id);
+            if !running.iter().any(|(live, _)| *live == id) {
+                item.outcome = "already_finished".into();
+                return item;
+            }
             let result = tokio::time::timeout_at(deadline,state.manager.campaign().pause_consult_op(state.manager.owned_campaign_ports(), json!({
             "consultId":id,"callerSessionID":key.session,"reason":"Paused by Stop everything"
         }))).await;
@@ -631,5 +684,5 @@ async fn pause_session_consults(
         })
         .buffer_unordered(16)
         .collect()
-        .await)
+        .await
 }

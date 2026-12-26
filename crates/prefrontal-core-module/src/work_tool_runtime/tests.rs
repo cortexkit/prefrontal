@@ -713,27 +713,40 @@ async fn work_prompt_checkout_timeout_does_not_store_a_steer() {
     assert!(!std::path::Path::new(&fixture.worktree.path).exists());
 }
 
-/// Only an instruction that core accepted is kept for a later retry.
+/// A reply can say "ok" while the checks before the send still run. Only the record of
+/// the send makes an instruction count for a later retry.
 #[tokio::test]
-async fn work_prompt_keeps_an_accepted_instruction_for_a_retry() {
+async fn work_prompt_keeps_an_instruction_for_a_retry_only_once_its_send_is_recorded() {
+    use prefrontal_core::effects::{store::EffectStore, types::RecordIntentInput};
+
     let fixture = PromptFixture::new().await;
-    for (key, args, accepted) in [
+    for (key, args, sent, ok) in [
         (
             "kept",
             json!({"action":"prompt", "id":"bg_prompt_context", "prompt":"look at the parser"}),
+            true,
             true,
         ),
         (
             "nudge",
             json!({"action":"prompt", "id":"bg_prompt_context"}),
             true,
+            true,
+        ),
+        (
+            "provisional",
+            json!({"action":"prompt", "id":"bg_prompt_context", "prompt":"still being checked"}),
+            false,
+            true,
         ),
         (
             "refused",
             json!({"action":"prompt", "id":"bg_prompt_context", "prompt":"not this"}),
             false,
+            false,
         ),
     ] {
+        let store = Arc::clone(&fixture.state.store);
         execute_with_call_stub(
             &fixture.state,
             &fixture.head,
@@ -742,8 +755,26 @@ async fn work_prompt_keeps_an_accepted_instruction_for_a_retry() {
             7,
             Box::new(move |method, _| {
                 (method == "manager.prompt").then(|| {
-                    Ok(if accepted {
-                        json!({"ok": true, "action": "steered", "delivery": "pending"})
+                    if sent {
+                        store
+                            .record_intent(
+                                &RecordIntentInput {
+                                    effect_id: key.into(),
+                                    task_id: Some("bg_prompt_context".into()),
+                                    effect_type: "prompt_session".into(),
+                                    target_session: None,
+                                    owner_provider: "substrate:broca".into(),
+                                    intent_epoch: 0,
+                                    transport: None,
+                                    payload_json: "{}".into(),
+                                    reconcile_deadline: None,
+                                },
+                                8,
+                            )
+                            .unwrap();
+                    }
+                    Ok(if ok {
+                        json!({"ok": true, "action": "follow_up", "state": "starting"})
                     } else {
                         json!({"ok": false, "code": "not_sent", "error": "refused"})
                     })
@@ -764,6 +795,36 @@ async fn work_prompt_keeps_an_accepted_instruction_for_a_retry() {
             .collect::<Vec<_>>(),
         [("look at the parser", 7)]
     );
+}
+
+/// A worker must not get an instruction that a retry of its item would miss.
+#[tokio::test]
+async fn work_prompt_sends_nothing_when_the_instruction_cannot_be_kept() {
+    let fixture = PromptFixture::new().await;
+    fixture
+        .state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute_batch(
+                "CREATE TRIGGER disk_full BEFORE INSERT ON worker_prompt
+                 BEGIN SELECT RAISE(ABORT,'disk full'); END;",
+            )
+        })
+        .unwrap();
+    let error = execute_with_call_stub(
+        &fixture.state,
+        &fixture.head,
+        &json!({"action":"prompt", "id":"bg_prompt_context", "prompt":"look at the parser"}),
+        "not-kept",
+        7,
+        Box::new(|method, _| {
+            assert_ne!(method, "manager.prompt", "the prompt must not be sent");
+            None
+        }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, "store_error");
 }
 
 /// A steer core keeps for later delivery reaches the caller with the reply's note and

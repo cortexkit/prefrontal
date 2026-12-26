@@ -423,12 +423,12 @@ impl ManagerRuntime {
         });
     }
 
-    /// Stop only research launched directly by this session, never its workers' research.
-    pub fn stop_session_research(
-        self: &Arc<Self>,
+    /// The running research launched directly by this session, never its workers' research.
+    pub fn session_research(
+        &self,
         harness: &str,
         session: &str,
-    ) -> Vec<(String, &'static str)> {
+    ) -> Result<Vec<String>, prefrontal_core_store::CoreStoreError> {
         let mut ids: Vec<_> = self
             .sidekick_inflight
             .entries
@@ -440,26 +440,30 @@ impl ManagerRuntime {
             })
             .map(|(id, _)| id.clone())
             .collect();
-        let now = now_ms();
-        let cancelled = self
-            .store
-            .cancel_session_sidekick_items(session, now)
-            .unwrap_or_else(|error| {
-                eprintln!("[sidekick] could not cancel durable work for {session}: {error}");
-                Vec::new()
-            });
-        ids.extend(cancelled.iter().cloned());
+        ids.extend(self.store.open_session_sidekick_items(session)?);
         ids.sort();
         ids.dedup();
+        Ok(ids)
+    }
+
+    pub fn stop_research(&self, ids: Vec<String>) -> Vec<(String, &'static str)> {
+        let now = now_ms();
         ids.into_iter()
             .map(|id| {
-                if cancelled.contains(&id) {
-                    self.sidekick_inflight.cancel(&id);
-                    return (id, "stopped");
-                }
-                let outcome = match self.store.cancel_sidekick_item(&id, now) {
-                    Ok(changed) if self.sidekick_inflight.cancel(&id) || changed => "stopped",
-                    Ok(_) => "already_finished",
+                let cancelled = self
+                    .store
+                    .cancel_sidekick_item(&id, now)
+                    .and_then(|changed| {
+                        if self.sidekick_inflight.cancel(&id) || changed {
+                            return Ok(true);
+                        }
+                        // A stop that is asked again after a restart can find the research
+                        // waiting to be started again.
+                        self.store.cancel_retired_sidekick_item(&id, now)
+                    });
+                let outcome = match cancelled {
+                    Ok(true) => "stopped",
+                    Ok(false) => "already_finished",
                     Err(error) => {
                         eprintln!("[sidekick] could not cancel {id}: {error}");
                         "could_not_stop"

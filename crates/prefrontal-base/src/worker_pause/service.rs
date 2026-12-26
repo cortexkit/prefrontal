@@ -41,6 +41,7 @@ use prefrontal_core::manager::store::TaskCasOutcome;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use prefrontal_core_store::TaskHold;
 use serde_json::json;
 use serde_json::Value;
 use std::path::Path;
@@ -284,6 +285,16 @@ impl WorkService {
         self.ctx.store.is_task_paused(id).unwrap_or(true)
     }
 
+    /// Whether core opened the worker's hold itself, to wait for a model account, and
+    /// will end it by itself. Nobody has stopped such a worker yet.
+    fn worker_hold_is_automatic(&self, id: &str) -> Result<bool, ManagerOpError> {
+        self.ctx
+            .store
+            .task_hold(id)
+            .map(|hold| matches!(hold, Some(TaskHold::Automatic { .. })))
+            .map_err(|error| ManagerOpError::store(error.to_string()))
+    }
+
     pub fn worker_session_is_paused(&self, session: &str) -> bool {
         self.ctx
             .store
@@ -450,8 +461,9 @@ impl WorkService {
             task_id: id.clone(),
         };
         // The owning Fonso may recheck an uncertain stop. An app repeat must not send
-        // another stop or replace the actor of an existing hold.
-        if operator && self.worker_is_paused(id) {
+        // another stop or replace the actor of an existing hold. An automatic hold has no
+        // actor: it becomes the user's below.
+        if operator && self.worker_is_paused(id) && !self.worker_hold_is_automatic(id)? {
             return Ok(json!({"paused":true}));
         }
         if !matches!(
@@ -559,7 +571,8 @@ impl WorkService {
             }
             .map_err(|error| ManagerOpError::store(error.to_string()))?
         };
-        if !changed && !self.worker_is_paused(id) {
+        // An automatic hold that is still open here would end by itself, so it is no pause.
+        if !changed && (!self.worker_is_paused(id) || self.worker_hold_is_automatic(id)?) {
             return Err(self.pause_lost_refusal(&task, "pause_task_not_live"));
         }
         let queued = self

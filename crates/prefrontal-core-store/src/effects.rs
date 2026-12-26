@@ -1161,6 +1161,13 @@ impl EffectStore for AlfonsoCoreStore {
                     now,
                 ],
             )?;
+            if let Some(task) = input
+                .task_id
+                .as_deref()
+                .filter(|_| input.effect_type == "prompt_session")
+            {
+                crate::worker_prompt::accept_draft(&tx, task, &input.effect_id)?;
+            }
             let armed = tx.query_row(
                 &format!("{SELECT_INTENT} WHERE effect_id = ?1"),
                 params![input.effect_id],

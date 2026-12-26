@@ -26756,7 +26756,19 @@ async fn detached_follow_up_definite_refusal_notifies_without_retry() {
 async fn detached_follow_up_later_success_clears_durable_failure() {
     let id = "bg_detached_later_success";
     let (rt, calls, item) = detached_follow_up_fixture(id, 1, "unknown_session");
+    for (key, text) in [
+        ("detached-first-refusal", "refused after the reply"),
+        ("detached-later-success", "sent"),
+    ] {
+        rt.store
+            .draft_worker_prompt(id, key, text, now_ms())
+            .unwrap();
+    }
     run_detached_follow_up(&rt, id, "detached-first-refusal").await;
+    assert!(
+        rt.store.worker_prompts(id).unwrap().is_empty(),
+        "a retry must not repeat a prompt that the head was told didn't arrive"
+    );
     assert!(
         crate::manager_runtime::work_service::WorkService::follow_up_failure_reason(
             &rt.store.get_task(id).unwrap().unwrap()
@@ -26773,6 +26785,14 @@ async fn detached_follow_up_later_success_clears_durable_failure() {
     )
     .await;
     assert_eq!(reply["delivery"], "delivered", "{reply}");
+    let sent = rt.store.worker_prompts(id).unwrap();
+    assert_eq!(
+        sent.iter()
+            .map(|prompt| prompt.body.as_str())
+            .collect::<Vec<_>>(),
+        ["sent"],
+        "a retry repeats what was sent"
+    );
     assert!(calls.load(Ordering::Relaxed) >= 2);
     assert_eq!(
         follow_up_notice_count(&rt),
@@ -62394,6 +62414,43 @@ async fn quota_model_move_standalone_preserves_tip_dirt_demand_and_restart_recei
         "account_pool_exhausted",
         false,
     );
+    // What the first worker was told after its brief. The last message still waited for an
+    // account when the work moved on.
+    let later = [
+        "Only touch the parser.",
+        "Keep the old flag.",
+        "Name the test after the bug.",
+    ];
+    rt.store
+        .record_worker_prompt("bg_failed_retry", "correction", later[0], now_ms() - 3_000)
+        .unwrap();
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,question,asked_at,answered_at,answer)
+             VALUES('ask_before_move','parent_session','worker','bg_failed_retry','Which flag?',?1,?1,?2)",
+            rusqlite::params![now_ms() - 2_000, later[1]],
+        )
+        .unwrap();
+    rt.store
+        .draft_worker_prompt("bg_failed_retry", "waiting", later[2], now_ms() - 1_000)
+        .unwrap();
+    rt.store
+        .record_intent(
+            &RecordIntentInput {
+                effect_id: "waiting".into(),
+                task_id: Some("bg_failed_retry".into()),
+                effect_type: "prompt_session".into(),
+                target_session: None,
+                owner_provider: BROCA_SUBSTRATE_OWNER.into(),
+                intent_epoch: 0,
+                transport: None,
+                payload_json: "{}".into(),
+                reconcile_deadline: None,
+            },
+            now_ms(),
+        )
+        .unwrap();
     let task = rt.store.get_task("bg_failed_retry").unwrap().unwrap();
     rt.work
         .reconcile_mason_account_pause(rt.work_context().ports, &task, now_ms())
@@ -62474,6 +62531,12 @@ async fn quota_model_move_standalone_preserves_tip_dirt_demand_and_restart_recei
         .as_deref()
         .unwrap()
         .starts_with("Original quota move brief"));
+    for text in later {
+        for first_message in [&successor.prompt, &successor.initial_prompt_json] {
+            let first_message = first_message.as_deref().unwrap();
+            assert_eq!(first_message.matches(text).count(), 1, "{first_message}");
+        }
+    }
     let calls = recorder.select_calls.lock().unwrap().clone();
     assert!(!calls.is_empty());
     for input in calls.iter() {
@@ -62579,6 +62642,71 @@ async fn quota_model_move_standalone_preserves_tip_dirt_demand_and_restart_recei
         serde_json::from_str::<Value>(third.routing_json.as_deref().unwrap()).unwrap()["modelPin"]
             .is_null()
     );
+}
+
+/// The person or the head can stop a worker while routing still looks for another model.
+/// That stop has to outlast the answer.
+#[tokio::test]
+async fn quota_model_move_is_given_up_when_the_worker_is_paused_while_routing_answers() {
+    use prefrontal_core_store::TaskHold;
+
+    for held_before in [false, true] {
+        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
+        *recorder.select_result.lock().unwrap() = Some(Ok(quota_move_broca_route("mock/model")));
+        let rt = runtime_with_cooldown_recorder(recorder.clone());
+        let id = "bg_quota_stopped";
+        let item = seed_routed_broca_launch(&rt, id, "ses-quota-stopped", 0);
+        seed_quota_move_evidence(
+            &rt,
+            id,
+            rt.core_ctx.project_root.to_str().unwrap(),
+            "account_pool_exhausted",
+            false,
+        );
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        assert!(rt.work.queue_quota_model_move(&task, now_ms()));
+        if held_before {
+            assert!(rt
+                .store
+                .record_task_account_pause(
+                    id,
+                    "ses_broca_parent",
+                    "no account",
+                    "account_pool_exhausted",
+                    now_ms()
+                )
+                .unwrap());
+        }
+        let store = rt.store.clone();
+        *recorder.on_select_route.lock().unwrap() = Some(Box::new(move || {
+            assert!(store
+                .record_task_pause(id, "ses_broca_parent", "stop", None, now_ms())
+                .unwrap());
+        }));
+        let effect = format!("quota-model-move-{id}");
+        // The second pass stands for the reconciliation after a restart.
+        for _ in 0..2 {
+            let intent = rt.store.get_intent(&effect).unwrap().unwrap();
+            rt.work
+                .drive_quota_model_move(rt.owned_work_ports(), &intent, now_ms())
+                .await;
+            assert_eq!(rt.store.task_hold(id).unwrap(), Some(TaskHold::Explicit));
+        }
+        assert_eq!(recorder.select_calls.lock().unwrap().len(), 1);
+        assert!(rt
+            .store
+            .task_pause_events(id)
+            .unwrap()
+            .iter()
+            .all(|event| event["kind"] == "paused"));
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        assert_eq!(task.task_state.as_deref(), Some("running"));
+        assert_eq!(rt.store.executions(&item).unwrap(), [id]);
+        assert_eq!(
+            rt.store.get_intent(&effect).unwrap().unwrap().status,
+            EffectStatus::Superseded
+        );
+    }
 }
 
 #[tokio::test]

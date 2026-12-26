@@ -15,6 +15,7 @@ use crate::task_lifecycle::broca_resume::BrocaResumeCause;
 use crate::task_lifecycle::broca_resume::BROCA_ADMISSION_REFUSAL_KIND;
 use crate::task_lifecycle::broca_resume::BROCA_INTERRUPT_RESUME_KEY;
 use crate::task_lifecycle::pinned_quota::PinnedQuotaStop;
+use crate::task_lifecycle::retry_messages::earlier_messages;
 use crate::task_lifecycle::work_delivery_items::remaining_reply_budget;
 use crate::task_lifecycle::work_delivery_items::HostStatusProbe;
 use crate::task_lifecycle::work_delivery_items::PromptGuard;
@@ -69,6 +70,7 @@ use prefrontal_core::manager::WorkerSubstrate;
 use prefrontal_core::manager::BROCA_SUBSTRATE_OWNER;
 use prefrontal_core::work_graph::WorkGraphStore;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use prefrontal_core_store::TaskHold;
 use serde_json::json;
 use serde_json::Value;
 #[cfg(any(test, feature = "test-support"))]
@@ -212,6 +214,7 @@ impl WorkService {
         let Ok(mut payload) = serde_json::from_str::<Value>(&intent.payload_json) else {
             return;
         };
+        let mut saved_payload = intent.payload_json.clone();
         let prior_capacity_wait = serde_json::from_value::<crate::routing_wait::RoutingWait>(
             payload["capacityWait"].clone(),
         )
@@ -257,14 +260,14 @@ impl WorkService {
             let _ = self.ctx.store.supersede_intent(&intent.effect_id, now);
             return;
         }
-        if self.worker_is_paused(&id) {
-            let progress: Value =
-                serde_json::from_str(task.progress_json.as_deref().unwrap_or("{}"))
-                    .unwrap_or_default();
-            if progress["masonAccountPauseAt"].is_null() {
-                return;
-            }
-        }
+        // Someone can pause the worker while routing answers. Remember which hold is open now:
+        // it is the only one that this move may end later.
+        let hold = match self.ctx.store.task_hold(&id) {
+            Ok(Some(TaskHold::Automatic { paused_at })) => Some(paused_at),
+            Ok(None) => None,
+            Ok(Some(TaskHold::Explicit)) if payload["selected"] == true => None,
+            Ok(Some(TaskHold::Explicit)) | Err(_) => return,
+        };
         if let Some(pin) = payload["launch"]["routing"]["modelPin"].as_str() {
             let text = format!("{pin} is out of quota on every account, and this worker is pinned to it, so core didn't move it to another model. It waits for the quota to reset. To move it now, run it again without the pin.");
             if self
@@ -372,31 +375,26 @@ impl WorkService {
                     return;
                 }
             }
+            let selected = payload.to_string();
             if !self
                 .ctx
                 .store
-                .update_quota_move_payload(
-                    &intent.effect_id,
-                    &intent.payload_json,
-                    &payload.to_string(),
-                )
+                .update_quota_move_payload(&intent.effect_id, &saved_payload, &selected)
                 .unwrap_or(false)
             {
                 return;
             }
+            saved_payload = selected;
         }
-        if self.worker_is_paused(&id) {
-            if self
+        if !moved {
+            if !self
                 .ctx
                 .store
-                .begin_task_resume(&id, &intent.effect_id)
-                .is_err()
-                || self.ctx.store.complete_task_resume(&id, now).is_err()
+                .end_account_hold_for_model_move(&intent.effect_id, &id, hold, now)
+                .unwrap_or(false)
             {
                 return;
             }
-        }
-        if !moved {
             // The coordinator is already durable, so a crash after this terminal
             // transition still finds the exact continue-from source and receipts.
             if !self
@@ -410,6 +408,31 @@ impl WorkService {
                     true,
                 )
                 .await
+                .unwrap_or(false)
+            {
+                return;
+            }
+        }
+        if payload["messagesFrozen"] != true {
+            // The successor starts a new conversation. The old worker has ended, so nothing
+            // more can be sent to it, and its messages and answers are complete. Saving them
+            // with the launch gives every replay the same first message. The brief of a
+            // worker that was itself a retry already repeats what came before it.
+            let Ok(messages) = earlier_messages(&self.ctx.store, std::slice::from_ref(&id)) else {
+                return;
+            };
+            if let Some(messages) = messages {
+                let brief = payload["launch"]["prompt"].as_str().unwrap_or_default();
+                let prompt = format!("{brief}\n\n{messages}");
+                payload["launch"]["initialPrompt"] =
+                    json!({"agent":"mason","parts":[{"type":"text","text":prompt}]});
+                payload["launch"]["prompt"] = json!(prompt);
+            }
+            payload["messagesFrozen"] = json!(true);
+            if !self
+                .ctx
+                .store
+                .update_quota_move_payload(&intent.effect_id, &saved_payload, &payload.to_string())
                 .unwrap_or(false)
             {
                 return;

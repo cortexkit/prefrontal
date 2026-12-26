@@ -183,7 +183,52 @@ mod tests {
     }
 }
 
+/// What one stop of a session applies to. A stop can be cut off and asked again after
+/// the session has started new work, and must not reach that.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SessionStopTargets {
+    /// The keys of the tool calls that were waiting.
+    pub calls: Vec<String>,
+    pub research: Vec<String>,
+    pub workers: Vec<String>,
+    /// Consults and campaigns, each with its consult kind.
+    pub consults: Vec<(String, String)>,
+}
+
 impl crate::AlfonsoCoreStore {
+    /// Fix what the stop `request_id` applies to, before it stops anything. The first call
+    /// records `found`; a later one returns what the first recorded. The flag says whether
+    /// this was the first.
+    pub fn fix_session_stop_targets(
+        &self,
+        principal: &str,
+        harness: &str,
+        session: &str,
+        request_id: &str,
+        found: &SessionStopTargets,
+    ) -> Result<(SessionStopTargets, bool), crate::CoreStoreError> {
+        // The record lies beside the stop's receipt. A request ID is printable text, so
+        // the line break keeps this key apart from that of every receipt.
+        let key = format!("targets\n{request_id}");
+        let json = serde_json::to_string(found)
+            .map_err(|error| crate::CoreStoreError::new(error.to_string()))?;
+        let first = self.with_conn(|conn| {
+            Ok(conn.execute(
+                "INSERT OR IGNORE INTO tool_stop_session_receipt (principal,harness,session,request_id,reply_json) VALUES (?1,?2,?3,?4,?5)",
+                rusqlite::params![principal, harness, session, key, json],
+            )? == 1)
+        })?;
+        if first {
+            return Ok((found.clone(), true));
+        }
+        let recorded = self
+            .tool_stop_session_receipt(principal, harness, session, &key)?
+            .ok_or_else(|| crate::CoreStoreError::new("the stop's targets are gone".into()))?;
+        serde_json::from_str(&recorded)
+            .map(|targets| (targets, false))
+            .map_err(|error| crate::CoreStoreError::new(error.to_string()))
+    }
+
     pub fn tool_stop_session_receipt(
         &self,
         principal: &str,

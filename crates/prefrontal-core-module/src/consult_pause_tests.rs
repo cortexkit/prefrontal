@@ -815,6 +815,57 @@ async fn campaign_pause_holds_dispatch_and_resumes_only_its_slice_workers() {
 }
 
 #[tokio::test]
+async fn campaign_pause_takes_over_a_slice_workers_automatic_hold() {
+    use prefrontal_core_store::{work_graph_fixtures as fx, TaskHold};
+    let rt = runtime();
+    seed_executable_campaign(&rt);
+    let (id, worker) = (fx::CAMPAIGN, "bg_wg_s2b");
+    let owner = rt
+        .store
+        .get_consult(id)
+        .unwrap()
+        .unwrap()
+        .caller_session
+        .unwrap();
+    *rt.work.llm_runner_status_override.lock().unwrap() = Some(
+        crate::llm_runner_consumer::decode_run_status_reply_for_test(
+            json!({"state":"active","run_id":"slice-run"}),
+        ),
+    );
+    rt.store
+        .set_task_substrate_run_json(
+            worker,
+            Some(r#"{"active_run_id":"slice-run","latest_run_id":"slice-run"}"#),
+            now_ms(),
+        )
+        .unwrap();
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute("UPDATE manager_task SET substrate='broca',agent='mason',owner_provider_id='substrate:broca',parent_session_id=?1 WHERE background_task_id=?2",[owner.as_str(), worker]).unwrap();
+    assert!(rt
+        .store
+        .record_task_account_pause(
+            worker,
+            &owner,
+            "no account",
+            "account_limit_exhausted",
+            now_ms()
+        )
+        .unwrap());
+    stop_probe(&rt, false);
+    let reply = rt
+        .campaign
+        .pause_consult_op(rt.owned_campaign_ports(), control(id))
+        .await
+        .unwrap();
+    assert_eq!(reply["stopOutcomeUnknown"], false, "{reply}");
+    assert_eq!(
+        rt.store.task_hold(worker).unwrap(),
+        Some(TaskHold::Explicit),
+        "a free account must not continue a worker of a paused campaign"
+    );
+}
+
+#[tokio::test]
 async fn consult_and_campaign_cancel_close_an_active_pause() {
     for spec in [false, true] {
         let rt = runtime();

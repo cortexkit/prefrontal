@@ -237,6 +237,106 @@ pub(crate) mod tests {
         );
     }
 
+    /// Core ends the hold it opened for a missing model account by itself. After the head
+    /// or the person stopped that worker, only a resume may continue it.
+    #[tokio::test]
+    async fn a_stop_during_an_automatic_account_hold_outlives_its_recheck() {
+        use prefrontal_base::worker_control::{Action, State};
+        use prefrontal_core::effects::types::RecordIntentInput;
+
+        for stopped_by in [None, Some("head"), Some("person")] {
+            let rt = runtime();
+            let id = "bg_stop_automatic_hold";
+            seed(&rt, id);
+            rt.store
+                .register_inbox_test_head("stopping-head", "opencode", "head")
+                .unwrap();
+            stop(&rt, false, false);
+            let opened = now_ms();
+            let wait = crate::routing_wait::mason_account_wait(
+                "account_limit_exhausted",
+                Some(&json!({"reset_at_ms":opened + 60_000})),
+                opened,
+                0,
+            )
+            .unwrap();
+            rt.store
+                .record_routing_retry_effect(
+                    &RecordIntentInput {
+                        effect_id: "waiting-send".into(),
+                        task_id: Some(id.into()),
+                        effect_type: "prompt_session".into(),
+                        target_session: Some("worker-session".into()),
+                        owner_provider: "substrate:broca".into(),
+                        intent_epoch: 0,
+                        transport: None,
+                        payload_json: json!({"target_session_id":"worker-session"}).to_string(),
+                        reconcile_deadline: None,
+                    },
+                    &wait.reason,
+                    &wait.error_json(),
+                    wait.retry_at,
+                    opened,
+                )
+                .unwrap();
+            assert!(rt
+                .store
+                .record_task_account_pause(
+                    id,
+                    "head",
+                    "no account",
+                    "account_limit_exhausted",
+                    opened
+                )
+                .unwrap());
+            match stopped_by {
+                Some("head") => {
+                    let reply = rt
+                        .work
+                        .pause_worker_op(rt.work_context(), params(id))
+                        .await
+                        .unwrap();
+                    assert_eq!(reply["paused"], true, "{reply}");
+                }
+                Some(_) => {
+                    let state = rt.work.operator_control_state(id, false).unwrap();
+                    let after = rt
+                        .work
+                        .operator_control(
+                            rt.work_context(),
+                            rt.owned_work_context(),
+                            state,
+                            Action::Pause,
+                        )
+                        .await
+                        .unwrap();
+                    assert!(after == State::Paused);
+                    assert!(
+                        rt.store
+                            .get_task_pause(id)
+                            .unwrap()
+                            .unwrap()
+                            .operator_paused
+                    );
+                }
+                None => {}
+            }
+            let task = rt.store.get_task(id).unwrap().unwrap();
+            rt.work
+                .reconcile_mason_account_pause(
+                    rt.work_context().ports,
+                    &task,
+                    opened + crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS,
+                )
+                .await;
+            assert_eq!(
+                rt.work.worker_is_paused(id),
+                stopped_by.is_some(),
+                "stopped by {stopped_by:?}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn owner_pause_lost_cancel_reply_stays_paused_and_explicit_resume_recovers() {
         let rt = runtime();

@@ -883,6 +883,99 @@ async fn stop_session_pauses_worker_records_all_outcomes_and_replays_after_resta
     module.shutdown().await;
 }
 
+/// A stop that was cut off can be asked again after the session went on. It then finishes
+/// what it began and leaves the newer work alone.
+#[tokio::test]
+async fn a_stop_asked_again_without_a_receipt_leaves_newer_work_alone() {
+    use prefrontal_core::manager::{ManagerTaskStore, RecordTaskInput};
+    let f = Fixture::new(&[]).await;
+    f.state.manager.work.confirm_worker_safe_stop_for_test();
+    let conn = rusqlite::Connection::open(f.head.route_origin_path.join("store.sqlite")).unwrap();
+    let start = |name: &str| {
+        let now = now_ms() as i64;
+        let worker = format!("bg_{name}");
+        f.state
+            .store
+            .record_task(
+                &RecordTaskInput {
+                    background_task_id: worker.clone(),
+                    parent_session_id: Some("ses_caller".into()),
+                    parent_directory: Some(f.head.route_origin_path.to_string_lossy().into_owned()),
+                    agent: Some("mason".into()),
+                    substrate: Some("broca".into()),
+                    owner_provider_id: Some("substrate:broca".into()),
+                    task_state: Some("running".into()),
+                    status_snapshot: "running".into(),
+                    ..Default::default()
+                },
+                now,
+            )
+            .unwrap();
+        f.state
+            .store
+            .set_task_substrate_run_json(
+                &worker,
+                Some(r#"{"active_run_id":"run-before-stop","latest_run_id":"run-before-stop"}"#),
+                now,
+            )
+            .unwrap();
+        seed_sidekick_item(&f.state.store, &format!("sk_{name}"), "ses_caller", now);
+        conn.execute("INSERT INTO consult(consult_id,consult_kind,caller_kind,caller_session,caller_harness,caller_directory,prompt_json,resolved_scope_json,phase,phase_epoch,round,created_at,updated_at,caller_origin_dir,caller_project_id,caller_project_id_provisional) VALUES(?1,'verdict','primary','ses_caller','opencode','/fixture','{}','{}','classify',0,-1,90,90,'/fixture','pj-caller',0)", [format!("ct_{name}")]).unwrap();
+    };
+    start("first");
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = bind(&f, &mut module, RUNNER, 988, true).await;
+    conn.execute_batch(
+        "CREATE TRIGGER cut_off BEFORE INSERT ON tool_stop_session_receipt
+         WHEN NEW.request_id='cut-off' BEGIN SELECT RAISE(ABORT,'cut off'); END;",
+    )
+    .unwrap();
+    let request = StopSessionArguments::new("cut-off").into_request();
+    let (ty, body) = control(&mut module, route, &request).await;
+    assert_eq!(ty, FrameType::Error, "{body}");
+    assert!(f.state.store.is_task_paused("bg_first").unwrap());
+    conn.execute_batch("DROP TRIGGER cut_off").unwrap();
+
+    start("later");
+    let later_wait = f
+        .state
+        .tool_control
+        .begin(
+            &route_context(&f, route),
+            &ToolCallEnvelope {
+                name: "room_wait".into(),
+                call_key: Some("later-wait".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut items: Vec<_> = stop(&mut module, route, "cut-off")
+        .await
+        .items
+        .into_iter()
+        .map(|item| (item.id.unwrap(), item.outcome))
+        .collect();
+    items.sort();
+    assert_eq!(
+        items,
+        [
+            ("bg_first", "paused"),
+            ("ct_first", "paused"),
+            ("sk_first", "already_finished"),
+        ]
+        .map(|(id, outcome)| (id.to_owned(), outcome.to_owned()))
+    );
+    assert!(!f.state.store.is_task_paused("bg_later").unwrap());
+    assert!(!f.state.store.is_consult_paused("ct_later").unwrap());
+    assert_eq!(
+        owned_sidekick_item(&f.state.store, "sk_later", "ses_caller").state,
+        ItemState::Open
+    );
+    assert!(*later_wait.rx.borrow() == session_tool_control::Signal::Running);
+    drop(later_wait);
+    module.shutdown().await;
+}
+
 fn stop_samples(request: &impl Serialize, first: &Value, repeated: &Value) {
     use sha2::{Digest, Sha256};
     let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

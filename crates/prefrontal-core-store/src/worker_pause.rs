@@ -102,6 +102,36 @@ pub(crate) const TASK_PAUSED_TOTAL_SQL: &str =
      JOIN manager_task t ON t.background_task_id=paused.background_task_id
      WHERE paused.background_task_id=?1 AND paused.kind='paused'";
 
+/// Who keeps an open hold in place. Core ends an automatic hold by itself once a
+/// model account is free; an explicit one ends only when someone resumes the worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskHold {
+    /// `paused_at` tells this hold apart from an earlier or later one.
+    Automatic {
+        paused_at: i64,
+    },
+    Explicit,
+}
+
+fn open_hold(conn: &rusqlite::Connection, id: &str) -> rusqlite::Result<Option<TaskHold>> {
+    conn.query_row(
+        "SELECT p.paused_at, CASE WHEN json_valid(t.progress_json)
+             THEN json_extract(t.progress_json,'$.masonAccountPauseAt') END IS p.paused_at
+         FROM manager_task_pause p JOIN manager_task t USING(background_task_id)
+         WHERE p.background_task_id=?1 AND p.resumed_at IS NULL AND t.finalized_at IS NULL",
+        [id],
+        |row| {
+            let paused_at = row.get(0)?;
+            Ok(if row.get(1)? {
+                TaskHold::Automatic { paused_at }
+            } else {
+                TaskHold::Explicit
+            })
+        },
+    )
+    .optional()
+}
+
 enum TaskPauseSource<'a> {
     Owner,
     Account(&'a str),
@@ -181,11 +211,20 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The open hold on a worker, if there is one.
+    pub fn task_hold(&self, id: &str) -> Result<Option<TaskHold>, CoreStoreError> {
+        self.with_read(|conn| open_hold(conn, id))
+    }
+
     pub fn paused_task_ids(&self) -> Result<Vec<String>, CoreStoreError> {
         self.with_conn(|conn| conn.prepare("SELECT p.background_task_id FROM manager_task_pause p JOIN manager_task t ON t.background_task_id=p.background_task_id WHERE p.resumed_at IS NULL AND t.finalized_at IS NULL ORDER BY p.paused_at,p.background_task_id")?
             .query_map([], |row| row.get(0))?.collect())
     }
 
+    /// Hold a worker until its head or the person resumes it. An open automatic
+    /// hold becomes this one in the same write: core no longer ends it by itself,
+    /// and the messages waiting for the worker stay with it. Returns false when
+    /// nothing changed, for example because an explicit hold is already open.
     pub fn record_task_pause(
         &self,
         id: &str,
@@ -280,6 +319,10 @@ impl AlfonsoCoreStore {
                     && resumed.is_some()
                     && send.as_deref().is_some_and(|send| send.starts_with("account-reprobe-"))
             });
+            // Someone's decision to stop the worker outranks core's own wait for an
+            // account, which would otherwise end the hold without them.
+            let converting = account_cause.is_none()
+                && matches!(open_hold(&tx, id)?, Some(TaskHold::Automatic { .. }));
             let reminder_since = continuing.map_or(now, |(paused, _, _, _, since)| since.unwrap_or(*paused));
             let changed = tx.execute(
                 "INSERT INTO manager_task_pause (background_task_id,paused_by,paused_at,reason,stop_run_id,reminder_since,operator_paused)
@@ -299,12 +342,17 @@ impl AlfonsoCoreStore {
                  )
                  ON CONFLICT(background_task_id) DO UPDATE SET
                  paused_by=excluded.paused_by,paused_at=excluded.paused_at,reason=excluded.reason,stop_run_id=excluded.stop_run_id,
-                 resumed_at=NULL,resume_prompt=NULL,resume_send_id=NULL,resume_ask_ids_json='[]',
+                 resumed_at=NULL,
+                 -- A continuation prepared during the automatic hold can carry the head's
+                 -- words, and its send may already be on record, so the next resume reuses it.
+                 resume_prompt=CASE WHEN ?10 THEN manager_task_pause.resume_prompt END,
+                 resume_send_id=CASE WHEN ?10 THEN manager_task_pause.resume_send_id END,
+                 resume_ask_ids_json=CASE WHEN ?10 THEN manager_task_pause.resume_ask_ids_json ELSE '[]' END,
                  operator_paused=excluded.operator_paused,operator_resuming=NULL,
                  reminder_since=excluded.reminder_since,
                  last_reminded_at=CASE WHEN ?6 THEN manager_task_pause.last_reminded_at ELSE NULL END
-                 WHERE manager_task_pause.resumed_at IS NOT NULL",
-                 params![id,head,now,reason,run,continuing.is_some(),reminder_since,campaign_id,operator],
+                 WHERE manager_task_pause.resumed_at IS NOT NULL OR ?10",
+                 params![id,head,now,reason,run,continuing.is_some(),reminder_since,campaign_id,operator,converting],
             )?;
             if changed > 0 {
                 if let Some(cause) = account_cause {
@@ -313,13 +361,17 @@ impl AlfonsoCoreStore {
                         row_version=row_version+1,time_updated=?2 WHERE background_task_id=?1",
                         params![id,now,cause])?;
                 } else {
-                    // An explicit hold must never inherit automatic ownership.
+                    // An explicit hold must never inherit automatic ownership, nor a
+                    // resume that was queued during the automatic hold.
                     tx.execute("UPDATE manager_task SET progress_json=json_remove(progress_json,
-                        '$.masonAccountPauseAt','$.masonAccountPauseCause'),row_version=row_version+1
+                        '$.masonAccountPauseAt','$.masonAccountPauseCause',
+                        '$.ownerPauseStoppedAt','$.ownerResumeQueuedAt'),row_version=row_version+1
                         WHERE background_task_id=?1 AND json_valid(progress_json)
                         AND json_type(progress_json,'$.masonAccountPauseAt') IS NOT NULL", [id])?;
                 }
-                tx.execute("DELETE FROM manager_task_pause_message WHERE background_task_id=?1", params![id])?;
+                if !converting {
+                    tx.execute("DELETE FROM manager_task_pause_message WHERE background_task_id=?1", params![id])?;
+                }
                 tx.execute("INSERT INTO manager_task_pause_event(background_task_id,kind,head,reason,created_at) VALUES (?1,'paused',?2,?3,?4)", params![id,head,reason,now])?;
                 if operator == Some(true) {
                     operator_notice::post(&tx, id, "paused", now)?;
@@ -327,6 +379,47 @@ impl AlfonsoCoreStore {
             }
             tx.commit_input()?;
             Ok(changed > 0)
+        })
+    }
+
+    /// Make way for the model change `effect_id`: end the automatic hold opened at
+    /// `known`, which is all that the change was planned over. Returns true when no hold
+    /// is left. Someone who paused the worker since then wants it stopped, so an explicit
+    /// hold stays and the change is given up in the same write; the choice of model goes
+    /// too, so that a later retry of the work makes its own. An automatic hold that was
+    /// opened since only means that the caller has to look again.
+    pub fn end_account_hold_for_model_move(
+        &self,
+        effect_id: &str,
+        id: &str,
+        known: Option<i64>,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction(conn)?;
+            match open_hold(&tx, id)? {
+                None => return Ok(true),
+                Some(TaskHold::Automatic { paused_at }) => {
+                    if Some(paused_at) != known {
+                        return Ok(false);
+                    }
+                    end_task_pause_conn(&tx, id, "resumed", now)?;
+                }
+                Some(TaskHold::Explicit) => {
+                    tx.execute(
+                        "UPDATE effect_intent SET status='superseded',terminal_reason='worker_paused',
+                         payload_json=json_remove(payload_json,'$.selected'),
+                         settled_at=?2,next_reconcile_at=NULL,hold_reason=NULL,hold_recheck_at=NULL
+                         WHERE effect_id=?1 AND effect_type='quota_model_move'
+                         AND status IN ('sent_pending','outcome_unknown')",
+                        params![effect_id, now],
+                    )?;
+                    tx.commit_input()?;
+                    return Ok(false);
+                }
+            }
+            tx.commit_input()?;
+            Ok(true)
         })
     }
 
@@ -443,11 +536,19 @@ impl AlfonsoCoreStore {
         body: &str,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        self.with_conn(|conn| Ok(conn.execute(
-            "INSERT OR IGNORE INTO manager_task_pause_message(background_task_id,message_key,body,created_at)
-             SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM manager_task_pause WHERE background_task_id=?1 AND resumed_at IS NULL AND resume_send_id IS NULL)",
-            params![id,key,body,now],
-        )? > 0))
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            let queued = tx.execute(
+                "INSERT OR IGNORE INTO manager_task_pause_message(background_task_id,message_key,body,created_at)
+                 SELECT ?1,?2,?3,?4 WHERE EXISTS(SELECT 1 FROM manager_task_pause WHERE background_task_id=?1 AND resumed_at IS NULL AND resume_send_id IS NULL)",
+                params![id,key,body,now],
+            )? > 0;
+            if queued {
+                crate::worker_prompt::accept_draft(&tx, id, key)?;
+            }
+            tx.commit()?;
+            Ok(queued)
+        })
     }
 
     pub fn paused_task_messages(&self, id: &str) -> Result<Vec<String>, CoreStoreError> {

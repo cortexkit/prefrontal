@@ -21625,6 +21625,10 @@ Read the following references.
             "account_pool_exhausted",
             false,
         );
+        let correction = "Only touch the parser.";
+        rt.store
+            .record_worker_prompt(&first.bg_task_id, "correction", correction, now_ms())
+            .unwrap();
         let before_calls = recorder.select_calls.lock().unwrap().len();
         let old = rt.store.get_task(&first.bg_task_id).unwrap().unwrap();
         assert!(rt.work.queue_quota_model_move(&old, now_ms()));
@@ -21677,6 +21681,16 @@ Read the following references.
             .as_str()
             .unwrap()
             .contains("previous attempt's work is included"));
+        for first_message in [
+            &launch["prompt"],
+            &launch["initialPrompt"]["parts"][0]["text"],
+        ] {
+            assert_eq!(
+                first_message.as_str().unwrap().matches(correction).count(),
+                1,
+                "{first_message}"
+            );
+        }
         assert!(rt
             .campaign
             .spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot)
