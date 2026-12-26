@@ -622,8 +622,7 @@ fn folder_unusable(mut refusal: CatalogRefusal, reason: &str) -> CatalogRefusal 
 
 /// The folder in the way is one Prefrontal placed, but someone changed its files.
 fn folder_changed(mut refusal: CatalogRefusal) -> CatalogRefusal {
-    // TODO(ALF): confirm this wording.
-    refusal.message = "Someone changed this skill's folder in ~/.agents/skills after Prefrontal placed it, so it was left alone and the installed version wasn't placed. To get that version, move the folder somewhere else.".into();
+    refusal.message = "Files in this skill's folder in ~/.agents/skills were changed after it was installed, so the folder stays as it is. Fonsos use the installed version all the same. To give it to your other programs, too, move the folder somewhere else.".into();
     refusal.detail["reason"] = json!("folder_changed");
     refusal
 }
