@@ -305,6 +305,10 @@ pub async fn ingest_canonical_event(
             // module boot would repeatedly postpone the stale-failure consumer.
             if state == "running" {
                 if session_id.is_some() {
+                    if self.work.restore_queued_auth_resend(&task) {
+                        requeued += 1;
+                        continue;
+                    }
                     let acquired = self.work.acquire_slot_for_recovery(&task_id);
                     // `seed_liveness_probe_population_from` already created the candidacy overlay
                     // directly from this row before state-specific recovery began.

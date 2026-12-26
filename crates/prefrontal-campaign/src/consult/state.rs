@@ -4,10 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{
     atomic::{AtomicI64, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
 
 use prefrontal_core::consult::recovery::{ConsultInflight, ConsultInflightGuard as CoreDriveGuard};
+use prefrontal_core_store::ConsultReportCursor;
 use tokio::time::Instant;
 
 use super::drive_diagnostics::{ClaimDiagnostics, ClaimSource, DRIVE_REPORT_INTERVAL};
@@ -143,21 +144,56 @@ prefrontal_core::held_bytes!(none: RouteReportRetry);
 struct ReportRepair {
     /// Whether this process has checked every recent ending once.
     checked: bool,
+    running: bool,
+    scan: Option<DueReports>,
     /// The consults whose reports are still missing.
     owed: HashSet<String>,
     failures: i64,
     next_at: i64,
 }
 
-/// The ended consults whose reports a recovery pass has to check.
+/// A recent-ending scan, or a retry limited to IDs whose reports were still missing.
+#[derive(Clone, Default)]
 pub(super) struct DueReports {
-    all: bool,
-    owed: HashSet<String>,
+    pub(super) cursor: ConsultReportCursor,
+    owed: Option<Arc<OwedReportIds>>,
+}
+
+struct OwedReportIds {
+    ids: HashSet<String>,
+    json: OnceLock<String>,
 }
 
 impl DueReports {
-    pub(super) fn covers(&self, consult_id: &str) -> bool {
-        self.all || self.owed.contains(consult_id)
+    pub(super) fn owed_json(&self) -> Option<&str> {
+        self.owed.as_ref().map(|owed| {
+            owed.json
+                .get_or_init(|| {
+                    serde_json::to_string(&owed.ids).expect("report IDs encode as JSON")
+                })
+                .as_str()
+        })
+    }
+}
+
+pub(super) struct ReportPageRun {
+    recovery: Arc<Mutex<RecoveryInputs>>,
+    wake: bool,
+}
+
+impl Drop for ReportPageRun {
+    fn drop(&mut self) {
+        let wake = {
+            let mut inputs = self
+                .recovery
+                .lock()
+                .expect("consult recovery inputs poisoned");
+            inputs.report_repair.running = false;
+            self.wake.then(|| inputs.wake.clone()).flatten()
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 }
 
@@ -386,26 +422,50 @@ impl Consult {
         holds.into_iter().chain(cooldown).min()
     }
 
-    /// The reports to check now, or `None` if none is missing or the pause after
-    /// the last failure isn't over.
-    pub(super) fn due_reports(&self, now: i64) -> Option<DueReports> {
-        let inputs = self
+    /// Claim one page. Only the background task holding the claim may advance the scan.
+    pub(super) fn begin_report_page(&self, now: i64) -> Option<(ReportPageRun, DueReports)> {
+        let mut inputs = self
             .recovery
             .lock()
             .expect("consult recovery inputs poisoned");
-        let repair = &inputs.report_repair;
-        let due = !repair.checked || (!repair.owed.is_empty() && repair.next_at <= now);
-        due.then(|| DueReports {
-            all: !repair.checked,
-            owed: repair.owed.clone(),
-        })
+        let repair = &mut inputs.report_repair;
+        if repair.running {
+            return None;
+        }
+        if repair.scan.is_none() {
+            let mut scan = DueReports::default();
+            if repair.checked {
+                if repair.owed.is_empty() || repair.next_at > now {
+                    return None;
+                }
+                scan.owed = Some(Arc::new(OwedReportIds {
+                    ids: std::mem::take(&mut repair.owed),
+                    json: OnceLock::new(),
+                }));
+            } else {
+                repair.owed.clear();
+            }
+            repair.scan = Some(scan);
+        }
+        repair.running = true;
+        Some((
+            ReportPageRun {
+                recovery: Arc::clone(&self.recovery),
+                wake: false,
+            },
+            repair
+                .scan
+                .as_ref()
+                .expect("report scan initialized")
+                .clone(),
+        ))
     }
 
-    /// Record which of the `due` reports are still missing. The next check follows
-    /// after 30 s, then after twice as long each time, up to 15 minutes.
-    pub(super) fn note_reports_checked(
+    /// Continue with the next page, or back off if any report still needs repair.
+    pub(super) fn finish_report_page(
         &self,
-        due: &DueReports,
+        run: &mut ReportPageRun,
+        next: Option<ConsultReportCursor>,
         missing: HashSet<String>,
         now: i64,
     ) {
@@ -414,16 +474,20 @@ impl Consult {
             .lock()
             .expect("consult recovery inputs poisoned");
         let repair = &mut inputs.report_repair;
-        repair.checked = true;
-        let failed = !missing.is_empty();
-        // A consult can have ended without its report while this check ran.
-        repair.owed.retain(|id| !due.owed.contains(id));
         repair.owed.extend(missing);
-        if failed {
+        if let (Some(next), Some(scan)) = (next, repair.scan.as_mut()) {
+            scan.cursor = next;
+            run.wake = true;
+            return;
+        }
+        repair.scan = None;
+        repair.checked = true;
+        if !repair.owed.is_empty() {
             repair.failures = repair.failures.saturating_add(1);
             repair.next_at = now.saturating_add(prefrontal_core_store::push_retry_backoff_ms(
                 repair.failures,
             ));
+            run.wake = true;
         } else {
             repair.failures = 0;
         }

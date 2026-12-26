@@ -37,15 +37,29 @@ pub struct EndedConsultReports {
     pub announced: Vec<AnnouncedConsultReport>,
     /// Failed spec campaigns, oldest first.
     pub failed_specs: Vec<FailedSpecReport>,
+    pub next: Option<ConsultReportCursor>,
+}
+
+/// A position in the two ordered lists, independent of rows aging out of the window.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConsultReportCursor {
+    announced: i64,
+    failed: Option<(i64, String)>,
 }
 
 impl AlfonsoCoreStore {
-    /// The consults that ended since `since` and should have a report.
-    pub fn ended_consult_reports_since(
+    /// One page of the consults that ended since `since` and should have a report.
+    /// On retry, `owed` limits both lists to the consult IDs encoded as a JSON array.
+    pub fn ended_consult_report_page(
         &self,
         since: i64,
+        cursor: &ConsultReportCursor,
+        owed: Option<&str>,
+        limit: usize,
     ) -> Result<EndedConsultReports, CoreStoreError> {
         self.with_read(|conn| {
+            let mut next = cursor.clone();
+            let limit = i64::try_from(limit).unwrap_or(i64::MAX);
             // Older versions kept the path only in the payload their notice renders from.
             let announced = conn
                 .prepare(
@@ -53,15 +67,18 @@ impl AlfonsoCoreStore {
                         COALESCE(json_extract(source_json,'$.path'),
                             json_extract(notice_json,'$.content.template.slots.payload.path')),
                         json_extract(source_json,'$.staged'),
-                        json_extract(source_json,'$.report_bytes')
+                        json_extract(source_json,'$.report_bytes'), insert_seq
                  FROM inbox_item
                  WHERE principal='core' AND delegated_source=?1 AND created_at_ms>=?2
                    AND json_extract(source_json,'$.consult_id') IS NOT NULL
                    AND COALESCE(json_extract(source_json,'$.path'),
                        json_extract(notice_json,'$.content.template.slots.payload.path')) IS NOT NULL
-                 ORDER BY insert_seq",
+                    AND insert_seq>?3
+                    AND (?4 IS NULL OR json_extract(source_json,'$.consult_id') IN (SELECT value FROM json_each(?4)))
+                  ORDER BY insert_seq LIMIT ?5",
                 )?
-                .query_map(params![CONSULT_COMPLETION, since], |row| {
+                .query_map(params![CONSULT_COMPLETION, since, cursor.announced, owed, limit], |row| {
+                    next.announced = row.get(4)?;
                     Ok(AnnouncedConsultReport {
                         consult_id: row.get(0)?,
                         path: row.get(1)?,
@@ -72,12 +89,20 @@ impl AlfonsoCoreStore {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let campaigns = conn
                 .prepare(
-                    "SELECT consult_id FROM consult
+                    "SELECT consult_id, updated_at FROM consult
                  WHERE consult_kind='spec' AND phase='failed' AND updated_at>=?1
-                 ORDER BY updated_at,consult_id",
+                    AND (?2 IS NULL OR (updated_at,consult_id)>(?2,?3))
+                    AND (?4 IS NULL OR consult_id IN (SELECT value FROM json_each(?4)))
+                  ORDER BY updated_at,consult_id LIMIT ?5",
                 )?
-                .query_map([since], |row| row.get(0))?
-                .collect::<rusqlite::Result<Vec<String>>>()?;
+                .query_map(params![
+                    since,
+                    cursor.failed.as_ref().map(|(at, _)| at),
+                    cursor.failed.as_ref().map(|(_, id)| id),
+                    owed,
+                    limit - announced.len() as i64,
+                ], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut notice = conn.prepare(
                 "SELECT json_extract(source_json,'$.payload.path'),
                         json_extract(source_json,'$.payload.report_bytes')
@@ -86,7 +111,8 @@ impl AlfonsoCoreStore {
                  ORDER BY insert_seq DESC LIMIT 1",
             )?;
             let mut failed_specs = Vec::with_capacity(campaigns.len());
-            for campaign_id in campaigns {
+            for (campaign_id, updated_at) in campaigns {
+                next.failed = Some((updated_at, campaign_id.clone()));
                 let (path, bytes) = notice
                     .query_row([spec_failure_notice_key(&campaign_id)], |row| {
                         Ok((row.get(0)?, byte_count(row.get(1)?)))
@@ -100,6 +126,7 @@ impl AlfonsoCoreStore {
                 });
             }
             Ok(EndedConsultReports {
+                next: (limit > 0 && (announced.len() + failed_specs.len()) as i64 == limit).then_some(next),
                 announced,
                 failed_specs,
             })

@@ -1258,6 +1258,125 @@ fn seed_merging_campaign(rt: &Arc<ManagerRuntime>, id: &str) {
     .unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_parked_report_approval_does_not_hold_up_a_due_stop() {
+    use crate::projects_consumer::*;
+    use crate::task_lifecycle::launch_admission::tests::SingleRootAuthority;
+    use prefrontal_campaign::consult::runtime::published_consult_output_path;
+    use std::{
+        future::Future,
+        pin::Pin,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
+    use tokio::sync::Notify;
+
+    static AUTHORITY: SingleRootAuthority = SingleRootAuthority;
+
+    #[derive(Default)]
+    struct ParkedApproval {
+        calls: AtomicUsize,
+        started: Notify,
+        release: Notify,
+    }
+    impl ProjectsConsumer for ParkedApproval {
+        fn resolve<'a>(
+            &'a self,
+            root: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Option<ProjectsResolveResult>> + Send + 'a>> {
+            AUTHORITY.resolve(root)
+        }
+
+        fn is_connected(&self) -> bool {
+            true
+        }
+
+        fn resolve_admission<'a>(
+            &'a self,
+            root: &'a str,
+            binding: Option<&'a ExecutionBinding>,
+        ) -> Pin<Box<dyn Future<Output = ProjectAdmission> + Send + 'a>> {
+            Box::pin(async move {
+                if self.calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    self.started.notify_one();
+                    self.release.notified().await;
+                }
+                AUTHORITY.resolve_admission(root, binding).await
+            })
+        }
+    }
+
+    let rt = consult_owner_runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let project = rt.core_ctx.project_root.to_string_lossy();
+    let missing = ["ct-parked-report", "ct-same-folder-report"].map(|id| {
+        create_runtime_consult(&rt, id, &[]);
+        published_consult_output_path(&project, id)
+    });
+    for (id, path) in ["ct-parked-report", "ct-same-folder-report"]
+        .into_iter()
+        .zip(&missing)
+    {
+        assert_eq!(
+            rt.campaign
+                .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId": id}))
+                .await
+                .unwrap()["state"],
+            "canceled"
+        );
+        std::fs::remove_file(path).unwrap();
+    }
+
+    let now = rt.shared_ctx.clock.now_ms();
+    let runner = ScriptedBroca::new(Arc::new(|_, request| {
+        Box::pin(async move {
+            assert_eq!(request["method"], "run.cancel");
+            Ok(json!({"state":"ack"}))
+        })
+    }));
+    rt.work
+        .set_llm_runner_consumer_for_test(runner.consumer_with_store(rt.store.clone()));
+    seed_prepared_seats(
+        &rt,
+        "ct-stop-beside-reports",
+        &["seat-beside-reports".into()],
+        now,
+    );
+    save_receipt(
+        &rt,
+        "seat-beside-reports",
+        json!({"state":"active", "run_id":"run-beside-reports"}),
+    );
+    end_consult(&rt, "ct-stop-beside-reports", now);
+    let approval = Arc::new(ParkedApproval::default());
+    rt.core_ctx.projects_consumer.store(approval.clone());
+
+    tokio::time::timeout(Duration::from_secs(1), async {
+        tokio::join!(
+            rt.campaign.run_consult_recovery(rt.owned_campaign_ports()),
+            approval.started.notified(),
+        );
+    })
+    .await
+    .expect("the recovery pass and stop finish while approval is parked");
+    assert_eq!(cancelled_runs(&runner), ["run-beside-reports"]);
+    assert!(missing.iter().all(|path| !path.exists()));
+    rt.campaign
+        .run_consult_owner_pass(rt.owned_campaign_ports())
+        .await
+        .unwrap();
+    assert!(missing.iter().all(|path| !path.exists()));
+    approval.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !missing.iter().all(|path| path.is_file()) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("both reports are rebuilt after approval");
+    assert_eq!(approval.calls.load(Ordering::SeqCst), 1);
+}
+
 /// The owner's notice is stored together with the failure. If the report can't be
 /// written into its folder, although the folder is there, the notice must not name it.
 #[cfg(unix)]
@@ -1360,10 +1479,8 @@ async fn a_start_puts_the_reports_in_place_that_ended_consults_promised() {
     std::fs::remove_file(report(lost)).unwrap();
     std::fs::remove_file(report(spec)).unwrap();
 
-    let budget =
-        schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
     rt.campaign
-        .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
+        .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
         .await;
 
     assert_eq!(
@@ -1455,10 +1572,8 @@ async fn a_report_stays_out_of_a_folder_that_belongs_to_another_project() {
     for id in [before, campaign] {
         std::fs::remove_file(promised(id)).unwrap();
     }
-    let budget =
-        schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
     rt.campaign
-        .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
+        .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
         .await;
     for id in [before, campaign] {
         assert!(!promised(id).exists());
@@ -1491,7 +1606,7 @@ async fn a_report_that_could_not_be_published_is_tried_again_until_it_is() {
     let clock = &rt.shared_ctx.clock;
     for pause in [30_000, 60_000] {
         rt.campaign
-            .run_consult_recovery(rt.owned_campaign_ports())
+            .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
             .await;
         assert!(report.is_dir());
         let now = clock.now_ms();
@@ -1503,12 +1618,12 @@ async fn a_report_that_could_not_be_published_is_tried_again_until_it_is() {
     }
     std::fs::remove_dir(&report).unwrap();
     rt.campaign
-        .run_consult_recovery(rt.owned_campaign_ports())
+        .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
         .await;
     assert!(!report.exists(), "the pause isn't over");
     tokio::time::advance(Duration::from_millis(60_000)).await;
     rt.campaign
-        .run_consult_recovery(rt.owned_campaign_ports())
+        .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
         .await;
     assert!(std::fs::read_to_string(&report).unwrap().contains(id));
     assert_eq!(rt.campaign.consult.recovery_deadline(clock.now_ms()), None);
@@ -1556,10 +1671,8 @@ async fn a_start_repairs_an_empty_report_and_keeps_a_shortened_one() {
         .unwrap();
     assert_eq!(rewritten, 1);
 
-    let budget =
-        schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
     rt.campaign
-        .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
+        .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
         .await;
     for id in [short, short_spec] {
         assert_eq!(std::fs::read_to_string(report(id)).unwrap(), "# Still open");
@@ -1571,4 +1684,18 @@ async fn a_start_repairs_an_empty_report_and_keeps_a_shortened_one() {
             "{rebuilt}"
         );
     }
+
+    let restarted = prefrontal_campaign::campaign::CampaignService::new(
+        rt.campaign.ctx.clone(),
+        rt.work.clone(),
+    );
+    let before = rt.store.connection_access_call_count();
+    restarted
+        .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
+        .await;
+    assert_eq!(
+        rt.store.connection_access_call_count() - before,
+        1,
+        "the page read is enough when every announced file is already there"
+    );
 }

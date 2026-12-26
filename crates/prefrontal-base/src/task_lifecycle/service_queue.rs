@@ -805,6 +805,10 @@ impl WorkService {
         let mut promoted = 0;
         let mut settings_ready = std::collections::BTreeMap::new();
         for (task_id, queued_task) in ordered {
+            if queued_task.auth_resend {
+                promoted += usize::from(self.promote_auth_resend(&ports, &task_id, &queued_task));
+                continue;
+            }
             // One look per project folder: a project whose settings are still on their way
             // waits for a later pass, and the others go on.
             if !*settings_ready

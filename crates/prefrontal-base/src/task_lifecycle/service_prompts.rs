@@ -667,18 +667,41 @@ impl WorkService {
                     let recent = wait
                         .last_resend_at
                         .is_some_and(|at| now.saturating_sub(at) < AUTH_RESEND_MIN_GAP_MS);
-                    if recent {
-                        "core re-sent the paused send less than a minute ago; re-login is needed if it stays paused".to_string()
+                    let arrival = if wait.owner_resend_at.is_none() && !recent {
+                        self.next_queue_arrival(now)
                     } else {
-                        let mut resent = wait.clone();
-                        resent.last_resend_at = Some(now);
+                        now
+                    };
+                    let queued = QueuedTask::for_auth_resend(&task, arrival);
+                    let wait_for_place = || {
+                        prompt_err(
+                            "queued_slot",
+                            "The worker is signed in again, but every worker place of this project is taken. It goes on with your message as soon as one is free.",
+                        )
+                    };
+                    if wait.owner_resend_at.is_some() {
+                        return Ok(wait_for_place());
+                    } else if recent {
+                        "core re-sent the paused send less than a minute ago; re-login is needed if it stays paused".to_string()
+                    } else if !self.reserve_revival_slot(&task_id, &queued) {
+                        if self.edit_auth_resend(&task_id, &wait, now, |wait| {
+                            wait.owner_resend_at = Some(arrival);
+                        }) {
+                            self.queued
+                                .lock()
+                                .expect("queued poisoned")
+                                .insert(task_id, queued);
+                            return Ok(wait_for_place());
+                        }
+                        "core couldn't record a resend just now; re-login is needed if it stays paused".to_string()
+                    } else {
                         // Recorded before the send, as the automatic resends are, so a
                         // restart can't turn one prompt into a burst.
-                        if !self.persist_substrate_wait(&task_id, Some(&resent), now) {
+                        if !self.edit_auth_resend(&task_id, &wait, now, |wait| {
+                            wait.last_resend_at = Some(now);
+                        }) {
                             "core couldn't record a resend just now; re-login is needed if it stays paused".to_string()
                         } else {
-                            // The long wait gave the worker's slot back.
-                            self.acquire_slot_for_recovery(&task_id);
                             match self.resend_paused_substrate_send(ports.as_ref(), &task, &session_id).await {
                                 Ok(_) => "core re-sent the paused send now; the run resumes if the credential works again".to_string(),
                                 Err(error) => {

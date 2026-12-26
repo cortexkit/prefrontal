@@ -396,7 +396,9 @@ pub use consult::seat_recording::{
 };
 pub use consult::{list::ConsultListRecord, ConsultGlance, ConsultObservationRecord};
 pub use consult::{CallerConsultActivity, StaleCallerConsult, GET_LLM_ATTEMPT_BY_SESSION_SQL};
-pub use consult_reports::{AnnouncedConsultReport, EndedConsultReports, FailedSpecReport};
+pub use consult_reports::{
+    AnnouncedConsultReport, ConsultReportCursor, EndedConsultReports, FailedSpecReport,
+};
 pub use consult_usage::{ConsultUsageModel, ConsultUsageSummary, KeptConsultUsage};
 pub use observe::ObserveRunRecord;
 /// Compatibility export for dispatch code that still uses directory-based scopes.

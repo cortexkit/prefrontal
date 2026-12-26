@@ -2,9 +2,9 @@
 //!
 //! A consult's ending and its caller's notice are one store transaction. The
 //! report file follows right after it, so a program that stops in between, or a
-//! full disk, leaves a notice that points to nothing. The first recovery pass
-//! after a start looks for such reports, and those it can't put in place are
-//! tried again until they are or their consult is too old.
+//! full disk, leaves a notice that points to nothing. After a start, recovery
+//! checks recent reports one page per pass and retries missing reports until
+//! they are in place or their consult is too old.
 //!
 //! A report that somebody deleted comes back at the next start as well: the file
 //! is theirs to delete, but for seven days a deleted file can't be told from one
@@ -12,47 +12,86 @@
 //! file stays as it is, however short: a report gets its name only once it is
 //! finished, so somebody shortened it.
 
+use super::report_folder::ReportApprovals;
 use super::*;
+use crate::consult::state::{DueReports, ReportPageRun};
 use prefrontal_core_store::{AnnouncedConsultReport, FailedSpecReport};
 
 /// How far back endings are checked. Older consults lose their model calls to
 /// retention, and a report can't be rebuilt without them.
 const REPORT_RECOVERY_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+const REPORTS_PER_PASS: usize = 20;
 
 impl CampaignService {
-    /// Put the missing reports of recently ended consults in place: all of them
-    /// once per start, and later those that are still missing. A pass whose list
-    /// can't be read is tried again by the next one.
-    pub(super) async fn recover_missing_consult_reports(
+    /// A slow folder approval must not hold up the recovery of live consults.
+    pub(super) fn start_report_recovery(&self, ports: Arc<dyn CampaignPorts>, now: i64) {
+        let Some((run, due)) = self.consult.begin_report_page(now) else {
+            return;
+        };
+        let service = self.clone();
+        tokio::spawn(async move {
+            service
+                .recover_report_page(ports.as_ref(), now, run, due)
+                .await;
+        });
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn run_consult_report_recovery(&self, ports: &dyn CampaignPorts) {
+        let now = ports.recovery_clock().now_ms();
+        if let Some((run, due)) = self.consult.begin_report_page(now) {
+            self.recover_report_page(ports, now, run, due).await;
+        }
+    }
+
+    async fn recover_report_page(
         &self,
         ports: &dyn CampaignPorts,
         now: i64,
+        mut run: ReportPageRun,
+        due: DueReports,
     ) {
-        let Some(due) = self.consult.due_reports(now) else {
-            return;
-        };
         let since = now.saturating_sub(REPORT_RECOVERY_WINDOW_MS);
-        let ended = match ports.store().ended_consult_reports_since(since) {
+        let ended = match ports.store().ended_consult_report_page(
+            since,
+            &due.cursor,
+            due.owed_json(),
+            REPORTS_PER_PASS,
+        ) {
             Ok(ended) => ended,
             Err(error) => {
                 tracing::warn!(%error, "the reports of ended consults could not be checked; the next recovery pass tries again");
+                self.consult
+                    .defer_recovery("consult-report-read".into(), now.saturating_add(30_000));
                 return;
             }
         };
         let mut missing = HashSet::new();
+        let mut approvals = ReportApprovals::new();
         for report in &ended.announced {
             let id = &report.consult_id;
-            if due.covers(id) && !self.recover_announced_report(ports, report).await {
+            if !self
+                .recover_announced_report(ports, report, &mut approvals)
+                .await
+            {
                 missing.insert(id.clone());
             }
         }
         for report in &ended.failed_specs {
             let id = &report.campaign_id;
-            if due.covers(id) && !self.recover_spec_failure_report(ports, report).await {
+            if !self
+                .recover_spec_failure_report(ports, report, &mut approvals)
+                .await
+            {
                 missing.insert(id.clone());
             }
         }
-        self.consult.note_reports_checked(&due, missing, now);
+        self.consult.finish_report_page(
+            &mut run,
+            ended.next,
+            missing,
+            ports.recovery_clock().now_ms(),
+        );
     }
 
     /// Returns false if the report still has to be put in place.
@@ -60,6 +99,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         report: &AnnouncedConsultReport,
+        approvals: &mut ReportApprovals,
     ) -> bool {
         let path = prefrontal_core::stored_path::resolve_stored_path(&report.path);
         // A report that is there belongs to the ending that won. The folder existed
@@ -79,7 +119,7 @@ impl CampaignService {
         // Another checkout may stand at the announced address by now. The report
         // then goes to private storage, where readers of the consult look as well.
         let folder = self
-            .announced_report_folder(ports, &snapshot.consult, &path)
+            .announced_report_folder(ports, &snapshot.consult, &path, Some(approvals))
             .await;
         let target = folder.path.join(format!("consult-{consult_id}.md"));
         if report_is_there(&target) {
@@ -137,8 +177,16 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         report: &FailedSpecReport,
+        approvals: &mut ReportApprovals,
     ) -> bool {
         let campaign_id = &report.campaign_id;
+        let path = report
+            .path
+            .as_deref()
+            .map(prefrontal_core::stored_path::resolve_stored_path);
+        if path.as_deref().is_some_and(report_is_there) {
+            return true;
+        }
         let snapshot = match ports.store().get_consult_snapshot(campaign_id) {
             Ok(Some(snapshot)) => snapshot,
             Ok(None) => return true,
@@ -148,14 +196,19 @@ impl CampaignService {
             }
         };
         let consult = &snapshot.consult;
-        let path = report.path.as_deref().map_or_else(
-            || published_consult_output_path(&consult.caller_directory, campaign_id),
-            prefrontal_core::stored_path::resolve_stored_path,
-        );
-        if report_is_there(&path) {
-            return true;
-        }
-        let folder = self.announced_report_folder(ports, consult, &path).await;
+        let path = match path {
+            Some(path) => path,
+            None => {
+                let path = published_consult_output_path(&consult.caller_directory, campaign_id);
+                if report_is_there(&path) {
+                    return true;
+                }
+                path
+            }
+        };
+        let folder = self
+            .announced_report_folder(ports, consult, &path, Some(approvals))
+            .await;
         let target = folder.path.join(format!("consult-{campaign_id}.md"));
         if report_is_there(&target) {
             return folder.answered;

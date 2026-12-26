@@ -53700,6 +53700,59 @@ async fn owner_prompt_past_the_auth_resend_budget_resends_the_paused_send_once_a
 }
 
 #[tokio::test]
+async fn owner_prompt_waits_for_a_project_place_before_resending_the_auth_paused_run() {
+    let rt = runtime();
+    let (task_id, session_id) = ("bg_auth_owner_full", "ses_auth_owner_full");
+    let recorded = seed_auth_paused_task(&rt, task_id, session_id);
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE manager_task SET agent='mason', concurrency_group='pj-auth-full', parent_directory=?2
+             WHERE background_task_id=?1",
+            rusqlite::params![task_id, rt.core_ctx.project_root.to_string_lossy()],
+        )
+        .unwrap();
+    poll_broca(&rt, session_id).await;
+    edit_wait(&rt, task_id, |wait| {
+        wait.resend_attempts = 4;
+        wait.last_resend_at = Some(now_ms() - 2 * 60_000);
+    });
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    let other_worker = crate::manager_runtime::tests::hold_task_project_pool(&rt, &task);
+    let reply = rt
+        .work
+        .task_lifecycle_prompt_op(
+            rt.owned_work_ports(),
+            json!({"backgroundTaskId": task_id, "prompt": "continue after sign-in"}),
+        )
+        .await
+        .unwrap();
+    assert!(
+        resends(&rt).is_empty(),
+        "the prompt cannot start a second worker"
+    );
+    assert_eq!(reply["error"], "The worker is signed in again, but every worker place of this project is taken. It goes on with your message as soon as one is free.");
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    assert_eq!(parse_llm_runner_run_state(&task).held_sends.len(), 1);
+    rt.work.promote_queued_now(rt.owned_work_ports()).await;
+    assert!(resends(&rt).is_empty());
+
+    drop(other_worker);
+    assert_eq!(rt.work.promote_queued_now(rt.owned_work_ports()).await, 1);
+    for _ in 0..10 {
+        if !resends(&rt).is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(resends(&rt), vec![recorded]);
+    assert_eq!(rt.work.project_slots.project_running("pj-auth-full"), 1);
+    assert_eq!(rt.work.promote_queued_now(rt.owned_work_ports()).await, 0);
+    poll_broca(&rt, session_id).await;
+    assert_eq!(resends(&rt).len(), 1);
+}
+
+#[tokio::test]
 async fn broca_nudge_to_auth_paused_task_is_held_without_bypassing_resend_backoff() {
     let rt = runtime();
     let (task_id, session_id) = ("bg_broca_resend_nudge", "ses_broca_resend_nudge");

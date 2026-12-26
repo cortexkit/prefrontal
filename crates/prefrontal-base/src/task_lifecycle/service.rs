@@ -531,6 +531,12 @@ impl WorkService {
         Ok(())
     }
 
+    pub(super) fn next_queue_arrival(&self, now: i64) -> i64 {
+        let mut clock = self.queue_clock.lock().expect("queue clock poisoned");
+        *clock = now.max(clock.saturating_add(1));
+        *clock
+    }
+
     /// A capped project's ready workers enter in durable arrival order. A
     /// launch that waits for a model account doesn't count until its next try,
     /// nor does a resume after a failed one. A refused message never counts,
@@ -590,7 +596,7 @@ impl WorkService {
             earlier.push(id.clone());
             // A campaign's pause ends only after its stopped workers have resumed, so a resume
             // doesn't wait for that end.
-            if !older.prompt && !older.resume {
+            if !older.prompt && !older.resume && !older.auth_resend {
                 launches.push(id.clone());
             }
         }
@@ -3410,14 +3416,20 @@ impl WorkService {
     }
 
     pub fn reserve_project_for_revival(&self, task: &ManagerTaskRecord) -> bool {
-        let id = &task.background_task_id;
+        self.reserve_revival_slot(
+            &task.background_task_id,
+            &QueuedTask::from_record(task, now_ms()),
+        )
+    }
+
+    pub(super) fn reserve_revival_slot(&self, id: &str, queued: &QueuedTask) -> bool {
         let mut guards = self.slot_guards.lock().expect("slot_guards poisoned");
         if guards.contains_key(id) {
             return true;
         }
-        match self.try_task_slot(id, &QueuedTask::from_record(task, now_ms())) {
+        match self.try_task_slot(id, queued) {
             Ok(Some(slot)) => {
-                guards.insert(id.clone(), slot);
+                guards.insert(id.to_owned(), slot);
                 true
             }
             Ok(None) => true,

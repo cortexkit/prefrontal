@@ -12,6 +12,8 @@ use crate::task_lifecycle::broca_resume::BROCA_INTERRUPT_RESUME_KEY;
 use crate::task_lifecycle::broca_resume::BROCA_REPEAT_WINDOW_MS;
 use crate::task_lifecycle::work_delivery_items::split_ask_round_suffix;
 use crate::task_lifecycle::work_delivery_items::HostStatusProbe;
+use crate::task_lifecycle::work_delivery_items::PromptGuard;
+use crate::task_lifecycle::work_delivery_items::QueuedTask;
 use crate::task_lifecycle::work_launch_items::repeated_call_last_error;
 use crate::task_lifecycle::work_launch_items::ASK_DELIVERY_PASS_LIMIT;
 use crate::task_lifecycle::work_launch_items::ASK_OWNER_REVIVAL_GRACE_MS;
@@ -42,6 +44,7 @@ use crate::task_lifecycle::work_recovery_items::STREAM_CUT_AUTO_RESUME_MAX;
 use crate::task_lifecycle::work_recovery_items::STREAM_CUT_CONTINUATION_PROMPT;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::task_lifecycle::work_session_items::broca_digest_state;
+use crate::task_lifecycle::work_session_items::substrate_wait_for_task;
 use crate::task_lifecycle::work_session_items::substrate_wait_notice_effect_id;
 use crate::task_lifecycle::work_session_items::substrate_wait_notice_text;
 use crate::task_lifecycle::work_session_items::write_progress_key;
@@ -66,7 +69,7 @@ use prefrontal_core::effects::types::IntentOutcome;
 use prefrontal_core::effects::types::RecordIntentInput;
 use prefrontal_core::effects::EffectStore;
 use prefrontal_core::manager::is_substrate_owner;
-use prefrontal_core::manager::session_status::CanonicalStatus;
+use prefrontal_core::manager::session_status::{CanonicalStatus, WaitingOn};
 use prefrontal_core::manager::store::TaskCasOutcome;
 use prefrontal_core::manager::store::TaskStateUpdate;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
@@ -369,6 +372,136 @@ impl WorkService {
             recorded.send_id, task.background_task_id
         );
         Ok(recorded.send_id)
+    }
+
+    /// Edit an auth wait without overwriting a concurrent change to its resend clock.
+    pub(super) fn edit_auth_resend(
+        &self,
+        id: &str,
+        expected: &SubstrateWaitState,
+        now: i64,
+        edit: impl Fn(&mut SubstrateWaitState),
+    ) -> bool {
+        self.update_progress_with_retry(id, now, |task| {
+            let Some(mut current) = substrate_wait_for_task(task) else {
+                return ProgressEdit::Done(false);
+            };
+            if task.task_state.as_deref() != Some("running")
+                || current.on != expected.on
+                || current.run_id != expected.run_id
+                || current.since != expected.since
+                || current.resend_attempts != expected.resend_attempts
+                || current.last_resend_at != expected.last_resend_at
+                || current.owner_resend_at != expected.owner_resend_at
+            {
+                return ProgressEdit::Done(false);
+            }
+            edit(&mut current);
+            ProgressEdit::progress(
+                write_substrate_wait_state(task.progress_json.as_deref(), Some(&current)),
+                true,
+            )
+        })
+        .unwrap_or(false)
+    }
+
+    /// Restore the queue position of a held prompt without counting a paused worker as running.
+    pub fn restore_queued_auth_resend(&self, task: &ManagerTaskRecord) -> bool {
+        let Some(at) = substrate_wait_for_task(task)
+            .filter(|wait| wait.on == WaitingOn::AuthRequired)
+            .and_then(|wait| wait.owner_resend_at)
+        else {
+            return false;
+        };
+        {
+            let mut clock = self.queue_clock.lock().expect("queue clock poisoned");
+            *clock = (*clock).max(at);
+        }
+        self.queued.lock().expect("queued poisoned").insert(
+            task.background_task_id.clone(),
+            QueuedTask::for_auth_resend(task, at),
+        );
+        true
+    }
+
+    /// Retry the paused run's send on behalf of its parent session, in arrival order with launches.
+    pub(super) fn promote_auth_resend(
+        self: &Arc<Self>,
+        ports: &Arc<dyn WorkPorts>,
+        id: &str,
+        queued: &QueuedTask,
+    ) -> bool {
+        if !self
+            .slot_guards
+            .lock()
+            .expect("slot_guards poisoned")
+            .contains_key(id)
+            && !self.place_in_reach(id, queued)
+        {
+            return false;
+        }
+        if !self
+            .prompts_in_flight
+            .lock()
+            .expect("prompts_in_flight poisoned")
+            .insert(id.to_owned())
+        {
+            return false;
+        }
+        let guard = PromptGuard {
+            set: Arc::clone(&self.prompts_in_flight),
+            task_id: id.to_owned(),
+        };
+        let forget = || {
+            let mut queue = self.queued.lock().expect("queued poisoned");
+            if queue.get(id) == Some(queued) {
+                queue.remove(id);
+            }
+        };
+        let Ok(task) = self.ctx.store.get_task(id) else {
+            return false;
+        };
+        let Some(task) = task.filter(|task| task.task_state.as_deref() == Some("running")) else {
+            forget();
+            return false;
+        };
+        let Some(wait) = substrate_wait_for_task(&task).filter(|wait| {
+            wait.on == WaitingOn::AuthRequired && wait.owner_resend_at == Some(queued.queued_at)
+        }) else {
+            forget();
+            return false;
+        };
+        let now = now_ms();
+        if self.worker_is_paused(id) {
+            if self.edit_auth_resend(id, &wait, now, |wait| wait.owner_resend_at = None) {
+                forget();
+            }
+            return false;
+        }
+        if !self.reserve_revival_slot(id, queued) {
+            return false;
+        }
+        if !self.edit_auth_resend(id, &wait, now, |wait| {
+            wait.owner_resend_at = None;
+            wait.last_resend_at = Some(now);
+        }) {
+            return false;
+        }
+        forget();
+        let rt = Arc::clone(self);
+        let ports = Arc::clone(ports);
+        tokio::spawn(async move {
+            let _guard = guard;
+            let session_id = task.session_id.as_deref().unwrap_or_default();
+            if let Err(error) = rt
+                .resend_paused_substrate_send(ports.as_ref(), &task, session_id)
+                .await
+            {
+                let task_id = &task.background_task_id;
+                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: owner-prompted resend of the auth-paused Broca send for task {task_id} failed: {error}");
+            }
+        });
+        true
     }
 
     /// Compare-and-set the `substrateWait` record (None removes it) on a still-running task,

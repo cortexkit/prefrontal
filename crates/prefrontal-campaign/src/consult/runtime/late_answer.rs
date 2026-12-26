@@ -25,7 +25,9 @@ impl CampaignService {
         verdict: &Value,
         now: i64,
     ) -> Result<(), String> {
-        let folder = self.announced_report_folder(ports, consult, report).await;
+        let folder = self
+            .announced_report_folder(ports, consult, report, None)
+            .await;
         let path = write_late_answer(&folder.path, attempt, verdict)?;
         self.announce_late_answer(ports, consult, attempt, &path, now)
     }

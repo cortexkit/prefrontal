@@ -6,7 +6,10 @@
 //! registry is asked again right before a report is written into a repository.
 
 use super::*;
+use prefrontal_base::git_policy::execution_root::foreign_root_refusal;
 use prefrontal_base::task_lifecycle::launch_admission::require_folder_approval;
+
+pub(super) type ReportApprovals = std::collections::HashMap<PathBuf, Result<String, String>>;
 
 /// The folder that takes a consult's report.
 pub(crate) struct ReportFolder {
@@ -24,6 +27,15 @@ impl CampaignService {
         ports: &dyn CampaignPorts,
         consult: &ConsultRecord,
     ) -> ReportFolder {
+        Box::pin(self.checked_report_folder(ports, consult, None)).await
+    }
+
+    async fn checked_report_folder(
+        &self,
+        ports: &dyn CampaignPorts,
+        consult: &ConsultRecord,
+        approvals: Option<&mut ReportApprovals>,
+    ) -> ReportFolder {
         let consult_id = &consult.consult_id;
         let folder = prefrontal_core::stored_path::resolve_stored_path(&consult.caller_directory);
         if !folder.is_dir() {
@@ -37,14 +49,42 @@ impl CampaignService {
         let answer = match ports.store().consult_caller_project_id(consult_id) {
             Ok(project) => {
                 let directory = folder.to_string_lossy().into_owned();
-                // Boxed, because the futures that end a consult hold this one.
-                let approval = Box::pin(require_folder_approval(
-                    &self.ctx.projects_consumer,
-                    &directory,
-                    project.as_deref(),
-                    false,
-                ))
-                .await;
+                let expected = project.as_deref();
+                // Cache the folder's current project, not the verdict for a particular
+                // consult: reports from different projects can name the same folder.
+                let approval = if let Some(approvals) = approvals {
+                    let key = std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+                    let approval = match approvals.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                        std::collections::hash_map::Entry::Vacant(entry) => {
+                            let answer = Box::pin(require_folder_approval(
+                                &self.ctx.projects_consumer,
+                                &directory,
+                                None,
+                                false,
+                            ))
+                            .await;
+                            entry.insert(answer).clone()
+                        }
+                    };
+                    approval.and_then(|owner| {
+                        match expected.filter(|expected| *expected != owner.as_str()) {
+                            Some(expected) => {
+                                Err(foreign_root_refusal(&directory, &owner, expected))
+                            }
+                            None => Ok(owner),
+                        }
+                    })
+                } else {
+                    // Boxed, because the futures that end a consult hold this one.
+                    Box::pin(require_folder_approval(
+                        &self.ctx.projects_consumer,
+                        &directory,
+                        expected,
+                        false,
+                    ))
+                    .await
+                };
                 approval.map_err(|refusal| {
                     let answered = !refusal.starts_with("project_identity_unavailable");
                     (refusal, answered)
@@ -75,6 +115,7 @@ impl CampaignService {
         ports: &dyn CampaignPorts,
         consult: &ConsultRecord,
         path: &Path,
+        approvals: Option<&mut ReportApprovals>,
     ) -> ReportFolder {
         let private = default_task_output_directory();
         if path.parent() == Some(private.as_path()) {
@@ -83,6 +124,6 @@ impl CampaignService {
                 answered: true,
             };
         }
-        self.report_folder(ports, consult).await
+        Box::pin(self.checked_report_folder(ports, consult, approvals)).await
     }
 }

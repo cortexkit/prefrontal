@@ -42,6 +42,8 @@ pub struct SubstrateWaitState {
     pub resend_attempts: u32,
     /// When the paused send was last re-sent; None before the first re-send.
     pub last_resend_at: Option<i64>,
+    /// Arrival time of the parent session's prompt waiting for a project place.
+    pub owner_resend_at: Option<i64>,
 }
 
 /// How many quick re-sends an auth-paused run gets. After them the credential most likely needs
@@ -165,6 +167,7 @@ pub fn decode_substrate_wait_state(state: &Value) -> Option<SubstrateWaitState> 
             .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
             .unwrap_or(0),
         last_resend_at: state.get("lastResendAt").and_then(Value::as_i64),
+        owner_resend_at: state.get("ownerResendAt").and_then(Value::as_i64),
     })
 }
 
@@ -192,6 +195,9 @@ pub fn write_substrate_wait_state(
 
 pub fn encode_substrate_wait_state(state: &SubstrateWaitState) -> serde_json::Map<String, Value> {
     let mut encoded = serde_json::Map::new();
+    if let Some(at) = state.owner_resend_at {
+        encoded.insert("ownerResendAt".into(), json!(at));
+    }
     encoded.insert("on".into(), json!(state.on.as_str()));
     if let Some(run_id) = &state.run_id {
         encoded.insert("runId".into(), json!(run_id));

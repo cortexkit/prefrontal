@@ -298,8 +298,7 @@ impl CampaignService {
                 tracing::warn!(%error, "ending the scopes of finished consults' evidence reads failed; the next recovery pass retries")
             }
         }
-        self.recover_missing_consult_reports(ports.as_ref(), now)
-            .await;
+        self.start_report_recovery(ports.clone(), now);
         self.run_consult_pause_recovery(ports.clone()).await;
         let cancel_grace_swept = self.run_cancel_grace_sweep(ports.clone(), now).await;
         // Zombie reap: a canceling attempt whose consult is ALREADY terminal probes forever

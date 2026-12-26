@@ -97,7 +97,11 @@ impl WorkService {
             .lock()
             .expect("queued poisoned")
             .iter()
-            .filter(|(_, queued)| !queued.prompt && now.saturating_sub(queued.queued_at) >= 600_000)
+            .filter(|(_, queued)| {
+                !queued.prompt
+                    && !queued.auth_resend
+                    && now.saturating_sub(queued.queued_at) >= 600_000
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
@@ -1535,11 +1539,7 @@ impl WorkService {
             }),
             // A never-started retry keeps its place even if the previous execution failed.
             // Fresh arrivals still get a strict order when they share a millisecond.
-            queued_at: Some(retry_queued_since.unwrap_or_else(|| {
-                let mut clock = self.queue_clock.lock().expect("queue clock poisoned");
-                *clock = now.max(clock.saturating_add(1));
-                *clock
-            })),
+            queued_at: Some(retry_queued_since.unwrap_or_else(|| self.next_queue_arrival(now))),
             parent_agent: parent_agent.clone(),
             parent_model_json: parent_model_json.clone(),
             parent_tools_json: parent_tools_json.clone(),

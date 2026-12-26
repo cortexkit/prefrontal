@@ -111,6 +111,7 @@ pub struct QueuedTask {
     pub model_key: String,
     pub queued_at: i64,
     pub resume: bool,
+    pub auth_resend: bool,
     pub project: Option<String>,
     pub project_root: Option<String>,
     pub prompt: bool,
@@ -163,6 +164,7 @@ impl QueuedTask {
             model_key,
             queued_at,
             resume: false,
+            auth_resend: false,
             project: None,
             project_root: None,
             prompt: false,
@@ -207,6 +209,16 @@ impl QueuedTask {
                 .or_else(|| worktree.and_then(|wt| wt.project_id_hint))
                 .or_else(|| queued.project_root.clone());
         }
+        queued
+    }
+
+    pub(super) fn for_auth_resend(task: &ManagerTaskRecord, at: i64) -> Self {
+        let mut queued = Self::from_record(task, at);
+        queued.queued_at = at;
+        queued.auth_resend = true;
+        queued.prompt = false;
+        queued.refused_send = false;
+        queued.account_retry_at = None;
         queued
     }
 }

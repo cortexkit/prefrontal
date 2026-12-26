@@ -1426,7 +1426,8 @@ impl WorkService {
     }
 
     fn auth_resend_due(&self, wait: &SubstrateWaitState, now: i64) -> bool {
-        substrate_auth_resend_due(wait, &self.awake, self.supply_changed_at(), now)
+        wait.owner_resend_at.is_none()
+            && substrate_auth_resend_due(wait, &self.awake, self.supply_changed_at(), now)
     }
 
     /// Track the latest status of a parked run. Durable waits retain their clocks and notices
@@ -1516,6 +1517,8 @@ impl WorkService {
                 // same bad credential, and that pause must carry on with the same backoff
                 // instead of starting over.
                 let same_run = recorded.run_id == run_id;
+                let mut recorded = recorded;
+                recorded.owner_resend_at = None;
                 let remembered = (same_run
                     && recorded.on == WaitingOn::AuthRequired
                     && recorded.resend_attempts > 0)
@@ -1575,6 +1578,7 @@ impl WorkService {
                     parent_notified_at: None,
                     resend_attempts: 0,
                     last_resend_at: None,
+                    owner_resend_at: None,
                 };
                 // The anchor is durable BEFORE any notice so the notice's effect id (derived from
                 // `since`) is stable across polls; a lost write retries on the next poll.
@@ -1589,10 +1593,18 @@ impl WorkService {
         // restarting the backoff clock or duplicating the parent notice.
         if let Some(snapshot) = snapshot {
             if state.auth != snapshot.auth {
-                state.auth = snapshot.auth.clone();
-                if !self.persist_substrate_wait(&task.background_task_id, Some(&state), now) {
+                let saved = if on == WaitingOn::AuthRequired {
+                    self.edit_auth_resend(&task.background_task_id, &state, now, |wait| {
+                        wait.auth = snapshot.auth.clone();
+                    })
+                } else {
+                    state.auth = snapshot.auth.clone();
+                    self.persist_substrate_wait(&task.background_task_id, Some(&state), now)
+                };
+                if !saved {
                     return false;
                 }
+                state.auth = snapshot.auth.clone();
             }
         }
         // A wait for a sign-in has no such end: a person may be away for days, and nothing is
@@ -1615,8 +1627,9 @@ impl WorkService {
         // Broca stall episode, which quotes Broca's own reason and names the run.
         if on == WaitingOn::AuthRequired && state.parent_notified_at.is_none() {
             if self.send_substrate_wait_notice(ports, task, &state).await {
-                state.parent_notified_at = Some(now);
-                let _ = self.persist_substrate_wait(&task.background_task_id, Some(&state), now);
+                let _ = self.edit_auth_resend(&task.background_task_id, &state, now, |wait| {
+                    wait.parent_notified_at = Some(now);
+                });
             }
         }
         // Broca never resumes a run it paused on auth by itself: the caller has to re-send the
@@ -1626,6 +1639,10 @@ impl WorkService {
         if on != WaitingOn::AuthRequired {
             return false;
         }
+        if state.owner_resend_at.is_some() {
+            // A prompt waiting for a project place must keep its turn in the launch queue.
+            return false;
+        }
         let quick_resends_spent = state.resend_attempts >= SUBSTRATE_AUTH_QUICK_RESENDS;
         if self.auth_resend_due(&state, now) {
             // The re-send can start the run at once, so it needs the slot that a long wait
@@ -1633,10 +1650,11 @@ impl WorkService {
             if quick_resends_spent && !self.reserve_project_for_revival(task) {
                 return false;
             }
-            state.resend_attempts = state.resend_attempts.saturating_add(1);
-            state.last_resend_at = Some(now);
             // The attempt is durable before the send, so a restart cannot re-send in a burst.
-            if self.persist_substrate_wait(&task.background_task_id, Some(&state), now) {
+            if self.edit_auth_resend(&task.background_task_id, &state, now, |wait| {
+                wait.resend_attempts = wait.resend_attempts.saturating_add(1);
+                wait.last_resend_at = Some(now);
+            }) {
                 if let Err(error) = self
                     .resend_paused_substrate_send(ports, task, session_id)
                     .await
@@ -1653,7 +1671,7 @@ impl WorkService {
                     }
                     eprintln!(
                         "[{PREFRONTAL_MODULE_ID}] WARN: could not re-send the auth-paused Broca send for task {} (attempt {}): {error}",
-                        task.background_task_id, state.resend_attempts
+                        task.background_task_id, state.resend_attempts.saturating_add(1)
                     );
                 }
             }

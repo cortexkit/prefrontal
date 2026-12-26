@@ -92,7 +92,9 @@ fn a_campaign_fails_together_with_its_owners_notice() {
     assert!(told().is_empty(), "a write that lost tells nobody");
     assert_eq!(fail(3), MutationOutcome::Applied);
     assert_eq!(told(), [report]);
-    let ended = store.ended_consult_reports_since(15).unwrap();
+    let ended = store
+        .ended_consult_report_page(15, &Default::default(), None, 1)
+        .unwrap();
     assert_eq!(
         ended.failed_specs,
         [crate::FailedSpecReport {
@@ -101,8 +103,15 @@ fn a_campaign_fails_together_with_its_owners_notice() {
             bytes: Some(40),
         }]
     );
+    let tail = store
+        .ended_consult_report_page(15, &ended.next.unwrap(), None, 1)
+        .unwrap();
+    assert!(
+        tail.failed_specs.is_empty(),
+        "the next page advances past that campaign"
+    );
     assert!(store
-        .ended_consult_reports_since(21)
+        .ended_consult_report_page(21, &Default::default(), None, 20)
         .unwrap()
         .failed_specs
         .is_empty());
@@ -151,13 +160,23 @@ fn a_report_announced_by_an_older_version_is_found() {
         json!({"path": report, "parts": [{"type": "text", "text": "The consult ended."}]}),
     );
 
+    let page = store
+        .ended_consult_report_page(15, &Default::default(), None, 1)
+        .unwrap();
     assert_eq!(
-        store.ended_consult_reports_since(15).unwrap().announced,
+        page.announced,
         [crate::AnnouncedConsultReport {
             consult_id: id.into(),
             path: report.into(),
             staged: None,
             bytes: None,
         }]
+    );
+    let tail = store
+        .ended_consult_report_page(15, &page.next.unwrap(), None, 1)
+        .unwrap();
+    assert!(
+        tail.announced.is_empty(),
+        "the next page advances past that notice"
     );
 }
