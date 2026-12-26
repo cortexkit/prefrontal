@@ -39,7 +39,8 @@ pub use refusals::{group_refusals, refusal_task_prefix};
 pub use render::{render_review, RenderInput};
 pub use retry::account_refusal;
 pub use retry::transient_failure;
-pub use run::{default_map_inline_tokens, run_lanes, task_section_heading};
+use run::default_map_inline_tokens;
+pub use run::{run_lanes, task_section_heading};
 pub use task::{validate_tasks, Lane, Task};
 
 pub use map::MIN_MAP_INLINE_TOKENS;

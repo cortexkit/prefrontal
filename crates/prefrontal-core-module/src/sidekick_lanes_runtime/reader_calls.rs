@@ -38,7 +38,6 @@ impl ManagerRuntime {
             Lane::Map,
             "catalog-test".into(),
             0,
-            crate::sidekick::lanes::default_map_inline_tokens(&[]),
         );
         *tools.plan_fetch.lock().unwrap() = Some(lane_plan::LanePlanFetch {
             role: "sidekick.map".into(),

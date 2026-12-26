@@ -14,6 +14,7 @@ pub mod follow_up;
 pub mod follow_up_progress;
 pub use runtime::harvest;
 pub mod named_paths;
+mod named_text;
 pub mod panel_seating;
 pub mod partition_scope;
 mod pause;

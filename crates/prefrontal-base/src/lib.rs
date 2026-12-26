@@ -95,6 +95,7 @@ pub(crate) use prefrontal_runners::catalog_package_persona;
 pub use prefrontal_runners::codemode_head;
 pub mod codemode_scope;
 pub use prefrontal_ground::command_deadline;
+pub use prefrontal_ground::commit_tree;
 pub use prefrontal_ground::consent_client;
 pub mod content_lists;
 pub mod continue_from;

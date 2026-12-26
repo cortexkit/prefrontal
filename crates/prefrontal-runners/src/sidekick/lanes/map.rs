@@ -284,6 +284,11 @@ pub fn validate_ranges(root: &Path, items: &[SubmitItem]) -> (Vec<ValidRange>, V
     validate_cited_ranges(root, items, &mut CitedFiles::default())
 }
 
+/// What is wrong with the submitted ranges, without writing an answer.
+pub fn check_ranges(root: &Path, items: &[SubmitItem]) -> Vec<InvalidItem> {
+    validate_cited_ranges(root, items, &mut CitedFiles::lines_only()).1
+}
+
 fn validate_cited_ranges(
     root: &Path,
     items: &[SubmitItem],
@@ -384,22 +389,24 @@ pub fn merge_ranges(valid: &[ValidRange]) -> Vec<MergedRange> {
 
 /// Render one merged range as an excerpt block: a `path:start-end` header,
 /// the lines bytes as on disk (CRLF kept, with a newline added only when the
-/// last line has none), the why line, then a blank line.
-fn render_excerpt(range: &MergedRange, file: Option<&IndexedFile>) -> String {
-    let mut out = String::new();
-    out.push_str(&format!(
-        "{}:{}-{}\n",
-        range.relative, range.start, range.end
-    ));
+/// last line has none), the why line, then a blank line. An excerpt of more than
+/// `room` bytes is refused before its lines are copied.
+fn render_excerpt(range: &MergedRange, file: Option<&IndexedFile>, room: u64) -> Option<String> {
+    let mut out = format!("{}:{}-{}\n", range.relative, range.start, range.end);
+    let explanation = range.explanation();
+    let end = file.map_or(0, |file| range.end.min(file.line_count()));
+    let lines = file.map_or(0, |file| file.bytes_in(range.start, end));
+    if (out.len() + lines + explanation.len() + 2) as u64 > room {
+        return None;
+    }
     if let Some(file) = file {
-        for line in range.start..=range.end.min(file.line_count()) {
+        for line in range.start..=end {
             file.append_line(line.saturating_sub(1), &mut out);
         }
     }
-    out.push_str(&range.explanation());
-    out.push('\n');
-    out.push('\n');
-    out
+    out.push_str(&explanation);
+    out.push_str("\n\n");
+    Some(out)
 }
 
 /// Estimated tokens of rendered bytes at four bytes per token, rounded up.
@@ -414,11 +421,11 @@ fn excerpt_tokens(rendered: &str) -> u64 {
 /// `path:start-end: why` line, outside the budget.
 pub fn render_answer(root: &Path, merged: &[MergedRange], budget: u64) -> String {
     let mut files = BTreeMap::new();
-    render_ranges(merged, budget, |range| {
+    render_ranges(merged, budget, |range, room| {
         let file = files
             .entry(root.join(&range.canonical))
             .or_insert_with_key(|path| files::read_bytes(path).ok().map(IndexedFile::new));
-        render_excerpt(range, file.as_ref())
+        render_excerpt(range, file.as_ref(), room)
     })
     .text
 }
@@ -431,21 +438,22 @@ pub(super) struct RenderedMap {
 fn render_ranges(
     merged: &[MergedRange],
     budget: u64,
-    mut excerpt: impl FnMut(&MergedRange) -> String,
+    mut excerpt: impl FnMut(&MergedRange, u64) -> Option<String>,
 ) -> RenderedMap {
     let mut excerpts = String::new();
     let mut used: u64 = 0;
     let mut range_ends = Vec::with_capacity(merged.len());
     for range in merged {
-        let rendered = excerpt(range);
-        let cost = excerpt_tokens(&rendered);
-        if used.saturating_add(cost) <= budget {
-            excerpts.push_str(&rendered);
-            used = used.saturating_add(cost);
-            range_ends.push(excerpts.len());
-        } else {
+        let left = budget.saturating_sub(used);
+        // An excerpt can turn out larger than its lines in the file, so its real cost counts.
+        let Some(rendered) = excerpt(range, left.saturating_mul(4))
+            .filter(|rendered| excerpt_tokens(rendered) <= left)
+        else {
             break;
-        }
+        };
+        excerpts.push_str(&rendered);
+        used = used.saturating_add(excerpt_tokens(&rendered));
+        range_ends.push(excerpts.len());
     }
     let mut out = excerpts;
     let remaining = &merged[range_ends.len()..];
@@ -512,8 +520,8 @@ pub fn handle_first_submit(root: &Path, items: &[SubmitItem], budget: u64) -> Su
     let (valid, invalid) = validate_cited_ranges(root, items, &mut files);
     if invalid.is_empty() {
         let merged = merge_ranges(&valid);
-        let rendered = render_ranges(&merged, budget, |range| {
-            render_excerpt(range, files.get(&range.canonical))
+        let rendered = render_ranges(&merged, budget, |range, room| {
+            render_excerpt(range, files.get(&range.canonical), room)
         });
         SubmitOutcome::Accepted {
             answer: rendered.text,
@@ -544,8 +552,8 @@ pub(super) fn render_second_submit(
     let mut files = CitedFiles::default();
     let (valid, invalid) = validate_cited_ranges(root, items, &mut files);
     let merged = merge_ranges(&valid);
-    let mut answer = render_ranges(&merged, budget, |range| {
-        render_excerpt(range, files.get(&range.canonical))
+    let mut answer = render_ranges(&merged, budget, |range, room| {
+        render_excerpt(range, files.get(&range.canonical), room)
     });
     for (kind, label) in [
         (InvalidKind::Missing, "dropped"),

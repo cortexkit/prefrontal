@@ -107,7 +107,6 @@ pub(crate) struct SessionTools {
     root: PathBuf,
     launch_granted: bool,
     lane: Lane,
-    default_map_tokens: u64,
     /// The request and task position the session belongs to, so a core-served
     /// `submit` can check citations against this task's own reads.
     request_id: String,
@@ -159,14 +158,12 @@ impl SidekickToolRegistry {
         lane: Lane,
         request_id: String,
         task: usize,
-        default_map_tokens: u64,
     ) -> (ToolBinding, Arc<SessionTools>) {
         let root = root.into();
         let tools = Arc::new(SessionTools {
             root: root.path,
             launch_granted: root.launch_granted,
             lane,
-            default_map_tokens,
             request_id,
             task,
             map_rejected: std::sync::atomic::AtomicBool::new(false),
@@ -839,10 +836,7 @@ impl BrocaLanesBackend {
         };
         Self {
             shared: Arc::new(Shared {
-                tool_bindings: Arc::new(CallToolBindings::new(
-                    manager.sidekick_tools.clone(),
-                    crate::sidekick::lanes::default_map_inline_tokens(&call.request.tasks),
-                )),
+                tool_bindings: Arc::new(CallToolBindings::new(manager.sidekick_tools.clone())),
                 manager,
                 held: catalog_hold::HeldReaders::from_recovery(&recovery),
                 recovery,

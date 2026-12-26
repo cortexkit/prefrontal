@@ -544,7 +544,7 @@ pub(super) async fn handle_tool_call(
             .sidekick_map_submit_call(&route.session, call.arguments.clone())
             .await
         {
-            Ok(_) => json_response(
+            Ok(()) => json_response(
                 json!({"content":[{"type":"text","text":SUBMIT_RECORDED}],"isError":false}),
             ),
             Err(error) => tool_error_result("sidekick_submit_failed", error),

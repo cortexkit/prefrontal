@@ -23,16 +23,14 @@ struct OpenBindings {
 /// The call's stop guard revokes tool access even when a session's handler is
 /// still awaiting remote cancellation and has not dropped its session yet.
 pub(super) struct CallToolBindings {
-    default_map_tokens: u64,
     registry: Arc<SidekickToolRegistry>,
     open: Mutex<Option<OpenBindings>>,
 }
 
 impl CallToolBindings {
-    pub(super) fn new(registry: Arc<SidekickToolRegistry>, default_map_tokens: u64) -> Self {
+    pub(super) fn new(registry: Arc<SidekickToolRegistry>) -> Self {
         Self {
             registry,
-            default_map_tokens,
             open: Mutex::new(Some(OpenBindings::default())),
         }
     }
@@ -65,7 +63,6 @@ impl CallToolBindings {
             lane,
             request_id,
             task,
-            self.default_map_tokens,
         );
         open.sessions.push(session);
         Ok(binding)

@@ -412,7 +412,7 @@ fn attach_draft_evidence_paths(
     let text = std::str::from_utf8(&draft.bytes)
         .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
     let body = split_front_matter(text).map_or(text, |(_, body)| body);
-    let mut paths = DraftEvidencePaths::resolve(
+    let (mut paths, mut files) = DraftEvidencePaths::resolve(
         repo,
         &snapshot.head_sha,
         body,
@@ -438,7 +438,7 @@ fn attach_draft_evidence_paths(
                 .iter()
                 .any(|candidate| &candidate.named.path == *file)
         })
-        .cloned()
+        .filter_map(|file| files.remove_entry(file))
         .collect::<Vec<_>>();
     let symbols =
         crate::consult::named_paths::prompt_path_symbols(body, &|token| draft_path(token, repo));
@@ -845,10 +845,10 @@ impl CampaignService {
         // by excerpts of named symbols or file pointers. Missing local mentions
         // stay prose for the gatherer, not submit errors. Explicit attachments
         // are admitted and frozen; foreign mentions are optional file pointers.
-        let mut prompt_named = Vec::<String>::new();
-        let mut not_in_repository = Vec::<(String, Vec<String>)>::new();
-        for (index, token) in tokens.iter().enumerate() {
-            if let Some(relative) = evidence_prompt_path(token, &repo_root) {
+        let mentions = tokens
+            .iter()
+            .map(|token| {
+                let relative = evidence_prompt_path(token, &repo_root)?;
                 let served_as_draft = served_draft_path.is_some_and(|draft| {
                     evidence_prompt_path(draft, &repo_root).as_deref() == Some(relative.as_str())
                         // A campaign running in another root still keeps its draft
@@ -857,29 +857,38 @@ impl CampaignService {
                         || (params.repository_root.is_some()
                             && token_names_file_under(token, &params.caller_directory, draft))
                 });
-                let seen = prompt_named.contains(&relative)
+                (!served_as_draft && !mention_is_included(&relative, &included_paths, &spellings))
+                    .then_some(relative)
+            })
+            .collect::<Vec<_>>();
+        let in_commit = prefrontal_base::commit_tree::find_entries(
+            &repo_root,
+            &head_sha,
+            mentions.iter().flatten().map(String::as_str),
+        );
+        let mut prompt_named = Vec::<(String, prefrontal_base::commit_tree::CommitEntry)>::new();
+        let mut not_in_repository = Vec::<(String, Vec<String>)>::new();
+        for (index, (token, mention)) in tokens.iter().zip(mentions).enumerate() {
+            if let Some(relative) = mention {
+                let seen = prompt_named.iter().any(|(path, _)| path == &relative)
                     || not_in_repository.iter().any(|(path, _)| path == &relative)
                     || foreign_notes
                         .iter()
                         .any(|candidate| candidate.named.path == relative);
-                if !served_as_draft
-                    && !seen
-                    && !mention_is_included(&relative, &included_paths, &spellings)
-                {
+                if !seen {
                     let mut notes = Vec::new();
-                    let in_tree = prefrontal_base::worktree::repository_tree_path_exists(
-                        &repo_root.to_string_lossy(),
-                        &head_sha,
-                        &relative,
-                    )
-                    .unwrap_or_else(|error| {
-                        notes.push(format!(
-                            "git could not look it up at the pinned commit: {error}"
-                        ));
-                        false
-                    });
-                    if in_tree {
-                        prompt_named.push(relative);
+                    let entry = match in_commit.get(&relative) {
+                        Some(Ok(entry)) => entry.clone(),
+                        Some(Err(error)) => {
+                            notes.push(format!(
+                                "git could not look it up at the pinned commit: git: {error}"
+                            ));
+                            None
+                        }
+                        None => None,
+                    };
+                    if let Some(entry) = entry {
+                        prompt_named.push((relative, entry));
                     } else {
                         if notes.is_empty() && repo_root.join(&relative).exists() {
                             notes.push(format!(

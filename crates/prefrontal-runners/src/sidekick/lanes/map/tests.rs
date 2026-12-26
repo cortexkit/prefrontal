@@ -91,6 +91,66 @@ fn thirty_disjoint_ranges_read_the_canonical_file_once() {
     assert_eq!(files::CONTENT_READS.get(), 1);
 }
 
+/// Lines cost what they cost before, but an excerpt that doesn't fit isn't copied to find out.
+#[test]
+fn an_excerpt_over_the_budget_is_refused_before_its_lines_are_copied() {
+    let temp = scratch();
+    let root = temp.path();
+    std::fs::write(root.join("large.txt"), "a line of text\n".repeat(200_000)).unwrap();
+    std::fs::write(root.join("ends.txt"), "one\r\ntwo\r").unwrap();
+    let items = [
+        item("ends.txt", 1, 2, "small"),
+        item("large.txt", 1, 200_000, "large"),
+        item("large.txt", 5, 5, "inside"),
+    ];
+    let small = "ends.txt:1-2\none\r\ntwo\nsmall\n\n";
+    let listed = "large.txt:1-200000: large; inside\n";
+    let tokens = small.len().div_ceil(4) as u64;
+    files::BYTES_COPIED.set(0);
+    let (answer, _) = handle_second_submit(root, &items, tokens + 1_000);
+    assert_eq!(answer, format!("{small}{listed}"));
+    assert_eq!(files::BYTES_COPIED.replace(0), "one\r\ntwo\r".len());
+    let (answer, _) = handle_second_submit(root, &items, tokens - 1);
+    assert_eq!(
+        answer,
+        format!("ends.txt:1-2: small\n{listed}"),
+        "one token less"
+    );
+    assert_eq!(files::BYTES_COPIED.replace(0), 0);
+}
+
+/// The check that answers a tool call finds what the answer itself would refuse, and copies
+/// nothing for it.
+#[test]
+fn checking_ranges_finds_the_same_mistakes_without_an_answer() {
+    let temp = scratch();
+    let root = temp.path();
+    write_numbered(root, "good.txt", 5);
+    std::fs::write(root.join("open.txt"), "no line break").unwrap();
+    std::fs::write(root.join("empty.txt"), "").unwrap();
+    std::fs::write(root.join("binary.bin"), "\0").unwrap();
+    let good = [
+        item("good.txt", 1, 9, "clamped"),
+        item("open.txt", 1, 1, "why"),
+    ];
+    files::BYTES_COPIED.set(0);
+    assert!(check_ranges(root, &good).is_empty());
+    let mixed = [
+        good[0].clone(),
+        item("missing.txt", 1, 1, "why"),
+        item("empty.txt", 1, 1, "why"),
+        item("binary.bin", 1, 1, "why"),
+        item("good.txt", 0, 1, "why"),
+    ];
+    let invalid = check_ranges(root, &mixed);
+    assert_eq!(invalid.len(), 4);
+    assert_eq!(files::BYTES_COPIED.get(), 0);
+    let SubmitOutcome::Rejected { errors } = handle_first_submit(root, &mixed, 10_000) else {
+        panic!("a submit with mistakes was accepted");
+    };
+    assert_eq!(invalid, errors);
+}
+
 fn item(path: &str, start: i64, end: i64, why: &str) -> SubmitItem {
     SubmitItem {
         path: path.into(),

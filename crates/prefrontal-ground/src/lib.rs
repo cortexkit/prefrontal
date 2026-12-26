@@ -82,6 +82,7 @@ pub mod catalog_version;
 pub mod changed_text;
 pub mod clock;
 pub mod command_deadline;
+pub mod commit_tree;
 pub mod consent_client;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "consent_test_support_tests.rs"]

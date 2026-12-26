@@ -11,6 +11,7 @@ type Failure = (InvalidKind, String);
 #[cfg(test)]
 thread_local! {
     pub(super) static CONTENT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static BYTES_COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 pub(super) fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
@@ -22,12 +23,21 @@ pub(super) fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
 /// A submit shares authorization and file contents across validation and rendering.
 #[derive(Default)]
 pub(super) struct CitedFiles {
+    lines_only: bool,
     // Keep exact spellings: a trailing slash can change whether a path resolves.
     resolved: HashMap<OsString, Result<PathBuf, Failure>>,
     contents: HashMap<PathBuf, Result<IndexedFile, String>>,
 }
 
 impl CitedFiles {
+    /// Enough to check ranges. The contents of a file are given back once its lines are counted.
+    pub(super) fn lines_only() -> Self {
+        Self {
+            lines_only: true,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn validate(
         &mut self,
         root: &Path,
@@ -40,6 +50,7 @@ impl CitedFiles {
             .or_insert_with_key(|path| authorize(Path::new(path), root, canonical_root))
             .as_ref()
             .map_err(Clone::clone)?;
+        let lines_only = self.lines_only;
         let file = self
             .contents
             .entry(canonical.clone())
@@ -50,7 +61,11 @@ impl CitedFiles {
                     return Err("binary: file contains a NUL byte".into());
                 }
                 std::str::from_utf8(&bytes).map_err(|_| "binary: file is not valid UTF-8")?;
-                Ok(IndexedFile::new(bytes))
+                Ok(if lines_only {
+                    IndexedFile::lines_only(&bytes)
+                } else {
+                    IndexedFile::new(bytes)
+                })
             })
             .as_ref()
             .map_err(|reason| (InvalidKind::Refused, reason.clone()))?;
@@ -119,6 +134,7 @@ fn missing_inside_root(path: &Path, root: &Path) -> bool {
 pub(super) struct IndexedFile {
     bytes: Vec<u8>,
     ends: Vec<usize>,
+    lines: usize,
 }
 
 impl IndexedFile {
@@ -131,16 +147,44 @@ impl IndexedFile {
         if ends.last().copied().unwrap_or(0) < bytes.len() {
             ends.push(bytes.len());
         }
-        Self { bytes, ends }
+        Self {
+            lines: ends.len(),
+            bytes,
+            ends,
+        }
+    }
+
+    fn lines_only(bytes: &[u8]) -> Self {
+        let breaks = bytes.iter().filter(|byte| **byte == b'\n').count();
+        let unfinished = !bytes.is_empty() && !bytes.ends_with(b"\n");
+        Self {
+            bytes: Vec::new(),
+            ends: Vec::new(),
+            lines: breaks + usize::from(unfinished),
+        }
     }
 
     pub(super) fn line_count(&self) -> usize {
-        self.ends.len()
+        self.lines
+    }
+
+    fn start_of(&self, index: usize) -> usize {
+        index.checked_sub(1).map_or(0, |prev| self.ends[prev])
+    }
+
+    /// The bytes that the lines from `start` to `end`, counted from one, have in the file.
+    /// Their excerpt is never smaller.
+    pub(super) fn bytes_in(&self, start: usize, end: usize) -> usize {
+        if self.ends.is_empty() || start > end {
+            return 0;
+        }
+        self.ends[end - 1] - self.start_of(start.saturating_sub(1))
     }
 
     pub(super) fn append_line(&self, index: usize, out: &mut String) {
-        let start = index.checked_sub(1).map_or(0, |prev| self.ends[prev]);
-        let line = &self.bytes[start..self.ends[index]];
+        #[cfg(test)]
+        BYTES_COPIED.set(BYTES_COPIED.get() + self.ends[index] - self.start_of(index));
+        let line = &self.bytes[self.start_of(index)..self.ends[index]];
         if line.ends_with(b"\n") {
             out.push_str(&String::from_utf8_lossy(line));
         } else {

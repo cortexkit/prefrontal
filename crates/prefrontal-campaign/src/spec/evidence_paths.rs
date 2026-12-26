@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
 
+use prefrontal_base::commit_tree::CommitEntry;
 use prefrontal_core::evidence::types::{EvidencePayload, EvidenceUnit};
 use serde::{Deserialize, Serialize};
 
@@ -32,12 +33,13 @@ impl DraftEvidencePaths {
         serde_json::from_value(envelope.get_mut(DRAFT_EVIDENCE_PATHS_KEY)?.take()).ok()
     }
 
+    /// The paths that a draft names, and what the commit has at each named file.
     pub(crate) fn resolve(
         root: &Path,
         head: &str,
         body: &str,
         excluded_prefixes: Vec<String>,
-    ) -> Self {
+    ) -> (Self, BTreeMap<String, CommitEntry>) {
         let mut result = Self {
             excluded_prefixes,
             ..Self::default()
@@ -47,31 +49,28 @@ impl DraftEvidencePaths {
             .filter_map(|token| draft_path(token, root))
             .filter(|path| !prefix_matches(&result.excluded_prefixes, Path::new(path)))
             .collect::<BTreeSet<_>>();
-        for path in paths {
-            let entry = prefrontal_process::Command::git()
-                .current_dir(root)
-                .args(["--literal-pathspecs", "ls-tree", "-z", head, "--", &path])
-                .output();
-            match entry
-                .ok()
-                .filter(|output| output.status.success())
-                .map(|output| output.stdout)
-            {
-                Some(entry) if entry.starts_with(b"040000 tree ") => {
+        let mut files = BTreeMap::new();
+        let found = prefrontal_base::commit_tree::find_entries(
+            root,
+            head,
+            paths.iter().map(String::as_str),
+        );
+        for (path, entry) in found {
+            match entry {
+                Ok(Some(entry)) if entry.is_folder() => {
                     result.named_folders.insert(path);
                 }
-                Some(entry)
-                    if entry.starts_with(b"100644 blob ") || entry.starts_with(b"100755 blob ") =>
-                {
-                    result.named_files.insert(path);
+                Ok(Some(entry)) if entry.is_file() => {
+                    result.named_files.insert(path.clone());
+                    files.insert(path, entry);
                 }
-                Some(entry) if entry.is_empty() => {
+                Ok(None) => {
                     result.missing_paths.insert(path);
                 }
                 _ => {}
             }
         }
-        result
+        (result, files)
     }
 }
 

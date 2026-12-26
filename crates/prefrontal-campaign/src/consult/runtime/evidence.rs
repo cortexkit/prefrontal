@@ -579,9 +579,8 @@ impl CampaignService {
         ))
     }
 
-    /// Before classification there is no selected panel; use the conservative default.
     pub async fn fire_package_tokens(&self, _params: &AthenaConsultParams, _spec: bool) -> usize {
-        crate::consult::budget::seat("automatic selection", None, None).tokens
+        fire_package_ceiling()
     }
 
     pub async fn prepare_comparison_at_fire(
@@ -740,7 +739,9 @@ impl CampaignService {
         for (candidate, fits) in candidates.iter_mut().zip(fits) {
             let within_limit =
                 total.saturating_add(candidate.named.bytes) <= ATHENA_EVIDENCE_INCLUDE_LIMIT;
-            candidate.named.mode = if fits && within_limit {
+            // Contents that were not kept are read again when the file is placed later.
+            let held = candidate.bytes.len() as u64 == candidate.named.bytes;
+            candidate.named.mode = if fits && within_limit && held {
                 NamedPathMode::Whole
             } else {
                 NamedPathMode::Deferred
@@ -1740,47 +1741,44 @@ pub fn mention_is_included(
 /// later. A named path that is not a regular UTF-8 text file (a directory, a
 /// binary, a symlink) cannot be placed as text and is left to the gatherer.
 /// Nothing here refuses the consult: how much of each file is sent is decided
-/// against the panel's budget afterwards.
+/// against the panel's budget afterwards. A file that can't fit it any more comes
+/// without its contents.
 pub fn read_prompt_named_files(
     repo_root: &Path,
     pinned_commit: &str,
-    named: &[String],
+    named: &[(String, prefrontal_base::commit_tree::CommitEntry)],
     existing: &[FrozenEvidenceInclude],
     symbols: &std::collections::BTreeMap<String, Vec<String>>,
 ) -> Vec<NamedPathCandidate> {
-    let mut candidates = Vec::new();
-    for relative in named {
-        if existing
-            .iter()
-            .any(|include| &include.record.path == relative)
-        {
-            continue;
-        }
-        // A file git cannot read back is left to the gatherer like a directory or a
-        // binary: the prompt only mentions it, so it never refuses the consult.
-        let Ok(Some(bytes)) = prefrontal_base::worktree::repository_tree_file_bytes(
-            &repo_root.to_string_lossy(),
-            pinned_commit,
-            relative,
-        ) else {
-            continue;
-        };
-        if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
-            continue;
-        }
-        candidates.push(NamedPathCandidate {
+    let files = named
+        .iter()
+        .filter(|(path, entry)| {
+            entry.is_file() && !existing.iter().any(|include| &include.record.path == path)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    // Whatever else the fire reserves only makes this smaller.
+    let budget = crate::consult::named_paths::named_path_budget(fire_package_ceiling(), 0);
+    crate::consult::named_text::read(repo_root, pinned_commit, &files, budget)
+        .into_iter()
+        .map(|(path, text)| NamedPathCandidate {
             named: crate::consult::named_paths::NamedPath {
-                path: relative.clone(),
-                bytes: bytes.len() as u64,
-                sha256: format!("{:x}", Sha256::digest(&bytes)),
-                symbols: symbols.get(relative).cloned().unwrap_or_default(),
+                symbols: symbols.get(&path).cloned().unwrap_or_default(),
+                path,
+                bytes: text.bytes,
+                sha256: text.sha256,
                 mode: crate::consult::named_paths::NamedPathMode::Deferred,
                 notes: Vec::new(),
             },
-            bytes,
-        });
-    }
-    candidates
+            bytes: text.kept,
+        })
+        .collect()
+}
+
+/// How many tokens of evidence and prompt one panel seat is assumed to read. The panel is only
+/// chosen after classification, so until then this is the limit of an unknown model.
+fn fire_package_ceiling() -> usize {
+    crate::consult::budget::seat("automatic selection", None, None).tokens
 }
 
 pub fn read_frozen_evidence_includes(
