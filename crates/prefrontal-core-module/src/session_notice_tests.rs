@@ -31,6 +31,34 @@ mod card_parsing_tests {
         }
     );
     #[test]
+    fn an_answered_permission_names_the_call_beside_the_note() {
+        let opening = json!({"fields":{"tool":"search","operation":"read",
+            "paths":["/work/a","/work/b","/work/c","/work/d"]}});
+        let mut body = json!({
+            "elicitation_id":"acc_1", "purpose":"settled",
+            "asker":{"scope_ref":"worker","scope_epoch":3},
+            "fields":{"outcome":"allow_scope","answered_by":"head","note":"read-only is fine"}
+        });
+        body["fields"]["asked_call"] = json!(crate::session_notice::asked_call(&opening));
+        let text = Notice::parse(body.clone()).unwrap().render();
+        assert!(
+            text.starts_with(
+                "Your permission request for the search call on /work/a, /work/b, /work/c and 1 more \
+                 (ask \"acc_1\") is settled. Outcome: \"allow_scope\". Answered by: \"head\". \
+                 Note on this request only: \"read-only is fine\"."
+            ),
+            "{text}"
+        );
+        body["fields"].as_object_mut().unwrap().remove("note");
+        body["fields"].as_object_mut().unwrap().remove("asked_call");
+        let text = Notice::parse(body).unwrap().render();
+        assert!(
+            text.starts_with("Your permission request (ask \"acc_1\") is settled."),
+            "{text}"
+        );
+        assert!(!text.contains("Note"), "{text}");
+    }
+    #[test]
     fn el_notice_accepts_unknown_escalated_field() {
         let mut body = card();
         body["fields"]["reason"] = json!("requester text");
@@ -1938,6 +1966,7 @@ macro_rules! session_notice_manager_tests {
                 let question = &ask.question;
                 assert!(!question.contains("shared plugin tool channel"), "{question}");
                 assert!(!question.contains("restart"), "{question}");
+                assert!(question.starts_with("Your worker "), "{question}");
                 assert!(question.contains("The ask stays open until you answer, the worker withdraws it, or Cingulate settles it"), "{question}");
                 assert!(question.contains("If this session has a per-session verified route, answer with work(action=\"prompt\", id=\"acc_example\""), "{question}");
                 assert!(question.contains("After you escalate to the user, you can still deny while the ask is pending"), "{question}");

@@ -349,6 +349,38 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The notice that opened a permission ask, in its newest round.
+    pub fn tool_permission_opening(&self, id: &str) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare_cached(
+                "SELECT body_json FROM tool_permission_notice
+                 WHERE elicitation_id=?1 AND purpose IN ('head_ask','user_ask')
+                 ORDER BY round DESC LIMIT 1",
+            )?
+            .query_row([id], |row| row.get(0))
+            .optional()
+        })
+    }
+
+    /// The id and title under which a worker's head knows it.
+    pub fn worker_ask_name(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<(String, Option<String>)>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare_cached(
+                "SELECT COALESCE(w.id,t.background_task_id),COALESCE(w.title,t.description)
+                 FROM manager_task t
+                 LEFT JOIN work_items w ON w.id=(SELECT x.work_item_id FROM work_item_executions x
+                   WHERE x.background_task_id=t.background_task_id
+                   ORDER BY x.created_at DESC LIMIT 1)
+                 WHERE t.background_task_id=?1",
+            )?
+            .query_row([task_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .optional()
+        })
+    }
+
     pub fn close_tool_permission_wait(&self, id: &str, now: i64) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
