@@ -41,14 +41,39 @@ impl NatsRoomHub {
         deliver: &str,
         checkpoint: u64,
     ) -> Result<Consumer<push::Config>, String> {
-        self.subject_consumer(
-            &format!("rooms_{box_id}"),
-            deliver,
+        let name = format!("rooms_{box_id}");
+        let open = || {
+            self.subject_consumer(
+                &name,
+                deliver,
+                checkpoint,
+                HUB_ROOMS_SUBJECT,
+                Duration::ZERO,
+            )
+        };
+        let consumer = open().await?;
+        // An existing consumer goes on after the last message it saw confirmed.
+        // A store restored from a backup, or one that lost its last commits,
+        // lacks some of those, and the hub wouldn't send them again. Messages
+        // the stream no longer holds are no reason to start over: a new
+        // consumer couldn't read them either.
+        let confirmed = consumer.cached_info().ack_floor.stream_sequence;
+        let dropped = self
+            .stream
+            .cached_info()
+            .state
+            .first_sequence
+            .saturating_sub(1);
+        if confirmed <= checkpoint.max(dropped) {
+            return Ok(consumer);
+        }
+        tracing::warn!(
+            confirmed,
             checkpoint,
-            HUB_ROOMS_SUBJECT,
-            Duration::ZERO,
-        )
-        .await
+            "shared rooms: this computer's store is behind what it confirmed to the hub; reading the missing messages again"
+        );
+        repair::remove(self, &name).await?;
+        open().await
     }
 
     async fn subject_consumer(

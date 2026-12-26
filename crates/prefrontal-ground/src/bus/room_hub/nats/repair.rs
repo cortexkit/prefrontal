@@ -36,7 +36,7 @@ pub(super) async fn run(
     }
 }
 
-async fn remove(hub: &NatsRoomHub, name: &str) -> Result<(), String> {
+pub(super) async fn remove(hub: &NatsRoomHub, name: &str) -> Result<(), String> {
     match hub.stream.delete_consumer(name).await {
         Ok(_) => Ok(()),
         Err(error)

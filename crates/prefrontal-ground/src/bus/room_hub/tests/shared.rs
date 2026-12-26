@@ -10,6 +10,7 @@ mod publisher_schedule;
 mod repair;
 mod reseed;
 mod residence;
+mod restored_store;
 mod sparse_history;
 
 const REPLICA: &str = "fedcba9876543210fedcba9876543210";

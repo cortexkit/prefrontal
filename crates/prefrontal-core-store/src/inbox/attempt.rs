@@ -295,6 +295,9 @@ pub(super) fn retire_quietly(
             crate::agent_registry::bounce_undeliverable_peer_item(tx, &item.item_id, now)?;
         }
     }
+    if item.family == super::adopt_c::PEER_MESSAGE {
+        crate::agent_registry::bounce_retired_received_item(tx, item, reason, now)?;
+    }
     if let Some(attempt) = &item.attempt_id {
         if reason == "target_terminal" {
             // Free the room-post reservation without creating another notice for

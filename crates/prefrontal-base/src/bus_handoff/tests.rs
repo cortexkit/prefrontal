@@ -19,6 +19,7 @@ use crate::bus::publisher::{self, Publish};
 use crate::entorhinal_residence::fixture::snapshot_for_test;
 use crate::entorhinal_sessions::{SessionService, WHERE_MANY};
 
+mod received_bounce;
 mod supervisor;
 
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

@@ -619,10 +619,13 @@ fn insert_fresh_tx(
         .attention
         .max(old_attention.unwrap_or(Attention::Silent))
         .min(context.maximum_attention);
+    // An expired peer message is left to the sweep, which also tells the sender
+    // of one that another computer handed over.
     tx.execute(
         "UPDATE inbox_item SET state='retired', retired_reason='expired', terminal_at_ms=?5
           WHERE principal=?1 AND delegated_source=?2 AND target_kind=?3 AND target_id=?4
-            AND state='pending' AND expires_at_ms<=min(?5,coalesce(max(?6,created_at_ms),?5))
+            AND state='pending' AND family<>'peer_message'
+            AND expires_at_ms<=min(?5,coalesce(max(?6,created_at_ms),?5))
             AND NOT EXISTS (SELECT 1 FROM agent_move_freeze f JOIN agent_move_member m USING(cut_id)
                 WHERE m.table_name='inbox_item' AND m.row_key=json_array(inbox_item.item_id))",
         params![

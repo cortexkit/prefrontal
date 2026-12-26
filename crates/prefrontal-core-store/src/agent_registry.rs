@@ -12,10 +12,12 @@ use crate::residence_session::residence_session_for_display;
 use crate::{mint_id, AlfonsoCoreStore};
 
 mod read;
+mod received_bounce;
 pub use read::AgentRegistryRead;
 #[cfg(test)]
 pub(crate) use read::LOAD_BOARD_AGENT_SQL;
 pub(crate) use read::{load_board_agent, prepare_identity_cover};
+pub(crate) use received_bounce::bounce_retired_received_item;
 
 const NAME_NORMALIZATION_VERSION: i64 = 1;
 pub const PEER_DELIVERY_TTL_MS: i64 = crate::bus_peer::RETENTION_MS;
@@ -2449,7 +2451,10 @@ fn bounce_peer_item_deliveries(
 }
 
 pub(crate) fn expire_fed_peer_item(tx: &Connection, item: &str, now: i64) -> rusqlite::Result<()> {
-    bounce_peer_item_deliveries(tx, PEER_ITEM_DELIVERIES_SQL, item, "handoff_expired", now)
+    bounce_peer_item_deliveries(tx, PEER_ITEM_DELIVERIES_SQL, item, "handoff_expired", now)?;
+    // The item may itself have come from another computer, before its
+    // recipient moved on from this one.
+    received_bounce::bounce(tx, item, "handoff_expired", now)
 }
 
 /// The recipient's inbox retired peer item `item` as `undeliverable`. Its
