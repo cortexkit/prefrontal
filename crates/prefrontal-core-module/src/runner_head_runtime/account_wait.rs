@@ -12,9 +12,6 @@ use serde_json::{json, Value};
 
 /// The message that continues a head turn an account wait cut short. The head reads it
 /// as its next turn, so it says what stopped and what to do, not the account's identity.
-// TODO(ALF): the message can now come before the time the account named, once Routing no
-// longer reports the model's accounts as blocked. Proposal for the second sentence: "The last
-// check found nothing that still blocks it, so this message continues it."
 fn continuation_text(provider_code: &str) -> String {
     let why = if provider_code == "account_selection_refused" {
         "no model account was free to run it"
@@ -22,9 +19,8 @@ fn continuation_text(provider_code: &str) -> String {
         "the model account it ran on reached its usage limit"
     };
     format!(
-        "Your last turn stopped before it finished: {why}. The time named for trying again \
-         has passed, so this message continues it. Pick up the work that turn was doing. \
-         If it is already done or no longer needed, say so in one line and stop."
+        "Your last turn stopped before it finished: {why}. It can go on now, so \
+         pick up the work that turn was doing. If it is already done or no longer needed, say so in one line and stop."
     )
 }
 
@@ -340,7 +336,7 @@ mod tests {
         });
         let mut legacy_notice = Notice::new(
             legacy_key,
-            Content::text("Your last turn stopped before it finished: the model account it ran on reached its usage limit. The time named for trying again has passed, so this message continues it. Pick up the work that turn was doing. If it is already done or no longer needed, say so in one line and stop."),
+            Content::text("Your last turn stopped before it finished: the model account it ran on reached its usage limit. It can go on now, so pick up the work that turn was doing. If it is already done or no longer needed, say so in one line and stop."),
             Attention::Wake,
         );
         legacy_notice.deliver_after_ms = Some(2100);
