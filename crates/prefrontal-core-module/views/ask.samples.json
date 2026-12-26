@@ -208,6 +208,58 @@
  },
  {
   "input": {
+   "question": "Which draft should we send?",
+   "options": ["Send the short draft", "Send the full draft"]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "recipientAgent": "agent_aaaaaaaaaaaaaaaa",
+   "durationMs": 12
+  }
+ },
+ {
+  "input": {
+   "question": "Which draft should we send?",
+   "options": ["Send the short draft", "Send the full draft"]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "recipientAgent": "agent_aaaaaaaaaaaaaaaa",
+   "durationMs": 12
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "answered",
+   "option": 0,
+   "answeredByAgent": "agent_aaaaaaaaaaaaaaaa",
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
+   "question": "Which draft should we send?",
+   "options": ["Send the short draft", "Send the full draft"]
+  },
+  "record": {
+   "outcome": "success",
+   "askId": "ask_0123456789abcdef",
+   "action": "create",
+   "recipientAgent": "agent_aaaaaaaaaaaaaaaa",
+   "durationMs": 12
+  },
+  "completion": {
+   "outcome": "success",
+   "state": "answered",
+   "option": 1,
+   "durationMs": 0
+  }
+ },
+ {
+  "input": {
    "action": "update",
    "id": "ask_0123456789abcdef"
   },

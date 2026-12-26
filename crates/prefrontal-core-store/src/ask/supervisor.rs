@@ -3,7 +3,7 @@ use super::{
     AskRefusal, AskWriteError,
 };
 use crate::inbox::{adopt_b::insert_notice, InboxTarget};
-use crate::AlfonsoCoreStore;
+use crate::{AlfonsoCoreStore, CoreStoreError};
 use prefrontal_core::ask::types::{
     AskRecipientKind, AskRequest, AskSilencePolicy, PersistAnswerResult, RecordAskInput,
     SilencePolicyMode,
@@ -230,6 +230,17 @@ fn locally_live(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
 }
 
 impl AlfonsoCoreStore {
+    pub fn ask_supervisor_name(&self, agent_id: &str) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT name FROM agent_identity_replica_agent WHERE agent_id=?1",
+                [agent_id],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
     pub fn answer_supervisor_ask(
         &self,
         id: &str,

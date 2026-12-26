@@ -9,6 +9,9 @@ use prefrontal_core_store::inbox::InboxItem;
 use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 use subc_protocol::Principal;
 
+#[path = "supervisor_ask_tests/recipient_vectors.rs"]
+mod recipient_vectors;
+
 const HIRE: &str = "agent_aaaaaaaa";
 const SUPERVISOR: &str = "agent_bbbbbbbb";
 const INCARNATION: &str = "0123456789abcdef";
@@ -28,6 +31,10 @@ impl Rig {
     }
 
     fn new_on_box(reporting: bool, box_id: Option<&str>) -> Self {
+        Self::with_names(reporting, box_id, ["Supervisor", "Hire"])
+    }
+
+    fn with_names(reporting: bool, box_id: Option<&str>, names: [&str; 2]) -> Self {
         let (state, sqlite_path) = state_with_running_broca_task_with_database();
         let store = &state.store;
         if let Some(box_id) = box_id {
@@ -37,16 +44,10 @@ impl Rig {
         let db = rusqlite::Connection::open(sqlite_path).unwrap();
         let mut agents = Vec::new();
         for (id, tag, role, session, supervisor) in [
-            (
-                SUPERVISOR,
-                "Supervisor",
-                "assistant",
-                "ses_supervisor",
-                None,
-            ),
+            (SUPERVISOR, names[0], "assistant", "ses_supervisor", None),
             (
                 HIRE,
-                "Hire",
+                names[1],
                 "hiree",
                 "ses_parent",
                 reporting.then_some(SUPERVISOR),
@@ -285,6 +286,7 @@ async fn hire_ask_routes_to_the_remote_supervisor_after_local_residence_retires(
     assert_eq!(recorded["request"]["recipientKind"], "supervisor");
     assert_eq!(recorded["request"]["recipientAgentID"], SUPERVISOR);
     assert_eq!(origin.pending(), json!([]));
+    recipient_vectors::file_for_display(&origin, "remote-head").await;
 }
 
 #[tokio::test]
@@ -331,6 +333,12 @@ async fn hire_ask_audience_changes_when_a_routed_supervisor_retires() {
     assert_eq!(pending[0]["requestID"], ASK);
     assert_eq!(pending[0]["context"], "Checks are green.");
     assert!(rig.inbox(SUPERVISOR).is_empty());
+    let read = rig.dispatch(
+        "ask.get",
+        json!({"requestID":ASK,"callerOperatorAuthenticated":true,"with_recipient":true}),
+    );
+    assert_eq!(read["recipientKind"], "user");
+    assert!(read.get("recipient").is_none());
 }
 
 #[tokio::test]

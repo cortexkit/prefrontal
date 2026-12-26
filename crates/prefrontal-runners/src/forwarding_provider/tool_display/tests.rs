@@ -206,6 +206,7 @@ async fn ask_completion_write_uses_create_identity_and_only_structured_facts() {
             state: state.into(),
             option_index: option,
             answered,
+            answered_by_agent: None,
         })
         .unwrap();
         assert_eq!(write.kind, DisplayKind::Completion);

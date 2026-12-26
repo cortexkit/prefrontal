@@ -150,7 +150,7 @@ fn resolve(
                 .ask_attachment_content(id, index)
                 .map_err(|error| super::store_err(error.to_string()))?
             {
-                ask::authorize_inline_attachment(id, operator, Some(&route), store)?;
+                ask::authorize_inline_attachment(id, operator, false, Some(&route), store)?;
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(&attachment.content_b64)
                     .map_err(|error| super::store_err(error.to_string()))?;

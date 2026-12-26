@@ -333,11 +333,15 @@ fn ask_tool_view_vectors_pin_every_published_ask_pin() {
         // the record schema, the reads, the template and the whole tool
         // member. These asserts name the field a byte diff changed.
         assert_eq!(manifest.record_schema.name, "core.ask", "{pin}");
-        assert_eq!(manifest.record_schema.revision, 2, "{pin}");
+        let kept = pin.contains(":030bdd05");
+        assert_eq!(
+            manifest.record_schema.revision,
+            if kept { 2 } else { 3 },
+            "{pin}"
+        );
         assert!(manifest.reads.is_empty(), "{pin}");
-        // The current view's text changed after it had been served at 6. The
-        // saved view of 030bdd05 stayed as it was.
-        let revision = if pin.contains(":030bdd05") { 6 } else { 7 };
+        // The current view shows who was asked; the saved view stays as it was.
+        let revision = if kept { 6 } else { 8 };
         assert_eq!(manifest.template_revision, revision, "{pin}");
         // The served tool recomputes to the pin it was served under.
         assert_eq!(&served_tool.schema_pin().unwrap(), pin, "{pin}");

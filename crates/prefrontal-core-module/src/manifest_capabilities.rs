@@ -71,6 +71,9 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             "doctor/v1".to_string(),
             // Lists and removes what the person allowed modules to do with chats.
             prefrontal_core_module::module_permissions::CAPABILITY.to_string(),
+            // An authenticated operator can read an ask routed to a supervising agent and
+            // its attachments with `with_recipient: true`, without gaining write access.
+            "ask-recipient/v1".to_string(),
         ]
         .into_iter()
         .chain(prefrontal_core_module::catalog_generation::CONSUMER_CAPABILITIES.map(str::to_owned))

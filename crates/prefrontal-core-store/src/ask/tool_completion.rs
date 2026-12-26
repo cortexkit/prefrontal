@@ -17,6 +17,7 @@ pub struct AskToolCompletion {
     pub state: String,
     pub option_index: Option<i64>,
     pub answered: Option<i64>,
+    pub answered_by_agent: Option<String>,
 }
 
 pub(super) fn arm(
@@ -88,10 +89,16 @@ impl AlfonsoCoreStore {
             return Ok(Vec::new());
         }
         // A single statement claims a bounded batch before any network writes.
+        // An answer to a supervisor ask keeps its attribution: only open asks
+        // can pass to the person, and only the person's forms can reopen.
         self.with_conn(|conn| {
             let mut stmt = conn.prepare_cached(&format!(
                 "DELETE FROM ask_tool_completion WHERE request_id IN ({READY} ORDER BY a.request_id LIMIT +?1)
-                 RETURNING runner_json, call_key, schema_pin, state, option_index, answered",
+                 RETURNING runner_json, call_key, schema_pin, state, option_index, answered,
+                   CASE WHEN state = 'answered' THEN (
+                     SELECT r.answered_by FROM ask_requests r
+                     WHERE r.request_id = ask_tool_completion.request_id AND r.recipient_kind = 'supervisor'
+                   ) END",
             ))?;
             let rows = stmt.query_map([limit], |row| {
                 Ok(AskToolCompletion {
@@ -103,6 +110,7 @@ impl AlfonsoCoreStore {
                     state: row.get(3)?,
                     option_index: row.get(4)?,
                     answered: row.get(5)?,
+                    answered_by_agent: row.get(6)?,
                 })
             })?;
             rows.collect()
@@ -204,6 +212,7 @@ mod tests {
                 assert_eq!(row.origin.schema_pin, "tp1:original");
                 assert_eq!(row.origin.runner_json, call("unused").origin.runner_json);
                 assert_eq!(row.answered, None);
+                assert_eq!(row.answered_by_agent, None);
                 (
                     row.origin.call_key.as_str(),
                     row.state.as_str(),

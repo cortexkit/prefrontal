@@ -1,0 +1,41 @@
+{
+  "reply": {
+    "result": {
+      "answerKind": "single",
+      "answerPhotos": true,
+      "askedAt": 1001,
+      "askerAgentID": "agent_aaaaaaaa",
+      "askerSessionID": "ses_parent",
+      "blocking": false,
+      "context": "Checks are green.\n\nNote from the Fonso it reports to:\nPlease decide whether Birch should continue.",
+      "deliver": "phone",
+      "materialDamage": false,
+      "options": [
+        {
+          "label": "Continue",
+          "recommended": true
+        },
+        {
+          "label": "Wait"
+        }
+      ],
+      "purpose": "general",
+      "question": "Should I continue?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask_person",
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask_person",
+      "with_recipient": true
+    }
+  }
+}

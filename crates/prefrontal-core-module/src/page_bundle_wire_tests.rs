@@ -35,7 +35,7 @@ async fn request(module: &mut ModuleHarness, handle: RouteHandle, params: &Value
     wire(module, handle, page_bundle::OP, params).await
 }
 
-async fn wire(
+pub(crate) async fn wire(
     module: &mut ModuleHarness,
     handle: RouteHandle,
     method: &str,

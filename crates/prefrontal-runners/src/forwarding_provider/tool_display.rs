@@ -349,6 +349,9 @@ fn ask_completion_write(
     if let Some(answered) = completion.answered {
         body.insert("answered".into(), json!(answered));
     }
+    if let Some(agent) = completion.answered_by_agent {
+        body.insert("answeredByAgent".into(), json!(agent));
+    }
     cortexkit_role_tool_display::schema::validate_record(&body, &record_schema("ask")?).ok()?;
     let origin = completion.origin;
     Some(DisplayWrite::new(
@@ -409,6 +412,11 @@ pub fn note_room(room_id: Option<&str>, post_seq: impl FnOnce() -> Option<i64>) 
 
 pub fn note_ask(input: &Value) {
     let request = &input["request"];
+    if input["operation"] == "create" && request["recipientKind"] == "supervisor" {
+        if let Some(agent) = request["recipientAgentID"].as_str() {
+            field("recipientAgent", json!(agent));
+        }
+    }
     for id in [
         &request["id"],
         &request["requestID"],

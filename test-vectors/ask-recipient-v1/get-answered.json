@@ -1,0 +1,46 @@
+{
+  "reply": {
+    "result": {
+      "answer": "Continue",
+      "answerKind": "single",
+      "answerPhotos": true,
+      "answeredAt": 2000,
+      "answeredAtMs": 2000,
+      "answeredBy": "agent_bbbbbbbb",
+      "askedAt": 1001,
+      "askerAgentID": "agent_aaaaaaaa",
+      "askerSessionID": "ses_parent",
+      "blocking": false,
+      "context": "Checks are green.",
+      "materialDamage": false,
+      "options": [
+        {
+          "label": "Continue",
+          "recommended": true
+        },
+        {
+          "label": "Wait"
+        }
+      ],
+      "purpose": "general",
+      "question": "Should I continue?",
+      "recipient": {
+        "agentId": "agent_bbbbbbbb",
+        "kind": "agent",
+        "name": "Ada"
+      },
+      "recipientAgentID": "agent_bbbbbbbb",
+      "recipientKind": "supervisor",
+      "renudgeAttempts": 0,
+      "requestID": "ask_hire",
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask_hire",
+      "with_recipient": true
+    }
+  }
+}

@@ -24,16 +24,13 @@ vectors let it compare without a live prefrontal.
 | `tp2-95fbf787.json` | `tp2:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1` | version 1.6.0 |
 
 The file name qualifies the 8-char schema-digest short with the pin family
-because the same digest ships under both `tp1:` and `tp2:` encodings. Every
-body shares the `core.ask` revision 2 record schema, no reads, and the
-`views/ask.json` template bytes on Occipital tool catalog `91c70fc8` (the
-`catalog.digest` each template names); only the `tool`
-member (name, input schema, and version or semantics) varies per pin. Every
-pin serves `template_revision` 7, above the 6 that Occipital kept before the
-text of the newest tool changed, except the two `030bdd05` pins: their saved view
-stayed as it was at 6. The `tp1:ask:030bdd05…:1` pin serves a saved
-`view` in `views/history.json` whose template matches `views/ask.json`. The
-`tp2:ask:030bdd05…:1` pin serves the same input schema, record schema, reads,
+because the same digest ships under both `tp1:` and `tp2:` encodings. The
+current view uses `core.ask` record schema revision 3 and template revision 8
+to show who was asked and who answered, without changing the tool's input
+schema. It uses no reads and names the Occipital tool catalog `91c70fc8`.
+The two `030bdd05` pins keep record schema revision 2 and template revision 6.
+The `tp1:ask:030bdd05…:1` pin serves the saved `view` in `views/history.json`.
+The `tp2:ask:030bdd05…:1` pin serves the same input schema, record schema, reads,
 and template, but its per-wire override keeps version 1.0.0. Occipital does
 not accept a version-only change even at a higher revision. The catalog's
 shipped versions for that pin remain 1.0.0 and 1.1.0.
@@ -65,5 +62,5 @@ files). The frozen `tp2-030bdd05.json` is always compared, never regenerated;
 update it by hand to the body Occipital will keep:
 
 ```sh
-UPDATE_TOOL_VIEWS_ASK_VECTORS=1 cargo nextest run -p prefrontal-base --lib -E 'test(/ask_tool_view_vectors/)'
+UPDATE_TOOL_VIEWS_ASK_VECTORS=1 cargo nextest run -p prefrontal-runners --lib -E 'test(/ask_tool_view_vectors/)'
 ```

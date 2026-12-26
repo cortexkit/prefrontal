@@ -644,28 +644,33 @@ pub(super) fn attachment_artifact_id(
 pub(super) fn ask_to_operator(
     id: &str,
     operator_authenticated: bool,
+    with_recipient: bool,
     store: &SharedStore,
 ) -> Result<bool, OpError> {
     Ok(operator_authenticated
         && store
             .get(id)
             .map_err(|error| store_err(error.to_string()))?
-            .is_some_and(|request| request.recipient_kind == AskRecipientKind::User))
+            .is_some_and(|request| {
+                request.recipient_kind == AskRecipientKind::User
+                    || (with_recipient && request.recipient_kind == AskRecipientKind::Supervisor)
+            }))
 }
 
 /// Inline attachments follow artifact ownership, not ask-party membership:
-/// the operator may read user asks; agents share their project's files, and
-/// only the owner may read a null-project file. Resolve its owner and project
+/// the operator may read attachments on asks visible to them. Agents share
+/// their project's files; only the owner may read a null-project file. Resolve its owner and project
 /// from the live agent associated with the asker's session; refuse if that
 /// session cannot be resolved.
 pub(super) fn authorize_inline_attachment(
     id: &str,
     operator_authenticated: bool,
+    with_recipient: bool,
     route: Option<&ArtifactRoute<'_>>,
     store: &SharedStore,
 ) -> Result<(), OpError> {
     use prefrontal_core_module::artifacts_v2;
-    if ask_to_operator(id, operator_authenticated, store)? {
+    if ask_to_operator(id, operator_authenticated, with_recipient, store)? {
         return Ok(());
     }
     let caller = artifact_caller(route, store)?;
@@ -695,21 +700,31 @@ pub(super) fn authorize_inline_attachment(
     })
 }
 
-/// An authenticated operator may read an associated file only when the ask is
-/// addressed to the user. Agents still pass the artifact caller and ownership gates.
+type AuthorizedAskArtifact = (
+    prefrontal_core_store::ArtifactRecord,
+    prefrontal_core_module::artifacts_v2::ArtifactCaller,
+);
+
 pub(super) fn authorized_attachment_artifact(
     id: &str,
     artifact_id: &str,
     operator_authenticated: bool,
     route: Option<&ArtifactRoute<'_>>,
     store: &SharedStore,
-) -> Result<
-    (
-        prefrontal_core_store::ArtifactRecord,
-        prefrontal_core_module::artifacts_v2::ArtifactCaller,
-    ),
-    OpError,
-> {
+) -> Result<AuthorizedAskArtifact, OpError> {
+    attachment_artifact_for_read(id, artifact_id, operator_authenticated, false, route, store)
+}
+
+/// An authenticated operator may read an associated file on an ask visible to them.
+/// Agents still pass the artifact caller and ownership gates.
+fn attachment_artifact_for_read(
+    id: &str,
+    artifact_id: &str,
+    operator_authenticated: bool,
+    with_recipient: bool,
+    route: Option<&ArtifactRoute<'_>>,
+    store: &SharedStore,
+) -> Result<AuthorizedAskArtifact, OpError> {
     use prefrontal_core_module::artifacts_v2;
     if !store
         .ask_has_artifact(id, artifact_id)
@@ -719,7 +734,7 @@ pub(super) fn authorized_attachment_artifact(
             "artifact {artifact_id} failed the ask-association check for {id}"
         )));
     }
-    let caller = if ask_to_operator(id, operator_authenticated, store)? {
+    let caller = if ask_to_operator(id, operator_authenticated, with_recipient, store)? {
         // The association grants read authority only; it never permits writes.
         let owner = store
             .artifact(artifact_id)
@@ -938,6 +953,15 @@ fn validate_attachment_total(
 
 fn ask_wire_value(store: &SharedStore, request: &AskRequest) -> Result<Value, OpError> {
     ask_wire_value_with_hire_titles(store, request, false)
+}
+
+fn with_recipient_requested(params: &Value) -> Result<bool, OpError> {
+    match params.get("with_recipient") {
+        None => Ok(false),
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| invalid("with_recipient must be a boolean")),
+    }
 }
 
 fn ask_wire_value_with_hire_titles(
@@ -1998,13 +2022,35 @@ pub(super) fn dispatch_with_evidence_root(
         }
         "get" => {
             let id = string_param(&params, "requestID")?;
+            let with_recipient = with_recipient_requested(&params)?;
             let request = store.get(&id).map_err(|e| store_err(e.to_string()))?;
-            if params["callerOperatorAuthenticated"] == true
-                && request
+            if params["callerOperatorAuthenticated"] == true {
+                if let Some(ask) = request
                     .as_ref()
-                    .is_some_and(|ask| ask.recipient_kind == AskRecipientKind::Supervisor)
-            {
-                return Ok(Value::Null);
+                    .filter(|ask| ask.recipient_kind == AskRecipientKind::Supervisor)
+                {
+                    if !with_recipient {
+                        return Ok(Value::Null);
+                    }
+                    // This is an inspection, not delivery to the intended recipient.
+                    let mut view = ask_wire_value_with_hire_titles(
+                        store,
+                        ask,
+                        hire_change_titles_requested(&params),
+                    )?;
+                    let Some(agent_id) = view["recipientAgentID"].as_str() else {
+                        return Ok(Value::Null);
+                    };
+                    let mut recipient = json!({"kind": "agent", "agentId": agent_id});
+                    if let Some(name) = store
+                        .ask_supervisor_name(agent_id)
+                        .map_err(|error| store_err(error.to_string()))?
+                    {
+                        recipient["name"] = json!(name);
+                    }
+                    view["recipient"] = recipient;
+                    return Ok(view);
+                }
             }
             if let Some(session) = opt_string(&params, "callerSession") {
                 let is_head = params.get("callerIsHead").and_then(Value::as_bool) == Some(true);
@@ -2043,6 +2089,7 @@ pub(super) fn dispatch_with_evidence_root(
         }
         "attachment_content" => {
             let id = string_param(&params, "requestID")?;
+            let with_recipient = with_recipient_requested(&params)?;
             // Stamped by the transport from the daemon-attested fed-operator
             // principal; a caller-supplied value never survives to here.
             let operator_authenticated = params
@@ -2050,6 +2097,7 @@ pub(super) fn dispatch_with_evidence_root(
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             if operator_authenticated
+                && !with_recipient
                 && store
                     .get(&id)
                     .map_err(|e| store_err(e.to_string()))?
@@ -2080,6 +2128,7 @@ pub(super) fn dispatch_with_evidence_root(
                     authorize_inline_attachment(
                         &id,
                         operator_authenticated,
+                        with_recipient,
                         artifact_route.as_ref(),
                         store,
                     )?;
@@ -2095,10 +2144,11 @@ pub(super) fn dispatch_with_evidence_root(
             }
             let artifact_id =
                 attachment_artifact_id(&id, explicit_artifact_id, requested_index, store)?;
-            let (record, caller) = authorized_attachment_artifact(
+            let (record, caller) = attachment_artifact_for_read(
                 &id,
                 &artifact_id,
                 operator_authenticated,
+                with_recipient,
                 artifact_route.as_ref(),
                 store,
             )?;

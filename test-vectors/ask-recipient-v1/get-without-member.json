@@ -1,0 +1,11 @@
+{
+  "reply": {
+    "result": null
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask_hire"
+    }
+  }
+}
