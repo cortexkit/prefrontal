@@ -12,7 +12,7 @@ use base64::Engine;
 use prefrontal_core_store::agent_registry::ResolveSessionAgent;
 use prefrontal_core_store::reviews::{
     CreateReviewInput, RespondInput, ReviewListFilter, ReviewParty, ReviewRecord, ReviewSnapshot,
-    RoundInput, SetStateInput,
+    ReviewWrite, RoundInput, SendKey, SetStateInput,
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Map, Value};
@@ -56,6 +56,9 @@ pub struct ReviewToolRoute<'a> {
     pub project_id: Option<&'a str>,
     /// A tool route Broca opened for a worker it runs.
     pub worker_route: bool,
+    /// The runner's key for this call. A runner that lost the reply sends the
+    /// call again under the same key.
+    pub call_key: Option<&'a str>,
 }
 
 /// A review request ready to file: the review to write and the `ask.record`
@@ -187,17 +190,131 @@ pub fn call(
         return Err(invalid_arguments(json!({"argument": unknown})));
     }
     let action = required(&arguments, "action")?;
+    let receipt = call_receipt(route, action, &arguments);
+    // Look for an earlier run of this call first: the file or the range it read
+    // may have changed since, and its note may have been reopened.
+    if let Some(receipt) = &receipt {
+        if let Some(write) = super::replay_only(store, receipt)? {
+            return repeated(store, &caller, route, &arguments, receipt, &write, now);
+        }
+    }
     let outcome = match action {
         "read" => read(store, &caller, &arguments),
-        "reply" => reply(store, &caller, route, &arguments, now),
-        "round" => round(store, &caller, route, &arguments, now),
-        "request" => request(store, &caller, route, &arguments, review_id(), now),
+        "reply" => reply(store, &caller, route, &arguments, receipt.as_ref(), now),
+        "round" => round(store, &caller, route, &arguments, receipt, now),
+        "request" => request(store, &caller, route, &arguments, receipt, review_id(), now),
         _ => Err(invalid_arguments(json!({"argument": "action"}))),
     };
     if action == "round" {
         super::collect_snapshot_garbage(store);
     }
     outcome
+}
+
+/// The one receipt a writing call leaves for everything it writes. A call
+/// without a key can't be recognized when it comes again, so it leaves none.
+fn call_receipt(
+    route: &ReviewToolRoute<'_>,
+    action: &str,
+    arguments: &Map<String, Value>,
+) -> Option<SendKey> {
+    let operation = match action {
+        "reply" => "review.reply",
+        "round" => super::OP_ROUND,
+        "request" => "review.request",
+        _ => return None,
+    };
+    let call_key = route.call_key.filter(|key| !key.is_empty())?;
+    Some(SendKey {
+        // Call keys are unique only within the session that makes the calls.
+        sender: format!("session:{}", route.session),
+        send_id: call_key.to_string(),
+        operation,
+        fingerprint: super::fingerprint(&Value::Object(arguments.clone())),
+    })
+}
+
+/// Answer a call that already wrote. Nothing is written or pushed again, but
+/// a review whose ask was never filed still gets its ask.
+fn repeated(
+    store: &AlfonsoCoreStore,
+    caller: &str,
+    route: &ReviewToolRoute<'_>,
+    arguments: &Map<String, Value>,
+    receipt: &SendKey,
+    write: &ReviewWrite,
+    now: i64,
+) -> Result<ToolOutcome, ReviewError> {
+    if let Some(note) = &write.note {
+        let review = party_review(store, caller, &write.review_id)?;
+        return Ok(done(reply_value(&review, note)?));
+    }
+    if receipt.operation == super::OP_ROUND {
+        return Ok(done(
+            json!({"review": write.review_id, "round": write.round}),
+        ));
+    }
+    let review = party_review(store, caller, &write.review_id)?;
+    let ask_id = format!("ask_{}", review.review_id);
+    use prefrontal_core::ask::store::AskStore;
+    if store.get(&ask_id).map_err(ReviewError::store)?.is_some() {
+        return Ok(done(json!({"review": review.review_id, "ask": ask_id})));
+    }
+    // The first call ended between writing the review and filing its ask. The
+    // ask gets the copy stored with the review, not the file as it is now.
+    let snapshot = review
+        .rounds
+        .first()
+        .and_then(|round| round.snapshot.clone());
+    let attachment = stored_attachment(store, &review, snapshot.as_ref())?;
+    let ask_params = request_ask_params(
+        route,
+        caller,
+        &ask_id,
+        &request_arguments(arguments)?,
+        attachment,
+    );
+    Ok(ToolOutcome::Request(Box::new(PreparedRequest {
+        // Carries the receipt, so writing it finds the stored review instead
+        // of creating a second one.
+        review: CreateReviewInput {
+            attachment_source: None,
+            file_computer: review.subject["computer"].as_str().map(str::to_string),
+            file_path: review.subject["path"].as_str().map(str::to_string),
+            version: review
+                .rounds
+                .first()
+                .map(|round| round.version.clone())
+                .unwrap_or_default(),
+            review_id: Some(review.review_id),
+            agent_id: review.agent_id,
+            opened_by: review.opened_by,
+            subject_kind: review.subject_kind,
+            subject: review.subject,
+            snapshot,
+            notes: Vec::new(),
+            send: Some(receipt.clone()),
+            ask_request_id: Some(ask_id),
+            notify_agent: false,
+            now,
+        },
+        ask_params,
+    })))
+}
+
+/// The result of a `reply` call: the note with its thread.
+fn reply_value(review: &ReviewRecord, note: &str) -> Result<Value, ReviewError> {
+    let record = review
+        .notes
+        .iter()
+        .find(|record| record.note_id == note)
+        .ok_or_else(|| {
+            ReviewError::new(
+                "note_not_found",
+                text::note_not_found(&review.review_id, note),
+            )
+        })?;
+    Ok(json!({"review": review.review_id, "note": super::note_view(record)}))
 }
 
 fn done(value: Value) -> ToolOutcome {
@@ -247,6 +364,7 @@ fn reply(
     caller: &str,
     route: &ReviewToolRoute<'_>,
     arguments: &Map<String, Value>,
+    receipt: Option<&SendKey>,
     now: i64,
 ) -> Result<ToolOutcome, ReviewError> {
     let review_id = required(arguments, "review")?;
@@ -284,17 +402,15 @@ fn reply(
         notify_agent: false,
         now,
     });
-    store
-        .review_agent_reply(reply_input.as_ref(), state_input.as_ref())
+    let write = store
+        .review_agent_reply(reply_input.as_ref(), state_input.as_ref(), receipt)
         .map_err(ReviewError::write_store)?
         .map_err(|refusal| super::store_refusal(refusal, review_id, Some(note)))?;
     let review = party_review(store, caller, review_id)?;
-    let note_record = review
-        .notes
-        .iter()
-        .find(|record| record.note_id == note)
-        .ok_or_else(|| ReviewError::new("note_not_found", text::note_not_found(review_id, note)))?;
-    let mut value = json!({"review": review_id, "note": super::note_view(note_record)});
+    let mut value = reply_value(&review, note)?;
+    if write.replayed {
+        return Ok(done(value));
+    }
     if let Some(ask_id) = review.attachment_ask_id() {
         use prefrontal_core::ask::store::AskStore;
         if let Ok(Some(ask)) = store.get(ask_id) {
@@ -330,6 +446,7 @@ fn round(
     caller: &str,
     route: &ReviewToolRoute<'_>,
     arguments: &Map<String, Value>,
+    receipt: Option<SendKey>,
     now: i64,
 ) -> Result<ToolOutcome, ReviewError> {
     let review_id = required(arguments, "review")?;
@@ -353,7 +470,7 @@ fn round(
         (None, Vec::new())
     };
     let write = (|| {
-        let (input, attachment) = prepare_round_at(
+        let (mut input, attachment) = prepare_round_at(
             store,
             &review,
             version,
@@ -362,6 +479,7 @@ fn round(
             &authority,
             prepared.as_ref().map(|copy| copy.artifact.as_str()),
         )?;
+        input.send = receipt;
         #[cfg(test)]
         BEFORE_ROUND_WRITE.with(|hook| {
             if let Some(hook) = hook.borrow_mut().take() {
@@ -376,7 +494,9 @@ fn round(
                 let artifact = attachment.as_deref().unwrap();
                 let outcome = store.review_round_with_ask_artifact(&input, ask, artifact);
                 // File and diff rounds create this artifact; artifact rounds reuse it.
-                if review.subject_kind != "artifact" && !matches!(&outcome, Ok(Ok(_))) {
+                if review.subject_kind != "artifact"
+                    && !matches!(&outcome, Ok(Ok(write)) if !write.replayed)
+                {
                     let _ = store.release_unattached_artifact(artifact);
                     super::collect_snapshot_garbage(store);
                 }
@@ -388,7 +508,7 @@ fn round(
         .map_err(|refusal| super::store_refusal(refusal, review_id, None))
     })();
     if let Some(copy) = prepared {
-        if write.is_err() {
+        if write.as_ref().map_or(true, |write| write.replayed) {
             copy.release(store);
         }
         super::collect_snapshot_garbage(store);
@@ -476,12 +596,12 @@ fn prepare_round_at(
     Ok((input, attachment))
 }
 
-fn round_attachment(
+/// An ask attachment made from a review's stored copy of its subject.
+fn stored_attachment(
     store: &AlfonsoCoreStore,
     review: &ReviewRecord,
     snapshot: Option<&ReviewSnapshot>,
-    caller: &crate::artifacts_v2::ArtifactCaller,
-) -> Result<String, ReviewError> {
+) -> Result<Value, ReviewError> {
     let missing = || {
         ReviewError::new(
             "review_subject_unavailable",
@@ -492,8 +612,11 @@ fn round_attachment(
         return Err(missing());
     };
     let bytes = crate::artifacts_v2::read_core_file(store, artifact_id).map_err(|_| missing())?;
-    let attachment = match review.subject_kind.as_str() {
-        "file" => file_attachment(review.subject["path"].as_str().unwrap_or_default(), &bytes),
+    match review.subject_kind.as_str() {
+        "file" => Ok(file_attachment(
+            review.subject["path"].as_str().unwrap_or_default(),
+            &bytes,
+        )),
         "diff" => {
             let snapshot = super::DiffSnapshot {
                 value: serde_json::from_slice(&bytes).map_err(|_| missing())?,
@@ -502,10 +625,19 @@ fn round_attachment(
                 .as_array()
                 .cloned()
                 .unwrap_or_default();
-            diff_attachment(&snapshot, &files)
+            Ok(diff_attachment(&snapshot, &files))
         }
-        _ => return Err(missing()),
-    };
+        _ => Err(missing()),
+    }
+}
+
+fn round_attachment(
+    store: &AlfonsoCoreStore,
+    review: &ReviewRecord,
+    snapshot: Option<&ReviewSnapshot>,
+    caller: &crate::artifacts_v2::ArtifactCaller,
+) -> Result<String, ReviewError> {
+    let attachment = stored_attachment(store, review, snapshot)?;
     let content_b64 = attachment["contentB64"].as_str().unwrap().to_string();
     let byte_count = base64::engine::general_purpose::STANDARD
         .decode(&content_b64)
@@ -620,9 +752,10 @@ fn diff_attachment(snapshot: &super::DiffSnapshot, files: &[Value]) -> Value {
     inline_attachment(&title, "text/x-diff", diff.as_bytes())
 }
 
-fn request_arguments(
-    arguments: &Map<String, Value>,
-) -> Result<(&str, &Value, Vec<String>, String), ReviewError> {
+/// A request's question, subject, options and default decision.
+type RequestArguments<'a> = (&'a str, &'a Value, Vec<String>, String);
+
+fn request_arguments(arguments: &Map<String, Value>) -> Result<RequestArguments<'_>, ReviewError> {
     let question = required(arguments, "text")?;
     let subject = arguments
         .get("subject")
@@ -691,15 +824,65 @@ pub fn validate_probe(arguments: &Value) -> Result<(), ReviewError> {
     Ok(())
 }
 
+/// Read the file a request names. Its ask carries the whole file, so one that
+/// is over an ask's limit is refused here, before anything is hashed, stored
+/// or encoded; a log of several gigabytes would otherwise fill the memory first.
+fn read_attachable_file(path: &str) -> Result<Vec<u8>, ReviewError> {
+    use std::io::Read;
+    let unreadable = || ReviewError::new("file_unreadable", text::file_unreadable(path));
+    let limit = prefrontal_core_store::ASK_ATTACHMENTS_MAX_BYTES as u64;
+    let file = crate::ask_attachment_refresh::open_source(path).map_err(|_| unreadable())?;
+    let length = file.metadata().map_err(|_| unreadable())?.len();
+    if length <= limit {
+        // The file can grow after its length was read; one byte more than the
+        // limit is enough to notice.
+        let mut bytes = Vec::with_capacity(length as usize);
+        file.take(limit + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| unreadable())?;
+        if bytes.len() as u64 <= limit {
+            return Ok(bytes);
+        }
+    }
+    // The words `ask.record` refuses the same file with.
+    Err(ReviewError::new(
+        "attachment_too_large",
+        format!("ask attachments exceed the total limit of {limit} raw bytes"),
+    ))
+}
+
+/// The `ask.record` params of the ask that carries a requested review.
+fn request_ask_params(
+    route: &ReviewToolRoute<'_>,
+    caller: &str,
+    ask_id: &str,
+    (question, _, options, default_decision): &RequestArguments<'_>,
+    attachment: Value,
+) -> Value {
+    json!({
+        "requestID": ask_id,
+        "recipientKind": "user",
+        "askerSessionID": route.session,
+        "callerDirectory": route.directory,
+        "question": question,
+        "options": options.iter().map(|label| json!({"label": label})).collect::<Vec<_>>(),
+        "defaultDecision": default_decision,
+        "__ask_head_agent_id": caller,
+        "attachments": [attachment],
+    })
+}
+
 fn request(
     store: &AlfonsoCoreStore,
     caller: &str,
     route: &ReviewToolRoute<'_>,
     arguments: &Map<String, Value>,
+    receipt: Option<SendKey>,
     review_id: String,
     now: i64,
 ) -> Result<ToolOutcome, ReviewError> {
-    let (question, subject, options, default_decision) = request_arguments(arguments)?;
+    let requested = request_arguments(arguments)?;
+    let subject = requested.1;
     let bad_subject = || ReviewError::new("invalid_subject", text::INVALID_SUBJECT);
     let (kind, stored_subject, version, file, snapshot, attachment) = match subject["kind"].as_str()
     {
@@ -709,8 +892,7 @@ fn request(
                 return Err(bad_subject());
             }
             cap("path", path, caps::PATH)?;
-            let bytes = std::fs::read(path)
-                .map_err(|_| ReviewError::new("file_unreadable", text::file_unreadable(path)))?;
+            let bytes = read_attachable_file(path)?;
             let sha = sha256_hex(&bytes);
             #[cfg(test)]
             super::snapshots::after_file_hash(path);
@@ -775,22 +957,12 @@ fn request(
         version,
         snapshot,
         notes: Vec::new(),
-        send: None,
+        send: receipt,
         ask_request_id: Some(ask_id.clone()),
         notify_agent: false,
         now,
     };
-    let ask_params = json!({
-        "requestID": ask_id,
-        "recipientKind": "user",
-        "askerSessionID": route.session,
-        "callerDirectory": route.directory,
-        "question": question,
-        "options": options.iter().map(|label| json!({"label": label})).collect::<Vec<_>>(),
-        "defaultDecision": default_decision,
-        "__ask_head_agent_id": caller,
-        "attachments": [attachment],
-    });
+    let ask_params = request_ask_params(route, caller, &ask_id, &requested, attachment);
     Ok(ToolOutcome::Request(Box::new(PreparedRequest {
         review,
         ask_params,

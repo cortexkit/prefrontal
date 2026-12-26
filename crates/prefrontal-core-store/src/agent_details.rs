@@ -2569,6 +2569,29 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// End the detail row of a resumed request, whose background item is settled
+    /// already. If that item was cancelled, or its owner's session ended, before the
+    /// answer came, the answer was dropped, and the detail row says so as well.
+    pub fn finish_resumed_sidekick_work(
+        &self,
+        id: &str,
+        status: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE agent_sidekick_work SET ended_at_ms=?3, status=CASE
+                    WHEN EXISTS(SELECT 1 FROM awaited_work
+                        WHERE module_id='prefrontal' AND work_key=?1
+                          AND state IN ('cancelled','session_ended'))
+                    THEN 'cancelled' ELSE ?2 END
+                 WHERE request_id=?1",
+                params![id, status, now],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn agent_status_history(
         &self,
         agent: &str,

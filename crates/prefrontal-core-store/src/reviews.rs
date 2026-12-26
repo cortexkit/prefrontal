@@ -80,6 +80,14 @@ pub struct SendKey {
     pub fingerprint: String,
 }
 
+impl SendKey {
+    /// The `sendId` a round shows the apps: only a person's app sends one.
+    /// An agent's receipt holds its runner's call key, which stays internal.
+    fn app_send_id(&self) -> Option<&str> {
+        (self.sender == "user").then_some(self.send_id.as_str())
+    }
+}
+
 /// A round's immutable document copy, or why the copy could not be captured.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -682,7 +690,7 @@ fn create_tx(
         1,
         &input.version,
         &input.opened_by,
-        input.send.as_ref().map(|send| send.send_id.as_str()),
+        input.send.as_ref().and_then(SendKey::app_send_id),
         input.snapshot.as_ref(),
         input.now,
     )?;
@@ -785,7 +793,7 @@ fn append_round_tx(tx: &Transaction<'_>, input: &RoundInput) -> rusqlite::Result
         number,
         &input.version,
         &input.sender,
-        input.send.as_ref().map(|send| send.send_id.as_str()),
+        input.send.as_ref().and_then(SendKey::app_send_id),
         snapshot,
         input.now,
     )?;
@@ -1231,16 +1239,20 @@ impl AlfonsoCoreStore {
         previous: &str,
     ) -> Result<Result<ReviewWrite, ReviewRefusal>, CoreStoreError> {
         self.review_write(|tx| {
+            // Look for the receipt before replacing the attachment: a repeated
+            // call must not add its copy to the question a second time.
+            if let Some(send) = &input.send {
+                if let Some(replay) = send_replay(tx, send)? {
+                    return Ok(replay);
+                }
+            }
             let Some(review) = read_review(tx, &input.review_id)? else {
                 return Ok(Err(ReviewRefusal::ReviewNotFound));
             };
             let artifact = input.subject["artifact"]
                 .as_str()
                 .ok_or(rusqlite::Error::InvalidQuery)?;
-            if input.send.is_some()
-                || review.subject_kind != "artifact"
-                || review.attachment_ask_id() != Some(request_id)
-            {
+            if review.subject_kind != "artifact" || review.attachment_ask_id() != Some(request_id) {
                 return Err(rusqlite::Error::InvalidQuery);
             }
             if current_ask_artifact(tx, &review)?.as_deref() != Some(previous)
@@ -1298,13 +1310,25 @@ impl AlfonsoCoreStore {
     }
 
     /// An agent's reply, optionally with a state change, in one transaction.
-    /// Neither goes to the agent's own inbox.
+    /// Neither goes to the agent's own inbox. `receipt` covers both parts, so
+    /// a repeated call writes neither again; giving each part the same key
+    /// would make the state change look like a repeat of the reply.
     pub fn review_agent_reply(
         &self,
         reply: Option<&RespondInput>,
         state: Option<&SetStateInput>,
+        receipt: Option<&SendKey>,
     ) -> Result<Result<ReviewWrite, ReviewRefusal>, CoreStoreError> {
         self.review_write(|tx| {
+            if let Some(receipt) = receipt {
+                if let Some(replay) = send_replay(tx, receipt)? {
+                    return Ok(replay);
+                }
+            }
+            let now = reply
+                .map(|reply| reply.now)
+                .or(state.map(|state| state.now))
+                .unwrap_or_default();
             let mut written = None;
             if let Some(reply) = reply {
                 match respond_tx(tx, reply)? {
@@ -1323,7 +1347,13 @@ impl AlfonsoCoreStore {
                     Err(refusal) => return Ok(Err(refusal)),
                 }
             }
-            Ok(written.ok_or(ReviewRefusal::NoteNotFound))
+            let Some(write) = written else {
+                return Ok(Err(ReviewRefusal::NoteNotFound));
+            };
+            if let Some(receipt) = receipt {
+                record_send(tx, receipt, &write, now)?;
+            }
+            Ok(Ok(write))
         })
     }
 

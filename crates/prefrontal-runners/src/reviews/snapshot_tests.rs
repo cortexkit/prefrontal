@@ -100,6 +100,39 @@ fn file_request_snapshots_the_hashed_buffer_even_if_the_path_changes() {
 }
 
 #[test]
+fn a_file_too_large_for_its_ask_is_refused_before_it_is_hashed() {
+    let rig = Rig::new("review-file-over-ask-limit");
+    let limit = prefrontal_core_store::ASK_ATTACHMENTS_MAX_BYTES as usize;
+    let request = |path: String| {
+        rig.tool(
+            "ses-a",
+            json!({"action":"request", "text":"Review it",
+                "subject":{"kind":"file", "path":path}}),
+            T0,
+        )
+    };
+    // The hook runs right after the hash and takes the bytes out.
+    snapshots::AFTER_FILE_HASH.with(|hook| *hook.borrow_mut() = Some(b"hashed".to_vec()));
+    std::fs::write(rig.plan_path(), vec![b'x'; limit + 1]).unwrap();
+    let refused = request(rig.plan_path()).unwrap_err();
+    assert_eq!(refused.code, "attachment_too_large");
+    assert_eq!(
+        refused.message,
+        "ask attachments exceed the total limit of 262144 raw bytes"
+    );
+    let folder = request(rig.dir.path().to_string_lossy().into_owned()).unwrap_err();
+    assert_eq!(folder.code, "file_unreadable");
+    assert!(snapshots::AFTER_FILE_HASH.with(|hook| hook.borrow_mut().take().is_some()));
+    assert_eq!(artifact_count(&rig), 0);
+
+    std::fs::write(rig.plan_path(), vec![b'x'; limit]).unwrap();
+    assert!(matches!(
+        request(rig.plan_path()).unwrap(),
+        ToolOutcome::Request(_)
+    ));
+}
+
+#[test]
 fn oversized_file_rounds_store_nothing_and_never_a_partial_copy() {
     let rig = Rig::new("review-file-too-large");
     let bytes = vec![b'x'; snapshots::MAX_FILE_BYTES + 1];

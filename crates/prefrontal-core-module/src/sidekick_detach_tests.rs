@@ -2250,6 +2250,87 @@ async fn a_repeated_worker_dispatch_returns_the_first_outcome_without_a_second_s
     assert_eq!(runs.load(std::sync::atomic::Ordering::SeqCst), 3);
 }
 
+/// A runner that reconnects can repeat a call while the first one still waits.
+/// The repeat moves the research to the background, so the first call has to hand
+/// back the same request, whether the research ends before or after it does.
+#[tokio::test(start_paused = true)]
+async fn a_repeat_of_a_waiting_worker_dispatch_hands_both_calls_the_same_request() {
+    let fixture = fixture();
+    seed_broca_worker(
+        &fixture,
+        "bg_overlapping_dispatch",
+        "broca-worker",
+        "running",
+    );
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let started = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let reader = engine({
+        let (runs, started, release) = (runs.clone(), started.clone(), release.clone());
+        move |_| {
+            runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            started.notify_one();
+            let release = release.clone();
+            async move {
+                release.notified().await;
+                completed("the answer")
+            }
+        }
+    });
+    let dispatch = |call_key: &'static str| {
+        let (runtime, reader) = (fixture.runtime.clone(), reader.clone());
+        tokio::spawn(async move {
+            runtime
+                .serve_sidekick_tool_with(
+                    reader,
+                    FOREGROUND_WAIT,
+                    json!({"tasks": [{"explore": "Read src/lib.rs"}]}),
+                    keyed_worker("broca-worker", call_key),
+                    std::future::pending(),
+                )
+                .await
+        })
+    };
+    let request = |reply: SidekickToolReply| {
+        let SidekickToolReply::Pending { handle, .. } = reply else {
+            panic!("{reply:?}")
+        };
+        handle["requestId"].as_str().unwrap().to_string()
+    };
+
+    for (round, (call_key, ends_first)) in [("lineage:700", true), ("lineage:701", false)]
+        .into_iter()
+        .enumerate()
+    {
+        let began = tokio::time::Instant::now();
+        let first = dispatch(call_key);
+        started.notified().await;
+        let id = request(dispatch(call_key).await.unwrap());
+        if ends_first {
+            release.notify_one();
+        }
+        assert_eq!(request(first.await.unwrap()), id);
+        assert!(
+            began.elapsed() < FOREGROUND_WAIT,
+            "the first call hands back when the repeat does, not at its deadline"
+        );
+        if !ends_first {
+            release.notify_one();
+        }
+        assert_eq!(
+            settled_state(&fixture.runtime, &id, "broca-worker").await,
+            ItemState::Done
+        );
+        // No error was kept for the first call, so a third dispatch still names the request.
+        assert_eq!(request(dispatch(call_key).await.unwrap()), id);
+        assert_eq!(
+            runs.load(std::sync::atomic::Ordering::SeqCst),
+            round + 1,
+            "each call ran one sidekick"
+        );
+    }
+}
+
 fn set_sidekick_root_registry(fixture: &Fixture, root: Option<&Path>) {
     use crate::projects_consumer::{EnumeratedProject, ProjectsEnumerateResult};
     let registry = crate::manager_runtime::tests::FakeProjectsConsumer::default();

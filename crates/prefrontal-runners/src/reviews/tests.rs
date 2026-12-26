@@ -57,6 +57,17 @@ impl Rig {
         arguments: Value,
         now: i64,
     ) -> Result<ToolOutcome, ReviewError> {
+        self.keyed_tool(session, None, arguments, now)
+    }
+
+    /// The tool call under the key its runner gave it.
+    pub fn keyed_tool(
+        &self,
+        session: &str,
+        call_key: Option<&str>,
+        arguments: Value,
+        now: i64,
+    ) -> Result<ToolOutcome, ReviewError> {
         let directory = self.dir.path().to_string_lossy().into_owned();
         tool::call(
             &self.store,
@@ -65,6 +76,7 @@ impl Rig {
                 directory: &directory,
                 project_id: None,
                 worker_route: false,
+                call_key,
             },
             &arguments,
             now,
@@ -329,6 +341,63 @@ fn an_agent_reply_joins_the_note_thread_and_reaches_the_apps() {
     assert!(rig.rendered(&items[1]).contains(&format!(
         "The user replied on note n2 of review rv_t1 (plan.md):\nFine."
     )));
+}
+
+#[test]
+fn a_repeated_reply_call_neither_replies_twice_nor_closes_a_reopened_note() {
+    let rig = Rig::new("reviews-repeated-reply");
+    rig.op(OP_CREATE, rig.create_params("s1"), T0).unwrap();
+    let arguments = json!({"action": "reply", "review": "rv_t1", "note": "n1",
+        "text": "Fixed it.", "state": "done"});
+    let push = |outcome: ToolOutcome| match outcome {
+        ToolOutcome::Done { push_review, .. } => push_review,
+        other => panic!("expected a result, got {other:?}"),
+    };
+    let call = |key: &str, now: i64| {
+        rig.keyed_tool("ses-a", Some(key), arguments.clone(), now)
+            .unwrap()
+    };
+    assert_eq!(push(call("call-1", T0 + 1)).as_deref(), Some("rv_t1"));
+    rig.op(
+        OP_SET_STATE,
+        json!({"sendId": "reopen", "review": "rv_t1", "note": "n1", "state": "open"}),
+        T0 + 2,
+    )
+    .unwrap();
+
+    assert_eq!(push(call("call-1", T0 + DAY)), None);
+    let note = || rig.store.review_get("rv_t1").unwrap().unwrap().notes[0].clone();
+    assert_eq!(note().replies.len(), 1);
+    assert_eq!(note().state, "open");
+
+    // The same words in a new call are a new reply.
+    assert_eq!(push(call("call-2", T0 + DAY + 1)).as_deref(), Some("rv_t1"));
+    assert_eq!(note().replies.len(), 2);
+    assert_eq!(note().state, "done");
+}
+
+#[test]
+fn a_repeated_round_call_adds_one_round() {
+    let rig = Rig::new("reviews-repeated-round");
+    rig.op(OP_CREATE, rig.create_params("s1"), T0).unwrap();
+    for now in [T0 + 1, T0 + 2] {
+        let outcome = rig
+            .keyed_tool(
+                "ses-a",
+                Some("call-1"),
+                json!({"action": "round", "review": "rv_t1", "version": SHA_2}),
+                now,
+            )
+            .unwrap();
+        let ToolOutcome::Done { value, .. } = outcome else {
+            panic!("expected a result, got {outcome:?}");
+        };
+        assert_eq!(value, json!({"review": "rv_t1", "round": 2}));
+    }
+    let view = rig.op(OP_GET, json!({"review": "rv_t1"}), T0 + 3).unwrap();
+    assert_eq!(view["rounds"].as_array().unwrap().len(), 2);
+    // The runner's key is not an app's sendId.
+    assert_eq!(view["rounds"][1]["sendId"], Value::Null);
 }
 
 #[test]
@@ -652,6 +721,7 @@ fn a_worker_route_cannot_call_the_review_tool_even_if_named_for_a_head() {
             session: "ses-a",
             directory: "/",
             worker_route: true,
+            call_key: None,
         },
         &json!({"action": "read"}),
         T0,

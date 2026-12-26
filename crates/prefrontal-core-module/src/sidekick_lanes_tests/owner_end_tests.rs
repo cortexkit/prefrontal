@@ -210,6 +210,32 @@ impl Fixture {
         assert!(item.summary.is_none());
     }
 
+    /// The request's detail row: its status and when it ended.
+    fn detail(&self) -> (String, Option<i64>) {
+        self.manager
+            .store
+            .with_board_write_for_test(|conn| {
+                conn.query_row(
+                    "SELECT status,ended_at_ms FROM agent_sidekick_work WHERE request_id=?1",
+                    [REQUEST],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+            })
+            .unwrap()
+    }
+
+    fn item_state(&self) -> ItemState {
+        let SidekickRead::Owned(item) = self
+            .manager
+            .store
+            .show_sidekick_item(REQUEST, CALLER)
+            .unwrap()
+        else {
+            panic!("the worker's durable request must still exist");
+        };
+        item.state
+    }
+
     fn assert_release(&self, child: &SessionScopeRow) {
         let session = child.bound_session.as_deref().unwrap();
         let release = self
@@ -446,9 +472,37 @@ async fn cancelled_worker_stops_a_reader_reattached_at_boot() {
     fixture.assert_release(&child);
     fixture.assert_durable_owner_end();
     assert_eq!(fixture.runner.count("session.send"), 1);
+    wait_for(STOP_BOUND, || fixture.detail().1.is_some())
+        .await
+        .expect("the detail row must end with the request");
+    assert_eq!(fixture.detail().0, "cancelled");
     wait_for(STOP_BOUND, || fixture.scope_removed(&child))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn a_request_resumed_at_boot_ends_its_detail_row_with_the_outcome_that_won() {
+    for (cancelled_first, state, status) in [
+        (false, ItemState::Done, "answered"),
+        (true, ItemState::Cancelled, "cancelled"),
+    ] {
+        let fixture = Fixture::new(None);
+        let child = fixture.interrupt_reader_for_restart().await;
+        let boot = fixture.resume_reader_at_boot(&child).await;
+        assert_eq!(fixture.detail(), ("running".into(), None));
+        if cancelled_first {
+            // A cancellation is stored before the running reader hears of it, so
+            // the answer can still arrive in between.
+            assert!(boot.store.cancel_sidekick_item(REQUEST, now_ms()).unwrap());
+        }
+        fixture.runner.finish_session(&fixture.wire_session(&child));
+        wait_for(Duration::from_secs(30), || fixture.detail().1.is_some())
+            .await
+            .expect("the answer must end the detail row");
+        assert_eq!(fixture.detail().0, status);
+        assert_eq!(fixture.item_state(), state);
+    }
 }
 
 #[tokio::test]
@@ -472,16 +526,7 @@ async fn boot_queues_no_cleanup_for_a_reader_it_reattaches() {
         pending.is_empty(),
         "boot queued cleanup for the reattached run: {pending:?}"
     );
-    let detail: (String, Option<i64>) = store
-        .with_board_write_for_test(|conn| {
-            conn.query_row(
-                "SELECT status,ended_at_ms FROM agent_sidekick_work WHERE request_id=?1",
-                [REQUEST],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-        })
-        .unwrap();
-    assert_eq!(detail, ("running".into(), None));
+    assert_eq!(fixture.detail(), ("running".into(), None));
     assert_eq!(fixture.runner.count("run.cancel"), 0);
     assert_eq!(fixture.runner.count("session.release"), 0);
     assert_eq!(

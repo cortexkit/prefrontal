@@ -1224,51 +1224,63 @@ impl ManagerRuntime {
             self.wake_held_sidekicks();
             return;
         }
-        if held {
-            // The first run left the work record open when the request was suspended.
-            let status = match &outcome {
-                _ if *cancelled.borrow() => "cancelled",
-                Ok(LeadOutcome::Completed { report, .. } | LeadOutcome::Partial { report, .. }) => {
-                    report.status()
-                }
-                Ok(LeadOutcome::Error { cause, .. })
-                    if cause == super::sidekick_lanes_runtime::termination::CALLER_ENDED =>
-                {
-                    "cancelled"
-                }
-                _ => "failed",
-            };
-            if let Err(error) = self
-                .store
-                .finish_agent_sidekick_work(&request_id, status, now_ms())
-            {
-                tracing::warn!(%error, request_id, "a held sidekick request's end was not recorded");
+        // The interrupted run left its detail row running, whether it was held or
+        // a restart ended it.
+        let status = match &outcome {
+            _ if *cancelled.borrow() => "cancelled",
+            Ok(LeadOutcome::Completed { report, .. } | LeadOutcome::Partial { report, .. }) => {
+                report.status()
             }
+            Ok(LeadOutcome::Error { cause, .. })
+                if cause == super::sidekick_lanes_runtime::termination::CALLER_ENDED =>
+            {
+                "cancelled"
+            }
+            _ => "failed",
+        };
+        self.deliver_resumed_sidekick(&request_id, outcome, &progress);
+        // After the delivery, because only then is it settled whether the answer
+        // or a concurrent cancellation won.
+        if let Err(error) = self
+            .store
+            .finish_resumed_sidekick_work(&request_id, status, now_ms())
+        {
+            tracing::warn!(%error, request_id, "a resumed sidekick request's end was not recorded");
         }
+    }
+
+    /// Settle a resumed request and send its caller the answer.
+    fn deliver_resumed_sidekick(
+        self: &Arc<Self>,
+        request_id: &str,
+        outcome: Result<crate::sidekick::lanes::LeadOutcome, String>,
+        progress: &super::sidekick_tool::SidekickProgress,
+    ) {
+        use crate::sidekick::lanes::LeadOutcome;
         // The boot row is `interrupted`; settling it removes the in-flight
         // guard and delivers the notice once. A concurrent cancel wins and
         // the rerun's answer is dropped, matching the foreground race.
-        let Some(entry) = self.sidekick_inflight.settle(&request_id) else {
+        let Some(entry) = self.sidekick_inflight.settle(request_id) else {
             return;
         };
         self.wake_held_sidekicks();
         if entry.stopped {
             return;
         }
-        let relay_reads = self.sidekick_relay_read_paths(&request_id);
+        let relay_reads = self.sidekick_relay_read_paths(request_id);
         // Keep the outcome alive while the borrowed result composes the notice.
         match outcome {
             Ok(LeadOutcome::Error { cause, .. })
                 if cause == super::sidekick_lanes_runtime::termination::CALLER_ENDED =>
             {
-                self.cancel_sidekick_callback(&request_id);
+                self.cancel_sidekick_callback(request_id);
             }
             Ok(LeadOutcome::Completed { text, report }) => {
                 self.finish_detached_sidekick_with_progress(
-                    &request_id,
+                    request_id,
                     &entry,
                     DetachedResult::answer(&text, report.full_map_answer.as_deref(), false),
-                    Some(&progress),
+                    Some(progress),
                     Some(report.status()),
                     None,
                 );
@@ -1278,10 +1290,10 @@ impl ManagerRuntime {
             }
             Ok(LeadOutcome::Partial { text, report }) => {
                 self.finish_detached_sidekick_with_progress(
-                    &request_id,
+                    request_id,
                     &entry,
                     DetachedResult::answer(&text, report.full_map_answer.as_deref(), true),
-                    Some(&progress),
+                    Some(progress),
                     Some(report.status()),
                     None,
                 );
@@ -1293,7 +1305,7 @@ impl ManagerRuntime {
                     Self::classify_sidekick_setup_failure(&cause, &report);
                 // `cause` owns `code` when it is a prefix; keep both alive.
                 self.finish_detached_sidekick_with_progress(
-                    &request_id,
+                    request_id,
                     &entry,
                     DetachedResult::Failed {
                         code,
@@ -1301,7 +1313,7 @@ impl ManagerRuntime {
                         partial,
                         reads: relay_reads,
                     },
-                    Some(&progress),
+                    Some(progress),
                     None,
                     None,
                 );
@@ -1310,7 +1322,7 @@ impl ManagerRuntime {
             }
             Ok(LeadOutcome::Refused { error, .. }) => {
                 self.finish_detached_sidekick_with_progress(
-                    &request_id,
+                    request_id,
                     &entry,
                     DetachedResult::Failed {
                         code: error.code,
@@ -1318,14 +1330,14 @@ impl ManagerRuntime {
                         partial: None,
                         reads: Vec::new(),
                     },
-                    Some(&progress),
+                    Some(progress),
                     None,
                     None,
                 );
             }
             Err(error) => {
                 self.finish_detached_sidekick_with_progress(
-                    &request_id,
+                    request_id,
                     &entry,
                     DetachedResult::Failed {
                         code: RUNNER_ERROR_CODE,
@@ -1333,7 +1345,7 @@ impl ManagerRuntime {
                         partial: None,
                         reads: relay_reads,
                     },
-                    Some(&progress),
+                    Some(progress),
                     None,
                     None,
                 );

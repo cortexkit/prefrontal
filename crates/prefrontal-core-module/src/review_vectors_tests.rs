@@ -190,9 +190,14 @@ impl Vectors {
     }
 
     async fn tool(&self, arguments: Value) -> Value {
+        self.keyed_tool(arguments, None).await
+    }
+
+    async fn keyed_tool(&self, arguments: Value, call_key: Option<&str>) -> Value {
         let call = ToolCallEnvelope {
             name: "review".into(),
             arguments: arguments.clone(),
+            call_key: call_key.map(str::to_owned),
             ..ToolCallEnvelope::default()
         };
         let outcome = crate::handle_review_tool_call(&self.state, &self.head_route, &call).await;
@@ -571,6 +576,7 @@ async fn review_list_document_vectors_match_operator_replies() {
                 notify_agent: false,
                 now: at + 2,
             }),
+            None,
             None,
         )
         .unwrap()
@@ -2531,6 +2537,7 @@ async fn review_request_attachment_failure_discards_the_review() {
             session: &v.head_route.session,
             directory: root.to_str().unwrap(),
             worker_route: false,
+            call_key: None,
         },
         &json!({"action": "request", "text": "Ready?", "subject": {"kind": "file", "path": path}}),
         crate::now_ms() as i64,
@@ -2570,6 +2577,74 @@ async fn review_request_attachment_failure_discards_the_review() {
         .get("ask_rv_attachment_failure")
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn a_repeated_review_request_keeps_one_review_and_one_ask() {
+    use prefrontal_core_module::reviews::tool::{self, ReviewToolRoute, ToolOutcome};
+
+    let v = Vectors::new().await;
+    let root = &v.head_route.route_origin_path;
+    let path = root.join("design.md");
+    let bytes = b"# Design\n";
+    std::fs::write(&path, bytes).unwrap();
+    let arguments =
+        json!({"action": "request", "text": "Ready?", "subject": {"kind": "file", "path": path}});
+    let reviews = || {
+        v.state
+            .store
+            .review_list(&Default::default(), 10)
+            .unwrap()
+            .len()
+    };
+
+    let first = v.keyed_tool(arguments.clone(), Some("call-1")).await;
+    assert!(first["result"]["ask"].is_string(), "{first}");
+    // The repeat answers from what was filed, not from the file as it is now.
+    std::fs::remove_file(&path).unwrap();
+    let again = v.keyed_tool(arguments.clone(), Some("call-1")).await;
+    assert_eq!(again["result"], first["result"], "{again}");
+    assert_eq!(reviews(), 1);
+
+    // Core stopped after writing the review and before filing its ask.
+    std::fs::write(&path, bytes).unwrap();
+    let outcome = tool::call(
+        &v.state.store,
+        &ReviewToolRoute {
+            project_id: v
+                .head_route
+                .caller_project_from_stamp_or_unstamped_route()
+                .project_id,
+            session: &v.head_route.session,
+            directory: root.to_str().unwrap(),
+            worker_route: false,
+            call_key: Some("call-2"),
+        },
+        &arguments,
+        crate::now_ms() as i64,
+        || "rv_half_filed".into(),
+    )
+    .unwrap();
+    let ToolOutcome::Request(prepared) = outcome else {
+        panic!("not a request")
+    };
+    v.state
+        .store
+        .review_create(&prepared.review)
+        .unwrap()
+        .unwrap();
+    std::fs::write(&path, "# Changed since\n").unwrap();
+    let resumed = v.keyed_tool(arguments, Some("call-2")).await;
+    assert_eq!(
+        resumed["result"],
+        json!({"review": "rv_half_filed", "ask": "ask_rv_half_filed"}),
+        "{resumed}"
+    );
+    assert_eq!(
+        review_subject_artifact(&v, "ask_rv_half_filed", "design.md", "text/markdown").1,
+        bytes
+    );
+    assert_eq!(reviews(), 2);
 }
 
 #[tokio::test]

@@ -41,6 +41,9 @@ pub struct SidekickInflight {
     pub module_requests: Arc<module_requests::ModuleRequests>,
     shutting_down: AtomicBool,
     cancellations: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    /// Tells the call still waiting on a request that something else, such as
+    /// a repeat of that call, moved the request to the background.
+    detachments: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     suspensions: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     module_queue: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
 }
@@ -155,11 +158,26 @@ impl SidekickInflight {
                 caller_directory,
             },
         );
+        self.detachments
+            .lock()
+            .expect("sidekick detachments poisoned")
+            .insert(request_id.to_string(), tokio::sync::watch::channel(false).0);
         self.cancellations
             .lock()
             .expect("sidekick cancellation registry poisoned")
             .insert(request_id.to_string(), cancel);
         Ok(cancelled)
+    }
+
+    /// Turns true once the running request moves to the background, and stays
+    /// readable after the request has ended.
+    pub fn detachment(&self, request_id: &str) -> tokio::sync::watch::Receiver<bool> {
+        self.detachments
+            .lock()
+            .expect("sidekick detachments poisoned")
+            .get(request_id)
+            .map(tokio::sync::watch::Sender::subscribe)
+            .unwrap_or_else(|| tokio::sync::watch::channel(false).1)
     }
 
     /// Track a boot-resumed request as already detached: its durable row
@@ -200,6 +218,10 @@ impl SidekickInflight {
         self.suspensions
             .lock()
             .expect("sidekick suspensions poisoned")
+            .remove(request_id);
+        self.detachments
+            .lock()
+            .expect("sidekick detachments poisoned")
             .remove(request_id);
         entry
     }
@@ -309,6 +331,14 @@ impl SidekickInflight {
             return DetachOutcome::Failed(error);
         }
         entry.detached = true;
+        if let Some(signal) = self
+            .detachments
+            .lock()
+            .expect("sidekick detachments poisoned")
+            .get(request_id)
+        {
+            signal.send_replace(true);
+        }
         DetachOutcome::Detached
     }
 

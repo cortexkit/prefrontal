@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::artifacts_v2::{self, ArtifactCaller, ArtifactOpError, CopyFailure, PrivateCopy};
 
-enum SourceReadError {
+pub(crate) enum SourceReadError {
     Unavailable(String),
     OverLimit { known_length: Option<u64> },
 }
@@ -42,7 +42,7 @@ impl SourceReadError {
     }
 }
 
-fn open_source(path: &str) -> Result<File, SourceReadError> {
+pub(crate) fn open_source(path: &str) -> Result<File, SourceReadError> {
     if !std::fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(SourceReadError::Unavailable(
             "it is not a regular file".into(),
@@ -526,6 +526,7 @@ mod tests {
                 directory: &rig.dir.path().to_string_lossy(),
                 project_id: owner.project_id.as_deref(),
                 worker_route: false,
+                call_key: None,
             },
             &arguments,
             now,
@@ -797,6 +798,7 @@ mod tests {
                                     notify_agent: false,
                                     now: 3,
                                 }),
+                                None,
                                 None,
                             )
                             .unwrap()

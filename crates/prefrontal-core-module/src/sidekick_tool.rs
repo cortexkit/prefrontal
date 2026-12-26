@@ -404,9 +404,9 @@ enum Settled {
     Interrupted(String),
 }
 
-async fn until_cancelled(cancellation: &mut tokio::sync::watch::Receiver<bool>) {
-    while !*cancellation.borrow_and_update() {
-        if cancellation.changed().await.is_err() {
+async fn until_signalled(signal: &mut tokio::sync::watch::Receiver<bool>) {
+    while !*signal.borrow_and_update() {
+        if signal.changed().await.is_err() {
             std::future::pending::<()>().await;
         }
     }
@@ -809,6 +809,7 @@ impl ManagerRuntime {
                 return SidekickToolReply::Error(format!("inflight_admission_failed: {error}"));
             }
         };
+        let mut moved_to_background = self.sidekick_inflight.detachment(&request_id);
         // Refused background work must not leave a running work record.
         if args.background {
             let admission = self.promote_sidekick(&request_id, &caller.session).await;
@@ -938,7 +939,7 @@ impl ManagerRuntime {
                     Ok(outcome) => Settled::Outcome(outcome),
                     Err(error) => Settled::Interrupted(error.to_string()),
                 },
-                () = until_cancelled(&mut cancellation) => {
+                () = until_signalled(&mut cancellation) => {
                     work.abort();
                     Settled::Cancelled
                 }
@@ -1062,12 +1063,44 @@ impl ManagerRuntime {
         // calls wait for their result before attempting background promotion.
         tokio::pin!(wire_cancel);
         tokio::pin!(wire_yield);
+        let pending = |yielded: bool| {
+            let tasks = self
+                .sidekick_task_progress(
+                    &request_id,
+                    prefrontal_core_store::awaited_work::sidekick::ItemState::Open,
+                    crate::clock::now_ms(),
+                )
+                .unwrap_or_else(|error| {
+                    eprintln!("[sidekick] pending progress: {error}");
+                    json!([])
+                });
+            SidekickToolReply::Pending {
+                text: format!(
+                    "{}{}",
+                    if yielded {
+                        format!("The user sent a message, so this call handed back. The research keeps running, and its answer arrives as a notice. Request id: {request_id}.")
+                    } else {
+                        pending_text(&caller.kind, &request_id)
+                    },
+                    crate::sidekick_task_progress::suffix(&tasks)
+                ),
+                handle: json!({
+                    "status": "pending",
+                    "requestId": request_id,
+                    "tasks": tasks,
+                }),
+            }
+        };
         let mut yielded = false;
         let early = if args.background {
             None
         } else {
             match pulse.supervise(async { tokio::select! {
                 biased;
+                // First, because a request that a repeat of this call moved to the
+                // background answers by notice, and this call no longer owns it: its
+                // own end must neither cancel the request nor report it as lost.
+                () = until_signalled(&mut moved_to_background) => Ok(None),
                 () = &mut wire_cancel => Err(crate::call_keepalive::RequestEnded),
                 settled = &mut settled_rx => Ok(Some(settled)),
                 // Admission and record setup consume the same foreground budget,
@@ -1076,6 +1109,7 @@ impl ManagerRuntime {
                 () = &mut wire_yield => { yielded = true; Ok(None) },
             } }).await {
                 Ok(Ok(early)) => early,
+                _ if *moved_to_background.borrow() => None,
                 _ => {
                     self.sidekick_inflight.cancel(&request_id);
                     return SidekickToolReply::Error("sidekick was cancelled: its tool call was cancelled".into());
@@ -1085,38 +1119,13 @@ impl ManagerRuntime {
         let settled = match early {
             Some(settled) => settled,
             None => {
-                let handle = if args.background {
+                let handle = if args.background || *moved_to_background.borrow() {
                     json!({"detached": true})
                 } else {
                     self.promote_sidekick(&request_id, &caller.session).await
                 };
                 if handle["detached"] == true {
-                    let tasks = self
-                        .sidekick_task_progress(
-                            &request_id,
-                            prefrontal_core_store::awaited_work::sidekick::ItemState::Open,
-                            crate::clock::now_ms(),
-                        )
-                        .unwrap_or_else(|error| {
-                            eprintln!("[sidekick] pending progress: {error}");
-                            json!([])
-                        });
-                    return SidekickToolReply::Pending {
-                        text: format!(
-                            "{}{}",
-                            if yielded {
-                                format!("The user sent a message, so this call handed back. The research keeps running, and its answer arrives as a notice. Request id: {request_id}.")
-                            } else {
-                                pending_text(&caller.kind, &request_id)
-                            },
-                            crate::sidekick_task_progress::suffix(&tasks)
-                        ),
-                        handle: json!({
-                            "status": "pending",
-                            "requestId": request_id,
-                            "tasks": tasks,
-                        }),
-                    };
+                    return pending(yielded);
                 }
                 match handle["reason"].as_str() {
                     Some("stopped") => {
@@ -1130,13 +1139,16 @@ impl ManagerRuntime {
                         .supervise(async {
                             tokio::select! {
                                 biased;
+                                () = until_signalled(&mut moved_to_background) => Ok(None),
                                 () = &mut wire_cancel => Err(crate::call_keepalive::RequestEnded),
-                                settled = &mut settled_rx => Ok(settled),
+                                settled = &mut settled_rx => Ok(Some(settled)),
                             }
                         })
                         .await
                     {
-                        Ok(Ok(settled)) => settled,
+                        Ok(Ok(Some(settled))) => settled,
+                        Ok(Ok(None)) => return pending(yielded),
+                        _ if *moved_to_background.borrow() => return pending(yielded),
                         _ => {
                             self.sidekick_inflight.cancel(&request_id);
                             return SidekickToolReply::Error(
@@ -1193,6 +1205,9 @@ impl ManagerRuntime {
             Ok(Settled::Cancelled) => SidekickToolReply::Error(
                 "sidekick_cancelled: the sidekick call was cancelled".into(),
             ),
+            // The move and the end of the work can both fall between two looks at
+            // the signal above; the answer then went out as a notice.
+            Err(_) if *moved_to_background.borrow() => pending(yielded),
             // Shutdown transfers foreground requests to durable notices before
             // dropping their waiters; the original request id still resolves.
             Err(_) => SidekickToolReply::Error(format!(
