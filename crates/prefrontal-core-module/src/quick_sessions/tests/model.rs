@@ -61,11 +61,11 @@ pub(super) async fn samples(
     assert_eq!(*row, same["reply"]["result"]["session"]);
 
     let mut refusals = Vec::new();
-    for (code, answer, request) in [
-        ("session_unknown", None, params("qs_gone", second())),
+    for (code, answers, request) in [
+        ("session_unknown", vec![], params("qs_gone", second())),
         (
             "model_unavailable",
-            None,
+            vec![],
             params(
                 "qs_code",
                 json!({"provider":"example","model":"unavailable"}),
@@ -73,19 +73,24 @@ pub(super) async fn samples(
         ),
         (
             "host_unavailable",
-            Some(module_error(
+            vec![module_error(
                 "fetch_unavailable",
                 json!({"provider":EDITOR}),
-            )),
+            )],
+            params("qs_code", second()),
+        ),
+        (
+            "change_unconfirmed",
+            vec![lost(), not_sent()],
             params("qs_code", second()),
         ),
         (
             "invalid_params",
-            None,
+            vec![],
             params("qs_code", json!("example/second-model")),
         ),
     ] {
-        fixture.change_answers.lock().unwrap().extend(answer);
+        fixture.change_answers.lock().unwrap().extend(answers);
         let refused = exchange(module, route, label, SET, request).await;
         assert_eq!(refused["reply"]["code"], code, "{refused}");
         refusals.push(refused);
@@ -126,6 +131,16 @@ impl Opened {
         std::mem::take(&mut self.fixture.changes.lock().unwrap())
     }
 
+    fn fates(&self, fates: impl IntoIterator<Item = ChangeFate>) {
+        self.fixture.change_fates.lock().unwrap().extend(fates);
+    }
+
+    /// Whether it's open what became of a change.
+    fn open(&self) -> bool {
+        let open = self.service.store.open_quick_session_changes(None);
+        !open.unwrap().is_empty()
+    }
+
     fn stored(&self) -> ModelRef {
         row_model(
             &self
@@ -142,6 +157,14 @@ fn lost() -> Result<Value, CallError> {
     Err(CallError::OutcomeUnknown("connection closed".into()))
 }
 
+fn not_sent() -> Result<Value, CallError> {
+    Err(CallError::NotSent("route closed".into()))
+}
+
+fn taken(model: Value) -> ChangeFate {
+    ChangeFate::Taken(serde_json::from_value(model).unwrap())
+}
+
 #[tokio::test]
 async fn a_lost_answer_repeats_the_same_change_and_then_leaves_the_row() {
     let session = opened().await;
@@ -152,16 +175,129 @@ async fn a_lost_answer_repeats_the_same_change_and_then_leaves_the_row() {
     assert_eq!(sent[0], sent[1]);
     assert_eq!(json!(session.stored()), second());
 
-    // The runner may have taken this one, so going back to the model in the
-    // row still has to reach it.
+    // The runner may have taken this one.
+    session
+        .fixture
+        .passed_ms
+        .store(1_000, std::sync::atomic::Ordering::Relaxed);
     session.answer([lost(), lost()]);
     let first = json!({"provider":"example","model":"example-model"});
     let error = session.set(first).await.unwrap_err();
-    assert_eq!(error.code, "session_store_unavailable");
+    assert_eq!(error.code, "change_unconfirmed");
     assert_eq!(json!(session.stored()), second());
-    session.sent();
+    let lost_generation = session.sent()[0]["generation"].as_i64().unwrap();
+
+    // While the runner doesn't tell, no other change goes to it.
+    let error = session.set(second()).await.unwrap_err();
+    assert_eq!(error.code, "change_unconfirmed");
+    assert!(session.sent().is_empty());
+
+    // Going back to the model in the row still has to reach the runner, above
+    // the lost change, which can arrive late.
+    session.fates([ChangeFate::NotTaken]);
     assert_eq!(session.set(second()).await.unwrap()["changed"], false);
-    assert_eq!(session.sent()[0]["plan"]["model"], second());
+    let sent = session.sent();
+    assert_eq!(sent[0]["plan"]["model"], second());
+    assert!(sent[0]["generation"].as_i64().unwrap() > lost_generation);
+    assert!(!session.open());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_change_whose_answer_got_lost_is_in_the_list_after_a_restart() {
+    let session = opened().await;
+    session.answer([lost(), not_sent()]);
+    let error = session.set(second()).await.unwrap_err();
+    assert_eq!(error.code, "change_unconfirmed");
+    assert_eq!(session.sent().len(), 2);
+    assert_ne!(json!(session.stored()), second());
+
+    // The next process knows only what the store kept.
+    let next = Service::new(Arc::clone(&session.service.store));
+    let (_, mut notices) = next.subscribe().unwrap();
+    let open = next.store.open_quick_session_changes(None).unwrap();
+    assert_eq!(open.len(), 1);
+    // The first answers say nothing for sure.
+    session.fates([ChangeFate::Unknown, ChangeFate::NotTaken, taken(second())]);
+    next.follow_change(&open[0].session_id, &session.fixture)
+        .await;
+
+    let listed = next.list(json!({}), &session.fixture).unwrap();
+    assert_eq!(listed["sessions"][0]["model"], second(), "{listed}");
+    assert_eq!(notices.try_recv().unwrap().id, "qs_chat");
+    assert!(notices.try_recv().is_err(), "one change makes one notice");
+    assert!(!session.open());
+    assert!(session.sent().is_empty(), "asking sends no plan");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_change_that_the_runner_never_got_is_forgotten() {
+    let session = opened().await;
+    let before = session.stored();
+    session.answer([lost(), not_sent()]);
+    session.set(second()).await.unwrap_err();
+    session.fates(std::iter::repeat_n(ChangeFate::NotTaken, 4));
+    let lost_at = tokio::time::Instant::now();
+    session
+        .service
+        .follow_change("qs_chat", &session.fixture)
+        .await;
+    assert!(
+        lost_at.elapsed() >= Duration::from_secs(30),
+        "the lost message can still arrive for a while"
+    );
+    assert!(!session.open());
+    assert_eq!(session.stored(), before);
+}
+
+#[tokio::test]
+async fn the_next_change_first_settles_the_lost_one() {
+    let session = opened().await;
+    session.answer([lost(), lost()]);
+    session.set(second()).await.unwrap_err();
+    session.sent();
+
+    // The runner has the lost change. Nobody saw that yet, so choosing the same
+    // model again changes what the app shows.
+    session.fates([taken(second())]);
+    assert_eq!(session.set(second()).await.unwrap()["changed"], true);
+    assert_eq!(json!(session.stored()), second());
+    assert_eq!(session.sent().len(), 1);
+    assert!(!session.open());
+}
+
+#[test]
+fn a_runner_tells_by_its_own_records_what_became_of_a_change() {
+    use lost_changes::{read_accepted, read_model};
+    let baseline = |sample: &str| Ok(serde_json::from_str(sample).unwrap());
+    let pending = include_str!(
+        "../../../../../test-vectors/broca-session-change-v1/session.baseline.pending.json"
+    );
+    let initial = include_str!(
+        "../../../../../test-vectors/broca-session-change-v1/session.baseline.initial.json"
+    );
+    assert_eq!(read_accepted(baseline(pending), 1), Some(true));
+    assert_eq!(read_accepted(baseline(pending), 2), Some(false));
+    assert_eq!(read_accepted(baseline(initial), 1), Some(false));
+    let not_yet = Ok(json!({"result":{"state":"not_yet"}}));
+    assert_eq!(read_accepted(not_yet, 1), Some(false));
+    for silent in [
+        lost(),
+        not_sent(),
+        module_error("runner_restarting", json!({})),
+    ] {
+        assert_eq!(read_accepted(silent, 1), None);
+    }
+
+    let refreshed = include_str!(
+        "../../../../../test-vectors/broca-head-selection-v2/after/session.head-refreshed.json"
+    );
+    let model = read_model(Ok(serde_json::from_str(refreshed).unwrap()));
+    assert_eq!(
+        json!(model),
+        json!({"provider":"openai","model":"test-ultrafast","service_tier":"fast"})
+    );
+    // A chat that nobody wrote in yet names no model.
+    assert_eq!(read_model(Ok(json!({"result":{}}))), None);
 }
 
 #[tokio::test]
@@ -198,6 +334,7 @@ async fn a_refused_model_leaves_the_session_as_it_was() {
         assert_eq!(error.code, code, "{reason}");
         assert_eq!(session.stored(), before);
         assert_eq!(session.sent().len(), 1);
+        assert!(!session.open(), "a refusal leaves nothing to ask about");
     }
 }
 

@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use cortexkit_role_compaction::COMPACTION_PROVIDES;
+use cortexkit_role_compaction::{COMPACTION_PROVIDES, COMPACTION_RUNNER_PROVIDES};
 use cortexkit_role_llm_runner::baseline::PendingChange;
 use cortexkit_role_llm_runner::delivery_order::{
     self, plan_senders, template_digest, Mode, PlanSender, Template, TemplateUse,
@@ -255,8 +255,11 @@ fn tool_module_manifest(
 /// launches a stand-in for each, so it can vouch for all of them.
 fn stand_in_manifests(runner: &str) -> Vec<ModuleManifest> {
     let repository: Vec<_> = REPOSITORY_TOOLS.iter().map(|(name, _)| *name).collect();
+    let mut host = llm_runner_manifest_for(runner);
+    let declared = host.capabilities.as_mut().unwrap();
+    declared.provides.push(COMPACTION_RUNNER_PROVIDES.into());
     vec![
-        llm_runner_manifest_for(runner),
+        host,
         tool_module_manifest(
             CONTEXT,
             &CONTEXT_TOOLS,

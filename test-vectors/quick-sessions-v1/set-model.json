@@ -130,6 +130,30 @@
     {
       "frame": "error",
       "reply": {
+        "code": "change_unconfirmed",
+        "message": "It isn't known yet whether the change arrived. The next answer may already come from the new model. Look again in a minute."
+      },
+      "request": {
+        "method": "session.set_model",
+        "params": {
+          "id": "qs_code",
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          }
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    },
+    {
+      "frame": "error",
+      "reply": {
         "code": "invalid_params",
         "message": "The request has missing or invalid fields."
       },

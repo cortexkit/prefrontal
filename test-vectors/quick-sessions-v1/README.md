@@ -28,8 +28,9 @@ daemon and runners; it does not open a chat or change a live store.
   `open-private.json`.
 - `set-model.json` changes the model of the running session `qs_code`: `changed` is the app's request with the
   answer, `notice` what every watch gets, `same_model` the same request once more, and `refusals` shows
-  `session_unknown`, `model_unavailable`, `host_unavailable` (the runner didn't take the change) and `invalid_params`.
-  After each of them the session keeps its model.
+  `session_unknown`, `model_unavailable`, `host_unavailable` (the runner didn't take the change), `change_unconfirmed`
+  (its answer got lost, so it can have taken the change) and `invalid_params`.
+  After each of them but `change_unconfirmed` the session keeps its model.
 - `folder.json` shows the Chat Views folder read for a project session, a projectless session, and an unknown session.
 - `watch.json` shows a change, a reconnect, and a deletion.
 - `delete.json` shows the deletion reply.
@@ -76,8 +77,10 @@ serves the prompt, it refuses with `session_persona_archive_missing`.
 next message on; a run in progress finishes with the old one. It takes the same
 model object as an open and checks it the same way. The runner, the harness and
 the persona stay. A repeat is harmless, so it has no request key. After
-`session_store_unavailable` nobody knows whether the runner took the change:
-send it again. `set_model: true` in the reply of `session.personas` says that a
+`change_unconfirmed` nobody knows yet whether the runner took the change.
+Prefrontal asks the runner for the next half minute, before the session's next
+change, and after a restart. When the runner has it, the row changes and the
+watch names the session. `set_model: true` in the reply of `session.personas` says that a
 computer can do it.
 
 Once the runner confirms release, the delete reply succeeds and the row drops

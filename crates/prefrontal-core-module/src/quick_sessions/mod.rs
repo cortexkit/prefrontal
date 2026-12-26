@@ -22,6 +22,7 @@ use crate::{error_body_outcome, operator_app_authority, result_outcome, CoreStat
 
 mod activity;
 pub(super) mod live;
+mod lost_changes;
 mod lost_opens;
 mod model;
 mod own_folder;
@@ -32,6 +33,7 @@ mod text;
 mod turn_failures;
 mod watch;
 use live::QuickRuntime;
+use lost_changes::ChangeFate;
 use lost_opens::SendFate;
 pub(crate) use text::{check_runner_grant, serve_catalog};
 
@@ -107,7 +109,21 @@ pub(super) async fn serve(
                 let port: &dyn SessionPort = &live;
                 #[cfg(test)]
                 let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
-                quick.set_model(params, port).await
+                let id = params["id"].as_str().map(str::to_owned);
+                let reply = quick.set_model(params, port).await;
+                // After most refusals nothing is open, and this ends at once.
+                if let Some(id) = id.filter(|_| reply.is_err()) {
+                    let quick = Arc::clone(&quick);
+                    let manager = manager.clone();
+                    tokio::spawn(async move {
+                        let live = QuickRuntime(&manager);
+                        let port: &dyn SessionPort = &live;
+                        #[cfg(test)]
+                        let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
+                        quick.follow_change(&id, port).await;
+                    });
+                }
+                reply
             })
             .await
             .unwrap_or_else(|_| Err(refusal("session_store_unavailable")))
@@ -206,6 +222,7 @@ fn refusal(code: &str) -> ErrorBody {
             "The chosen runner can't host a quick session right now."
         }
         "model_unavailable" => "The chosen model isn't offered for this runner.",
+        "change_unconfirmed" => "It isn't known yet whether the change arrived. The next answer may already come from the new model. Look again in a minute.",
         "request_key_reused" => {
             "This request key was already used for a different request. Use a new key."
         }
@@ -583,6 +600,9 @@ trait SessionPort: Send + Sync {
     async fn prepare(&self, row: &StoredSession, needs: &[&str]) -> Result<Value, ErrorBody>;
     /// Send the open session's runner another plan for its next message.
     async fn change(&self, row: &StoredSession, params: Value) -> Result<(), model::ChangeError>;
+    /// What became of the change with the number `generation`. Asking changes
+    /// nothing.
+    async fn change_fate(&self, row: &StoredSession, generation: u64) -> ChangeFate;
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
     /// What became of the first send `send_id`. Asking never starts anything.
     async fn first_send_fate(&self, row: &StoredSession, send_id: &str) -> SendFate;

@@ -1,7 +1,7 @@
 use cortexkit_role_llm_runner::delivery_order::PlanSender;
 use cortexkit_role_tool_provider::SESSION_NOTICES_V1;
 use prefrontal_base::fetch_plan::{
-    app_server, context_provider,
+    admission, app_server, context_provider,
     module_hooks::{HOOK_STRUCTURED, PRE_USER_REPLACE},
     plan::{
         build_plan, context_provider_params, PlanItem, PlanSpec, RunnerCapabilities, SessionKind,
@@ -9,14 +9,17 @@ use prefrontal_base::fetch_plan::{
     },
     preflight::{PreflightPort, Preflighter},
     production::{add_allowed_modules, launch_preflight_deadline, ComposeError},
-    required::UNSERVED_CODE,
+    required::{hooks_meet, tools_meet, UNSERVED_CODE},
 };
 use prefrontal_base::{
     catalog_install::revision_capabilities, fetch_plan::head_tool_groups::is_prefrontal_tag,
     persona::manifest::PersonaNeed, runner_head::declared_groups,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use subc_protocol::ErrorBody;
 
 use super::{personas, refusal, row_model};
@@ -50,6 +53,11 @@ pub(super) async fn compose<P: PreflightPort>(
     let mut capabilities = revision_capabilities(&personas::revision(session)?)
         .map_err(|_| refusal("session_store_unavailable"))?;
     capabilities.retain(|item| !is_prefrontal_tag(&item.capability));
+    let mandatory: Vec<_> = capabilities
+        .iter()
+        .filter(|item| item.need == PersonaNeed::Mandatory)
+        .map(|item| item.capability.clone())
+        .collect();
     let tools: &[&str] = if capabilities
         .iter()
         .all(|capability| capability.need == PersonaNeed::Optional)
@@ -78,7 +86,7 @@ pub(super) async fn compose<P: PreflightPort>(
     {
         return Err(refusal("persona_unavailable"));
     }
-    let mut selected = prefrontal_core_module::agent_configuration::compose_persona_direct_tools(
+    let direct = prefrontal_core_module::agent_configuration::compose_persona_direct_tools(
         capabilities,
         preflighter,
         &ordinary,
@@ -89,6 +97,7 @@ pub(super) async fn compose<P: PreflightPort>(
         tracing::debug!(code = %error.code, "quick session tool selection refused");
         refusal("persona_unavailable")
     })?;
+    let mut selected = direct.items;
     selected.push(ToolItem {
         item: context.clone(),
         tools: manifest.tools,
@@ -107,7 +116,10 @@ pub(super) async fn compose<P: PreflightPort>(
         })
         .filter_map(|entry| entry["module_id"].as_str().map(str::to_owned))
         .collect();
-    let mut spec = assemble(selected, reminders, &notices, reader, describe);
+    // Compaction is a role of its own, so the runner declares it in the module
+    // list and not among its groups.
+    let compacts = admission::catalog_advertises_compaction(modules, &session.runner);
+    let mut spec = assemble(selected, reminders, &notices, reader, describe, compacts);
     // CortexKit's own modules' hooks don't come into a quick session's plan.
     add_allowed_modules(
         preflighter,
@@ -120,7 +132,37 @@ pub(super) async fn compose<P: PreflightPort>(
     )
     .await
     .map_err(|error| waits_for_module(&error))?;
+    check_mandatory(&spec, modules, &mandatory, &direct.modules)?;
     build(session, &spec)
+}
+
+/// Refuse a plan that lacks a tool, or the hooks instead of it, for one of the
+/// persona's mandatory capabilities. A provider that offered the tool at first
+/// can leave it out when it's asked for its selected tools.
+fn check_mandatory(
+    spec: &PlanSpec,
+    modules: &[Value],
+    mandatory: &[String],
+    chosen: &BTreeMap<String, String>,
+) -> Result<(), ErrorBody> {
+    let unmet = mandatory.iter().find(|tag| {
+        !tools_meet(spec, tag) && !matches!(hooks_meet(spec, modules, tag), Some(Ok(())))
+    });
+    let Some(tag) = unmet else { return Ok(()) };
+    let module = chosen
+        .get(tag)
+        .map(String::as_str)
+        .or_else(|| tag.split_once(':').map(|(module, _)| module));
+    tracing::warn!(capability = %tag, ?module, "a quick session lacks a tool that its persona needs");
+    let title = modules
+        .iter()
+        .find(|entry| module.is_some_and(|module| entry["module_id"] == module))
+        .and_then(|entry| entry["display_name"].as_str());
+    let message = match title {
+        Some(title) => format!("This session can't start yet: {title} didn't offer a tool that this persona needs. Try again in a moment."),
+        None => "This session can't start yet: a tool that this persona needs isn't available. Try again in a moment.".to_owned(),
+    };
+    Err(ErrorBody::new("persona_unavailable", message).with_detail(json!({"capability": tag})))
 }
 
 /// The refusal of a session that an allowed module holds up. Like a Fonso's, it
@@ -142,6 +184,7 @@ fn assemble(
     notices: &BTreeSet<String>,
     app: &str,
     describe: &Value,
+    compacts: bool,
 ) -> PlanSpec {
     use cortexkit_role_llm_runner::capabilities;
     let group = |name| {
@@ -164,7 +207,7 @@ fn assemble(
         senders: vec![person, reminders.clone()],
         tool_items,
         runner_capabilities: RunnerCapabilities {
-            declares_compaction: true,
+            declares_compaction: compacts,
             declares_delivery_order: group(capabilities::DELIVERY_ORDER),
             declares_app_readers: group(capabilities::APP_READERS),
             declares_call_yield: group(capabilities::CALL_YIELD),

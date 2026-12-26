@@ -490,13 +490,7 @@ impl AlfonsoCoreStore {
         plan_id: &str,
         now: i64,
     ) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "UPDATE session_description SET applied_at_ms=?3 WHERE scope_ref=?1 AND plan_id=?2",
-                params![scope_ref, plan_id, now],
-            )
-            .map(|_| ())
-        })
+        self.with_conn(|conn| mark_applied(conn, scope_ref, plan_id, now))
     }
 
     pub fn prune_session_descriptions(
@@ -642,6 +636,19 @@ impl AlfonsoCoreStore {
                 .and_then(|capture| serde_json::from_value(capture["worker_role"].clone()).ok())
         })
     }
+}
+
+pub(crate) fn mark_applied(
+    conn: &Connection,
+    scope_ref: &str,
+    plan_id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE session_description SET applied_at_ms=?3 WHERE scope_ref=?1 AND plan_id=?2",
+        params![scope_ref, plan_id, now],
+    )
+    .map(|_| ())
 }
 
 #[allow(clippy::too_many_arguments)]

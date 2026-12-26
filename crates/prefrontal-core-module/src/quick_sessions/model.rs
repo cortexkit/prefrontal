@@ -19,6 +19,27 @@ pub(super) enum ChangeError {
     Uncertain,
 }
 
+/// The plan that a runner took, or may have taken.
+pub(super) struct Sent {
+    pub(super) plan_id: Option<String>,
+    pub(super) generation: u64,
+}
+
+/// The session `row` with another model.
+pub(super) fn with_model(row: &StoredSession, model: &ModelRef) -> StoredSession {
+    let mut next = row.clone();
+    next.model_provider = model.provider.clone();
+    next.model_id = model.model.clone();
+    next.model_variant = model.variant.clone();
+    next.model_service_tier = stored_tier(model);
+    next
+}
+
+/// The number as the store keeps it.
+fn stored_generation(generation: u64) -> i64 {
+    i64::try_from(generation).unwrap_or(i64::MAX)
+}
+
 impl Service {
     /// Give a session another model from its next message on. The runner stays
     /// the authority: the row changes only after the runner took the change.
@@ -36,51 +57,67 @@ impl Service {
         }
         // A deletion takes the same lock, so it can't start in between.
         let _session = self.lock("session", &input.id).await;
-        let row = self.store.quick_session(&input.id).map_err(store_error)?;
-        let deleting = self
+        let shown = self.changeable(&input.id)?;
+        let mut row = shown.clone();
+        let open = self
             .store
-            .quick_session_delete_step(&input.id)
-            .map_err(store_error)?
-            .is_some();
-        let Some(row) = row.filter(|_| !deleting) else {
-            return Err(refusal("session_unknown"));
-        };
-        let mut next = row.clone();
-        next.model_provider = input.model.provider.clone();
-        next.model_id = input.model.model.clone();
-        next.model_variant = input.model.variant.clone();
-        next.model_service_tier = stored_tier(&input.model);
+            .open_quick_session_changes(Some(&input.id))
+            .map_err(store_error)?;
+        let mut after = None;
+        for change in &open {
+            // A "no" counts at once here: the next change gets a higher number,
+            // and the runner refuses the lost one if it still arrives after that.
+            if !self.settle_change(&row, change, true, port).await? {
+                return Err(refusal("change_unconfirmed"));
+            }
+            after = Some(change.generation);
+            row = self.changeable(&input.id)?;
+        }
+        let next = with_model(&row, &input.model);
 
         port.offered(&next).await.map_err(keeps_its_model)?;
         // Nobody keeps the plan of an open session, so compose it anew. The
-        // same model goes to the runner, too: after an answer that got lost,
-        // the row can name the old model while the runner has the new one.
+        // same model goes to the runner, too: a person can have picked another
+        // one in the harness since.
         let plan = port
             .prepare(&next, CHANGE_GROUPS)
             .await
             .map_err(keeps_its_model)?;
-        self.send_change(&next, plan, port).await?;
-        let changed = row_model(&row).selection() != row_model(&next).selection();
-        if changed {
-            self.changed(&next.id, false, || {
-                self.store.set_quick_session_model(&next)
-            })?;
-        }
+        let sent = self.send_change(&next, plan, after, port).await?;
+        self.finish_change(&row, &next, &sent, port)?;
+        let changed = row_model(&shown).selection() != row_model(&next).selection();
         Ok(json!({"session": self.listed(&next.id, port)?, "changed": changed}))
     }
 
+    /// The session `id`, unless it's being deleted.
+    fn changeable(&self, id: &str) -> Result<StoredSession, ErrorBody> {
+        let row = self.store.quick_session(id).map_err(store_error)?;
+        let deleting = self
+            .store
+            .quick_session_delete_step(id)
+            .map_err(store_error)?
+            .is_some();
+        row.filter(|_| !deleting)
+            .ok_or_else(|| refusal("session_unknown"))
+    }
+
+    /// Send the plan with a number above `after` and the time. When this fails
+    /// with `change_unconfirmed`, the plan's description stays open.
     async fn send_change(
         &self,
         row: &StoredSession,
         plan: Value,
+        after: Option<i64>,
         port: &dyn SessionPort,
-    ) -> Result<(), ErrorBody> {
+    ) -> Result<Sent, ErrorBody> {
         let Value::Object(plan) = plan else {
             return Err(refusal("session_store_unavailable"));
         };
         // Generations only have to grow, and the time does that without a
         // counter. After a clock was set back, the runner names its last one.
-        let mut generation = u64::try_from(port.now_ms()).unwrap_or_default();
+        let now = port.now_ms();
+        let now = after.map_or(now, |after| now.max(after.saturating_add(1)));
+        let mut generation = u64::try_from(now).unwrap_or_default();
         let request = |generation| {
             json!(RefreshRequest::new(
                 plan.clone(),
@@ -88,30 +125,60 @@ impl Service {
                 generation
             ))
         };
-        let plan_id = self.describe_plan(row, &request(generation), port.now_ms())?;
-        let mut repeated = false;
+        let describe = |generation| {
+            self.describe_plan(row, &request(generation), stored_generation(generation))
+        };
+        let mut plan_id = describe(generation)?;
+        let mut lost = false;
         let mut renumbered = false;
-        loop {
+        let error = loop {
             match port.change(row, request(generation)).await {
-                Ok(()) => break,
-                Err(ChangeError::Uncertain) if !repeated => repeated = true,
+                Ok(()) => {
+                    return Ok(Sent {
+                        plan_id,
+                        generation,
+                    })
+                }
+                Err(ChangeError::Uncertain) if !lost => lost = true,
                 Err(ChangeError::Stale(accepted)) if !renumbered => {
+                    // The runner knows a repeat of what it took, so it didn't
+                    // take the same request before either.
+                    lost = false;
                     renumbered = true;
                     generation = accepted.saturating_add(1);
+                    self.forget_change(row, plan_id.as_deref(), port)?;
+                    plan_id = describe(generation)?;
                 }
-                Err(ChangeError::Refused(error)) => return Err(keeps_its_model(error)),
-                Err(ChangeError::Stale(_)) => {
-                    return Err(keeps_its_model(refusal("host_unavailable")))
+                Err(ChangeError::Refused(error)) => break error,
+                Err(ChangeError::Stale(_) | ChangeError::Uncertain) => {
+                    break refusal("host_unavailable")
                 }
-                Err(ChangeError::Uncertain) => return Err(refusal("session_store_unavailable")),
             }
+        };
+        // Whatever became of the repeat, the runner can have taken the request
+        // whose answer got lost.
+        if lost {
+            return Err(refusal("change_unconfirmed"));
         }
-        if let Some(plan_id) = plan_id {
+        self.forget_change(row, plan_id.as_deref(), port)?;
+        Err(keeps_its_model(error))
+    }
+
+    /// The runner has the plan `sent`, and with it the model that `next` names.
+    pub(super) fn finish_change(
+        &self,
+        row: &StoredSession,
+        next: &StoredSession,
+        sent: &Sent,
+        port: &dyn SessionPort,
+    ) -> Result<(), ErrorBody> {
+        let new_model = row_model(row).selection() != row_model(next).selection();
+        // A number above the clock must not leave the description open.
+        let now = port.now_ms().max(stored_generation(sent.generation));
+        self.changed(&next.id, false, || {
             self.store
-                .mark_session_description_applied(&row.scope, &plan_id, port.now_ms())
-                .map_err(store_error)?;
-        }
-        Ok(())
+                .finish_quick_session_change(next, new_model, sent.plan_id.as_deref(), now)
+        })
     }
 }
 

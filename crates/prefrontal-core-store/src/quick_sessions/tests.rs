@@ -173,3 +173,54 @@ fn a_quick_session_keeps_its_clipped_failure_across_reopen_and_delete() {
     );
     assert_eq!(reopened.quick_session(&row.id).unwrap(), Some(row));
 }
+
+#[test]
+fn a_forgotten_change_keeps_the_description_of_a_plan_that_the_runner_had_before() {
+    use crate::session_description::PlanDescription;
+    let (_scratch, store) = fixture();
+    let row = session("qs_one", "runner-name", 1);
+    assert!(store.reserve_quick_session(&row, &row.session).unwrap());
+    store
+        .finish_quick_session_open("open-1", &row, "{}", 1)
+        .unwrap();
+    let plan = |digit: &str| digit.repeat(64);
+    let send = |digit: &str, now| {
+        let description = PlanDescription {
+            plan_id: plan(digit),
+            agent_id: None,
+            project_id: None,
+            role_contract: None,
+            role_package: None,
+            role_package_version: None,
+            read_only: true,
+            step_transforms: serde_json::json!([]),
+        };
+        store
+            .record_session_description(&row.scope, 1, &description, now)
+            .unwrap();
+        let open = store.open_quick_session_changes(Some(&row.id)).unwrap();
+        assert_eq!(open.len(), 1);
+        assert_eq!((&open[0].plan_id, open[0].generation), (&plan(digit), now));
+    };
+    let take = |digit: &str, now| {
+        store
+            .finish_quick_session_change(&row, false, Some(&plan(digit)), now)
+            .unwrap()
+    };
+    send("1", 10);
+    assert_eq!(take("1", 10), None);
+    send("2", 20);
+    take("2", 21);
+
+    for (digit, known) in [("1", true), ("3", false)] {
+        send(digit, 30);
+        store
+            .forget_quick_session_change(&row.scope, &plan(digit), 31)
+            .unwrap();
+        assert!(store.open_quick_session_changes(None).unwrap().is_empty());
+        let kept = store.session_description(&row.scope, &plan(digit)).unwrap();
+        assert_eq!(kept.is_some(), known);
+    }
+    let applied = store.applied_session_description(&row.scope).unwrap();
+    assert_eq!(applied.unwrap().plan_id, plan("2"));
+}

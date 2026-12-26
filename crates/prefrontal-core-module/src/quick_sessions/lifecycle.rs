@@ -183,7 +183,8 @@ async fn retry_delete<F: std::future::Future<Output = Result<(), ErrorBody>>>(
     }
 }
 
-/// Go on with the opens and deletions that the last process left without an outcome.
+/// Go on with the opens, the changes of a model and the deletions that the last
+/// process left without an outcome.
 pub(crate) fn resume_unfinished(state: &CoreState) {
     state
         ._background_tasks
@@ -192,11 +193,15 @@ pub(crate) fn resume_unfinished(state: &CoreState) {
             let service = Arc::clone(service(state));
             let manager = state.manager.clone();
             tokio::spawn(async move {
-                let pending = service
-                    .store
-                    .pending_quick_session_opens()
-                    .and_then(|opens| Ok((opens, service.store.pending_quick_session_deletes()?)));
-                let (opens, deletes) = match pending {
+                let store = &service.store;
+                let pending = store.pending_quick_session_opens().and_then(|opens| {
+                    Ok((
+                        opens,
+                        store.open_quick_session_changes(None)?,
+                        store.pending_quick_session_deletes()?,
+                    ))
+                });
+                let (opens, changes, deletes) = match pending {
                     Ok(pending) => pending,
                     Err(error) => {
                         store_error(error);
@@ -209,6 +214,14 @@ pub(crate) fn resume_unfinished(state: &CoreState) {
                     let manager = manager.clone();
                     tasks.spawn(async move {
                         service.settle_open(&key, &QuickRuntime(&manager)).await;
+                    });
+                }
+                for change in changes {
+                    let service = Arc::clone(&service);
+                    let manager = manager.clone();
+                    tasks.spawn(async move {
+                        let port = QuickRuntime(&manager);
+                        service.follow_change(&change.session_id, &port).await;
                     });
                 }
                 for (key, id, step) in deletes {

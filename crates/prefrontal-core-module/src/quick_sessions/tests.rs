@@ -32,12 +32,21 @@ struct Fixture {
     changes: Mutex<Vec<Value>>,
     /// What the runner answers to the next ones, instead of taking them.
     change_answers: Mutex<std::collections::VecDeque<Result<Value, subc_client_rs::CallError>>>,
+    /// What the runner says became of a change, one for each time it's asked.
+    change_fates: Mutex<std::collections::VecDeque<ChangeFate>>,
+    /// How many milliseconds have passed since `NOW`.
+    passed_ms: std::sync::atomic::AtomicI64,
     picked_unavailable: std::sync::atomic::AtomicBool,
     /// Both tool providers answer for their selected tools only once both are asked.
     asked_together: Option<tokio::sync::Barrier>,
     reject_backup: bool,
     omit_editor: bool,
     omit_keep: bool,
+    /// A tool that the editor lists, but leaves out when it's asked for its
+    /// selected tools.
+    withheld: Mutex<Option<&'static str>>,
+    /// The runner doesn't list the role that a plan's compaction needs.
+    runner_cannot_compact: bool,
     /// The one module that isn't CortexKit's own on this computer.
     hook_module: Mutex<Option<HookModule>>,
     hold_erase: Option<tokio::sync::Notify>,
@@ -138,9 +147,11 @@ impl PreflightPort for &Fixture {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
+            let withheld = selected.and(*self.withheld.lock().unwrap());
             let tools: Vec<_> = tools
                 .iter()
                 .filter(|(name, _)| selected.is_none_or(|names| names.contains(&json!(name))))
+                .filter(|(name, _)| withheld != Some(*name))
                 .map(|(name, tag)| {
                     if tag.is_empty() {
                         json!({"name":name})
@@ -238,7 +249,7 @@ const NOT_A_SESSION: &str =
 #[subc_client_rs::async_trait]
 impl SessionPort for Fixture {
     fn now_ms(&self) -> i64 {
-        NOW
+        NOW + self.passed_ms.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn computer(&self, _: &AlfonsoCoreStore) -> Result<Value, ErrorBody> {
@@ -388,12 +399,18 @@ impl SessionPort for Fixture {
         live::read_change(row, &params["generation"], answer)
     }
 
+    async fn change_fate(&self, _: &StoredSession, _: u64) -> ChangeFate {
+        let fate = self.change_fates.lock().unwrap().pop_front();
+        fate.unwrap_or(ChangeFate::Unknown)
+    }
+
     async fn prepare(&self, row: &StoredSession, needs: &[&str]) -> Result<Value, ErrorBody> {
         assert!(needs.is_empty() || needs == ["head_selection", "session_change"]);
         if row.own_folder {
             assert!(Path::new(&row.folder).is_dir());
         }
-        let provider = |name, role| json!({"module_id":name,"capabilities":{"provides":[role]}});
+        let provider =
+            |name: &str, role: &str| json!({"module_id":name,"capabilities":{"provides":[role]}});
         let also = |mut entry: Value, role: &str| {
             entry["capabilities"]["provides"]
                 .as_array_mut()
@@ -413,11 +430,19 @@ impl SessionPort for Fixture {
                 cortexkit_role_tool_provider::PROVIDES,
             ),
         ];
+        if !self.runner_cannot_compact {
+            modules.push(provider(
+                &row.runner,
+                cortexkit_role_compaction::COMPACTION_RUNNER_PROVIDES,
+            ));
+        }
         if !self.omit_editor {
-            modules.push(also(
+            let mut editor = also(
                 provider(EDITOR, cortexkit_role_tool_provider::PROVIDES),
                 cortexkit_role_tool_provider::SESSION_NOTICES_V1,
-            ));
+            );
+            editor["display_name"] = json!("Repository Tools");
+            modules.push(editor);
         }
         let mut describe = json!({"capabilities":["delivery_order","app_readers","call_yield"]});
         let mut preflighter =
@@ -460,6 +485,9 @@ impl SessionPort for Fixture {
         if row.persona == SESSION_WEB {
             expected.extend(["web_search", "code_search"]);
         }
+        if row.persona == SESSION_READER {
+            expected.extend(["ctx_reduce", "ctx_expand", "read"]);
+        }
         assert_eq!(tools, expected);
         assert_eq!(plan["compaction_item"]["provider"], CONTEXT);
         assert_eq!(plan["model"], row_model(row).selection());
@@ -491,7 +519,10 @@ impl SessionPort for Fixture {
         assert_eq!(senders[1]["module"], CONTEXT);
         assert_eq!(senders[1]["templates"][0]["id"], "context.full.v1");
         assert!(senders[1].get("idle_start").is_none());
-        let edits = matches!(row.persona.as_str(), SESSION_CODE | SESSION_WEB) && !self.omit_editor;
+        let edits = matches!(
+            row.persona.as_str(),
+            SESSION_CODE | SESSION_WEB | SESSION_READER
+        ) && !self.omit_editor;
         assert_eq!(senders.len(), if edits { 3 } else { 2 });
         if edits {
             assert_eq!(senders[2], json!({"module":EDITOR,"idle_start":true}));
@@ -613,10 +644,13 @@ const SESSION_ROOT: &str = "@cortexkit/persona-session";
 const SESSION_CHAT: &str = "@cortexkit/persona-session-chat";
 const SESSION_CODE: &str = "@cortexkit/persona-session-code";
 const SESSION_WEB: &str = "@cortexkit/persona-session-code-web";
+/// A persona that can't do its work without the editor's `read`.
+const SESSION_READER: &str = "@example/persona-session-reader";
 const ALFONSO: &str = "@example/persona-alfonso";
 
 mod activity;
 mod catalogs;
+mod mandatory_tools;
 mod model;
 mod opens;
 mod private_slots;

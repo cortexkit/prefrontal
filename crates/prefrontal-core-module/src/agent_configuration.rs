@@ -31,8 +31,8 @@ pub(crate) mod skills;
 mod swe_head_rollout;
 mod uses;
 pub use knowhow_bridge::{knowhow_refusal, KnowhowInventory};
-pub use plan::compose_persona_direct_tools;
 pub(crate) use plan::HeadPlanInput;
+pub use plan::{compose_persona_direct_tools, DirectTools};
 use plugin_delivery::PluginUpdate;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;

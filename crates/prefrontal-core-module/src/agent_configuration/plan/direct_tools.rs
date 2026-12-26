@@ -4,23 +4,42 @@ use prefrontal_base::persona::manifest::PersonaCapability;
 
 const CATALOGS_AT_ONCE: usize = 4;
 
+/// The tools of a session without a saved configuration.
+#[derive(Default)]
+pub struct DirectTools {
+    pub items: Vec<ToolItem>,
+    /// The module chosen to serve each capability, also when it then didn't
+    /// answer for its tools and `items` lacks them.
+    pub modules: BTreeMap<String, String>,
+}
+
 /// Compose only the persona's direct tools, without a saved agent configuration
-/// or the additional capabilities that a registered head agent receives.
+/// or the additional capabilities that a registered head agent receives. A tool
+/// that isn't there is left out, also a mandatory one: only the finished plan
+/// shows whether hooks meet that capability instead, so the caller checks it.
 pub async fn compose_persona_direct_tools<P: PreflightPort>(
     capabilities: Vec<PersonaCapability>,
     preflighter: &Preflighter<P>,
     modules: &[Value],
     root: &Path,
-) -> Result<Vec<ToolItem>, ErrorBody> {
+) -> Result<DirectTools, ErrorBody> {
     if capabilities.is_empty() {
-        return Ok(Vec::new());
+        return Ok(DirectTools::default());
     }
+    let without_tools = capabilities
+        .iter()
+        .filter(|item| item.need == PersonaNeed::Mandatory)
+        .map(|item| (item.capability.clone(), Ok(())))
+        .collect();
     let lists = PersonaLists {
         capabilities,
         ..Default::default()
     };
     let providers = provider_catalogs(&PlanSpec::default(), preflighter, modules, root, None).await;
-    let mut inventory = Inventory::default();
+    let mut inventory = Inventory {
+        without_tools,
+        ..Default::default()
+    };
     for (module, provider) in &providers {
         super::super::inventory::add_catalogue(
             &mut inventory,
@@ -31,6 +50,11 @@ pub async fn compose_persona_direct_tools<P: PreflightPort>(
         );
     }
     let selection = inventory.head_selection(&lists, &[])?;
+    let modules = selection
+        .capabilities
+        .iter()
+        .filter_map(|(tag, selected)| Some((tag.clone(), selected.provider.clone()?)))
+        .collect();
     let mut reads = Vec::new();
     for (module, provider) in providers {
         let (_, names) = provider.select_capabilities(&selection);
@@ -63,5 +87,5 @@ pub async fn compose_persona_direct_tools<P: PreflightPort>(
             ),
         }
     }
-    Ok(items)
+    Ok(DirectTools { items, modules })
 }

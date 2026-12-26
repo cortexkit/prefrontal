@@ -521,6 +521,23 @@ impl SessionPort for QuickRuntime<'_> {
         read_change(row, &generation, result)
     }
 
+    async fn change_fate(&self, row: &StoredSession, generation: u64) -> ChangeFate {
+        use cortexkit_role_llm_runner::ops::{SESSION_BASELINE, SESSION_HEAD};
+        let ask = |method: &str| json!({"method":method,"params":{}});
+        let baseline = self
+            .call(row, &row.runner, ask(SESSION_BASELINE), true, false)
+            .await;
+        match lost_changes::read_accepted(baseline, generation) {
+            Some(true) => {}
+            Some(false) => return ChangeFate::NotTaken,
+            None => return ChangeFate::Unknown,
+        }
+        let head = self
+            .call(row, &row.runner, ask(SESSION_HEAD), true, false)
+            .await;
+        lost_changes::read_model(head).map_or(ChangeFate::Unknown, ChangeFate::Taken)
+    }
+
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody> {
         read_release(
             self.call(
