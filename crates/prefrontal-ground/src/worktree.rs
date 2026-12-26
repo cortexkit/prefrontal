@@ -169,7 +169,7 @@ pub use git_discovery::{
 };
 use git_discovery::{git_at_checkout_root, validate_registered_removal};
 mod kept_checkout;
-pub use kept_checkout::KeptCheckout;
+pub use kept_checkout::{finish_interrupted_removal, is_half_removed, KeptCheckout};
 mod leftovers_patch;
 pub use leftovers_patch::{
     leftovers_patch_file_name, patch_omits_changes, save_worktree_leftovers_patch,

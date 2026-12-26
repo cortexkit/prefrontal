@@ -827,6 +827,9 @@ impl WorkService {
                         .remove(&task_id);
                     continue;
                 }
+                if !self.owner_resume_due(&queued_task) {
+                    continue;
+                }
                 // Claim prompt ownership before the slot: an explicit resume must
                 // never share a task-keyed reservation with this detached dispatch.
                 if !self
@@ -847,7 +850,17 @@ impl WorkService {
                 if pause.resumed_at.is_some() || pause.resume_prompt.is_none() {
                     continue;
                 }
-                let Ok(slot) = self.try_task_slot(&task_id, &queued_task) else {
+                // A try without a clear answer has kept its place.
+                let has_slot = self
+                    .slot_guards
+                    .lock()
+                    .expect("slot_guards poisoned")
+                    .contains_key(&task_id);
+                let slot = if has_slot {
+                    None
+                } else if let Ok(slot) = self.try_task_slot(&task_id, &queued_task) {
+                    slot
+                } else {
                     continue;
                 };
                 let Some(guard) = self.claim_queued_start(&task_id, &queued_task, slot, || {})
@@ -867,15 +880,8 @@ impl WorkService {
                             error.message
                         );
                         rt.release_slot(&task_id);
-                        if let Ok(Some(fresh)) = rt.ctx.store.get_task(&task_id) {
-                            if let Some(queued) = rt.queued_owner_resume(&fresh) {
-                                rt.queued
-                                    .lock()
-                                    .expect("queued poisoned")
-                                    .insert(task_id, queued);
-                            }
-                        }
                     }
+                    rt.requeue_owner_resume(&task, queued_task.resume_tries);
                 });
                 promoted += 1;
                 continue;

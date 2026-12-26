@@ -1409,6 +1409,34 @@ async fn deferred_catalog_hire_fails_when_its_persona_is_removed_while_it_waits(
     );
 }
 
+#[tokio::test]
+async fn deferred_catalog_hire_starts_with_the_persona_that_the_person_chose_instead() {
+    let (f, agent, _publish) = deferred_operator_hire("claude-opus-4-7").await;
+    let _default =
+        prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
+    f.manager()
+        .agent_set_persona(json!({"agent_id":agent,"persona":null}), Some("operator"))
+        .await
+        .unwrap();
+    let checks = f.checks("unready-catalog-app");
+    let mut retries = Default::default();
+    assert_eq!(
+        sample_runner::resume_deferred(f.manager(), &checks, RunnerReply::Accept, &mut retries, AT)
+            .await,
+        None
+    );
+    assert!(f.store().runner_head_binding(&agent).unwrap().is_some());
+    assert_eq!(
+        f.store()
+            .agent_configuration(&agent)
+            .unwrap()
+            .unwrap()
+            .persona_id,
+        DEFAULT_HEAD_PERSONA
+    );
+    assert!(deferred_details_status(&f, &agent).await.is_null());
+}
+
 async fn setup(scenario: Scenario) -> (Fixture, RouteContext, String, Arc<CatalogRelay>) {
     let f = Fixture::new();
     let default =

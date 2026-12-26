@@ -192,15 +192,27 @@ impl AlfonsoCoreStore {
             if attempt.adapter != RUNNER_HEAD_ADAPTER || attempt.phase != AttemptPhase::Sending {
                 return Ok(ReceiptReport::default());
             }
-            let plan_is_current: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runner_head_binding b JOIN agent a USING(agent_id)
-                   WHERE b.agent_id=?1 AND b.plan_identity=?2 AND b.runner_module='broca'
-                   AND b.project_root=?3 AND b.harness='broca' AND b.native_session='alfonso:head:' || b.agent_id
-                   AND b.adopted_at_ms IS NULL AND b.host_started_at_ms IS NULL
+            let binding = tx.query_row(
+                "SELECT b.runner_module,b.harness,b.native_session,b.host_started_at_ms,b.adopted_at_ms
+                   FROM runner_head_binding b JOIN agent a USING(agent_id)
+                   WHERE b.agent_id=?1 AND b.plan_identity=?2 AND b.project_root=?3
                    AND a.terminal_reason IS NULL AND a.residence_state='live'
-                   AND a.residence_harness=b.harness AND json_extract(a.residence_address_json,'$.session')=b.native_session)",
-                params![agent, sent_plan.identity, sent_plan.project_root], |row| row.get(0),
-            )?;
+                   AND a.residence_harness=b.harness AND json_extract(a.residence_address_json,'$.session')=b.native_session",
+                params![agent, sent_plan.identity, sent_plan.project_root],
+                |row| Ok(crate::runner_head::RunnerHeadBinding {
+                    agent_id: agent.clone(),
+                    runner_module: row.get(0)?,
+                    harness: row.get(1)?,
+                    native_session: row.get(2)?,
+                    project_root: sent_plan.project_root.clone(),
+                    model: serde_json::Value::Null,
+                    plan: serde_json::Value::Null,
+                    plan_identity: sent_plan.identity.clone(),
+                    host_started_at_ms: row.get(3)?,
+                    adopted_at_ms: row.get(4)?,
+                }),
+            ).optional()?;
+            let plan_is_current = binding.is_some_and(|binding| binding.is_pending_broca_start());
             if plan_is_current {
                 attempt::record_attempt_refusal(&tx, id, reason, now)?;
                 if sign_in_refusal(code) {

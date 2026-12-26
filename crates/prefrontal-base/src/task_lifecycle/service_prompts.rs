@@ -1021,7 +1021,15 @@ impl WorkService {
             return false;
         };
         Box::pin(self.reconcile_mason_account_pause(ports, &task, now)).await;
-        if self.worker_is_paused(id) {
+        // Only the resume itself may reach a paused worker.
+        let is_resume = || {
+            let pause = self.ctx.store.get_task_pause(id).ok().flatten();
+            pause.is_some_and(|pause| {
+                pause.operator_resuming
+                    && pause.resume_send_id.as_deref() == Some(intent.effect_id.as_str())
+            })
+        };
+        if self.worker_is_paused(id) && !is_resume() {
             return true;
         }
         // A catalog hold runs on the policy's clock, and its wait needs no notice.

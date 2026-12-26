@@ -252,13 +252,16 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// The catalog persona that this hire was approved with, once the catalog has
-    /// replaced it with the default persona in the agent's configuration.
+    /// The catalog persona that this hire was approved with, or that the person chose
+    /// while its start waited, once the catalog has replaced it with the default persona
+    /// in the agent's configuration.
     pub fn replaced_hire_persona(&self, key: &str) -> Result<Option<String>, CoreStoreError> {
         self.with_read(|c| {
             c.query_row(
                 "SELECT h.approved FROM (
-                    SELECT agent_id, coalesce(json_extract(params_json,'$.persona.package'),
+                    SELECT agent_id, coalesce(
+                        (SELECT package FROM catalog_hire_deferred_start WHERE request_key=?1),
+                        json_extract(params_json,'$.persona.package'),
                         json_extract(initial_configuration_json,'$.persona_id')) AS approved
                     FROM hire_requests WHERE request_key=?1) h
                  JOIN agent_configuration a ON a.agent_id=h.agent_id

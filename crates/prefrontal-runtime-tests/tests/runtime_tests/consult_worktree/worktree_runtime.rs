@@ -8224,6 +8224,52 @@ async fn mutation_proof_gone_finalized_worktree_settles_before_next_reclaim_admi
 }
 
 #[tokio::test]
+async fn an_interrupted_checkout_removal_is_finished_before_its_path_counts_as_gone() {
+    let rt = runtime();
+    rt.core_ctx
+        .projects_consumer
+        .store(Arc::new(crate::projects_consumer::DisabledProjectsConsumer));
+    let task_id = "bg_half_removed";
+    let root = PathBuf::from(rt.core_ctx.worktrees.lock().unwrap().root.clone().unwrap());
+    let path = root.join(task_id);
+    let beside = |ending: &str| root.join(format!("{task_id}.{ending}"));
+    for ending in ["moved-aside", "deleting"] {
+        std::fs::create_dir_all(beside(ending)).unwrap();
+        std::fs::write(beside(ending).join(".git"), "gitdir: /gone\n").unwrap();
+        std::fs::write(beside(ending).join("late.txt"), "saved late").unwrap();
+    }
+    rt.store
+        .record_task(
+            &RecordTaskInput {
+                background_task_id: task_id.into(),
+                status_snapshot: "completed".into(),
+                task_state: Some("completed".into()),
+                worktree_json: Some(
+                    json!({"path":path,"repoRoot":root,"baseSha":"base",
+                        "branch":format!("alfonso/task/{task_id}")})
+                    .to_string(),
+                ),
+                ..Default::default()
+            },
+            1,
+        )
+        .unwrap();
+    rt.store
+        .mark_finalized_if_terminal(task_id, FinalizeDisposition::Accept, 2)
+        .unwrap();
+
+    rt.run_worktree_reclaim(WORKTREE_RECLAIM_INTERVAL_MS + 10)
+        .await;
+
+    assert_eq!(
+        std::fs::read_to_string(path.join("late.txt")).unwrap(),
+        "saved late"
+    );
+    assert!(!beside("moved-aside").exists());
+    assert!(!beside("deleting").exists());
+}
+
+#[tokio::test]
 async fn stable_worktree_reclaim_tick_makes_zero_full_row_list_calls() {
     let rt = runtime();
     let root = rt

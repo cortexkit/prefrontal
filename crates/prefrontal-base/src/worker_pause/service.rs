@@ -37,6 +37,7 @@ use prefrontal_core::effects::dispatch::DispatchOutcome;
 use prefrontal_core::effects::types::EffectIntent;
 use prefrontal_core::effects::types::EffectStatus;
 use prefrontal_core::effects::EffectStore;
+use prefrontal_core::effects::ReconcileBackoff;
 use prefrontal_core::manager::store::TaskCasOutcome;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::ManagerTaskStore;
@@ -1455,9 +1456,13 @@ impl WorkService {
         if operator {
             pause.operator_resuming = true;
         }
+        let goes_on_by_itself = pause.operator_resuming;
         let result = self.dispatch_owner_resume(ports, &task, pause).await;
         if result.is_err() {
             self.release_slot(id);
+        }
+        if goes_on_by_itself {
+            self.requeue_owner_resume(&task, None);
         }
         result.map(|reply| with_answered_ask(reply, answered_ask.as_deref()))
     }
@@ -1569,6 +1574,72 @@ impl WorkService {
         queued.queued_at = at;
         queued.resume = true;
         Some(queued)
+    }
+
+    /// Queue a resume again after a try that didn't get through. It keeps its send id, so
+    /// another try can't give the worker a second message. Nothing is queued once the resume
+    /// got through or was refused.
+    pub(crate) fn requeue_owner_resume(&self, task: &ManagerTaskRecord, tries: Option<(u32, i64)>) {
+        if let Some(mut queued) = self.queued_owner_resume(task) {
+            let tries = tries.map_or(1, |(tries, _)| tries.saturating_add(1));
+            queued.resume_tries = Some((tries, now_ms()));
+            self.queued
+                .lock()
+                .expect("queued poisoned")
+                .insert(task.background_task_id.clone(), queued);
+        }
+    }
+
+    /// Whether a queued resume may be tried now. The pause after a try leaves out the time that
+    /// the computer slept, because a runner needs a moment after a wake-up, too.
+    pub(crate) fn owner_resume_due(&self, queued: &QueuedTask) -> bool {
+        queued.resume_tries.is_none_or(|(tries, at)| {
+            let pause = match tries {
+                ..=1 => 30_000,
+                2 => 60_000,
+                3 => 120_000,
+                _ => 300_000,
+            };
+            // A clock that was set back must not hold the resume.
+            !(0..pause).contains(&self.awake.awake_between(at, now_ms()))
+        })
+    }
+
+    /// Try a resume again whose earlier send got no clear answer. Its journal entry is still
+    /// open, and an ordinary dispatch would only read it. Returns whether the earlier send
+    /// started no run.
+    async fn retry_open_owner_resume(
+        &self,
+        ports: &dyn WorkPorts,
+        session: &str,
+        send_id: &str,
+    ) -> bool {
+        let Ok(Some(intent)) = self.ctx.store.get_intent(send_id) else {
+            return false;
+        };
+        if !matches!(
+            intent.status,
+            EffectStatus::SentPending | EffectStatus::OutcomeUnknown
+        ) {
+            return false;
+        }
+        let started_no_run = match self.llm_runner_consumer_for_session(session).await {
+            Ok(consumer) => self
+                .llm_runner_effect_executor(consumer)
+                .resume_started_no_run(session, send_id)
+                .await
+                .unwrap_or(false),
+            Err(_) => false,
+        };
+        // The person was told that the resume goes on by itself, so the tries have no limit.
+        let backoff = ReconcileBackoff {
+            max_attempts: i64::MAX,
+            ..ReconcileBackoff::default()
+        };
+        ports
+            .reconcile_substrate_intent(&intent, now_ms(), &backoff)
+            .await;
+        started_no_run
     }
 
     pub fn owner_pause_stop_confirmed(&self, task: &ManagerTaskRecord) -> bool {
@@ -1727,8 +1798,13 @@ impl WorkService {
         if let Some(input) = resume_input {
             crate::llm_runner_consumer::mark_send_input(&task, &mut payload, input);
         }
+        let resume_id = pause.resume_send_id.as_deref().unwrap();
+        let earlier_started_no_run = pause.operator_resuming
+            && self
+                .retry_open_owner_resume(ports, session, resume_id)
+                .await;
         let input = EffectDispatchInput {
-            effect_id: pause.resume_send_id.clone().unwrap(),
+            effect_id: resume_id.to_owned(),
             task_id: Some(id.clone()),
             effect_type: "prompt_session".into(),
             target_session: Some(session.into()),
@@ -1755,8 +1831,21 @@ impl WorkService {
         let (delivered, unconfirmed) =
             resume_admission(ports.dispatch_effect_explicit(provider, input).await?);
         if delivered && unconfirmed && pause.operator_resuming {
-            // A run-start event or the effect reconciler can confirm this stored send.
-            // Until then a repeat reads the queued state without submitting it again.
+            // A run-start event or a later try can confirm this stored send. It may have
+            // started a run, which needs the place, unless the record or the runner says no.
+            let state = self
+                .ctx
+                .store
+                .get_task(id)
+                .ok()
+                .flatten()
+                .map(|task| parse_llm_runner_run_state(&task));
+            if state.is_some_and(|state| {
+                state.send_is_not_out(resume_id)
+                    || (earlier_started_no_run && state.admission_refused(resume_id))
+            }) {
+                self.release_slot(id);
+            }
             return Ok(json!({"ok":true,"backgroundTaskId":id,"paused":true,"state":"queued"}));
         }
         if !delivered {
@@ -1803,7 +1892,6 @@ impl WorkService {
             .flatten()
             .map(|task| parse_llm_runner_run_state(&task))
             .unwrap_or_default();
-        let resume_id = pause.resume_send_id.as_deref().unwrap();
         let carrier = state
             .folded_sends
             .get(resume_id)

@@ -196,8 +196,13 @@ impl AlfonsoCoreStore {
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             // A cancellation can win between the terminal-run observation and
-            // this write. Never arm another episode for a terminal worker.
-            conn.execute("INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,transport,payload_json,status,error_code,error_json,next_reconcile_at,reconcile_deadline,created_at,hold_reason,hold_recheck_at) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,'outcome_unknown',?9,?10,?11,?12,?13,'account_wait',?11 WHERE ?2 IS NULL OR EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?2 AND task_state IN ('pending','starting','running') AND recovery_state!='terminal') ON CONFLICT(effect_id) DO NOTHING", params![input.effect_id,input.task_id,input.effect_type,input.target_session,input.owner_provider,input.intent_epoch,input.transport,input.payload_json,reason,error_json,retry_at,input.reconcile_deadline,now])?;
+            // this write. Never arm another episode for a terminal worker. An episode that
+            // a pause ended starts afresh, and any other one that has ended stays closed.
+            conn.execute("INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,transport,payload_json,status,error_code,error_json,next_reconcile_at,reconcile_deadline,created_at,hold_reason,hold_recheck_at) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,'outcome_unknown',?9,?10,?11,?12,?13,'account_wait',?11 WHERE ?2 IS NULL OR EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?2 AND task_state IN ('pending','starting','running') AND recovery_state!='terminal') ON CONFLICT(effect_id) DO UPDATE SET
+                payload_json=excluded.payload_json,status=excluded.status,error_code=excluded.error_code,error_json=excluded.error_json,
+                next_reconcile_at=excluded.next_reconcile_at,created_at=excluded.created_at,hold_reason=excluded.hold_reason,
+                hold_recheck_at=excluded.hold_recheck_at,reconcile_attempts=0,terminal_reason=NULL,settled_at=NULL,body_cleared=0
+                WHERE effect_intent.status='superseded' AND effect_intent.terminal_reason='worker_paused'", params![input.effect_id,input.task_id,input.effect_type,input.target_session,input.owner_provider,input.intent_epoch,input.transport,input.payload_json,reason,error_json,retry_at,input.reconcile_deadline,now])?;
             Ok(())
         }).map_err(|e| CoreStoreError::new(e.to_string()))
     }

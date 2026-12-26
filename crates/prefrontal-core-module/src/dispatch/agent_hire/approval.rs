@@ -42,9 +42,18 @@ async fn follow_deferred_starts(manager: &ManagerRuntime) {
         return std::future::pending().await;
     };
     let mut changes = catalog.install_selection_changes();
+    // The person can choose another persona for a hire that waits, and it may be ready.
+    let choices = manager
+        .store
+        .change_feed()
+        .subscribe(Some(&["catalog_hire_deferred_start"]));
+    let chosen = Arc::new(Notify::new());
+    let wake = Arc::clone(&chosen);
+    choices.set_waker(Arc::new(move || wake.notify_one()));
     let checks = LiveChecks(manager);
     let mut retries = HashMap::new();
     loop {
+        choices.take();
         let next = manager
             .resume_deferred_catalog_hires(&checks, &mut retries)
             .await;
@@ -53,6 +62,7 @@ async fn follow_deferred_starts(manager: &ManagerRuntime) {
             changed = changes.changed() => {
                 if changed.is_err() { return std::future::pending().await; }
             }
+            _ = chosen.notified() => {}
             _ = tokio::time::sleep(wait.unwrap_or_default()), if wait.is_some() => {}
         }
     }

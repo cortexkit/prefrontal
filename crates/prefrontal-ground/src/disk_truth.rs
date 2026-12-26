@@ -576,11 +576,10 @@ fn enumerate_container(
             }
         };
         let path = entry.path();
-        if !entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with(BACKGROUND_TASK_PREFIX))
-        {
+        if !entry.file_name().to_str().is_some_and(|name| {
+            // The pass over the tasks finishes what an interrupted removal left here.
+            name.starts_with(BACKGROUND_TASK_PREFIX) && !crate::worktree::is_half_removed(name)
+        }) {
             continue;
         }
         if !should_inspect(&path) {
@@ -1321,6 +1320,19 @@ mod tests {
             .iter()
             .any(|item| item.check == "ambiguous_task_id"
                 && prefrontal_process::paths_equal(&item.path, &other)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn enumeration_leaves_half_removed_checkouts_alone_and_silent() {
+        let root = temp_root("half-removed");
+        for name in ["bg_task.moved-aside", "bg_task.deleting", "bg_task.other"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        let found = enumerate_candidates(std::slice::from_ref(&root), &[]);
+        assert!(found.candidates.is_empty());
+        let named: Vec<_> = found.diagnostics.iter().map(|d| d.path.clone()).collect();
+        assert_eq!(named, [root.join("bg_task.other")]);
         fs::remove_dir_all(root).unwrap();
     }
 

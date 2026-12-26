@@ -11,6 +11,7 @@ const MADE_AGAIN: &str = "the checkout was made again";
 
 /// What is known about the copies made at launch. Read it before the checkout is made again:
 /// the record of the copies goes with the old one.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LaunchFiles {
     digests: BTreeMap<String, String>,
 }

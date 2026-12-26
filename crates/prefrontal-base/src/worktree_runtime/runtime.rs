@@ -1861,7 +1861,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                     let _folder = $crate::worktree_runtime::janitor::project_io::enter(&wt.repo_root);
                     // A previous attempt can remove the directory and fail to delete its branch.
                     // Resume Git cleanup in that case, not the filesystem-only cleanup path.
-                    let checkout_absent = matches!(Path::new(&wt.path).try_exists(), Ok(false));
+                    let Some(checkout_absent) = $crate::worktree_runtime::recreated_checkout::is_gone(&wt.path).await else { continue; };
                     // The tip is recorded before every required branch deletion. Without this
                     // record, keep the old absent-path behavior, including during a repo outage.
                     let attempted_branch_cleanup = worktree_cleanup_value(&task, "tipRecordedAt")
@@ -2807,7 +2807,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
             if let Err(error) = self.work.revalidate_task_root_for_readiness(&current, mode).await {
                 return Some(error.message);
             }
-            let expected_worktree_version = current.worktree_version;
+            let (record_store, mut worktree_version) = (Arc::clone(&self.store), current.worktree_version);
             let hydration_prompt = current.initial_prompt_json.clone();
             let hydration_addendum = current.prompt.clone();
             let task_state = current.task_state.clone().unwrap_or_else(|| current.status_snapshot.clone());
@@ -2836,11 +2836,8 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 let launch = crate::worktree::LaunchMemo::new();
                 let _launch = launch.enter();
                 // Re-materialize a reclaimed directory from its surviving branch.
-                let mut recreated = None;
-                if crate::worktree::task_checkout_is_missing(&wt.path) {
-                    let (made, files) = $crate::worktree_runtime::recreated_checkout::make(&wt, &cfg, &current).map_err(|e| $crate::worktree_runtime::checkout_removed_detail(&task_id_for_blocking, e))?;
-                    (wt, recreated) = (made, Some(files));
-                }
+                let recreated = $crate::worktree_runtime::recreated_checkout::make_if_gone(record_store.as_ref(), &mut wt, &cfg, &current, &mut worktree_version)
+                    .map_err(|e| $crate::worktree_runtime::checkout_removed_detail(&task_id_for_blocking, e))?;
                 // Initial launch already tried dependency hydration and reported any
                 // failure in the first prompt. Do not retry it or defer that prompt.
                 // Revivals still protect dependency trees a worker may be using.
@@ -2905,12 +2902,12 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 if let Some(files) = recreated { files.note_missing(&mut wt); }
                 crate::worktree::ensure_hydration_excludes(&wt.path)?;
                 crate::worktree::ensure_worktree_build_budget(&wt, &cfg)?;
-                Ok::<_, String>(wt)
+                Ok::<_, String>((wt, worktree_version))
             })
             .await;
 
-            let wt = match updated {
-                Ok(Ok(wt)) => wt,
+            let (wt, expected_worktree_version) = match updated {
+                Ok(Ok(made)) => made,
                 Ok(Err(msg)) => {
                     if !msg.starts_with("internal_doc_input_refused:") || self.claim_hydration_refusal_log(&task_id) {
                         eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: task {task_id}: {msg}: worktree not ready");

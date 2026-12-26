@@ -25646,8 +25646,13 @@ async fn a_failed_dependency_install_is_told_to_the_worker_and_the_message_goes_
 /// Git brings the branch back, but none of the ignored files that the launch had copied.
 #[tokio::test]
 async fn a_checkout_made_again_gets_its_launch_files_or_names_them() {
-    for (state, action) in [("completed", "follow_up"), ("detached_running", "resumed")] {
-        let task_id = format!("bg_made_again_{state}");
+    // In the last case core stops after it has made the checkout, before it compares the files.
+    for (state, action, stops) in [
+        ("completed", "follow_up", false),
+        ("detached_running", "resumed", false),
+        ("completed", "follow_up", true),
+    ] {
+        let task_id = format!("bg_made_again_{state}_{stops}");
         let fixture = leftover_fixture("made-again", &task_id);
         let path = Path::new(&fixture.wt.path);
         for root in [fixture.repo.as_path(), path] {
@@ -25698,6 +25703,19 @@ async fn a_checkout_made_again_gets_its_launch_files_or_names_them() {
 
         std::fs::remove_dir_all(path).unwrap();
         std::fs::write(fixture.repo.join("data/changed.bin"), "private since").unwrap();
+        if stops {
+            let task = runtime.store.get_task(&task_id).unwrap().unwrap();
+            let config = runtime.core_ctx.worktrees.lock().unwrap().clone();
+            let made = prefrontal_base::worktree_runtime::recreated_checkout::make_if_gone(
+                &runtime.store,
+                &mut parse_worktree(&task).unwrap(),
+                &config,
+                &task,
+                &mut task.worktree_version.clone(),
+            )
+            .unwrap();
+            assert!(made.is_some());
+        }
         let effect = format!("made-again-{state}");
         let reply = run_prompt_test(
             &runtime,
@@ -25730,7 +25748,13 @@ async fn a_checkout_made_again_gets_its_launch_files_or_names_them() {
         const NOTICE: &str = "The checkout was made again. These files from the launch aren't in it: data/changed.bin.";
         assert!(notice.contains(NOTICE), "{state}: {sent}");
         assert!(!message.contains("made again"), "{state}: {sent}");
-        let worktree = parse_worktree(&runtime.store.get_task(&task_id).unwrap().unwrap()).unwrap();
+        let task = runtime.store.get_task(&task_id).unwrap().unwrap();
+        assert!(!task
+            .worktree_json
+            .as_deref()
+            .unwrap()
+            .contains("checkoutBeingMadeAgain"));
+        let worktree = parse_worktree(&task).unwrap();
         assert_eq!(
             crate::worktree::task_checkout::launch_files::missing_files_notice(&worktree),
             None,
@@ -62923,6 +62947,19 @@ async fn quota_model_move_is_given_up_when_the_worker_is_paused_while_routing_an
             rt.store.get_intent(&effect).unwrap().unwrap().status,
             EffectStatus::Superseded
         );
+        assert!(!rt.work.queue_quota_model_move(&task, now_ms()));
+
+        // The stop is over, and the worker's account is still empty.
+        rt.store.end_task_pause(id, "resumed", now_ms()).unwrap();
+        *recorder.on_select_route.lock().unwrap() = None;
+        *recorder.select_result.lock().unwrap() = Some(Err("no_route: no adequate model".into()));
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        assert!(rt.work.queue_quota_model_move(&task, now_ms()));
+        let intent = rt.store.get_intent(&effect).unwrap().unwrap();
+        rt.work
+            .drive_quota_model_move(rt.owned_work_ports(), &intent, now_ms())
+            .await;
+        assert_eq!(recorder.select_calls.lock().unwrap().len(), 2);
     }
 }
 

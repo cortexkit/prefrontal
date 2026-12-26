@@ -1112,6 +1112,152 @@ pub(crate) mod tests {
         assert_eq!(effect_count(&rt, id), 1);
     }
 
+    /// A Broca that the first send never reaches. Core learns only what the error says.
+    struct FirstSendLost {
+        broca: Arc<crate::test_support::runner::ScriptedBroca>,
+        error: std::sync::Mutex<Option<subc_client_rs::CallError>>,
+    }
+
+    impl crate::llm_runner_consumer::RawCallTransport for FirstSendLost {
+        fn call<'a>(
+            &'a self,
+            target: subc_protocol::RouteTarget,
+            identity: subc_protocol::BindIdentity,
+            body: Vec<u8>,
+            options: subc_client_rs::CallOptions,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<Output = Result<Vec<u8>, subc_client_rs::CallError>>
+                    + Send
+                    + 'a,
+            >,
+        > {
+            let request: Value = serde_json::from_slice(&body).unwrap();
+            if request["method"] == "session.send" {
+                if let Some(error) = self.error.lock().unwrap().take() {
+                    return Box::pin(async move { Err(error) });
+                }
+            }
+            self.broca.call(target, identity, body, options)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_persons_resume_that_did_not_get_out_goes_on_by_itself() {
+        use prefrontal_base::worker_control::{Action, State};
+        use subc_client_rs::CallError;
+        for (error, keeps_place) in [
+            (CallError::NotSent("no route".into()), false),
+            (CallError::OutcomeUnknown("lost reply".into()), true),
+        ] {
+            let rt = runtime();
+            let id = "bg_pause_lost_resume";
+            seed(&rt, id);
+            stop(&rt, false, false);
+            let broca = crate::test_support::runner::ScriptedBroca::new(Arc::new(|_, request| {
+                Box::pin(async move {
+                    match request["method"].as_str().unwrap() {
+                        "session.send" => Ok(json!({"state":"active", "run_id":"resumed-run",
+                            "delivered":{"as":"turn","ref":"resumed-run"}})),
+                        "session.send_status" => {
+                            Err(json!({"code":"unknown_send","message":"no such send"}))
+                        }
+                        "run.status" => {
+                            Ok(json!({"state":"cancelled", "run_id":"run-before-pause"}))
+                        }
+                        other => panic!("unexpected resume request {other}"),
+                    }
+                })
+            }));
+            *broca.description.lock().unwrap() = json!({"majors":[{"version":"llm-runner/v1"}],
+                "capabilities":["send_status", "step_boundary_cancel"]});
+            rt.work.set_llm_runner_consumer_for_test(Arc::new(
+                prefrontal_base::test_support::runner::consumer_with_raw_call_transport(Arc::new(
+                    FirstSendLost {
+                        broca: broca.clone(),
+                        error: std::sync::Mutex::new(Some(error)),
+                    },
+                )),
+            ));
+            *rt.work.dispatch_outcome_override.lock().unwrap() = None;
+            let mut run = parse_llm_runner_run_state(&rt.store.get_task(id).unwrap().unwrap());
+            run.plan = Some(crate::fetch_plan::admission::PlanRecord {
+                identity: "loaded".into(),
+                composition_digest: "loaded".into(),
+                send_id: "initial".into(),
+                baseline: Some(json!({})),
+                granted_capabilities: vec![],
+            });
+            rt.store
+                .set_task_substrate_run_json(
+                    id,
+                    Some(&serde_json::to_string(&run).unwrap()),
+                    now_ms(),
+                )
+                .unwrap();
+            rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+                .unwrap()
+                .execute(
+                    "UPDATE manager_task SET model_json=?2 WHERE background_task_id=?1",
+                    rusqlite::params![
+                        id,
+                        json!({"providerID":"openai","modelID":"test"}).to_string()
+                    ],
+                )
+                .unwrap();
+            for (action, answer) in [
+                (Action::Pause, State::Paused),
+                (Action::Resume, State::Resuming),
+            ] {
+                let state = rt.work.operator_control_state(id, false).unwrap();
+                let after = rt
+                    .work
+                    .operator_control(rt.work_context(), rt.owned_work_context(), state, action)
+                    .await
+                    .unwrap();
+                assert!(after == answer);
+            }
+            let sends = || {
+                let calls = broca.calls.lock().unwrap();
+                calls
+                    .iter()
+                    .filter(|(_, _, request)| request["method"] == "session.send")
+                    .map(|(_, _, request)| request["params"]["send_id"].clone())
+                    .collect::<Vec<_>>()
+            };
+            let has_place = || rt.work.slot_guards.lock().unwrap().contains_key(id);
+            assert_eq!(has_place(), keeps_place);
+            assert_eq!(
+                rt.work.promote_queued(rt.owned_work_ports()).await,
+                0,
+                "the next try waits for its pause"
+            );
+            rt.work.run_paused_stop_recovery().await;
+            assert_eq!(sends(), Vec::<Value>::new());
+            let send_id = rt.store.get_task_pause(id).unwrap().unwrap().resume_send_id;
+
+            {
+                let mut queue = rt.work.queued.lock().unwrap();
+                let tries = &mut queue.get_mut(id).unwrap().resume_tries;
+                let (count, at) = tries.unwrap();
+                assert_eq!(count, 1);
+                *tries = Some((count, at - 30_000));
+            }
+            assert_eq!(rt.work.promote_queued(rt.owned_work_ports()).await, 1);
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while rt.work.prompts_in_flight.lock().unwrap().contains(id) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(sends(), [json!(send_id)]);
+            assert!(rt.work.operator_control_state(id, false).unwrap().state == State::Running);
+            assert!(has_place());
+            assert!(!rt.work.queued.lock().unwrap().contains_key(id));
+        }
+    }
+
     #[test]
     fn owner_resume_terminal_queued_attempt_waits_for_another_owner_call() {
         let daemon =

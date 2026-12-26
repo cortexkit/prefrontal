@@ -533,8 +533,9 @@ impl WorkService {
 
     /// A capped project's ready workers enter in durable arrival order. A
     /// launch that waits for a model account doesn't count until its next try,
-    /// and a refused message never does, because it needs no place of its own.
-    /// Neither does a launch while its campaign is paused.
+    /// nor does a resume after a failed one. A refused message never counts,
+    /// because it needs no place of its own. Neither does a launch while its
+    /// campaign is paused.
     pub fn try_task_slot(
         &self,
         task_id: &str,
@@ -561,7 +562,9 @@ impl WorkService {
     /// The project's queued tasks that take a place before this one.
     pub(super) fn earlier_ready(&self, task_id: &str, queued: &QueuedTask) -> Vec<String> {
         self.earlier_in_queue(task_id, queued, |older| {
-            !older.refused_send && older.account_retry_at.is_none_or(|at| now_ms() >= at)
+            !older.refused_send
+                && older.account_retry_at.is_none_or(|at| now_ms() >= at)
+                && self.owner_resume_due(older)
         })
     }
 

@@ -223,6 +223,27 @@ async fn broca_first_send_refusal_alerts_once_after_five_minutes_and_retries_hou
 }
 
 #[tokio::test]
+async fn a_refused_first_send_after_a_departure_waits_and_alerts_too() {
+    let f = Fixture::new(unsupported_model()).await;
+    let session = RunnerHeadBinding::broca_start_session(f.agent(), Some("cut-1"));
+    f.store()
+        .with_board_write_for_test(|conn| {
+            conn.execute("UPDATE runner_head_binding SET native_session=?2 WHERE agent_id=?1", [f.agent(), &session])?;
+            conn.execute(
+                "UPDATE agent SET residence_address_json=json_set(residence_address_json,'$.session',?2) WHERE agent_id=?1",
+                [f.agent(), &session],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    f.deliver(NOW).await;
+    f.held_at(NOW + HOUR - 1);
+    assert_eq!(f.sender.calls.lock().unwrap().len(), 1);
+    f.scan_refusals(NOW + 5 * 60_000);
+    assert!(f.notice().is_some());
+}
+
+#[tokio::test]
 async fn broca_first_send_stale_refusal_cannot_hold_replacement_plan() {
     let f = Fixture::new(unsupported_model()).await;
     let old = f.binding().plan_identity;

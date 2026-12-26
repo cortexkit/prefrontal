@@ -68,6 +68,13 @@ impl AlfonsoCoreStore {
                     return Ok(Err(Refused("private_persona_missing")));
                 }
             }
+            // A hire whose start waits for its persona starts with the one that the person
+            // chooses now. This counts even if the catalog put that one in place before.
+            let start_moved = tx.execute(
+                "UPDATE catalog_hire_deferred_start SET package=?2
+                 WHERE agent_id=?1 AND package<>?2 AND state IN ('notifying','waiting')",
+                params![agent, change.persona],
+            )? > 0;
             let selection = tx
                 .query_row(
                     "SELECT persona_id, persona_incarnation FROM agent_configuration WHERE agent_id=?1 AND autonomy_only=0",
@@ -80,6 +87,9 @@ impl AlfonsoCoreStore {
                 |(id, incarnation)| (id.as_str(), incarnation.as_deref()),
             );
             if current.local_digest.as_deref() == change.local_digest && persona == change.persona && incarnation == change.incarnation {
+                if start_moved {
+                    tx.commit_input()?;
+                }
                 return Ok(Ok(false));
             }
             rewrite_legacy_flows(&tx, agent, change.outgoing_flows)?;

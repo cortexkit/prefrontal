@@ -203,9 +203,17 @@ fn sibling(path: &str, suffix: &str) -> PathBuf {
     PathBuf::from(format!("{path}.{suffix}"))
 }
 
+/// Whether a folder's name says that a removal has it, or left it when core stopped.
+pub fn is_half_removed(name: &str) -> bool {
+    [MOVED_ASIDE, CHECKED].iter().any(|suffix| {
+        name.strip_suffix(suffix)
+            .is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
 /// Core can stop at any point of a removal. Put back a checkout that was moved but not checked
 /// yet, and finish deleting one that was.
-pub(super) fn finish_interrupted_removal(path: &str) -> Result<(), String> {
+pub fn finish_interrupted_removal(path: &str) -> Result<(), String> {
     let (aside, checked) = (sibling(path, MOVED_ASIDE), sibling(path, CHECKED));
     if !aside.exists() && !checked.exists() {
         return Ok(());

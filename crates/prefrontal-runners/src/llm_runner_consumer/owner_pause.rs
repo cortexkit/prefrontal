@@ -18,6 +18,35 @@ impl LlmRunnerRunState {
             .iter()
             .find_map(|(run, admitted)| (admitted.send_id == send.send_id).then(|| run.clone()))
     }
+
+    /// Whether the runner holds nothing of the send `effect_id`: it never left, or it came back
+    /// undelivered and its replacement hasn't left.
+    pub fn send_is_not_out(&self, effect_id: &str) -> bool {
+        if self.unknown_send_ids.contains(effect_id)
+            || self.completed_steers.iter().any(|id| id == effect_id)
+        {
+            return false;
+        }
+        match self.pending_steers.get(effect_id) {
+            Some(pending) => {
+                pending.replaying
+                    && !self
+                        .queued_send_ids
+                        .iter()
+                        .any(|send| pending.request["send_id"] == *send)
+            }
+            None => self.send_by_id(effect_id).is_none(),
+        }
+    }
+
+    /// The id under which the runner knows the send `effect_id`.
+    fn wire_id_of(&self, effect_id: &str) -> String {
+        self.pending_steers
+            .get(effect_id)
+            .and_then(|pending| pending.request["send_id"].as_str())
+            .unwrap_or(effect_id)
+            .to_owned()
+    }
 }
 
 /// Settle a prompt that an open owner pause holds, from the worker's stored run record.
@@ -139,6 +168,52 @@ impl LlmRunnerEffectExecutor {
         Ok(true)
     }
 
+    /// Whether the resume `effect_id`, whose send got no clear answer, started no run, by the run
+    /// record or else by the runner. If so, a doubt about it is cleared, so that the same send
+    /// can go out again.
+    pub async fn resume_started_no_run(
+        &self,
+        session: &str,
+        effect_id: &str,
+    ) -> Result<bool, String> {
+        let task = self
+            .task_for_session(session)
+            .map_err(|error| error.to_string())?;
+        let lock = self.run_state_lock(&task.background_task_id).await;
+        let _guard = lock.lock().await;
+        let task = self
+            .task_for_session(session)
+            .map_err(|error| error.to_string())?;
+        let mut state = parse_run_state(&task);
+        if state.send_is_not_out(effect_id) {
+            return Ok(true);
+        }
+        let wire_id = state.wire_id_of(effect_id);
+        let send = state.send_by_id(&wire_id);
+        let root = send
+            .and_then(|send| send.project_root.clone())
+            .unwrap_or_else(|| task_project_root(&self.default_project_root, &task));
+        let target = crate::bus::broca_run_events::read_as(
+            "owner_pause",
+            self.consumer.read_settled_send_stop_target(
+                &root,
+                session,
+                send.and_then(|send| send.scope.as_ref()),
+                &wire_id,
+            ),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        if target != Some(SendStopTarget::Settled) {
+            return Ok(false);
+        }
+        if state.unknown_send_ids.remove(effect_id) | state.unknown_send_ids.remove(&wire_id) {
+            self.update_run_state(&task.background_task_id, state)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(true)
+    }
+
     pub async fn retract_owner_paused_sends(&self, session: &str) -> Result<(), String> {
         let task = self
             .task_for_session(session)
@@ -148,17 +223,23 @@ impl LlmRunnerEffectExecutor {
         let task = self
             .task_for_session(session)
             .map_err(|error| error.to_string())?;
-        if !self
+        let Some(pause) = self
             .store
-            .is_task_paused(&task.background_task_id)
+            .get_task_pause(&task.background_task_id)
             .map_err(|error| error.to_string())?
-        {
+            .filter(|pause| pause.resumed_at.is_none())
+        else {
             return Ok(());
-        }
+        };
         let mut state = parse_run_state(&task);
         if state.queued_send_ids.is_empty() && state.inbox_queued_sends.is_empty() {
             return Ok(());
         }
+        // The person has asked for this one, and the runner starts it when it can.
+        let resume = pause
+            .resume_send_id
+            .filter(|_| pause.operator_resuming)
+            .map(|effect_id| state.wire_id_of(&effect_id));
         let retract = self.consumer.mode3_feature_advertised("retract").await;
         // This vector is admission order, unlike the map of pending steers.
         let sends: Vec<_> = state
@@ -170,6 +251,9 @@ impl LlmRunnerEffectExecutor {
             .collect();
         let default_root = task_project_root(&self.default_project_root, &task);
         for (send_id, inbox) in sends {
+            if resume.as_deref() == Some(send_id.as_str()) {
+                continue;
+            }
             let send = if inbox {
                 state.inbox_queued_sends.get(&send_id)
             } else {

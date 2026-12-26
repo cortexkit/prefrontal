@@ -118,6 +118,8 @@ pub struct QueuedTask {
     /// The entry keeps a message that the runner refused. It is sent again without taking a
     /// place: the worker still holds its own, or is paused.
     pub refused_send: bool,
+    /// How often this resume was tried without getting through, and when last.
+    pub resume_tries: Option<(u32, i64)>,
 }
 prefrontal_core::held_bytes!(QueuedTask {
     model_key,
@@ -166,6 +168,7 @@ impl QueuedTask {
             prompt: false,
             account_retry_at: None,
             refused_send: false,
+            resume_tries: None,
         }
     }
 

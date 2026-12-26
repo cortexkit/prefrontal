@@ -85,7 +85,20 @@ impl WorkService {
     /// alone also occur during short outages and must keep their existing wait.
     pub fn queue_quota_model_move(&self, task: &ManagerTaskRecord, now: i64) -> bool {
         let effect_id = format!("quota-model-move-{}", task.background_task_id);
-        if let Ok(Some(intent)) = self.ctx.store.get_intent(&effect_id) {
+        // A worker moves only once. A pause ends the move before that happens, so once the
+        // pause is over, the same evidence may start it again.
+        let ended_by_pause = |intent: &EffectIntent| {
+            intent.status == EffectStatus::Superseded
+                && intent.terminal_reason.as_deref() == Some("worker_paused")
+        };
+        if let Some(intent) = self
+            .ctx
+            .store
+            .get_intent(&effect_id)
+            .ok()
+            .flatten()
+            .filter(|intent| !ended_by_pause(intent))
+        {
             let payload: Value = serde_json::from_str(&intent.payload_json).unwrap_or_default();
             return !matches!(
                 intent.status,
