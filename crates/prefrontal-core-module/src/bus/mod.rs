@@ -629,13 +629,14 @@ async fn serve(
     store: &Arc<AlfonsoCoreStore>,
     manager: &Arc<ManagerRuntime>,
     health: &health::SharedHealth,
+    online_since: Instant,
     renewal: Option<(&Arc<CredentialRoute>, &mut Credential)>,
 ) -> Result<(), String> {
     let result = ClientSocket
         .monitor(
             health,
             bus.connection.connection_state(),
-            serve_connected(bus, store, manager, health, renewal),
+            serve_connected(bus, store, manager, health, online_since, renewal),
         )
         .await;
     ClientSocket.finished(
@@ -651,6 +652,7 @@ async fn serve_connected(
     store: &Arc<AlfonsoCoreStore>,
     manager: &Arc<ManagerRuntime>,
     health: &health::SharedHealth,
+    online_since: Instant,
     mut renewal: Option<(&Arc<CredentialRoute>, &mut Credential)>,
 ) -> Result<(), String> {
     let _entorhinal_watch = entorhinal_changes::spawn(
@@ -709,7 +711,7 @@ async fn serve_connected(
     let publisher = publisher::NatsPublisher(async_nats::jetstream::new(bus.connection.client()));
     let mut handoff = bus
         .local_box_id()
-        .map(|_| handoff::PassSchedule::new(store));
+        .map(|_| handoff::PassSchedule::new(store, online_since));
     let _handoff_readers = if let Some(handoff) = &handoff {
         cortexkit_bus_naming::federation_consumer_specs(&bus.account, CORE_MODULE_ID)
             .map_err(|e| e.to_string())?
@@ -983,6 +985,9 @@ pub fn start(
         let mut credential: Option<Credential> = None;
         let mut login = LoginRecovery::default();
         let mut reported_errors = HashSet::new();
+        // A login lasts 15 minutes and is renewed with a new connection after 10, so the time
+        // online has to outlive such a planned reconnect. Only a failure ends it.
+        let mut online_since: Option<Instant> = None;
         loop {
             let mut connected_at: Option<i64> = None;
             let result = async {
@@ -1012,11 +1017,15 @@ pub fn start(
                     .map_err(AttemptError::Connect)?;
                 mark_connected(&health);
                 connected_at = Some(now_ms());
-                serve(&bus, &store, &manager, &health, Some((&route, c)))
+                let since = *online_since.get_or_insert_with(Instant::now);
+                serve(&bus, &store, &manager, &health, since, Some((&route, c)))
                     .await
                     .map_err(AttemptError::Other)
             }
             .await;
+            if result.is_err() {
+                online_since = None;
+            }
             let served_ms = connected_at.map(|at| now_ms().saturating_sub(at));
             login.after_attempt(&result, connected_at.is_some(), &mut credential);
             if let Some(error) = record_disconnect(
@@ -1157,7 +1166,7 @@ mod test_bus {
                     account: test_bus.account.clone(),
                 };
                 mark_connected(&health);
-                serve(&bus, &store, &manager, &health, None).await
+                serve(&bus, &store, &manager, &health, Instant::now(), None).await
             }
             .await;
             manager
@@ -1464,7 +1473,7 @@ mod tests {
             let (bus, store, manager, health) =
                 (bus.clone(), store.clone(), manager.clone(), health.clone());
             AbortOnDrop(tokio::spawn(async move {
-                serve(&bus, &store, &manager, &health, None).await
+                serve(&bus, &store, &manager, &health, Instant::now(), None).await
             }))
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);

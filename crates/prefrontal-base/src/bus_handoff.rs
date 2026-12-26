@@ -209,18 +209,22 @@ const MIN_PASS_INTERVAL: Duration = Duration::from_secs(1);
 // The backstop catches elapsed deadlines that cannot emit a store change:
 // seven-day custody expiry and items with a future deliver_after_ms.
 const PASS_BACKSTOP: Duration = Duration::from_secs(10);
+/// How long this computer has to be online before a hand-off may expire: the other
+/// computer's answer can still wait in the stream after a time offline.
 const EXPIRY_GRACE: Duration = Duration::from_secs(10 * 60);
 
 pub struct PassSchedule {
     changes: ChangeSubscription,
     received: Arc<AtomicBool>,
     last_pass: Option<Instant>,
-    connected: Instant,
+    online_since: Instant,
     after: i64,
 }
 
 impl PassSchedule {
-    pub fn new(store: &AlfonsoCoreStore) -> Self {
+    /// `online_since` is when the connection was last made after a failure, not after a
+    /// planned reconnect: those come at least as often as the grace is long.
+    pub fn new(store: &AlfonsoCoreStore, online_since: Instant) -> Self {
         Self {
             changes: store.change_feed().subscribe(Some(&[
                 "inbox_item",
@@ -231,7 +235,7 @@ impl PassSchedule {
             ])),
             received: Arc::default(),
             last_pass: None,
-            connected: Instant::now(),
+            online_since,
             after: 0,
         }
     }
@@ -241,7 +245,7 @@ impl PassSchedule {
     }
 
     pub fn expiry_allowed(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.connected) >= EXPIRY_GRACE
+        now.saturating_duration_since(self.online_since) >= EXPIRY_GRACE
     }
 
     pub fn due(&mut self, now: Instant) -> Option<i64> {

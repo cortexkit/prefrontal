@@ -217,7 +217,7 @@ fn residence_change_wakes_handoff_before_the_backstop() {
     let a = BoxStore::new(A);
     let item = a.wake("local", "local", "Queued before the move", NOW);
     let start = Instant::now();
-    let mut schedule = PassSchedule::new(&a.store);
+    let mut schedule = PassSchedule::new(&a.store, Instant::now());
     assert!(a.scheduled_pass(&mut schedule, start, NOW));
     assert_eq!(a.item(&item).state.as_str(), "pending");
     a.claim(B, 2);
@@ -230,7 +230,7 @@ fn remote_agent_commits_wake_handoff_and_coalesce_until_next_second() {
     let a = BoxStore::new(A);
     a.claim(B, 2);
     let start = Instant::now();
-    let mut schedule = PassSchedule::new(&a.store);
+    let mut schedule = PassSchedule::new(&a.store, Instant::now());
     assert!(a.scheduled_pass(&mut schedule, start, NOW));
     let first = a.wake("first", "first", "First item", NOW);
     let second = a.wake("second", "second", "Second item", NOW);
@@ -248,7 +248,7 @@ fn idle_handoff_minute_uses_only_the_backstop_and_expires_custody() {
     a.pass(NOW);
     a.stamp_pending_handoff(NOW);
     let start = Instant::now();
-    let mut schedule = PassSchedule::new(&a.store);
+    let mut schedule = PassSchedule::new(&a.store, Instant::now());
     let accesses = a.store.connection_access_call_count();
     // Drive the same quarter-second turns as the bus. The expiry is at 60s,
     // and no commits occur after the subscription starts to wake the pass.
@@ -376,7 +376,8 @@ async fn handoff_expiry_waits_for_publication_and_reconnect_and_accepts_a_late_r
     a.pass(published + RETENTION_MS - 1);
     assert_eq!(a.item(item).state.as_str(), "handed_off");
 
-    let schedule = PassSchedule::new(&a.store);
+    let online_since = Instant::now();
+    let schedule = PassSchedule::new(&a.store, online_since);
     let expired = published + RETENTION_MS;
     super::connected_pass(
         a.store.clone(),
@@ -387,7 +388,9 @@ async fn handoff_expiry_waits_for_publication_and_reconnect_and_accepts_a_late_r
     )
     .unwrap();
     assert_eq!(a.item(item).state.as_str(), "handed_off");
+    // The login was renewed meanwhile, which makes a new connection and a new schedule.
     tokio::time::advance(EXPIRY_GRACE).await;
+    let schedule = PassSchedule::new(&a.store, online_since);
     let expired = expired + EXPIRY_GRACE.as_millis() as i64;
     super::connected_pass(
         a.store.clone(),
@@ -676,8 +679,8 @@ async fn received_handoff_and_refusal_wake_the_pass_even_without_an_inbox_commit
     let frames = a.publish(&bus, NOW).await;
     assert_eq!(frames.len(), 1);
     let start = Instant::now();
-    let mut origin = PassSchedule::new(&a.store);
-    let mut receiver = PassSchedule::new(&b.store);
+    let mut origin = PassSchedule::new(&a.store, Instant::now());
+    let mut receiver = PassSchedule::new(&b.store, Instant::now());
     assert!(a.scheduled_pass(&mut origin, start, NOW));
     assert!(b.scheduled_pass(&mut receiver, start, NOW));
 
