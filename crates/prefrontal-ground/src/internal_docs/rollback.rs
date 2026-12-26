@@ -5,9 +5,12 @@
 
 #[cfg(windows)]
 use super::windows::take_back_at;
+use super::{
+    content_hash, delete_backup, file_identity, is_script, script_is_executable, unchanged,
+    ReplacementBackup,
+};
 #[cfg(unix)]
-use super::{copy_temp_name, inspect_child, rename_noreplace, unlink_at};
-use super::{delete_backup, file_identity, unchanged, ReplacementBackup};
+use super::{copy_temp_name, inspect_child, rename_exchange, rename_noreplace, unlink_at};
 use crate::worktree::platform::FileIdentity;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -18,11 +21,58 @@ pub(super) struct PublishedDoc {
     pub(super) name: OsString,
     /// The same file as a repository-relative path, for messages.
     pub(super) path: String,
-    pub(super) identity: FileIdentity,
-    /// The published contents, in the `file:<sha256>` form that `unchanged` compares.
-    pub(super) digest: String,
+    pub(super) own: OwnFile,
     /// The version this file displaced; `None` if the path was free.
     pub(super) displaced: Option<ReplacementBackup>,
+}
+
+/// How to recognize a file the settlement wrote, as long as nobody changed it.
+#[derive(Clone)]
+pub(super) struct OwnFile {
+    identity: FileIdentity,
+    /// The contents, in the `file:<sha256>` form that `unchanged` compares.
+    digest: String,
+    /// The owner's execute bit of a script; `None` for a document, which has none to keep.
+    executable: Option<bool>,
+}
+
+impl OwnFile {
+    /// `file` already has its final mode and is about to hold `bytes`, or holds them.
+    pub(super) fn new(file: &File, path: &str, bytes: &[u8]) -> std::io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self {
+            identity: file_identity(file)?,
+            digest: format!("file:{}", content_hash(bytes)),
+            executable: is_script(path).then(|| script_is_executable(&metadata)),
+        })
+    }
+
+    pub(super) fn matches(&self, file: &mut File) -> bool {
+        file.metadata().is_ok_and(|metadata| {
+            metadata.is_file()
+                && self
+                    .executable
+                    .is_none_or(|executable| executable == script_is_executable(&metadata))
+        }) && file_identity(file).is_ok_and(|current| current == self.identity)
+            && unchanged(file, &self.digest)
+    }
+}
+
+/// Why a file at the published path was not replaced.
+pub(super) struct NotReplaced {
+    pub(super) error: std::io::Error,
+    /// The settlement's own file still is at its temporary name, so it may be deleted or tried
+    /// again. Otherwise somebody else's file is there, or nothing.
+    pub(super) staged: bool,
+}
+
+impl From<std::io::Error> for NotReplaced {
+    fn from(error: std::io::Error) -> Self {
+        Self {
+            error,
+            staged: true,
+        }
+    }
 }
 
 /// Names of versions that could not go back to the published path.
@@ -47,14 +97,7 @@ impl PublishedDoc {
     /// names every version left under another name.
     pub(super) fn take_back(self, id: &str) -> Option<String> {
         let path = self.path;
-        let taken = take_back_at(
-            &self.directory,
-            &self.name,
-            self.identity,
-            &self.digest,
-            self.displaced,
-            id,
-        );
+        let taken = take_back_at(&self.directory, &self.name, &self.own, self.displaced, id);
         let beside = |name: &OsStr| {
             let name = name.to_string_lossy();
             match path.rsplit_once('/') {
@@ -84,13 +127,6 @@ impl PublishedDoc {
     }
 }
 
-/// Whether the open file still is the published one, with the published contents.
-pub(super) fn is_published(file: &mut File, identity: FileIdentity, digest: &str) -> bool {
-    file.metadata().is_ok_and(|metadata| metadata.is_file())
-        && file_identity(file).is_ok_and(|current| current == identity)
-        && unchanged(file, digest)
-}
-
 /// Names for a version that lost its path, in the order to try them.
 pub(super) fn kept_names(name: &OsStr, id: &str) -> impl Iterator<Item = OsString> {
     let mut first = name.to_owned();
@@ -117,6 +153,55 @@ fn keep(directory: &File, hidden: OsString, name: &OsStr, id: &str) -> OsString 
     hidden
 }
 
+/// Undo an exchange that displaced a file somebody had changed since launch. That file is at
+/// `temporary` now. Whoever saves again before it is back hits the published file, so what
+/// comes out of the path can be a newer save instead of the settlement's own file.
+#[cfg(unix)]
+pub(super) fn undo_exchange(
+    directory: &File,
+    temporary: &OsStr,
+    name: &OsStr,
+    own: &OwnFile,
+    id: &str,
+) -> NotReplaced {
+    #[cfg(test)]
+    test_hooks::run(&test_hooks::BEFORE_EXCHANGE_BACK);
+    let changed = |facts: String| NotReplaced {
+        error: std::io::Error::other(facts),
+        staged: false,
+    };
+    // The exchange fails if the path became free, and the save may simply go there then.
+    let recover = |error: std::io::Error| {
+        if rename_noreplace(directory, temporary, name).is_ok() {
+            return changed(format!(
+                "TODO(ALF): {} was saved and removed while settle was copying over it; that save is back at its path",
+                name.to_string_lossy()
+            ));
+        }
+        let kept = keep(directory, temporary.to_owned(), name, id);
+        changed(format!(
+            "TODO(ALF): {} was saved while settle was copying over it and couldn't be put back ({error}); that save is at {}",
+            name.to_string_lossy(),
+            kept.to_string_lossy()
+        ))
+    };
+    if let Err(error) = rename_exchange(directory, temporary, name) {
+        return recover(error);
+    }
+    if inspect_child(directory, temporary).is_ok_and(|mut file| own.matches(&mut file)) {
+        return std::io::Error::from(std::io::ErrorKind::AlreadyExists).into();
+    }
+    if let Err(error) = rename_exchange(directory, temporary, name) {
+        return recover(error);
+    }
+    let older = keep(directory, temporary.to_owned(), name, id);
+    changed(format!(
+        "TODO(ALF): {} was saved twice while settle was copying over it: the newer save is at its path, the older one at {}",
+        name.to_string_lossy(),
+        older.to_string_lossy()
+    ))
+}
+
 /// Move whatever is at `name` to a free hidden name; `None` if nothing is there.
 #[cfg(unix)]
 fn move_aside(directory: &File, name: &OsStr) -> std::io::Result<Option<OsString>> {
@@ -138,8 +223,7 @@ fn move_aside(directory: &File, name: &OsStr) -> std::io::Result<Option<OsString
 fn take_back_at(
     directory: &File,
     name: &OsStr,
-    identity: FileIdentity,
-    digest: &str,
+    own: &OwnFile,
     displaced: Option<ReplacementBackup>,
     id: &str,
 ) -> TakenBack {
@@ -154,12 +238,9 @@ fn take_back_at(
         }
     };
     #[cfg(test)]
-    if let Some(hook) = AFTER_MOVE_ASIDE.with(|hook| hook.borrow_mut().take()) {
-        hook();
-    }
+    test_hooks::run(&test_hooks::AFTER_MOVE_ASIDE);
     let save = aside.as_ref().filter(|aside| {
-        !inspect_child(directory, aside)
-            .is_ok_and(|mut file| is_published(&mut file, identity, digest))
+        !inspect_child(directory, aside).is_ok_and(|mut file| own.matches(&mut file))
     });
     if let Some(save) = save {
         let returned = rename_noreplace(directory, save, name).is_ok();
@@ -183,10 +264,29 @@ fn take_back_at(
     }
 }
 
+/// Points between two renames where a test can save a file as somebody else would.
 #[cfg(all(unix, test))]
-thread_local! {
-    /// Runs once, after the file at a published path was moved aside.
-    pub(super) static AFTER_MOVE_ASIDE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+pub(super) mod test_hooks {
+    use std::cell::RefCell;
+
+    type Hook = RefCell<Option<Box<dyn FnOnce()>>>;
+
+    thread_local! {
+        pub(in crate::internal_docs) static BEFORE_EXCHANGE: Hook = const { RefCell::new(None) };
+        pub(super) static BEFORE_EXCHANGE_BACK: Hook = const { RefCell::new(None) };
+        pub(super) static AFTER_MOVE_ASIDE: Hook = const { RefCell::new(None) };
+    }
+
+    pub(super) fn set(point: &'static std::thread::LocalKey<Hook>, hook: impl FnOnce() + 'static) {
+        point.with_borrow_mut(|slot| *slot = Some(Box::new(hook)));
+    }
+
+    /// Runs the hook once.
+    pub(in crate::internal_docs) fn run(point: &'static std::thread::LocalKey<Hook>) {
+        if let Some(hook) = point.take() {
+            hook();
+        }
+    }
 }
 
 #[cfg(test)]

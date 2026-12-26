@@ -29271,6 +29271,104 @@ async fn cancelled_campaign_slice_carries_a_replacements_large_report() {
     );
 }
 
+/// A settlement that will be refused has published its files when a second one for the same
+/// slice arrives. The second must not rely on files the first is about to take back.
+#[tokio::test]
+async fn a_refused_settlement_never_removes_files_another_one_accepted() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let rt = runtime();
+    let (slice, replacement, merged, _) = outside_completion_campaign_fixture(&rt, true);
+    let worktree = replacement_with_a_large_report(&rt, &replacement);
+    let primary = Path::new(&worktree.repo_root);
+    let captured = ".cortexkit/internal-docs/audits/outside.md";
+    let accepted = json!({"id": slice, "idempotencyKey": "second", "merged_ref": merged, "replaced_by": replacement, "notes": "Equivalent work already landed in the outside item", "evaluatorSessionId": "parent"});
+    let mut refused = accepted.clone();
+    refused["idempotencyKey"] = json!("first");
+    refused["expected_state_version"] = json!(999);
+    let second = Arc::new(Mutex::new(None));
+    let started = AtomicBool::new(false);
+    let large = primary.join(LARGE_REPLACEMENT_REPORT);
+    let (hook_rt, hook_second) = (Arc::clone(&rt), Arc::clone(&second));
+    crate::internal_docs::set_copy_before_write_hook_for_test(
+        primary,
+        Some(captured.into()),
+        Some(Arc::new(move || {
+            if started.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            assert!(large.exists(), "the first settlement has published by now");
+            let (rt, params) = (Arc::clone(&hook_rt), accepted.clone());
+            let settle = std::thread::spawn(move || {
+                tokio::runtime::Runtime::new()
+                    .unwrap()
+                    .block_on(rt.work_settle_op(params))
+            });
+            while !settle.is_finished()
+                && crate::internal_docs::WAITING_FOR_TEST.load(Ordering::SeqCst) == 0
+            {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            *hook_second.lock().unwrap() = Some(settle);
+        })),
+    );
+    rt.work_settle_op(refused).await.unwrap_err();
+    let settle = second.lock().unwrap().take().unwrap();
+    let settled = settle.join().unwrap().unwrap();
+    crate::internal_docs::set_copy_before_write_hook_for_test(primary, None, None);
+    assert_eq!(settled["outcome"], "settled", "{settled}");
+    assert_eq!(
+        std::fs::read(primary.join(LARGE_REPLACEMENT_REPORT)).unwrap(),
+        vec![b'r'; crate::internal_docs::FILE_CAP + 1]
+    );
+    assert!(primary.join(captured).exists());
+}
+
+#[tokio::test]
+async fn settle_and_discard_wait_while_another_settlement_publishes() {
+    use std::sync::atomic::Ordering;
+    for mode in ["settle", "settle_large", "discard"] {
+        let rt = runtime();
+        let task_id = format!("bg_publication_{mode}");
+        let (worktree, item) = if mode == "settle_large" {
+            oversized_settle_fixture(&rt, &task_id)
+        } else {
+            internal_docs_delivery_fixture(&rt, &task_id)
+        };
+        let primary = Path::new(&worktree.repo_root);
+        let claim = crate::internal_docs::claim_checkout_for_test(primary);
+        let worker_rt = Arc::clone(&rt);
+        let closing = std::thread::spawn(move || {
+            tokio::runtime::Runtime::new().unwrap().block_on(async {
+                if mode == "discard" {
+                    worker_rt
+                        .work
+                        .task_lifecycle_discard_op(
+                            worker_rt.work_context().ports,
+                            json!({"backgroundTaskId": task_id, "outcome": "discarded"}),
+                        )
+                        .await
+                } else {
+                    worker_rt
+                        .work_settle_op(
+                            json!({"id": item, "idempotency_key": "waits", "work_quality": 90}),
+                        )
+                        .await
+                }
+            })
+        });
+        while crate::internal_docs::WAITING_FOR_TEST.load(Ordering::SeqCst) == 0 {
+            assert!(!closing.is_finished(), "{mode} ignored the claim");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for path in [SETTLE_CHOICE_REPORT, SETTLE_OVERSIZED_LOG] {
+            assert!(!primary.join(path).exists(), "{mode}");
+        }
+        drop(claim);
+        closing.join().unwrap().unwrap();
+        assert!(primary.join(SETTLE_CHOICE_REPORT).exists(), "{mode}");
+    }
+}
+
 #[tokio::test]
 async fn cancelled_campaign_slice_refuses_a_replacement_whose_large_report_is_gone() {
     let rt = runtime();

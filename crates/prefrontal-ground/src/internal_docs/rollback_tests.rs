@@ -1,5 +1,7 @@
+#[cfg(unix)]
+use super::test_hooks;
 use crate::internal_docs::{
-    capture, content_hash, set_copy_before_write_hook_for_test, CopiedDocs, PreparedDocs,
+    capture, content_hash, set_copy_before_write_hook_for_test, CopiedDocs, PreparedDocs, FILE_CAP,
 };
 use prefrontal_test_support::ScratchDir;
 use std::collections::{BTreeMap, BTreeSet};
@@ -101,6 +103,38 @@ fn a_save_after_publication_survives_the_rollback() {
 
 #[cfg(unix)]
 #[test]
+fn a_script_made_executable_after_publication_survives_the_rollback() {
+    use std::os::unix::fs::PermissionsExt;
+    let script = ".cortexkit/scripts/check.sh";
+    for replaced in [false, true] {
+        let primary = ScratchDir::new("rollback-chmod");
+        if replaced {
+            write(primary.path(), script, "launch");
+        }
+        let copied = prepare(primary.path(), &[(script, "worker")])
+            .copy()
+            .unwrap();
+        let mode =
+            |bits| fs::set_permissions(primary.join(script), PermissionsExt::from_mode(bits));
+        mode(0o700).unwrap();
+
+        let notes = copied.roll_back();
+
+        assert_eq!(fs::read_to_string(primary.join(script)).unwrap(), "worker");
+        let metadata = fs::metadata(primary.join(script)).unwrap();
+        assert_ne!(metadata.permissions().mode() & 0o100, 0);
+        let kept = format!("{script}.before-settle-89abcdef");
+        if replaced {
+            assert_eq!(fs::read_to_string(primary.join(&kept)).unwrap(), "launch");
+            assert!(notes[0].contains(&kept), "{notes:?}");
+        } else {
+            assert!(notes.is_empty() && !primary.join(&kept).exists());
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn a_file_that_appears_during_the_rollback_is_never_replaced() {
     for saved_before in [false, true] {
         let primary = ScratchDir::new("rollback-third-file");
@@ -112,15 +146,13 @@ fn a_file_that_appears_during_the_rollback_is_never_replaced() {
             versions = BTreeSet::from(["launch".to_string(), "first save".to_string()]);
         }
         let root = primary.path().to_path_buf();
-        super::AFTER_MOVE_ASIDE.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move || {
-                // A crash here still leaves every version in the folder.
-                assert_eq!(
-                    folder(&root).into_values().collect::<BTreeSet<_>>(),
-                    versions
-                );
-                fs::write(root.join(REPORT), "last save").unwrap();
-            }))
+        test_hooks::set(&test_hooks::AFTER_MOVE_ASIDE, move || {
+            // A crash here still leaves every version in the folder.
+            assert_eq!(
+                folder(&root).into_values().collect::<BTreeSet<_>>(),
+                versions
+            );
+            fs::write(root.join(REPORT), "last save").unwrap();
         });
 
         let notes = copied.roll_back();
@@ -136,6 +168,74 @@ fn a_file_that_appears_during_the_rollback_is_never_replaced() {
             expected.insert("first save".into());
         }
         assert_eq!(files.into_values().collect::<BTreeSet<_>>(), expected);
+    }
+}
+
+/// Two saves while settle replaces the launch version: one before it swaps in the worker's file,
+/// one after it noticed the first and before it swaps back.
+#[cfg(unix)]
+#[test]
+fn two_saves_during_a_publication_are_both_kept() {
+    for from_worktree in [false, true] {
+        for in_place in [true, false] {
+            let primary = ScratchDir::new("publication-two-saves");
+            write(primary.path(), REPORT, "launch");
+            let worker = ScratchDir::new("publication-two-saves-worker");
+            let size = if from_worktree { FILE_CAP + 1 } else { 6 };
+            write(worker.path(), REPORT, &"w".repeat(size));
+            let snapshot = capture(worker.path().to_str().unwrap(), None).unwrap();
+            let snapshot = serde_json::to_string(&snapshot).unwrap();
+            let mut prepared = PreparedDocs::prepare_with_launch_hashes(
+                primary.path().to_str().unwrap(),
+                "wi_0123456789abcdef",
+                std::slice::from_ref(&snapshot),
+                Some(BTreeMap::from([(
+                    REPORT.to_string(),
+                    content_hash(b"launch"),
+                )])),
+            )
+            .unwrap();
+            prepared
+                .prepare_worktree_fallback(worker.path().to_str(), &snapshot)
+                .unwrap();
+            let save = |bytes: &'static str| {
+                let root = primary.path().to_path_buf();
+                move || {
+                    if in_place {
+                        fs::write(root.join(REPORT), bytes).unwrap();
+                    } else {
+                        fs::write(root.join("editor.tmp"), bytes).unwrap();
+                        fs::rename(root.join("editor.tmp"), root.join(REPORT)).unwrap();
+                    }
+                }
+            };
+            test_hooks::set(&test_hooks::BEFORE_EXCHANGE, save("first save"));
+            test_hooks::set(&test_hooks::BEFORE_EXCHANGE_BACK, save("second save"));
+
+            let staged = prepared.stage_worktree_fallback().unwrap();
+            let refusal = if from_worktree {
+                prepared.publish_worktree_fallback(staged).err()
+            } else {
+                prepared.copy().err()
+            };
+
+            let message = refusal
+                .expect("settle can't take a path that is being edited")
+                .message(primary.path().to_str().unwrap());
+            let kept = format!("{KEPT}89abcdef");
+            assert_eq!(
+                folder(primary.path()),
+                BTreeMap::from([
+                    ("report.md".to_string(), "second save".to_string()),
+                    (kept.clone(), "first save".to_string()),
+                ]),
+                "from_worktree {from_worktree}, in_place {in_place}"
+            );
+            assert!(
+                message.contains(REPORT) && message.contains(&kept),
+                "{message}"
+            );
+        }
     }
 }
 

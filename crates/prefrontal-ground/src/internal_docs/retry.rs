@@ -46,6 +46,14 @@ fn carry_documents(
     let prepared =
         PreparedDocs::prepare_with_launch_hashes(destination, work_item_id, &[snapshot], None)
             .map_err(|refusal| refusal.launch_message())?;
+    // Finding the main checkout calls Git, so do it before claiming the destination.
+    let primary = repo_root.filter(|_| !references.is_empty()).map(|root| {
+        primary_checkout(root)
+            .and_then(|path| open_root(Path::new(&path)).map_err(|error| error.to_string()))
+    });
+    let _publishing = prepared
+        .claim_destination()
+        .map_err(|refusal| refusal.launch_message())?;
     let mut copied = prepared
         .copy()
         .map_err(|refusal| refusal.launch_message())?;
@@ -56,9 +64,7 @@ fn carry_documents(
         .collect::<BTreeMap<_, _>>();
 
     let mut skips = Vec::new();
-    if let Some(repo_root) = repo_root.filter(|_| !references.is_empty()) {
-        let primary = primary_checkout(repo_root)
-            .and_then(|path| open_root(Path::new(&path)).map_err(|error| error.to_string()));
+    if let Some(primary) = primary {
         // Resolve and copy one reference at a time: references do not spend the capture budget,
         // so their combined bodies need not fit in memory.
         for doc in references {

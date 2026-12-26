@@ -1,7 +1,9 @@
 //! Spec settlement.
 
 use super::*;
-use prefrontal_base::task_lifecycle::work_settlement_items::with_document_rollback;
+use prefrontal_base::task_lifecycle::work_settlement_items::{
+    settlement_off_runtime, with_document_rollback, SettlementPhase,
+};
 use prefrontal_core_store::spec_status::{SpecStatusCampaign, SpecStatusDispatch};
 
 fn spec_status_dispatch_row(task: &SpecStatusDispatch) -> Value {
@@ -263,58 +265,70 @@ impl CampaignService {
             }
             None => None,
         };
-        let refused = |refusal: prefrontal_base::internal_docs::DocRefusal| ManagerOpError {
-            code: refusal.code,
-            message: refusal.message(&context.repo_path),
-        };
-        let mut worktree_docs = None;
-        let mut copied_docs = None;
-        let settled = (|| {
-            let mut settlement_notes = Some(format!("{notes}\nOutside completion: {attribution}"));
-            if let Some(docs) = &internal_docs {
-                let staged = docs.stage_worktree_fallback().map_err(refused)?;
-                let from_worktree = docs.publish_worktree_fallback(staged).map_err(refused)?;
-                let from_worktree = worktree_docs.insert(from_worktree);
-                let captured = copied_docs.insert(docs.copy().map_err(refused)?);
-                settlement_notes = docs.settlement_notes(settlement_notes);
-                settlement_notes = captured.settlement_notes(settlement_notes);
-                settlement_notes = from_worktree.settlement_notes(settlement_notes);
-            }
-            ports
-                .store()
-                .settle_work_item(&SettleWorkItemInput {
-                    scorer_agent_id: None,
-                    item_id: context.item_id.clone(),
-                    execution_generation: None,
-                    idempotency_key,
-                    expected_state_version,
-                    merged_ref: merged,
-                    provenance_ref: provenance,
-                    outside_graph: true,
-                    replaced_by,
-                    git_receipt: receipt,
-                    integrated: true,
-                    accepted_ref: None,
-                    left_out: vec![],
-                    merged_with_changes: vec![],
-                    candidate_identity,
-                    work_quality: None,
-                    unscored,
-                    notes: settlement_notes,
-                    evaluator_session_id: caller,
-                    attested_without_declaration: false,
-                })
-                .map_err(ManagerOpError::store)
-        })();
-        let outcome = match settled {
-            Ok(outcome) => {
-                for copied in [copied_docs, worktree_docs].into_iter().flatten() {
-                    copied.commit();
+        let store = Arc::clone(ports.store());
+        let item_id = context.item_id.clone();
+        let repo_path = context.repo_path.clone();
+        // Publishing can wait for another settlement, so it runs on the blocking pool.
+        let publish = move || {
+            let refused = |refusal: prefrontal_base::internal_docs::DocRefusal| ManagerOpError {
+                code: refusal.code,
+                message: refusal.message(&repo_path),
+            };
+            let mut publishing = None;
+            let mut worktree_docs = None;
+            let mut copied_docs = None;
+            let settled = (|| {
+                let mut settlement_notes =
+                    Some(format!("{notes}\nOutside completion: {attribution}"));
+                if let Some(docs) = &internal_docs {
+                    let staged = docs.stage_worktree_fallback().map_err(refused)?;
+                    publishing = Some(docs.claim_destination().map_err(refused)?);
+                    let from_worktree = docs.publish_worktree_fallback(staged).map_err(refused)?;
+                    let from_worktree = worktree_docs.insert(from_worktree);
+                    let captured = copied_docs.insert(docs.copy().map_err(refused)?);
+                    settlement_notes = docs.settlement_notes(settlement_notes);
+                    settlement_notes = captured.settlement_notes(settlement_notes);
+                    settlement_notes = from_worktree.settlement_notes(settlement_notes);
                 }
-                outcome
-            }
-            Err(error) => return Err(with_document_rollback(error, [copied_docs, worktree_docs])),
+                store
+                    .settle_work_item(&SettleWorkItemInput {
+                        scorer_agent_id: None,
+                        item_id,
+                        execution_generation: None,
+                        idempotency_key,
+                        expected_state_version,
+                        merged_ref: merged,
+                        provenance_ref: provenance,
+                        outside_graph: true,
+                        replaced_by,
+                        git_receipt: receipt,
+                        integrated: true,
+                        accepted_ref: None,
+                        left_out: vec![],
+                        merged_with_changes: vec![],
+                        candidate_identity,
+                        work_quality: None,
+                        unscored,
+                        notes: settlement_notes,
+                        evaluator_session_id: caller,
+                        attested_without_declaration: false,
+                    })
+                    .map_err(ManagerOpError::store)
+            })();
+            let settled = match settled {
+                Ok(outcome) => {
+                    for copied in [copied_docs, worktree_docs].into_iter().flatten() {
+                        copied.commit();
+                    }
+                    Ok(outcome)
+                }
+                Err(error) => Err(with_document_rollback(error, [copied_docs, worktree_docs])),
+            };
+            drop(publishing);
+            settled
         };
+        let outcome =
+            settlement_off_runtime(Default::default(), SettlementPhase::Claimed, publish).await??;
         self.work
             .unshipped_settled_work
             .request_if_settlement_in_window(

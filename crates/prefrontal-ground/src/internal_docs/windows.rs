@@ -1,7 +1,6 @@
-use super::rollback::{is_published, kept_names, TakenBack};
+use super::rollback::{kept_names, NotReplaced, OwnFile, TakenBack};
 use super::{content_hash, copy_temp_name};
 use crate::worktree::hydration_fs::windows as rooted;
-use crate::worktree::platform::FileIdentity;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
 use std::io::{self, Read};
@@ -60,15 +59,14 @@ pub(super) fn delete_backup(_: &File, backup: ReplacementBackup) {
 pub(super) fn take_back_at(
     directory: &File,
     name: &OsStr,
-    identity: FileIdentity,
-    digest: &str,
+    own: &OwnFile,
     displaced: Option<ReplacementBackup>,
     id: &str,
 ) -> TakenBack {
     let Some(backup) = displaced else {
         let error = match rooted::open_for_rename(directory, name) {
             Ok(mut file) => {
-                let ours = is_published(&mut file, identity, digest);
+                let ours = own.matches(&mut file);
                 ours.then(|| rooted::delete_open_windows_entry(&file).err())
                     .flatten()
             }
@@ -103,16 +101,18 @@ pub(super) fn take_back_at(
     }
 }
 
+/// Opening the current file first keeps everybody else from changing it, so unlike on Unix no
+/// newer save can turn up at the temporary name.
 pub(super) fn replace_unchanged(
     directory: &File,
     temporary: &OsStr,
     name: &OsStr,
     launch_hash: &str,
     size_cap: usize,
-    retain_on_retry: bool,
-    _: &mut bool,
-) -> io::Result<ReplacementBackup> {
-    let result = (|| {
+    _: &OwnFile,
+    _: &str,
+) -> Result<ReplacementBackup, NotReplaced> {
+    let replaced = || -> io::Result<ReplacementBackup> {
         let displaced = rooted::open_for_rename(directory, name).map_err(|error| {
             if error.kind() == io::ErrorKind::NotFound
                 || error.raw_os_error() == Some(ERROR_SHARING_VIOLATION as i32)
@@ -152,11 +152,8 @@ pub(super) fn replace_unchanged(
             sibling,
             published,
         })
-    })();
-    if result.is_err() && !retain_on_retry {
-        unlink_at(directory, temporary);
-    }
-    result
+    };
+    replaced().map_err(NotReplaced::from)
 }
 
 #[cfg(test)]
@@ -174,15 +171,19 @@ mod tests {
     }
 
     fn replace(directory: &File, expected: &[u8]) -> io::Result<ReplacementBackup> {
+        let staged = inspect_child(directory, "staged".as_ref())?;
+        let own = OwnFile::new(&staged, "report.md", b"new bytes")?;
+        drop(staged);
         replace_unchanged(
             directory,
             "staged".as_ref(),
             "report.md".as_ref(),
             &content_hash(expected),
             1024,
-            true,
-            &mut false,
+            &own,
+            "id",
         )
+        .map_err(|refusal| refusal.error)
     }
 
     #[test]
@@ -221,16 +222,8 @@ mod tests {
         assert_eq!(fs::read(scratch.join("report.md")).unwrap(), b"old bytes");
         drop(writer);
         let backup = replace(&dir, b"old bytes").unwrap();
-        let identity = super::super::file_identity(&backup.published).unwrap();
-        let digest = format!("file:{}", content_hash(b"new bytes"));
-        let taken = take_back_at(
-            &dir,
-            "report.md".as_ref(),
-            identity,
-            &digest,
-            Some(backup),
-            "id",
-        );
+        let own = OwnFile::new(&backup.published, "report.md", b"new bytes").unwrap();
+        let taken = take_back_at(&dir, "report.md".as_ref(), &own, Some(backup), "id");
         assert!(taken.earlier.is_none() && taken.error.is_none());
         assert_eq!(fs::read(scratch.join("report.md")).unwrap(), b"old bytes");
     }

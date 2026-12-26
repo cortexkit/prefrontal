@@ -1201,18 +1201,29 @@ impl WorkService {
                     #[cfg(any(test, feature = "test-support"))]
                     settlement_threads::record(&task_id, "apply");
                     let mut marks = Vec::new();
+                    let refused = |refusal: crate::internal_docs::DocRefusal| ManagerOpError {
+                        code: refusal.code,
+                        message: refusal.message(&git.repo_path),
+                    };
+                    let mut publishing = None;
                     let mut worktree_docs = None;
                     let mut copied_docs = None;
                     let applied = (|| {
+                        // Files too large to store at delivery are published before the Git
+                        // effect, so that a failure leaves every ref where it was. Only a
+                        // settlement with such files keeps others waiting while Git runs.
+                        publishing = internal_docs
+                            .as_ref()
+                            .filter(|docs| docs.has_worktree_fallback())
+                            .map(|docs| docs.claim_destination())
+                            .transpose()
+                            .map_err(refused)?;
                         worktree_docs = internal_docs
                             .as_ref()
                             .zip(worktree_staging)
                             .map(|(docs, staged)| docs.publish_worktree_fallback(staged))
                             .transpose()
-                            .map_err(|refusal| ManagerOpError {
-                                code: refusal.code,
-                                message: refusal.message(&git.repo_path),
-                            })?;
+                            .map_err(refused)?;
                         let effect = if recheck_preparation {
                             // Recheck the same automatic inference and explicit listing
                             // against the integration branch head before recording them.
@@ -1243,14 +1254,18 @@ impl WorkService {
                             })?;
                         }
                         marks.push(("apply_git_effect", std::time::Instant::now()));
+                        if publishing.is_none() {
+                            publishing = internal_docs
+                                .as_ref()
+                                .map(|docs| docs.claim_destination())
+                                .transpose()
+                                .map_err(refused)?;
+                        }
                         copied_docs = internal_docs
                             .as_ref()
                             .map(|docs| docs.copy())
                             .transpose()
-                            .map_err(|refusal| ManagerOpError {
-                                code: refusal.code,
-                                message: refusal.message(&git.repo_path),
-                            })?;
+                            .map_err(refused)?;
                         marks.push(("internal_docs_copy", std::time::Instant::now()));
                         if let Some(docs) = &internal_docs {
                             settlement_input.notes =
@@ -2506,10 +2521,6 @@ impl WorkService {
             }
         }
         timing.phase("checkout_verification");
-        let docs = self.prepare_discard_internal_docs(task, &wt);
-        timing.phase("internal_docs_copy");
-        let rollup = docs.settlement_display_rollup(&task_id);
-        let notes = docs.settlement_notes(None);
         let orphaned_commit =
             crate::worktree::branch_orphan_info(&wt.repo_root, &wt.branch, &wt.base_sha).map(
                 |info| {
@@ -2523,6 +2534,11 @@ impl WorkService {
                 },
             );
         timing.phase("orphaned_commit_git");
+        // These hold the main checkout until they are committed, so no Git call may follow.
+        let docs = self.prepare_discard_internal_docs(task, &wt);
+        timing.phase("internal_docs_copy");
+        let rollup = docs.settlement_display_rollup(&task_id);
+        let notes = docs.settlement_notes(None);
         eprintln!(
             "[{PREFRONTAL_MODULE_ID}] INFO: releasing kept worktree {} of finalized task {task_id} on the head's request",
             wt.path

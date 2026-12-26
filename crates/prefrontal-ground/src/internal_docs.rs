@@ -29,10 +29,16 @@ use windows::*;
 #[cfg(windows)]
 pub(crate) use windows::{inspect_child, open_directory};
 
+mod publication;
+pub use publication::PublicationGuard;
+#[cfg(any(test, feature = "test-support"))]
+pub use publication::{claim_checkout_for_test, WAITING_FOR_TEST};
 mod retry;
 pub use retry::{carry_retry_documents, carry_snapshot_documents};
 mod rollback;
-use rollback::PublishedDoc;
+#[cfg(unix)]
+use rollback::undo_exchange;
+use rollback::{NotReplaced, OwnFile, PublishedDoc};
 
 static COPY_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -1446,8 +1452,7 @@ pub struct StagedDocs {
 struct StagedFile {
     directory: File,
     temporary: Option<OsString>,
-    identity: FileIdentity,
-    digest: String,
+    own: OwnFile,
 }
 
 impl Drop for StagedFile {
@@ -1531,6 +1536,8 @@ pub struct DisposalDocs {
     skipped: Vec<SkippedDoc>,
     capture_warning: Option<String>,
     display_item_id: String,
+    /// Dropped last, after `copied` has taken its files back.
+    _publishing: Option<PublicationGuard>,
 }
 
 impl DisposalDocs {
@@ -1554,6 +1561,11 @@ impl DisposalDocs {
             skipped,
             capture_warning: None,
             display_item_id: work_item_id.to_string(),
+            _publishing: root
+                .as_ref()
+                .ok()
+                .and_then(|root| open_root(Path::new(root)).ok())
+                .and_then(|root| PublicationGuard::claim(&root).ok()),
         };
         let mut carried = BTreeMap::<String, Vec<CapturedFile>>::new();
         for snapshot in snapshots {
@@ -2119,6 +2131,23 @@ impl PreparedDocs {
         }
         self.skipped.retain(|doc| !omitted.contains_key(&doc.path));
         Ok(())
+    }
+
+    /// Whether `publish_worktree_fallback` has anything to publish.
+    pub fn has_worktree_fallback(&self) -> bool {
+        self.files
+            .values()
+            .any(|file| file.size_cap == SETTLE_FILE_CAP)
+    }
+
+    /// Claim the destination checkout. Take the claim once, before the first batch is
+    /// published, and keep it until every batch is committed or rolled back.
+    pub fn claim_destination(&self) -> Result<PublicationGuard, DocRefusal> {
+        PublicationGuard::claim(&self.root).map_err(|error| DocRefusal {
+            code: "internal_doc_exists",
+            paths: self.files.keys().cloned().collect(),
+            detail: Some(format!("unsafe checkout root: {error}")),
+        })
     }
 
     pub fn stage_worktree_fallback(&self) -> Result<StagedDocs, DocRefusal> {
@@ -2943,13 +2972,12 @@ fn replace_unchanged(
     name: &OsStr,
     launch_hash: &str,
     size_cap: usize,
-    retain_on_retry: bool,
-    backup_retained: &mut bool,
-) -> std::io::Result<ReplacementBackup> {
+    own: &OwnFile,
+    id: &str,
+) -> Result<ReplacementBackup, NotReplaced> {
+    #[cfg(test)]
+    rollback::test_hooks::run(&rollback::test_hooks::BEFORE_EXCHANGE);
     rename_exchange(directory, temporary, name).map_err(|error| {
-        if !retain_on_retry {
-            unlink_at(directory, temporary);
-        }
         if error.kind() == std::io::ErrorKind::NotFound {
             std::io::ErrorKind::AlreadyExists.into()
         } else {
@@ -2971,17 +2999,7 @@ fn replace_unchanged(
     if matches.as_ref().is_ok_and(|matches| *matches) {
         return Ok(temporary.to_owned());
     }
-    rename_exchange(directory, temporary, name).map_err(|error| {
-        *backup_retained = true;
-        std::io::Error::other(format!(
-            "could not restore concurrent main edit; original retained at {}: {error}",
-            temporary.to_string_lossy()
-        ))
-    })?;
-    if !retain_on_retry {
-        unlink_at(directory, temporary);
-    }
-    Err(std::io::ErrorKind::AlreadyExists.into())
+    Err(undo_exchange(directory, temporary, name, own, id))
 }
 
 #[cfg(unix)]
@@ -3056,18 +3074,20 @@ fn stage_worktree_file(
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         };
-        let identity = file_identity(&file).inspect_err(|_| unlink_at(&directory, &temporary))?;
+        let own = (|| {
+            if is_script(path) {
+                set_script_mode(&file, mode)?;
+            }
+            OwnFile::new(&file, path, &captured.bytes)
+        })()
+        .inspect_err(|_| unlink_at(&directory, &temporary))?;
         let staged = StagedFile {
             directory,
             temporary: Some(temporary),
-            identity,
-            digest: format!("file:{}", content_hash(&captured.bytes)),
+            own,
         };
         #[cfg(any(test, feature = "test-support"))]
         run_copy_before_write_hook(root, path);
-        if is_script(path) {
-            set_script_mode(&file, mode)?;
-        }
         file.write_all(&captured.bytes)?;
         file.sync_all()?;
         return Ok(staged);
@@ -3106,19 +3126,22 @@ fn publish_worktree_file(
         .as_ref()
         .expect("unpublished fallback has a temporary file");
     let displaced = if updating {
-        let mut backup_retained = false;
-        let backup = match replace_unchanged(
+        let replaced = replace_unchanged(
             &directory,
             temporary,
             &name,
             launch_hash.unwrap(),
             captured.size_cap,
-            true,
-            &mut backup_retained,
-        ) {
+            &staged.own,
+            &copied.kept_id,
+        );
+        let backup = match replaced {
             Ok(backup) => backup,
-            Err(error) => {
-                if backup_retained {
+            Err(NotReplaced {
+                error,
+                staged: still_staged,
+            }) => {
+                if !still_staged {
                     staged.temporary.take();
                 }
                 return Err(error);
@@ -3135,8 +3158,7 @@ fn publish_worktree_file(
         directory,
         name,
         path: path.into(),
-        identity: staged.identity,
-        digest: staged.digest.clone(),
+        own: staged.own.clone(),
         displaced,
     });
     Ok(())
@@ -3199,11 +3221,11 @@ fn copy_one(
             }
             file.write_all(&captured.bytes)?;
             file.sync_all()?;
-            file_identity(&file)
+            OwnFile::new(&file, path, &captured.bytes)
         })();
         drop(file);
-        let identity = match staged {
-            Ok(identity) => identity,
+        let own = match staged {
+            Ok(own) => own,
             Err(error) => {
                 unlink_at(&directory, &temporary);
                 return Err(error);
@@ -3216,12 +3238,14 @@ fn copy_one(
                 &name,
                 launch_hash.unwrap(),
                 captured.size_cap,
-                false,
-                &mut false,
+                &own,
+                &copied.kept_id,
             )
             .map(Some)
         } else {
-            rename_noreplace(&directory, &temporary, &name).map(|()| None)
+            rename_noreplace(&directory, &temporary, &name)
+                .map(|()| None)
+                .map_err(NotReplaced::from)
         };
         match renamed {
             Ok(displaced) => {
@@ -3232,14 +3256,13 @@ fn copy_one(
                     directory,
                     name,
                     path: path.into(),
-                    identity,
-                    digest: format!("file:{}", content_hash(&captured.bytes)),
+                    own,
                     displaced,
                 });
                 return Ok(());
             }
-            Err(error) => {
-                if !updating {
+            Err(NotReplaced { error, staged }) => {
+                if staged {
                     unlink_at(&directory, &temporary);
                 }
                 return Err(error);
