@@ -1425,6 +1425,9 @@ impl RunnerHeadAdapter {
                 self.record_host_refusal(attempt, &status, now).await?;
                 return Ok(());
             }
+            if let Some(refusal) = self.unstarted_run_refusal(head, &status).await {
+                return self.record_unstarted_refusal(id, refusal, now);
+            }
             // Same backoff as a direct `not_delivered` reply: a cause that keeps
             // recurring must not turn into an immediate resend loop.
             self.record_retry_refusal(id, &Ok(status), None, now)?;
@@ -1548,12 +1551,61 @@ impl RunnerHeadAdapter {
         Ok(())
     }
 
+    /// Why a send that ended `not_delivered` never ran. The send's own `reason` is coarse, so
+    /// the code comes from the run that the runner ended for it. `None` when that run names no
+    /// cause that the same send could meet again: then a plain backoff is right.
+    async fn unstarted_run_refusal(&self, head: &str, send: &Value) -> Option<ErrorBody> {
+        let run_id = send["run_id"].as_str()?;
+        let run = bounded_receipt_rpc(self.sender.run_status(head, run_id))
+            .await
+            .ok()??;
+        admission_run_refusal(&run["error"]).filter(|body| {
+            account_wait_code(&body.code)
+                || unusable_model_code(&body.code)
+                || body
+                    .detail
+                    .as_ref()
+                    .is_some_and(|detail| detail["class"] == "permanent")
+        })
+    }
+
+    /// The runner refused the message while it waited in the runner's queue. It never ran, so
+    /// it waits here as if the runner had refused it at once.
+    fn record_unstarted_refusal(
+        &self,
+        id: &str,
+        refusal: ErrorBody,
+        now: i64,
+    ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        let reply = Err(refusal);
+        let Some(body) = final_refusal(&reply) else {
+            return self.record_retry_refusal(id, &reply, None, now).map(|_| ());
+        };
+        let notice = self
+            .store
+            .inbox_attempt(id)?
+            .and_then(|attempt| sign_in_notice(&body.code, &attempt))
+            .unwrap_or_else(refusal_notice);
+        self.store.inbox_runner_head_final_refusal(
+            id,
+            &body.code,
+            &body.message,
+            !crate::llm_runner_consumer::refusal_rule::item_local_send_refusal(&body.code),
+            now,
+            &notice,
+        )?;
+        Ok(())
+    }
+
     fn record_prewrite_refusal(
         &self,
         id: &str,
         refusal: &ErrorBody,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        if unusable_model_code(&refusal.code) {
+            return self.record_unstarted_refusal(id, refusal.clone(), now);
+        }
         let reason = format!(
             "the runner refused the send before writing it, so it will be sent again: {}: {}",
             refusal.code, refusal.message

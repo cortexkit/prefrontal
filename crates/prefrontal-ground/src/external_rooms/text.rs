@@ -186,6 +186,7 @@ pub fn refused(code: &str, message: &str) -> String {
         "not_owner" => "That room belongs to another Fonso's bot, so nothing was sent.".into(),
         "rate_limited" => message.into(),
         "message_deleted" => "The message you replied to was deleted, so nothing was posted. Post without reply_to, or reply to another message.".into(),
+        "post_refused" => format!("Nothing was posted. {message}"),
         _ => format!("Chat Bots refused this ({code}): {message}"),
     }
 }

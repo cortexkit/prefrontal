@@ -1115,19 +1115,30 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
     ];
     for (code, refused, waited, run) in recordings {
         let mut notices = vec![];
-        for in_queue in [false, true] {
+        // A runner may also say outright that the queued message never ran, with a reason that
+        // this build doesn't know. The run's error names the cause all the same.
+        for in_queue in [None, Some("finished"), Some("not_delivered")] {
             let (f, sender, clock) = setup_on_runner("broca", "broca");
             let item = f.sibling();
-            if in_queue {
+            if let Some(state) = in_queue {
                 *sender.reply.lock().unwrap() =
                     Ok(json!({"state":"pending","submission_id":"waiting"}));
-                *sender.status.lock().unwrap() = Some(queued_refusal_sample(waited));
+                let mut status = queued_refusal_sample(waited);
+                if state == "not_delivered" {
+                    status["state"] = json!(state);
+                    status["reason"] = json!("start_refused");
+                }
+                *sender.status.lock().unwrap() = Some(status);
                 *sender.result.lock().unwrap() = Ok(queued_refusal_sample(run));
             } else {
                 *sender.reply.lock().unwrap() = Err(serde_json::from_slice(refused).unwrap());
             }
             send_at(&f, &clock, "head", 10).await.unwrap();
-            assert_eq!(f.item(&item).state, ItemState::Pending, "{code} {in_queue}");
+            assert_eq!(
+                f.item(&item).state,
+                ItemState::Pending,
+                "{code} {in_queue:?}"
+            );
             scan_refusals(&f, 300_010);
             let shown = notice(&f, "head").unwrap();
             notices.push((shown.title, shown.body));
@@ -1138,9 +1149,14 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
             );
             let again = retry_at(&f, &item).max(300_020);
             send_at(&f, &clock, "head", again).await.unwrap();
-            assert_eq!(f.item(&item).state, ItemState::Landed, "{code} {in_queue}");
+            assert_eq!(
+                f.item(&item).state,
+                ItemState::Landed,
+                "{code} {in_queue:?}"
+            );
         }
         assert_eq!(notices[0], notices[1], "{code}");
+        assert_eq!(notices[0], notices[2], "{code}");
         if code == "provider_not_signed_in" {
             assert_eq!(notices[0].0, "Head needs a sign-in");
         }
