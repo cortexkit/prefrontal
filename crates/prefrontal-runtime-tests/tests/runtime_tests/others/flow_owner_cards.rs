@@ -218,6 +218,10 @@ async fn flow_owner_cards_producer_samples_reach_the_owner_through_the_bus_reade
         (FLOW_OWNER_CARDS, CARDS_AGENT, sample!("waiting-after-move-more.json"), twenty_two.as_str()),
         (HEALTH_EVENT, HEALTH_AGENT, sample!("failing-repeats.json"), "flow-example v2 has failed 3 runs in a row since 1970-01-01T00:00:01.000Z: script. It runs again by itself."),
         (HEALTH_EVENT, HEALTH_AGENT, sample!("failing-used-up.json"), "flow-example v2 failed at 1970-01-01T00:00:03.000Z: script. It doesn't run again by itself, so what it was meant to do hasn't happened. Do that now, or set the automation up again."),
+        (HEALTH_EVENT, HEALTH_AGENT, sample!("failing-refused-call.json"), "flow-example v2 has failed 3 runs in a row since 1970-01-01T00:00:01.000Z: script:plexus.sign_in_needed. It runs again by itself."),
+        (FLOW_OWNER_CARDS, CARDS_AGENT, sample!("approved.json"), "The user approved your automation \"Deploy notes\"; it runs now."),
+        (FLOW_OWNER_CARDS, CARDS_AGENT, sample!("declined.json"), "The user declined your automation \"Deploy notes\". It stays off; if they want it after all, install a new version of it."),
+        (FLOW_OWNER_CARDS, CARDS_AGENT, sample!("card-ended.json"), "The approval card of your automation \"Deploy notes\" ended without an answer. Install it again to ask the user once more."),
     ] {
         let fixture = Fixture::new();
         fixture.add_agent(agent);
@@ -230,8 +234,12 @@ async fn flow_owner_cards_producer_samples_reach_the_owner_through_the_bus_reade
             assert!(item.source.get("flow_id").is_none());
             assert!(item.source.get("flow_version").is_none());
             assert!(item.notice.replace_key.is_none());
-            assert_eq!(item.notice.attention, cortexkit_role_agent_inbox::post::Attention::Wake);
-            assert_eq!(item.source["wake_policy"], json!({"source_kind": "flow", "source_key": "flow_owner_notice"}));
+            // The answer to a card rides along with the agent's next wake.
+            let wakes = expected.starts_with("After your move");
+            assert_eq!(item.notice.attention == cortexkit_role_agent_inbox::post::Attention::Wake, wakes);
+            if wakes {
+                assert_eq!(item.source["wake_policy"], json!({"source_kind": "flow", "source_key": "flow_owner_notice"}));
+            }
         }
     }
 }
