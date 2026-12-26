@@ -289,6 +289,46 @@ async fn release_removes_typed_runner_head_state() {
     assert_eq!(count(&source, "SELECT COUNT(*) FROM agent_move_freeze"), 0);
 }
 
+/// A move doesn't carry the files of a Fonso's private folder, so the person has to know
+/// where they are. Nobody is told about an empty folder.
+#[tokio::test]
+async fn the_person_hears_of_the_files_that_a_moved_fonso_leaves_behind() {
+    for (files, told) in [(false, 0), (true, 1)] {
+        let source = Rig::new();
+        let folder = source
+            .store
+            .module_data_dir()
+            .unwrap()
+            .unwrap()
+            .join("agents")
+            .join(AGENT)
+            .join("workspace");
+        std::fs::create_dir_all(&folder).unwrap();
+        if files {
+            std::fs::write(folder.join("list.md"), "milk").unwrap();
+        }
+        let (_, door) = export(&source, CUT).await;
+        for _ in 0..2 {
+            source
+                .call(&door, "agent_data.release", &release_request(CUT, BOX_B))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            count(
+                &source,
+                &format!(
+                    "SELECT COUNT(*) FROM user_notice WHERE key='left-files:{CUT}'
+                     AND instr(body,'{}')>0",
+                    folder.display()
+                )
+            ),
+            told
+        );
+        assert_eq!(folder.join("list.md").exists(), files);
+    }
+}
+
 #[tokio::test]
 async fn release_keeps_changed_item_and_parent_of_changed_ask_child() {
     let a = Rig::new();

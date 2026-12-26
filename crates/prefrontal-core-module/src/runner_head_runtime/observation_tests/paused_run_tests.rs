@@ -256,7 +256,8 @@ async fn a_hosted_harness_pause_follows_its_recorded_stream() {
         assert_eq!(reading.busy, (seq >= 6).then_some(seq < 16), "{seq}");
     }
     let reading = store.runner_head_observation(&binding.agent_id).unwrap();
-    assert_eq!(reading.account_pause_spans.len(), 2);
+    // The recording gives both waits the same start, so they are one span.
+    assert_eq!(reading.account_pause_spans.len(), 1);
     let waiting = store
         .inbox_pending_signals(&InboxTarget::Head(binding.agent_id.clone()))
         .unwrap();

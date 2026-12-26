@@ -48,6 +48,7 @@ system_notice_prefixes! {
     Import => ("import", "chat imports"),
     ModuleStopped => ("module-stopped", "modules your chats go on without"),
     SetBack => ("records-set-back", "CortexKit's records set back"),
+    LeftFiles => ("left-files", "files that a moved Fonso left behind"),
 }
 
 pub(crate) fn import_end_notice_key(import_id: &str, terminal_count: u32) -> String {

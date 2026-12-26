@@ -7,6 +7,7 @@ mod board;
 mod chat_switches;
 mod delegated_work;
 mod incoming;
+mod left_files;
 mod leftover;
 mod membership;
 mod missing_tools;
