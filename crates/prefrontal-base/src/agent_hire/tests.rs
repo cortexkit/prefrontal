@@ -108,6 +108,7 @@ impl Fixture {
             root: self.root.clone(),
             attempts: AtomicUsize::new(0),
             validation_reads: AtomicUsize::new(0),
+            install_waits: Mutex::default(),
         }
     }
 }
@@ -264,6 +265,7 @@ struct TestChecks {
     root: String,
     attempts: AtomicUsize,
     validation_reads: AtomicUsize,
+    install_waits: Mutex<Vec<std::time::Duration>>,
 }
 
 #[async_trait::async_trait]
@@ -290,6 +292,14 @@ impl HireChecks for TestChecks {
     async fn approved_workspace_root(&self, workspace: &str) -> Result<String, HireCheckFailure> {
         assert_eq!(workspace, WORKSPACE);
         Ok(self.root.clone())
+    }
+
+    async fn fresh_hire_install_read(
+        &self,
+        wait: std::time::Duration,
+    ) -> Result<Arc<crate::catalog_install::InstallTarget>, ErrorBody> {
+        self.install_waits.lock().unwrap().push(wait);
+        Err(ErrorBody::new("catalog_read_pending", "still loading"))
     }
 
     async fn initial_catalog_configuration(
@@ -1198,4 +1208,25 @@ async fn request_key_stays_locked_through_the_continuation() {
     let (a, b) = tokio::join!(first, concurrent);
     assert_eq!(a, b);
     assert_eq!(relay.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_persons_hire_gives_a_running_installation_time_to_finish() {
+    let f = Fixture::new(false);
+    let relay = f.relay(Effect::Commit);
+    let checks = f.checks(PersonaEffect::Activate);
+    let mut hire = params(
+        "first-hire",
+        json!({"role":"workspace_head","workspace_id":WORKSPACE}),
+        "opencode2",
+    );
+    hire["persona"] = json!({"package": DEFAULT_HEAD_PERSONA});
+    let HireReply::Refused { code, .. } = run(&f.store, &relay, &checks, hire).await else {
+        panic!("the install list is still loading");
+    };
+    assert_eq!(code, "catalog_read_pending");
+    assert_eq!(
+        *checks.install_waits.lock().unwrap(),
+        [std::time::Duration::from_secs(30)]
+    );
 }

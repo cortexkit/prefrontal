@@ -143,6 +143,7 @@ pub trait HireChecks: Sync {
 
     async fn fresh_hire_install_read(
         &self,
+        _wait: std::time::Duration,
     ) -> Result<Arc<crate::catalog_install::InstallTarget>, subc_protocol::ErrorBody> {
         Err(subc_protocol::ErrorBody::new(
             "catalog_read_pending",
@@ -456,7 +457,13 @@ where
             return approved_persona_changed();
         }
     }
-    let person_can_install = !reference && operator.is_some() && approval.is_none();
+    let own_hire = operator.is_some() && approval.is_none();
+    let person_can_install = !reference && own_hire;
+    let install_wait = if own_hire {
+        catalog::PERSON_INSTALL_WAIT
+    } else {
+        catalog::INSTALL_WAIT
+    };
     if catalog_install {
         if (input.catalog_review.is_some() && input.catalog_already.is_some())
             || (approval.is_some()
@@ -514,7 +521,7 @@ where
                     installed_snapshot.persona_pin(&package.package).cloned()
                 }
                 Some(package) => {
-                    let target = match checks.fresh_hire_install_read().await {
+                    let target = match checks.fresh_hire_install_read(install_wait).await {
                         Ok(target) => target,
                         Err(error) => return hire_refusal(error),
                     };
@@ -704,6 +711,7 @@ where
             &selected,
             approval,
             catalog_install,
+            install_wait,
         )
         .await
         {
@@ -1043,6 +1051,7 @@ async fn create_identity(
     selected: &persona::Resolved,
     approval: Option<(&crate::agent_registry_ops::ApprovedHire, &str)>,
     catalog_install: bool,
+    install_wait: std::time::Duration,
 ) -> Result<HireRequest, HireReply> {
     let caller = approval.map_or(RegistryCaller::Operator, |(authority, _)| {
         RegistryCaller::ApprovedHire(authority.clone())
@@ -1138,7 +1147,7 @@ async fn create_identity(
         };
         if already_installed {
             let target = checks
-                .fresh_hire_install_read()
+                .fresh_hire_install_read(install_wait)
                 .await
                 .map_err(|_| pending(None))?;
             if !changes.is_empty() {

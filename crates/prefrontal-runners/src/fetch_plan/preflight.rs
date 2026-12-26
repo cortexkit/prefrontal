@@ -1236,7 +1236,8 @@ pub enum Discovery {
 
 #[derive(Default)]
 struct RequiredFetchState {
-    unavailable: Option<(String, &'static str)>,
+    /// The fetches without an answer. The first one names the refusal.
+    unavailable: Vec<(String, &'static str)>,
     pending: BTreeSet<(String, &'static str)>,
 }
 
@@ -1260,9 +1261,19 @@ impl RequiredFetches {
         let mut state = self.0.lock().unwrap();
         state.pending.remove(&(provider.into(), stage));
         if unavailable {
-            state
-                .unavailable
-                .get_or_insert_with(|| (provider.into(), stage));
+            state.unavailable.push((provider.into(), stage));
+        }
+    }
+
+    /// Order the entries of `unavailable` from `noted` on by their provider's
+    /// place in `providers`. Those were asked at the same time, and the order in
+    /// which they failed says nothing.
+    fn sort_from(&self, noted: usize, providers: &[&str]) {
+        let mut state = self.0.lock().unwrap();
+        if let Some(entries) = state.unavailable.get_mut(noted..) {
+            entries.sort_by_key(|(provider, _)| {
+                providers.iter().position(|listed| listed == provider)
+            });
         }
     }
 
@@ -1272,8 +1283,9 @@ impl RequiredFetches {
         // reports an error. Keep that in-flight provider named in the refusal.
         state
             .unavailable
-            .clone()
-            .or_else(|| state.pending.first().cloned())
+            .first()
+            .or_else(|| state.pending.first())
+            .cloned()
     }
 
     pub fn error(&self) -> Option<PreflightError> {
@@ -1435,6 +1447,15 @@ impl<P: PreflightPort> Preflighter<P> {
 
     pub fn unavailable_provider(&self) -> Option<(String, &'static str)> {
         self.required_fetches.unavailable_provider()
+    }
+
+    /// How many required fetches have ended without an answer.
+    pub(super) fn unavailable_fetches(&self) -> usize {
+        self.required_fetches.0.lock().unwrap().unavailable.len()
+    }
+
+    pub(super) fn sort_unavailable_fetches(&self, noted: usize, providers: &[&str]) {
+        self.required_fetches.sort_from(noted, providers);
     }
 
     pub fn reset_required_fetches(&self) {

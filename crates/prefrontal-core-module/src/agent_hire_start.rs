@@ -189,14 +189,16 @@ impl ManagerRuntime {
                             return HireReply::refused("store_error");
                         }
                     }
-                    self.seed_hire_default_pack(&request).await;
                     let reply = HireReply::Started { agent_id: agent };
                     return match self.store.record_hire_reply(
                         &request.request_key,
                         &reply,
                         now_ms(),
                     ) {
-                        Ok(()) => reply,
+                        Ok(()) => {
+                            self.seed_hire_default_pack(&request);
+                            reply
+                        }
                         Err(error) => {
                             tracing::warn!(%error, "could not record the hire's started reply");
                             HireReply::refused("store_error")
@@ -378,8 +380,11 @@ impl ManagerRuntime {
             },
         };
         let Err((step, failure)) = result else {
-            self.seed_hire_default_pack(request).await;
-            return self.store.finish_deferred_catalog_hire(key, false).is_err();
+            let saved = self.store.finish_deferred_catalog_hire(key, false).is_ok();
+            if saved {
+                self.seed_hire_default_pack(request);
+            }
+            return !saved;
         };
         let terminal = !HireReply::failed(step, failure.clone(), None).is_retryable();
         match self.store.record_deferred_catalog_hire_failure(

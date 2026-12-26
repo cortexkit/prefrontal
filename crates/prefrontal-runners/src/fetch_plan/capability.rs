@@ -1,7 +1,8 @@
 //! Discover tool providers by their protocol claim and select tools by contract.
 
-use std::{collections::BTreeSet, path::Path};
+use std::{collections::BTreeSet, future::Future, path::Path};
 
+use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Map, Value};
 
 use super::preflight::{
@@ -9,6 +10,7 @@ use super::preflight::{
     PreflightPort, Preflighter,
 };
 use super::provider::ProviderObservation;
+use super::transport::PREFLIGHT_CONCURRENCY;
 
 /// Public searches use generic tags distinct from code.search/v1, which grants
 /// searches of the session's own workspace rather than public code.
@@ -298,98 +300,35 @@ pub(crate) async fn discover_for_tags<P: PreflightPort>(
     notice_templates: bool,
     wanted: &[&str],
 ) -> Vec<Result<ProviderCatalog, PreflightError>> {
-    use super::preflight::Discovery;
-    use super::provider::ProviderObservation;
+    let names = provider_names(modules);
+    let mut reads = Vec::with_capacity(names.len());
+    for &module in &names {
+        reads.push(read_provider(
+            preflighter,
+            modules,
+            module,
+            cwd,
+            preset,
+            params,
+            refresh,
+            notice_templates,
+            wanted,
+        ));
+    }
     let mut providers = Vec::new();
-    for module in provider_names(modules) {
-        let aft_templates = notice_templates && module == super::plan::AFT_PROVIDER;
-        let verified_aft = aft_notice_templates_verified(modules);
-        if aft_templates && !verified_aft {
-            preflighter.log_provider_skip(
-                module,
-                "notice_templates",
-                preset,
-                "rule=daemon_nonce_verification_required; notice templates omitted",
-            );
+    for (module, answer) in names
+        .iter()
+        .zip(side_by_side(preflighter, &names, reads).await)
+    {
+        if let Some(observation) = answer.observation {
+            observations.insert((*module).to_owned(), observation);
         }
-        let notice_templates = aft_templates && verified_aft;
-        let result = match preflighter.discovery(modules, module, cwd).await {
-            Ok(Discovery::MissingClaim(missing)) => {
-                observations.insert(module.to_owned(), missing.observation());
-                continue;
-            }
-            Ok(Discovery::Unconfirmed) => {
-                observations.insert(
-                    module.to_owned(),
-                    ProviderObservation::Refused {
-                        stage: "discovery",
-                        error: "rule=tool_provider_confirmation_required".into(),
-                    },
-                );
-                continue;
-            }
-            Err(error) => {
-                observations.insert(
-                    module.to_owned(),
-                    ProviderObservation::failed("role.describe", &error),
-                );
-                Err(error)
-            }
-            Ok(Discovery::Confirmed)
-                if preflighter
-                    .cache
-                    .role_description(module)
-                    .is_some_and(|role| {
-                        !role.tool_capabilities.is_empty()
-                            && !role
-                                .tool_capabilities
-                                .iter()
-                                .any(|tag| wanted.contains(&tag.as_str()))
-                    }) =>
-            {
-                continue
-            }
-            Ok(Discovery::Confirmed) => {
-                match preflighter
-                    .manifest_with_notice_templates(
-                        module,
-                        cwd,
-                        "",
-                        &Map::new(),
-                        refresh,
-                        notice_templates,
-                    )
-                    .await
-                {
-                    Ok(default) => {
-                        let selected = preflighter.listed_preset(module, &default, preset);
-                        let manifest = if let Some(preset) = selected {
-                            preflighter
-                                .manifest_with_notice_templates(
-                                    module,
-                                    cwd,
-                                    preset,
-                                    params,
-                                    refresh,
-                                    notice_templates,
-                                )
-                                .await
-                        } else {
-                            Ok(default)
-                        };
-                        manifest.map(|manifest| ProviderCatalog {
-                            module: module.to_owned(),
-                            manifest: manifest.for_classic(modules, module),
-                            preset: selected.map(str::to_owned),
-                        })
-                    }
-                    Err(error) => Err(error),
-                }
-            }
+        let Some(result) = answer.catalog else {
+            continue;
         };
         if let Err(error) = &result {
             observations
-                .entry(module.to_owned())
+                .entry((*module).to_owned())
                 .and_modify(|observation| {
                     if *observation == ProviderObservation::Available {
                         *observation = ProviderObservation::failed("tool.catalog", error);
@@ -400,6 +339,144 @@ pub(crate) async fn discover_for_tags<P: PreflightPort>(
         providers.push(result);
     }
     providers
+}
+
+/// Wait for one read per provider and return the answers in the order of
+/// `names`. The providers don't depend on each other, and a first message waits
+/// for all of them, so they are asked at the same time. What the caller does with
+/// the answers doesn't depend on which provider answered first.
+async fn side_by_side<P: PreflightPort, F: Future>(
+    preflighter: &Preflighter<P>,
+    names: &[&str],
+    reads: Vec<F>,
+) -> Vec<F::Output> {
+    let noted = preflighter.unavailable_fetches();
+    // Every request also takes a slot of the gate that all launches share, so
+    // this limit only keeps one launch from filling that queue.
+    let mut numbered = Vec::with_capacity(reads.len());
+    for (place, read) in reads.into_iter().enumerate() {
+        numbered.push(async move { (place, read.await) });
+    }
+    let mut answers: Vec<_> = stream::iter(numbered)
+        .buffer_unordered(PREFLIGHT_CONCURRENCY)
+        .collect()
+        .await;
+    answers.sort_by_key(|(place, _)| *place);
+    preflighter.sort_unavailable_fetches(noted, names);
+    answers.into_iter().map(|(_, answer)| answer).collect()
+}
+
+/// What one provider's read adds to a composition. Without a `catalog` the
+/// provider has no part in the plan.
+struct ProviderAnswer<C> {
+    observation: Option<ProviderObservation>,
+    catalog: Option<C>,
+}
+
+impl<C> ProviderAnswer<C> {
+    fn left_out(observation: Option<ProviderObservation>) -> Self {
+        Self {
+            observation,
+            catalog: None,
+        }
+    }
+}
+
+/// Ask one provider for its description, then its default catalog, then the
+/// preset if it lists it. Each request depends on the answer before it.
+async fn read_provider<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    module: &str,
+    cwd: &Path,
+    preset: &str,
+    params: &Map<String, Value>,
+    refresh: bool,
+    notice_templates: bool,
+    wanted: &[&str],
+) -> ProviderAnswer<Result<ProviderCatalog, PreflightError>> {
+    let aft_templates = notice_templates && module == super::plan::AFT_PROVIDER;
+    let verified_aft = aft_notice_templates_verified(modules);
+    if aft_templates && !verified_aft {
+        preflighter.log_provider_skip(
+            module,
+            "notice_templates",
+            preset,
+            "rule=daemon_nonce_verification_required; notice templates omitted",
+        );
+    }
+    let notice_templates = aft_templates && verified_aft;
+    match preflighter.discovery(modules, module, cwd).await {
+        Ok(Discovery::MissingClaim(missing)) => {
+            return ProviderAnswer::left_out(Some(missing.observation()));
+        }
+        Ok(Discovery::Unconfirmed) => {
+            return ProviderAnswer::left_out(Some(ProviderObservation::Refused {
+                stage: "discovery",
+                error: "rule=tool_provider_confirmation_required".into(),
+            }));
+        }
+        Err(error) => {
+            return ProviderAnswer {
+                observation: Some(ProviderObservation::failed("role.describe", &error)),
+                catalog: Some(Err(error)),
+            };
+        }
+        Ok(Discovery::Confirmed) => {}
+    }
+    if serves_none_of(preflighter, module, wanted) {
+        return ProviderAnswer::left_out(None);
+    }
+    let catalog = async {
+        let default = preflighter
+            .manifest_with_notice_templates(module, cwd, "", &Map::new(), refresh, notice_templates)
+            .await?;
+        let selected = preflighter.listed_preset(module, &default, preset);
+        let manifest = match selected {
+            Some(preset) => {
+                preflighter
+                    .manifest_with_notice_templates(
+                        module,
+                        cwd,
+                        preset,
+                        params,
+                        refresh,
+                        notice_templates,
+                    )
+                    .await?
+            }
+            None => default,
+        };
+        Ok::<_, PreflightError>(ProviderCatalog {
+            module: module.to_owned(),
+            manifest: manifest.for_classic(modules, module),
+            preset: selected.map(str::to_owned),
+        })
+    }
+    .await;
+    ProviderAnswer {
+        observation: None,
+        catalog: Some(catalog),
+    }
+}
+
+/// Whether the provider's description lists its tools' tags and none of them is
+/// `wanted`, so that its catalog needn't be read.
+fn serves_none_of<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    module: &str,
+    wanted: &[&str],
+) -> bool {
+    preflighter
+        .cache
+        .role_description(module)
+        .is_some_and(|role| {
+            !role.tool_capabilities.is_empty()
+                && !role
+                    .tool_capabilities
+                    .iter()
+                    .any(|tag| wanted.contains(&tag.as_str()))
+        })
 }
 
 /// The runner fetches this catalog directly, so only a catalog whose tools
@@ -456,106 +533,123 @@ pub(super) async fn discover_search_observed<P: PreflightPort>(
     observations: &mut super::provider::ProviderObservations,
     mut log: impl FnMut(&str),
 ) -> Vec<ProviderCatalog> {
-    let mut providers = Vec::new();
-    for module in provider_names(modules) {
-        match preflighter.discover(modules, module, cwd).await {
-            Ok(true) => (),
-            Ok(false) => {
-                log(&format!("[preflight] direct_search_provider_skipped provider={module} code=tool_provider_unconfirmed"));
-                continue;
-            }
-            Err(error) => {
-                observations.insert(
-                    module.to_owned(),
-                    super::provider::ProviderObservation::failed("role.describe", &error),
-                );
-                log(&format!(
-                    "[preflight] direct_search_provider_skipped provider={module} code={}: {error}",
-                    error.code()
-                ));
-                continue;
-            }
-        }
-        if preflighter
-            .cache
-            .role_description(module)
-            .is_some_and(|role| {
-                !role.tool_capabilities.is_empty()
-                    && !role
-                        .tool_capabilities
-                        .iter()
-                        .any(|tag| capabilities.contains(&tag.as_str()))
-            })
-        {
-            continue;
-        }
-        let (manifest, selected) = match preflighter
-            .direct_catalog(module, cwd, preset, refresh)
-            .await
-        {
-            Ok(Some(catalog)) => catalog,
-            Ok(None) => continue,
-            Err(error) => {
-                observations.insert(
-                    module.to_owned(),
-                    super::provider::ProviderObservation::failed("tool.catalog", &error),
-                );
-                log(&format!(
-                    "[preflight] direct_search_provider_skipped provider={module} code={}: {error}",
-                    error.code()
-                ));
-                continue;
-            }
-        };
-        if manifest.tools.is_empty() {
-            preflighter.log_provider_skip_with(
-                module,
-                "direct_catalog_empty",
-                preset,
-                "the provider listed no tools for this session's preset; its tools are left out of the plan",
-                &mut log,
-            );
-            continue;
-        }
-        if !manifest
-            .catalog_tools
-            .iter()
-            .all(|tool| super::preflight::catalog_tool_matches_capabilities(tool, capabilities))
-        {
-            if manifest
-                .catalog_tools
-                .iter()
-                .any(|tool| super::preflight::catalog_tool_matches_capabilities(tool, capabilities))
-            {
-                let reason = "the provider's catalog for this session holds tools beyond the ones asked for; prefrontal leaves the provider out of the plan rather than give the agent extra tools";
-                preflighter.log_provider_skip_with(
-                    module,
-                    "direct_catalog_extra_tools",
-                    preset,
-                    reason,
-                    &mut log,
-                );
-                observations.insert(
-                    module.to_owned(),
-                    ProviderObservation::Refused {
-                        stage: "composition",
-                        error: reason.into(),
-                    },
-                );
-            }
-            continue;
-        }
-        log(&format!(
-            "[preflight] direct_search_preflight_accepted provider={module} tools={}",
-            manifest.tools.len()
+    let names = provider_names(modules);
+    let mut reads = Vec::with_capacity(names.len());
+    for &module in &names {
+        reads.push(read_search_provider(
+            preflighter,
+            modules,
+            module,
+            cwd,
+            preset,
+            capabilities,
+            refresh,
         ));
-        providers.push(ProviderCatalog {
-            module: module.to_owned(),
-            manifest: manifest.for_classic(modules, module),
-            preset: selected,
-        });
+    }
+    let mut providers = Vec::new();
+    for (module, (answer, lines)) in names
+        .iter()
+        .zip(side_by_side(preflighter, &names, reads).await)
+    {
+        if let Some(observation) = answer.observation {
+            observations.insert((*module).to_owned(), observation);
+        }
+        for line in &lines {
+            log(line);
+        }
+        providers.extend(answer.catalog);
     }
     providers
+}
+
+/// Ask one search provider for the catalog that a runner will fetch from it.
+/// Also returns the lines to log about it.
+async fn read_search_provider<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    module: &str,
+    cwd: &Path,
+    preset: &str,
+    capabilities: &[&str],
+    refresh: bool,
+) -> (ProviderAnswer<ProviderCatalog>, Vec<String>) {
+    match preflighter.discover(modules, module, cwd).await {
+        Ok(true) => (),
+        Ok(false) => {
+            let line = format!("[preflight] direct_search_provider_skipped provider={module} code=tool_provider_unconfirmed");
+            return (ProviderAnswer::left_out(None), vec![line]);
+        }
+        Err(error) => return refused_search(module, "role.describe", &error),
+    }
+    if serves_none_of(preflighter, module, capabilities) {
+        return (ProviderAnswer::left_out(None), Vec::new());
+    }
+    let (manifest, selected) = match preflighter
+        .direct_catalog(module, cwd, preset, refresh)
+        .await
+    {
+        Ok(Some(catalog)) => catalog,
+        Ok(None) => return (ProviderAnswer::left_out(None), Vec::new()),
+        Err(error) => return refused_search(module, "tool.catalog", &error),
+    };
+    let mut lines = Vec::new();
+    if manifest.tools.is_empty() {
+        preflighter.log_provider_skip_with(
+            module,
+            "direct_catalog_empty",
+            preset,
+            "the provider listed no tools for this session's preset; its tools are left out of the plan",
+            |line| lines.push(line.to_owned()),
+        );
+        return (ProviderAnswer::left_out(None), lines);
+    }
+    let wanted =
+        |tool: &Value| super::preflight::catalog_tool_matches_capabilities(tool, capabilities);
+    if !manifest.catalog_tools.iter().all(wanted) {
+        if !manifest.catalog_tools.iter().any(wanted) {
+            return (ProviderAnswer::left_out(None), lines);
+        }
+        let reason = "the provider's catalog for this session holds tools beyond the ones asked for; prefrontal leaves the provider out of the plan rather than give the agent extra tools";
+        preflighter.log_provider_skip_with(
+            module,
+            "direct_catalog_extra_tools",
+            preset,
+            reason,
+            |line| lines.push(line.to_owned()),
+        );
+        let refused = ProviderObservation::Refused {
+            stage: "composition",
+            error: reason.into(),
+        };
+        return (ProviderAnswer::left_out(Some(refused)), lines);
+    }
+    lines.push(format!(
+        "[preflight] direct_search_preflight_accepted provider={module} tools={}",
+        manifest.tools.len()
+    ));
+    let catalog = ProviderCatalog {
+        module: module.to_owned(),
+        manifest: manifest.for_classic(modules, module),
+        preset: selected,
+    };
+    let answer = ProviderAnswer {
+        observation: None,
+        catalog: Some(catalog),
+    };
+    (answer, lines)
+}
+
+fn refused_search(
+    module: &str,
+    stage: &'static str,
+    error: &PreflightError,
+) -> (ProviderAnswer<ProviderCatalog>, Vec<String>) {
+    let line = format!(
+        "[preflight] direct_search_provider_skipped provider={module} code={}: {error}",
+        error.code()
+    );
+    let observation = ProviderObservation::failed(stage, error);
+    (ProviderAnswer::left_out(Some(observation)), vec![line])
 }
 
 /// Preflight search tools that core declares individually rather than letting
@@ -789,5 +883,7 @@ pub fn search_fixture() -> ProviderCatalog {
     }
 }
 
+#[cfg(test)]
+mod side_by_side_tests;
 #[cfg(test)]
 mod tests;

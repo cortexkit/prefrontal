@@ -613,8 +613,7 @@ async fn stage_persona(
     let mut staged = catalog_package_persona::install::stage(
         &pins,
         &BTreeSet::new(),
-        cache,
-        wire,
+        &PackageReads::new(cache, wire),
         false,
         |pin| pin.root,
     )
@@ -822,8 +821,7 @@ async fn github_skill_persona_binds_the_install_set_commit_not_its_starting_comm
     let staged = crate::catalog_package_persona::install::stage(
         &[head.clone(), skill],
         &unavailable,
-        &cache,
-        wire.as_ref(),
+        &PackageReads::new(&cache, wire.as_ref()),
         false,
         |pin| pin.root,
     )
@@ -843,8 +841,7 @@ async fn github_skill_persona_binds_the_install_set_commit_not_its_starting_comm
     let missing = crate::catalog_package_persona::install::stage(
         &[head],
         &unavailable,
-        &cache,
-        wire.as_ref(),
+        &PackageReads::new(&cache, wire.as_ref()),
         false,
         |pin| pin.root,
     )

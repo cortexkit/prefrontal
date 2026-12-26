@@ -206,6 +206,7 @@ fn check_pin(
     for (contract, name) in package.delegates() {
         if let Some(pin) = pins.get(name) {
             bodies.roles[name]
+                .0
                 .check(Some(contract))
                 .map_err(|failure| Refusal::delegate(package.pin, pin, contract, failure))?;
         }

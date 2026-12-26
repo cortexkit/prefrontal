@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use prefrontal_core_store::knowhow_vectors::{Piece, PieceKind};
+use prefrontal_core_store::knowhow_vectors::{Piece, PieceKind, VectorUses};
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use sha2::{Digest, Sha256};
 
@@ -20,6 +20,9 @@ pub struct CachedCatalog {
     pub entries: Vec<Skill>,
     pub vectors: Vec<CurrentVector>,
     pub missing: Vec<PreparedPiece>,
+    /// The generated vectors among `vectors`. Mark them as used once the search
+    /// is answered, to keep them out of the unused-vector sweep.
+    pub used: VectorUses,
 }
 
 /// A vector for the winning skill, its current text and the requested model.
@@ -228,11 +231,11 @@ pub(super) fn load_entries(
     cut_length: impl Fn(&PieceVersion) -> Option<usize>,
 ) -> Result<CachedCatalog, CoreStoreError> {
     let model = Arc::new(CacheModel::new(identity, max_input_tokens));
-    let now = crate::clock::now_ms();
     let mut catalog = CachedCatalog {
         entries: Vec::with_capacity(entries.len()),
         vectors: Vec::new(),
         missing: Vec::new(),
+        used: VectorUses::default(),
     };
     for entry in entries {
         let skill = &entry.skill;
@@ -252,9 +255,7 @@ pub(super) fn load_entries(
                 store.knowhow_read_vector(version.key(), &model.key, &submitted_hash)?
             {
                 if version.generated {
-                    // Keep a generated vector in use out of the unused-vector sweep.
-                    // A failed stamp is retried by the next search.
-                    let _ = store.knowhow_mark_used(version.key(), &model.key, now);
+                    catalog.used.add(version.key(), &model.key);
                 }
                 catalog.vectors.push(CurrentVector {
                     skill_id: skill.id.clone(),

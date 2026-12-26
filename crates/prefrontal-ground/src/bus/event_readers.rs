@@ -25,6 +25,8 @@ pub enum ReadFailure {
     Skipped(&'static str),
 }
 
+mod hints;
+pub use hints::{bounded, Hint, Hints};
 mod plugin_access;
 pub use plugin_access::{
     PluginAccessCause, PluginAccessChange, PluginAccessRequest, PluginAccessState,
@@ -32,13 +34,13 @@ pub use plugin_access::{
 
 #[derive(Default)]
 pub struct DeliveryFailures {
-    counts: Mutex<BTreeMap<(&'static str, &'static str), (u64, Option<Instant>)>>,
+    counts: Mutex<BTreeMap<(String, &'static str), (u64, Option<Instant>)>>,
 }
 
 impl DeliveryFailures {
-    fn record(&self, reader: &'static str, action: &'static str, subject: &str, reason: &str) {
+    fn record(&self, reader: &str, action: &'static str, subject: &str, reason: &str) {
         let mut counts = self.counts.lock().unwrap();
-        let (count, last_log) = counts.entry((reader, action)).or_default();
+        let (count, last_log) = counts.entry((reader.to_owned(), action)).or_default();
         *count += 1;
         let now = Instant::now();
         if last_log.is_none_or(|last| now.duration_since(last) >= LOG_INTERVAL) {
@@ -77,6 +79,7 @@ impl DeliveryFailures {
 
 #[async_trait]
 pub trait EventReader: Send + Sync {
+    /// Only note that the provider has something new: see [`Hints`].
     async fn late_result_ready(&self, provider: &str) -> Result<(), ReadFailure>;
     async fn catalog_changed(&self) -> Result<(), ReadFailure>;
     async fn flow_owner_notice(&self, params: Value) -> Result<(), ReadFailure>;
@@ -96,6 +99,7 @@ pub trait EventReader: Send + Sync {
     async fn plugin_skills_changed(&self, _payload: &[u8]) -> Result<(), ReadFailure> {
         Err(ReadFailure::Permanent)
     }
+    /// Only note that a card was settled: see [`Hints`].
     async fn card_settled(&self) -> Result<(), ReadFailure>;
 }
 
@@ -105,6 +109,10 @@ pub trait EventReader: Send + Sync {
 pub struct EventCadence {
     handled: Mutex<BTreeMap<String, Instant>>,
     failures: DeliveryFailures,
+    /// Providers with late results to pull.
+    pub late_results: Hints,
+    /// The feed of settled consent cards.
+    pub settled_cards: Hints,
 }
 
 impl EventCadence {
@@ -256,12 +264,12 @@ pub async fn consume<C: EventCursor>(
             provider => readers.handler.late_result_ready(provider).await,
         }
     };
-    let result = tokio::time::timeout(READ_BOUND, read)
-        .await
-        .unwrap_or_else(|_| Err(ReadFailure::Retry("event reader timed out".into())));
-    Some(match result {
+    Some(match bounded(read).await {
         Ok(()) => {
-            readers.cadence.handled(key);
+            // These were only noted. The loop that reads them says when it has.
+            if !matches!(key, "aft" | "basal" | "cerebellum" | "consent") {
+                readers.cadence.handled(key);
+            }
             cursor.ack().await
         }
         Err(ReadFailure::Permanent) => {

@@ -358,12 +358,22 @@ async fn project_head_hire_seeds_default_pack_once_and_keeps_each_outcome_nonfat
         let expected = HireReply::Started { agent_id: HEAD.into() };
         let proposer = (i % 2 == 0).then_some("proposer");
         assert_eq!(f.finish(&f.backend, proposer).await, expected);
+        // The hire is answered for good before anyone asks for the pack.
+        assert!(calls.0.lock().unwrap().is_empty());
+        assert_eq!(f.request().terminal_reply(), Some(&expected));
+        for _ in 0..100 {
+            if !calls.0.lock().unwrap().is_empty() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
         let request_key = format!("hire-default-pack:{KEY}");
         assert_eq!(
             *calls.0.lock().unwrap(),
             [json!({"request_key": request_key, "project_id": PROJECT})],
         );
         assert_eq!(f.finish(&f.backend, proposer).await, expected);
+        tokio::task::yield_now().await;
         assert_eq!(calls.0.lock().unwrap().len(), 1);
     }
 }

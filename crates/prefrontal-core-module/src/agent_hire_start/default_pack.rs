@@ -5,37 +5,40 @@ use crate::agent_identity_relay::RelayFailure;
 use crate::manager_runtime::ManagerRuntime;
 
 impl ManagerRuntime {
-    pub(super) async fn seed_hire_default_pack(&self, request: &HireRequest) {
+    /// Pick the default pack of a hired head's project, without letting anyone
+    /// wait for it: the hire is done, and its answer doesn't depend on the pack.
+    /// Call it once the answer is saved. A stop of the module before the pick
+    /// leaves the project without a pack of its own.
+    pub(super) fn seed_hire_default_pack(&self, request: &HireRequest) {
         let HirePlacement::Head(project_id) = &request.placement else {
             return;
         };
-        // A crash before the hire reply is saved can replay this call. Entorhinal
-        // caches the reply under the derived key and never replaces an existing pack.
-        let result = self
-            .assertion_identity_relay()
-            .call(
-                "project.set_default_pack",
-                json!({
-                    "request_key": format!("hire-default-pack:{}", request.request_key),
-                    "project_id": project_id,
-                }),
-            )
-            .await;
-        match result {
-            Ok(reply) => {
-                if let Some(reason) = reply["reason"].as_str().filter(|reason| is_skip(reason)) {
-                    log_skip(project_id, reason);
+        let relay = self.assertion_identity_relay();
+        let project_id = project_id.clone();
+        // Entorhinal caches the reply under this key and never replaces an
+        // existing pack.
+        let params = json!({
+            "request_key": format!("hire-default-pack:{}", request.request_key),
+            "project_id": project_id,
+        });
+        tokio::spawn(async move {
+            match relay.call("project.set_default_pack", params).await {
+                Ok(reply) => {
+                    if let Some(reason) = reply["reason"].as_str().filter(|reason| is_skip(reason))
+                    {
+                        log_skip(&project_id, reason);
+                    }
+                }
+                Err(
+                    RelayFailure::Refused(error) | RelayFailure::VerifiedEntorhinalRefusal(error),
+                ) if is_skip(&error.code) => {
+                    log_skip(&project_id, &error.code);
+                }
+                Err(error) => {
+                    tracing::warn!(%project_id, ?error, "could not seed hired head's project pack")
                 }
             }
-            Err(RelayFailure::Refused(error) | RelayFailure::VerifiedEntorhinalRefusal(error))
-                if is_skip(&error.code) =>
-            {
-                log_skip(project_id, &error.code);
-            }
-            Err(error) => {
-                tracing::warn!(%project_id, ?error, "could not seed hired head's project pack")
-            }
-        }
+        });
     }
 }
 

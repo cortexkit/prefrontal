@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{compile, fetch_objects, package::validate_install_package, References};
-use crate::catalog_blob::{BlobCache, CatalogWire};
+use super::{compile, PackageReads, References};
 use crate::catalog_generation::{CatalogPin, CatalogRefusal, PackageKind};
 use crate::catalog_skill::mapped_id;
 use crate::persona::manifest::{merge_need, PersonaCapability, PersonaNeed};
@@ -97,8 +96,7 @@ pub(crate) struct StagedPersonas {
 pub(crate) async fn stage(
     closure: &[CatalogPin],
     unavailable: &BTreeSet<&str>,
-    cache: &BlobCache,
-    wire: &dyn CatalogWire,
+    reads: &PackageReads<'_>,
     active: bool,
     is_root: impl Fn(&CatalogPin) -> bool,
 ) -> Result<StagedPersonas, CatalogRefusal> {
@@ -109,11 +107,7 @@ pub(crate) async fn stage(
         .filter(|pin| pin.kind == PackageKind::Persona)
     {
         if !unavailable.contains(pin.name.as_str()) {
-            let (manifest, archive) = fetch_objects(pin, cache, wire).await?;
-            personas.insert(
-                pin.name.as_str(),
-                validate_install_package(pin, &manifest, &archive)?,
-            );
+            personas.insert(pin.name.as_str(), reads.package(pin).await?);
         }
     }
     // A changed base may be the only package in a review. Describe it from
@@ -153,8 +147,7 @@ pub(crate) async fn stage(
         }
         let base_role =
             if let Some(pin) = pins.get(next).filter(|pin| pin.kind == PackageKind::Role) {
-                let (manifest, archive) = fetch_objects(pin, cache, wire).await?;
-                Some(validate_install_package(pin, &manifest, &archive)?)
+                Some(reads.package(pin).await?)
             } else {
                 None
             };
@@ -173,8 +166,7 @@ pub(crate) async fn stage(
             {
                 dependencies.insert(name);
                 if let Some(pin) = pins.get(name).filter(|pin| pin.kind == PackageKind::Role) {
-                    let (manifest, archive) = fetch_objects(pin, cache, wire).await?;
-                    refs.add(pin, &manifest, &archive)?;
+                    refs.roles.insert(pin.name.clone(), reads.role(pin).await?);
                 }
             }
             for (name, need) in &layer.lists.flows {

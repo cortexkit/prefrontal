@@ -286,7 +286,7 @@ fn sweep_removes_only_unused_rows_under_its_root() {
 }
 
 /// A use is written at most once a day per row, so reading a vector on every
-/// search does not write on every search.
+/// search does not write on every search. One call marks several rows.
 #[test]
 fn a_use_is_recorded_at_most_once_a_day() {
     let scratch = crate::ScratchDir::new("knowhow-vectors-use");
@@ -301,29 +301,41 @@ fn a_use_is_recorded_at_most_once_a_day() {
         skill_id: "capability-read",
         kind: PieceKind::WholeSkill,
     };
-    store
-        .knowhow_save_vector(piece, "lane-a", &NEW_HASH, &[1.0])
-        .unwrap();
+    let title = Piece {
+        kind: PieceKind::TitleAndSummary,
+        ..piece
+    };
+    for piece in [piece, title] {
+        store
+            .knowhow_save_vector(piece, "lane-a", &NEW_HASH, &[1.0])
+            .unwrap();
+    }
     let last_used = || -> i64 {
         store
             .with_read(|conn| {
-                conn.query_row("SELECT last_used_at FROM knowhow_vector", [], |row| {
+                conn.query_row("SELECT MIN(last_used_at) FROM knowhow_vector", [], |row| {
                     row.get(0)
                 })
             })
             .unwrap()
     };
+    let both = || {
+        let mut uses = VectorUses::default();
+        uses.add(piece, "lane-a");
+        uses.add(title, "lane-a");
+        uses
+    };
     let saved_at = last_used();
     store
-        .knowhow_mark_used(piece, "lane-a", saved_at + DAY_MS - 1)
+        .knowhow_mark_used(both(), saved_at + DAY_MS - 1)
         .unwrap();
     assert_eq!(
         last_used(),
         saved_at,
         "the save already recorded today's use"
     );
-    store
-        .knowhow_mark_used(piece, "lane-a", saved_at + DAY_MS)
-        .unwrap();
-    assert_eq!(last_used(), saved_at + DAY_MS);
+    // The second row may have been saved a moment later.
+    let next_day = saved_at + DAY_MS + 60_000;
+    store.knowhow_mark_used(both(), next_day).unwrap();
+    assert_eq!(last_used(), next_day);
 }

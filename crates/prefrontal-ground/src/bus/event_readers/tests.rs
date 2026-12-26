@@ -241,9 +241,12 @@ async fn routed_reads_ack_after_success_and_ignore_other_readers() {
             let count = usize::from(suffix != Some("broca"));
             assert_eq!(cursor.settled, [Settlement::Ack(count)]);
             assert_eq!(handler.calls.lock().unwrap().len(), count);
+            // The handler only notes these, so their loops keep their usual pace
+            // until they have really read the source.
+            let only_noted = matches!(key, "aft" | "basal" | "cerebellum" | "consent");
             assert_eq!(
                 readers.cadence.poll_due(key, Duration::from_secs(300)),
-                count == 0
+                count == 0 || only_noted
             );
         }
     }
@@ -783,4 +786,43 @@ async fn handled_event_lengthens_only_its_own_backstop() {
     assert!(!cadence.poll_due("consent", Duration::from_secs(600)));
     tokio::time::advance(Duration::from_secs(300)).await;
     assert!(cadence.poll_due("consent", Duration::from_secs(600)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn hints_for_one_source_are_one_and_a_failed_read_is_repeated_twice() {
+    let cadence = EventCadence::default();
+    let hints = &cadence.late_results;
+    let failed = || Err(ReadFailure::Retry("unavailable".into()));
+    let started = Instant::now();
+    hints.note("aft");
+    hints.note("aft");
+    let hint = hints.next().await;
+    assert_eq!(hint.source, "aft");
+    assert!(futures_util::poll!(std::pin::pin!(hints.next())).is_pending());
+
+    // News that comes in during a read needs a read of its own, at once.
+    hints.note("aft");
+    cadence.settle(hints, hint, failed());
+    let hint = hints.next().await;
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    assert!(cadence.poll_due("aft", Duration::from_secs(300)));
+
+    cadence.settle(hints, hint, failed());
+    let hint = hints.next().await;
+    assert_eq!(started.elapsed(), RETRY_DELAY);
+    cadence.settle(hints, hint, failed());
+    let hint = hints.next().await;
+    assert_eq!(started.elapsed(), RETRY_DELAY * 2);
+    cadence.settle(hints, hint, failed());
+    let third = tokio::time::timeout(RETRY_DELAY * 4, hints.next()).await;
+    assert!(
+        third.is_err(),
+        "the regular pass covers a source that stays silent"
+    );
+    assert!(cadence.poll_due("aft", Duration::from_secs(300)));
+
+    hints.note("aft");
+    let hint = hints.next().await;
+    cadence.settle(hints, hint, Ok(()));
+    assert!(!cadence.poll_due("aft", Duration::from_secs(300)));
 }

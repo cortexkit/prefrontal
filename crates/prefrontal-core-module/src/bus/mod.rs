@@ -7,6 +7,7 @@ mod access_hints;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use ability_access_events::watch as watch_ability_access_hints_for_tests;
+mod agent_binds;
 mod agent_durables;
 pub use prefrontal_base::bus::broca_run_events;
 mod connection_health;
@@ -187,6 +188,7 @@ pub fn check_retention(acct: &str, wake_days: u64) -> Result<(), String> {
     }
     Ok(())
 }
+#[derive(Clone)]
 pub struct BusClient {
     pub connection: NatsConnection,
     pub account: AccountNames,
@@ -627,7 +629,7 @@ async fn serve(
     store: &Arc<AlfonsoCoreStore>,
     manager: &Arc<ManagerRuntime>,
     health: &health::SharedHealth,
-    renewal: Option<(&CredentialRoute, &mut Credential)>,
+    renewal: Option<(&Arc<CredentialRoute>, &mut Credential)>,
 ) -> Result<(), String> {
     let result = ClientSocket
         .monitor(
@@ -649,7 +651,7 @@ async fn serve_connected(
     store: &Arc<AlfonsoCoreStore>,
     manager: &Arc<ManagerRuntime>,
     health: &health::SharedHealth,
-    mut renewal: Option<(&CredentialRoute, &mut Credential)>,
+    mut renewal: Option<(&Arc<CredentialRoute>, &mut Credential)>,
 ) -> Result<(), String> {
     let _entorhinal_watch = entorhinal_changes::spawn(
         bus.connection.clone(),
@@ -830,7 +832,7 @@ async fn serve_connected(
         }
         if let Some((route, c)) = renewal.as_mut() {
             if c.exp - now_ms() / 1000 <= 300 && now_ms() >= next_renew_attempt {
-                match renew_login(*route, c).await {
+                match renew_login(&***route, c).await {
                     Ok(()) => {
                         bus.connection
                             .client()
@@ -892,7 +894,13 @@ async fn serve_connected(
             crate::log_throttle::throttled!(warn, "bus.outbox_prune", error.to_string(); %error, "bus.outbox.prune_retry");
             health.lock().unwrap().last_error = Some(error);
         }
-        outbox.wait_for_service_or_outbox().await;
+        let mut wait = std::pin::pin!(outbox.wait_for_service_or_outbox());
+        loop {
+            tokio::select! {
+                () = &mut wait => break,
+                () = agents.settle_next(bus, manager, health) => {}
+            }
+        }
     }
 }
 

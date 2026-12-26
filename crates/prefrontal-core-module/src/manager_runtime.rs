@@ -5813,23 +5813,6 @@ impl ManagerRuntime {
             // Dropping this task's JoinSet also stops them during shutdown.
             let mut children = tokio::task::JoinSet::new();
             drains_rt.start_beside_drains(&mut children);
-            let generic_late_relay = Arc::clone(&drains_rt.core_ctx.head_tools);
-            let late_ledger = Arc::clone(&drains_rt.cadence_panics);
-            let event_cadence = Arc::clone(&drains_rt.event_cadence);
-            children.spawn(async move {
-                let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    tick.tick().await;
-                    let poll =
-                        generic_late_relay.poll_late_results_with_cadence(Some(&event_cadence));
-                    if let Some(Err(error)) =
-                        late_ledger.run_pass("late_result_poll", poll, now_ms).await
-                    {
-                        eprintln!("[head-tools] late-result poll: {error}");
-                    }
-                }
-            });
             loop {
                 tick.tick().await;
                 drains_rt

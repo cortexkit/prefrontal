@@ -245,6 +245,79 @@ async fn generated_tool_skill_ranks_by_meaning_beside_file_skills() {
 }
 
 #[tokio::test]
+async fn the_first_search_after_a_start_marks_its_vectors_in_one_write_after_the_answer() {
+    let Fixture {
+        scratch,
+        store,
+        fills,
+    } = Fixture::new();
+    let query = "How can I navigate the internet?";
+    let entries = ["tool-browser-use-v1", "tool-computer-use-v1"].map(|id| {
+        let mut entry = skill(id, id);
+        entry.source = "tool".into();
+        entry
+    });
+    let (provider, mut calls) = synapse();
+    let catalog = crate::knowhow::cache::load_with_tools(
+        &store,
+        [],
+        &entries,
+        &provider.identity(),
+        NonZeroUsize::new(4096).unwrap(),
+        |_| None,
+    )
+    .unwrap();
+    assert_eq!(catalog.missing.len(), 4);
+    for piece in catalog.missing {
+        assert!(piece.save_if_current(&store, &[1.0, 0.0]).unwrap());
+    }
+    drop(store);
+    let path = scratch.path().join("store.db");
+    let observer = rusqlite::Connection::open(&path).unwrap();
+    observer
+        .execute("UPDATE knowhow_vector SET last_used_at = 1", [])
+        .unwrap();
+    let marked = || -> i64 {
+        observer
+            .query_row(
+                "SELECT COUNT(*) FROM knowhow_vector WHERE last_used_at > 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+
+    // A new process knows of no use yet.
+    let descriptor =
+        prefrontal_core_store::dev_descriptor("knowhow-ranking-test", path.to_string_lossy());
+    let store = Arc::new(prefrontal_core_store::open_migrated_for_tests(&descriptor).unwrap());
+    let writes = store.writer_access_call_count();
+    let resolver = SearchResolver::new(store.clone(), &fills).with_tool_skills(&entries);
+    let search = resolver.resolve_search(
+        Some(scratch.path()),
+        query,
+        ProviderSettings::Synapse,
+        |_| ready(Ok(provider)),
+        pending(),
+    );
+    tokio::pin!(search);
+    assert!(poll!(search.as_mut()).is_pending());
+    calls.try_recv().unwrap().embedded(query);
+    assert_eq!(store.writer_access_call_count(), writes);
+    assert_eq!(marked(), 0);
+    assert!(matches!(search.await, SearchResolution::Respond(_)));
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while marked() < 4 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the vectors that the search read are marked");
+    assert_eq!(store.writer_access_call_count(), writes + 1);
+}
+
+#[tokio::test]
 async fn user_and_project_opt_outs_do_not_select_read_a_key_or_touch_vectors() {
     let fixture = Fixture::new();
     let applied = AppliedSettings::new();

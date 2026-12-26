@@ -181,8 +181,11 @@ pub(crate) async fn execute(
                     installed.persona_pin(&package.package).cloned()
                 }
                 (HirePlacement::WorkspaceHead(_), Resolved::Catalog(package)) => {
-                    let installed =
-                        catalog::fresh_install(state.manager.persona.catalog_consumer()).await?;
+                    let installed = catalog::fresh_install(
+                        state.manager.persona.catalog_consumer(),
+                        catalog::INSTALL_WAIT,
+                    )
+                    .await?;
                     match catalog::workspace_persona(&installed, package) {
                         Ok(pin) => Some(pin.clone()),
                         Err(error) if error.code == catalog::WORKSPACE_PERSONA_NOT_INSTALLED => {

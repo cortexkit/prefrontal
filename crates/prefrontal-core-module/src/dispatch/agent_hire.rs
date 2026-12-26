@@ -144,8 +144,10 @@ impl HireChecks for LiveChecks<'_> {
 
     async fn fresh_hire_install_read(
         &self,
+        wait: std::time::Duration,
     ) -> Result<std::sync::Arc<prefrontal_base::catalog_install::InstallTarget>, ErrorBody> {
-        prefrontal_base::agent_hire::catalog::fresh_install(self.0.persona.catalog_consumer()).await
+        prefrontal_base::agent_hire::catalog::fresh_install(self.0.persona.catalog_consumer(), wait)
+            .await
     }
 
     fn request_hire_install_read(&self) {

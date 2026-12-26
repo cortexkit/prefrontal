@@ -247,6 +247,13 @@ impl<'a> SearchResolver<'a> {
         if matches!(reply.ranking, RankingOutcome::EmbeddingDimensionsChanged) {
             self.fills.invalidate_openai_dimensions(&provider);
         }
+        // The answer is ready and doesn't wait for this write. After a start it
+        // covers every vector that the search read. A failed one is repeated by
+        // the next search.
+        let (store, used) = (self.store.clone(), catalog.used);
+        tokio::task::spawn_blocking(move || {
+            let _ = store.knowhow_mark_used(used, crate::clock::now_ms());
+        });
         reply
     }
 }

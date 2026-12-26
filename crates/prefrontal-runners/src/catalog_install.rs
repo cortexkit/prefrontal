@@ -18,8 +18,7 @@ use crate::catalog_generation::{
     decode_result, pin_status, CatalogPin, CatalogRefusal, GenerationError, GenerationState,
     PackageKind, PinState, PinnedStatus, ACK_ACTIVATION_OP,
 };
-use crate::catalog_package_persona::{fetch_objects, install, verified_role_package, RoleRefusal};
-use crate::catalog_skill::load_skill;
+use crate::catalog_package_persona::{install, PackageReads, RoleRefusal};
 
 pub use crate::catalog_package_persona::install::{
     revision_capabilities, InstallPersonaFlow, InstalledPersona,
@@ -353,8 +352,7 @@ struct CheckedRoles {
 async fn verify_roles(
     pins: &[CatalogPin],
     present: &BTreeSet<&str>,
-    cache: &BlobCache,
-    wire: &dyn CatalogWire,
+    reads: &PackageReads<'_>,
     already_active: bool,
 ) -> Result<CheckedRoles, CatalogRefusal> {
     let mut by_contract = BTreeMap::new();
@@ -372,8 +370,8 @@ async fn verify_roles(
             error.detail["version"] = json!(pin.version);
             error
         };
-        let (manifest, archive) = fetch_objects(pin, cache, wire).await.map_err(identify)?;
-        let (role, _) = verified_role_package(pin, &manifest, &archive)?;
+        let checked = reads.role(pin).await.map_err(identify)?;
+        let (role, _) = &*checked;
         let (contract, invalid_rule) = match (role.contract(), role.check(None)) {
             (_, Ok(contract)) => (contract, None),
             (
@@ -422,12 +420,9 @@ async fn verify_roles(
 pub(crate) async fn check_roles(
     pins: &[CatalogPin],
     present: &BTreeSet<&str>,
-    cache: &BlobCache,
-    wire: &dyn CatalogWire,
+    reads: &PackageReads<'_>,
 ) -> Result<Vec<String>, CatalogRefusal> {
-    Ok(verify_roles(pins, present, cache, wire, false)
-        .await?
-        .card_lines)
+    Ok(verify_roles(pins, present, reads, false).await?.card_lines)
 }
 
 #[derive(Default)]
@@ -512,14 +507,20 @@ impl InstallRoleConsumer {
         self.reread.notify_one();
     }
 
-    pub(crate) async fn fresh_applied_read(&self) -> Result<Arc<InstallTarget>, CatalogRefusal> {
+    /// Read the install target again and wait until that read was applied. A
+    /// request that comes in while an earlier read is being installed waits for
+    /// that installation, too.
+    pub(crate) async fn fresh_applied_read(
+        &self,
+        wait: Duration,
+    ) -> Result<Arc<InstallTarget>, CatalogRefusal> {
         use std::sync::atomic::Ordering;
 
         let mut applied = self.read_applied.subscribe();
         let ticket = self.read_requested.fetch_add(1, Ordering::SeqCst) + 1;
         self.request_reread();
         let result = tokio::time::timeout(
-            Duration::from_millis(RELAY_TIMEOUT_MS),
+            wait,
             applied.wait_for(|state| {
                 state
                     .as_ref()
@@ -634,7 +635,8 @@ impl InstallRoleConsumer {
                         _ = self.ack_due.notified(), if !pending => continue,
                         _ = tokio::time::sleep(backoff), if pending => {
                             let mut progress = self.progress.lock().await;
-                            self.try_ack(&mut progress, cache, wire).await;
+                            self.try_ack(&mut progress, &PackageReads::new(cache, wire))
+                                .await;
                             backoff = (backoff * 2).min(READ_RETRY_MAX);
                         }
                     }
@@ -743,8 +745,8 @@ impl InstallRoleConsumer {
         self.read_applied
             .send_replace(Some((ticket, Arc::clone(&target))));
         progress.served_flows_pending |= reconcile;
-        self.apply(&target, restricted, &mut progress, cache, wire)
-            .await;
+        let reads = PackageReads::new(cache, wire);
+        self.apply(&target, restricted, &mut progress, &reads).await;
         self.reclaim_retired(&mut progress, cache);
         Ok(target)
     }
@@ -920,8 +922,7 @@ impl InstallRoleConsumer {
         generations: &InstallTarget,
         restricted: bool,
         progress: &mut Progress,
-        cache: &BlobCache,
-        wire: &dyn CatalogWire,
+        reads: &PackageReads<'_>,
     ) {
         // Entorhinal orders ready entries by creation time and generation id.
         let ready = generations.ready.last();
@@ -948,7 +949,7 @@ impl InstallRoleConsumer {
             })
         });
         if published_candidate_blocked || (staged && blocked) {
-            self.fallback(generations, progress, cache, wire).await;
+            self.fallback(generations, progress, reads).await;
         } else if ready.is_none()
             || self.ready_snapshot().is_none_or(|snapshot| {
                 snapshot
@@ -959,14 +960,14 @@ impl InstallRoleConsumer {
         {
             if let Some(active) = &generations.active {
                 if let Err(error) = self
-                    .publish(active, generations, progress, cache, wire, false)
+                    .publish(active, generations, progress, reads, false)
                     .await
                 {
                     progress.log_failure(&active.generation_id, &error);
                     self.record_failure(error);
                 }
             } else if ready.is_none() || blocked {
-                self.publish_empty(generations, progress, cache, wire).await;
+                self.publish_empty(generations, progress, reads).await;
             }
         } else if restricted && !staged {
             if let Some(previous) = self
@@ -975,7 +976,7 @@ impl InstallRoleConsumer {
             {
                 // A candidate can be waiting while the previous projection loses a pin.
                 if let Err(error) = self
-                    .publish(&previous, generations, progress, cache, wire, false)
+                    .publish(&previous, generations, progress, reads, false)
                     .await
                 {
                     progress.log_failure(&previous.generation_id, &error);
@@ -993,7 +994,7 @@ impl InstallRoleConsumer {
         // Publishing the whole projection is the local activation. A failed
         // check never changes it, and acknowledgements never precede it.
         if let Err(error) = self
-            .publish(ready, generations, progress, cache, wire, true)
+            .publish(ready, generations, progress, reads, true)
             .await
         {
             progress.log_failure(&ready.generation_id, &error);
@@ -1004,10 +1005,10 @@ impl InstallRoleConsumer {
             return;
         }
         progress.pending_ack = Some(ready.clone());
-        self.try_ack(progress, cache, wire).await;
+        self.try_ack(progress, reads).await;
     }
 
-    async fn try_ack(&self, progress: &mut Progress, cache: &BlobCache, wire: &dyn CatalogWire) {
+    async fn try_ack(&self, progress: &mut Progress, reads: &PackageReads<'_>) {
         let Some(ready) = progress.pending_ack.take() else {
             return;
         };
@@ -1017,13 +1018,13 @@ impl InstallRoleConsumer {
                 .as_ref()
                 .expect("an ack follows an applied read"),
         );
-        let ack = acknowledge(wire, &ready).await;
+        let ack = acknowledge(reads.wire, &ready).await;
         match ack {
             Ok(()) => progress.acknowledged = Some(ready.generation_id),
             Err(error) if error.code == "activation_blocked" => {
                 progress.rejected.insert(ready.generation_id.clone());
                 progress.log_failure(&ready.generation_id, &error);
-                self.fallback(&target, progress, cache, wire).await;
+                self.fallback(&target, progress, reads).await;
                 self.reread.notify_one();
             }
             // A plugin-only change normally has no acknowledgement row for
@@ -1048,15 +1049,11 @@ impl InstallRoleConsumer {
         &self,
         target: &InstallTarget,
         progress: &mut Progress,
-        cache: &BlobCache,
-        wire: &dyn CatalogWire,
+        reads: &PackageReads<'_>,
     ) {
-        self.publish_empty(target, progress, cache, wire).await;
+        self.publish_empty(target, progress, reads).await;
         if let Some(active) = &target.active {
-            if let Err(error) = self
-                .publish(active, target, progress, cache, wire, false)
-                .await
-            {
+            if let Err(error) = self.publish(active, target, progress, reads, false).await {
                 progress.log_failure(&active.generation_id, &error);
             }
         }
@@ -1066,11 +1063,10 @@ impl InstallRoleConsumer {
         &self,
         target: &InstallTarget,
         progress: &mut Progress,
-        cache: &BlobCache,
-        wire: &dyn CatalogWire,
+        reads: &PackageReads<'_>,
     ) {
         let statuses = statuses(target, &progress.blocks);
-        let skill_placement = place_skills(cache, wire, target, &progress.blocks, &[]).await;
+        let skill_placement = place_skills(reads, target, &progress.blocks, &[]).await;
         if self.ready_snapshot().is_some_and(|current| {
             current.generation_id.is_none()
                 && current.statuses == statuses
@@ -1161,8 +1157,7 @@ impl InstallRoleConsumer {
         generation: &InstallGeneration,
         target: &InstallTarget,
         progress: &mut Progress,
-        cache: &BlobCache,
-        wire: &dyn CatalogWire,
+        reads: &PackageReads<'_>,
         pending: bool,
     ) -> Result<(), CatalogRefusal> {
         let expected_state = if pending {
@@ -1216,7 +1211,7 @@ impl InstallRoleConsumer {
             if pins.iter().any(|pin| pin.kind == PackageKind::Skill)
                 || !current.skill_placement.is_empty()
             {
-                let placement = place_skills(cache, wire, target, &progress.blocks, &pins).await;
+                let placement = place_skills(reads, target, &progress.blocks, &pins).await;
                 if placement != current.skill_placement {
                     skill_placement = Some(placement);
                 }
@@ -1237,12 +1232,12 @@ impl InstallRoleConsumer {
             }
             match pin.kind {
                 PackageKind::Skill => {
-                    let skill = load_skill(pin, cache, wire).await?;
-                    skill_descriptions.insert(pin.name.clone(), skill.summary);
-                    if let Some(title) = skill.title {
-                        skill_titles.insert(pin.name.clone(), title);
+                    let skill = reads.skill(pin).await?;
+                    skill_descriptions.insert(pin.name.clone(), skill.summary.clone());
+                    if let Some(title) = &skill.title {
+                        skill_titles.insert(pin.name.clone(), title.clone());
                     }
-                    if !skill_ids.insert(skill.id) {
+                    if !skill_ids.insert(skill.id.clone()) {
                         return Err(CatalogRefusal::named("id_bound", json!({"name": pin.name})));
                     }
                 }
@@ -1259,14 +1254,9 @@ impl InstallRoleConsumer {
             }
         }
         use crate::persona::catalog::loader::BASE_HEAD_PERSONA;
-        let staged = install::stage(
-            &generation.closure,
-            &unavailable,
-            cache,
-            wire,
-            !pending,
-            |pin| pin.root || pin.name == BASE_HEAD_PERSONA,
-        )
+        let staged = install::stage(&generation.closure, &unavailable, reads, !pending, |pin| {
+            pin.root || pin.name == BASE_HEAD_PERSONA
+        })
         .await?;
         let mut persona_keys = BTreeMap::new();
         let mut personas = BTreeMap::new();
@@ -1287,10 +1277,10 @@ impl InstallRoleConsumer {
                 composition_base = Some(Arc::new(persona));
             }
         }
-        let checked = verify_roles(&pins, &BTreeSet::new(), cache, wire, !pending).await?;
+        let checked = verify_roles(&pins, &BTreeSet::new(), reads, !pending).await?;
         let skill_placement = match skill_placement {
             Some(placement) => placement,
-            None => place_skills(cache, wire, target, &progress.blocks, &pins).await,
+            None => place_skills(reads, target, &progress.blocks, &pins).await,
         };
         let snapshot = InstalledRoles {
             generation_id: Some(generation.generation_id.clone()),
@@ -1342,14 +1332,14 @@ impl InstallRoleConsumer {
 /// Bring the shared skills folder in line with `pins`, for GitHub skills and
 /// skill packages alike.
 async fn place_skills(
-    cache: &BlobCache,
-    wire: &dyn CatalogWire,
+    reads: &PackageReads<'_>,
     target: &InstallTarget,
     blocks: &BTreeMap<String, BlockedCatalogPin>,
     pins: &[CatalogPin],
 ) -> BTreeMap<String, CatalogRefusal> {
     use crate::catalog_github_skill::{notice, Wanted};
 
+    let PackageReads { cache, wire, .. } = *reads;
     let sources = cache.github_skills();
     let wanted: Vec<_> = pins
         .iter()

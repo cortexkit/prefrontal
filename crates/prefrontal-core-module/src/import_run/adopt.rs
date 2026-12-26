@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use prefrontal_base::agent_hire::catalog::fresh_install;
+use prefrontal_base::agent_hire::catalog::{fresh_install, INSTALL_WAIT};
 use prefrontal_base::import_run::{OwnerCall, OwnerRequest};
 use prefrontal_base::persona::catalog::loader::head_persona_package;
 use prefrontal_core_store::{import_run::ImportBinding, runner_head::RunnerHeadBinding};
@@ -162,7 +162,7 @@ impl Clients {
             return false;
         };
         let package = head_persona_package(agent.persona_ref.as_deref());
-        fresh_install(self.runtime.persona.catalog_consumer())
+        fresh_install(self.runtime.persona.catalog_consumer(), INSTALL_WAIT)
             .await
             .is_ok_and(|target| target.locked.iter().any(|pin| pin.name == package))
     }

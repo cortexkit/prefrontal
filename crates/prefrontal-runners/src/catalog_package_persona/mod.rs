@@ -8,6 +8,7 @@ pub mod local;
 mod options;
 mod package;
 pub(crate) mod private;
+mod reads;
 mod references;
 mod refusal;
 pub(crate) use refusal::CAPABILITY_UNSERVED;
@@ -30,10 +31,8 @@ use chain::role_id;
 pub use package::cached_summary;
 pub use package::validate_release_manifest;
 use package::Package;
-pub(crate) use package::{
-    cached_persona_body, cached_role_package, fetch_objects, install_extends,
-    verified_role_package, RoleRefusal,
-};
+pub(crate) use package::{cached_persona_body, cached_role_package, install_extends, RoleRefusal};
+pub(crate) use reads::PackageReads;
 use references::References;
 use refusal::{Reason, Refusal};
 

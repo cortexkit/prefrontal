@@ -19,6 +19,15 @@ use review::{IncompleteEntry, Requester, V2Review};
 /// with a slow line, that takes many seconds.
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(65);
 
+/// How long to wait for a fresh list of the installed packages. The list is
+/// read again only after the installation of the one before it.
+pub const INSTALL_WAIT: Duration = Duration::from_millis(crate::catalog_install::RELAY_TIMEOUT_MS);
+
+/// The same for a person who hires in the app. On a new computer the first hire
+/// often comes while unrelated packages are still being installed, and the
+/// person would have to try again.
+pub const PERSON_INSTALL_WAIT: Duration = Duration::from_secs(30);
+
 pub const WORKSPACE_PERSONA_NOT_INSTALLED: &str = "workspace_head_persona_not_installed";
 
 #[derive(Debug)]
@@ -130,6 +139,7 @@ impl Review {
 
 pub async fn fresh_install(
     catalog: Option<&crate::catalog_consumer::CatalogConsumer>,
+    wait: Duration,
 ) -> Result<std::sync::Arc<crate::catalog_install::InstallTarget>, ErrorBody> {
     let pending = |code| {
         ErrorBody::new(
@@ -139,7 +149,7 @@ pub async fn fresh_install(
     };
     catalog
         .ok_or_else(|| pending("catalog_read_pending".into()))?
-        .fresh_hire_install_read()
+        .fresh_hire_install_read(wait)
         .await
         .map_err(|error| pending(error.code))
 }

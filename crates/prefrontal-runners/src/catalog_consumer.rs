@@ -2,7 +2,7 @@
 use crate::catalog_blob::{BlobCache, CatalogWire};
 use crate::catalog_generation::*;
 use crate::catalog_github_skill::{self as github, WireSource};
-use crate::catalog_package_persona;
+use crate::catalog_package_persona::{self, PackageReads};
 use crate::catalog_skill::{
     checked_publisher, load_skill, mapped_id, render_skill, InstalledSkill,
 };
@@ -263,8 +263,9 @@ impl CatalogConsumer {
 
     pub async fn fresh_hire_install_read(
         &self,
+        wait: Duration,
     ) -> Result<Arc<crate::catalog_install::InstallTarget>, CatalogRefusal> {
-        self.install_roles.fresh_applied_read().await
+        self.install_roles.fresh_applied_read(wait).await
     }
 
     pub fn request_hire_install_read(&self) {
@@ -519,20 +520,14 @@ impl CatalogConsumer {
         } else {
             None
         };
+        let reads = PackageReads::new(&self.cache, self.wire.as_ref());
         let role_lines = if request.agent_id.is_none() {
             let roles = pins
                 .iter()
                 .filter(|pin| pin.kind == PackageKind::Role && (is_present(pin) || is_root(pin)))
                 .cloned()
                 .collect::<Vec<_>>();
-            match crate::catalog_install::check_roles(
-                &roles,
-                &present,
-                &self.cache,
-                self.wire.as_ref(),
-            )
-            .await
-            {
+            match crate::catalog_install::check_roles(&roles, &present, &reads).await {
                 Ok(lines) => lines,
                 Err(refusal) if op == CHECK_OP => {
                     return Ok(json!({"ok": false, "refusals": [{
@@ -638,8 +633,7 @@ impl CatalogConsumer {
             match catalog_package_persona::install::stage(
                 &pins,
                 &BTreeSet::new(),
-                &self.cache,
-                self.wire.as_ref(),
+                &reads,
                 false,
                 is_root,
             )

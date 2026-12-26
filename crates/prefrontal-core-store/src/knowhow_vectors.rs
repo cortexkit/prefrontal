@@ -19,6 +19,16 @@ pub(crate) type UseStamps = std::sync::Mutex<std::collections::HashMap<UseKey, i
 
 const USE_STAMPS_LIMIT: usize = 4096;
 
+/// The stored vectors that one search read. They are marked as used together.
+#[derive(Default)]
+pub struct VectorUses(Vec<UseKey>);
+
+impl VectorUses {
+    pub fn add(&mut self, piece: Piece<'_>, model_identity: &str) {
+        self.0.push(use_key(piece, model_identity));
+    }
+}
+
 prefrontal_core::held_bytes!(none: PieceKind);
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -123,39 +133,47 @@ impl AlfonsoCoreStore {
         Ok(())
     }
 
-    /// Record that a stored vector was used, at most once a day per row while
-    /// this process runs, so a vector still in use is never swept.
-    pub fn knowhow_mark_used(
-        &self,
-        piece: Piece<'_>,
-        model_identity: &str,
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        let key = use_key(piece, model_identity);
-        if self
-            .knowhow_use_stamps
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .get(&key)
-            .is_some_and(|stamped| now.saturating_sub(*stamped) < DAY_MS)
+    /// Record in one transaction that these stored vectors were used, at most
+    /// once a day per row while this process runs, so a vector still in use is
+    /// never swept.
+    pub fn knowhow_mark_used(&self, uses: VectorUses, now: i64) -> Result<(), CoreStoreError> {
+        let mut due = uses.0;
         {
+            let stamps = self
+                .knowhow_use_stamps
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            due.retain(|key| {
+                stamps
+                    .get(key)
+                    .is_none_or(|stamped| now.saturating_sub(*stamped) >= DAY_MS)
+            });
+        }
+        if due.is_empty() {
             return Ok(());
         }
         self.with_conn(|conn| {
-            conn.prepare_cached(
-                "UPDATE knowhow_vector SET last_used_at = ?5
-                 WHERE directory = ?1 AND skill_id = ?2 AND piece_kind = ?3 AND model_identity = ?4",
-            )?
-            .execute(params![
-                directory_key(piece.directory),
-                piece.skill_id,
-                piece.kind.as_str(),
-                model_identity,
-                now,
-            ])?;
-            Ok(())
+            let tx = conn.unchecked_transaction()?;
+            {
+                let mut mark = tx.prepare_cached(
+                    "UPDATE knowhow_vector SET last_used_at = ?5
+                     WHERE directory = ?1 AND skill_id = ?2 AND piece_kind = ?3 AND model_identity = ?4",
+                )?;
+                for (directory, skill_id, kind, model_identity) in &due {
+                    mark.execute(params![
+                        directory,
+                        skill_id,
+                        kind.as_str(),
+                        model_identity,
+                        now,
+                    ])?;
+                }
+            }
+            tx.commit()
         })?;
-        self.remember_knowhow_use(key, now);
+        for key in due {
+            self.remember_knowhow_use(key, now);
+        }
         Ok(())
     }
 

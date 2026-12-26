@@ -759,3 +759,52 @@ async fn same_version_material_is_retained_until_the_applied_plan_releases_it() 
     assert!(cache.read(&old.archive_sha256).unwrap().is_none());
     assert!(cache.read(&new.archive_sha256).unwrap().is_some());
 }
+
+#[tokio::test]
+async fn one_install_run_reads_and_checks_each_package_once() {
+    use crate::catalog_blob::CACHE_READ_ATTEMPTS;
+
+    let root = ScratchDir::new("catalog-one-read-per-package");
+    let install = Arc::new(InstallRoleConsumer::default());
+    let cache = BlobCache::new(root.path().join("blobs"));
+    let mut wire = Wire {
+        consumer: Some(install.clone()),
+        ..Wire::default()
+    };
+    let mut worker = wire.package("@example/worker", "1.0.0", b"Worker text.");
+    worker.root = true;
+    let delegates = json!({(CONTRACT): worker.name});
+    let base = persona(
+        &mut wire,
+        "@example/base",
+        json!({"delegates_to": delegates}),
+        json!({"@example/worker": "^1"}),
+        b"Base text.",
+    );
+    let derived = persona(
+        &mut wire,
+        "@example/derived",
+        json!({"extends": base.name, "delegates_to": delegates}),
+        json!({"@example/base": "^1", "@example/worker": "^1"}),
+        b"Derived text.",
+    );
+    let added = persona(&mut wire, "@example/added", json!({}), json!({}), b"Added.");
+    let active = [worker.clone(), base.clone(), derived.clone()];
+    let ready = [worker.clone(), base, derived.clone(), added.clone()];
+    wire.answer(
+        generation("active", "active", &active),
+        vec![generation("ready", "ready", &ready)],
+    );
+
+    CACHE_READ_ATTEMPTS.set(0);
+    install.refresh(&cache, &wire).await.unwrap();
+
+    let installed = install.active();
+    assert_eq!(installed.generation_id(), Some("ready"));
+    assert!(installed.persona(&derived.name).is_some());
+    assert!(installed.persona(&added.name).is_some());
+    assert_eq!(installed.role(CONTRACT), Some(&worker));
+    // A manifest and an archive of four packages, although the role belongs to
+    // two personas and to the installed roles, and both generations hold it.
+    assert_eq!(CACHE_READ_ATTEMPTS.get(), 8);
+}

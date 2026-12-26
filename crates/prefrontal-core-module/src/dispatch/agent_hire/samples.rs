@@ -493,6 +493,7 @@ impl HireChecks for Checks<'_> {
 
     async fn fresh_hire_install_read(
         &self,
+        _: std::time::Duration,
     ) -> Result<Arc<prefrontal_base::catalog_install::InstallTarget>, ErrorBody> {
         self.fixture
             .manager()

@@ -120,40 +120,68 @@ pub(crate) fn cached_role_package(
     .0)
 }
 
-pub(crate) async fn fetch_objects(
-    pin: &CatalogPin,
-    cache: &BlobCache,
-    wire: &dyn CatalogWire,
-) -> Result<(Vec<u8>, Vec<u8>), CatalogRefusal> {
-    let manifest = cache.fetch(wire, &pin.manifest_sha256).await?;
-    let archive = cache.fetch(wire, &pin.archive_sha256).await?;
-    Ok((manifest, archive))
-}
-
 pub(super) fn validate_install_package<'a>(
     pin: &'a CatalogPin,
     manifest_bytes: &[u8],
     archive: &[u8],
 ) -> Result<Package<'a>, CatalogRefusal> {
-    if pin.kind == PackageKind::Role {
-        let (role, forked_from) = verified_role_package(pin, manifest_bytes, archive)?;
-        return Ok(Package {
+    let content = if pin.kind == PackageKind::Role {
+        role_content(&verified_role_package(pin, manifest_bytes, archive)?)
+    } else {
+        persona_content(pin, manifest_bytes, archive)?
+    };
+    Ok(content.into_package(pin))
+}
+
+/// What a package says, without the pin that an install set names it with.
+#[derive(Clone)]
+pub(super) struct Content {
+    summary: String,
+    title: Option<String>,
+    body: Value,
+    prompt_bytes: Arc<[u8]>,
+    lists: Lists,
+    forked_from: Option<ForkedFrom>,
+    requires: BTreeMap<String, String>,
+}
+
+impl Content {
+    pub(super) fn into_package(self, pin: &CatalogPin) -> Package<'_> {
+        Package {
             pin,
-            summary: role.summary,
-            title: None,
-            body: Value::Null,
-            prompt_bytes: Arc::from(role.prompt),
-            lists: Lists::default(),
-            forked_from,
-            requires: BTreeMap::new(),
-        });
+            summary: self.summary,
+            title: self.title,
+            body: self.body,
+            prompt_bytes: self.prompt_bytes,
+            lists: self.lists,
+            forked_from: self.forked_from,
+            requires: self.requires,
+        }
     }
+}
+
+pub(super) fn role_content((role, forked_from): &CheckedRole) -> Content {
+    Content {
+        summary: role.summary.clone(),
+        title: None,
+        body: Value::Null,
+        prompt_bytes: Arc::from(role.prompt.as_slice()),
+        lists: Lists::default(),
+        forked_from: forked_from.clone(),
+        requires: BTreeMap::new(),
+    }
+}
+
+pub(super) fn persona_content(
+    pin: &CatalogPin,
+    manifest_bytes: &[u8],
+    archive: &[u8],
+) -> Result<Content, CatalogRefusal> {
     let (manifest, forked_from) = read_manifest(pin, PackageKind::Persona, manifest_bytes)?;
     let lists = body::install_persona(&manifest.body, &manifest.requires.packages)
         .map_err(|field| refuse(pin, "manifest_invalid", &field))?;
     let prompt = package_prompt(pin, &manifest, manifest_bytes, archive)?;
-    Ok(Package {
-        pin,
+    Ok(Content {
         summary: manifest.summary,
         title: manifest
             .title
@@ -167,6 +195,9 @@ pub(super) fn validate_install_package<'a>(
         requires: manifest.requires.packages,
     })
 }
+
+/// A verified role, and the package it was forked from.
+pub(crate) type CheckedRole = (VerifiedRole, Option<ForkedFrom>);
 
 pub(crate) struct VerifiedRole {
     pub(crate) summary: String,
@@ -271,11 +302,11 @@ impl VerifiedRole {
     }
 }
 
-pub(crate) fn verified_role_package(
+pub(super) fn verified_role_package(
     pin: &CatalogPin,
     manifest_bytes: &[u8],
     archive: &[u8],
-) -> Result<(VerifiedRole, Option<ForkedFrom>), CatalogRefusal> {
+) -> Result<CheckedRole, CatalogRefusal> {
     let (manifest, forked_from) = read_manifest(pin, PackageKind::Role, manifest_bytes)?;
     let (implements, capabilities) = body::role(&manifest.body, &manifest.requires.packages)
         .map_err(|field| refuse(pin, "manifest_invalid", &field))?;

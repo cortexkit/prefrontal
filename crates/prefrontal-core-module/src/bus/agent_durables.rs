@@ -2,8 +2,9 @@
 //! registry identities and binds existing cursors, never creating production
 //! consumers with its own credential. Deletion always fails closed on effect
 //! census errors; a missing registry identity is not terminal evidence.
-use super::{health, AbortOnDrop, BusClient, CredentialRoute};
+use super::{agent_binds::Binds, health, now_ms, AbortOnDrop, BusClient, CredentialRoute};
 use crate::manager_runtime::ManagerRuntime;
+use cortexkit_bus_nats::NatsStreamCursor;
 use cortexkit_bus_trait::DurableOwner;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -178,12 +179,22 @@ async fn retire_agent(
     Ok(true)
 }
 
+/// The bound WAKE and PEER cursors of one agent.
+type AgentReaders = (NatsStreamCursor, NatsStreamCursor);
+
 #[derive(Default)]
 pub(super) struct AgentConsumers {
     tasks: HashMap<String, AbortOnDrop<String>>,
     peer_tasks: HashMap<String, AbortOnDrop<String>>,
+    /// Binds under way. Their agents may still have older consumers in `tasks`.
+    binds: Binds<AgentReaders>,
+    /// Served agents whose durables ck-bus no longer listed.
+    rebind: HashSet<String>,
     residence: HashMap<String, String>,
     next_reconcile: i64,
+    inventory: Option<Inventory>,
+    /// Problems of the last inventory, until the next pass reports them.
+    inventory_failures: Vec<String>,
     /// Terminal agents whose durables ck-bus has confirmed deleted on this
     /// connection. Later reconciles skip them instead of repeating the effect
     /// census and delete for every agent that ever ended. The set is lost on
@@ -192,6 +203,29 @@ pub(super) struct AgentConsumers {
     /// Agents whose durables last failed to bind or whose reader ended, and
     /// when to try again.
     bind_retry: BindBackoff,
+}
+
+/// A reconcile pass under way. It is several calls to ck-bus, more after a
+/// reconnect, and nothing else waits for them.
+struct Inventory {
+    /// Also returns the agents known to be retired.
+    pass: AbortOnDrop<(Reconciled, HashSet<String>)>,
+    /// Agents that were served when the pass began and weren't bound since. Only
+    /// about these can the listing say that a durable is gone: another one may
+    /// have been created after ck-bus wrote the listing.
+    served: HashSet<String>,
+}
+
+/// Wait for the pass under way, or forever without one.
+async fn inventory_done(
+    inventory: &mut Option<Inventory>,
+) -> Result<(Reconciled, HashSet<String>), String> {
+    match inventory {
+        Some(inventory) => (&mut inventory.pass.0)
+            .await
+            .map_err(|error| error.to_string()),
+        None => std::future::pending().await,
+    }
 }
 
 /// Per-agent backoff for failed durable binds. The bind step runs every
@@ -265,6 +299,92 @@ async fn end_reason(
     })
 }
 
+/// Ask ck-bus for its durable inventory and retire terminal agents' durables,
+/// except those in `retired`, where the ones that ck-bus now confirms are added.
+/// Each problem is confined to its own row or agent: a bad list row, a failed
+/// census or a failed delete never stops the other agents' cleanup.
+async fn reconcile_durables(
+    admin: &impl DurableAdmin,
+    wake_stream: &str,
+    effect_stream: &str,
+    terminal: &[String],
+    retired: &mut HashSet<String>,
+) -> Reconciled {
+    let mut failures = Vec::new();
+    let (known, lag) = match list_inventory(admin, wake_stream).await {
+        Ok((known, lag)) => (Some(known), Some(lag)),
+        Err(error) => {
+            crate::log_throttle::throttled!(warn, "bus.agent_durable_list", error.to_string(); error, "bus.agent_durable.list_failed");
+            failures.push(format!("ckbus durable list: {error}"));
+            (None, None)
+        }
+    };
+    for agent in terminal {
+        if retired.contains(agent) {
+            continue;
+        }
+        // Terminal store rows authorize lifecycle cleanup; absence never
+        // does. Any pending or error reply postpones deletion.
+        match retire_agent(admin, agent, effect_stream).await {
+            Ok(true) => {
+                retired.insert(agent.clone());
+            }
+            Ok(false) => {}
+            Err(error) => {
+                crate::log_throttle::throttled!(warn, "bus.agent_durable_delete", format!("{agent} {error}"); agent, error, "bus.agent_durable.delete_deferred")
+            }
+        }
+    }
+    // An agent that is no longer terminal (or no longer in the registry)
+    // must be checked again if it ever ends.
+    retired.retain(|id| terminal.contains(id));
+    Reconciled {
+        known,
+        lag,
+        failures,
+    }
+}
+
+/// Have ck-bus create or confirm one agent's durables, then open its cursors.
+async fn bind_readers(
+    bus: BusClient,
+    route: Option<Arc<CredentialRoute>>,
+    id: String,
+) -> Result<AgentReaders, String> {
+    if let Some(route) = route {
+        let reply: BindReply = decode(
+            route
+                .call("ckbus.agent_durable_bind", json!({"agent_id":id}))
+                .await?,
+        )?;
+        let durable =
+            cortexkit_bus_naming::AccountNames::consumer_name(&id).map_err(|e| e.to_string())?;
+        if reply.agent_id != id
+            || reply.durables.len() != 3
+            || reply
+                .durables
+                .iter()
+                .any(|row| row.durable != durable || row.filter_subject.is_empty())
+        {
+            return Err("ckbus bind identity mismatch".into());
+        }
+        for row in reply.durables {
+            tracing::debug!(
+                stream = row.stream,
+                created = row.created,
+                "bus.agent_durable.bound"
+            );
+        }
+    } else {
+        #[cfg(debug_assertions)]
+        provision_test_agent(&bus, &id).await?;
+    }
+    let streams = bus.account.streams();
+    let wake = bus.bind(&streams.wake, DurableOwner::Agent(&id)).await?;
+    let peer = bus.bind(&streams.peer, DurableOwner::Agent(&id)).await?;
+    Ok((wake, peer))
+}
+
 impl AgentConsumers {
     /// Forget the agent's readers that ended, write down why, and hold back the
     /// next bind like after one that failed.
@@ -282,63 +402,17 @@ impl AgentConsumers {
         }
     }
 
-    /// Ask ck-bus for its durable inventory and retire terminal agents'
-    /// durables. Each problem is confined to its own row or agent: a bad list
-    /// row, a failed census or a failed delete never stops the other agents'
-    /// cleanup or the bind step that follows.
-    async fn reconcile<'a>(
-        &mut self,
-        admin: &impl DurableAdmin,
-        wake_stream: &str,
-        effect_stream: &str,
-        terminal: impl IntoIterator<Item = &'a str>,
-    ) -> Reconciled {
-        let mut failures = Vec::new();
-        let (known, lag) = match list_inventory(admin, wake_stream).await {
-            Ok((known, lag)) => (Some(known), Some(lag)),
-            Err(error) => {
-                crate::log_throttle::throttled!(warn, "bus.agent_durable_list", error.to_string(); error, "bus.agent_durable.list_failed");
-                failures.push(format!("ckbus durable list: {error}"));
-                (None, None)
-            }
-        };
-        let mut terminal_now = HashSet::new();
-        for agent in terminal {
-            terminal_now.insert(agent);
-            if self.retired.contains(agent) {
-                continue;
-            }
-            // Terminal store rows authorize lifecycle cleanup; absence never
-            // does. Any pending or error reply postpones deletion.
-            match retire_agent(admin, agent, effect_stream).await {
-                Ok(true) => {
-                    self.retired.insert(agent.to_owned());
-                }
-                Ok(false) => {}
-                Err(error) => {
-                    crate::log_throttle::throttled!(warn, "bus.agent_durable_delete", format!("{agent} {error}"); agent, error, "bus.agent_durable.delete_deferred")
-                }
-            }
-        }
-        // An agent that is no longer terminal (or no longer in the registry)
-        // must be checked again if it ever ends.
-        self.retired.retain(|id| terminal_now.contains(id.as_str()));
-        Reconciled {
-            known,
-            lag,
-            failures,
-        }
-    }
-
+    /// Bring the consumers in line with the registry. The calls to ck-bus and the
+    /// binds are only started here; [`Self::settle_next`] takes their results.
     pub(super) async fn refresh(
         &mut self,
         bus: &BusClient,
         manager: &Arc<ManagerRuntime>,
-        route: Option<&CredentialRoute>,
+        route: Option<&Arc<CredentialRoute>>,
         health: &health::SharedHealth,
         now: i64,
     ) -> Result<(), String> {
-        let reconcile = now >= self.next_reconcile;
+        let reconcile = now >= self.next_reconcile && self.inventory.is_none();
         // Only a reconcile with the management route touches terminal agents,
         // so the other one-second ticks use only the live registry snapshot.
         let include_gone = reconcile && route.is_some();
@@ -382,29 +456,36 @@ impl AgentConsumers {
             manager.forget_wake_replan(&id);
         }
         self.bind_retry.retain(&live);
-        let mut known = None;
-        let mut failures = Vec::new();
+        self.rebind.retain(|id| live.contains(id));
+        let stopped = self.binds.retain(&live);
         if reconcile {
             self.next_reconcile = now.saturating_add(30_000);
             if let Some(route) = route {
-                let streams = bus.account.streams();
-                // Collected first: an iterator adaptor's closure held across
-                // the awaits below would make this future fail to be `Send`.
-                let terminal: Vec<&str> = agents
+                // ck-bus may still be working on a bind that was stopped just
+                // now, so those durables are deleted by the next pass.
+                let terminal = agents
                     .iter()
-                    .filter(|a| a.terminal.is_some())
-                    .map(|a| a.agent_id.as_str())
+                    .filter(|a| a.terminal.is_some() && !stopped.contains(&a.agent_id))
+                    .map(|a| a.agent_id.clone())
+                    .collect::<Vec<_>>();
+                let served = live
+                    .iter()
+                    .filter(|id| self.serves(id) && !self.binds.contains(id))
+                    .cloned()
                     .collect();
-                let pass = self
-                    .reconcile(route, &streams.wake, &streams.effect, terminal)
-                    .await;
-                if let Some(lag) = pass.lag {
-                    health.lock().unwrap().consumer_lag = lag;
-                }
-                known = pass.known;
-                failures.extend(pass.failures);
+                let route = Arc::clone(route);
+                let streams = bus.account.streams();
+                let (wake, effect) = (streams.wake.clone(), streams.effect.clone());
+                let mut retired = std::mem::take(&mut self.retired);
+                let pass = AbortOnDrop(tokio::spawn(async move {
+                    let pass =
+                        reconcile_durables(&*route, &wake, &effect, &terminal, &mut retired).await;
+                    (pass, retired)
+                }));
+                self.inventory = Some(Inventory { pass, served });
             }
         }
+        let mut failures = std::mem::take(&mut self.inventory_failures);
         for agent in agents.iter().filter(|a| a.terminal.is_none()) {
             let id = &agent.agent_id;
             if let Err(error) = super::tokens::validate_agent(id) {
@@ -417,93 +498,104 @@ impl AgentConsumers {
             }
             self.residence.insert(id.clone(), identity);
             self.note_ended_readers(id, now).await;
-            if self.tasks.contains_key(id)
-                && self.peer_tasks.contains_key(id)
-                && (!reconcile
-                    || route.is_none()
-                    || known.as_ref().is_none_or(|known| known.contains(id)))
-            {
+            let served = self.serves(id) && !self.rebind.contains(id);
+            if served {
                 self.bind_retry.running(id, now);
+            }
+            if served || self.binds.contains(id) {
                 continue;
             }
             if let Some(error) = self.bind_retry.waiting(id, now) {
                 failures.push(format!("{id}: {error}"));
                 continue;
             }
-            let bind = async {
-                if let Some(route) = route {
-                    let reply: BindReply = decode(
-                        route
-                            .call("ckbus.agent_durable_bind", json!({"agent_id":id}))
-                            .await?,
-                    )?;
-                    let durable = cortexkit_bus_naming::AccountNames::consumer_name(id)
-                        .map_err(|e| e.to_string())?;
-                    if reply.agent_id != *id
-                        || reply.durables.len() != 3
-                        || reply
-                            .durables
-                            .iter()
-                            .any(|row| row.durable != durable || row.filter_subject.is_empty())
-                    {
-                        return Err("ckbus bind identity mismatch".into());
-                    }
-                    for row in reply.durables {
-                        tracing::debug!(
-                            stream = row.stream,
-                            created = row.created,
-                            "bus.agent_durable.bound"
-                        );
-                    }
-                } else {
-                    #[cfg(debug_assertions)]
-                    provision_test_agent(bus, id).await?;
-                }
-                let wake = bus
-                    .bind(&bus.account.streams().wake, DurableOwner::Agent(id))
-                    .await?;
-                let peer = bus
-                    .bind(&bus.account.streams().peer, DurableOwner::Agent(id))
-                    .await?;
-                Ok::<_, String>((wake, peer))
-            }
-            .await;
-            match bind {
-                Ok((cursor, peer)) => {
-                    self.tasks.insert(
-                        id.clone(),
-                        AbortOnDrop(tokio::spawn(super::wake_consumer::run(
-                            manager.clone(),
-                            id.clone(),
-                            bus.account.clone(),
-                            cursor,
-                        ))),
-                    );
-                    self.peer_tasks.insert(
-                        id.clone(),
-                        AbortOnDrop(tokio::spawn(super::peer_consumer::run(
-                            manager.clone(),
-                            id.clone(),
-                            bus.account.clone(),
-                            peer,
-                        ))),
-                    );
-                }
-                Err(error) => {
-                    failures.push(format!("{id}: {error}"));
-                    self.bind_retry.failed(id, now, error);
-                }
-            }
+            self.rebind.remove(id);
+            self.binds
+                .start(id, bind_readers(bus.clone(), route.cloned(), id.clone()));
         }
-        if failures.is_empty() {
-            health.lock().unwrap().wake_consumer_up();
-        } else {
+        if !failures.is_empty() {
             health
                 .lock()
                 .unwrap()
                 .wake_consumer_down(now, failures.join("; "));
+        } else if live.iter().all(|id| self.serves(id)) {
+            // Until the first binds have ended, the state of before stays.
+            health.lock().unwrap().wake_consumer_up();
         }
         Ok(())
+    }
+
+    /// Whether both of the agent's consumers were started.
+    fn serves(&self, id: &str) -> bool {
+        self.tasks.contains_key(id) && self.peer_tasks.contains_key(id)
+    }
+
+    /// Take the next result of what [`Self::refresh`] started. Waits forever
+    /// while nothing is under way. Dropping the future loses no result.
+    pub(super) async fn settle_next(
+        &mut self,
+        bus: &BusClient,
+        manager: &Arc<ManagerRuntime>,
+        health: &health::SharedHealth,
+    ) {
+        tokio::select! {
+            (id, bound) = self.binds.next() => match bound {
+                Ok((wake, peer)) => self.install(bus, manager, id, wake, peer),
+                Err(error) => self.bind_retry.failed(&id, now_ms(), error),
+            },
+            done = inventory_done(&mut self.inventory) => {
+                let served = self.inventory.take().map(|inventory| inventory.served);
+                let (pass, retired) = match done {
+                    Ok(done) => done,
+                    Err(error) => {
+                        self.inventory_failures.push(format!("ckbus durable list: {error}"));
+                        return;
+                    }
+                };
+                self.retired = retired;
+                self.inventory_failures = pass.failures;
+                if let Some(lag) = pass.lag {
+                    health.lock().unwrap().consumer_lag = lag;
+                }
+                if let Some(known) = pass.known {
+                    let missing = served.into_iter().flatten().filter(|id| !known.contains(id));
+                    self.rebind.extend(missing);
+                }
+            }
+        }
+    }
+
+    /// Start the consumers of an agent whose cursors were bound. They replace
+    /// older ones.
+    fn install(
+        &mut self,
+        bus: &BusClient,
+        manager: &Arc<ManagerRuntime>,
+        id: String,
+        wake: NatsStreamCursor,
+        peer: NatsStreamCursor,
+    ) {
+        if let Some(inventory) = &mut self.inventory {
+            inventory.served.remove(&id);
+        }
+        self.tasks.insert(
+            id.clone(),
+            AbortOnDrop(tokio::spawn(super::wake_consumer::run(
+                manager.clone(),
+                id.clone(),
+                bus.account.clone(),
+                wake,
+            ))),
+        );
+        self.peer_tasks.insert(
+            id.clone(),
+            AbortOnDrop(tokio::spawn(super::peer_consumer::run(
+                manager.clone(),
+                id,
+                bus.account.clone(),
+                peer,
+            ))),
+        );
     }
 }
 
@@ -765,6 +857,15 @@ mod tests {
         Ok(value)
     }
 
+    async fn reconcile(
+        bus: &ScriptedBus,
+        terminal: &[&str],
+        retired: &mut HashSet<String>,
+    ) -> Reconciled {
+        let terminal: Vec<_> = terminal.iter().map(|id| (*id).to_owned()).collect();
+        reconcile_durables(bus, WAKE, EFFECT, &terminal, retired).await
+    }
+
     fn listed(agent: &str, durable: &str, pending: u64) -> Value {
         json!({"agent_id":agent,"stream":WAKE,"durable":durable,"pending":pending,
             "filter_subject":format!("ck.box_test.wake.{agent}.fire")})
@@ -789,16 +890,14 @@ mod tests {
         bus.delete
             .insert("agent_unreachable".into(), Err("route timeout".into()));
         bus.delete.insert("agent_ok".into(), deleted("agent_ok"));
-        let mut consumers = AgentConsumers::default();
+        let mut retired = HashSet::new();
 
-        let pass = consumers
-            .reconcile(
-                &bus,
-                WAKE,
-                EFFECT,
-                ["agent_mismatch", "agent_unreachable", "agent_ok"],
-            )
-            .await;
+        let pass = reconcile(
+            &bus,
+            &["agent_mismatch", "agent_unreachable", "agent_ok"],
+            &mut retired,
+        )
+        .await;
 
         assert_eq!(
             pass.known,
@@ -814,7 +913,7 @@ mod tests {
             bus.calls("ckbus.agent_durable_delete"),
             ["agent_mismatch", "agent_unreachable", "agent_ok"]
         );
-        assert_eq!(consumers.retired, HashSet::from(["agent_ok".to_owned()]));
+        assert_eq!(retired, HashSet::from(["agent_ok".to_owned()]));
     }
 
     #[tokio::test]
@@ -825,9 +924,8 @@ mod tests {
         };
         bus.census.insert("agent_ok".into(), census("agent_ok", 0));
         bus.delete.insert("agent_ok".into(), deleted("agent_ok"));
-        let mut consumers = AgentConsumers::default();
 
-        let pass = consumers.reconcile(&bus, WAKE, EFFECT, ["agent_ok"]).await;
+        let pass = reconcile(&bus, &["agent_ok"], &mut HashSet::new()).await;
 
         // Without an inventory, absence proves nothing: running consumers stay.
         assert_eq!(pass.known, None);
@@ -849,12 +947,10 @@ mod tests {
         // Effect work still pending keeps an agent under census.
         bus.census
             .insert("agent_busy".into(), census("agent_busy", 1));
-        let mut consumers = AgentConsumers::default();
+        let mut retired = HashSet::new();
 
         for _ in 0..3 {
-            consumers
-                .reconcile(&bus, WAKE, EFFECT, ["agent_done", "agent_busy"])
-                .await;
+            reconcile(&bus, &["agent_done", "agent_busy"], &mut retired).await;
         }
 
         assert_eq!(
@@ -865,12 +961,8 @@ mod tests {
 
         // Once an agent leaves the terminal set it is forgotten, so it is
         // checked again if it ever ends a second time.
-        consumers
-            .reconcile(&bus, WAKE, EFFECT, ["agent_busy"])
-            .await;
-        consumers
-            .reconcile(&bus, WAKE, EFFECT, ["agent_done"])
-            .await;
+        reconcile(&bus, &["agent_busy"], &mut retired).await;
+        reconcile(&bus, &["agent_done"], &mut retired).await;
         assert_eq!(
             bus.calls("ckbus.agent_durable_delete"),
             ["agent_done", "agent_done"]

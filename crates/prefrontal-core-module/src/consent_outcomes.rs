@@ -1065,6 +1065,45 @@ mod recovery_tests {
     }
 
     #[tokio::test]
+    async fn a_card_event_is_confirmed_while_the_feed_is_still_being_read() {
+        use crate::bus::event_readers::EventReader;
+        use futures_util::FutureExt;
+
+        async fn calls_reach(wire: &Wire, count: usize) -> bool {
+            for _ in 0..500 {
+                if wire.calls.lock().unwrap().len() >= count {
+                    return true;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            false
+        }
+
+        let (_dir, mut rt, _) = crate::consent_test_support::runtime();
+        let wire = Arc::new(Wire::default());
+        let (release, hold) = tokio::sync::oneshot::channel();
+        *wire.hold_next_call.lock().unwrap() = Some(hold);
+        Arc::get_mut(&mut rt)
+            .unwrap()
+            .set_consent_transport(wire.clone());
+        let backstop = std::time::Duration::from_secs(600);
+
+        for _ in 0..2 {
+            assert_eq!(rt.card_settled().now_or_never(), Some(Ok(())));
+        }
+        let reader = tokio::spawn(Arc::clone(&rt).serve_settled_cards());
+        assert!(calls_reach(&wire, 1).await);
+        // The provider holds its answer, and the next event is confirmed anyway.
+        assert_eq!(rt.card_settled().now_or_never(), Some(Ok(())));
+        assert!(rt.event_cadence.backstop_due("consent", backstop));
+
+        release.send(()).unwrap();
+        assert!(calls_reach(&wire, 2).await);
+        assert!(!rt.event_cadence.backstop_due("consent", backstop));
+        reader.abort();
+    }
+
+    #[tokio::test]
     async fn card_event_commits_outcomes_without_polling_install_answers() {
         let (_dir, mut rt, _) = crate::consent_test_support::runtime();
         let wire = Arc::new(Wire::default());

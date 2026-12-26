@@ -737,7 +737,7 @@ async fn catalog_install_checks_role_contracts_in_refusal_order() {
         (&b"Prompt"[..], "role_contract_unknown", "body.implements"),
     ] {
         let pin = wire.role(name, "1.1.0", prompt, unknown, &[]);
-        let err = check_roles(&[pin], &BTreeSet::new(), &cache, &wire)
+        let err = check_roles(&[pin], &BTreeSet::new(), &PackageReads::new(&cache, &wire))
             .await
             .unwrap_err();
         assert_eq!(err.code, code);
@@ -780,7 +780,7 @@ async fn catalog_install_checks_role_contracts_in_refusal_order() {
     ] {
         for tags in refused_lists {
             let pin = wire.role(name, "1.2.0", b"Prompt", id, tags);
-            let err = check_roles(&[pin], &BTreeSet::new(), &cache, &wire)
+            let err = check_roles(&[pin], &BTreeSet::new(), &PackageReads::new(&cache, &wire))
                 .await
                 .unwrap_err();
             assert_eq!(err.code, "role_capability_refused", "{id} {tags:?}");
@@ -795,7 +795,7 @@ async fn catalog_install_checks_role_contracts_in_refusal_order() {
         }
         let pin = wire.role(name, "1.3.0", b"Prompt", id, allowed);
         assert!(
-            check_roles(&[pin], &BTreeSet::new(), &cache, &wire)
+            check_roles(&[pin], &BTreeSet::new(), &PackageReads::new(&cache, &wire))
                 .await
                 .is_ok(),
             "{id}"
@@ -882,9 +882,13 @@ async fn catalog_install_refuses_two_defaults_for_one_contract() {
     let mut wire = Wire::default();
     let first = wire.package("@cortexkit/first", "1.0.0", b"First");
     let second = wire.package("@cortexkit/second", "2.0.0", b"Second");
-    let err = check_roles(&[first, second], &BTreeSet::new(), &cache, &wire)
-        .await
-        .unwrap_err();
+    let err = check_roles(
+        &[first, second],
+        &BTreeSet::new(),
+        &PackageReads::new(&cache, &wire),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(err.code, "role_default_ambiguous");
     assert_eq!(
         err.message,
@@ -1330,7 +1334,7 @@ async fn catalog_install_reconciles_served_generation_on_change_or_owed_read() {
     let initial = (*selections.borrow(), store.catalog_projection_version().1);
     let mut writers = store.writer_access_call_count();
 
-    let mut fresh = Box::pin(consumer.fresh_applied_read());
+    let mut fresh = Box::pin(consumer.fresh_applied_read(Duration::from_secs(4)));
     assert!(poll!(&mut fresh).is_pending());
     let read = consumer.refresh(&cache, &wire).await.unwrap();
     assert!(Arc::ptr_eq(&read, &fresh.await.unwrap()));
