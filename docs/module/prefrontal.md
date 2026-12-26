@@ -74,7 +74,7 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 - Prefrontal can't read the details of worker processes, so stall notices carry less evidence.
 - Whether you are at the computer when an ask's waiting time runs out comes from Alfonso, as on Linux.
 
-**Shared rooms across computers.** Once your computers are in one account, the rooms you make are shared by all of them: each new room and its posts go over your own message hub, sealed so that only your computers can read them, and each computer keeps its own copy in order. Making a room needs that hub, also with a single computer; `ck hub status` shows whether it's there and what is missing. Boards are never shared: each agent's board stays on the computer the agent runs on and moves with it.
+**Shared rooms across computers.** Once your computers are in one account, the rooms you make are shared by all of them: each new room and its posts go over your own message hub, sealed so that only your computers can read them, and each computer keeps its own copy in order. Making a room needs that hub, also with a single computer; `ck hub status` shows whether it's there and what is missing. A board isn't copied: it stays on the computer the agent runs on and moves with it. Your other computers in the account can read it there, and the agent's delegated work and open questions with it.
 
 ## Security
 
@@ -123,7 +123,7 @@ These are git-level guards. Someone deliberately pushing to an explicit address 
 - Skills from GitHub: Prefrontal downloads a skill you install from its public repository. GitHub sees the request, and nothing of yours is sent. This download and the skill search below use the proxy and the certificates that this computer is set up with.
 - Your project's Git remote: starting a spec campaign fetches the project's upstream branch, with the Git credentials you already use. Prefrontal never pushes on its own.
 - Phone pushes: the content is sealed for your phone before Prefrontal hands it to Connected Devices; the push service sees only routing details such as the target phone, the kind of push and its urgency. Prefrontal never holds the push service's key.
-- Shared rooms (when switched on): each room record is sealed with your computers' shared vault key; only identifiers and sequence numbers stay readable.
+- Shared rooms: each room record is sealed with your computers' shared vault key; only identifiers and sequence numbers stay readable.
 - Inbox items for an agent that runs on another of your computers travel over the CortexKit message bus between your computers. Prefrontal doesn't add its own sealing to these items.
 - Agent moves: the moving Fonso's state is exported and carried to the other computer by Backup and Restore.
 - Skill ranking: by default, the Local AI Engine compares skill text and search queries on this computer, and nothing is sent. Only if you set `/knowhow/provider` to `openai-compatible` do they go to the service you configure. A project can keep its skills out of that with `/knowhow/semantic_ranking`.
@@ -134,7 +134,7 @@ These are git-level guards. Someone deliberately pushing to an explicit address 
 - On Windows, stall notices can't include process details.
 - A Fonso can change its harness between OpenCode 2 and Claude Code, and from either of them to Antigravity, and takes its whole chat along. From OpenCode 2 it can also change to Model Runner. There is no way back from Antigravity or Model Runner yet, and changing to or from Pi isn't offered.
 - Alfonso on a paired phone or computer can read any file you can read on this computer, apart from the places named under "Who may call it".
-- A registered project's own `.cortexkit/prefrontal.jsonc` is trusted like its build scripts. It can list commands that run in every new worker checkout (`/worktrees/prepare`) and decide how long an agent waits for your answer (`/autonomy`). Read that file before you register a repository from somebody else. A Fonso or a program can change it later: with Settings protection on, workers keep using the settings that you approved last, and Alfonso doesn't show yet that a change of this file waits. With it off, the change applies at once.
+- A registered project's own `.cortexkit/prefrontal.jsonc` is trusted like its build scripts. It can list commands that run in every new worker checkout (`/worktrees/prepare`) and decide how long an agent waits for your answer (`/autonomy`). Read that file before you register a repository from somebody else. A Fonso or a program can change it later: with Settings protection on, workers keep using the settings that you approved last, and `ck config status` names the file whose change waits. With it off, the change applies at once.
 
 ## Settings
 
