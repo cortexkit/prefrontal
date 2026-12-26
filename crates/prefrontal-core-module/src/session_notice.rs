@@ -787,7 +787,9 @@ impl ManagerRuntime {
         use crate::push_sender::{DeviceFilter, ElicitationCard, PushAgentAttribution, PushKind};
 
         let kind = match notice.purpose.as_str() {
-            "escalated" => PushKind::Delivery,
+            // A Fonso's own question opens as `user_ask`. A worker's goes to its
+            // Fonso first, and to the person as `escalated`.
+            "escalated" | "user_ask" => PushKind::Delivery,
             "settled" | "withdrawn" => PushKind::Retraction,
             _ => return None,
         };
@@ -879,10 +881,11 @@ impl ManagerRuntime {
             .map(|agent| agent.agent_id.as_str())
             .unwrap_or_default();
         if kind == PushKind::Delivery {
-            if card.is_some() && phone_only_card(&notice.fields) {
+            if card.is_some() && phone_only_card(&notice.fields) && !self.no_phone_rings(now).await
+            {
                 // Presence would send this card to the desktop when the person is at
-                // the computer, but the desktop can't answer it. Record the phone as
-                // its place so the desktop doesn't offer it either.
+                // the computer. Record the phone as its place, so that the desktop
+                // doesn't announce it, too.
                 if let Err(error) = self
                     .store
                     .record_presence_delivery("card", id, agent_id, "phone", now, None)

@@ -97,9 +97,31 @@ pub struct PushTarget {
     pub push: PushDeviceReadResult,
 }
 
+impl PushTarget {
+    /// Whether an alert can't reach this phone until the person changes
+    /// something on it: allows notifications or pairs it again.
+    fn stays_silent(&self) -> bool {
+        matches!(
+            self.push,
+            PushDeviceReadResult::NoDevice
+                | PushDeviceReadResult::NeedsReenrollment
+                | PushDeviceReadResult::NoRoute
+        )
+    }
+}
+
 /// Read the current paired-phone roster and each phone's push state.
 pub trait PushTargetsLookup: Send + Sync {
     fn read(&self) -> PushTargetsLookupFuture<'_>;
+
+    /// Whether no phone can get an alert, because none is paired or none that
+    /// is takes them. `None` when the list can't be read.
+    fn no_phone_rings(&self) -> crate::push_sender::PushFuture<'_, Option<bool>> {
+        Box::pin(async {
+            let targets = self.read().await.ok()?;
+            Some(targets.iter().all(PushTarget::stays_silent))
+        })
+    }
 
     /// The fingerprints of all paired phones. `None` when the list can't be read
     /// or doesn't say that it leaves none out.

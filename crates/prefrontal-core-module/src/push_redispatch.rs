@@ -53,6 +53,7 @@ impl ManagerRuntime {
         }
         let runtime = Arc::clone(self);
         tokio::spawn(async move {
+            runtime.refresh_whether_a_phone_rings(now).await;
             runtime.redispatch_due_pushes(now).await;
             runtime
                 .push_redispatch_in_flight
@@ -343,19 +344,22 @@ impl ManagerRuntime {
                 Err(_) => return Redispatch::Deferred,
             }
         }
-        let body = match self
-            .store
-            .tool_permission_notice_in_round(record_id, "escalated", round)
-        {
-            Ok(Some(body)) => body,
-            Ok(None) => return Redispatch::Settled,
+        let opened = ["escalated", "user_ask"].iter().map(|purpose| {
+            self.store
+                .tool_permission_notice_in_round(record_id, purpose, round)
+        });
+        let body = match opened.collect::<Result<Vec<_>, _>>() {
+            Ok(rows) => match rows.into_iter().flatten().next() {
+                Some(body) => body,
+                None => return Redispatch::Settled,
+            },
             Err(_) => return Redispatch::Deferred,
         };
         let Some(notice) = serde_json::from_str(&body)
             .ok()
             .and_then(|body| crate::session_notice::Notice::parse(body).ok())
         else {
-            eprintln!("[push] escalated notice for {record_id} no longer parses; not retried");
+            eprintln!("[push] opening notice for {record_id} no longer parses; not retried");
             return Redispatch::Settled;
         };
         match self

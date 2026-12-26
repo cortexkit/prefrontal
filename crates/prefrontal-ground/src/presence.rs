@@ -29,7 +29,19 @@ pub struct Presence {
     suppressed: Mutex<crate::push_sender::BoundedSet<(String, String)>>,
     reader: RwLock<Option<Arc<dyn PresenceGet>>>,
     connection_epoch: std::sync::atomic::AtomicU64,
+    phones: Mutex<Phones>,
 }
+
+/// What Connected Devices said last about the phones. Until it has said that
+/// none can ring, there may be one, and it must not miss its alert.
+#[derive(Default)]
+struct Phones {
+    none_rings: bool,
+    asked_at_ms: i64,
+}
+
+/// How long an answer about the phones is good for a question's first stamp.
+const PHONES_RECHECK_MS: i64 = 60_000;
 
 impl Presence {
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
@@ -67,6 +79,22 @@ impl Presence {
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         *reader = None;
         *self.latest.write().expect("presence poisoned") = None;
+    }
+
+    /// Whether it's time to ask Connected Devices about the phones again.
+    pub fn phones_recheck_due(&self, now_ms: i64) -> bool {
+        let phones = self.phones.lock().expect("presence phones poisoned");
+        now_ms.saturating_sub(phones.asked_at_ms) >= PHONES_RECHECK_MS
+    }
+
+    /// Take the newest answer, if there is one, and return what is known now.
+    pub fn no_phone_rings(&self, answer: Option<bool>, now_ms: i64) -> bool {
+        let mut phones = self.phones.lock().expect("presence phones poisoned");
+        phones.asked_at_ms = now_ms;
+        if let Some(none_rings) = answer {
+            phones.none_rings = none_rings;
+        }
+        phones.none_rings
     }
 
     async fn current_for_push(&self, now: i64) -> Summary {
@@ -133,8 +161,20 @@ impl Presence {
         *self.reader.write().unwrap() = Some(Arc::new(Fixed(summary, until)));
     }
 
+    /// The place known without asking anyone, for a new question's first stamp.
     pub fn route(&self, kind: &str, agent_id: &str, now_ms: i64) -> Deliver {
-        cortexkit_presence::route(&self.summary(now_ms), kind, agent_id, now_ms)
+        match cortexkit_presence::route(&self.summary(now_ms), kind, agent_id, now_ms) {
+            Deliver::Phone
+                if self
+                    .phones
+                    .lock()
+                    .expect("presence phones poisoned")
+                    .none_rings =>
+            {
+                Deliver::Desktop
+            }
+            deliver => deliver,
+        }
     }
 
     #[cfg(test)]

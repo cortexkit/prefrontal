@@ -333,6 +333,9 @@ macro_rules! session_notice_manager_tests {
                 }])
             }
             fn push_fixture() -> (prefrontal_core_store::ScratchDir, Arc<ManagerRuntime>, Arc<NoticePushTransport>) {
+                push_fixture_with(ready_push_device())
+            }
+            fn push_fixture_with(phones: Result<Vec<PushTarget>, String>) -> (prefrontal_core_store::ScratchDir, Arc<ManagerRuntime>, Arc<NoticePushTransport>) {
                 let dir = prefrontal_core_store::ScratchDir::new("session-notice-push");
                 let path = dir.join("store.db");
                 let store = prefrontal_core_store::open_migrated_for_tests(&dev_descriptor(
@@ -345,7 +348,7 @@ macro_rules! session_notice_manager_tests {
                 crate::runtime_tests::others::push_auth::configure_lab_sender(rt.push_auth(), &["test-fingerprint"]);
                 let wire = Arc::new(NoticePushTransport::default());
                 Arc::get_mut(&mut rt).unwrap().configure_push_sender_transport_for_test(
-                    Arc::new(NoticePushLookup(ready_push_device())), wire.clone(),
+                    Arc::new(NoticePushLookup(phones)), wire.clone(),
                 );
                 (dir, rt, wire)
             }
@@ -858,6 +861,100 @@ macro_rules! session_notice_manager_tests {
                 card["fields"]["phone_only"] = json!(false);
                 rt.dispatch_session_notice(Some(&cingulate()), card).await.unwrap();
                 assert!(wire.submissions.lock().unwrap().is_empty());
+            }
+
+            fn announced(rt: &ManagerRuntime, id: &str) -> Option<String> {
+                rt.store.presence_deliveries("card", &[id.into()]).unwrap().pop().map(|row| row.deliver)
+            }
+
+            /// Nobody would hear of a card that is meant for a phone when no phone
+            /// can ring, so the computer announces it, also while the person is away.
+            #[tokio::test]
+            async fn without_a_phone_that_rings_the_computer_announces_every_card() {
+                use cortexkit_presence::{Summary, Where};
+                let mut silent = ready_push_device().unwrap();
+                silent[0].push = PushDeviceReadResult::NoRoute;
+                for (phones, place) in [
+                    (Ok(Vec::new()), "desktop"),
+                    (Ok(silent), "desktop"),
+                    // It isn't known whether a phone is paired.
+                    (Err("not running".to_owned()), "phone"),
+                ] {
+                    for location in [Where::Away, Where::Computer] {
+                        let (_dir, rt, wire) = push_fixture_with(phones.clone());
+                        rt.status_line_holder().presence.set_get_for_test(
+                            Summary { location, watching: Vec::new() },
+                            crate::clock::now_ms() + 120_000,
+                        );
+                        let mut escape = card_notice("sandbox_escape");
+                        escape["fields"]["phone_only"] = json!(true);
+                        rt.dispatch_session_notice(Some(&cingulate()), escape).await.unwrap();
+                        assert_eq!(announced(&rt, "el_example").as_deref(), Some(place), "{phones:?} {location:?}");
+                        notice(&rt, USER_ASK).await;
+                        let place = if location == Where::Computer { "desktop" } else { place };
+                        assert_eq!(announced(&rt, "acc_head").as_deref(), Some(place), "{phones:?} {location:?}");
+                        assert!(wire.submissions.lock().unwrap().is_empty());
+                    }
+                }
+            }
+
+            /// An app may read a question's place only when the question appears, so
+            /// it's stored right from the start.
+            #[tokio::test]
+            async fn a_new_question_is_stored_for_the_computer_when_no_phone_rings() {
+                use cortexkit_presence::{Summary, Where};
+                for (phones, place) in [(Ok(Vec::new()), "desktop"), (ready_push_device(), "phone")] {
+                    let (_dir, rt, _wire) = push_fixture_with(phones);
+                    let now = crate::clock::now_ms();
+                    rt.status_line_holder().presence.set_get_for_test(
+                        Summary { location: Where::Away, watching: Vec::new() },
+                        now + 120_000,
+                    );
+                    rt.refresh_whether_a_phone_rings(now).await;
+                    let ask = serde_json::from_value(json!({
+                        "requestID":"ask_new", "recipientKind":"user", "askerSessionID":"native",
+                        "question":"Proceed?", "askedAt":now,
+                    })).unwrap();
+                    AskStore::record(rt.store.as_ref(), &ask).unwrap();
+                    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+                    let stored: String = conn.query_row(
+                        "SELECT deliver FROM ask_requests WHERE request_id='ask_new'", [], |row| row.get(0),
+                    ).unwrap();
+                    assert_eq!(stored, place);
+                }
+            }
+
+            /// A Fonso's own question about a file goes where its other cards go, and
+            /// its notification leaves the phone once it's answered.
+            #[tokio::test]
+            async fn a_fonsos_own_file_question_is_announced_like_a_card() {
+                use cortexkit_presence::{Summary, Where};
+                for location in [Where::Away, Where::Computer] {
+                    let (_dir, rt, wire) = push_fixture();
+                    rt.status_line_holder().presence.set_get_for_test(
+                        Summary { location, watching: Vec::new() },
+                        crate::clock::now_ms() + 120_000,
+                    );
+                    notice(&rt, USER_ASK).await;
+                    let mut settled = value(SETTLED);
+                    settled["elicitation_id"] = json!("acc_head");
+                    settled["asker"] = value(USER_ASK)["asker"].clone();
+                    settled["fields"]["answered_by"] = json!("user");
+                    settled.as_object_mut().unwrap().remove("head");
+                    rt.dispatch_session_notice(Some(&cingulate()), settled).await.unwrap();
+                    let sent = wire.submissions.lock().unwrap();
+                    if location == Where::Computer {
+                        assert_eq!(announced(&rt, "acc_head").as_deref(), Some("desktop"));
+                        assert!(sent.is_empty());
+                        continue;
+                    }
+                    assert_eq!(announced(&rt, "acc_head").as_deref(), Some("phone"));
+                    assert_eq!(sent.iter().map(|push| push.kind).collect::<Vec<_>>(), [PushKind::Delivery, PushKind::Retraction]);
+                    let plaintext = push_plaintext(&sent[0]);
+                    assert_eq!(plaintext["elicitationId"], "acc_head");
+                    assert_eq!(plaintext["agentId"], "head-agent");
+                    assert!(plaintext.get("cardKind").is_none());
+                }
             }
 
             /// Cingulate sends `phone_only` only as `true`; any other value is a

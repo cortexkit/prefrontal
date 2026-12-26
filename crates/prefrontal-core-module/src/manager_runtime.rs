@@ -54,6 +54,7 @@ mod one_way_peer_tests;
 mod owned_control;
 mod persona_dispatch;
 mod phone_transcript;
+mod push_presence;
 mod registry_residence;
 mod replay_record_retention;
 mod reserved_reads;
@@ -5538,30 +5539,6 @@ impl ManagerRuntime {
         tokio::spawn(async move {
             crate::presence::follow(&connection_file, holder).await;
         })
-    }
-
-    pub(crate) async fn presence_push_decision(
-        &self,
-        item: &str,
-        kind: &str,
-        agent: &str,
-        now: i64,
-        ask_target: Option<&prefrontal_core_store::presence_delivery::AskPresenceTarget>,
-    ) -> (cortexkit_presence::Deliver, bool) {
-        let holder = self.status_line_holder();
-        let decision = holder.presence.push_decision(item, kind, agent, now).await;
-        holder.presence_changed();
-        if let Err(error) = self.store.record_presence_delivery(
-            kind,
-            item,
-            agent,
-            crate::presence::delivery_name(decision.0),
-            now,
-            ask_target,
-        ) {
-            tracing::warn!(%error, item, kind, "Cannot record presence push decision");
-        }
-        decision
     }
 
     /// Schedule destructive cancel cleanup only after every runner abort is known settled. An empty
