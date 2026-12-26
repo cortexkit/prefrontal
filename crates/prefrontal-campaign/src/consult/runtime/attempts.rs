@@ -871,7 +871,9 @@ impl CampaignService {
         let held = prepared_send::saved_runner_receipt(attempt)
             .filter(|reply| reply.runner_wait().is_some());
         // An `unknown` receipt is not an outcome: the runner may have taken this turn.
-        // Ask about the same send again, but never send it a second time.
+        // Ask about the same send again. Only a runner that says it has no record of the
+        // send gets it once more, under the same ID, so a turn it does know never runs
+        // twice. Nothing is sent again for a seat that is being stopped or has ended.
         let mut delivery_uncertain = false;
         if let Some(receipt) = marker.get("receipt") {
             match serde_json::from_value::<
@@ -915,7 +917,16 @@ impl CampaignService {
             {
                 reply.response
             }
-            Ok(_) if delivery_uncertain => {
+            Ok(answer)
+                if delivery_uncertain
+                    && (attempt.state != LlmAttemptState::Sent
+                        || !matches!(
+                            answer,
+                            Some(
+                                prefrontal_base::llm_runner_consumer::LlmRunnerSendFollow::UnknownSend
+                            )
+                        )) =>
+            {
                 return Ok(prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Unknown)
             }
             Ok(

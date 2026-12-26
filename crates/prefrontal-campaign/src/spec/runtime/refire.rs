@@ -4,6 +4,7 @@ use super::refire_ledger::SpecRefireLedger;
 use super::refire_ruling_ids::*;
 use super::*;
 use crate::campaign::default_branch::is_unnamed_integration_ref;
+use crate::consult::runtime::{log_consult_output_error, StagedConsultOutput};
 use prefrontal_core::work_graph::types::SliceWorkerDemand;
 use prefrontal_core_store::SpecRefireSuccessor;
 
@@ -1143,8 +1144,9 @@ impl CampaignService {
     }
 
     /// End a spec consult as failed and tell its owner in the same transaction. The
-    /// report is written right after, because SQLite has no filesystem transaction;
-    /// if the program stops in between, the next start writes it.
+    /// report is written before and put in place right after, because SQLite has no
+    /// filesystem transaction; if the program stops in between, the next start
+    /// writes it.
     pub async fn cancel_spec_and_publish_failure(
         &self,
         ports: &dyn CampaignPorts,
@@ -1174,10 +1176,10 @@ impl CampaignService {
             )
             .map_err(|error| ManagerOpError::store(error))?;
         if outcome == MutationOutcome::Applied {
-            match &prepared {
-                Some((facts, _)) => crate::consult::runtime::log_consult_output_error(
+            match prepared {
+                Some((staged, _)) => log_consult_output_error(
                     &snapshot.consult.consult_id,
-                    self.write_spec_failure_report(ports, snapshot, reason, facts),
+                    staged.and_then(StagedConsultOutput::publish),
                 ),
                 None => self.ensure_spec_failure_report(ports, snapshot, reason),
             }

@@ -35477,6 +35477,69 @@ Read the following references.
         }
     }
 
+    /// Routing can name a replacement only after a limit's reset. A round that has another
+    /// review doesn't wait for that.
+    #[tokio::test]
+    async fn a_spec_round_with_a_review_goes_on_without_a_seat_nobody_can_take_yet() {
+        for (case, error) in [
+            (
+                "exhausted",
+                json!({"code":"output_exhausted_without_answer","recovery":{"action":"reseat"}}),
+            ),
+            ("refused", json!({"code":"provider_refused"})),
+        ] {
+            let recorder = Arc::new(FakeRouteCooldownRecorder::default());
+            let rt = runtime_with_cooldown_recorder(recorder.clone());
+            let id = format!("ct_spec_seat_not_yet_{case}");
+            let now = now_ms();
+            seed_two_seat_fanout_round(
+                &rt,
+                &id,
+                now,
+                "failed",
+                Some(error.to_string()),
+                now,
+                Some(now),
+            );
+            let member = |slot: u64, model: &str| {
+                json!({"routeKey":format!("test-provider/{model}"),
+                    "promptParams":{"panel_id":"panel","panel_slot":slot}})
+            };
+            rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+                .unwrap()
+                .execute(
+                    "UPDATE panel_round SET panel_json=?2,selection_meta_json=?3 WHERE consult_id=?1",
+                    rusqlite::params![
+                        id,
+                        json!([member(0, "zero"), member(1, "one")]).to_string(),
+                        json!({"routing_v1_panel":{
+                            "request":{"class":"spec"}, "answer":{"panel_id":"panel"},
+                            "history":[], "project_id":null, "exclude_providers":[],
+                        }})
+                        .to_string()
+                    ],
+                )
+                .unwrap();
+            *recorder.panel_replace_result.lock().unwrap() = Some(Ok((
+                None,
+                json!({"history":[{
+                    "cause":"no_candidate",
+                    "detail":{"code":"size_reduced", "causes":[{"model":"test-provider/two",
+                        "reason":"quota_exhausted","reset_at_ms":now + 86_400_000}]},
+                }]}),
+            )));
+
+            drive_reseat_fanout(&rt, &id).await;
+
+            assert_eq!(*recorder.panel_replace_calls.lock().unwrap(), [1], "{case}");
+            assert_eq!(
+                rt.store.get_consult(&id).unwrap().unwrap().phase,
+                LifecyclePhase::Merge,
+                "{case}: one review is in, so the round merges it"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn completed_length_merge_without_answer_is_typed_and_never_replayed_identically() {
         let rt = runtime();

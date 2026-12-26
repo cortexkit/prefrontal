@@ -235,6 +235,92 @@ async fn a_refused_slice_plan_reask_parks_the_fold_instead_of_repeating() {
     }
 }
 
+/// A re-ask that brought a plan in an earlier round doesn't spend the re-ask of a later
+/// fold. The store numbers the re-asks of all rounds together and takes three, so after
+/// those the owner is asked instead.
+#[tokio::test]
+async fn a_later_fold_without_a_plan_gets_its_own_reask_while_the_store_takes_one() {
+    for (earlier, expected) in [(1, 2), (3, 3)] {
+        let rt = runtime();
+        let id = "ct_reask_of_a_later_fold";
+        seed_spec_synthesize_with_null_plan(
+            &rt,
+            id,
+            now_ms(),
+            "[]",
+            &json!({"schema": 1, "sections": {"intent": "folded intent bytes"}}).to_string(),
+        );
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        for n in 1..=earlier {
+            let attempt_id = consult_attempt_id(
+                id,
+                ConsultPhase::Synthesize,
+                -1,
+                SPEC_SLICE_PLAN_REASK_SUBJECT,
+                n,
+            );
+            conn.execute(
+                "INSERT INTO llm_attempt
+                 (attempt_id,consult_id,consult_kind,phase,round,subject_key,attempt_n,phase_epoch,
+                  payload_digest,session_id,send_id,state,next_action_at,created_at,sent_at,settled_at)
+                 VALUES (?1,?2,'spec','synthesize',-1,?3,?4,2,'d',?5,?6,'replied',0,0,0,0)",
+                rusqlite::params![
+                    attempt_id,
+                    id,
+                    SPEC_SLICE_PLAN_REASK_SUBJECT,
+                    n,
+                    format!("session-{attempt_id}"),
+                    format!("send-{attempt_id}")
+                ],
+            )
+            .unwrap();
+        }
+        let owner_is_asked = || {
+            AskStore::get(rt.store.as_ref(), &slice_plan_absent_ask_id(id))
+                .unwrap()
+                .is_some_and(|ask| ask.answer.is_none())
+        };
+
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert!(!rt
+            .campaign
+            .spec_drive_synthesize_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        let reasks = slice_plan_reask_attempts(&snapshot);
+        assert_eq!(reasks.len(), expected, "{earlier} earlier re-asks");
+        assert_eq!(owner_is_asked(), earlier == 3, "{earlier} earlier re-asks");
+        let Some(own) = reasks
+            .into_iter()
+            .find(|reask| reask.state == LlmAttemptState::Prepared)
+        else {
+            assert_eq!(earlier, 3, "the later fold got no re-ask");
+            continue;
+        };
+        assert_eq!(own.attempt_n, 2);
+
+        // Its own failed re-ask still parks the fold.
+        rt.store
+            .fail_llm_attempt_send(
+                &own.attempt_id,
+                &json!({"code": "host_refused", "class": "permanent", "reason": "host_refused"})
+                    .to_string(),
+                now_ms(),
+            )
+            .unwrap();
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert!(!rt
+            .campaign
+            .spec_drive_synthesize_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert_eq!(slice_plan_reask_attempts(&snapshot).len(), expected);
+        assert!(owner_is_asked());
+    }
+}
+
 /// Harvest one round over a complete document with the given verdict and slice plan.
 /// The campaign's one seat answered without a finding.
 fn harvest_round_with_plan(

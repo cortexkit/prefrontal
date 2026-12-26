@@ -658,7 +658,8 @@ impl AlfonsoCoreStore {
 
     /// Save a continuation's delivery outcome under its existing claim. If
     /// Broca cannot confirm delivery, the saved receipt prevents another send
-    /// after core reconnects or restarts.
+    /// after core reconnects or restarts, until Broca says that it has no record
+    /// of the send.
     pub fn record_spec_merge_continuation_receipt(
         &self,
         attempt_id: &str,

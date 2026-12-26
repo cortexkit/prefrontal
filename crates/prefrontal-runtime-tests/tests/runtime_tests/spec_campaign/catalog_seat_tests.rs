@@ -1410,27 +1410,34 @@ async fn a_continuation_with_an_unknown_receipt_is_read_until_the_runner_finds_i
 
 /// The turn after a reply that could not be used, after a reply that broke its contract and
 /// after a pause are all followed by the same saved receipt.
+const LATER_TURNS: [&str; 3] = ["mergeReplyContinuation", "replyRepair", "pauseResume"];
+
+/// Give the seat a later turn whose saved receipt is `unknown`, and return its send ID.
+fn later_turn_with_an_unknown_receipt(rig: &Rig, key: &str) -> String {
+    let send_id = format!("{SEND}-later-turn");
+    let request = crate::llm_runner_consumer::RecordedSend {
+        send_id: send_id.clone(),
+        project_root: Some(rig.rt.core_ctx.project_root.clone()),
+        scope: None,
+        request: json!({"send_id":send_id, "prompt":"Go on."}).into(),
+    };
+    let marker = json!({"attemptId":ATTEMPT, "sendId":send_id, "claimedAt":1,
+        "continuationSeq":1, "request":request, "receipt":{"state":"unknown"}});
+    sql(
+        &rig.rt,
+        "UPDATE llm_attempt SET registry_context_json=json_set(registry_context_json,?2,json(?3)) WHERE attempt_id=?1",
+        &[&ATTEMPT, &format!("$.{key}"), &marker.to_string()],
+    );
+    send_id
+}
+
+/// A runner that knows the send but can't say where it went may have run it already, so the
+/// turn is only read again.
 #[tokio::test]
 async fn a_later_turn_with_an_unknown_receipt_is_read_again_and_never_sent_twice() {
-    for key in ["mergeReplyContinuation", "replyRepair", "pauseResume"] {
+    for key in LATER_TURNS {
         let mut rig = Rig::started_seat(withdrawn(2), &[]);
-        let send_id = format!("{SEND}-later-turn");
-        let request = crate::llm_runner_consumer::RecordedSend {
-            send_id: send_id.clone(),
-            project_root: Some(rig.rt.core_ctx.project_root.clone()),
-            scope: None,
-            request: json!({"send_id":send_id, "prompt":"Go on."}).into(),
-        };
-        let marker = json!({"attemptId":ATTEMPT, "sendId":send_id, "claimedAt":1,
-            "continuationSeq":1, "request":request, "receipt":{"state":"unknown"}});
-        sql(
-            &rig.rt,
-            "UPDATE llm_attempt SET registry_context_json=json_set(registry_context_json,?2,json(?3)) WHERE attempt_id=?1",
-            &[&ATTEMPT, &format!("$.{key}"), &marker.to_string()],
-        );
-        // The runner has no record of the send at first, then reports its status as unknown.
-        rig.drive(10).await;
-        assert!(rig.calls().is_empty(), "{key}: {:?}", rig.sent_ids());
+        let send_id = later_turn_with_an_unknown_receipt(&rig, key);
         let running = json!({"state":"active", "run_id":"run-later"});
         rig.runner.lock().unwrap().sent.push(Sent {
             id: send_id,
@@ -1445,6 +1452,51 @@ async fn a_later_turn_with_an_unknown_receipt_is_read_again_and_never_sent_twice
         rig.finish(1);
         rig.drive(70).await;
         assert!(rig.calls().is_empty(), "{key}: {:?}", rig.sent_ids());
+        let done = rig.attempt();
+        assert_eq!(
+            done.state,
+            LlmAttemptState::Replied,
+            "{key}: {:?}",
+            done.error_json
+        );
+    }
+}
+
+/// A runner that answers `unknown_send` has no record of the turn, so nothing would ever
+/// finish it. It goes out once more under the same ID, which the runner uses to recognise a
+/// send that it does have. A seat that is being stopped or has ended starts no new turn.
+#[tokio::test]
+async fn a_later_turn_the_runner_has_no_record_of_goes_out_again_under_its_own_id() {
+    for key in LATER_TURNS {
+        let mut rig = Rig::started_seat(withdrawn(2), &[Answer::Run]);
+        let send_id = later_turn_with_an_unknown_receipt(&rig, key);
+        for state in ["canceling", "failed"] {
+            sql(&rig.rt, "UPDATE llm_attempt SET state=?1", &[&state]);
+            let answer = rig
+                .rt
+                .campaign
+                .follow_consult_attempt(
+                    rig.rt.campaign_ports(),
+                    &rig.rt.core_ctx.project_root,
+                    &rig.broca.consumer(),
+                    &rig.attempt(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(answer.run_id(), None, "{key}: {state}");
+            assert!(rig.calls().is_empty(), "{key}: {state}");
+        }
+        sql(&rig.rt, "UPDATE llm_attempt SET state='sent'", &[]);
+
+        rig.drive(10).await;
+        assert_eq!(rig.sent_ids(), [send_id.clone()], "{key}");
+        assert_eq!(rig.calls()[0]["prompt"], "Go on.", "{key}");
+        assert_eq!(rig.context()[key]["receipt"]["run_id"], "run-1", "{key}");
+        rig.restart(true);
+        rig.drive(70).await;
+        rig.finish(1);
+        rig.drive(70).await;
+        assert_eq!(rig.sent_ids(), [send_id], "{key}");
         let done = rig.attempt();
         assert_eq!(
             done.state,

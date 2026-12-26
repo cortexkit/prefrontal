@@ -4,6 +4,10 @@
 //! report file follows right after it, so a program that stops in between leaves
 //! a notice that points to nothing. The first recovery pass after a start puts
 //! such a report in place.
+//!
+//! A report that somebody deleted comes back at the next start as well: the file
+//! is theirs to delete, but for seven days a deleted file can't be told from one
+//! that was never put in place.
 
 use super::*;
 use prefrontal_core_store::AnnouncedConsultReport;

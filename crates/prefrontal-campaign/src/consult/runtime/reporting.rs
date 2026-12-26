@@ -1543,6 +1543,48 @@ impl Drop for StagedConsultOutput {
 }
 
 impl StagedConsultOutput {
+    /// Create an empty private folder beside the consult's report.
+    pub(crate) fn create(consult: &ConsultRecord) -> Result<Self, String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(0);
+
+        let output_directory =
+            consult_output_directory(&consult.caller_directory, &consult.consult_id);
+        std::fs::create_dir_all(&output_directory)
+            .map_err(|error| format!("create consult output directory: {error}"))?;
+        let directory = loop {
+            let nonce = NEXT_OUTPUT.fetch_add(1, Ordering::Relaxed);
+            let directory = output_directory.join(format!(
+                ".consult-{}.{}.{nonce}.tmp",
+                consult.consult_id,
+                std::process::id()
+            ));
+            match std::fs::create_dir(&directory) {
+                Ok(()) => break directory,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(format!("create consult staging directory: {error}")),
+            }
+        };
+        Ok(Self {
+            directory,
+            output_path: output_directory.join(format!("consult-{}.md", consult.consult_id)),
+        })
+    }
+
+    /// The path the report has once it is published.
+    pub(crate) fn output_path(&self) -> &Path {
+        &self.output_path
+    }
+
+    /// Where the finished report waits until then.
+    pub(crate) fn staged_path(&self) -> PathBuf {
+        self.directory.join(
+            self.output_path
+                .file_name()
+                .expect("consult output filename"),
+        )
+    }
+
     /// The staged report that a stored notice names, if it is still there.
     /// `folder` comes from the store, so it must be a plain staging name.
     pub(super) fn left_behind(output_path: &Path, consult_id: &str, folder: &str) -> Option<Self> {
@@ -1561,11 +1603,7 @@ impl StagedConsultOutput {
             .map(|name| name.to_string_lossy().into_owned())
     }
 
-    pub(super) fn publish(self) -> Result<PathBuf, String> {
-        let name = self
-            .output_path
-            .file_name()
-            .expect("consult output filename");
+    pub(crate) fn publish(self) -> Result<PathBuf, String> {
         let diagnostics_name = self
             .output_path
             .with_extension("diagnostics.json")
@@ -1581,7 +1619,7 @@ impl StagedConsultOutput {
             )
             .map_err(|error| format!("publish consult diagnostics: {error}"))?;
         }
-        std::fs::rename(self.directory.join(name), &self.output_path).map_err(|error| {
+        std::fs::rename(self.staged_path(), &self.output_path).map_err(|error| {
             format!(
                 "publish consult output {}: {error}",
                 self.output_path.display()
@@ -1597,29 +1635,7 @@ pub fn stage_consult_output(
     terminal_phase: ConsultPhase,
     reason: &str,
 ) -> Result<StagedConsultOutput, String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(0);
-
-    let output_directory = consult_output_directory(&consult.caller_directory, &consult.consult_id);
-    std::fs::create_dir_all(&output_directory)
-        .map_err(|error| format!("create consult output directory: {error}"))?;
-    let directory = loop {
-        let nonce = NEXT_OUTPUT.fetch_add(1, Ordering::Relaxed);
-        let directory = output_directory.join(format!(
-            ".consult-{}.{}.{nonce}.tmp",
-            consult.consult_id,
-            std::process::id()
-        ));
-        match std::fs::create_dir(&directory) {
-            Ok(()) => break directory,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(format!("create consult staging directory: {error}")),
-        }
-    };
-    let staged = StagedConsultOutput {
-        directory,
-        output_path: output_directory.join(format!("consult-{}.md", consult.consult_id)),
-    };
+    let staged = StagedConsultOutput::create(consult)?;
     write_consult_output_in(&staged.directory, consult, result, terminal_phase, reason)?;
     Ok(staged)
 }

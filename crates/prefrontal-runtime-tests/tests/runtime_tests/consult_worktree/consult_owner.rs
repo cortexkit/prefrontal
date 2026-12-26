@@ -1248,6 +1248,64 @@ async fn a_stop_nobody_confirms_holds_up_neither_live_seats_nor_the_stops_behind
     assert_eq!(cancelled_runs(&runner).len(), 17 + 16);
 }
 
+fn seed_merging_campaign(rt: &Arc<ManagerRuntime>, id: &str) {
+    crate::test_runtime::specs::create_test_campaign(rt, id, now_ms());
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute(
+        "UPDATE consult SET consult_kind='spec',phase='merge',round=0,phase_epoch=4 WHERE consult_id=?1",
+        [id],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE campaign SET phase='merge',round_cursor=0,phase_epoch=4 WHERE campaign_id=?1",
+        [id],
+    )
+    .unwrap();
+}
+
+/// The owner's notice is stored together with the failure. If the report can't be
+/// written into its folder, although the folder is there, the notice must not name it.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_failed_campaign_names_no_report_that_could_not_be_written() {
+    use prefrontal_campaign::consult::runtime::published_consult_output_path;
+    use std::os::unix::fs::PermissionsExt;
+
+    let rt = runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let id = "ct_report_unwritable";
+    seed_merging_campaign(&rt, id);
+    let report = published_consult_output_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+    let folder = report.parent().unwrap();
+    std::fs::create_dir_all(folder).unwrap();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let reply = rt
+        .campaign
+        .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId": id}))
+        .await;
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(reply.unwrap()["state"], "canceled");
+    assert!(!report.exists());
+
+    let payload: String = rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .query_row(
+            "SELECT json_extract(source_json,'$.payload') FROM inbox_item
+             WHERE family='spec_caller_notice' AND json_extract(source_json,'$.key')=?1",
+            [prefrontal_core_store::inbox::spec_failure_notice_key(id)],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert!(payload["path"].is_null(), "{payload}");
+    let text = payload["parts"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("The failure report could not be published.") && !text.contains("Output:"),
+        "{text}"
+    );
+}
+
 /// A program can stop between a consult's ending and the move of its report. The
 /// owner's notice then names a file that isn't there, and the next start has to
 /// put it in place: the staged report of the ending that won, or one written
@@ -1264,17 +1322,7 @@ async fn a_start_puts_the_reports_in_place_that_ended_consults_promised() {
     for id in [staged, lost] {
         create_runtime_consult(&rt, id, &[]);
     }
-    crate::test_runtime::specs::create_test_campaign(&rt, spec, now_ms());
-    conn.execute(
-        "UPDATE consult SET consult_kind='spec',phase='merge',round=0,phase_epoch=4 WHERE consult_id=?1",
-        [spec],
-    )
-    .unwrap();
-    conn.execute(
-        "UPDATE campaign SET phase='merge',round_cursor=0,phase_epoch=4 WHERE campaign_id=?1",
-        [spec],
-    )
-    .unwrap();
+    seed_merging_campaign(&rt, spec);
 
     let project = rt.core_ctx.project_root.to_string_lossy().into_owned();
     let report = |id: &str| published_consult_output_path(&project, id);

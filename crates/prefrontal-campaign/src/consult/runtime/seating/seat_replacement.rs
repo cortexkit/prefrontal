@@ -8,6 +8,7 @@ use super::*;
 pub(crate) enum SeatReplacement {
     Replace(Box<PanelMember>),
     /// Nobody can take the seat now. The error says when routing can be asked again.
+    /// The driver waits only if the round has no answer without this seat.
     Wait(String),
     Drop,
 }
@@ -62,7 +63,13 @@ impl CampaignService {
         match replacement {
             Ok(Some(member)) => Ok(SeatReplacement::Replace(Box::new(member))),
             Ok(None) => Ok(SeatReplacement::Drop),
-            Err(error) if account_wait_spent && selection_wait_error(&error) => {
+            // A limit can last for days, so only this seat waits for its reset. An outage of
+            // routing ends within minutes, so for a refused or exhausted seat it is an
+            // error, and the whole round tries again soon.
+            Err(error)
+                if selection_wait_error(&error)
+                    && (account_wait_spent || (ask_routing && !is_routing_outage(&error))) =>
+            {
                 Ok(SeatReplacement::Wait(error))
             }
             Err(error) => Err(ManagerOpError::executor(error)),

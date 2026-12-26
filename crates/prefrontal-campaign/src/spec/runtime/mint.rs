@@ -513,9 +513,12 @@ impl CampaignService {
                     .iter()
                     .copied()
                     .max_by_key(|attempt| attempt.attempt_n)
-                    // The store takes three numbered attempts, so a third refusal parks.
+                    // A third refusal can't move to another account, because the store
+                    // takes no fourth attempt. An earlier fold's refusal says nothing
+                    // about this one.
                     .filter(|attempt| {
-                        attempt.attempt_n < 3
+                        attempt.attempt_n < MAX_SLICE_PLAN_REASK_ATTEMPT_N
+                            && attempt.phase_epoch == snapshot.consult.phase_epoch
                             && crate::consult::runtime::attempt_billing_exhausted(attempt)
                     });
                 let prior_retries = if let Some(refused) = credit_refused {
@@ -712,8 +715,9 @@ impl CampaignService {
 
     /// Attempt the single machine slice-plan re-ask. Returns true if the leg is
     /// prepared or parked for its account refusal, and false if there was no
-    /// stored route. The re-ask uses the corrected attempt's model, admitted
-    /// again so the send carries routing's current runner and login.
+    /// stored route or the campaign has no attempt left. The re-ask uses the
+    /// corrected attempt's model, admitted again so the send carries routing's
+    /// current runner and login.
     pub async fn send_spec_slice_plan_reask(
         &self,
         ports: Arc<dyn CampaignPorts>,
@@ -725,6 +729,17 @@ impl CampaignService {
         let leg = InheritedAggregatorLeg::SlicePlanReask;
         if leg.is_parked(ports.as_ref(), &snapshot.consult.consult_id)? {
             return Ok(true);
+        }
+        // A provider's wait can put several rows under one attempt number, so count
+        // on from the highest number of all rounds.
+        let attempt_n = slice_plan_reask_attempts(snapshot)
+            .iter()
+            .map(|attempt| attempt.attempt_n)
+            .max()
+            .unwrap_or_default()
+            + 1;
+        if attempt_n > MAX_SLICE_PLAN_REASK_ATTEMPT_N {
+            return Ok(false);
         }
         let admitted = if let Some(chair) = recovered {
             AdmittedSpecAggregator::from_chair(chair)
@@ -757,14 +772,6 @@ impl CampaignService {
                 code: wire_err.code,
                 message: wire_err.message,
             })?;
-        // A provider's wait can put several rows under one attempt number, so count
-        // on from the highest number: the store refuses a fourth.
-        let attempt_n = slice_plan_reask_attempts(snapshot)
-            .iter()
-            .map(|attempt| attempt.attempt_n)
-            .max()
-            .unwrap_or_default()
-            + 1;
         let route_context = admitted.route_context(None);
         self.prepare_consult_attempt(
             ports.clone(),
@@ -3282,6 +3289,9 @@ pub fn slice_plan_rejection_ask_id(campaign_id: &str, class_tokens: &str) -> Str
     )
 }
 
+/// The store numbers the re-asks of all rounds together and takes three.
+const MAX_SLICE_PLAN_REASK_ATTEMPT_N: i64 = 3;
+
 pub fn slice_plan_reask_attempts(snapshot: &ConsultSnapshot) -> Vec<&LlmAttemptRecord> {
     snapshot
         .attempts
@@ -3330,17 +3340,20 @@ pub fn spec_slice_plan_cap_regression(
     ))
 }
 
-/// Re-asks that ended, whatever ended them: a runner that refuses the send spends the
-/// re-ask like a reply without a plan does. An account that can't pay is left out,
-/// because the driver moves that re-ask to another account once.
+/// Re-asks for the current fold that ended, whatever ended them: a runner that refuses
+/// the send spends the re-ask like a reply without a plan does. An account that can't
+/// pay is left out, because the driver moves that re-ask to another account once. A
+/// re-ask of an earlier round is left out too: it was about another fold.
 pub fn slice_plan_reask_failure_count(snapshot: &ConsultSnapshot) -> u32 {
     slice_plan_reask_attempts(snapshot)
         .into_iter()
         .filter(|attempt| {
-            !matches!(
-                attempt.state,
-                LlmAttemptState::Prepared | LlmAttemptState::Sent | LlmAttemptState::Canceling
-            ) && !crate::consult::runtime::attempt_billing_exhausted(attempt)
+            attempt.phase_epoch == snapshot.consult.phase_epoch
+                && !matches!(
+                    attempt.state,
+                    LlmAttemptState::Prepared | LlmAttemptState::Sent | LlmAttemptState::Canceling
+                )
+                && !crate::consult::runtime::attempt_billing_exhausted(attempt)
         })
         .count() as u32
 }

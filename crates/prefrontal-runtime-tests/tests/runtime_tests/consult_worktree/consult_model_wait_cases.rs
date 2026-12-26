@@ -202,15 +202,23 @@ async fn review_model_wait_partition_children_share_one_notice_to_the_parent() {
     assert_eq!((parents, children), (1, 0));
 }
 
+/// A seat whose model can't finish, and whose replacement has to wait for a reset, is left
+/// out of a round that has an answer without it. Whether its account is limited, its
+/// provider refused the prompt or its output limit is used up makes no difference.
 #[tokio::test(start_paused = true)]
-async fn review_model_wait_fills_an_account_limited_seat_only_if_the_round_needs_it() {
-    for enough in [false, true] {
+async fn review_model_wait_fills_a_lost_seat_only_if_the_round_needs_it() {
+    let causes = [
+        json!({"code":"account_pause_exceeds_deadline"}),
+        json!({"code":"provider_refused"}),
+        json!({"code":"output_exhausted_without_answer", "recovery":{"action":"reseat"}}),
+    ];
+    for (cause, enough) in causes.iter().flat_map(|cause| [(cause, false), (cause, true)]) {
         let recorder = Arc::new(FakeRouteCooldownRecorder::default());
         let mut rt = runtime_with_cooldown_recorder(recorder.clone());
         rt.campaign.consult.use_manual_drives_for_test();
         let (now, clock) = pause_consult_routing_clock(&mut rt);
         let id = "ct-mid-round-model-wait";
-        let width = if enough { 2 } else { 1 };
+        let width = if enough { 3 } else { 1 };
         let snapshot = seed_panel_snapshot(&rt, id, "AUDIT", width);
         let mut panel = selected_panel(width, None);
         for member in &mut panel.members {
@@ -223,9 +231,9 @@ async fn review_model_wait_fills_an_account_limited_seat_only_if_the_round_needs
         let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
         let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
         for seat in policy_width_live_fanout(&snapshot) {
-            if member_slot(&seat.subject_key) == Some(0) {
+            if member_slot(&seat.subject_key) != Some(2) {
                 conn.execute("UPDATE llm_attempt SET state='failed',error_json=?2 WHERE attempt_id=?1",
-                    rusqlite::params![seat.attempt_id, json!({"code":"account_pause_exceeds_deadline"}).to_string()]).unwrap();
+                    rusqlite::params![seat.attempt_id, cause.to_string()]).unwrap();
             } else {
                 reply_policy_width_seat(&rt, &seat);
             }
@@ -238,8 +246,9 @@ async fn review_model_wait_fills_an_account_limited_seat_only_if_the_round_needs
         }]}))));
         rt.campaign.drive_consult(rt.owned_campaign_ports(), id).await;
         if enough {
-            assert_ne!(rt.store.get_consult(id).unwrap().unwrap().phase, LifecyclePhase::Fanout);
-            assert!(rt.store.consult_routing_wait(id).unwrap().is_none());
+            assert_eq!(*recorder.panel_replace_calls.lock().unwrap(), [0, 1], "{cause}: a waiting seat doesn't keep the next one from asking");
+            assert_ne!(rt.store.get_consult(id).unwrap().unwrap().phase, LifecyclePhase::Fanout, "{cause}");
+            assert!(rt.store.consult_routing_wait(id).unwrap().is_none(), "{cause}");
             continue;
         }
         let raw = rt.store.consult_routing_wait(id).unwrap().unwrap();
