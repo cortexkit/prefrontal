@@ -47,7 +47,7 @@ async fn resumes_and_retries_the_only_knowledge_row_after_reopening_the_store() 
     assert_eq!(stopped.state, ImportRunState::Stopped);
     assert_eq!(
         stopped.rows[0].failure.as_ref().unwrap().message,
-        "The project's memories and notes couldn't be brought over (store_unavailable)."
+        "The project's memories and notes couldn't be brought over."
     );
     assert_eq!(fixture.notice(1).unwrap(), "Import stopped. The project's memories and notes couldn't be brought over. Open the import to see why.");
     retry_row(

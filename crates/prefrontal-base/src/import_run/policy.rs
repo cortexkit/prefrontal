@@ -26,7 +26,19 @@ pub(super) fn disposition(call: Option<&str>, code: &str) -> Disposition {
     }
     // Both history owners validate the request before writing, so a corrected
     // request can reuse the same import ID or copy key.
-    if (is(CodeHistory) || is(History)) && code == "invalid_params" {
+    if is(CodeHistory) && code == "invalid_params" {
+        return KeepAttempt;
+    }
+    // The memory module checks the request before it writes, remembers no refusal, and
+    // clears a half-written copy on a repeat. So the same request can succeed later, for
+    // example after an update. The codes named here say that this chat's memory is
+    // somewhere else or was deleted, which a repeat can't change.
+    if is(History)
+        && !matches!(
+            code,
+            "already_imported" | "chat_retired" | "target_exists" | "checkpoint_mismatch"
+        )
+    {
         return KeepAttempt;
     }
     if is(Knowledge) || is(Check) || is(History) {
@@ -89,7 +101,11 @@ fn retry_disposition(stopped: &ImportFailure) -> Disposition {
 }
 
 const RETRY_CODE_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's undo history. The Fonso stays, and Try again continues from this step without creating another Fonso.";
-const RETRY_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.";
+const RETRY_HISTORY_MESSAGE: &str = "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso. If it stops here once more, try again after the next update of CortexKit.";
+
+const RETIRE_FIRST_MESSAGE: &str = "The import stopped after this chat's Fonso was created. The Fonso stays. To bring this chat over again, retire that Fonso, then start a new import.";
+/// Version 0.1.0 stored this for a stopped chat, and couldn't import it a second time.
+const NEVER_AGAIN: &str = "can't be imported again in this version";
 
 const RETRY_PERSONA_INSTALL_MESSAGE: &str = "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Use Try again. If it stops here once more, check the internet connection.";
 const UNCONFIRMED_PUBLISHER_MESSAGE: &str = "This Fonso's persona brings skills from a publisher that you haven't confirmed yet, so nothing was created for this chat. Install the persona on the Catalog page, where you can look at them and confirm, then use Try again.";
@@ -123,7 +139,7 @@ fn retry_message(call: Option<&str>, code: &str, detail: &Value) -> Option<&'sta
             Some(OLD_FOLDER_MESSAGE)
         }
         Some(call) if call == OwnerCall::CodeHistory.as_str() => Some(RETRY_CODE_HISTORY_MESSAGE),
-        Some(call) if call == OwnerCall::History.as_str() && code == "invalid_params" => {
+        Some(call) if call == OwnerCall::History.as_str() && code != "store_unavailable" => {
             Some(RETRY_HISTORY_MESSAGE)
         }
         _ => None,
@@ -150,6 +166,8 @@ pub fn failure_view(stopped: &ImportFailure) -> (&str, bool) {
             &stopped.detail,
         )
         .unwrap_or(&stopped.message)
+    } else if stopped.message.contains(NEVER_AGAIN) {
+        RETIRE_FIRST_MESSAGE
     } else {
         &stopped.message
     };
@@ -179,13 +197,13 @@ pub(super) fn failure(
     };
     let retryable = disposition != Disposition::Final;
     let message = if knowledge_only {
-        format!("The project's memories and notes couldn't be brought over ({code}).")
+        "The project's memories and notes couldn't be brought over.".to_owned()
     } else if before_create && detail["code"] == "unproven_version" {
         UNREADABLE_CHAT_MESSAGE.to_owned()
     } else if let Some(message) = owner_sentence(&code, &detail).filter(|_| before_create) {
         message.to_owned()
     } else if before_create {
-        format!("The import stopped ({code}) before a Fonso was created. Nothing was created for this chat, and Try again checks it again.")
+        "The import stopped before a Fonso was created. Nothing was created for this chat, and Try again checks it again.".to_owned()
     } else if code == "prepare_mismatch" {
         "The chat didn't match the copy checked for this import, so the import stopped. Trying again won't help."
             .to_owned()
@@ -194,7 +212,7 @@ pub(super) fn failure(
     } else if let Some(message) = retry_message(call_name, &code, &detail).filter(|_| retryable) {
         message.into()
     } else if disposition == Disposition::Final && row.agent_id.is_some() {
-        format!("The import stopped ({code}) after this chat's Fonso was created. The Fonso stays, but this chat can't be imported again in this version.")
+        RETIRE_FIRST_MESSAGE.to_owned()
     } else {
         format!("This chat's import stopped ({code}).")
     };

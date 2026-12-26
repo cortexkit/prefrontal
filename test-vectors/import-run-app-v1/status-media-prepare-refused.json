@@ -83,7 +83,7 @@
                 "entry": "msg_media",
                 "owner_message": "the source chat cannot be imported"
               },
-              "message": "The import stopped (unsupported) before a Fonso was created. Nothing was created for this chat, and Try again checks it again.",
+              "message": "The import stopped before a Fonso was created. Nothing was created for this chat, and Try again checks it again.",
               "retryable": true
             },
             "supervisorAgentId": null,

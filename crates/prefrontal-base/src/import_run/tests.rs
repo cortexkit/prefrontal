@@ -1142,6 +1142,74 @@ fn a_chat_that_looks_for_its_old_folder_says_so_and_can_be_tried_again() {
     }
 }
 
+/// Version 0.1.0 counted every refusal of the memory step as final. Its stopped rows go on
+/// after an update, too.
+#[tokio::test]
+async fn a_refused_memory_step_can_be_tried_again_with_the_same_request() {
+    let view = |code: &str| {
+        let stopped = ImportFailure {
+            code: code.into(),
+            message: format!("The import stopped ({code}) after this chat's Fonso was created. The Fonso stays, but this chat can't be imported again in this version."),
+            detail: Value::Null,
+            retryable: false,
+            failed_call: Some(OwnerCall::History.as_str().into()),
+            retry_keeps_attempt: false,
+        };
+        let (message, retryable) = policy::failure_view(&stopped);
+        (message.to_owned(), retryable)
+    };
+    for code in [
+        "list_mismatch",
+        "invalid_params",
+        "a_code_from_a_later_version",
+    ] {
+        let (message, retryable) = view(code);
+        assert!(retryable, "{code}");
+        assert!(message.contains("Try again continues from this step"));
+    }
+    for code in [
+        "already_imported",
+        "chat_retired",
+        "target_exists",
+        "checkpoint_mismatch",
+    ] {
+        let (message, retryable) = view(code);
+        assert!(!retryable, "{code}");
+        assert!(message.contains("retire that Fonso"), "{message}");
+    }
+
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let fixture = Fixture::new(
+        move |req| {
+            if req.call != OwnerCall::History || req.row.row_id != "head0" {
+                return None;
+            }
+            let mut asked = seen.lock().unwrap();
+            asked.push((req.request_key.to_owned(), req.row.agent_id.clone()));
+            (asked.len() == 1)
+                .then(|| stop("list_mismatch", json!({"summary": 2003})))
+                .flatten()
+        },
+        None,
+    );
+    fixture.start(vec![fixture.project(0, "opencode2", false)]);
+    fixture.driver().run(RUN).await.unwrap();
+    let stopped = find_row(&fixture.run(), "head0").clone();
+    assert_eq!(stopped.step, ImportStep::History);
+    let now = fixture.clock.now_ms();
+    retry_row(&fixture.store, RUN, "head0", None, None, now)
+        .unwrap()
+        .unwrap();
+    fixture.driver().run(RUN).await.unwrap();
+    let done = find_row(&fixture.run(), "head0").clone();
+    assert_eq!(done.state, ImportRowState::Done);
+    assert_eq!(done.agent_id, stopped.agent_id);
+    let asked = asked.lock().unwrap();
+    assert_eq!(asked.len(), 2);
+    assert_eq!(asked[0], asked[1]);
+}
+
 #[test]
 fn retry_tag_override_requires_a_create_name_or_tag_stop() {
     use ImportStep::{Create, Install};
@@ -1436,7 +1504,7 @@ async fn magic_context_stop_is_final_and_keeps_owner_detail_separate_from_create
     assert!(!failure.retryable);
     assert!(failure
         .message
-        .contains("can't be imported again in this version"));
+        .contains("retire that Fonso, then start a new import"));
     assert_eq!(
         fixture.notice(1).unwrap(),
         "Import stopped. The chat couldn't be brought over. Open the import to see why."

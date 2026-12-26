@@ -198,7 +198,7 @@ async fn capture_stopped(samples: &mut Samples) {
     assert!(rows[0].get("brought").is_none());
     assert_eq!(
         rows[0]["stopped"]["message"],
-        "The project's memories and notes couldn't be brought over (not_found)."
+        "The project's memories and notes couldn't be brought over."
     );
     samples.add(
         "status-knowledge-only-stopped",

@@ -25,7 +25,7 @@
               "detail": {
                 "owner_message": "Folder is not in a registered project."
               },
-              "message": "The project's memories and notes couldn't be brought over (not_found).",
+              "message": "The project's memories and notes couldn't be brought over.",
               "retryable": false
             }
           }

@@ -1221,7 +1221,11 @@ async fn capture_legacy_retry(samples: &mut Samples, call: OwnerCall) {
     );
     // Let the store release the staged session as it did for the old final
     // refusal, then replace the failure with the exact legacy document.
-    let owner = Arc::new(RefuseOnce::new(call, "not_allowed"));
+    let final_code = match call {
+        OwnerCall::History => "checkpoint_mismatch",
+        _ => "not_allowed",
+    };
+    let owner = Arc::new(RefuseOnce::new(call, final_code));
     let driver = f.driver_with(owner.clone());
     let id = text(&f.start(f.params()).await.unwrap(), "importId");
     let row_id = f.head_id(&id);
@@ -1271,7 +1275,7 @@ async fn capture_legacy_retry(samples: &mut Samples, call: OwnerCall) {
     assert_eq!(failure["retryable"], true, "legacy {step} invalid_params");
     assert_eq!(failure["detail"], Value::Null);
     if call == OwnerCall::History {
-        assert_eq!(failure["message"], "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.");
+        assert_eq!(failure["message"], "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso. If it stops here once more, try again after the next update of CortexKit.");
     } else {
         assert!(!text(failure, "message").contains("can't be imported again"));
     }

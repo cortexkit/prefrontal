@@ -79,7 +79,7 @@
             "stopped": {
               "code": "invalid_params",
               "detail": null,
-              "message": "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso.",
+              "message": "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso. If it stops here once more, try again after the next update of CortexKit.",
               "retryable": true
             },
             "supervisorAgentId": null,

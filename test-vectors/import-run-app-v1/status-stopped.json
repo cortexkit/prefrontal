@@ -78,7 +78,7 @@
                 "agentId": "agent_old",
                 "sessionRef": "pi:old"
               },
-              "message": "The import stopped (already_imported) after this chat's Fonso was created. The Fonso stays, but this chat can't be imported again in this version.",
+              "message": "The import stopped after this chat's Fonso was created. The Fonso stays. To bring this chat over again, retire that Fonso, then start a new import.",
               "retryable": false
             },
             "supervisorAgentId": null,
