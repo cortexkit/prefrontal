@@ -92,7 +92,8 @@ impl<'a> PackageReads<'a> {
         pin: &'p CatalogPin,
     ) -> Result<Package<'p>, CatalogRefusal> {
         if pin.kind == PackageKind::Role {
-            return Ok(role_content(&self.role(pin).await?).into_package(pin));
+            let role = self.role(pin).await?;
+            return Ok(role_content(&role).into_package(pin));
         }
         let content = match kept(&self.personas, pin) {
             Some(content) => content,
