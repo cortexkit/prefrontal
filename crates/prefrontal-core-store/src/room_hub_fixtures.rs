@@ -15,19 +15,6 @@ pub fn received_through(path: &Path, room_id: &str) -> u64 {
         .unwrap()
 }
 
-/// Posts are numbered from the clock. This starts the numbers at a fixed one that no clock
-/// reaches, so that recorded samples and compared texts stay the same.
-pub fn fix_post_numbers(store: &crate::AlfonsoCoreStore) {
-    store
-        .with_board_write_for_test(|conn| {
-            conn.execute(
-                "UPDATE room_hub_store SET live_counter=max(live_counter,9000000000000)",
-                [],
-            )
-        })
-        .unwrap();
-}
-
 /// Turns a hub room back into a local one that stays local. Returns the number
 /// of rooms changed.
 pub fn keep_room_local(path: &Path, room_id: &str) -> usize {
