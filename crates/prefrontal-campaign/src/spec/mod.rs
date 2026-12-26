@@ -14,7 +14,6 @@ pub mod runtime;
 pub mod seams;
 pub mod slice_evidence;
 pub mod slice_reports;
-pub mod slice_worker_demand;
 pub mod spend;
 pub mod state;
 

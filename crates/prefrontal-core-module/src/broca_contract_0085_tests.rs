@@ -72,7 +72,6 @@ async fn broca_contract_0085_all_decoder_paths() {
                 let before = consumer::head(before).await;
                 let after = consumer::head(after).await;
                 for head in [&before, &after] {
-                    crate::manager_runtime::sidekick_lanes_runtime::check_contract_0085_head_completeness(head);
                     let unfinished =
                         crate::entorhinal_sessions::broca_head_finished(head).unwrap_err();
                     assert_eq!(unfinished.code, "session_not_finished");

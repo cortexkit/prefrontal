@@ -112,11 +112,6 @@ fn every_head_decoder_accepts_cut_replies() {
             assert!(!cut.mid.is_empty(), "{}", sample.name);
             assert!(!cut.digest.is_empty(), "{}", sample.name);
         }
-        // The sidekick lane completeness rule: a from-ordinal-1 window is
-        // complete against the head whatever `first_ordinal` or `cut` says.
-        crate::manager_runtime::sidekick_lanes_runtime::check_contract_0085_head_completeness(
-            &head,
-        );
 
         // The entorhinal finished/release readers see completed runs through
         // the cut; no sample is a release.

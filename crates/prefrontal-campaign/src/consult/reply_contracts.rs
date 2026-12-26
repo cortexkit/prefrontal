@@ -84,16 +84,12 @@ struct CampaignProposalReply {
     expected_risk: String,
 }
 
-fn decoded(text: &str) -> Option<Value> {
-    crate::consult::reply_contracts::parse_consult_json(text)
-}
-
 fn classify_schema() -> Value {
     schema_for::<crate::consult::reply_contracts::ClassifiedPlan>()
 }
 
 fn classify_parses(text: &str) -> bool {
-    decoded(text)
+    parse_consult_json(text)
         .is_some_and(|plan| crate::consult::reply_contracts::validate_classified_plan(&plan))
 }
 
@@ -102,7 +98,7 @@ fn synthesis_schema() -> Value {
 }
 
 fn synthesis_parses(text: &str) -> bool {
-    decoded(text).is_some_and(|reply| {
+    parse_consult_json(text).is_some_and(|reply| {
         serde_json::from_value::<SynthesisReply>(reply)
             .is_ok_and(|reply| !reply.narrative.trim().is_empty())
     })
@@ -113,7 +109,7 @@ fn campaign_proposal_schema() -> Value {
 }
 
 fn campaign_proposal_parses(text: &str) -> bool {
-    decoded(text)
+    parse_consult_json(text)
         .is_some_and(|reply| serde_json::from_value::<CampaignProposalReply>(reply).is_ok())
 }
 
@@ -122,7 +118,7 @@ fn panel_member_schema() -> Value {
 }
 
 fn panel_member_parses(text: &str) -> bool {
-    decoded(text)
+    parse_consult_json(text)
         .is_some_and(|verdict| crate::consult::reply_contracts::validate_member_verdict(&verdict))
 }
 
@@ -131,7 +127,8 @@ fn spec_member_schema() -> Value {
 }
 
 fn spec_member_parses(text: &str) -> bool {
-    decoded(text).is_some_and(|reply| serde_json::from_value::<SpecMemberReply>(reply).is_ok())
+    parse_consult_json(text)
+        .is_some_and(|reply| serde_json::from_value::<SpecMemberReply>(reply).is_ok())
 }
 
 /// A correction of finding ids in `chair_supply` uses this same submit tool, with
@@ -141,7 +138,8 @@ fn spec_aggregator_schema() -> Value {
 }
 
 fn spec_aggregator_parses(text: &str) -> bool {
-    decoded(text).is_some_and(|reply| serde_json::from_value::<SpecAggregatorReply>(reply).is_ok())
+    parse_consult_json(text)
+        .is_some_and(|reply| serde_json::from_value::<SpecAggregatorReply>(reply).is_ok())
 }
 
 /// Best-effort schemas can reject harmless legacy spellings or extra metadata that

@@ -18,10 +18,6 @@ use crate::worktree_runtime::timing as worktree_timing;
 use crate::{athena_render, flow_reconcile::FlowReconciler, work_view_render};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 mod activity_ledger;
-#[cfg(test)]
-mod peer_preview;
-#[cfg(test)]
-use peer_preview::{escape_peer_attr, truncate_peer_preview};
 mod agent_details_dispatch;
 mod agent_retire;
 mod attribution_read;
@@ -49,8 +45,6 @@ mod inbox_wakes;
 mod inbox_worker_prepare;
 mod managed_config;
 pub mod memory_report;
-#[cfg(test)]
-mod one_way_peer_tests;
 mod owned_control;
 mod persona_dispatch;
 mod phone_transcript;
@@ -188,9 +182,9 @@ use prefrontal_core::manager::task_state::TaskTransitionEvent;
 #[cfg(test)]
 use prefrontal_core::manager::BROCA_SUBSTRATE_OWNER;
 use prefrontal_core::manager::{is_substrate_owner, WorkerSubstrate};
-use prefrontal_core::peer_messages::types::DEFAULT_HARNESS;
 #[cfg(test)]
-use prefrontal_core::peer_messages::types::{PeerMessageRecord, PeerMessageUrgency};
+use prefrontal_core::peer_messages::types::PeerMessageUrgency;
+use prefrontal_core::peer_messages::types::DEFAULT_HARNESS;
 use prefrontal_core::rooms::store::RoomStore;
 #[cfg(test)]
 use prefrontal_core::rooms::types::RoomKind;
@@ -7378,15 +7372,9 @@ impl ManagerRuntime {
     /// poll-observed OR event-observed idle is sufficient (an independent driver). The
     /// `Arc<Self>` lets each spawned eval outlive the tick. Returns the number spawned.
     pub async fn run_candidacy_tick(self: &Arc<Self>) -> usize {
-        {
-            let _ = [
-                PendingToolIdleArm::RevivalContinuation,
-                PendingToolIdleArm::SilentStallProbe,
-            ];
-            self.work
-                .task_lifecycle_run_candidacy_tick(self.owned_work_ports())
-                .await
-        }
+        self.work
+            .task_lifecycle_run_candidacy_tick(self.owned_work_ports())
+            .await
     }
 
     pub async fn run_status_sweep(self: &Arc<Self>) -> Result<(), ManagerOpError> {
@@ -7671,12 +7659,9 @@ impl ManagerRuntime {
     /// so activity evidence comes from candidacy `last_activity_ms` and the host's canonical
     /// transcript; elapsed wall-clock time alone never proves that the worker generated.
     async fn run_worker_post_prompt_liveness(self: &Arc<Self>, now: i64) {
-        {
-            let _ = PendingToolIdleArm::FinalizeNudge;
-            self.work
-                .worker_liveness_run_worker_post_prompt_liveness(self.work_context().ports, now)
-                .await
-        }
+        self.work
+            .worker_liveness_run_worker_post_prompt_liveness(self.work_context().ports, now)
+            .await
     }
 
     /// The stall watchdog ladder: for each SOFT-GATED session
@@ -7758,126 +7743,6 @@ async fn user_actively_present(threshold_seconds: f64) -> bool {
         Some(idle) => idle < threshold_seconds,
         None => false,
     }
-}
-
-#[cfg(test)]
-fn format_peer_message_age(from_ms: i64, to_ms: i64) -> String {
-    let elapsed_ms = to_ms.saturating_sub(from_ms).max(0);
-    let seconds = elapsed_ms / 1000;
-    if seconds < 60 {
-        return format!("{seconds}s");
-    }
-    let minutes = seconds / 60;
-    if minutes < 60 {
-        return format!("{minutes}m");
-    }
-    let hours = minutes / 60;
-    if hours < 24 {
-        let remaining = minutes % 60;
-        return if remaining > 0 {
-            format!("{hours}h {remaining}m")
-        } else {
-            format!("{hours}h")
-        };
-    }
-    let days = hours / 24;
-    let remaining = hours % 24;
-    if remaining > 0 {
-        format!("{days}d {remaining}h")
-    } else {
-        format!("{days}d")
-    }
-}
-
-// Peer/room injections are wrapped WHOLE in <system-reminder> (inner semantic
-// tags preserved): the envelope is the ONE discriminator UIs use to separate
-// real user messages from system-injected ones. Trailing read/reply instructions
-// live INSIDE the envelope: they are system-authored framing, and outside it
-// they render as user prose.
-
-/// Closing line of a directly delivered peer message. It names the message's
-/// own pmid in the same form the peer_inbox read reply uses: without it, agents
-/// replied with the pmid of their own earlier send, the only one they held.
-#[cfg(test)]
-fn peer_message_reply_line(pmid: &str, one_way: bool) -> String {
-    if one_way {
-        return "One-way notice: replies aren't possible.".to_string();
-    }
-    let pmid = escape_peer_attr(pmid);
-    format!("Reply with peer_send(reply_to_pmid=\"{pmid}\", message=\"…\").")
-}
-
-#[cfg(test)]
-fn build_peer_message_prompt(message: &PeerMessageRecord, now: i64) -> String {
-    system_reminder(
-        &[
-            format!(
-                "<peer-message pmid=\"{}\" from=\"{}\" sent=\"{} ago\">",
-                escape_peer_attr(&message.id),
-                escape_peer_attr(&message.from_name),
-                format_peer_message_age(message.created_at, now)
-            ),
-            message.body.clone(),
-            "</peer-message>".to_string(),
-            peer_message_reply_line(&message.id, message.one_way),
-        ]
-        .join("\n"),
-    )
-}
-
-/// Stable identity for a medium/low digest, derived from every member rather than random-ID order.
-/// Sorting makes the identity independent of query order while membership changes always re-key it.
-#[cfg(test)]
-fn peer_digest_identity(batch: &[PeerMessageRecord]) -> String {
-    let mut member_ids = batch
-        .iter()
-        .map(|message| message.id.as_str())
-        .collect::<Vec<_>>();
-    member_ids.sort_unstable();
-    crate::worktree::sha256_hex16(&member_ids.join("\0"))
-}
-
-#[cfg(test)]
-fn build_peer_digest_notice(batch: &[PeerMessageRecord], now: i64) -> String {
-    let mut lines = vec![format!("<peer-message-digest count=\"{}\">", batch.len())];
-    for message in batch {
-        lines.push(format!(
-            "- pmid={} from=\"{}\" urgency={} sent=\"{} ago\": {}",
-            escape_peer_attr(&message.id),
-            escape_peer_attr(&message.from_name),
-            message.urgency.as_str(),
-            format_peer_message_age(message.created_at, now),
-            truncate_peer_preview(&message.body),
-        ));
-        if message.one_way {
-            lines.push(peer_message_reply_line(&message.id, true));
-        }
-    }
-    lines.push("</peer-message-digest>".to_string());
-    lines.push(
-        "A backlog of peer messages was delivered together. Read each in full with peer_inbox(action=\"read\", pmid=...): triage by urgency."
-            .to_string(),
-    );
-    system_reminder(&lines.join("\n"))
-}
-
-#[cfg(test)]
-fn build_peer_message_notice(message: &PeerMessageRecord, now: i64) -> String {
-    let mut lines = vec![
-        format!(
-            "<peer-message-notice pmid=\"{}\" from=\"{}\" urgency=\"medium\" sent=\"{} ago\">",
-            escape_peer_attr(&message.id),
-            escape_peer_attr(&message.from_name),
-            format_peer_message_age(message.created_at, now)
-        ),
-        truncate_peer_preview(&message.body),
-        "</peer-message-notice>".to_string(),
-    ];
-    if message.one_way {
-        lines.push(peer_message_reply_line(&message.id, true));
-    }
-    lines.push(format!("Read it in full with peer_inbox(action=\"read\", pmid=\"{}\") when you reach a stopping point: no need to break focus now.", message.id));
-    system_reminder(&lines.join("\n"))
 }
 
 fn athena_consult_not_found(message: &str) -> bool {
@@ -8979,49 +8844,6 @@ pub(crate) mod tests {
         assert!(counter.load(Ordering::SeqCst) > 0);
     }
 
-    #[test]
-    fn peer_digest_escapes_hostile_message_ids() {
-        let hostile_id = "pm\"><\nforged";
-        let message = PeerMessageRecord {
-            reply_to_pmid: None,
-            one_way: false,
-            id: hostile_id.to_string(),
-            from_name: "Sender".to_string(),
-            from_session_id: "ses-sender".to_string(),
-            from_harness: "opencode".to_string(),
-            to_name: "Recipient".to_string(),
-            to_session_id: "ses-recipient".to_string(),
-            to_harness: "opencode".to_string(),
-            to_directory: "/tmp/peer-digest".to_string(),
-            body: "digest preview".to_string(),
-            urgency: PeerMessageUrgency::Medium,
-            created_at: 1_000,
-            claim_id: None,
-            claimed_at: None,
-            delivered_at: None,
-            read_at: None,
-            discarded_at: None,
-            last_error: None,
-            attempts: 0,
-            scope_mismatch: None,
-        };
-
-        let digest = build_peer_digest_notice(&[message], 2_000);
-        // The whole notice is enveloped in <system-reminder> so UIs can separate
-        // system-injected messages from real user messages; the semantic digest
-        // frame sits inside it.
-        assert!(digest.starts_with("<system-reminder>\n<peer-message-digest count=\"1\">\n"));
-        assert!(digest.trim_end().ends_with("</system-reminder>"));
-        assert!(digest.contains("pmid=pm&quot;&gt;&lt;&#10;forged"));
-        assert!(digest.contains("</peer-message-digest>"));
-        assert!(!digest.contains(hostile_id));
-        assert_eq!(
-            digest.matches("<peer-message-digest").count(),
-            1,
-            "the hostile ID must not create another digest frame"
-        );
-    }
-
     // Dropping the fire-time size check makes this test reach consult creation instead of returning
     // the typed refusal, so the byte budget cannot silently become advisory.
 
@@ -9030,49 +8852,6 @@ pub(crate) mod tests {
 
     // If either remediation sentence is removed, this test fails because the refusal
     // no longer explains the required grammar and draft scaffolder.
-
-    /// A directly delivered peer message names its own pmid and closes with the
-    /// reply line peer_inbox uses. Without them agents replied with the pmid of
-    /// their own earlier send and were refused.
-    #[test]
-    fn direct_peer_message_wake_names_its_pmid_and_the_reply_line() {
-        let message = PeerMessageRecord {
-            reply_to_pmid: None,
-            one_way: false,
-            id: "pm_direct_wake_1".to_string(),
-            from_name: "BIRCH".to_string(),
-            from_session_id: "ses_birch".to_string(),
-            from_harness: "opencode".to_string(),
-            to_name: "ALF".to_string(),
-            to_session_id: "ses_alf".to_string(),
-            to_harness: "opencode".to_string(),
-            to_directory: "/projects/alf".to_string(),
-            body: "BIRCH: the census is green".to_string(),
-            urgency: prefrontal_core::peer_messages::types::PeerMessageUrgency::High,
-            created_at: 1_000,
-            claim_id: None,
-            claimed_at: None,
-            delivered_at: None,
-            read_at: None,
-            discarded_at: None,
-            last_error: None,
-            attempts: 0,
-            scope_mismatch: None,
-        };
-        let rendered = build_peer_message_prompt(&message, 12_000);
-        assert!(
-            rendered.contains(
-                "<peer-message pmid=\"pm_direct_wake_1\" from=\"BIRCH\" sent=\"11s ago\">"
-            ),
-            "wake header must carry the pmid: {rendered}"
-        );
-        assert!(
-            rendered.contains(
-                "</peer-message>\nReply with peer_send(reply_to_pmid=\"pm_direct_wake_1\", message=\"…\")."
-            ),
-            "wake must close with the pmid reply line: {rendered}"
-        );
-    }
 
     #[test]
     fn note_primary_session_evidence_stamps_identity_on_a_cutover_store() {
@@ -10767,47 +10546,6 @@ pub(crate) mod tests {
         rt.inbox.prune_peer_quiet_entries(QUIET_ENTRY_TTL_MS + 1);
 
         assert!(peer_quiet_since.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn peer_digest_identity_hashes_complete_sorted_membership() {
-        fn message(id: &str) -> PeerMessageRecord {
-            PeerMessageRecord {
-                reply_to_pmid: None,
-                one_way: false,
-                id: id.to_string(),
-                from_name: "from".to_string(),
-                from_session_id: "ses_from".to_string(),
-                from_harness: "opencode".to_string(),
-                to_name: "to".to_string(),
-                to_session_id: "ses_to".to_string(),
-                to_harness: "opencode".to_string(),
-                to_directory: "/repo/to".to_string(),
-                body: "body".to_string(),
-                urgency: PeerMessageUrgency::Medium,
-                created_at: 1,
-                claim_id: Some("claim".to_string()),
-                claimed_at: Some(1),
-                delivered_at: None,
-                read_at: None,
-                discarded_at: None,
-                last_error: None,
-                attempts: 0,
-                scope_mismatch: None,
-            }
-        }
-
-        let first = vec![message("01"), message("ff")];
-        let recomposed = vec![message("02"), message("ff")];
-        assert_ne!(
-            peer_digest_identity(&first),
-            peer_digest_identity(&recomposed)
-        );
-        let reversed = vec![message("ff"), message("01")];
-        assert_eq!(
-            peer_digest_identity(&first),
-            peer_digest_identity(&reversed)
-        );
     }
 
     fn clarification_draft(questions: &[&str]) -> String {

@@ -2,10 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use cortexkit_role_llm_runner::delivery_order::{
-    self, DeliveryOrder, Mode, PlanSender, TemplateUse,
-};
-use serde_json::{Map, Value};
+use cortexkit_role_llm_runner::delivery_order::{self, PlanSender};
+use serde_json::Value;
 
 /// Keep provider text only when its live advertised digest agrees with the crate's hash.
 /// The pinned catalog is a test oracle, never a runtime allowlist.
@@ -101,45 +99,6 @@ pub fn discovered_sender(module: &str, description: &Value) -> Option<PlanSender
         }
     }
     verified_sender(module, sender, &digests)
-}
-
-/// A reminder cannot wake an idle run and cannot carry arbitrary system-authority prose.
-pub fn template_send(
-    delivery_order_advertised: bool,
-    sender: &PlanSender,
-    template_id: &str,
-    slots: Map<String, Value>,
-    send_id: &str,
-    dedupe_key: &str,
-    expires_at_ms: u64,
-) -> Result<Value, String> {
-    if !delivery_order_advertised {
-        return Err("runner does not advertise delivery_order".into());
-    }
-    let template = sender
-        .templates
-        .iter()
-        .find(|template| template.id == template_id)
-        .ok_or_else(|| format!("unknown reminder template {template_id}"))?;
-    let usage = TemplateUse::new(
-        template_id,
-        delivery_order::template_digest(template),
-        slots,
-    );
-    // Core checks the slot values' types and ranges here, but not whether a `part_tag`
-    // slot's part is still in the session: only the runner knows which parts the request
-    // carrying the reminder shows, and it renders that part's number when the reminder is
-    // delivered. So for this check the render callback treats every part reference as
-    // shown and returns the number 1; core discards the rendered text and forwards the
-    // original slot values unchanged.
-    delivery_order::render(&sender.templates, &usage, |_part| Some(1))
-        .map_err(|problem| format!("invalid reminder slots: {problem:?}"))?;
-    let order = DeliveryOrder::new(vec![Mode::TurnSystem, Mode::ToolResult, Mode::Steer])
-        .with_template(usage)
-        .with_dedupe_key(dedupe_key)
-        .with_expires_at_ms(expires_at_ms);
-    let request = cortexkit_role_llm_runner::send::SendRequest::template(send_id, &order);
-    serde_json::to_value(request).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

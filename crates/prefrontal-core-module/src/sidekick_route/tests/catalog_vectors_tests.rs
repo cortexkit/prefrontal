@@ -13,7 +13,7 @@ const VECTOR_ROOT: &str = "/fixture/module-sidekick-catalog";
 const RUN_ID: &str = "fixture-review-run";
 const ANSWER: &str = r#"{"flags":[]}"#;
 
-struct FixtureRouting;
+pub(super) struct FixtureRouting;
 
 impl RouteCooldownRecorder for FixtureRouting {
     fn record_cooldown(&self, _: RouteCooldownUpdate) -> BoxFuture<'_, Result<(), String>> {
@@ -39,7 +39,7 @@ impl RouteCooldownRecorder for FixtureRouting {
     }
 }
 
-fn git(checkout: &Path, args: &[&str]) {
+pub(super) fn git(checkout: &Path, args: &[&str]) {
     let output = std::process::Command::new("git")
         .current_dir(checkout)
         .args([
@@ -66,9 +66,10 @@ fn catalog(preset: &str, default_root: Option<&Path>) -> Value {
     json!({"name":"tool.catalog", "arguments":request})
 }
 
-fn scripted_reader(
+pub(super) fn scripted_reader(
     manager: &Arc<ManagerRuntime>,
     roots: &Arc<Mutex<Vec<PathBuf>>>,
+    answer: &'static str,
 ) -> Arc<ScriptedBroca> {
     let manager = Arc::downgrade(manager);
     let roots = roots.clone();
@@ -89,7 +90,7 @@ fn scripted_reader(
                 "session.read" => json!({
                     "history_version":1, "incarnation":"fixture-history",
                     "messages":[{"ordinal":1, "mid":"m1", "created_at_ms":1,
-                        "message":{"role":"assistant", "content":[{"type":"text", "text":ANSWER}]}}],
+                        "message":{"role":"assistant", "content":[{"type":"text", "text":answer}]}}],
                     "lineage_state":{"state":"completed", "last_run_id":RUN_ID},
                 }),
                 "run.status" => {
@@ -97,7 +98,7 @@ fn scripted_reader(
                 }
                 "run.result" => json!({
                     "run_id":RUN_ID, "state":"completed",
-                    "final_message":{"ordinal":1, "mid":"m1", "text":ANSWER},
+                    "final_message":{"ordinal":1, "mid":"m1", "text":answer},
                 }),
                 "session.release" => json!({"state":"deleted"}),
                 method => panic!("unexpected fixture runner method: {method}"),
@@ -209,7 +210,7 @@ async fn module_sidekick_catalog_wire_samples_match_pinned_bytes() {
             ("pj-outside", &outside),
         ])));
     let reader_roots = Arc::new(Mutex::new(Vec::new()));
-    let fixture = scripted_reader(&state.manager, &reader_roots);
+    let fixture = scripted_reader(&state.manager, &reader_roots, ANSWER);
     state
         .manager
         .work

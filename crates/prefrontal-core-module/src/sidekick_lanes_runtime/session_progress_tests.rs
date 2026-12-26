@@ -28,12 +28,22 @@ fn head_provider_code_sidekick_completeness_reads_all_served_bodies() {
 
 #[test]
 fn sidekick_completeness_uses_snapshot_pair_and_full_one_based_history() {
+    let cut_head: Value = cortexkit_role_llm_runner::wire::read_reply(include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-vectors/broca-head-cut-v1/after-cut.json"
+    )))
+    .unwrap();
+    assert!(cut_head["cut"].is_object());
+    assert_eq!(cut_head["first_ordinal"], 3);
+    let incarnation = cut_head["incarnation"].as_str().unwrap();
+    let version = cut_head["history_version"].as_u64().unwrap();
     for start in [1, 2] {
         let page = crate::llm_runner_consumer::read_page_from_wire_value(json!({
-            "history_version":start,"incarnation":"same", "lineage_state":{},
+            "history_version":version,"incarnation":incarnation, "lineage_state":{},
             "messages":[{"ordinal":start,"mid":"stable", "message":{"role":"assistant","content":[{"type":"tool_call","id":"call","name":"read","input":{}}]}}]
         })).unwrap();
-        let head = json!({"history_version":start,"incarnation":"same", "first_ordinal":start});
+        let head =
+            json!({"history_version":version,"incarnation":incarnation, "first_ordinal":start});
         assert_eq!(
             SidekickReadWindow::from_page(&page).complete(Some(&head)),
             start == 1
@@ -49,15 +59,15 @@ fn sidekick_completeness_uses_snapshot_pair_and_full_one_based_history() {
             (start == 1).then_some(1)
         );
         for changed in [
-            json!({"history_version":start+1,"incarnation":"same","first_ordinal":1}),
-            json!({"history_version":start,"incarnation":"other","first_ordinal":1}),
+            json!({"history_version":version+1,"incarnation":incarnation,"first_ordinal":1}),
+            json!({"history_version":version,"incarnation":"other","first_ordinal":1}),
         ] {
             assert!(!SidekickReadWindow::from_page(&page).complete(Some(&changed)));
         }
-        if start == 1 {
-            let cut_head = json!({"history_version":start,"incarnation":"same","first_ordinal":2});
-            assert!(SidekickReadWindow::from_page(&page).complete(Some(&cut_head)));
-        }
+        assert_eq!(
+            SidekickReadWindow::from_page(&page).complete(Some(&cut_head)),
+            start == 1
+        );
     }
 }
 

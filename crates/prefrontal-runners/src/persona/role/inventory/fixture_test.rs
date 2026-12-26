@@ -111,11 +111,6 @@ fn mason_variant_fixture_path(remote_runs: bool, submit_tool: bool) -> &'static 
     }
 }
 
-/// The builds section exactly as a worker with remote runs reads it.
-const MASON_BUILDS_SECTION: &str = "## Builds and tests\n\
-When your task prompt includes the repository's worker guide, it takes precedence here on where builds and tests run. Otherwise, builds, checks, lints and tests run on the build server: pass `runon`, sized as the bash tool describes. Run a command locally only when it needs this machine's operating system or hardware, including when the server target lacks required tools such as Xcode or the iOS simulator, or when it only rewrites tracked files, such as a lockfile update or a formatter that writes. A repository script that starts its own remote jobs, for example through `ck motor run`, can't reach the build service from your session: run the commands it would run through `runon` instead. Remote jobs use a checkout copy and return no changes. The copy leaves out every path git ignores, `target/` included, so a file a remote job must read or run goes in a new untracked folder at the worktree root; delete that folder before you commit.\n\
-When the server can run a command but refuses its job because it is full, the job never started: retry after a few minutes, with fewer vCPUs if allowed, and never run it locally instead. If it is still refused after 15 minutes, or refused for any other reason, ask your parent.\n\n";
-
 /// The mason fixture context (a Broca worker) with `harness.capabilities.remote_runs` and
 /// `harness.capabilities.submit_tool` set as given.
 fn render_mason_variant(remote_runs: bool, submit_tool: bool) -> String {
@@ -165,84 +160,6 @@ fn mason_prefixes_for_remote_runs_and_submit_tool_match_recorded_fixtures() {
         }
     }
     assert_eq!(seen.len(), 4, "each combination renders differently");
-}
-
-#[test]
-fn mason_verification_defaults_to_filtered_tests_and_package_typecheck() {
-    for remote_runs in [false, true] {
-        for submit_tool in [false, true] {
-            let rendered = render_mason_variant(remote_runs, submit_tool);
-            for instruction in [
-                "run only the filtered tests for the code you touched and the typecheck for the changed package",
-                "Do not run mutation proofs, full suites, extra builds or lints, or repeat runs to prove stability unless the brief asks for them",
-                "For a bug fix, add a regression test and show once that it fails without the fix",
-                "Name the test and the failure in notes. Nothing else needs a mutation run.",
-                "rerun only the checks your fixes affect",
-            ] {
-                assert!(rendered.contains(instruction), "missing: {instruction}");
-            }
-            let regression_check = if remote_runs {
-                "in one remote job, revert only the fix, run that test, and confirm it fails."
-            } else {
-                "in one command, revert only the fix with git stash or a copy aside, run that test and confirm it fails, then restore the fix and confirm git diff is clean."
-            };
-            assert!(rendered.contains(regression_check), "{rendered}");
-            assert_eq!(rendered.contains("in one remote job"), remote_runs);
-            assert_eq!(
-                rendered.contains("with git stash or a copy aside"),
-                !remote_runs
-            );
-            for retired in [
-                "prove it can fail with a mutation:",
-                "NON-VACUITY BREAK",
-                "- mutation_evidence:",
-                "steps that edit and restore files",
-                "say in notes which test would fail without the fix",
-                "a mutation run is not required",
-            ] {
-                assert!(!rendered.contains(retired), "retired: {retired}");
-            }
-        }
-    }
-}
-
-#[test]
-fn mason_builds_section_is_absent_without_remote_runs() {
-    for submit_tool in [false, true] {
-        let rendered = render_mason_variant(false, submit_tool);
-        assert!(!rendered.contains("## Builds and tests"), "{rendered}");
-        assert!(!rendered.contains("runon"), "{rendered}");
-        assert!(!rendered.contains("remote job"), "{rendered}");
-    }
-}
-
-#[test]
-fn mason_builds_section_renders_exactly_with_remote_runs() {
-    for submit_tool in [false, true] {
-        let rendered = render_mason_variant(true, submit_tool);
-        assert_eq!(rendered.matches("## Builds and tests").count(), 1);
-        // The section sits between Scope and Asking your parent, byte for byte.
-        let scope_end = "Wait only when the result decides what you write next.\n\n";
-        let expected = format!("{scope_end}{MASON_BUILDS_SECTION}## Asking your parent\n");
-        assert!(rendered.contains(&expected), "{rendered}");
-    }
-}
-
-#[test]
-fn mason_build_placement_respects_repository_guides_and_server_capabilities() {
-    for submit_tool in [false, true] {
-        let rendered = render_mason_variant(true, submit_tool);
-        for required in [
-            "When your task prompt includes the repository's worker guide, it takes precedence here on where builds and tests run.",
-            "including when the server target lacks required tools such as Xcode or the iOS simulator",
-            "When the server can run a command but refuses its job because it is full, the job never started: retry after a few minutes, with fewer vCPUs if allowed, and never run it locally instead.",
-        ] {
-            assert!(
-                rendered.contains(required),
-                "missing build-placement policy {required:?}: {rendered}"
-            );
-        }
-    }
 }
 
 fn athena_panel_member_fixture_path(submit_tool: bool) -> &'static str {

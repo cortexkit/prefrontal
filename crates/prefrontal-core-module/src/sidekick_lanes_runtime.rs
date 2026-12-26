@@ -2451,20 +2451,6 @@ impl SidekickReadWindow {
     }
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn check_contract_0085_head_completeness(head: &Value) {
-    let window = SidekickReadWindow {
-        first: Some(1),
-        next: None,
-        incarnation: head["incarnation"].as_str().map(str::to_owned),
-        history_version: head["history_version"].as_u64(),
-    };
-    assert!(window.complete(Some(head)));
-    let mut changed = head.clone();
-    changed["history_version"] = json!(0);
-    assert!(!window.complete(Some(&changed)));
-}
-
 #[cfg(test)]
 #[path = "sidekick_lanes_runtime/session_progress_tests.rs"]
 mod session_progress_tests;

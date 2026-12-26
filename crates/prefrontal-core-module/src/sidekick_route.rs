@@ -385,9 +385,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn module_sidekick_catalog_and_stale_tool_calls_enforce_carriers() {
-        let (handler, _) =
-            crate::bind_identity_tests::session_state_fixture("opencode", true).await;
+    async fn module_sidekick_enforces_carriers_and_routes_admitted_reviews() {
+        use catalog_vectors_tests::{git, scripted_reader, FixtureRouting};
+
+        let (handler, _) = crate::bind_identity_tests::session_state_fixture_with_manager(
+            "opencode",
+            true,
+            |manager| manager.use_route_cooldown_recorder_for_test(Arc::new(FixtureRouting)),
+        )
+        .await;
         let workdir = prefrontal_test_support::ScratchDir::new("module-sidekick-catalog");
         let scope = stamp(workdir.path(), "worker");
         let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
@@ -484,6 +490,50 @@ mod tests {
                 "{tool}: {refusal}"
             );
         }
+        let root = workdir.path().canonicalize().unwrap();
+        git(&root, &["init", "-q"]);
+        git(&root, &["commit", "--allow-empty", "-qm", "Baseline"]);
+        std::fs::write(
+            root.join("example.rs"),
+            "/// Handles the input.\nfn example() {}\n",
+        )
+        .unwrap();
+        git(&root, &["add", "example.rs"]);
+        let state = handler.state().unwrap();
+        state
+            .manager
+            .shared_projects_consumer()
+            .store(Arc::new(SidekickProjects::registered(&[(
+                "pj-fixture",
+                &root,
+            )])));
+        let reader_roots = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let fixture = scripted_reader(
+            &state.manager,
+            &reader_roots,
+            r#"{"flags":[{"path":"example.rs","line":1,"quote":"Handles the input.","reason":"Name the accepted input format."}]}"#,
+        );
+        state
+            .manager
+            .work
+            .set_llm_runner_consumer_for_test(fixture.consumer());
+
+        let review =
+            json!({"name":"sidekick","arguments":{"tasks":[{"review":"staged","root":root}]}});
+        let (ty, reply) = request(&mut module, runner, &review).await;
+        assert_eq!(ty, FrameType::Response, "{reply}");
+        assert_eq!(reply["isError"], false, "{reply}");
+        assert_eq!(
+            reader_roots.lock().unwrap().as_slice(),
+            std::slice::from_ref(&root)
+        );
+        assert!(
+            reply["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Name the accepted input format."),
+            "{reply}"
+        );
         module.shutdown().await;
     }
 

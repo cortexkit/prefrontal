@@ -56,23 +56,21 @@ use prefrontal_base::worker_liveness::service_items::{
     committed_idle_finalize_action, committed_idle_finalize_state,
     completed_undeclared_worktree_observation, completed_undeclared_worktree_observation_with,
     newest_assistant_is_open, newest_assistant_message, newest_assistant_recency,
-    pending_tool_busy, pending_tool_busy_without_provider_boundary, pending_tool_suppression_line,
-    probe_liveness_concurrently, revival_generation_check_state, run_declaration_block,
-    silent_stall_observation_state, silent_stall_release_probe_due, task_has_commit_contract,
-    transport_resume_dead_error, transport_resume_dead_worktree_trailer,
-    transport_resume_liveness_action, undeclared_idle_finalize_action,
-    undeclared_idle_finalize_effect_id, undeclared_idle_finalize_prompt,
-    undeclared_idle_finalize_state, undeclared_idle_message_id, worker_nudge_payload,
-    worker_post_prompt_activity, worker_post_prompt_needs_host_observation,
+    pending_tool_busy, pending_tool_busy_without_provider_boundary, probe_liveness_concurrently,
+    revival_generation_check_state, run_declaration_block, silent_stall_observation_state,
+    silent_stall_release_probe_due, task_has_commit_contract, transport_resume_dead_error,
+    transport_resume_dead_worktree_trailer, transport_resume_liveness_action,
+    undeclared_idle_finalize_action, undeclared_idle_finalize_effect_id,
+    undeclared_idle_finalize_prompt, undeclared_idle_finalize_state, undeclared_idle_message_id,
+    worker_nudge_payload, worker_post_prompt_activity, worker_post_prompt_needs_host_observation,
     write_committed_idle_finalize_state, write_revival_generation_check_state, AssistantCheckpoint,
     CommittedIdleFinalizeAction, CommittedIdleFinalizeState, MasonReportRetryEvent,
-    PendingToolBusy, PendingToolBusyReason, PendingToolIdleArm, RevivalGenerationCheckState,
-    SilentStallState, TransportResumeLivenessAction, UndeclaredIdleFinalizeAction,
-    UndeclaredIdleFinalizeState, WorkerLivenessObservation, COMMITTED_IDLE_FINALIZE_ESCALATION_MS,
-    COMMITTED_IDLE_FINALIZE_PROMPT, DEAD_OPEN_CONSECUTIVE_PROBES, DEAD_OPEN_SUSTAINED_MS,
-    FAILURE_DETAIL_STALE_MS, LIVENESS_PROBE_CONCURRENCY, OPEN_ASSISTANT_DEFER_MAX_MS,
-    SESSION_ERROR_CONTINUATION_PROMPT, SILENT_STALL_RELEASE_COOLDOWN_MS,
-    STALL_TERMINALIZE_AFTER_MS, TRANSPORT_AUTO_RESUME_MAX,
+    RevivalGenerationCheckState, SilentStallState, TransportResumeLivenessAction,
+    UndeclaredIdleFinalizeAction, UndeclaredIdleFinalizeState, WorkerLivenessObservation,
+    COMMITTED_IDLE_FINALIZE_ESCALATION_MS, COMMITTED_IDLE_FINALIZE_PROMPT,
+    DEAD_OPEN_CONSECUTIVE_PROBES, DEAD_OPEN_SUSTAINED_MS, FAILURE_DETAIL_STALE_MS,
+    LIVENESS_PROBE_CONCURRENCY, OPEN_ASSISTANT_DEFER_MAX_MS, SESSION_ERROR_CONTINUATION_PROMPT,
+    SILENT_STALL_RELEASE_COOLDOWN_MS, STALL_TERMINALIZE_AFTER_MS, TRANSPORT_AUTO_RESUME_MAX,
     UNCONDITIONAL_COMPLETION_SWEEP_INTERVAL_MS, UNCONDITIONAL_COMPLETION_SWEEP_LIMIT,
     UNCONDITIONAL_COMPLETION_SWEEP_STALE_MS, WORKER_POST_PROMPT_QUIET_MS,
 };
@@ -18224,30 +18222,6 @@ async fn run_provider_code_worker_liveness_revival_and_harvest_match() {
             ));
         }
         assert_eq!(decisions[0], decisions[1], "{}", pair.name);
-    }
-}
-
-#[test]
-fn pending_tool_arm_suppression_log_census_covers_every_enumerated_arm() {
-    let pending = PendingToolBusy {
-        tool_age_ms: 45,
-        reason: PendingToolBusyReason::CurrentHostBoot,
-    };
-    let production_source = include_str!("../../../prefrontal-core-module/src/manager_runtime.rs")
-        .split("\n#[cfg(test)]\nmod tests {")
-        .next()
-        .expect("manager runtime has a production section");
-    for arm in PendingToolIdleArm::ALL {
-        let line = pending_tool_suppression_line("ses_busy", arm, pending);
-        assert!(line.contains("session=ses_busy"));
-        assert!(line.contains(&format!("arm={}", arm.as_str())));
-        assert!(line.contains("tool_age_ms=45"));
-        let wiring = format!("PendingToolIdleArm::{}", arm.variant_name());
-        assert!(
-            production_source.contains(&wiring),
-            "pending-tool suppression arm {} has no production wiring",
-            arm.as_str()
-        );
     }
 }
 

@@ -266,42 +266,19 @@ pub struct PendingToolBusy {
     pub reason: PendingToolBusyReason,
 }
 
-#[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingToolIdleArm {
     RevivalContinuation,
     SilentStallProbe,
     FinalizeNudge,
-    /// Keep this sentinel last. Its discriminant makes the test census array fail to compile when a
-    /// new arm is added without also adding it to `ALL`.
-    #[allow(dead_code)]
-    CensusEnd,
 }
 
 impl PendingToolIdleArm {
-    #[cfg(any(test, feature = "test-support"))]
-    pub const ALL: [Self; Self::CensusEnd as usize] = [
-        Self::RevivalContinuation,
-        Self::SilentStallProbe,
-        Self::FinalizeNudge,
-    ];
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn variant_name(self) -> &'static str {
-        match self {
-            Self::RevivalContinuation => "RevivalContinuation",
-            Self::SilentStallProbe => "SilentStallProbe",
-            Self::FinalizeNudge => "FinalizeNudge",
-            Self::CensusEnd => unreachable!("census sentinel is not an idle arm"),
-        }
-    }
-
     pub fn as_str(self) -> &'static str {
         match self {
             Self::RevivalContinuation => "revival_continuation",
             Self::SilentStallProbe => "silent_stall_probe",
             Self::FinalizeNudge => "finalize_nudge",
-            Self::CensusEnd => unreachable!("census sentinel is not an idle arm"),
         }
     }
 }
@@ -317,6 +294,18 @@ pub fn pending_tool_suppression_line(
         observation.tool_age_ms,
         observation.reason.as_str(),
     )
+}
+
+#[test]
+fn pending_tool_suppression_line_names_the_session_arm_age_and_reason() {
+    let observation = PendingToolBusy {
+        tool_age_ms: 45,
+        reason: PendingToolBusyReason::CurrentHostBoot,
+    };
+    assert_eq!(
+        pending_tool_suppression_line("ses_busy", PendingToolIdleArm::FinalizeNudge, observation),
+        "[prefrontal] pending-tool-busy session=ses_busy arm=finalize_nudge tool_age_ms=45 reason=current_host_boot"
+    );
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -192,7 +192,6 @@ macro_rules! worker_liveness_items {
         #[cfg(test)]
         use $crate::worker_liveness::service_items::pending_tool_busy;
         use $crate::worker_liveness::service_items::pending_tool_busy_without_provider_boundary;
-        use $crate::worker_liveness::service_items::pending_tool_suppression_line;
         use $crate::worker_liveness::service_items::probe_liveness_concurrently;
         use $crate::worker_liveness::service_items::progress_last_message_at;
         use $crate::worker_liveness::service_items::revival_generation_check_state;
@@ -227,7 +226,6 @@ macro_rules! worker_liveness_items {
         use $crate::worker_liveness::service_items::MasonReportRetryEvent;
         pub use $crate::worker_liveness::service_items::PendingToolBusy;
         use $crate::worker_liveness::service_items::PendingToolBusyReason;
-        pub use $crate::worker_liveness::service_items::PendingToolIdleArm;
         use $crate::worker_liveness::service_items::RevivalGenerationCheckState;
         use $crate::worker_liveness::service_items::RevivalGenerationOutcome;
         use $crate::worker_liveness::service_items::SilentStallState;

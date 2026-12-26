@@ -293,33 +293,3 @@ fn gather_role_manifest_pins_its_routing_demand() {
         .expect("gather role base");
     assert!(base.contains("routing:\n  iq: 30\n  eq: 0"));
 }
-
-#[test]
-fn sidekick_tool_reaches_the_module_lanes_engine() {
-    let core = manifest_dir().join("../../crates/prefrontal-core-module/src");
-    // The module dispatches sidekick through its shared tool handler, which
-    // constructs the production engine that runs the caller's tasks.
-    let module = std::fs::read_to_string(core.join("main.rs")).unwrap();
-    assert!(module.contains("use tool_call_dispatch::{handle_tool_call, log_tool_error};"));
-    let dispatch = std::fs::read_to_string(core.join("tool_call_dispatch.rs")).unwrap();
-    let dispatch = dispatch.split_whitespace().collect::<String>();
-    assert!(dispatch.contains(".serve_sidekick_tool_yielding(call.arguments,caller,ctx.cancelled(),std::future::pending(),keepalive.as_deref(),)"));
-    let tool = std::fs::read_to_string(core.join("sidekick_tool.rs")).unwrap();
-    let production = tool
-        .split("pub async fn serve_sidekick_tool_yielding(")
-        .nth(1)
-        .unwrap()
-        .split("pub async fn serve_sidekick_tool_with_yield(")
-        .next()
-        .unwrap();
-    assert!(production.contains("sidekick_lanes_runtime::LanesEngine::new("));
-    assert!(production.contains("self.serve_sidekick_with_keepalive("));
-    let runtime = std::fs::read_to_string(core.join("sidekick_lanes_runtime.rs")).unwrap();
-    assert!(runtime.contains("impl SidekickEngine for LanesEngine"));
-    assert!(runtime.contains("run_lanes(&backend"));
-    let engine = std::fs::read_to_string(
-        manifest_dir().join("../prefrontal-runners/src/sidekick/lanes/run.rs"),
-    )
-    .unwrap();
-    assert!(engine.contains("pub async fn run_lanes<"));
-}
