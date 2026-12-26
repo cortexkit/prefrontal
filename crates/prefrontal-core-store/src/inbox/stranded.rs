@@ -156,6 +156,7 @@ fn retire_reason(
     c: &Connection,
     item: &InboxItem,
     now: i64,
+    availability: &crate::head_availability::Availability,
 ) -> rusqlite::Result<Option<&'static str>> {
     if item.state == ItemState::Pending && item.family == super::account_continuation::FAMILY {
         let InboxTarget::Head(agent) = &item.target else {
@@ -187,7 +188,9 @@ fn retire_reason(
         ItemState::Pending | ItemState::Unconfirmed if worker_superseded(c, item)? => {
             Ok(Some("obsolete"))
         }
-        ItemState::Pending if super::dnd::expiry_passed(c, item, now)? => Ok(Some("expired")),
+        ItemState::Pending if super::dnd::expiry_passed(c, item, now, Some(availability))? => {
+            Ok(Some("expired"))
+        }
         ItemState::Pending => match fold::settled_reason(c, item)? {
             Some(reason) => Ok(Some(reason)),
             None if super::worker_notice::source_finished(c, item)? => Ok(Some("obsolete")),
@@ -241,13 +244,17 @@ fn candidates(c: &Connection, now: i64) -> rusqlite::Result<Vec<String>> {
         .collect()
 }
 
-fn due(c: &Connection, now: i64) -> rusqlite::Result<Vec<(String, &'static str)>> {
+fn due(
+    c: &Connection,
+    now: i64,
+    availability: &crate::head_availability::Availability,
+) -> rusqlite::Result<Vec<(String, &'static str)>> {
     let mut due = Vec::new();
     for id in candidates(c, now)? {
         let Some(item) = load_item(c, &id)? else {
             continue;
         };
-        if let Some(reason) = retire_reason(c, &item, now)? {
+        if let Some(reason) = retire_reason(c, &item, now, availability)? {
             due.push((id, reason));
             if due.len() as i64 >= SWEEP_BATCH {
                 break;
@@ -257,7 +264,12 @@ fn due(c: &Connection, now: i64) -> rusqlite::Result<Vec<(String, &'static str)>
     Ok(due)
 }
 
-fn sweep_tx(tx: &Transaction<'_>, id: &str, now: i64) -> rusqlite::Result<StrandedSweep> {
+fn sweep_tx(
+    tx: &Transaction<'_>,
+    id: &str,
+    now: i64,
+    availability: &crate::head_availability::Availability,
+) -> rusqlite::Result<StrandedSweep> {
     let mut report = StrandedSweep::default();
     {
         // Judged again inside the writer: a claim or receipt may have moved the
@@ -265,7 +277,7 @@ fn sweep_tx(tx: &Transaction<'_>, id: &str, now: i64) -> rusqlite::Result<Strand
         let Some(item) = load_item(tx, id)? else {
             return Ok(report);
         };
-        match retire_reason(tx, &item, now)? {
+        match retire_reason(tx, &item, now, availability)? {
             Some("target_terminal") => {
                 attempt::retire(tx, &item, "target_terminal", now)?;
                 report.target_terminal += 1;
@@ -339,7 +351,7 @@ impl AlfonsoCoreStore {
     /// closed (`obsolete`). Idempotent; runs every scheduler pass.
     pub fn inbox_sweep_stranded(&self, now: i64) -> Result<StrandedSweep, CoreStoreError> {
         let terminal_agents = self.inbox_sweep_terminal_agents(now)?;
-        let ids = self.with_read(|c| due(c, now))?;
+        let ids = self.with_read(|c| due(c, now, &self.head_availability))?;
         let mut report = StrandedSweep {
             target_terminal: terminal_agents,
             ..StrandedSweep::default()
@@ -349,7 +361,7 @@ impl AlfonsoCoreStore {
             // item is rechecked under the writer, and its retirement stays atomic.
             let retired = self.with_inbox_writer("sweep_stranded", |c| {
                 let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-                let retired = sweep_tx(&tx, &id, now)?;
+                let retired = sweep_tx(&tx, &id, now, &self.head_availability)?;
                 tx.commit()?;
                 Ok(retired)
             })?;
@@ -645,7 +657,7 @@ mod tests {
                     Authorization::Allow
                 }))
                 .unwrap();
-            assert_eq!(due(&reader, 2).unwrap(), expected);
+            assert_eq!(due(&reader, 2, &store.head_availability).unwrap(), expected);
         }
         assert_eq!(prepares.load(Ordering::Relaxed), 1);
         assert_eq!(store.inbox_sweep_stranded(2).unwrap().read_in_room, 14);

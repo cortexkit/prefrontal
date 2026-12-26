@@ -2272,6 +2272,60 @@ fn delivery_expiry(store: &AlfonsoCoreStore, recipient: &str, id: &str) -> i64 {
         .unwrap()
 }
 
+#[test]
+fn peer_expiry_counts_only_available_hours_after_sleep_and_account_wait() {
+    use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
+    let (store, sender, recipient) = registry_peer_fixture();
+    let id = "pm_after_sleep_and_account";
+    let queued = queue_registry_peer(&store, &sender, &recipient, id);
+    let item = peer_item_for(&store, &recipient.agent_id, id);
+    let wake = queued + 60 * HOUR_MS;
+    let sleeps = [(queued + HOUR_MS, wake)];
+    let wait = store
+        .inbox_insert(
+            &crate::inbox::InboxContext::core(
+                crate::inbox::account_continuation::FAMILY,
+                Attention::Wake,
+            )
+            .with_source(
+                serde_json::json!({"provider_code":"account_limit_exhausted"}),
+                false,
+            ),
+            &crate::inbox::InboxTarget::Head(recipient.agent_id.clone()),
+            &Notice::new("account-wait", Content::text("Continue"), Attention::Wake),
+            &[],
+            wake - HOUR_MS,
+        )
+        .unwrap()
+        .unwrap()
+        .item_id
+        .unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE inbox_item SET state='landed',terminal_at_ms=?2 WHERE item_id=?1",
+                params![wait, wake + 2 * HOUR_MS],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    for now in [wake + 60_000, wake + 47 * HOUR_MS, wake + 49 * HOUR_MS - 1] {
+        store.record_head_awake_clock(Some(wake), now, &sleeps);
+        assert!(store.expire_agent_deliveries(now).unwrap().is_empty());
+        assert_eq!(store.inbox_sweep_stranded(now).unwrap().expired, 0);
+        assert!(!store
+            .agent_delivery_due_for_expiry(&recipient.agent_id, id, now)
+            .unwrap());
+    }
+    let available = (wake + 49 * HOUR_MS).max(item_expiry(&store, &item) + 61 * HOUR_MS);
+    store.record_head_awake_clock(Some(wake), available, &sleeps);
+    assert!(store
+        .agent_delivery_due_for_expiry(&recipient.agent_id, id, available)
+        .unwrap());
+    assert_eq!(store.expire_agent_deliveries(available).unwrap().len(), 1);
+}
+
 /// The person's do-not-disturb holds peer messages, and the inbox tells the
 /// recipient a held item can be read once the hold ends. The message's 48-hour
 /// clock must not run out under the hold, and only the time it was deliverable

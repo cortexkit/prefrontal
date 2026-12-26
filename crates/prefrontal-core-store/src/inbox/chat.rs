@@ -72,6 +72,7 @@ impl AlfonsoCoreStore {
         source: &Source,
         request_hash: &[u8],
         rendered: &str,
+        text: &str,
         now: i64,
     ) -> Result<Delivery, CoreStoreError> {
         self.with_conn(|conn| {
@@ -81,6 +82,9 @@ impl AlfonsoCoreStore {
             }
             let key = crate::mint_id(&tx, "chat-notice-")?;
             let item_id = insert(&tx, gateway, agent_id, source, &key, rendered, now)?;
+            let preview = text.chars().take(120).collect::<String>();
+            tx.execute("UPDATE inbox_item SET source_json=json_set(source_json,'$.handoff_preview',?2)
+                        WHERE item_id=?1", params![item_id, preview])?;
             tx.execute(
                 "INSERT INTO chat_delivery_receipt (gateway,turn_id,request_hash,item_id) VALUES (?1,?2,?3,?4)",
                 params![gateway, source.turn_id, request_hash, item_id],

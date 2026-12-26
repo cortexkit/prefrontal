@@ -2137,6 +2137,15 @@ impl CampaignStore for AlfonsoCoreStore {
         }
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
+            if reason == "owner_park_ask_expired" && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM consult c JOIN ask_requests a ON a.asker_session_id=c.consult_id
+                 WHERE c.consult_id=?1 AND a.answer IS NOT NULL AND a.consumed_at IS NULL AND a.canceled_at IS NULL
+                   AND a.request_id IN ('owner-loop-'||?1||'-r'||max(c.round-1,0),
+                                        'owner-loop-'||?1||'-mint-r'||max(c.round-1,0)))",
+                [campaign_id], |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(MutationOutcome::LostGeneration);
+            }
             // MintPending is the safest cancellation point because the work graph does not exist
             // yet. If the drive wins the MintPending -> Mint CAS first, this exact phase/epoch CAS
             // legitimately loses; a retry in Dispatch lets the graph cascade own cleanup.

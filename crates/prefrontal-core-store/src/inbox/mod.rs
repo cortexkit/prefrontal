@@ -22,7 +22,7 @@ pub(crate) mod stale_user_asks;
 pub(crate) use claim::move_as_text;
 #[cfg(test)]
 pub(crate) use claim::HEAD_RESIDENCE_SQL;
-mod dnd;
+pub(crate) mod dnd;
 pub mod flow_name;
 pub(crate) mod fold;
 mod follow_up;

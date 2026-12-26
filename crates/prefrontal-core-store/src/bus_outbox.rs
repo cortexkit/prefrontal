@@ -779,6 +779,9 @@ impl AlfonsoCoreStore {
             let tx = c.unchecked_transaction()?;
             tx.prepare_cached("UPDATE bus_outbox SET published_at=?2,stream_seq=?3,last_error=NULL,attempts=attempts+?4 WHERE outbox_seq=?1 AND published_at IS NULL AND quarantined_at IS NULL")?
                 .execute(params![seq,now,stream_seq,increment])?;
+            if matches!(family, None | Some(crate::fed_handoff::OUTBOX_FAMILY)) {
+                crate::fed_handoff::stamp_publication(&tx, seq)?;
+            }
             if matches!(family, None | Some("route_fact")) && self.routing_reads_route_facts_from_stream() {
                 tx.prepare_cached("UPDATE routing_report_delivery SET state='delivered',state_changed_at_ms=?2
                     WHERE bus_outbox_seq=?1 AND state='pending' AND EXISTS (

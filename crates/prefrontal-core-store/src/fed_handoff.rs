@@ -28,6 +28,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::atomic::Ordering;
 
+mod terminal;
+
 use crate::{
     ask::supervisor::remote,
     bus_outbox::{write_outbox, OutboxRow},
@@ -327,7 +329,7 @@ pub enum HoldReason {
 }
 
 impl HoldReason {
-    fn as_str(self) -> &'static str {
+    fn as_str(&self) -> &'static str {
         match self {
             Self::Files => "files",
             Self::TooLarge => "too_large",
@@ -343,10 +345,16 @@ const REDIRECT_DUE_SQL: &str =
         (e.status='held_elsewhere' AND e.holder_box<>:local_box
             AND length(e.holder_box)=32 AND e.holder_box NOT GLOB '*[^0-9a-f]*'))";
 const EXPIRY_DUE_SQL: &str =
-    "FROM fed_handoff WHERE state='sent' AND supervisor_kind IS NULL AND sent_at_ms<=:cutoff";
+    "FROM fed_handoff h WHERE :expire AND state='sent' AND supervisor_kind IS NULL
+       AND sent_at_ms>0 AND sent_at_ms<=:cutoff
+       AND NOT EXISTS(SELECT 1 FROM bus_outbox o
+         WHERE o.msg_id=h.delivery_id||':'||h.dest_box||':'||h.gen
+           AND (o.published_at IS NULL OR o.published_at>:cutoff))";
 const RETRY_DUE_SQL: &str =
     "FROM fed_handoff h WHERE state='sent' AND retry_at_ms<=:now AND
-      (supervisor_kind IS NOT NULL OR (sent_at_ms>:cutoff
+      (supervisor_kind IS NOT NULL OR ((sent_at_ms=0 OR sent_at_ms>:cutoff
+         OR EXISTS(SELECT 1 FROM bus_outbox o WHERE o.msg_id=h.delivery_id||':'||h.dest_box||':'||h.gen
+                    AND (o.published_at IS NULL OR o.published_at>:cutoff)))
         AND NOT EXISTS(SELECT 1 FROM entorhinal_residence e WHERE e.agent_id=h.agent_id AND e.status='archived')
         AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=h.agent_id AND a.terminal_reason IS NOT NULL)))";
 
@@ -507,7 +515,7 @@ fn send(
         .then(|| now.saturating_add(FIRST_RETRY_MS));
     tx.execute("INSERT INTO fed_handoff(delivery_id,item_id,agent_id,gen,family,dest_box,state,sent_at_ms,attempt,frame_json,remaining_ms,supervisor_kind,retry_at_ms)
         VALUES(?1,?2,?3,?4,?5,?6,'sent',?7,?8,?9,?10,?11,?12)",
-        params![frame.delivery_id, item_id, frame.agent_id, frame.gen, frame.family.as_str(), dest_box, now, attempt, body, remaining_ms,
+        params![frame.delivery_id, item_id, frame.agent_id, frame.gen, frame.family.as_str(), dest_box, 0, attempt, body, remaining_ms,
             supervisor_kind, retry_at])?;
     publish(
         tx,
@@ -523,6 +531,18 @@ fn send(
         body,
         now,
     )
+}
+
+// Published outbox rows are pruned on the bus's retention clock. Keep the
+// first publication on the active hand-off so a long outage cannot erase it.
+pub(crate) fn stamp_publication(tx: &Connection, outbox_seq: i64) -> rusqlite::Result<()> {
+    tx.prepare_cached(
+        "UPDATE fed_handoff AS h SET sent_at_ms=o.published_at
+         FROM bus_outbox o WHERE o.outbox_seq=?1 AND o.family='fed_handoff' AND o.object_kind='handoff'
+           AND o.published_at IS NOT NULL AND h.delivery_id=o.object_key AND h.state='sent'
+           AND o.msg_id=h.delivery_id||':'||h.dest_box||':'||h.gen",
+    )?.execute([outbox_seq])?;
+    Ok(())
 }
 
 pub(crate) fn send_supervisor(
@@ -692,7 +712,7 @@ fn return_local(tx: &Connection, sent: &Sent, now: i64) -> rusqlite::Result<()> 
 
 fn land_remotely(tx: &Connection, item_id: &str, before: &str, now: i64) -> rusqlite::Result<bool> {
     if tx.execute(
-        "UPDATE inbox_item SET state='delivered_remote',terminal_at_ms=?2
+        "UPDATE inbox_item SET state='delivered_remote',terminal_at_ms=?2,retired_reason=NULL
          WHERE item_id=?1 AND state=?3",
         params![item_id, now, before],
     )? == 0
@@ -736,14 +756,20 @@ fn accept_after_return(
     // still waiting; an already claimed item must not be retracted.
     let returned = tx
         .query_row(
-            "SELECT delivery_id,item_id,attempt,agent_id,family='peer' FROM fed_handoff
-             WHERE delivery_id=?1 AND state='returned' AND dest_box=?2 AND (?3 IS NULL OR gen=?3)
+            "SELECT delivery_id,item_id,attempt,agent_id,family='peer',state='expired' FROM fed_handoff
+             WHERE delivery_id=?1 AND state IN ('returned','expired') AND dest_box=?2 AND (?3 IS NULL OR gen=?3)
              ORDER BY attempt DESC LIMIT 1",
             params![answer.delivery_id, origin, answer.gen],
             read_returned,
         )
         .optional()?;
-    returned.map_or(Ok(()), |returned| accept_returned(tx, &returned, now))
+    returned.map_or(Ok(()), |returned| {
+        if returned.expired {
+            accept_expired(tx, &returned, origin, now)
+        } else {
+            accept_returned(tx, &returned, now)
+        }
+    })
 }
 
 /// A hand-off whose item waits on this computer again.
@@ -753,6 +779,7 @@ struct Returned {
     attempt: i64,
     agent_id: String,
     peer: bool,
+    expired: bool,
 }
 
 fn read_returned(row: &rusqlite::Row<'_>) -> rusqlite::Result<Returned> {
@@ -762,7 +789,41 @@ fn read_returned(row: &rusqlite::Row<'_>) -> rusqlite::Result<Returned> {
         attempt: row.get(2)?,
         agent_id: row.get(3)?,
         peer: row.get(4)?,
+        expired: row.get(5)?,
     })
+}
+
+fn accept_expired(
+    tx: &Connection,
+    sent: &Returned,
+    origin: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let retired_at = tx.query_row(
+        "SELECT terminal_at_ms FROM inbox_item WHERE item_id=?1 AND state='retired' AND retired_reason='handoff_expired'",
+        [&sent.item_id], |row| row.get::<_, i64>(0),
+    ).optional()?;
+    tx.execute("UPDATE fed_handoff SET state='accepted' WHERE delivery_id=?1 AND attempt=?2 AND state='expired'",
+        params![sent.delivery_id, sent.attempt])?;
+    let Some(retired_at) = retired_at else {
+        return Ok(());
+    };
+    if sent.peer {
+        let (name, computer) = terminal::destination(tx, &sent.agent_id, origin)?;
+        crate::agent_registry::correct_expired_handoff(
+            tx,
+            &sent.item_id,
+            &name,
+            &computer,
+            retired_at,
+            now,
+        )?;
+        record_peer_acceptance(tx, &sent.agent_id, &sent.item_id, now)?;
+    } else {
+        terminal::correct_chat_expiry(tx, &sent.item_id, &sent.agent_id, origin, now)?;
+    }
+    land_remotely(tx, &sent.item_id, "retired", now)?;
+    Ok(())
 }
 
 fn accept_returned(tx: &Connection, returned: &Returned, now: i64) -> rusqlite::Result<()> {
@@ -830,7 +891,7 @@ fn settle_carried(tx: &Connection, column: &str, id: &str, now: i64) -> rusqlite
     let returned = tx
         .query_row(
             &format!(
-                "SELECT delivery_id,item_id,attempt,agent_id,family='peer' FROM fed_handoff
+                "SELECT delivery_id,item_id,attempt,agent_id,family='peer',0 FROM fed_handoff
                  WHERE {column}=?1 AND state='returned' ORDER BY attempt DESC LIMIT 1"
             ),
             [id],
@@ -1115,15 +1176,34 @@ impl AlfonsoCoreStore {
                 && crate::agent_move::frozen(&tx, &candidate.agent_id)? {
                 return Ok(());
             }
+            let previous: Option<String> = tx.query_row("SELECT reason FROM fed_handoff_held WHERE item_id=?1",
+                [item_id], |row| row.get(0)).optional()?;
+            if candidate.item.family == "peer_message" {
+                let Some(item) = inbox::load_item(&tx, item_id)? else { return Ok(()); };
+                if inbox::dnd::expiry_passed(&tx, &item, now, Some(&self.head_availability))? {
+                    return Ok(());
+                }
+            }
             let marked = tx.execute("INSERT INTO fed_handoff_held(item_id,reason,at_ms)
                 SELECT i.item_id,?2,?3 FROM inbox_item i JOIN entorhinal_residence e ON e.agent_id=i.target_id
                 WHERE i.item_id=?1 AND i.state='pending' AND i.target_kind='head'
                     AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=e.agent_id AND a.terminal_reason IS NOT NULL)
-                    AND (i.expires_at_ms IS NULL OR i.expires_at_ms>?3)
+                     AND (i.family='peer_message' OR i.expires_at_ms IS NULL OR i.expires_at_ms>?3)
                     AND e.status='held_elsewhere' AND e.holder_box=?4 AND e.epoch=?5
-                ON CONFLICT(item_id) DO NOTHING",
+                 ON CONFLICT(item_id) DO UPDATE SET reason=excluded.reason,at_ms=excluded.at_ms
+                 WHERE fed_handoff_held.at_ms<0",
                 params![item_id, reason.as_str(), now, candidate.dest_box, candidate.gen])?;
-            let Some(sender) = sender.filter(|_| marked != 0) else {
+            if marked == 0 || previous.as_deref() == Some(reason.as_str()) {
+                return tx.commit();
+            }
+            let Some(sender) = sender else {
+                if candidate.item.family == inbox::chat::FAMILY {
+                    terminal::chat_failure(&tx, item_id, &candidate.agent_id, &candidate.dest_box,
+                        terminal::ChatFailure::Held(reason), now)?;
+                } else {
+                    tracing::warn!(kind=%candidate.item.family, age_ms=now.saturating_sub(candidate.item.created_at_ms),
+                        reason=reason.as_str(), "cross-computer hand-off cannot travel");
+                }
                 return tx.commit();
             };
             if tx.query_row(
@@ -1231,7 +1311,12 @@ impl AlfonsoCoreStore {
         })
     }
 
-    pub fn fed_reconcile(&self, local_acct: &str, now: i64) -> Result<(), CoreStoreError> {
+    pub fn fed_reconcile(
+        &self,
+        local_acct: &str,
+        now: i64,
+        expire: bool,
+    ) -> Result<(), CoreStoreError> {
         let local_box = local_acct.strip_prefix("box_").unwrap_or_default();
         let cutoff = now.saturating_sub(RETENTION_MS);
         let work = self.with_read(|conn| {
@@ -1239,10 +1324,10 @@ impl AlfonsoCoreStore {
                 "SELECT EXISTS(SELECT 1 {REDIRECT_DUE_SQL})
                  OR EXISTS(SELECT 1 {EXPIRY_DUE_SQL}) OR EXISTS(SELECT 1 {RETRY_DUE_SQL})
                  OR EXISTS(SELECT 1 {})",
-                remote::ROUTES_DUE_SQL
+                remote::ROUTES_DUE_SQL.replace(":cutoff", ":route_cutoff")
             ))?
             .query_row(
-                named_params! {":local_box": local_box, ":cutoff": cutoff, ":now": now},
+                named_params! {":local_box": local_box, ":cutoff": cutoff, ":route_cutoff": if expire { cutoff } else { i64::MIN }, ":now": now, ":expire": expire},
                 |row| row.get::<_, bool>(0),
             )
         })?;
@@ -1251,7 +1336,7 @@ impl AlfonsoCoreStore {
         }
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
-            remote::reconcile(&tx, local_acct, cutoff, now)?;
+            remote::reconcile(&tx, local_acct, if expire { cutoff } else { i64::MIN }, now)?;
             let due = tx.prepare_cached(&format!("SELECT h.item_id,h.dest_box,h.attempt,h.frame_json,h.remaining_ms,h.retry_count,e.status,e.holder_box,e.epoch
                 {REDIRECT_DUE_SQL} ORDER BY h.sent_at_ms LIMIT 64"))?
                 .query_map(named_params! {":local_box": local_box}, |row| Ok((read_sent(row)?,row.get::<_,String>(6)?,row.get::<_,Option<String>>(7)?,row.get(8)?)))?
@@ -1264,7 +1349,7 @@ impl AlfonsoCoreStore {
             }
             let expired = tx.prepare_cached(&format!("SELECT item_id,dest_box,attempt,frame_json,remaining_ms,retry_count
                 {EXPIRY_DUE_SQL} ORDER BY sent_at_ms LIMIT 64"))?
-                .query_map(named_params! {":cutoff": cutoff}, read_sent)?
+                .query_map(named_params! {":cutoff": cutoff, ":expire": expire}, read_sent)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for sent in expired {
                 close(&tx, &sent, "expired")?;
@@ -1272,6 +1357,12 @@ impl AlfonsoCoreStore {
                     WHERE item_id=?1 AND state='handed_off'", params![sent.item_id, now])?;
                 if sent.frame.family == Family::Peer {
                     crate::agent_registry::expire_fed_peer_item(&tx, &sent.item_id, now)?;
+                } else if sent.frame.chat_message.is_some() {
+                    terminal::chat_failure(&tx, &sent.item_id, &sent.frame.agent_id, &sent.dest_box,
+                        terminal::ChatFailure::Expired(&sent.frame.item.text), now)?;
+                } else {
+                    tracing::warn!(kind=%sent.frame.item.kind, age_ms=now.saturating_sub(sent.frame.item.created_at_ms),
+                        "cross-computer hand-off expired");
                 }
             }
             let retries = tx.prepare_cached(&format!("SELECT item_id,dest_box,attempt,frame_json,remaining_ms,retry_count
@@ -1291,7 +1382,8 @@ impl AlfonsoCoreStore {
                 FROM entorhinal_residence e JOIN inbox_item i ON i.target_kind='head' AND i.target_id=e.agent_id
                 WHERE e.status='held_elsewhere' AND e.holder_box IS NOT NULL AND i.state='pending'
                     AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=e.agent_id AND a.terminal_reason IS NOT NULL)
-                    AND i.insert_seq>?1 AND i.deliver_after_ms<=?2 AND (i.expires_at_ms IS NULL OR i.expires_at_ms>?2)
+                    AND i.insert_seq>?1 AND i.deliver_after_ms<=?2
+                    AND (i.family='peer_message' OR i.expires_at_ms IS NULL OR i.expires_at_ms>?2)
                     AND i.family NOT IN ('room_post','room_lifecycle','room_fold')
                     AND NOT (i.family='ask_wake' AND COALESCE(json_extract(i.source_json,'$.supervisor_question'),0)=1)
                     AND json_type(i.source_json,'$.room_fold') IS NULL
@@ -1302,7 +1394,7 @@ impl AlfonsoCoreStore {
                          WHERE t.agent_id=i.target_id AND k.table_name='inbox_item' AND k.row_key=json_array(i.item_id))
                     AND NOT (i.family IN ('ask_wake','parent_question_reminder')
                         AND EXISTS (SELECT 1 FROM agent_move_freeze f WHERE f.agent_id=i.target_id))
-                    AND NOT EXISTS(SELECT 1 FROM fed_handoff_held held WHERE held.item_id=i.item_id)
+                     AND NOT EXISTS(SELECT 1 FROM fed_handoff_held held WHERE held.item_id=i.item_id AND held.at_ms>=0)
                 ORDER BY i.insert_seq LIMIT 64")?
                 .query_map(params![after, now], |r| Ok((r.get::<_,String>(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -1311,6 +1403,18 @@ impl AlfonsoCoreStore {
                 Ok(None) => None,
                 Err(error) => Some(Err(error)),
             }).collect()
+        })
+    }
+
+    /// Keep the previous reason so an unchanged verdict doesn't notify twice.
+    /// A new program version may be able to send a message the old one held back.
+    pub fn fed_retry_held_on_start(&self) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE fed_handoff_held SET at_ms=~at_ms WHERE at_ms>=0",
+                [],
+            )?;
+            Ok(())
         })
     }
 
@@ -1403,11 +1507,17 @@ impl AlfonsoCoreStore {
             {
                 return Ok(SendOutcome::Changed);
             }
+            if candidate.item.family == "peer_message" {
+                let Some(item) = inbox::load_item(&tx, &candidate.item.item_id)? else { return Ok(SendOutcome::Changed); };
+                if inbox::dnd::expiry_passed(&tx, &item, now, Some(&self.head_availability))? {
+                    return Ok(SendOutcome::Changed);
+                }
+            }
             if tx.execute("UPDATE inbox_item SET state='handed_off' WHERE item_id=?1 AND state='pending'
                 AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=?2 AND a.terminal_reason IS NOT NULL)
-                AND NOT EXISTS(SELECT 1 FROM fed_handoff_held WHERE item_id=?1)
+                 AND NOT EXISTS(SELECT 1 FROM fed_handoff_held WHERE item_id=?1 AND at_ms>=0)
                 AND NOT EXISTS(SELECT 1 FROM agent_move_incoming_fence WHERE agent_id=?2)
-                AND (expires_at_ms IS NULL OR expires_at_ms>?5)
+                 AND (family='peer_message' OR expires_at_ms IS NULL OR expires_at_ms>?5)
                 AND EXISTS(SELECT 1 FROM entorhinal_residence WHERE agent_id=?2 AND status='held_elsewhere'
                     AND holder_box=?3 AND epoch=?4)",
                 params![candidate.item.item_id,candidate.agent_id,candidate.dest_box,candidate.gen,now])? == 0 {
@@ -1462,8 +1572,8 @@ impl AlfonsoCoreStore {
                             redirect(&tx, local_acct, sent, holder, gen, now)?;
                         } else {
                             scheduled = tx.execute("UPDATE fed_handoff SET retry_at_ms=?3
-                                WHERE delivery_id=?1 AND attempt=?2 AND retry_at_ms IS NULL AND sent_at_ms>?4",
-                                params![answer.delivery_id, sent.attempt, now.saturating_add(FIRST_RETRY_MS), now.saturating_sub(RETENTION_MS)])? != 0;
+                                WHERE delivery_id=?1 AND attempt=?2 AND retry_at_ms IS NULL",
+                                params![answer.delivery_id, sent.attempt, now.saturating_add(FIRST_RETRY_MS)])? != 0;
                         }
                     }
                 }

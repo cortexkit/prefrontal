@@ -752,6 +752,7 @@ impl AlfonsoCoreStore {
                 self.inbox_account_gate_enabled(),
                 checked,
                 catalog_enabled,
+                &self.head_availability,
             )?;
             tx.commit()?;
             Ok(reply)
@@ -806,6 +807,7 @@ fn claim_tx(
     gate: bool,
     checked: Option<&super::account_gate::AccountCheckSnapshot>,
     catalog_enabled: bool,
+    availability: &crate::head_availability::Availability,
 ) -> rusqlite::Result<ReleaseClaimReply> {
     let Some(record) = load_release(tx, &request.release_id)? else {
         return Ok(ReleaseClaimReply::NotOpen);
@@ -897,11 +899,7 @@ fn claim_tx(
             super::read::retire_read(tx, &item, now)?;
             continue;
         }
-        if item
-            .notice
-            .expires_at_ms
-            .is_some_and(|at| i128::from(at) <= i128::from(now))
-        {
+        if super::dnd::expiry_passed(tx, &item, now, Some(availability))? {
             attempt::retire(tx, &item, "expired", now)?;
             continue;
         }

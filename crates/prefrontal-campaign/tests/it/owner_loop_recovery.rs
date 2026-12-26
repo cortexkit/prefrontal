@@ -299,7 +299,7 @@ fn only_numbered_recovery_menus_accept_numbers_and_the_tail_is_rulings() {
 }
 
 #[test]
-fn veto_notice_uses_the_answer_timestamp_and_only_names_boundary_asks() {
+fn veto_notice_explains_only_a_refused_boundary_answer_after_default() {
     for id in [
         format!("owner-loop-{CAMPAIGN}-r5"),
         format!("owner-loop-{CAMPAIGN}-mint-r5"),
@@ -312,11 +312,7 @@ fn veto_notice_uses_the_answer_timestamp_and_only_names_boundary_asks() {
         });
         assert!(owner_loop_veto_notice(&ask, Some(99)).is_none());
         assert!(owner_loop_veto_notice(&ask, None).is_none());
-        let late = owner_loop_veto_notice(&ask, Some(100)).unwrap();
-        assert!(
-            late.contains("recorded as late") && late.contains("stays parked"),
-            "{late}"
-        );
+        assert!(owner_loop_veto_notice(&ask, Some(100)).is_none());
 
         ask.auto_proceeded_at = Some(101);
         let refused = owner_loop_veto_notice(&ask, None).unwrap();

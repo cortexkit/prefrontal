@@ -99,7 +99,9 @@ fn persist_answer_with_selections_conn(
         }
         return Ok(PersistAnswerResult::Conflict(existing));
     }
-    if existing.auto_proceeded_at.is_some() {
+    let reopen_park =
+        existing.auto_proceeded_at.is_some() && owner_loop_still_parked(connection, &existing)?;
+    if existing.auto_proceeded_at.is_some() && !reopen_park {
         return Ok(PersistAnswerResult::Conflict(existing));
     }
     if answer.trim().is_empty() {
@@ -127,15 +129,15 @@ fn persist_answer_with_selections_conn(
             });
         }
     }
-    // The conditional update also guards auto_proceeded_at: a veto window that already
-    // elapsed and proceeded must not then accept a late answer.
+    // Other defaults remain final. An owner-loop park didn't start a new round
+    // or create work items, so the real answer can take its place on the parked campaign.
     let changes = connection.execute(
         "UPDATE ask_requests SET answer = ?1, answered_at = ?2, answered_by = ?3,
-                 answered_revision = revision,
+                 answered_revision = revision, auto_proceeded_at = NULL,
                  resolution_at = CASE WHEN purpose='campaign_approval' THEN ?2 ELSE resolution_at END
          WHERE request_id = ?4 AND answered_at IS NULL
-           AND canceled_at IS NULL AND auto_proceeded_at IS NULL",
-        params![answer, answered_at, answered_by, id],
+            AND canceled_at IS NULL AND (auto_proceeded_at IS NULL OR ?5)",
+        params![answer, answered_at, answered_by, id, reopen_park],
     )?;
     if changes != 0 {
         retention::resolve_late_answer(connection, id)?;
@@ -200,6 +202,73 @@ fn persist_answer_with_selections_conn(
         request: updated,
         already_answered: false,
     })
+}
+
+fn owner_loop_still_parked(connection: &Connection, ask: &AskRequest) -> rusqlite::Result<bool> {
+    let campaign = &ask.asker_session_id;
+    if ask.recipient_kind != AskRecipientKind::ParentSession
+        || ask.consumed_at.is_some()
+        || !ask.request_id.starts_with("owner-loop-")
+    {
+        return Ok(false);
+    }
+    if !parked_owner_ask_ids(connection, campaign)?.is_some_and(|ids| ids.contains(&ask.request_id))
+    {
+        return Ok(false);
+    }
+    connection.query_row(
+        "SELECT NOT (EXISTS(SELECT 1 FROM campaign f JOIN consult c ON c.consult_id=f.campaign_id
+            WHERE f.refired_from=?1 AND c.created_at>=?2)
+          OR EXISTS(SELECT 1 FROM consult c WHERE c.created_at>=?2
+            AND json_extract(CASE WHEN json_valid(c.prompt_json) THEN c.prompt_json ELSE '{}' END,'$.refiredFrom')=?1))",
+        params![campaign, ask.asked_at], |row| row.get(0),
+    )
+}
+
+fn parked_owner_ask_ids(
+    connection: &Connection,
+    campaign: &str,
+) -> rusqlite::Result<Option<[String; 2]>> {
+    connection
+        .query_row(
+            "SELECT max(c.round-1,0) FROM campaign f JOIN consult c ON c.consult_id=f.campaign_id
+         WHERE f.campaign_id=?1 AND f.holding_reason='escalation_parked'
+           AND c.phase='fanout' AND f.archived_at IS NULL",
+            [campaign],
+            |row| {
+                let round: i64 = row.get(0)?;
+                Ok([
+                    format!("owner-loop-{campaign}-r{round}"),
+                    format!("owner-loop-{campaign}-mint-r{round}"),
+                ])
+            },
+        )
+        .optional()
+}
+
+impl AlfonsoCoreStore {
+    /// An owner can explicitly answer a defaulted park without making it an open reminder again.
+    pub fn defaulted_owner_asks_for_prompt(
+        &self,
+        campaign: &str,
+    ) -> Result<Vec<AskRequest>, AskStoreError> {
+        self.with_read(|conn| {
+            let mut asks = Vec::new();
+            for id in parked_owner_ask_ids(conn, campaign)?.into_iter().flatten() {
+                if let Some(ask) = get_ask_conn(conn, &id)? {
+                    if ask.auto_proceeded_at.is_some()
+                        && ask.answered_at.is_none()
+                        && ask.canceled_at.is_none()
+                        && owner_loop_still_parked(conn, &ask)?
+                    {
+                        asks.push(ask);
+                    }
+                }
+            }
+            Ok(asks)
+        })
+        .map_err(err)
+    }
 }
 
 fn same_answer(

@@ -24,6 +24,12 @@ use tokio::time::Instant;
 const NAK_DELAY: Duration = Duration::from_secs(30);
 const FIRST_DELIVERIES: u64 = 10;
 
+#[derive(PartialEq)]
+enum Ingress {
+    Stored(Receive),
+    Unreadable,
+}
+
 fn residence_retry_delay(delivery_count: u64) -> Duration {
     let exponent = delivery_count.saturating_sub(FIRST_DELIVERIES).min(6) as u32;
     (NAK_DELAY * (1 << exponent)).min(Duration::from_secs(30 * 60))
@@ -81,18 +87,25 @@ async fn consume(
     );
     let settle = async {
         match decision {
-            Ok(Some(Receive::Ack)) => {
+            Ok(Some(Ingress::Stored(Receive::Ack))) => {
                 // A refusal may only have written the custody outbox row.
                 // Wake after ingest commits, even if acknowledging the bus fails.
                 received.store(true, Ordering::Release);
                 cursor.ack().await
             }
-            Ok(Some(Receive::Delay)) => {
+            Ok(Some(reason @ (Ingress::Stored(Receive::Delay) | Ingress::Unreadable))) => {
                 let msg_id = &message.message.id;
                 let remaining = cursor.published_at_ms().map_or(RETENTION_MS, |at| {
                     at.saturating_add(RETENTION_MS).saturating_sub(now)
                 });
+                let unreadable = reason == Ingress::Unreadable;
+                if unreadable && message.delivery_count == 1 {
+                    tracing::warn!(%msg_id, "could not decode a local hand-off; the bus will keep it for retry");
+                }
                 if remaining <= 0 {
+                    if unreadable {
+                        return cursor.term(None).await;
+                    }
                     cursor
                         .term(Some("hand-off dropped: this computer didn't learn where its agent lives within the 7-day hand-off retention"))
                         .await?;
@@ -101,7 +114,7 @@ async fn consume(
                     let delay = residence_retry_delay(message.delivery_count)
                         .min(Duration::from_millis(remaining as u64));
                     cursor.nak(delay).await?;
-                    if message.delivery_count == 1 {
+                    if !unreadable && message.delivery_count == 1 {
                         // INFO tracing is filtered out of prefrontal's log, so write this one line directly.
                         eprintln!("[prefrontal] INFO: hand-off {msg_id} arrived before this computer knew where its agent lives; it stays on the bus and is retried, every 30 s at first and then less often");
                     }
@@ -132,7 +145,7 @@ fn ingest(
     subject: &str,
     payload: &[u8],
     now: i64,
-) -> Result<Option<Receive>, prefrontal_core_store::CoreStoreError> {
+) -> Result<Option<Ingress>, prefrontal_core_store::CoreStoreError> {
     if payload.len() > MAX_BODY_BYTES {
         return Ok(None);
     }
@@ -146,15 +159,22 @@ fn ingest(
                 return Ok(None);
             }
             store.fed_custody(account, origin, &answer, now)?;
-            Ok(Some(Receive::Ack))
+            Ok(Some(Ingress::Stored(Receive::Ack)))
         }
         ["ck", acct, family, "fed", origin, agent, "handoff"]
             if *acct == account
+                && matches!(*family, "peer" | "wake")
                 && valid_box(origin)
                 && crate::bus::tokens::validate_agent(agent).is_ok() =>
         {
-            let Ok(frame) = serde_json::from_slice::<Frame>(payload) else {
-                return Ok(None);
+            let frame = match serde_json::from_slice::<Frame>(payload) {
+                Ok(frame) if matches!(frame.v, 1 | 2) => frame,
+                _ => {
+                    let local = store
+                        .entorhinal_residence(agent)?
+                        .is_some_and(|claim| claim.status == "held_here");
+                    return Ok(local.then_some(Ingress::Unreadable));
+                }
             };
             if !frame.valid_payload()
                 || !valid_delivery_id(&frame.delivery_id)
@@ -164,7 +184,9 @@ fn ingest(
             {
                 return Ok(None);
             }
-            store.fed_receive(account, origin, &frame, now).map(Some)
+            store
+                .fed_receive(account, origin, &frame, now)
+                .map(|result| Some(Ingress::Stored(result)))
         }
         _ => Ok(None),
     }
@@ -187,11 +209,13 @@ const MIN_PASS_INTERVAL: Duration = Duration::from_secs(1);
 // The backstop catches elapsed deadlines that cannot emit a store change:
 // seven-day custody expiry and items with a future deliver_after_ms.
 const PASS_BACKSTOP: Duration = Duration::from_secs(10);
+const EXPIRY_GRACE: Duration = Duration::from_secs(10 * 60);
 
 pub struct PassSchedule {
     changes: ChangeSubscription,
     received: Arc<AtomicBool>,
     last_pass: Option<Instant>,
+    connected: Instant,
     after: i64,
 }
 
@@ -207,12 +231,17 @@ impl PassSchedule {
             ])),
             received: Arc::default(),
             last_pass: None,
+            connected: Instant::now(),
             after: 0,
         }
     }
 
     pub fn received_signal(&self) -> Arc<AtomicBool> {
         Arc::clone(&self.received)
+    }
+
+    pub fn expiry_allowed(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.connected) >= EXPIRY_GRACE
     }
 
     pub fn due(&mut self, now: Instant) -> Option<i64> {
@@ -244,9 +273,20 @@ pub fn pass(
     after: i64,
     now: i64,
 ) -> Result<i64, String> {
-    pass_with_peer_v2(store, account, after, now, SEND_PEER_V2)
+    connected_pass(store, account, after, now, true)
 }
 
+pub fn connected_pass(
+    store: Arc<AlfonsoCoreStore>,
+    account: &str,
+    after: i64,
+    now: i64,
+    expire: bool,
+) -> Result<i64, String> {
+    run_pass(store, account, after, now, SEND_PEER_V2, expire)
+}
+
+#[cfg(test)]
 fn pass_with_peer_v2(
     store: Arc<AlfonsoCoreStore>,
     account: &str,
@@ -254,8 +294,19 @@ fn pass_with_peer_v2(
     now: i64,
     send_peer_v2: bool,
 ) -> Result<i64, String> {
+    run_pass(store, account, after, now, send_peer_v2, true)
+}
+
+fn run_pass(
+    store: Arc<AlfonsoCoreStore>,
+    account: &str,
+    after: i64,
+    now: i64,
+    send_peer_v2: bool,
+    expire: bool,
+) -> Result<i64, String> {
     store
-        .fed_reconcile(account, now)
+        .fed_reconcile(account, now, expire)
         .map_err(|e| e.to_string())?;
     let candidates = store
         .fed_candidates(after, now)

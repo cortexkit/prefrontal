@@ -185,6 +185,7 @@ async fn giving_up_on_a_message_from_another_computer_tells_its_sender_there_onc
     let never_accepted_by_the_next_computer = |b: &BoxStore, now: i64| {
         b.claim(C, 3);
         b.pass(now);
+        b.stamp_pending_handoff(now);
         let end = now + RETENTION_MS + 1;
         b.pass(end);
         end

@@ -858,6 +858,7 @@ fn select_claim(
     checked: Option<&AccountCheckSnapshot>,
     check_preview: bool,
     catalog_enabled: bool,
+    availability: Option<&crate::head_availability::Availability>,
 ) -> rusqlite::Result<Result<ClaimSelection, ClaimReply>> {
     if move_hold_active(c, &request.target)? {
         return Ok(Err(ClaimReply::NothingClaimable));
@@ -966,7 +967,7 @@ fn select_claim(
         }
         let retirement = if terminal_for_item(c, &item)? {
             Some("target_terminal")
-        } else if super::dnd::expiry_passed(c, &item, request.now_ms)? {
+        } else if super::dnd::expiry_passed(c, &item, request.now_ms, availability)? {
             Some("expired")
         } else if i128::from(account_gate::delivery_due_at(&item, wait.as_ref()))
             > i128::from(request.now_ms)
@@ -1211,7 +1212,7 @@ pub(crate) fn preview_claim_conn(
     request: &InboxClaim,
 ) -> rusqlite::Result<Vec<InboxItem>> {
     Ok(
-        match select_claim(c, request, None, false, None, false, false)? {
+        match select_claim(c, request, None, false, None, false, false, None)? {
             Ok(selection) => selection.items,
             Err(_) => Vec::new(),
         },
@@ -1261,6 +1262,7 @@ impl AlfonsoCoreStore {
                 None,
                 false,
                 catalog_enabled,
+                Some(&self.head_availability),
             )?
             .is_ok())
         })
@@ -1285,6 +1287,7 @@ impl AlfonsoCoreStore {
                 Some(snapshot),
                 true,
                 catalog_enabled,
+                Some(&self.head_availability),
             )?
             .map(|_| ()))
         })
@@ -1322,7 +1325,7 @@ impl AlfonsoCoreStore {
                 expire_dnd(&tx, request.now_ms)?;
                 super::account_continuation::withdraw_superseded(&tx, agent, request.now_ms)?;
             }
-            let ClaimSelection { epoch, adapter, address, mode, items, force_plain_runner_queue, required_account_continuation, catalog, worker_hold } = match select_claim(&tx, request, Some(&tx), self.inbox_account_gate_enabled(), checked, false, catalog_enabled)? {
+            let ClaimSelection { epoch, adapter, address, mode, items, force_plain_runner_queue, required_account_continuation, catalog, worker_hold } = match select_claim(&tx, request, Some(&tx), self.inbox_account_gate_enabled(), checked, false, catalog_enabled, Some(&self.head_availability))? {
                 Ok(selection) => selection,
                 Err(reply) => { tx.commit()?; return Ok(reply); }
             };

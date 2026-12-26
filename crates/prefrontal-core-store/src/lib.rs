@@ -113,7 +113,9 @@ pub mod flow_templates;
 mod forced_index_tests;
 pub mod harness_delivery;
 mod harness_lifecycle;
+mod head_availability;
 pub mod head_reader;
+pub use head_availability::LONGEST_AWAKE_PASS_GAP_MS;
 mod held_memory;
 pub mod held_worker_ask;
 pub mod hire_request;
@@ -915,7 +917,9 @@ pub fn open_migrated_for_tests(
 ) -> Result<AlfonsoCoreStore, CoreStoreError> {
     enable_test_ambient_root();
     let _ = copy_migrated_template_for_tests(descriptor);
-    AlfonsoCoreStore::open(descriptor)
+    let store = AlfonsoCoreStore::open(descriptor)?;
+    store.head_availability.assume_awake_for_tests();
+    Ok(store)
 }
 
 /// Seed an isolated store with the production agent-identity schema for tests
@@ -1233,6 +1237,7 @@ impl Drop for ReadFaultGuard<'_> {
 }
 
 pub struct AlfonsoCoreStore {
+    head_availability: head_availability::Availability,
     /// The store file's path, read once from the writer, so a later long read can
     /// open its own connection and a memory report can name its connections.
     /// Holds None for a store without a file (in memory).
@@ -1694,6 +1699,7 @@ impl AlfonsoCoreStore {
     fn from_connection(store: CoreConnection, identity_cut: bool) -> Self {
         let scan_path = connection_memory::file_of(&store).into();
         Self {
+            head_availability: Default::default(),
             runtime_read_only: AtomicBool::new(false),
             entorhinal_residence_current: AtomicBool::new(false),
             #[cfg(feature = "test-support")]

@@ -860,8 +860,9 @@ async fn serve_connected(
         {
             let store = Arc::clone(store);
             let account = bus.account.account().to_owned();
+            let expire = schedule.expiry_allowed(Instant::now());
             match tokio::task::spawn_blocking(move || {
-                handoff::pass(store, &account, handoff_after, now_ms())
+                handoff::connected_pass(store, &account, handoff_after, now_ms(), expire)
             })
             .await
             {

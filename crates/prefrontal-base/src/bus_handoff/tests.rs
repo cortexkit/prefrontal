@@ -115,6 +115,13 @@ impl BoxStore {
         pending
     }
 
+    fn stamp_pending_handoff(&self, now: i64) {
+        let row = self.pending_handoff().unwrap();
+        self.store
+            .bus_local_stamp(row.outbox_seq, &row.family, 1, now)
+            .unwrap();
+    }
+
     async fn publish(&self, bus: &FakeBus, now: i64) -> Vec<Stored> {
         while publisher::drain_one(self.store.clone(), &self.names, bus, now)
             .await
@@ -239,6 +246,7 @@ fn idle_handoff_minute_uses_only_the_backstop_and_expires_custody() {
     a.claim(B, 2);
     let item = a.wake("expiry", "expiry", "Already handed off", NOW);
     a.pass(NOW);
+    a.stamp_pending_handoff(NOW);
     let start = Instant::now();
     let mut schedule = PassSchedule::new(&a.store);
     let accesses = a.store.connection_access_call_count();
@@ -307,6 +315,7 @@ fn expired_peer_handoff_bounces_delivery_and_pass_sends_pending_handoff() {
 
     a.claim(B, 2);
     a.pass(queued_at);
+    a.stamp_pending_handoff(queued_at);
     assert_eq!(a.item(&peer.item_id).state.as_str(), "handed_off");
     assert_eq!(delivery().bounced_at_ms, None);
 
@@ -333,6 +342,76 @@ fn expired_peer_handoff_bounces_delivery_and_pass_sends_pending_handoff() {
     assert_eq!(body["delivery_failure"]["delivery_id"], delivery_id);
     assert_eq!(body["delivery_failure"]["reason"], "handoff_expired");
     assert_eq!(a.item(&next).state.as_str(), "handed_off");
+}
+
+#[tokio::test(start_paused = true)]
+async fn handoff_expiry_waits_for_publication_and_reconnect_and_accepts_a_late_receipt() {
+    let a = BoxStore::new(A);
+    let b = BoxStore::new(B);
+    let bus = FakeBus::default();
+    a.claim(B, 2);
+    b.claim(B, 2);
+    let text = "📝".repeat(125);
+    let delivered = crate::inbox::chat::deliver(
+        &a.store,
+        "fixture-gateway",
+        &json!({
+            "agent_id":AGENT,"turn_id":"late-receipt","platform":"telegram",
+            "place":{"kind":"group","id":"opaque_Z-8","name":"Review"},
+            "sender":{"account_id":"linked-account","handle":"alice"},
+            "text":text,"sent_at_ms":NOW,
+        }),
+        &[1; 32],
+        NOW,
+    )
+    .unwrap();
+    let item = delivered["item_id"].as_str().unwrap();
+    a.pass(NOW);
+    let published = NOW + 8 * 24 * HOUR;
+    a.pass(published);
+    assert_eq!(a.item(item).state.as_str(), "handed_off");
+    let frame = a.publish(&bus, published).await.pop().unwrap();
+    assert_eq!(consume_at(&b, &frame, published + 1).await, Settled::Ack);
+    let receipt = b.publish(&bus, published + 1).await.pop().unwrap();
+    a.pass(published + RETENTION_MS - 1);
+    assert_eq!(a.item(item).state.as_str(), "handed_off");
+
+    let schedule = PassSchedule::new(&a.store);
+    let expired = published + RETENTION_MS;
+    super::connected_pass(
+        a.store.clone(),
+        a.names.account(),
+        0,
+        expired,
+        schedule.expiry_allowed(Instant::now()),
+    )
+    .unwrap();
+    assert_eq!(a.item(item).state.as_str(), "handed_off");
+    tokio::time::advance(EXPIRY_GRACE).await;
+    let expired = expired + EXPIRY_GRACE.as_millis() as i64;
+    super::connected_pass(
+        a.store.clone(),
+        a.names.account(),
+        0,
+        expired,
+        schedule.expiry_allowed(Instant::now()),
+    )
+    .unwrap();
+    assert_eq!(a.item(item).state.as_str(), "retired");
+    let key = format!("handoff-expired:{item}");
+    let failure = || {
+        a.store
+            .get_user_notice_by_key("system", "system", &key)
+            .unwrap()
+    };
+    assert!(failure()
+        .unwrap()
+        .body
+        .unwrap()
+        .contains(&format!("Your message: “{}”.", "📝".repeat(120))));
+    assert_eq!(consume_at(&a, &receipt, expired + 1).await, Settled::Ack);
+    assert_eq!(a.item(item).state.as_str(), "delivered_remote");
+    assert!(failure().is_none());
 }
 
 #[test]
@@ -367,6 +446,58 @@ fn file_held_peer_notifies_once_without_reprocessing_or_blocking_local_delivery(
         .inbox_target_residence(&InboxTarget::Head(AGENT.into()))
         .unwrap()
         .is_some());
+}
+
+#[test]
+fn a_chat_file_is_noticed_once_and_its_portability_is_rechecked_after_start() {
+    let a = BoxStore::new(A);
+    a.claim(B, 2);
+    let id = a
+        .store
+        .inbox_insert(
+            &InboxContext::core(prefrontal_core_store::inbox::chat::FAMILY, Attention::Wake)
+                .with_source(json!({"file_parts":[{"type":"file"}]}), false),
+            &InboxTarget::Head(AGENT.into()),
+            &Notice::new(
+                "chat-files",
+                Content::text("See the attachment"),
+                Attention::Wake,
+            ),
+            &[],
+            NOW,
+        )
+        .unwrap()
+        .unwrap()
+        .item_id
+        .unwrap();
+    a.pass(NOW);
+    let key = format!("handoff-held:{id}:files");
+    let notice = a
+        .store
+        .get_user_notice_by_key("system", "system", &key)
+        .unwrap()
+        .unwrap();
+    assert!(notice
+        .body
+        .unwrap()
+        .contains("a message with a file can't be passed on there yet"));
+    assert!(a.store.fed_candidates(0, NOW + 1).unwrap().is_empty());
+
+    a.store.fed_retry_held_on_start().unwrap();
+    assert_eq!(
+        a.store.fed_candidates(0, NOW + 1).unwrap()[0].item.item_id,
+        id
+    );
+    a.pass(NOW + 1);
+    assert!(a.store.fed_candidates(0, NOW + 2).unwrap().is_empty());
+    assert_eq!(
+        a.store
+            .get_user_notice_by_key("system", "system", &key)
+            .unwrap()
+            .unwrap()
+            .id,
+        notice.id
+    );
 }
 
 #[test]
@@ -843,17 +974,51 @@ async fn version_and_peer_payload_must_agree() {
     v2_without_messages["peer_messages"] = json!([]);
     let mut v2_with_session = sample;
     v2_with_session["peer_messages"][0]["from_session_id"] = json!("private-session");
-    for payload in [v1_with_peer_payload, v2_without_messages, v2_with_session] {
+    for (payload, settlement) in [
+        (v1_with_peer_payload, Settled::Term),
+        (v2_without_messages, Settled::Term),
+        (v2_with_session, Settled::Nak(NAK_DELAY)),
+    ] {
         let frame = Stored {
             id: "malformed".into(),
             subject: format!("ck.box_{B}.peer.fed.{A}.{AGENT}.handoff"),
             body: payload.to_string(),
             published_at_ms: NOW,
         };
-        assert_eq!(consume_at(&b, &frame, NOW).await, Settled::Term);
+        assert_eq!(consume_at(&b, &frame, NOW).await, settlement);
     }
     assert_eq!(b.store.count_peer_inbox_for_agent(AGENT, "all").unwrap(), 0);
     assert!(b.publish(&FakeBus::default(), NOW).await.is_empty());
+}
+
+#[tokio::test]
+async fn an_unreadable_local_handoff_is_retried_until_it_can_be_read_or_expires() {
+    let b = BoxStore::new(B);
+    b.claim(B, 2);
+    let sample = include_str!("../../../../test-vectors/fed-handoff/peer-v2.json");
+    let mut payload: serde_json::Value = serde_json::from_str(sample).unwrap();
+    payload["future_member"] = json!(true);
+    let mut frame = Stored {
+        id: "new-format".into(),
+        subject: format!("ck.box_{B}.peer.fed.{A}.{AGENT}.handoff"),
+        body: payload.to_string(),
+        published_at_ms: NOW,
+    };
+    assert_eq!(consume_at(&b, &frame, NOW).await, Settled::Nak(NAK_DELAY));
+    let wake = AtomicBool::new(false);
+    assert_eq!(
+        consume_delivery(&b, &frame, NOW + RETENTION_MS, &wake, 40).await,
+        Settled::Term
+    );
+    b.claim(A, 3);
+    assert_eq!(consume_at(&b, &frame, NOW).await, Settled::Term);
+    b.claim(B, 4);
+    frame.body = sample.into();
+    assert_eq!(
+        consume_delivery(&b, &frame, NOW + 30_000, &wake, 2).await,
+        Settled::Ack
+    );
+    assert!(b.store.get_message("pm_sample_v2").unwrap().is_some());
 }
 
 #[tokio::test]
@@ -1185,7 +1350,12 @@ async fn chat_message_handoff_retries_after_an_old_receiver_refuses_the_frame() 
     assert_eq!(items.len(), 1);
     let item = &items[0].item;
     assert_eq!(item.family, prefrontal_core_store::inbox::chat::FAMILY);
-    assert_eq!(item.source, a.item(item_id).source);
+    let mut origin_source = a.item(item_id).source;
+    origin_source
+        .as_object_mut()
+        .unwrap()
+        .remove("handoff_preview");
+    assert_eq!(item.source, origin_source);
     assert!(!item.passes_dnd());
     assert_eq!(item.notice.expires_at_ms, None);
     let text = crate::inbox::render::render_item(

@@ -8,13 +8,15 @@
 
 use crate::routing_wait::{RoutingWait, ROUTING_OUTAGE, ROUTING_OUTAGE_LIMIT_MS};
 use prefrontal_core::manager::ManagerTaskStore;
-use prefrontal_core_store::{change_feed::COMPUTER_SLEEPS_KEY, AlfonsoCoreStore};
+use prefrontal_core_store::{
+    change_feed::COMPUTER_SLEEPS_KEY, AlfonsoCoreStore, LONGEST_AWAKE_PASS_GAP_MS,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
 
 /// Passes further apart than this mean that the computer slept in between. The timer is due
 /// every 30 seconds and does nothing but note its passes.
-const LONGEST_PAUSE_MS: i64 = 3 * 60_000;
+const LONGEST_PAUSE_MS: i64 = LONGEST_AWAKE_PASS_GAP_MS;
 /// How many sleeps are kept, the newest ones.
 const KEPT_SLEEPS: usize = 16;
 /// How often the moment of the last pass is stored. After a start, up to this much waking time
@@ -33,6 +35,7 @@ struct Stored {
 }
 
 struct State {
+    started: Option<i64>,
     last_pass: Option<i64>,
     /// The last pass that was written to the store.
     stored_pass: Option<i64>,
@@ -70,6 +73,7 @@ impl AwakeTime {
         };
         Self {
             state: Mutex::new(State {
+                started: None,
                 last_pass,
                 stored_pass: last_pass,
                 sleeps,
@@ -83,12 +87,12 @@ impl AwakeTime {
     pub fn note_start(&self, store: &AlfonsoCoreStore, now: i64) {
         {
             let mut state = self.state();
-            if state.last_pass.is_some() {
-                return;
+            state.started = Some(now);
+            if state.last_pass.is_none() {
+                state.last_pass = Some(state.sleeps.last().map_or(0, |(_, woke)| *woke));
             }
-            state.last_pass = Some(state.sleeps.last().map_or(0, |(_, woke)| *woke));
         }
-        self.note_pass(store, now);
+        self.note_pass_inner(store, now, true);
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -98,11 +102,23 @@ impl AwakeTime {
     /// Note that the timer runs. A sleep since its last pass is written to the store at once, the
     /// pass itself only now and then.
     pub fn note_pass(&self, store: &AlfonsoCoreStore, now: i64) {
+        self.note_pass_inner(store, now, false);
+    }
+
+    fn note_pass_inner(&self, store: &AlfonsoCoreStore, now: i64, starting: bool) {
         let stored = {
             let mut state = self.state();
-            let slept = state.unnoted(now);
+            let slept = if starting {
+                state
+                    .last_pass
+                    .filter(|last| *last < now)
+                    .map(|last| (last, now))
+            } else {
+                state.unnoted(now)
+            };
             state.last_pass = Some(now);
             if slept.is_none() && !state.store_due(now) {
+                store.record_head_awake_clock(state.started, now, &state.sleeps);
                 return;
             }
             state.stored_pass = Some(now);
@@ -117,6 +133,7 @@ impl AwakeTime {
                 let surplus = state.sleeps.len().saturating_sub(KEPT_SLEEPS);
                 state.sleeps.drain(..surplus);
             }
+            store.record_head_awake_clock(state.started, now, &state.sleeps);
             serde_json::json!(Stored {
                 last_pass: now,
                 sleeps: state.sleeps.clone(),
@@ -252,13 +269,10 @@ mod tests {
             for awake in [&awake, &AwakeTime::load(&store)] {
                 assert_eq!(awake.awake_between(T, started + MINUTE), MINUTE, "{name}");
             }
-            // With a last pass a later start leaves the measured gap as it is.
+            // A restart is a known gap, even if it is shorter than a missed-pass gap.
             let next = AwakeTime::load(&store);
             next.note_start(&store, started + 2 * MINUTE);
-            assert_eq!(
-                next.awake_between(started, started + 2 * MINUTE),
-                2 * MINUTE
-            );
+            assert_eq!(next.awake_between(started, started + 2 * MINUTE), 0);
         }
     }
 

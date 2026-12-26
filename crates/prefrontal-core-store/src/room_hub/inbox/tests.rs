@@ -892,6 +892,37 @@ fn hub_queued_post_defers_after_three_stale_snapshots_without_marking_it_stuck()
 }
 
 #[test]
+fn a_post_lost_in_a_published_gap_notifies_its_author_once() {
+    let (_dir, store, owner) = fixture("hub-gap-notice", 1);
+    let room = room_id(0);
+    let (_, HubRoomOpen::Opened(_, record)) = message(&room, 2, 1, post(owner, None)) else {
+        unreachable!();
+    };
+    store.with_conn(|conn| {
+        conn.execute_batch(
+            "INSERT INTO agent(agent_id,name,tag,role,created_at_ms,updated_at_ms)
+                 VALUES('sender','Sender','sender','head',1,1);
+             INSERT INTO bus_outbox(msg_id,family,subject,object_kind,object_key,created_at,published_at,stream_seq)
+                 VALUES('post','hub_room','published','room_hub_live','rm_channel_0',1000,1001,2);",
+        )?;
+        conn.execute(
+            "INSERT INTO room_hub_pending(room_id,event_id,payload_json,outbox_seq,delayed_post_sender)
+             SELECT ?1,?2,?3,outbox_seq,'sender' FROM bus_outbox WHERE msg_id='post'",
+            params![room, record.event_id, serde_json::to_string(&record).unwrap()],
+        )?;
+        gap_after(conn, &room, 1, 2, 20_000)?;
+        gap_after(conn, &room, 1, 2, 20_001)?;
+        let notices: i64 = conn.query_row(
+            "SELECT count(*) FROM inbox_item WHERE target_id='sender' AND idempotency_key=?1",
+            [format!("room_hub_delayed_post:{}:withdrawn", record.event_id)],
+            |row| row.get(0),
+        )?;
+        assert_eq!(notices, 1);
+        Ok(())
+    }).unwrap();
+}
+
+#[test]
 fn hub_gap_queries_seek_only_the_affected_rooms_outbox() {
     let (_dir, store, _) = fixture("hub-intake-gap-plans", 170);
     let room = room_id(0);

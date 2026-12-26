@@ -5963,101 +5963,70 @@ Run one more review round to confirm the new import steps, the combined shopping
     }
 
     #[tokio::test]
-    async fn late_owner_answer_gets_the_default_notice_and_cannot_hold_the_park_open() {
-        for already_proceeded in [false, true] {
-            let rt = runtime();
-            let id = "ct_late_owner_veto";
-            let now = now_ms();
-            let answer = "fold and mint as-is";
-            let ask_id = seed_prefixed_owner_answer(&rt, id, answer, now);
-            set_owner_veto_window(&rt, &ask_id, now - 60_000, None);
-            if already_proceeded {
-                let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
-                assert!(!rt
-                    .campaign
-                    .spec_runtime_spec_drive_fanout_seam(rt.owned_campaign_ports(), &snapshot)
-                    .await
-                    .unwrap());
-            }
-            let reply = AskStore::persist_answer(rt.store.as_ref(), &ask_id, answer, now).unwrap();
-            if already_proceeded {
-                assert!(matches!(
-                    reply,
-                    prefrontal_core::ask::PersistAnswerResult::Conflict(_)
-                ));
-                let ask = AskStore::get(rt.store.as_ref(), &ask_id).unwrap().unwrap();
-                assert!(ask.auto_proceeded_at.is_some());
-                assert!(ask.answer.is_none());
-                continue;
-            }
+    async fn owner_loop_counts_available_time_and_takes_an_answer_after_default_park() {
+        const HOUR: i64 = 60 * 60_000;
+        let rt = runtime();
+        let id = "ct_late_owner_veto";
+        let now = now_ms();
+        let answer = "continue 2 more rounds";
+        let ask_id = seed_prefixed_owner_answer(&rt, id, answer, now);
+        let asked = now - 61 * HOUR;
+        set_owner_veto_window(&rt, &ask_id, asked + 24 * HOUR, None);
+        let ask = || AskStore::get(rt.store.as_ref(), &ask_id).unwrap().unwrap();
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
 
-            assert!(matches!(
-                reply,
-                prefrontal_core::ask::PersistAnswerResult::Ok {
-                    already_answered: false,
-                    ..
-                }
-            ));
-            assert!(prefrontal_campaign::spec::runtime::spec_owner_mint_wait(
-                rt.store.as_ref(),
-                id
-            )
-            .unwrap()
-            .is_none());
-            let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
-            assert!(!rt
-                .campaign
-                .spec_runtime_spec_drive_fanout_seam(rt.owned_campaign_ports(), &snapshot)
-                .await
-                .unwrap());
-            let decision = rt
-                .store
-                .latest_spec_decision(id, SpecDecisionKind::OwnerAnswer)
+        let sleep = [(asked + HOUR, now)];
+        rt.store.record_head_awake_clock(Some(now), now, &sleep);
+        rt.campaign
+            .spec_drive_owner_loop_parked_seam(rt.campaign_ports(), &snapshot)
+            .await
+            .unwrap();
+        assert!(ask().auto_proceeded_at.is_none());
+
+        rt.store.record_head_awake_clock(Some(now), now, &[]);
+        rt.campaign
+            .spec_drive_owner_loop_parked_seam(rt.campaign_ports(), &snapshot)
+            .await
+            .unwrap();
+        assert!(ask().auto_proceeded_at.is_some());
+        let prompt =
+            crate::manager_runtime::work_delivery_items::campaign_prompt_target(&rt.store, id)
                 .unwrap()
                 .unwrap();
-            assert_eq!(decision.actor, "module");
-            assert_eq!(decision.trigger.as_deref(), Some("COERCED:ask_expired"));
-            let payload: Value = serde_json::from_str(&decision.payload_text).unwrap();
-            assert_eq!(payload["decision"], "park");
-            assert_eq!(payload["late_answer"], true);
-            let ask = AskStore::get(rt.store.as_ref(), &ask_id).unwrap().unwrap();
-            assert_eq!(ask.answer.as_deref(), Some(answer));
-            assert_eq!(ask.answered_at, Some(now));
-            assert!(ask.consumed_at.is_some());
-            let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
-            let notice: String = conn
-                .query_row(
-                    "SELECT json_extract(source_json,'$.payload') FROM inbox_item
-                 WHERE family='spec_caller_notice' AND json_extract(source_json,'$.key')=?1",
-                    [format!("notify-owner-loop-park-consumed-{id}-r5")],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            assert!(
-                notice.contains("late") && notice.contains("park"),
-                "{notice}"
-            );
-            conn.execute(
-                "UPDATE ask_requests SET consumed_at=consumed_at-?2 WHERE request_id=?1",
-                rusqlite::params![ask_id, 25 * 60 * 60 * 1000_i64],
-            )
+        assert_eq!(prompt["ask_id"], ask_id);
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute(
+            "UPDATE ask_requests SET auto_proceeded_at=?2 WHERE request_id=?1",
+            rusqlite::params![ask_id, now - 25 * HOUR],
+        )
+        .unwrap();
+        rt.store.record_head_awake_clock(Some(now), now, &sleep);
+        assert!(!rt
+            .campaign
+            .end_spec_owner_loop_park_with_no_way_forward(rt.campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+
+        let reply = AskStore::persist_answer(rt.store.as_ref(), &ask_id, answer, now).unwrap();
+        assert!(matches!(
+            reply,
+            prefrontal_core::ask::PersistAnswerResult::Ok {
+                already_answered: false,
+                ..
+            }
+        ));
+        rt.campaign
+            .spec_drive_owner_loop_parked_seam(rt.campaign_ports(), &snapshot)
+            .await
             .unwrap();
-            let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
-            assert!(rt
-                .campaign
-                .spec_runtime_spec_drive_fanout_seam(rt.owned_campaign_ports(), &snapshot)
-                .await
-                .unwrap());
-            assert_eq!(
-                rt.store
-                    .get_consult(id)
-                    .unwrap()
-                    .unwrap()
-                    .terminal_reason
-                    .as_deref(),
-                Some("owner_park_ask_expired")
-            );
-        }
+        let decision = rt
+            .store
+            .latest_spec_decision(id, SpecDecisionKind::OwnerAnswer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(decision.actor, "campaign_owner");
+        assert_eq!(decision.verdict, Some(SpecDecisionVerdict::Continue));
+        assert!(ask().consumed_at.is_some());
     }
 
     const LIVE_SHAPED_PARK_ANSWER: &str = "park for chair rulings\n\nChair rulings (binding):\n\nR1. Authorize the parity drop rule.\n\nR2. Preserve existing fingerprints.\n\nR3. Gate non-dropped cells.\n\nR4. Exclude Intel.\n\nProceed to one more review round.";

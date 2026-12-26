@@ -170,6 +170,25 @@ async fn what_the_departure_kept_stays_closed_after_the_fonso_was_taken_back() {
         rig.store.inbox_get(&changed).unwrap().unwrap().state,
         cortexkit_role_agent_inbox::read::ItemState::Retired
     );
+    read_held_here(&rig, LEFT_AT + 2, true);
+    let (notices, item): (i64, String) = rig
+        .conn()
+        .query_row(
+            "SELECT count(*), coalesce(min(item_id),'') FROM inbox_item WHERE target_id=?1 AND state='pending'
+         AND delegated_source='agent_move_taken_back' AND idempotency_key=?2",
+            rusqlite::params![AGENT, format!("agent_move_taken_back:{CUT}")],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(notices, 1);
+    let item = rig.store.inbox_get(&item).unwrap().unwrap();
+    let cortexkit_role_agent_inbox::post::Content::Text(content) = item.notice.content else {
+        panic!("expected a text notice");
+    };
+    assert!(content
+        .text
+        .starts_with("1 messages that waited for you on "));
+    assert!(content.text.contains("may have been delivered there before you came back here. If something seems to be missing, ask the senders."));
     let answer = rig.store.begin_move_sensitive_answer("head-ask");
     assert_eq!(
         answer.err().and_then(|error| error.refusal()),

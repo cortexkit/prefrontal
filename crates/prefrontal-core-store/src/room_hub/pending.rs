@@ -596,7 +596,7 @@ pub(crate) fn release(tx: &Connection, room: &str) -> rusqlite::Result<()> {
 
 // Start with this room's pending writes, not the fleet-wide retained outbox.
 pub(super) const PUBLISHED_GAP_SQL: &str =
-    "SELECT p.payload_json FROM room_hub_pending p
+    "SELECT p.payload_json, p.delayed_post_sender FROM room_hub_pending p
      CROSS JOIN bus_outbox o ON p.outbox_seq=o.outbox_seq
      WHERE p.room_id=?1 AND p.rejected=0 AND o.published_at IS NOT NULL AND o.stream_seq>?2 AND o.stream_seq<=?3";
 
@@ -615,12 +615,15 @@ pub(super) fn reject_published_gap(
                 crate::sql_int::bind(after)?,
                 crate::sql_int::bind(through)?
             ],
-            |r| r.get::<_, String>(0),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?)),
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for json in records {
+    for (json, sender) in records {
         let record = serde_json::from_str(&json).map_err(|_| rusqlite::Error::InvalidQuery)?;
         finish(tx, &record, Some("gapped"), now)?;
+        if let Some(sender) = sender {
+            super::notices::notice_withdrawn_post(tx, room, &record.event_id, &sender, now)?;
+        }
     }
     Ok(())
 }

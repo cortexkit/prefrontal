@@ -251,6 +251,7 @@ pub fn deliver(
             &source,
             request_hash,
             &super::chat_room::render_channel(&source, text),
+            text,
             now,
         ),
         None => store.deliver_chat_message(
@@ -259,6 +260,7 @@ pub fn deliver(
             &source,
             request_hash,
             &render(&source, text),
+            text,
             now,
         ),
     };

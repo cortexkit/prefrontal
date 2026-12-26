@@ -1013,7 +1013,7 @@ impl CampaignService {
                 && ask.consumed_at.is_none()
                 && ask.canceled_at.is_none()
                 && ask.auto_proceeded_at.is_none()
-                && (owner_loop_answer_was_late(ask) || spec_owner_answer_is_park(ask))
+                && spec_owner_answer_is_park(ask)
         });
         if !accepted_answer_pending
             && ports
@@ -1098,10 +1098,15 @@ impl CampaignService {
             )?;
             return Ok(OwnerLoopParkDrive::Waiting);
         };
-        let default_applied = if ask.answer.is_none()
-            && ask.auto_proceeded_at.is_none()
-            && owner_loop_veto_deadline(&ask).is_some_and(|until| until <= now)
-        {
+        let default_due = if let Some(until) = owner_loop_veto_deadline(&ask).filter(|until| {
+            ask.answer.is_none() && ask.auto_proceeded_at.is_none() && *until <= now
+        }) {
+            owner_available_ms(ports.store().as_ref(), &ask, ask.asked_at, now)?
+                >= until.saturating_sub(ask.asked_at).max(1)
+        } else {
+            false
+        };
+        let expired = if ask.answer.is_none() && ask.auto_proceeded_at.is_none() && default_due {
             if AskStore::mark_auto_proceeded(ports.store().as_ref(), &ask_id, now)
                 .map_err(|error| ManagerOpError::store(error.to_string()))?
             {
@@ -1119,8 +1124,6 @@ impl CampaignService {
         } else {
             ask.auto_proceeded_at.is_some()
         };
-        let late_answer = owner_loop_answer_was_late(&ask);
-        let expired = default_applied || late_answer;
         let Some(answer_text) = ask
             .answer
             .as_deref()
@@ -1264,18 +1267,13 @@ impl CampaignService {
                 "expired":false,
             })
             .to_string(),
-            OwnerLoopAnswer::Park if expired => {
-                let mut payload = json!({
-                    "decision":"park",
-                    "resolution":"COERCED",
-                    "coercion_reason":"ask_expired",
-                    "expired":true,
-                });
-                if late_answer {
-                    payload["late_answer"] = json!(true);
-                }
-                payload.to_string()
-            }
+            OwnerLoopAnswer::Park if expired => json!({
+                "decision":"park",
+                "resolution":"COERCED",
+                "coercion_reason":"ask_expired",
+                "expired":true,
+            })
+            .to_string(),
             OwnerLoopAnswer::Park => json!({
                 "decision":"park",
                 "answer":answer_text,
@@ -1351,7 +1349,7 @@ impl CampaignService {
             actor: if expired { "module" } else { "campaign_owner" }.to_string(),
             created_at_ms: now,
         };
-        if ask.answer.is_some() && !default_applied {
+        if ask.answer.is_some() && !expired {
             ports
                 .store()
                 .consume_spec_owner_answer_with_ruling(
@@ -1376,14 +1374,10 @@ impl CampaignService {
                     snapshot.consult.caller_session.as_deref(),
                 )
             {
-                let text = if late_answer {
-                    render_owner_loop_veto_notice(&campaign.campaign_id, true)
-                } else {
-                    let ruling_count = answer_time_ruling
-                        .as_ref()
-                        .map_or(0, |(text, _)| recorded_chair_ruling_count(text));
-                    render_owner_loop_park_ack(&campaign.campaign_id, ruling_count)
-                };
+                let ruling_count = answer_time_ruling
+                    .as_ref()
+                    .map_or(0, |(text, _)| recorded_chair_ruling_count(text));
+                let text = render_owner_loop_park_ack(&campaign.campaign_id, ruling_count);
                 self.record_owner_loop_park_ack_wake(ports, snapshot, decision_round, &text)?;
             }
         } else {
@@ -1796,27 +1790,36 @@ fn owner_loop_veto_deadline(ask: &AskRequest) -> Option<i64> {
         .flatten()
 }
 
-pub(super) fn owner_loop_answer_was_late(ask: &AskRequest) -> bool {
-    ask.answer.is_some()
-        && owner_loop_veto_deadline(ask)
-            .zip(ask.answered_at)
-            .is_some_and(|(until, answered)| answered >= until)
+pub(super) fn owner_available_ms(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    ask: &AskRequest,
+    since: i64,
+    now: i64,
+) -> Result<i64, ManagerOpError> {
+    use prefrontal_core_store::agent_registry::ResolveSessionAgent;
+    let head = match ask.parent_session_id.as_deref() {
+        Some(parent) => match store
+            .resolve_live_agent_id_by_session_id(parent)
+            .map_err(|error| ManagerOpError::store(error.to_string()))?
+        {
+            ResolveSessionAgent::Live(head) => head,
+            _ => String::new(),
+        },
+        None => String::new(),
+    };
+    store
+        .head_available_between(&head, since, now)
+        .map_err(|error| ManagerOpError::store(error.to_string()))
 }
 
-fn render_owner_loop_veto_notice(campaign_id: &str, recorded: bool) -> String {
-    let receipt = if recorded {
-        "Your answer arrived after the veto window closed. It is recorded as late and is not applied."
-    } else {
-        "Your answer arrived after the veto window closed and was not saved."
-    };
+fn render_owner_loop_veto_notice(campaign_id: &str) -> String {
     format!(
-        "{receipt} When the window closed with no answer, the default applied: the campaign stays parked. To continue, refire it with your rulings: {}",
+        "Your answer arrived after the veto window closed and was not saved. When the window closed with no answer, the default applied: the campaign stays parked. To continue, refire it with your rulings: {}",
         render_spec_refire_command(campaign_id)
     )
 }
 
-/// Explain the veto-window default for a boundary ask, without interpreting the answer's text.
-/// Use the stored timestamp when a write succeeds and the auto-proceed stamp when it conflicts.
+/// Explain a refused answer when this owner-loop ask had already applied its default.
 pub fn owner_loop_veto_notice(ask: &AskRequest, answered_at: Option<i64>) -> Option<String> {
     let (source, round) = ask
         .request_id
@@ -1828,12 +1831,9 @@ pub fn owner_loop_veto_notice(ask: &AskRequest, answered_at: Option<i64>) -> Opt
     {
         return None;
     }
-    let until = owner_loop_veto_deadline(ask)?;
+    owner_loop_veto_deadline(ask)?;
     match answered_at {
-        Some(at) if at >= until => Some(render_owner_loop_veto_notice(campaign_id, true)),
-        None if ask.auto_proceeded_at.is_some() => {
-            Some(render_owner_loop_veto_notice(campaign_id, false))
-        }
+        None if ask.auto_proceeded_at.is_some() => Some(render_owner_loop_veto_notice(campaign_id)),
         _ => None,
     }
 }
@@ -2350,7 +2350,6 @@ pub(super) fn spec_owner_mint_wait_for_campaign(
                     ask.canceled_at.is_none()
                         && ask.consumed_at.is_none()
                         && ask.auto_proceeded_at.is_none()
-                        && !owner_loop_answer_was_late(ask)
                 })
             else {
                 continue;

@@ -2163,10 +2163,10 @@ fn delivery_failure_body(target: &str, cause: &str, preview: &str) -> String {
     }
     let explanation = match cause {
         // The delivery stayed queued, never taken, for its whole 48-hour time
-        // to live; time a do-not-disturb or Sleep held it doesn't count.
+        // to live; time the recipient couldn't take it doesn't count.
         // Expiry never reads the recipient's residence, so the text doesn't
         // say whether the recipient is live.
-        "delivery_ttl_expired" => "expired: the recipient didn't take it within 48 hours, not counting time it was held by do-not-disturb or Sleep",
+        "delivery_ttl_expired" => "expired: the recipient didn't take it within 48 hours, not counting time in which the computer was off or asleep, or the recipient was held or waited for its account",
         "delivery_attempts_exhausted" => "failed after five delivery attempts",
         // The recipient's inbox tried to deliver it and gave up for good: a
         // host or runner refused it, it couldn't be rendered, or its send was
@@ -2456,6 +2456,8 @@ pub(crate) fn expire_fed_peer_item(tx: &Connection, item: &str, now: i64) -> rus
     // recipient moved on from this one.
     received_bounce::bounce(tx, item, "handoff_expired", now)
 }
+
+pub(crate) use received_bounce::correct_expired_handoff;
 
 /// The recipient's inbox retired peer item `item` as `undeliverable`. Its
 /// registry deliveries would otherwise stay queued until their TTL: a later
@@ -3484,11 +3486,12 @@ impl AlfonsoCoreStore {
         now_ms: i64,
     ) -> Result<bool, AgentRegistryError> {
         self.with_read(|connection| {
-            connection.query_row(
-                &format!("SELECT EXISTS({EXPIRED_DELIVERIES_SQL} AND delivery.agent_id=?2 AND delivery.delivery_id=?3)"),
+            let delivery = connection.query_row(
+                &format!("{EXPIRED_DELIVERIES_SQL} AND delivery.agent_id=?2 AND delivery.delivery_id=?3"),
                 params![now_ms, agent_id, delivery_id],
-                |row| row.get(0),
-            )
+                row_to_delivery,
+            ).optional()?;
+            delivery.map_or(Ok(false), |delivery| self.peer_delivery_expired(connection, &delivery, now_ms))
         })
         .map_err(storage_error)
     }
@@ -4096,14 +4099,46 @@ impl AlfonsoCoreStore {
             ))?;
             let rows = statement.query_map(params![now_ms], |row| {
                 let delivery = row_to_delivery(row)?;
+                if !self.peer_delivery_expired(connection, &delivery, now_ms)? {
+                    return Ok(None);
+                }
                 let target_name = row.get::<_, String>(15)?;
                 let sender_name = delivery_sender_name(&delivery);
                 let sender = resolve_delivery_sender_agent_id(connection, &delivery, sender_name.as_ref())?;
                 let bounce = prepare_delivery_bounce(&delivery, &target_name, "delivery_ttl_expired", sender)?;
-                Ok(PreparedDeliveryExpiry { delivery, target_name, sender_name, bounce })
-            })?.collect();
+                Ok(Some(PreparedDeliveryExpiry { delivery, target_name, sender_name, bounce }))
+            })?.filter_map(Result::transpose).collect();
             rows
         })
+    }
+
+    fn peer_delivery_expired(
+        &self,
+        conn: &Connection,
+        delivery: &AgentDeliveryRow,
+        now: i64,
+    ) -> rusqlite::Result<bool> {
+        let Some(deadline) = delivery.expires_at_ms else {
+            return Ok(false);
+        };
+        let since = delivery
+            .queued_at_ms
+            .unwrap_or_else(|| deadline.saturating_sub(PEER_DELIVERY_TTL_MS));
+        let held = crate::inbox::dnd::expiry_paused_since(
+            conn,
+            &crate::inbox::InboxTarget::Head(delivery.agent_id.clone()),
+            true,
+        )?;
+        let until = held.map_or(now, |start| start.max(since).min(now));
+        self.head_availability.peer_expired(
+            conn,
+            Some(&delivery.agent_id),
+            since,
+            deadline,
+            until,
+            now,
+            true,
+        )
     }
 
     fn commit_delivery_expiries(
@@ -4128,6 +4163,9 @@ impl AlfonsoCoreStore {
                 let Some((current, target_name)) = current else {
                     continue;
                 };
+                if !self.peer_delivery_expired(&transaction, &current, now_ms)? {
+                    continue;
+                }
                 let sender = resolve_delivery_sender_agent_id(
                     &transaction,
                     &current,

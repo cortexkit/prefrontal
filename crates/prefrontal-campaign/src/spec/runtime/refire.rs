@@ -1,5 +1,6 @@
 //! Spec refire.
 
+use super::owner_loop::owner_available_ms;
 use super::refire_ledger::SpecRefireLedger;
 use super::refire_ruling_ids::*;
 use super::*;
@@ -53,9 +54,7 @@ impl CampaignService {
                         && ask.canceled_at.is_none()
                         && ask.auto_proceeded_at.is_none()
                 });
-            if let Some(ask) = pending
-                .filter(|ask| !owner_loop_answer_was_late(ask) && !spec_owner_answer_is_park(ask))
-            {
+            if let Some(ask) = pending.filter(|ask| !spec_owner_answer_is_park(ask)) {
                 conflicting_answer = Some(format!(
                     "{ask_id}: {}",
                     ask.answer.as_deref().unwrap_or_default()
@@ -1240,7 +1239,9 @@ impl CampaignService {
         let Some(settled_at) = settled_at else {
             return Ok(false);
         };
-        if now_ms() < settled_at.saturating_add(OWNER_PARK_REFIRE_GRACE_MS) {
+        if owner_available_ms(ports.store().as_ref(), &ask, settled_at, now_ms())?
+            < OWNER_PARK_REFIRE_GRACE_MS
+        {
             return Ok(false);
         }
         let answers = ports
@@ -1253,8 +1254,7 @@ impl CampaignService {
                     && decision.kind == SpecDecisionKind::OwnerAnswer
             })
             .collect::<Vec<_>>();
-        // Name the owner's own answer when there is one; a later coerced park
-        // only records that the ask's veto window ran out after it.
+        // The default is only the latest decision until the owner answers.
         let decision = answers
             .iter()
             .rev()
@@ -1341,7 +1341,9 @@ impl CampaignService {
             .flatten()
             .max()
             .unwrap_or(ask.asked_at);
-        if now_ms() < decided_at.saturating_add(OWNER_PARK_REFIRE_GRACE_MS) {
+        if owner_available_ms(ports.store().as_ref(), &ask, decided_at, now_ms())?
+            < OWNER_PARK_REFIRE_GRACE_MS
+        {
             return Ok(false);
         }
         let Some(current) = ports

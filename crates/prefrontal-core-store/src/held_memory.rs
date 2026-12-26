@@ -11,6 +11,7 @@ impl AlfonsoCoreStore {
     /// flag, a cursor of one row, or something whose size has a fixed bound.
     pub fn held_memory(&self, report: &mut HeldReport) {
         let Self {
+            head_availability: _,
             scan_path: _,
             runtime_read_only: _,
             entorhinal_residence_current: _,

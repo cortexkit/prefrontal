@@ -225,10 +225,11 @@ pub(crate) fn expiry_paused_since(
 /// Whether `item`'s expiry has passed at `now`, counting only the time no hold
 /// paused it. While a hold pauses the item, it is expired only if its expiry
 /// passed before the hold began (or before it arrived, if later).
-pub(super) fn expiry_passed(
+pub(crate) fn expiry_passed(
     c: &Connection,
     item: &super::InboxItem,
     now: i64,
+    availability: Option<&crate::head_availability::Availability>,
 ) -> rusqlite::Result<bool> {
     let Some(at) = item
         .notice
@@ -242,6 +243,23 @@ pub(super) fn expiry_passed(
         &item.target,
         dnd_pauses_expiry(&item.family, item.dnd_exempt),
     )?;
+    if let Some(availability) = availability.filter(|_| item.family == super::adopt_c::PEER_MESSAGE)
+    {
+        let head = match &item.target {
+            super::InboxTarget::Head(id) => Some(id.as_str()),
+            _ => None,
+        };
+        let until = paused.map_or(now, |start| start.max(item.created_at_ms).min(now));
+        return availability.peer_expired(
+            c,
+            head,
+            item.created_at_ms,
+            at as i64,
+            until,
+            now,
+            dnd_pauses_expiry(&item.family, item.dnd_exempt),
+        );
+    }
     Ok(paused.is_none_or(|start| i128::from(at) <= i128::from(start.max(item.created_at_ms))))
 }
 
@@ -669,7 +687,7 @@ pub(super) fn effective_age_after_expiry(
 }
 
 /// The DND episodes of a head that touch the time from `since_ms` to `now_ms`.
-pub(super) fn dnd_spans(
+pub(crate) fn dnd_spans(
     conn: &Connection,
     agent_id: &str,
     since_ms: i64,
@@ -686,7 +704,7 @@ pub(super) fn dnd_spans(
 }
 
 /// The time from `since_ms` to `now_ms` outside `spans`. Overlapping spans count once.
-pub(super) fn age_outside(mut spans: Vec<(i64, i64)>, since_ms: i64, now_ms: i64) -> i64 {
+pub(crate) fn age_outside(mut spans: Vec<(i64, i64)>, since_ms: i64, now_ms: i64) -> i64 {
     spans.sort_unstable();
     let mut age = 0_i64;
     let mut covered_to = since_ms;

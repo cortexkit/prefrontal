@@ -174,7 +174,7 @@ pub(super) fn admission(
         };
         if !ride_only.contains(&id)
             && !super::read::read_satisfies_delivery(&other)
-            && !super::dnd::expiry_passed(c, &other, now)?
+            && !super::dnd::expiry_passed(c, &other, now, None)?
             && claim::current(c, &other)?
             && fold::settled_reason(c, &other)?.is_none()
         {

@@ -96,6 +96,81 @@ pub(super) fn bounce(tx: &Connection, item: &str, cause: &str, now: i64) -> rusq
     Ok(())
 }
 
+pub(crate) fn correct_expired_handoff(
+    tx: &Connection,
+    item: &str,
+    name: &str,
+    computer: &str,
+    expired_at: i64,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let messages = tx
+        .prepare_cached(
+            "SELECT m.recipient_agent_id,m.message_id
+         FROM inbox_peer_message m WHERE m.item_id=?1",
+        )?
+        .query_map([item], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (recipient, message) in messages {
+        let bounce = delivery_bounce_id(&recipient, &message);
+        let failure = tx.query_row(
+            "SELECT agent_id, state='accepted_delivered' FROM agent_delivery WHERE delivery_id=?1",
+            [&bounce], |row| Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?)),
+        ).optional()?;
+        tx.execute("UPDATE agent_delivery SET bounced_at_ms=NULL,failure_reason=NULL
+            WHERE agent_id=?1 AND delivery_id=?2 AND failure_reason='handoff_expired' AND bounced_at_ms=?3",
+            params![recipient, message, expired_at])?;
+        tx.execute(
+            "UPDATE peer_messages SET discarded_at=NULL
+            WHERE recipient_agent_id=?1 AND id=?2 AND discarded_at=?3",
+            params![recipient, message, expired_at],
+        )?;
+        let Some((sender, delivered)) = failure else {
+            continue;
+        };
+        let possibly_seen: bool = delivered || tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM inbox_peer_message m JOIN inbox_item i USING(item_id)
+               WHERE m.recipient_agent_id=?1 AND m.message_id=?2
+                 AND (i.read_at_ms IS NOT NULL OR i.state IN ('in_flight','unconfirmed','landed','handed_off','delivered_remote')))
+             OR EXISTS(SELECT 1 FROM peer_messages WHERE recipient_agent_id=?1 AND id=?2
+                 AND (read_at IS NOT NULL OR delivered_at IS NOT NULL))",
+            params![sender, bounce], |row| row.get(0),
+        )?;
+        if possibly_seen {
+            let notice = crate::inbox::CoreNotice {
+                family: "handoff_correction",
+                idempotency_key: format!("handoff-correction:{bounce}"),
+                text: format!("Your message to {name} did arrive after all: {computer} accepted it in time, and this computer only heard of it now. Don't send it again."),
+                read_more: String::new(),
+                source: serde_json::json!({"delivery_id": message}),
+                template: None,
+                slots: Default::default(),
+                replace_key: None,
+                attention: cortexkit_role_agent_inbox::post::Attention::Wake,
+            };
+            crate::inbox::insert_core_notice_conn(tx, &InboxTarget::Head(sender), &notice, now)?;
+        } else {
+            tx.execute(
+                "UPDATE inbox_item SET state='retired',retired_reason='obsolete',terminal_at_ms=?3
+                WHERE state='pending' AND item_id IN (SELECT item_id FROM inbox_peer_message
+                    WHERE recipient_agent_id=?1 AND message_id=?2)",
+                params![sender, bounce, now],
+            )?;
+            tx.execute(
+                "UPDATE peer_messages SET discarded_at=?3 WHERE recipient_agent_id=?1 AND id=?2",
+                params![sender, bounce, now],
+            )?;
+            tx.execute(
+                "DELETE FROM agent_delivery WHERE agent_id=?1 AND delivery_id=?2",
+                params![sender, bounce],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// [`bounce`] for an item that the recipient's inbox retired for `reason`, if
 /// that means the recipient won't get it.
 pub(crate) fn bounce_retired_received_item(

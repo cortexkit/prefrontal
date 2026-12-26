@@ -1235,16 +1235,26 @@ fn campaign_prompt_state(
     let (code, error) = if terminal {
         ("campaign_terminal", format!("Campaign {id} is terminal ({stage}); prompts are not accepted. Inspect it with work(action=\"show\", id=\"{id}\"), or refire an eligible campaign with work(action=\"spec\", id=\"{id}\", prompt=\"<rulings>\")."))
     } else {
-        let asks = store
+        let accepts_target = |ask: &AskRequest| match target {
+            CampaignAsks::All => true,
+            CampaignAsks::Slice(slice) => ask.task_id.as_deref() == Some(slice),
+            CampaignAsks::Question(question) => ask.request_id == question,
+        };
+        let mut asks = store
             .list_pending_consult_owner_asks(id)
             .map_err(|error| ManagerOpError::store(error.to_string()))?
             .into_iter()
-            .filter(|ask| match target {
-                CampaignAsks::All => true,
-                CampaignAsks::Slice(slice) => ask.task_id.as_deref() == Some(slice),
-                CampaignAsks::Question(question) => ask.request_id == question,
-            })
+            .filter(accepts_target)
             .collect::<Vec<_>>();
+        if asks.is_empty() && !matches!(target, CampaignAsks::Slice(_)) {
+            asks.extend(
+                store
+                    .defaulted_owner_asks_for_prompt(id)
+                    .map_err(|error| ManagerOpError::store(error.to_string()))?
+                    .into_iter()
+                    .filter(accepts_target),
+            );
+        }
         if asks.is_empty() && matches!(target, CampaignAsks::Question(_)) {
             return Ok(prompt_err(
                 "campaign_ask_resolved",

@@ -302,6 +302,9 @@ impl CoreHandler {
         }
         let manager = Arc::new(manager);
         if breaker.is_none() {
+            if let Err(error) = store.fed_retry_held_on_start() {
+                tracing::warn!(%error, "could not reopen held hand-offs for a portability check");
+            }
             manager.prepare_projects_registry_on_boot(self.inner.projects_registry.clone());
             manager.check_routing_before_inbox_retries();
             manager.status_line_holder().presence.await_first_read();
