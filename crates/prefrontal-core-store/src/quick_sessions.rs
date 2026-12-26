@@ -221,6 +221,27 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Whether another quick session, or an agent's project, uses the folder of the session
+    /// `id` or a folder inside it. A person can pick it for either.
+    pub fn quick_session_folder_shared(
+        &self,
+        id: &str,
+        folder: &str,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "WITH used(path) AS (
+                    SELECT folder FROM quick_sessions WHERE id<>?1
+                    UNION ALL SELECT r.value FROM agent_placement p, json_each(p.roots_json) r
+                    UNION ALL SELECT project_root FROM runner_head_binding)
+                 SELECT EXISTS(SELECT 1 FROM used
+                    WHERE path=?2 OR substr(path,1,length(?2)+1) IN (?2||'/',?2||char(92)))",
+                params![id, folder],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub fn pending_quick_session_open(
         &self,
         key: &str,

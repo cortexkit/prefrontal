@@ -278,6 +278,47 @@ async fn quick_sessions_delete_workspace_only_after_releasing_the_scope() {
     );
 }
 
+/// A person can go on in the folder of an earlier session by picking it for a new one.
+#[tokio::test]
+async fn quick_sessions_delete_leaves_a_workspace_that_another_session_works_in() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let service = service(&state);
+    let fixture = Fixture::default();
+    let first = service
+        .open(without_project("first"), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    let folder = PathBuf::from(first["session"]["folder"].as_str().unwrap());
+    let site = folder.join("site");
+    std::fs::create_dir(&site).unwrap();
+    service
+        .open(picked_request("second", &site), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    std::fs::write(site.join("index.html"), b"made in the second session").unwrap();
+
+    for id in ["qs_first", "qs_second"] {
+        fixture
+            .erase_samples
+            .lock()
+            .unwrap()
+            .push_back(EraseSample(ERASED));
+        service
+            .delete(
+                json!({"request_key":format!("delete-{id}"),"id":id}),
+                &fixture,
+            )
+            .await
+            .unwrap();
+        service.cleanup_delete(id, &fixture).await;
+        assert!(state.store.quick_session(id).unwrap().is_none());
+        // The second session's folder was picked, so it stays with its files.
+        assert!(site.join("index.html").is_file(), "after {id}");
+    }
+}
+
 #[tokio::test]
 async fn quick_sessions_delete_leaves_a_folder_not_assigned_to_the_session() {
     let (handler, root) = initialized_handler_at();

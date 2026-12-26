@@ -123,5 +123,12 @@ pub(super) fn remove(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<()
         tracing::warn!(session_id = %row.id, "leaving a quick session folder that does not match its workspace");
         return Ok(());
     }
+    let shared = store
+        .quick_session_folder_shared(&row.id, &row.folder)
+        .map_err(super::store_error)?;
+    if shared {
+        tracing::info!(session_id = %row.id, "leaving a quick session's folder that another session or a project uses");
+        return Ok(());
+    }
     quick_session_folders::remove(&root, &row.id).map_err(|error| folder_error(&row.id, error))
 }
