@@ -21,10 +21,9 @@ use serde_json::{json, Value};
 use super::{
     before_lineage_start, capability_retry::mode3_capability_advertised,
     contract_read_page_with_host_facts, contract_read_reply, discard_undecodable_host_frame, msg,
-    observation, read_complete_transcript, read_envelope_to_page_with_frames, read_message,
-    read_params, read_snapshot_from_page, runner_server_fallback_part, verified_host_frames,
-    LlmRunnerConsumer, LlmRunnerConsumerError, LlmRunnerReadEnvelope, LlmRunnerReadPage,
-    OP_SESSION_READ,
+    read_complete_transcript, read_envelope_to_page_with_frames, read_message, read_params,
+    read_snapshot_from_page, runner_server_fallback_part, verified_host_frames, LlmRunnerConsumer,
+    LlmRunnerConsumerError, LlmRunnerReadEnvelope, LlmRunnerReadPage, OP_SESSION_READ,
 };
 
 /// Only a runner that declares the group knows the members and calls of sealed
@@ -115,7 +114,7 @@ impl LlmRunnerConsumer {
 /// parts can't show that. Everyone else looks at what is there, unless the read
 /// found nothing it can vouch for.
 pub fn gap_is_tolerable(gap: Option<&str>, caller: Option<&str>) -> bool {
-    if gap == Some(NEWEST_STEP_NOT_REACHED) {
+    if gap == Some(LlmRunnerConsumer::NEWEST_STEP_NOT_REACHED) {
         return false;
     }
     let proves_absence = matches!(
@@ -197,10 +196,6 @@ const NEWEST_MESSAGES: u64 = 20;
 /// single larger message still comes whole.
 const NEWEST_MAX_BYTES: u64 = 256 * 1024;
 
-/// The gap of a read that found no assistant message at the end of a chat. Which call
-/// runs now is then unknown, which is not the same as none.
-const NEWEST_STEP_NOT_REACHED: &str = "newest_step_not_reached";
-
 fn has_assistant(page: &LlmRunnerReadPage) -> bool {
     page.messages
         .iter()
@@ -208,6 +203,10 @@ fn has_assistant(page: &LlmRunnerReadPage) -> bool {
 }
 
 impl LlmRunnerConsumer {
+    /// The gap of a read that found no assistant message at the end of a chat. Which call
+    /// runs now is then unknown, which is not the same as none.
+    pub const NEWEST_STEP_NOT_REACHED: &'static str = "newest_step_not_reached";
+
     async fn newest_page(
         &self,
         root: &Path,
@@ -234,8 +233,7 @@ impl LlmRunnerConsumer {
     /// The end of a chat from its newest assistant message on, and the reason when that
     /// message wasn't reached. A page cut before it is followed by one page of the
     /// messages just before; if that isn't enough either, there are no messages, only the
-    /// reason. The one exception is a fresh read, which confirms a finding before anyone
-    /// is told: it then reads the whole chat.
+    /// reason. Whether that is worth a read of the whole chat is the caller's decision.
     pub async fn read_newest_step(
         &self,
         root: &Path,
@@ -271,10 +269,7 @@ impl LlmRunnerConsumer {
         if reached {
             return Ok((read_snapshot_from_page(page).messages, None));
         }
-        if observation::is_fresh() {
-            return self.read_with_diagnostics(root, session).await;
-        }
-        Ok((Vec::new(), Some(NEWEST_STEP_NOT_REACHED.into())))
+        Ok((Vec::new(), Some(Self::NEWEST_STEP_NOT_REACHED.into())))
     }
 }
 

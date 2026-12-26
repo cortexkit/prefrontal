@@ -905,6 +905,29 @@ pub const PROGRESS_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::fro
 /// Longest the watchdog waits for one worker's transcript.
 pub const TRANSCRIPT_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long the watchdog waits between two reads of one worker's whole chat. It needs one
+/// only when the end of the chat doesn't reach the running call, but a stuck call stays out
+/// of reach, and the chat can be over 100 MB.
+const WHOLE_CHAT_READ_INTERVAL_MS: i64 = 5 * 60_000;
+
+/// What the watchdog remembers for the passes whose read doesn't reach the running call.
+#[derive(Default)]
+struct UnseenCall {
+    run_started_at: i64,
+    /// When the call that a pass last saw running began. If none ran then, when the reads
+    /// began to miss the newest step.
+    since: Option<i64>,
+    whole_read_at: Option<i64>,
+}
+prefrontal_core::held_bytes!(UnseenCall { since });
+
+impl UnseenCall {
+    fn whole_read_due(&self, now: i64) -> bool {
+        self.whole_read_at
+            .is_none_or(|at| now < at || now - at >= WHOLE_CHAT_READ_INTERVAL_MS)
+    }
+}
+
 /// The watchdog's in-memory state, shared by every pass.
 pub struct StallWatchdogRuntime {
     last_pass_at: AtomicI64,
@@ -923,6 +946,7 @@ pub struct StallWatchdogRuntime {
     /// The tasks whose chat held a tool result, with the start of the run it was seen in.
     /// The watchdog reads only the end of a chat, and the result leaves it again.
     tool_results: Mutex<HashMap<String, i64>>,
+    unseen_calls: Mutex<HashMap<String, UnseenCall>>,
     pub tool_wait_diagnostics: super::tool_wait_diagnostics::ToolWaitDiagnostics,
     /// Thresholds that replace the alfonso config (tests).
     config_override: Mutex<Option<StallWatchdogConfig>>,
@@ -953,6 +977,7 @@ impl StallWatchdogRuntime {
         );
         report.collection("work.status_reads", &self.status_reads);
         report.collection("work.tool_results", &self.tool_results);
+        report.collection("work.unseen_calls", &self.unseen_calls);
         report.collection("work.tool_sightings", &self.sightings);
         self.tool_wait_diagnostics.held_memory(report);
         self.probe().held_memory(report);
@@ -971,6 +996,7 @@ impl Default for StallWatchdogRuntime {
             sightings: Mutex::new(HashMap::new()),
             status_reads: Mutex::new(HashMap::new()),
             tool_results: Mutex::new(HashMap::new()),
+            unseen_calls: Mutex::new(HashMap::new()),
             tool_wait_diagnostics: Default::default(),
             config_override: Mutex::new(None),
             #[cfg(any(test, feature = "test-support"))]
@@ -1155,6 +1181,56 @@ impl StallWatchdogRuntime {
         now_seen
     }
 
+    fn unseen_call<T>(&self, task_id: &str, act: impl FnOnce(&mut UnseenCall) -> T) -> T {
+        let mut calls = self.unseen_calls.lock().expect("unseen calls poisoned");
+        act(calls.entry(task_id.to_string()).or_default())
+    }
+
+    /// Record what a read that reached the newest step says: when the running call began,
+    /// or `None` when no call runs.
+    pub fn note_running_call(&self, task_id: &str, run_started_at: i64, since: Option<i64>) {
+        self.unseen_call(task_id, |call| {
+            call.run_started_at = run_started_at;
+            call.since = since;
+        });
+    }
+
+    /// Since when a call may be running that this pass's read didn't reach. `sighting` is
+    /// the durable first sighting of a call that no read has seen end.
+    pub fn unseen_call_since(
+        &self,
+        task_id: &str,
+        run_started_at: i64,
+        sighting: Option<i64>,
+        now: i64,
+    ) -> i64 {
+        self.unseen_call(task_id, |call| {
+            if call.run_started_at != run_started_at {
+                call.run_started_at = run_started_at;
+                call.since = None;
+            }
+            let since = call.since.unwrap_or(now).min(sighting.unwrap_or(now));
+            call.since = Some(since);
+            since
+        })
+    }
+
+    /// Whether the task's whole chat may be read now.
+    pub fn whole_read_due(&self, task_id: &str, now: i64) -> bool {
+        self.unseen_call(task_id, |call| call.whole_read_due(now))
+    }
+
+    /// Take the read of the task's whole chat that is due at `now`, if one is.
+    pub fn claim_whole_read(&self, task_id: &str, now: i64) -> bool {
+        self.unseen_call(task_id, |call| {
+            let due = call.whole_read_due(now);
+            if due {
+                call.whole_read_at = Some(now);
+            }
+            due
+        })
+    }
+
     /// Drop the in-memory state of tasks no longer running.
     pub fn retain_tasks(&self, running: &std::collections::HashSet<String>) {
         self.tool_wait_diagnostics.retain_tasks(running);
@@ -1165,6 +1241,10 @@ impl StallWatchdogRuntime {
         self.tool_results
             .lock()
             .expect("tool results poisoned")
+            .retain(|task, _| running.contains(task));
+        self.unseen_calls
+            .lock()
+            .expect("unseen calls poisoned")
             .retain(|task, _| running.contains(task));
         self.process_cache
             .lock()

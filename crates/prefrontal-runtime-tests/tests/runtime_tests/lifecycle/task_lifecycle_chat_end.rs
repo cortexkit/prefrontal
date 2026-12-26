@@ -116,18 +116,32 @@ async fn the_stall_watch_reads_one_small_page_per_pass_and_still_finds_the_runni
     }
 }
 
-#[tokio::test]
-async fn a_chat_whose_newest_step_is_out_of_reach_does_not_end_a_timed_call() {
-    let (rt, task) = (runtime(), "bg_wide_step");
-    let ids: Vec<String> = (0..45).map(|call| format!("call-{call}")).collect();
+/// A step of 46 calls whose newest pages hold only results. The call `open` gets its
+/// result only if `finished`.
+fn wide_step(at: i64, finished: bool) -> Vec<Value> {
+    let mut ids: Vec<String> = (0..45).map(|call| format!("call-{call}")).collect();
     let mut calls: Vec<&str> = ids.iter().map(String::as_str).collect();
     calls.push("open");
-    let at = STALL_WATCH_NOW - 10 * MINUTE;
     let mut rows = vec![chat_calls(1, at, &calls)];
+    if finished {
+        ids.push("open".into());
+    }
     for (ordinal, id) in (2..).zip(&ids) {
         rows.push(chat_result(ordinal, at + 1_000, id, "done"));
     }
-    let runner = watched_worker(&rt, task, RUNNERS[0], rows);
+    rows
+}
+
+/// A whole chat is read from its start; the pages of its end start later or say nothing.
+fn whole_reads(runner: &ScriptedBroca) -> usize {
+    let reads = chat_reads(runner);
+    reads
+        .iter()
+        .filter(|read| read["from_ordinal"] == 0)
+        .count()
+}
+
+fn remember_sighting(rt: &ManagerRuntime, task: &str, at: i64) -> Option<ToolSighting> {
     let timed = Some(ToolSighting {
         key: "open".into(),
         at,
@@ -137,10 +151,65 @@ async fn a_chat_whose_newest_step_is_out_of_reach_does_not_end_a_timed_call() {
         |watch| watch.first_sighting = timed.clone(),
         STALL_WATCH_NOW,
     ));
+    timed
+}
 
-    assert_eq!(watch(&rt, STALL_WATCH_NOW).await, 0);
-    assert_eq!(chat_reads(&runner).len(), 2);
-    assert_eq!(stall_watch(&rt, task).first_sighting, timed);
+#[tokio::test]
+async fn a_timed_call_out_of_reach_is_still_reported_without_a_whole_read_per_pass() {
+    let (task, now) = ("bg_wide_step", STALL_WATCH_NOW);
+    for runner in RUNNERS {
+        let rt = runtime();
+        let at = now - 10 * MINUTE;
+        let runner = watched_worker(&rt, task, runner, wide_step(at, false));
+        let timed = remember_sighting(&rt, task, at);
+        assert_eq!(watch(&rt, now).await, 0);
+        assert_eq!(chat_reads(&runner).len(), 2);
+        assert_eq!(stall_watch(&rt, task).first_sighting, timed);
+        assert_eq!(watch(&rt, now + 19 * MINUTE).await, 0);
+        assert_eq!(whole_reads(&runner), 0);
+
+        assert_eq!(watch(&rt, now + 20 * MINUTE).await, 1);
+        assert_eq!(whole_reads(&runner), 1);
+        // The finding stands between two whole reads, and nobody is told twice.
+        for (minute, whole) in [(21, 1), (24, 1), (25, 2), (26, 2)] {
+            assert_eq!(watch(&rt, now + minute * MINUTE).await, 0);
+            assert_eq!(whole_reads(&runner), whole, "minute {minute}");
+            let verdict = stall_watch(&rt, task).verdict.unwrap();
+            assert_eq!(verdict.kinds, [StallKind::ToolCall]);
+            assert_eq!(verdict.tool_key.as_deref(), Some("open"));
+            assert_eq!(verdict.evidence.tool_started_at, Some(at));
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_call_that_no_pass_ever_saw_is_reported_once_the_gap_has_lasted_as_long() {
+    let (rt, task, now) = (runtime(), "bg_unseen_call", STALL_WATCH_NOW);
+    let at = now - 10 * MINUTE;
+    let runner = watched_worker(&rt, task, RUNNERS[0], wide_step(at, false));
+    assert_eq!(watch(&rt, now).await, 0);
+    assert_eq!(watch(&rt, now + 29 * MINUTE).await, 0);
+    assert_eq!(whole_reads(&runner), 0);
+    assert_eq!(watch(&rt, now + 30 * MINUTE).await, 1);
+    assert_eq!(whole_reads(&runner), 1);
+    let verdict = stall_watch(&rt, task).verdict.unwrap();
+    assert_eq!(verdict.tool_key.as_deref(), Some("open"));
+    assert_eq!(verdict.evidence.tool_started_at, Some(at));
+}
+
+#[tokio::test]
+async fn a_call_that_finished_out_of_reach_is_not_reported() {
+    let (rt, task, now) = (runtime(), "bg_finished_wide_step", STALL_WATCH_NOW);
+    let at = now - 40 * MINUTE;
+    let runner = watched_worker(&rt, task, RUNNERS[0], wide_step(at, true));
+    remember_sighting(&rt, task, at);
+    // The whole chat shows that nothing runs, so the clock starts anew.
+    for pass in 0..10 {
+        assert_eq!(watch(&rt, now + pass * MINUTE).await, 0);
+        assert_eq!(whole_reads(&runner), 1);
+    }
+    let watched = stall_watch(&rt, task);
+    assert!(watched.verdict.is_none() && watched.first_sighting.is_none());
 }
 
 async fn check_revived(rt: &Arc<ManagerRuntime>, now: i64) -> usize {

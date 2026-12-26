@@ -1754,6 +1754,11 @@ impl WorkService {
     /// read, up to the configured probe interval while no lifecycle or content event
     /// invalidates the evidence; a pass whose rules trip on that reused
     /// state repeats itself with `fresh` true before it reports anything.
+    ///
+    /// The end of the chat may not reach the running call, for example when the step made
+    /// many calls at once. Once such a call may have run past the limit of the tool-call
+    /// rule, the fresh pass reads the whole chat, at most every few minutes; between those
+    /// reads the last finding stands.
     pub async fn observe_worker_stall_reading(
         &self,
         ports: &dyn WorkPorts,
@@ -1924,10 +1929,20 @@ impl WorkService {
                         self.liveness_transcript_as(task, "watchdog").await
                     }
                 };
-                if fresh {
-                    crate::llm_runner_consumer::observation::fresh(read).await
+                if !fresh {
+                    return read.await;
+                }
+                let read = crate::llm_runner_consumer::observation::fresh(read).await;
+                let whole = read.is_none()
+                    && self
+                        .stall_watchdog
+                        .tool_wait_diagnostics
+                        .newest_step_missed(&task_id)
+                    && self.stall_watchdog.claim_whole_read(&task_id, now);
+                if whole {
+                    self.liveness_transcript_as(task, "watchdog_whole").await
                 } else {
-                    read.await
+                    read
                 }
             },
         )
@@ -1944,6 +1959,15 @@ impl WorkService {
             return false;
         }
         let transcript_known = read.is_some();
+        let step_missed = !transcript_known
+            && self
+                .stall_watchdog
+                .tool_wait_diagnostics
+                .newest_step_missed(&task_id);
+        if fresh && step_missed {
+            // Nothing confirms a finding until the whole chat may be read again.
+            return false;
+        }
         let messages = read.unwrap_or_default();
         let candidacy = crate::session_lock!(self.candidacy, Candidacy)
             .get(session_id)
@@ -1973,6 +1997,17 @@ impl WorkService {
                 }
             },
             None => (None, false, None),
+        };
+        if transcript_known {
+            self.stall_watchdog
+                .note_running_call(&task_id, run_started_at, tool_started_at);
+        }
+        let unseen_call_overdue = step_missed && {
+            let sighting = state.first_sighting.as_ref().map(|sighting| sighting.at);
+            let since =
+                self.stall_watchdog
+                    .unseen_call_since(&task_id, run_started_at, sighting, now);
+            !tripped_kinds(config, now, Some(since), None).is_empty()
         };
         let durable_sighting = if broca && !transcript_known && sighting.is_none() {
             // Not knowing which call runs is no proof that the timed one ended.
@@ -2163,7 +2198,10 @@ impl WorkService {
             &diagnostic,
         );
         let mut kinds = tripped_kinds(config, now, tool_started_at, activity_anchor(&progress));
-        if !kinds.is_empty() && reused {
+        if reused && (unseen_call_overdue || !kinds.is_empty()) {
+            if step_missed && !self.stall_watchdog.whole_read_due(&task_id, now) {
+                return false;
+            }
             // Never report a stall from a reused transcript or run step: look again.
             drop(messages);
             return Box::pin(self.observe_worker_stall_reading(ports, task, config, now, true))

@@ -12,15 +12,10 @@ const ROOT: &str = "/project";
 
 type Read = (Vec<CanonicalMessage>, Option<String>);
 
-async fn newest_step(rows: Vec<Value>, fresh: bool) -> (Read, Vec<Value>) {
+async fn newest_step(rows: Vec<Value>) -> (Read, Vec<Value>) {
     let runner = chat_runner(rows);
     let consumer = runner.consumer();
-    let read = consumer.read_newest_step(Path::new(ROOT), "worker");
-    let read = if fresh {
-        observation::fresh(read).await
-    } else {
-        read.await
-    };
+    let read = consumer.read_newest_step(Path::new(ROOT), "worker").await;
     (read.unwrap(), chat_reads(&runner))
 }
 
@@ -38,7 +33,7 @@ fn call_ids(messages: &[CanonicalMessage]) -> Vec<&str> {
 async fn a_chat_of_5000_messages_costs_one_small_page() {
     let mut rows = chat_history(2_500, 10_000_000);
     rows.push(chat_calls(5_001, 10_001_000, &["open"]));
-    let ((messages, gap), reads) = newest_step(rows, false).await;
+    let ((messages, gap), reads) = newest_step(rows).await;
     assert_eq!(gap, None);
     assert_eq!(messages.len(), 20);
     assert_eq!(call_ids(&messages).last(), Some(&"open"));
@@ -54,7 +49,7 @@ async fn a_page_cut_after_the_calls_is_followed_by_one_more() {
     rows.push(chat_calls(101, 10_001_000, &["answered", "open"]));
     let large = "x".repeat(300 * 1024);
     rows.push(chat_result(102, 10_002_000, "answered", &large));
-    let ((messages, gap), reads) = newest_step(rows, false).await;
+    let ((messages, gap), reads) = newest_step(rows).await;
     assert_eq!(gap, None);
     let calls = call_ids(&messages);
     assert!(calls.ends_with(&["answered", "open"]), "{calls:?}");
@@ -64,7 +59,7 @@ async fn a_page_cut_after_the_calls_is_followed_by_one_more() {
 }
 
 #[tokio::test]
-async fn a_step_beyond_two_pages_is_unknown_and_only_a_fresh_read_looks_further() {
+async fn a_step_beyond_two_pages_is_unknown() {
     let ids: Vec<String> = (0..45).map(|call| format!("call-{call}")).collect();
     let mut calls: Vec<&str> = ids.iter().map(String::as_str).collect();
     calls.push("open");
@@ -74,16 +69,11 @@ async fn a_step_beyond_two_pages_is_unknown_and_only_a_fresh_read_looks_further(
         rows.push(chat_result(ordinal, 10_002_000, id, "done"));
     }
 
-    let ((messages, gap), reads) = newest_step(rows.clone(), false).await;
+    let ((messages, gap), reads) = newest_step(rows).await;
     assert!(messages.is_empty());
     assert_eq!(reads.len(), 2);
     assert!(gap.is_some());
     assert!(!gap_is_tolerable(gap.as_deref(), Some("watchdog")));
-
-    let all = rows.len();
-    let ((messages, gap), reads) = newest_step(rows, true).await;
-    assert_eq!((messages.len(), gap), (all, None));
-    assert!(reads.len() > 2);
 }
 
 #[tokio::test]
@@ -98,7 +88,7 @@ async fn an_older_page_that_lost_its_newest_messages_proves_nothing() {
         chat_calls(4, 4_000, &["third", "open"]),
         chat_result(5, 5_000, "third", &large),
     ];
-    let ((messages, gap), reads) = newest_step(rows, false).await;
+    let ((messages, gap), reads) = newest_step(rows).await;
     assert!(messages.is_empty() && gap.is_some());
     assert_eq!(reads.len(), 2);
 }
@@ -109,7 +99,7 @@ async fn a_chat_without_an_answer_yet_is_known_to_have_none() {
         "message": {"role": "user", "content": [{"type": "text", "text": "Start."}]}});
     for rows in [vec![], vec![prompt]] {
         let count = rows.len();
-        let ((messages, gap), reads) = newest_step(rows, false).await;
+        let ((messages, gap), reads) = newest_step(rows).await;
         assert_eq!((messages.len(), gap), (count, None));
         assert_eq!(reads.len(), 1);
     }

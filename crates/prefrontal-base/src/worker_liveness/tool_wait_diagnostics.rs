@@ -31,6 +31,16 @@ impl ToolWaitDiagnostics {
             .read_gap = gap;
     }
 
+    /// Whether the last read of the task's chat stopped short of its newest step.
+    pub fn newest_step_missed(&self, task: &str) -> bool {
+        self.0
+            .lock()
+            .expect("tool wait diagnostics poisoned")
+            .get(task)
+            .and_then(|observation| observation.read_gap.as_deref())
+            == Some(crate::llm_runner_consumer::LlmRunnerConsumer::NEWEST_STEP_NOT_REACHED)
+    }
+
     pub fn log(&self, task: &str, session: &str, run: Option<&str>, outcome: &str, detail: &str) {
         if let Some(line) = self.line(task, session, run, outcome, detail) {
             eprintln!("{line}");
