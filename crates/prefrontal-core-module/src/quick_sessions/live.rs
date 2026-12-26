@@ -365,6 +365,7 @@ impl SessionPort for QuickRuntime<'_> {
             open_request_key: key.into(),
             context_provider: None,
             last_activity_at_ms: None,
+            last_turn_failed: None,
         })
     }
 

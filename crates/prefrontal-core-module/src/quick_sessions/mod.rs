@@ -28,6 +28,7 @@ mod personas;
 mod picked_folder;
 mod plan;
 mod text;
+mod turn_failures;
 mod watch;
 use live::QuickRuntime;
 pub(crate) use text::{check_runner_grant, serve_catalog};

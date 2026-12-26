@@ -48,8 +48,9 @@ fn at_or_before(
     )
 }
 
-fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
+pub fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
     match state {
+        // Later turns still exceed the model's window until the session carries less context.
         "context_ceiling" => true,
         // An ended scope stops the turn, not the model: `run.result` gives it as
         // an interruption, while a head read still names the error.
@@ -61,6 +62,34 @@ fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
         }),
         _ => false,
     }
+}
+
+pub fn turn_failure_details<'a>(
+    state: &str,
+    error: Option<&'a Value>,
+    ceiling: Option<&cortexkit_role_llm_runner::errors::ContextCeilingDetail>,
+) -> Option<(&'a str, std::borrow::Cow<'a, str>)> {
+    if !counts_as_failure(state, error) {
+        return None;
+    }
+    if state == "context_ceiling" {
+        let message = match ceiling {
+            Some(detail) => format!(
+                "the next request was about {} tokens, over the {}-token window ({})",
+                detail.size, detail.window, detail.cause
+            )
+            .into(),
+            None => "the next request would not fit the model's window".into(),
+        };
+        return Some(("context_ceiling", message));
+    }
+    let code = error
+        .and_then(|error| error["provider_code"].as_str())
+        .unwrap_or("unknown");
+    let message = error
+        .and_then(|error| error["message"].as_str())
+        .unwrap_or("unknown");
+    Some((code, message.into()))
 }
 
 fn failure_notice() -> UserNoticeContent {
@@ -293,12 +322,10 @@ impl RunnerHeadSubscription {
         if self.is_window_canary()? {
             return Ok(());
         }
-        let code = error.and_then(|error| error["provider_code"].as_str());
         // Auth pauses are nonterminal and belong to the runner. Cancellation and
         // other stopped runs are not evidence that the agent can answer again.
-        // A context ceiling is: every later turn stops the same way until the
-        // session's context is cut, so it counts as a failed turn.
-        if state != "completed" && !counts_as_failure(state, error) {
+        let failure = turn_failure_details(state, error, ceiling);
+        if state != "completed" && failure.is_none() {
             if state == "error" {
                 // A wait. A head read may have counted this run
                 // before its code arrived.
@@ -306,31 +333,13 @@ impl RunnerHeadSubscription {
             }
             return Ok(());
         }
-        let ceiling_message = (state == "context_ceiling").then(|| match ceiling {
-            Some(detail) => format!(
-                "the next request was about {} tokens, over the {}-token window ({})",
-                detail.size, detail.window, detail.cause
-            ),
-            None => "the next request would not fit the model's window".to_owned(),
-        });
-        let failure = match state {
-            "error" => Some((
-                code.unwrap_or("unknown"),
-                error
-                    .and_then(|error| error["message"].as_str())
-                    .unwrap_or("unknown"),
-            )),
-            "context_ceiling" => Some((
-                "context_ceiling",
-                ceiling_message.as_deref().unwrap_or_default(),
-            )),
-            _ => None,
-        };
         self.store
             .observe_runner_head_turn_end(
                 &self.binding,
                 run,
-                failure,
+                failure
+                    .as_ref()
+                    .map(|(code, message)| (*code, message.as_ref())),
                 now,
                 &failure_notice(),
                 "{name} answers again.",

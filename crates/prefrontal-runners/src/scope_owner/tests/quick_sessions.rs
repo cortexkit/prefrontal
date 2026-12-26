@@ -27,6 +27,7 @@ pub(crate) fn reserve(fixture: &Fixture, id: &str, runner: &str, harness: &str) 
         open_request_key: id.into(),
         context_provider: None,
         last_activity_at_ms: None,
+        last_turn_failed: None,
     };
     assert!(fixture.store().reserve_quick_session(&row, id).unwrap());
 }

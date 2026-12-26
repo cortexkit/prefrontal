@@ -1,0 +1,98 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "sessions": [
+        {
+          "computer": {
+            "id": "example-computer",
+            "name": "Example Computer"
+          },
+          "created_at_ms": 1800000000000,
+          "folder": "/Projects/Example",
+          "harness": "broca",
+          "id": "qs_open-private",
+          "model": {
+            "model": "example-model",
+            "provider": "example"
+          },
+          "open_request_key": "open-private",
+          "persona": "local:persona-private-session@5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+          "persona_incarnation": "5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+          "persona_version": "5a2415f826c53a0bd2474d05f515444ade545b7e633701b05832d16ba5fc64fb",
+          "project_id": "proj_example",
+          "runner": "broca",
+          "session": "quick-session-open-private",
+          "title": "Hello"
+        },
+        {
+          "activity": "working",
+          "computer": {
+            "id": "example-computer",
+            "name": "Example Computer"
+          },
+          "created_at_ms": 1800000000000,
+          "folder": "/Projects/Example",
+          "harness": "opencode2",
+          "id": "qs_code_web",
+          "last_activity_at_ms": 1800000090000,
+          "model": {
+            "model": "example-model",
+            "provider": "example"
+          },
+          "open_request_key": "open-code_web",
+          "persona": "@cortexkit/persona-session-code-web",
+          "persona_incarnation": "41414141414141414141414141414141",
+          "persona_version": "1.0.0",
+          "project_id": "proj_example",
+          "runner": "thalamus-harness",
+          "session": "quick-session-code_web",
+          "title": "Hello"
+        },
+        {
+          "activity": "idle",
+          "computer": {
+            "id": "example-computer",
+            "name": "Example Computer"
+          },
+          "created_at_ms": 1800000000000,
+          "folder": "/Projects/Example",
+          "harness": "broca",
+          "id": "qs_code",
+          "last_activity_at_ms": 1800000100012,
+          "last_turn_failed": {
+            "at_ms": 1800000100012,
+            "code": "request_invalid",
+            "in_a_row": 2,
+            "message": "400: {\"error\":{\"message\":\"The request is invalid.\"}}"
+          },
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          },
+          "open_request_key": "open-code",
+          "persona": "@cortexkit/persona-session-code",
+          "persona_incarnation": "41414141414141414141414141414141",
+          "persona_version": "1.0.0",
+          "project_id": "proj_example",
+          "runner": "broca",
+          "session": "quick-session-code",
+          "title": "Hello"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "session.list",
+    "params": {
+      "project_id": "proj_example"
+    }
+  },
+  "route": {
+    "harness": "fed-app:example",
+    "principal": "reserved:callosum",
+    "surface": "management"
+  }
+}

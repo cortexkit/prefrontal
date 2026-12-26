@@ -346,6 +346,7 @@ impl SessionPort for Fixture {
             open_request_key: key.into(),
             context_provider: None,
             last_activity_at_ms: None,
+            last_turn_failed: None,
         })
     }
 
@@ -594,6 +595,7 @@ const ALFONSO: &str = "@example/persona-alfonso";
 mod activity;
 mod model;
 mod private_slots;
+mod turn_failures;
 mod workspaces;
 
 fn catalog_pins(root: &Path) -> Vec<Value> {
@@ -780,7 +782,7 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         .push_back(EraseSample(ERASED));
     service(&state).fixture.set(fixture.clone()).ok().unwrap();
     let run_events = prefrontal_core_module::bus::run_events(&state.manager);
-    service(&state).follow_runs(run_events);
+    service(&state).listen_for_runs(run_events, None);
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
     let desktop = module
         .bind_route(operator_app_authority::desktop_bind_request(
@@ -1301,6 +1303,10 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         crate::app_operation::quick_session_folder::samples(&state.store, &row.session).await,
     );
 
+    samples.insert(
+        "list-last-turn-failed.json",
+        turn_failures::sample(&state, &mut module, paired, &paired_label).await,
+    );
     module.shutdown().await;
     assert_samples("quick-sessions-v1", samples);
 }

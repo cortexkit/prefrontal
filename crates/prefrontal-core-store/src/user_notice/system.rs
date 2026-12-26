@@ -206,7 +206,7 @@ pub(crate) fn fill(content: &UserNoticeContent, facts: &[(&str, &str)]) -> UserN
 }
 
 /// Cut text to `max` characters, ending with an ellipsis when cut.
-fn clip(text: &str, max: usize) -> String {
+pub(crate) fn clip(text: &str, max: usize) -> String {
     let text = text.trim();
     if text.chars().count() <= max {
         return text.to_owned();

@@ -9,19 +9,47 @@ use prefrontal_base::{
     },
     persona::quick_session::runner_ref,
 };
+use prefrontal_core_module::manager_runtime::ManagerRuntime;
 use prefrontal_core_store::quick_sessions::RunPosition;
+
+use super::turn_failures::{TurnReadPort, TurnReads};
+
+struct Listener {
+    service: Arc<Service>,
+    turns: Option<Arc<TurnReads>>,
+}
 
 impl Service {
     /// Hear of every run's start and end from now on. Call it before the bus
     /// consumer starts.
-    pub(crate) fn follow_runs(self: &Arc<Self>, events: &BrocaRunEvents) {
+    pub(crate) fn follow_runs(
+        self: &Arc<Self>,
+        events: &BrocaRunEvents,
+        manager: &Arc<ManagerRuntime>,
+    ) {
+        self.listen_for_runs(events, Some(Arc::new(Arc::downgrade(manager))));
+    }
+
+    pub(super) fn listen_for_runs(
+        self: &Arc<Self>,
+        events: &BrocaRunEvents,
+        port: Option<Arc<dyn TurnReadPort>>,
+    ) {
         if let Err(error) = self.store.fill_quick_session_runner_refs(runner_ref) {
             tracing::warn!(%error, "older quick sessions can't show whether they are working");
         }
-        events.report_runs_to(Arc::clone(self) as Arc<dyn RunActivityListener>);
+        events.report_runs_to(Arc::new(Listener {
+            service: Arc::clone(self),
+            turns: port.map(TurnReads::new),
+        }));
     }
 
-    fn apply_run(&self, activity: &RunActivity, at_ms: i64) -> Result<(), CoreStoreError> {
+    fn apply_run(
+        &self,
+        activity: &RunActivity,
+        at_ms: i64,
+        read_end: impl FnOnce(String),
+    ) -> Result<(), CoreStoreError> {
         let Ok(seq) = i64::try_from(activity.seq) else {
             return Ok(());
         };
@@ -62,9 +90,13 @@ impl Service {
         if let Some(version) = recorded.version {
             let _ = self.changes.send(SessionChange {
                 version,
-                id: recorded.id,
+                id: recorded.id.clone(),
                 deleted: false,
             });
+        }
+        // Enqueue under the publication lock so concurrent deliveries keep the order of the row updates.
+        if activity.change == RunChange::Ended {
+            read_end(recorded.id);
         }
         Ok(())
     }
@@ -82,10 +114,13 @@ impl Service {
         if let Some(at) = row.last_activity_at_ms {
             value["last_activity_at_ms"] = json!(at);
         }
+        if let Some(failure) = &row.last_turn_failed {
+            value["last_turn_failed"] = json!(failure);
+        }
     }
 
-    /// Add what the session does now to the reply of an open. The reply saved
-    /// for a repeated request has neither member, since both change later.
+    /// Add the current activity and outcome to an open reply, including a replay
+    /// of an already saved reply that predates those changes.
     pub(super) fn add_opened_activity(&self, value: &mut Value) {
         let Some(id) = value["id"].as_str() else {
             return;
@@ -100,13 +135,17 @@ impl Service {
     }
 }
 
-impl RunActivityListener for Service {
+impl RunActivityListener for Listener {
     fn run_changed(&self, activity: &RunActivity, at_ms: i64) {
-        if let Err(error) = self.apply_run(activity, at_ms) {
+        if let Err(error) = self.service.apply_run(activity, at_ms, |id| {
+            if let Some(turns) = &self.turns {
+                turns.enqueue(&self.service, id, at_ms);
+            }
+        }) {
             tracing::warn!(%error, "could not record a quick session's run");
             // The event doesn't come again. Without it a session could show
             // "working" for good, so say nothing until its next event.
-            self.working().clear();
+            self.service.working().clear();
         }
     }
 }

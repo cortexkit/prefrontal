@@ -455,7 +455,7 @@ impl CoreHandler {
                         Arc::clone(&store),
                     ))
                 })
-                .follow_runs(prefrontal_core_module::bus::run_events(&manager));
+                .follow_runs(prefrontal_core_module::bus::run_events(&manager), &manager);
             background_tasks
                 ._handles
                 .push(prefrontal_core_module::bus::start(

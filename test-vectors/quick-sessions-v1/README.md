@@ -42,13 +42,20 @@ successful list, it was deleted; its id cannot be used again. An unreachable
 computer or a failed list says nothing about deletions. The watch takes no
 cursor and does not replay deletion notifications.
 
-A row has two optional members that its runner's run events set. `activity` is
+A row has two optional activity members that its runner's run events set. `activity` is
 `"working"` from the start of a run to its end, also while the run is paused,
 and `"idle"` after it. `last_activity_at_ms` is when a run last started or
 ended. Either one is absent while Prefrontal doesn't know it: `activity` after
 Prefrontal restarts, until the session's next run starts or ends, and both for
 a session whose runner has sent no run events. The watch names the session in
 `changed` when either changes.
+
+`list-last-turn-failed.json` shows a session with two failures in a row.
+`last_turn_failed` carries the last failure's `at_ms`, `code`, and `message`,
+and the streak length in `in_a_row`. It survives a restart and is absent
+until a failure is known or after a turn completes. A wait, cancellation,
+interruption, or a runner that cannot answer leaves it unchanged. The watch
+names the session in `changed` when the recorded failure changes.
 
 `session.list` orders by creation time, newest first. Prefrontal does not count
 later sends; the apps use activity read from Chat Views to sort their display.

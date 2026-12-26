@@ -223,6 +223,10 @@ pub const AFTER: &[(&str, &[Migration])] = &[
                 version: 4,
                 statements: include_str!("../migrations/920_quick_sessions_activity.sql"),
             },
+            Migration {
+                version: 5,
+                statements: include_str!("../migrations/926_quick_session_turn_failure.sql"),
+            },
         ],
     ),
     (

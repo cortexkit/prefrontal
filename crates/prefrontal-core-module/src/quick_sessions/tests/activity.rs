@@ -116,7 +116,7 @@ impl Rig {
         let catalog = install_session_catalog(&state, &root).await;
         let service = Arc::clone(service(&state));
         let events = BrocaRunEvents::default();
-        service.follow_runs(&events);
+        service.listen_for_runs(&events, None);
         Self {
             state,
             catalog,
@@ -238,7 +238,7 @@ async fn a_restart_keeps_the_last_activity_and_forgets_whether_the_session_works
 
     let service = Arc::new(Service::new(Arc::clone(&rig.state.store)));
     let events = BrocaRunEvents::default();
-    service.follow_runs(&events);
+    service.listen_for_runs(&events, None);
     let (_, mut changes) = service.subscribe().unwrap();
     let unknown = json!([["qs_chat", null, 1_000]]);
     assert_eq!(listed(&service, &rig.fixture), unknown);

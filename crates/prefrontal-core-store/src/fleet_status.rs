@@ -257,7 +257,7 @@ pub struct FleetSwitchPart {
     pub target_harness: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct FleetLastTurnFailure {
     pub at_ms: i64,
     pub code: String,

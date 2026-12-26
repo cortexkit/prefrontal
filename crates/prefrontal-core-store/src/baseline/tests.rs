@@ -112,6 +112,7 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
         row.push(Value::Integer(0));
         // The run columns a later migration adds start empty.
         row.extend([Value::Null, Value::Null, Value::Null, Value::Null]);
+        row.push(Value::Null);
     }
     let before_objects = objects(&conn);
     let before_revision = revision(&conn);
@@ -122,7 +123,7 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     let conn = Connection::open(&path).unwrap();
     assert_eq!(
         recorded_versions(&conn).unwrap().get("quick_sessions"),
-        Some(&4)
+        Some(&5)
     );
     assert_eq!(rows(&conn), before);
     assert_eq!(objects(&conn), before_objects);
@@ -1061,6 +1062,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("push_phone_note", 2),
             ("quick_sessions", 3),
             ("quick_sessions", 4),
+            ("quick_sessions", 5),
             ("room_hub", 20),
             ("runner_head", 28),
             ("runner_head_restart_prompt", 1),

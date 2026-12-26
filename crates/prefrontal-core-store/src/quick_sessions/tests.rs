@@ -39,6 +39,7 @@ pub(super) fn session(id: &str, name: &str, now: i64) -> StoredSession {
         open_request_key: id.into(),
         context_provider: Some("fixture-context".into()),
         last_activity_at_ms: None,
+        last_turn_failed: None,
     }
 }
 
@@ -132,5 +133,45 @@ fn unfinished_delete_keeps_its_runner_release_checkpoint_after_restart() {
         .list_quick_sessions(None, None, 2)
         .unwrap()
         .is_empty());
+    assert_eq!(reopened.quick_session(&row.id).unwrap(), Some(row));
+}
+
+#[test]
+fn a_quick_session_keeps_its_clipped_failure_across_reopen_and_delete() {
+    let (scratch, store) = fixture();
+    let mut row = session("qs_one", "runner-name", 1);
+    store.reserve_quick_session(&row, &row.session).unwrap();
+    store
+        .finish_quick_session_open("open-1", &row, "{}", 1)
+        .unwrap();
+    let message = format!(" {} ", "字".repeat(301));
+    store
+        .record_quick_session_turn_end(&row.id, "r1", Some(("fixture_error", &message)), 2)
+        .unwrap();
+    row.last_turn_failed = Some(FleetLastTurnFailure {
+        at_ms: 2,
+        code: "fixture_error".into(),
+        message: format!("{}…", "字".repeat(299)),
+        in_a_row: 1,
+    });
+    drop(store);
+
+    let reopened = AlfonsoCoreStore::open(&descriptor(&scratch)).unwrap();
+    assert_eq!(reopened.quick_session(&row.id).unwrap(), Some(row.clone()));
+    assert_eq!(
+        reopened
+            .record_quick_session_turn_end(&row.id, "r1", Some(("fixture_error", &message)), 3)
+            .unwrap(),
+        None
+    );
+    reopened
+        .begin_quick_session_delete("delete-1", &row.id)
+        .unwrap();
+    assert_eq!(
+        reopened
+            .record_quick_session_turn_end(&row.id, "r2", None, 4)
+            .unwrap(),
+        None
+    );
     assert_eq!(reopened.quick_session(&row.id).unwrap(), Some(row));
 }

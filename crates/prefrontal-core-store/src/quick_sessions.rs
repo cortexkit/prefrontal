@@ -1,5 +1,6 @@
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
+use crate::fleet_status::FleetLastTurnFailure;
 use crate::local_persona::{private_persona_by_digest, LocalPersonaRow};
 use crate::{attribution, AlfonsoCoreStore, CoreStoreError};
 
@@ -7,6 +8,7 @@ mod requests;
 mod runs;
 #[cfg(test)]
 mod tests;
+mod turn_failures;
 pub use requests::{DeleteStep, RequestState};
 pub use runs::{RecordedRun, RunPosition};
 
@@ -36,6 +38,7 @@ pub struct StoredSession {
     /// When a run of the session last started or ended, as its runner's events
     /// told it. `None` until the first such event.
     pub last_activity_at_ms: Option<i64>,
+    pub last_turn_failed: Option<FleetLastTurnFailure>,
 }
 
 #[derive(Debug, Clone)]
@@ -49,7 +52,7 @@ pub(crate) const SELECT: &str = "SELECT id,project_id,folder,persona,title,model
                              model_service_tier,runner,harness,session,
                              scope,created_at_ms,open_request_key,context_provider,
                              persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder,
-                             last_activity_at_ms
+                             last_activity_at_ms,last_turn_failure_json
                       FROM quick_sessions";
 
 pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
@@ -76,6 +79,7 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         persona_templates_json: row.get(19)?,
         own_folder: row.get(20)?,
         last_activity_at_ms: row.get(21)?,
+        last_turn_failed: turn_failures::read_failure(row, 22)?.map(|record| record.failure),
     })
 }
 

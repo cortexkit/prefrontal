@@ -108,6 +108,7 @@ fn add_quick_with_project(
         open_request_key: name.into(),
         context_provider: Some("magic-context".into()),
         last_activity_at_ms: None,
+        last_turn_failed: None,
     };
     assert!(state.store.reserve_quick_session(&row, name).unwrap());
     state

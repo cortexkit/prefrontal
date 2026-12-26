@@ -3774,6 +3774,7 @@ use observation_port::{
     spawn_baseline_reconcile, BaselineTrigger, RunnerHeadObservationPort,
     ScopedRunnerHeadObservationPort,
 };
+pub use turn_failures::{counts_as_failure, turn_failure_details};
 
 struct RunnerHeadSubscription {
     read_access: std::sync::Arc<RunnerHeadReadAccess>,

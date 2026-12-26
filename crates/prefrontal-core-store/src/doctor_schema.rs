@@ -188,7 +188,7 @@ pub fn expected_schema_versions() -> BTreeMap<&'static str, i64> {
         ("proof_replay", 2),
         ("provisional_identity", 2),
         ("push_phone_note", 2),
-        ("quick_sessions", 4),
+        ("quick_sessions", 5),
         ("read_input_revision", 1),
         ("relay_record", 6),
         ("retired_campaign_tables", 1),
