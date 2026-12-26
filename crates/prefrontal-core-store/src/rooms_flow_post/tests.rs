@@ -524,6 +524,7 @@ struct OlderRecord {
 #[test]
 fn an_older_build_reads_a_flow_post_as_an_ordinary_one() {
     let mut fleet = Fleet::new("flow-post-older-build");
+    fleet.stores[0].note_phone_rings(true);
     fleet.post("key", "Hello", NOW).unwrap();
     let record = fleet.stores[0]
         .hub_room_outbox_head(NOW)

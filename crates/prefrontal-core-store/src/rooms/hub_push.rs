@@ -8,9 +8,10 @@
 //! Local rooms write the intent when the post is appended. A shared room's
 //! posts are written by the hub apply path instead, and only on the computer
 //! that wrote the post, so one phone gets one push for a post every computer
-//! applies, and the computer that must send it is running. A computer with an
-//! older version leaves the push to the computer that created the room, so that
-//! one sends it for every post whose record doesn't say that its writer does. If
+//! applies, and the computer that must send it is running. A computer that can't
+//! ring a phone, numbers the room differently or has an older version leaves the
+//! push to the computer that created the room. That one sends it for every post
+//! whose record doesn't say that its writer does. If
 //! both send, the pushes carry the same id and the phone shows one. The row is
 //! keyed by room and sequence, so a repeated commit or a hub re-delivery can
 //! never queue a second push for the same post.
@@ -157,6 +158,31 @@ fn insert(
 }
 
 impl AlfonsoCoreStore {
+    /// Note whether an alert of this computer can ring on a phone, as Connected Devices said last.
+    pub fn note_phone_rings(&self, rings: bool) {
+        self.phone_rings
+            .store(rings, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Whether this computer sends the alerts for a post that it writes to a shared room, or
+    /// leaves them to the computer that created the room. It has to reach a phone. It also has
+    /// to number the room's events like the others: an alert is known by its post's number, so
+    /// alerts of two computers with different numbers could replace each other.
+    pub(crate) fn alerts_about_own_posts(
+        &self,
+        tx: &Connection,
+        room: &str,
+    ) -> rusqlite::Result<bool> {
+        if !self.phone_rings.load(std::sync::atomic::Ordering::Relaxed) {
+            return Ok(false);
+        }
+        tx.prepare_cached(
+            "SELECT NOT EXISTS(SELECT 1 FROM room_hub_subject
+                WHERE room_id=?1 AND numbering_json IS NOT NULL)",
+        )?
+        .query_row([room], |row| row.get(0))
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn hub_room_push_intents(
         &self,
@@ -422,6 +448,30 @@ mod tests {
             .contains("writer_sends_alerts"));
         receive(&store, 3, ELSEWHERE, NOW - 5_000, mention(false));
         assert_eq!(store.hub_room_push_intents(32).unwrap().len(), 1);
+    }
+
+    /// The alert of a computer that reaches no phone would ring nowhere, and one with other
+    /// numbers could take the place of another post's alert.
+    #[test]
+    fn a_computer_alerts_about_its_own_posts_only_if_it_can_and_counts_alike() {
+        let (store, _path) = shared_room();
+        let alerts = || {
+            store
+                .with_conn(|conn| store.alerts_about_own_posts(conn, SHARED))
+                .unwrap()
+        };
+        assert!(!alerts(), "nobody has asked about the phones yet");
+        store.note_phone_rings(true);
+        assert!(alerts());
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE room_hub_subject SET numbering_json=?2 WHERE room_id=?1",
+                    params![SHARED, r#"{"first":2,"last":2,"difference":1}"#],
+                )
+            })
+            .unwrap();
+        assert!(!alerts());
     }
 
     /// The hour of a push counts from when its post reached the others. A repair

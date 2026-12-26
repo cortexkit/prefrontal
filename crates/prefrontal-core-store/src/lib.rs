@@ -1246,6 +1246,7 @@ pub struct AlfonsoCoreStore {
     scan_path: std::sync::OnceLock<Option<String>>,
     runtime_read_only: AtomicBool,
     pub(crate) entorhinal_residence_current: AtomicBool,
+    phone_rings: AtomicBool,
     #[cfg(feature = "test-support")]
     pub(crate) send_supervisor_v2_for_tests: AtomicBool,
     pub(crate) routing_reads_route_facts_from_stream: AtomicBool,
@@ -1704,6 +1705,7 @@ impl AlfonsoCoreStore {
             head_availability: Default::default(),
             runtime_read_only: AtomicBool::new(false),
             entorhinal_residence_current: AtomicBool::new(false),
+            phone_rings: AtomicBool::new(false),
             #[cfg(feature = "test-support")]
             send_supervisor_v2_for_tests: AtomicBool::new(false),
             routing_reads_route_facts_from_stream: AtomicBool::new(false),

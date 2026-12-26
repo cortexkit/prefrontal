@@ -144,6 +144,7 @@ impl AlfonsoCoreStore {
                 };
                 hub::reserve(&tx, hub::Admitted {
                     room_id, mode, origin: &origin, author, agent, text, key, digest, now,
+                    sends_alerts: self.alerts_about_own_posts(&tx, room_id)?,
                     via_flow: HubFlowPost {
                         flow_id: stamp.flow_id.clone(),
                         version: stamp.flow_version,

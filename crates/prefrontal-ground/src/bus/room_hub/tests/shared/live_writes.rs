@@ -628,6 +628,7 @@ async fn operator_create_and_cross_box_push_survive_before_dispatch_restart() {
     assert_parity(&a, &b, &a_db, &b_db, room);
     assert_eq!(b_db.records(room).len(), 3);
     let text = "@operator Please review this.";
+    b.note_phone_rings(true);
     let id = pending_id(
         b.admit_room_post(room, &author, &post_input(text, 7_000), false, None, &[])
             .unwrap(),

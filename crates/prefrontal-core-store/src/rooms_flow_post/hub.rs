@@ -117,6 +117,7 @@ pub(super) struct Admitted<'a> {
     pub key: &'a str,
     pub digest: &'a str,
     pub now: i64,
+    pub sends_alerts: bool,
 }
 
 /// Queue an admitted post for the hub and save its receipt with it.
@@ -142,7 +143,7 @@ pub(super) fn reserve(tx: &Connection, post: Admitted<'_>) -> rusqlite::Result<(
         verified: Vec::new(),
         via_flow: Some(post.via_flow),
         reply_event_id: None,
-        writer_sends_alerts: true,
+        writer_sends_alerts: post.sends_alerts,
     };
     let event_id = pending::reserve(
         tx,

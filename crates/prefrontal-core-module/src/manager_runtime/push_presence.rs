@@ -7,6 +7,9 @@ impl ManagerRuntime {
     /// when it gives none, by its last one.
     pub(crate) async fn no_phone_rings(&self, now: i64) -> bool {
         let answer = self.push_sender.targets_lookup().no_phone_rings().await;
+        if let Some(none_rings) = answer {
+            self.store.note_phone_rings(!none_rings);
+        }
         self.status_line_holder()
             .presence
             .no_phone_rings(answer, now)
