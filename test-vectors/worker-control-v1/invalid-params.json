@@ -1,0 +1,16 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "invalid_params",
+    "message": "TODO(ALF): worker control request is invalid"
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "pause",
+      "extra": true,
+      "worker": "bg_worker_control"
+    }
+  },
+  "route": "local_desktop"
+}

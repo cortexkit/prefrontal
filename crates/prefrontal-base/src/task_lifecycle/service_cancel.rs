@@ -175,6 +175,31 @@ impl WorkService {
         params: Value,
         reply_budget_ms: u64,
     ) -> Result<Value, ManagerOpError> {
+        self.cancel_op_inner(ports, params, reply_budget_ms, false)
+            .await
+    }
+
+    pub(crate) async fn operator_cancel_op(
+        self: &Arc<Self>,
+        ports: Arc<dyn WorkPorts>,
+        id: &str,
+    ) -> Result<Value, ManagerOpError> {
+        self.cancel_op_inner(
+            ports,
+            json!({"backgroundTaskId":id,"reason":"The user cancelled this worker."}),
+            CANCEL_REPLY_BUDGET_MS,
+            true,
+        )
+        .await
+    }
+
+    async fn cancel_op_inner(
+        self: &Arc<Self>,
+        ports: Arc<dyn WorkPorts>,
+        params: Value,
+        reply_budget_ms: u64,
+        operator: bool,
+    ) -> Result<Value, ManagerOpError> {
         let task_id = req_str(&params, "backgroundTaskId")?;
         let cancel_deadline = reply_deadline(reply_budget_ms);
         let task = self
@@ -231,10 +256,11 @@ impl WorkService {
                 .remove(&task_id);
             // Clearing the request changes the row version, so a concurrent prompt
             // cannot restart the worker using its older snapshot. Re-read before cancelling.
-            return Box::pin(self.cancel_op_with_reply_budget(
+            return Box::pin(self.cancel_op_inner(
                 ports.clone(),
                 params,
                 reply_budget_ms,
+                operator,
             ))
             .await;
         }
@@ -312,17 +338,18 @@ impl WorkService {
         let mut tail_deferred = false;
         let mut abort_intent_ids = Vec::new();
         if let Some(tail) = self
-            .finalize_terminal_durable_at_row_version(
+            .finalize_terminal_durable_with_actor(
                 ports.as_ref(),
                 &task,
                 event,
                 "cancelled",
                 Some(reason),
                 false,
-                true,
+                !operator,
                 false,
                 None,
                 true,
+                operator,
             )
             .await?
         {
@@ -459,7 +486,20 @@ impl WorkService {
                     ports.schedule_finalized_cancel_worktree_cleanup(&task_id, known_abort_ids);
             }
         }
-        self.record_finalize_eval(&task, &params, "cancelled", now);
+        let evaluation = Self::finalize_eval_input(&task, &params, "cancelled", now);
+        let closed_item = operator
+            && matches!(
+                self.ctx
+                    .store
+                    .close_terminal_work_item(&evaluation, task.started_at)
+                    .map_err(ManagerOpError::store)?,
+                prefrontal_core_store::TerminalWorkItemCloseOutcome::Closed
+            );
+        if closed_item {
+            crate::scope_owner::scope_set_changed();
+        } else {
+            self.record_task_evaluation(&evaluation);
+        }
 
         // Same vocabulary as the no-op arms (`transition` + `state`), so a caller
         // branching on `transition` sees it on every successful cancel.

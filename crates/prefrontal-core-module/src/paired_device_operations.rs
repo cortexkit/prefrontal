@@ -126,6 +126,8 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("work.graph_watch", APP_AND_PHONE),
     ("work.row", APP_AND_PHONE),
     ("worker.roles", APP_AND_PHONE),
+    ("worker.control", APP_AND_PHONE),
+    ("worker.control_state", APP_AND_PHONE),
 ];
 
 pub(super) fn declarations() -> ProviderDeclarations {
@@ -169,7 +171,7 @@ mod tests {
         // the operation table used to build it.
         assert_eq!(
             canonical_digest(&fragment).unwrap(),
-            "bfd4b9f4efe59e9318687f72e7fa2ebf3b78f38f6ee3f10dbd36d971a3a99d36",
+            "4b589f4e0e7f851fac4a44fb9447287afab0ce1a69c1d5ad8a67ffc03c8cdd6c",
             "Callosum declaration fragment differs from the published JSON"
         );
     }
@@ -241,6 +243,8 @@ mod tests {
             ("session.set_personas", "phone, app"),
             ("session.watch", "phone, app"),
             ("work.row", "phone, app"),
+            ("worker.control", "phone, app"),
+            ("worker.control_state", "phone, app"),
         ]);
 
         let delivery = &hello["manifest"]["operation_delivery"];

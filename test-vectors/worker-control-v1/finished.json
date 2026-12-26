@@ -1,0 +1,17 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "actions": [],
+      "state": "finished",
+      "worker": "bg_finished"
+    }
+  },
+  "request": {
+    "method": "worker.control_state",
+    "params": {
+      "worker": "bg_finished"
+    }
+  },
+  "route": "local_desktop"
+}

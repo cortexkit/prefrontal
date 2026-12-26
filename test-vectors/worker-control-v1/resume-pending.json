@@ -1,0 +1,17 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "state": "resuming",
+      "worker": "bg_resuming"
+    }
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "resume",
+      "worker": "bg_resuming"
+    }
+  },
+  "route": "local_desktop"
+}

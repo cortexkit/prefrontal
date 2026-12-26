@@ -1,0 +1,18 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "worker_busy",
+    "detail": {
+      "retry_after_ms": 1000
+    },
+    "message": "TODO(ALF): worker is busy; try the control again shortly"
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "pause",
+      "worker": "bg_no_run"
+    }
+  },
+  "route": "local_desktop"
+}

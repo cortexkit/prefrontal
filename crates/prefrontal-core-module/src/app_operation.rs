@@ -18,6 +18,8 @@ mod quick_session_folder;
 pub(crate) mod quick_sessions;
 #[path = "session_describe.rs"]
 pub(crate) mod session_describe;
+#[path = "worker_control_app.rs"]
+pub(crate) mod worker_control_app;
 
 pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::ManagementOperation> {
     phone_watch::operations()
@@ -28,6 +30,7 @@ pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::Mana
         .chain(std::iter::once(quick_session_folder::operation()))
         .chain(std::iter::once(chat_switches::operation()))
         .chain(session_describe::operations())
+        .chain(worker_control_app::operations())
 }
 
 /// Operations that check who may call them before general dispatch.
@@ -39,6 +42,7 @@ pub(super) enum AppOperation {
     QuickSession,
     QuickSessionFolder,
     ChatSwitches,
+    WorkerControl,
 }
 
 /// Whether `principal` is the module that serves the person's chats to the apps.
@@ -63,6 +67,7 @@ impl AppOperation {
             })
             .or_else(|| (method == chat_switches::METHOD).then_some(Self::ChatSwitches))
             .or_else(|| project_removal::handles(method).then_some(Self::ProjectRemoval))
+            .or_else(|| worker_control_app::handles(method).then_some(Self::WorkerControl))
             .or_else(|| harness_switch_app::handles(method).then_some(Self::HarnessSwitch))
             .or_else(|| {
                 agent_configuration_app::handles(method).then_some(Self::AgentConfiguration)
@@ -100,6 +105,20 @@ impl AppOperation {
             }
             Self::ChatSwitches => {
                 chat_switches::serve(&state, route.as_ref(), envelope.params).await
+            }
+            Self::WorkerControl => {
+                if let Some(refusal) =
+                    crate::breaker_method_gate(state.breaker.as_ref(), &envelope.method)
+                {
+                    return refusal;
+                }
+                worker_control_app::serve(
+                    &state.manager,
+                    route.as_ref(),
+                    &envelope.method,
+                    envelope.params,
+                )
+                .await
             }
             // A watch checks the caller as if they had requested the corresponding read.
             Self::Watch(op) => {

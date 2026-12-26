@@ -1,0 +1,17 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "state": "cancelled",
+      "worker": "bg_worker_control"
+    }
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "cancel",
+      "worker": "bg_worker_control"
+    }
+  },
+  "route": "local_desktop"
+}

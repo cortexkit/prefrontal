@@ -41,6 +41,34 @@ fn notices(store: &AlfonsoCoreStore) -> Vec<crate::inbox::InboxItem> {
         .collect()
 }
 
+#[test]
+fn worker_control_reminder_names_operator_pause() {
+    let (_dir, store) = fixture();
+    store.end_task_pause(ID, "resumed", PAUSED + 1).unwrap();
+    assert!(store
+        .record_operator_task_pause(ID, "head", REASON, None, PAUSED + 2, None)
+        .unwrap());
+    assert_eq!(
+        store
+            .scan_paused_worker_reminders(PAUSED + 3 * HOUR)
+            .unwrap(),
+        1
+    );
+    let items = notices(&store);
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].source["paused_worker"]["operator_paused"], true);
+    let notice = serde_json::to_string(&items[0].notice).unwrap();
+    assert!(notice.contains("the user paused it"), "{notice}");
+    assert!(notice.contains("don't resume or cancel it"), "{notice}");
+    assert_eq!(
+        store
+            .scan_paused_worker_reminders(PAUSED + 30 * HOUR)
+            .unwrap(),
+        0,
+        "the user's own pause is mentioned once"
+    );
+}
+
 fn claim(
     store: &AlfonsoCoreStore,
     item: &crate::inbox::InboxItem,

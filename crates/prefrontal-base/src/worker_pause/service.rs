@@ -401,7 +401,7 @@ impl WorkService {
         cx: WorkCx<'_>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
-        self.pause_worker(cx, params, None).await
+        self.pause_worker(cx, params, None, false).await
     }
 
     pub async fn pause_campaign_worker(
@@ -410,7 +410,16 @@ impl WorkService {
         params: Value,
         campaign_id: &str,
     ) -> Result<Value, ManagerOpError> {
-        self.pause_worker(cx, params, Some(campaign_id)).await
+        self.pause_worker(cx, params, Some(campaign_id), false)
+            .await
+    }
+
+    pub(crate) async fn pause_worker_operator(
+        &self,
+        cx: WorkCx<'_>,
+        params: Value,
+    ) -> Result<Value, ManagerOpError> {
+        self.pause_worker(cx, params, None, true).await
     }
 
     async fn pause_worker(
@@ -418,9 +427,10 @@ impl WorkService {
         cx: WorkCx<'_>,
         params: Value,
         campaign_id: Option<&str>,
+        operator: bool,
     ) -> Result<Value, ManagerOpError> {
         let ports = cx.ports;
-        let task = self.pause_task(&params, false)?;
+        let task = self.pause_task(&params, operator)?;
         let id = &task.background_task_id;
         let Some(_worktree_guard) = ports.claim_named_worktree_op_slot(id, "owner pause") else {
             return Err(ManagerOpError {
@@ -439,6 +449,11 @@ impl WorkService {
             set: Arc::clone(&self.prompts_in_flight),
             task_id: id.clone(),
         };
+        // The owning Fonso may recheck an uncertain stop. An app repeat must not send
+        // another stop or replace the actor of an existing hold.
+        if operator && self.worker_is_paused(id) {
+            return Ok(json!({"paused":true}));
+        }
         if !matches!(
             task.task_state.as_deref().unwrap_or(&task.status_snapshot),
             "running" | "completed"
@@ -522,19 +537,25 @@ impl WorkService {
                     message:"The worker started a new run before the pause took effect, so it is running, not paused. Pause it again to stop that run.".into() });
             }
             let now = now_ms();
-            match campaign_id {
-                Some(campaign_id) => self.ctx.store.record_campaign_task_pause(
-                    id,
-                    &head,
-                    &reason,
-                    run,
-                    now,
-                    campaign_id,
-                ),
-                None => self
-                    .ctx
+            if operator {
+                self.ctx
                     .store
-                    .record_task_pause(id, &head, &reason, run, now),
+                    .record_operator_task_pause(id, &head, &reason, run, now, campaign_id)
+            } else {
+                match campaign_id {
+                    Some(campaign_id) => self.ctx.store.record_campaign_task_pause(
+                        id,
+                        &head,
+                        &reason,
+                        run,
+                        now,
+                        campaign_id,
+                    ),
+                    None => self
+                        .ctx
+                        .store
+                        .record_task_pause(id, &head, &reason, run, now),
+                }
             }
             .map_err(|error| ManagerOpError::store(error.to_string()))?
         };
@@ -1024,7 +1045,7 @@ impl WorkService {
         cx: OwnedWorkCx,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
-        self.resume_worker(cx, params, false).await
+        self.resume_worker(cx, params, false, false).await
     }
 
     pub async fn resume_worker_admitted(
@@ -1032,7 +1053,15 @@ impl WorkService {
         cx: OwnedWorkCx,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
-        self.resume_worker(cx, params, true).await
+        self.resume_worker(cx, params, true, false).await
+    }
+
+    pub(crate) async fn resume_worker_operator(
+        &self,
+        cx: OwnedWorkCx,
+        params: Value,
+    ) -> Result<Value, ManagerOpError> {
+        self.resume_worker(cx, params, true, true).await
     }
 
     async fn resume_worker(
@@ -1040,11 +1069,43 @@ impl WorkService {
         cx: OwnedWorkCx,
         params: Value,
         admitted: bool,
+        operator: bool,
     ) -> Result<Value, ManagerOpError> {
         let owned_ports = cx.ports;
         let ports = owned_ports.as_ref();
         let task = self.pause_task(&params, admitted)?;
         let id = &task.background_task_id;
+        let _worktree_guard = if operator {
+            Some(
+                ports
+                    .claim_named_worktree_op_slot(id, "operator resume")
+                    .ok_or_else(|| ManagerOpError {
+                        code: "worktree_busy",
+                        message: String::new(),
+                    })?,
+            )
+        } else {
+            None
+        };
+        if operator {
+            let campaign = self
+                .ctx
+                .store
+                .worker_control_campaign(id)
+                .map_err(ManagerOpError::store)?;
+            if campaign
+                .as_deref()
+                .map(|id| self.ctx.store.is_consult_paused(id))
+                .transpose()
+                .map_err(ManagerOpError::store)?
+                .unwrap_or(false)
+            {
+                return Err(ManagerOpError {
+                    code: "campaign_worker",
+                    message: String::new(),
+                });
+            }
+        }
         let mut pause = self
             .ctx
             .store
@@ -1212,7 +1273,13 @@ impl WorkService {
                 .store
                 .begin_task_resume(id, &send_id)
                 .map_err(|error| ManagerOpError::store(error.to_string()))?;
-            let mut text = OWNER_RESUME_TEXT.to_string();
+            let mut text = if operator {
+                OPERATOR_RESUME_TEXT.into()
+            } else if pause.operator_paused {
+                OWNER_RESUME_OF_OPERATOR_PAUSE_TEXT.into()
+            } else {
+                OWNER_RESUME_TEXT.to_string()
+            };
             for steer in self
                 .ctx
                 .store
@@ -1317,10 +1384,16 @@ impl WorkService {
                 pause.resume_send_id = Some(send_id);
             }
         }
-        self.ctx
-            .store
-            .record_paused_slot_release(id, true, now_ms())
-            .map_err(|error| ManagerOpError::store(error.to_string()))?;
+        if operator {
+            self.ctx
+                .store
+                .record_operator_resume_requested(id, now_ms())
+        } else {
+            self.ctx
+                .store
+                .record_paused_slot_release(id, true, now_ms())
+        }
+        .map_err(|error| ManagerOpError::store(error.to_string()))?;
         let task = self
             .ctx
             .store
@@ -1367,6 +1440,10 @@ impl WorkService {
             .get_task(id)
             .map_err(|error| ManagerOpError::store(error.to_string()))?
             .ok_or_else(|| ManagerOpError::invalid("Worker disappeared during resume"))?;
+        // Dispatch also reads the stored actor when a queued worker gets a slot.
+        if operator {
+            pause.operator_resuming = true;
+        }
         let result = self.dispatch_owner_resume(ports, &task, pause).await;
         if result.is_err() {
             self.release_slot(id);
@@ -1586,8 +1663,12 @@ impl WorkService {
             .ok_or_else(|| ManagerOpError::invalid("Worker has no owner"))?;
         // The resume turn is owner input when it carries owner text (queued steers, answers or
         // a resume steer), not when it only tells the worker to continue.
-        let resume_input = (pause.resume_prompt.as_deref() != Some(OWNER_RESUME_TEXT))
-            .then_some(prefrontal_core::manager::provider_policy::SendInput::OwnerPrompt);
+        let bare = matches!(
+            pause.resume_prompt.as_deref(),
+            Some(OWNER_RESUME_TEXT | OPERATOR_RESUME_TEXT | OWNER_RESUME_OF_OPERATOR_PAUSE_TEXT)
+        );
+        let resume_input =
+            (!bare).then_some(prefrontal_core::manager::provider_policy::SendInput::OwnerPrompt);
         if task.task_state.as_deref() == Some("completed") {
             let spec = self
                 .worker_prompt_intent_spec(
@@ -1650,23 +1731,23 @@ impl WorkService {
         // A lost send reply may still mean the worker received the prompt. Its
         // recorded send ID lets recovery check delivery without another continue turn.
         #[cfg(any(test, feature = "test-support"))]
-        let delivered = if let Some(outcome) = scripted {
-            self.dispatch_scripted_worker_prompt(input, outcome).await
-        } else {
-            matches!(
-                ports.dispatch_effect_explicit(provider, input).await?,
-                DispatchOutcome::Result { .. }
-                    | DispatchOutcome::WaitingOnRun { .. }
-                    | DispatchOutcome::OutcomeUnknown
+        let (delivered, unconfirmed) = if let Some(outcome) = scripted {
+            let unconfirmed = matches!(outcome, DispatchOutcome::OutcomeUnknown);
+            (
+                self.dispatch_scripted_worker_prompt(input, outcome).await,
+                unconfirmed,
             )
+        } else {
+            resume_admission(ports.dispatch_effect_explicit(provider, input).await?)
         };
         #[cfg(not(any(test, feature = "test-support")))]
-        let delivered = matches!(
-            ports.dispatch_effect_explicit(provider, input).await?,
-            DispatchOutcome::Result { .. }
-                | DispatchOutcome::WaitingOnRun { .. }
-                | DispatchOutcome::OutcomeUnknown
-        );
+        let (delivered, unconfirmed) =
+            resume_admission(ports.dispatch_effect_explicit(provider, input).await?);
+        if delivered && unconfirmed && pause.operator_resuming {
+            // A run-start event or the effect reconciler can confirm this stored send.
+            // Until then a repeat reads the queued state without submitting it again.
+            return Ok(json!({"ok":true,"backgroundTaskId":id,"paused":true,"state":"queued"}));
+        }
         if !delivered {
             if let Some(intent) = self
                 .ctx
@@ -1908,3 +1989,18 @@ impl WorkService {
         }
     }
 }
+
+fn resume_admission(outcome: DispatchOutcome) -> (bool, bool) {
+    let unknown = matches!(outcome, DispatchOutcome::OutcomeUnknown);
+    (
+        unknown
+            || matches!(
+                outcome,
+                DispatchOutcome::Result { .. } | DispatchOutcome::WaitingOnRun { .. }
+            ),
+        unknown,
+    )
+}
+
+const OPERATOR_RESUME_TEXT: &str = "The user paused this task and has now resumed it. Continue in this same session and worktree; do not restart the task.";
+const OWNER_RESUME_OF_OPERATOR_PAUSE_TEXT: &str = "The user had paused this task, and the owning head resumed it. Continue in this same session and worktree; do not restart the task.";

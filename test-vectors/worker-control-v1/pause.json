@@ -1,0 +1,17 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "state": "paused",
+      "worker": "bg_worker_control"
+    }
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "pause",
+      "worker": "bg_worker_control"
+    }
+  },
+  "route": "local_desktop"
+}

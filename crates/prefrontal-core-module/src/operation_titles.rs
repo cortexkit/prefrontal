@@ -157,6 +157,8 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("work.row", "Show one piece of work"),              // phone, app
     ("work.score_report", "Show scores given to workers"), // app read
     ("worker.roles", "Worker roles"),
+    ("worker.control", "Pause, resume or cancel a worker"),
+    ("worker.control_state", "What can be done with a worker now"),
     ("session.open", "Start a quick session"),
     ("quick_session.folder", "Read a quick session's folder"),
     ("agent.chat_switches", "Read a Fonso's changes of harness"),
@@ -218,6 +220,8 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "head_reader.end",
             "head_reader.list",
             "worker.roles",
+            "worker.control",
+            "worker.control_state",
         ],
     ),
     (

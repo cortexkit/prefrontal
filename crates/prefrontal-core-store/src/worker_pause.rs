@@ -4,6 +4,8 @@
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, OptionalExtension};
 
+pub(crate) mod operator_notice;
+
 // Publishing a held worker answer to the late-results feed sets consumed_at and
 // clears claimed_at, but leaves delivered_at unset. Don't repeat that answer on
 // resume. A legacy delivery claim sets both consumed_at and claimed_at before
@@ -26,6 +28,10 @@ pub struct TaskPause {
     pub resume_prompt: Option<String>,
     pub resume_send_id: Option<String>,
     pub resume_ask_ids_json: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub operator_paused: bool,
+    #[serde(skip)]
+    pub operator_resuming: bool,
 }
 
 impl TaskPause {
@@ -33,7 +39,11 @@ impl TaskPause {
         let time = chrono::DateTime::from_timestamp_millis(self.paused_at)
             .map(|time| time.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
             .unwrap_or_else(|| self.paused_at.to_string());
-        format!("paused by {} at {time}: {}", self.paused_by, self.reason)
+        if self.operator_paused {
+            format!("paused by the user at {time}; resume it only if they ask you to")
+        } else {
+            format!("paused by {} at {time}: {}", self.paused_by, self.reason)
+        }
     }
 }
 
@@ -76,7 +86,8 @@ pub(crate) fn pause_held_intent_clause() -> String {
 
 const PAUSED_TASKS_FOR_PARENT_SQL: &str =
     "SELECT p.background_task_id,p.paused_by,p.paused_at,p.reason,p.stop_run_id,
-            p.resumed_at,p.resume_prompt,p.resume_send_id,p.resume_ask_ids_json
+            p.resumed_at,p.resume_prompt,p.resume_send_id,p.resume_ask_ids_json,
+            COALESCE(p.operator_paused,0),COALESCE(p.operator_resuming,0)
      FROM manager_task_pause p INDEXED BY manager_task_pause_active_idx
      CROSS JOIN manager_task t ON t.background_task_id=p.background_task_id
      WHERE p.resumed_at IS NULL AND t.finalized_at IS NULL AND t.parent_session_id=?1
@@ -95,6 +106,7 @@ enum TaskPauseSource<'a> {
     Owner,
     Account(&'a str),
     Campaign(&'a str),
+    Operator(Option<&'a str>),
 }
 
 impl AlfonsoCoreStore {
@@ -114,6 +126,8 @@ impl AlfonsoCoreStore {
                         resume_prompt: row.get(6)?,
                         resume_send_id: row.get(7)?,
                         resume_ask_ids_json: row.get(8)?,
+                        operator_paused: row.get(9)?,
+                        operator_resuming: row.get(10)?,
                     })
                 })?
                 .collect()
@@ -125,11 +139,12 @@ impl AlfonsoCoreStore {
         self.task_pause_read_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.with_read(|conn| conn.query_row(
-            "SELECT p.background_task_id,p.paused_by,p.paused_at,p.reason,p.stop_run_id,COALESCE(p.resumed_at,t.finalized_at),p.resume_prompt,p.resume_send_id,p.resume_ask_ids_json
+            "SELECT p.background_task_id,p.paused_by,p.paused_at,p.reason,p.stop_run_id,COALESCE(p.resumed_at,t.finalized_at),p.resume_prompt,p.resume_send_id,p.resume_ask_ids_json,COALESCE(p.operator_paused,0),COALESCE(p.operator_resuming,0)
              FROM manager_task_pause p JOIN manager_task t ON t.background_task_id=p.background_task_id WHERE p.background_task_id=?1",
             params![id], |row| Ok(TaskPause {
                 background_task_id: row.get(0)?, paused_by: row.get(1)?, paused_at: row.get(2)?, reason: row.get(3)?,
                 stop_run_id: row.get(4)?, resumed_at: row.get(5)?, resume_prompt: row.get(6)?, resume_send_id: row.get(7)?, resume_ask_ids_json: row.get(8)?,
+                operator_paused: row.get(9)?, operator_resuming: row.get(10)?,
             }),
         ).optional())
     }
@@ -214,6 +229,25 @@ impl AlfonsoCoreStore {
         self.record_task_pause_inner(id, head, reason, None, now, TaskPauseSource::Account(cause))
     }
 
+    pub fn record_operator_task_pause(
+        &self,
+        id: &str,
+        head: &str,
+        reason: &str,
+        run: Option<&str>,
+        now: i64,
+        campaign_id: Option<&str>,
+    ) -> Result<bool, CoreStoreError> {
+        self.record_task_pause_inner(
+            id,
+            head,
+            reason,
+            run,
+            now,
+            TaskPauseSource::Operator(campaign_id),
+        )
+    }
+
     fn record_task_pause_inner(
         &self,
         id: &str,
@@ -223,10 +257,11 @@ impl AlfonsoCoreStore {
         now: i64,
         source: TaskPauseSource<'_>,
     ) -> Result<bool, CoreStoreError> {
-        let (account_cause, campaign_id) = match source {
-            TaskPauseSource::Owner => (None, None),
-            TaskPauseSource::Account(cause) => (Some(cause), None),
-            TaskPauseSource::Campaign(id) => (None, Some(id)),
+        let (account_cause, campaign_id, operator) = match source {
+            TaskPauseSource::Owner => (None, None, None),
+            TaskPauseSource::Account(cause) => (Some(cause), None, None),
+            TaskPauseSource::Campaign(id) => (None, Some(id), None),
+            TaskPauseSource::Operator(id) => (None, id, Some(true)),
         };
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
@@ -247,8 +282,8 @@ impl AlfonsoCoreStore {
             });
             let reminder_since = continuing.map_or(now, |(paused, _, _, _, since)| since.unwrap_or(*paused));
             let changed = tx.execute(
-                "INSERT INTO manager_task_pause (background_task_id,paused_by,paused_at,reason,stop_run_id,reminder_since)
-                 SELECT ?1,?2,?3,?4,?5,?7 WHERE EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?1 AND parent_session_id=?2 AND finalized_at IS NULL AND COALESCE(task_state,status_snapshot) IN ('running','completed'))
+                "INSERT INTO manager_task_pause (background_task_id,paused_by,paused_at,reason,stop_run_id,reminder_since,operator_paused)
+                 SELECT ?1,?2,?3,?4,?5,?7,?9 WHERE EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?1 AND parent_session_id=?2 AND finalized_at IS NULL AND COALESCE(task_state,status_snapshot) IN ('running','completed'))
                   AND (?8 IS NULL OR EXISTS (
                       SELECT 1 FROM consult WHERE consult_id=?8 AND consult_kind='spec'
                         AND phase NOT IN ('done','failed','superseded')
@@ -265,10 +300,11 @@ impl AlfonsoCoreStore {
                  ON CONFLICT(background_task_id) DO UPDATE SET
                  paused_by=excluded.paused_by,paused_at=excluded.paused_at,reason=excluded.reason,stop_run_id=excluded.stop_run_id,
                  resumed_at=NULL,resume_prompt=NULL,resume_send_id=NULL,resume_ask_ids_json='[]',
+                 operator_paused=excluded.operator_paused,operator_resuming=NULL,
                  reminder_since=excluded.reminder_since,
                  last_reminded_at=CASE WHEN ?6 THEN manager_task_pause.last_reminded_at ELSE NULL END
                  WHERE manager_task_pause.resumed_at IS NOT NULL",
-                 params![id,head,now,reason,run,continuing.is_some(),reminder_since,campaign_id],
+                 params![id,head,now,reason,run,continuing.is_some(),reminder_since,campaign_id,operator],
             )?;
             if changed > 0 {
                 if let Some(cause) = account_cause {
@@ -285,6 +321,9 @@ impl AlfonsoCoreStore {
                 }
                 tx.execute("DELETE FROM manager_task_pause_message WHERE background_task_id=?1", params![id])?;
                 tx.execute("INSERT INTO manager_task_pause_event(background_task_id,kind,head,reason,created_at) VALUES (?1,'paused',?2,?3,?4)", params![id,head,reason,now])?;
+                if operator == Some(true) {
+                    operator_notice::post(&tx, id, "paused", now)?;
+                }
             }
             tx.commit_input()?;
             Ok(changed > 0)
@@ -489,7 +528,7 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let changed = tx.execute(
-                "UPDATE manager_task_pause SET resume_send_id=?3
+                "UPDATE manager_task_pause SET resume_send_id=?3,operator_resuming=NULL
                  WHERE background_task_id=?1 AND resumed_at IS NULL AND resume_send_id=?2
                    AND EXISTS(SELECT 1 FROM effect_intent WHERE effect_id=?2
                      AND task_id=?1 AND effect_type='prompt_session' AND status='terminal')",
@@ -514,8 +553,8 @@ impl AlfonsoCoreStore {
             let tx = crate::board_generations::transaction(conn)?;
             // The run-start bus event can confirm admission before the send
             // reply. Retiring the same resume again must remain idempotent.
-            let raw: Option<String> = tx.query_row("SELECT resume_ask_ids_json FROM manager_task_pause WHERE background_task_id=?1 AND resumed_at IS NULL", params![id], |row| row.get(0)).optional()?;
-            let Some(raw) = raw else { return Ok(()); };
+            let resume: Option<(String, bool)> = tx.query_row("SELECT resume_ask_ids_json,COALESCE(operator_resuming,0) FROM manager_task_pause WHERE background_task_id=?1 AND resumed_at IS NULL", params![id], |row| Ok((row.get(0)?,row.get(1)?))).optional()?;
+            let Some((raw, operator)) = resume else { return Ok(()); };
             let asks: Vec<String> = serde_json::from_str(&raw).map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
             for ask in asks {
                 tx.execute("UPDATE ask_requests SET consumed_at=COALESCE(consumed_at,?3),claimed_at=?3,delivered_at=?3,resolution_at=?3,resolution='answered_delivered' WHERE request_id=?1 AND task_id=?2 AND answered_at IS NOT NULL AND canceled_at IS NULL AND (purpose IS NULL OR purpose<>'campaign_approval')", params![ask,id,now])?;
@@ -525,6 +564,9 @@ impl AlfonsoCoreStore {
                     WHERE family='parent_answer_to_worker' AND json_extract(source_json,'$.key')=?1 AND state='pending'", params![ask,now])?;
             }
             end_task_pause_conn(&tx, id, "resumed", now)?;
+            if operator {
+                operator_notice::post(&tx, id, "resumed", now)?;
+            }
             crate::attribution::jobs::owner_resume(&tx, crate::attribution::JobKind::Worker, id, now)?;
             tx.commit_input()?;
             Ok(())
@@ -539,6 +581,24 @@ impl AlfonsoCoreStore {
         resume_requested: bool,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
+        self.record_paused_slot_release_inner(id, resume_requested, false, now)
+    }
+
+    pub fn record_operator_resume_requested(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.record_paused_slot_release_inner(id, true, true, now)
+    }
+
+    fn record_paused_slot_release_inner(
+        &self,
+        id: &str,
+        resume_requested: bool,
+        operator: bool,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
         self.with_board_input(|conn| {
             let explicit: Option<bool> = conn.query_row("UPDATE manager_task SET progress_json =
                 CASE WHEN ?2 THEN json_set(
@@ -551,6 +611,9 @@ impl AlfonsoCoreStore {
                  WHERE background_task_id=?1 AND EXISTS(SELECT 1 FROM manager_task_pause WHERE background_task_id=?1 AND resumed_at IS NULL)
                  RETURNING COALESCE(task_state,status_snapshot)='running' AND json_type(progress_json,'$.masonAccountPauseAt') IS NULL",
                 params![id,resume_requested,now], |row| row.get(0)).optional()?;
+            if explicit.is_some() && operator {
+                conn.execute("UPDATE manager_task_pause SET operator_resuming=1 WHERE background_task_id=?1 AND resumed_at IS NULL", [id])?;
+            }
             if explicit == Some(true) {
                 crate::attribution::jobs::owner_stop(conn, crate::attribution::JobKind::Worker, id, now)?;
             }

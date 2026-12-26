@@ -695,6 +695,63 @@ mod tests {
     }
 
     #[test]
+    fn worker_control_is_only_for_attested_desktop_and_phone_apps() {
+        use crate::app_operation::worker_control_app::admitted;
+
+        let mut local = route(Some(Principal::Direct), "ck-desktop", "installation");
+        local.daemon_stamped_desktop = true;
+        for (label, route, allowed) in [
+            ("local desktop", Some(local), true),
+            (
+                "paired desktop",
+                Some(route(
+                    reserved("callosum"),
+                    "fed-app:device",
+                    "installation",
+                )),
+                true,
+            ),
+            (
+                "paired phone",
+                Some(route(
+                    reserved("callosum"),
+                    "fed-phone:device",
+                    "installation",
+                )),
+                true,
+            ),
+            (
+                "paired computer",
+                Some(route(
+                    reserved("callosum"),
+                    "fed-computer:device",
+                    "installation",
+                )),
+                false,
+            ),
+            (
+                "plain connection",
+                Some(route(Some(Principal::Direct), "ck-desktop", "installation")),
+                false,
+            ),
+            (
+                "spoofed phone",
+                Some(route(
+                    Some(Principal::Direct),
+                    "fed-phone:device",
+                    "installation",
+                )),
+                false,
+            ),
+            ("Fonso", Some(scoped(ScopeKind::Head)), false),
+            ("worker", Some(scoped(ScopeKind::Worker)), false),
+            ("unbound", None, false),
+        ] {
+            assert_eq!(admitted(route.as_ref()), allowed, "{label}");
+        }
+    }
+
+    #[test]
     fn paired_app_admission_matches_phone_for_configuration_and_harness_switch() {
         use crate::app_operation::agent_configuration_app;
 

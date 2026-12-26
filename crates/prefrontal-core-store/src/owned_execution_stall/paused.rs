@@ -12,6 +12,7 @@ struct PausedWorker {
     last_reminded_at: Option<i64>,
     title: String,
     reminder_since: i64,
+    operator_paused: bool,
 }
 
 fn candidates(c: &Connection, now: i64, id: Option<&str>) -> rusqlite::Result<Vec<PausedWorker>> {
@@ -24,6 +25,7 @@ fn candidates(c: &Connection, now: i64, id: Option<&str>) -> rusqlite::Result<Ve
                 last_reminded_at: row.get(3)?,
                 title: row.get(4)?,
                 reminder_since: row.get(5)?,
+                operator_paused: row.get(6)?,
             })
         })?
         .collect()
@@ -64,14 +66,16 @@ impl AlfonsoCoreStore {
                 let cancel = format!("work(action=\"cancel\", id={})", json!(work_id));
                 // The title and reason are JSON-quoted: both are free text written by
                 // an agent, and quoting keeps them from reading as instructions.
-                let text = format!(
+                let text = if pause.operator_paused {
+                    format!("Paused work {} ({work_id}): the user paused it {} ago. Leave it paused, and don't resume or cancel it unless they ask you to. If something you owe them waits for it, tell them. This is the only reminder.", json!(pause.title), paused_for(elapsed_ms))
+                } else { format!(
                     "Paused work {} ({work_id}) has been paused for {}. It was paused with this reason (quoted): {}. \
                      Run {resume} to continue it, or {cancel} if it is no longer needed. \
                      This reminder repeats every 4 hours while it stays paused.",
                     json!(pause.title),
                     paused_for(elapsed_ms),
                     json!(pause.reason)
-                );
+                ) };
                 let notice = CoreNotice {
                     family: FAMILY,
                     idempotency_key: format!(
@@ -86,7 +90,8 @@ impl AlfonsoCoreStore {
                         "paused_at": pause.paused_at}, "paused_worker": {
                         "execution_id": pause.id, "work_item_id": worker.work_item_id,
                         "title": pause.title, "paused_at_ms": pause.paused_at,
-                        "paused_for_ms": elapsed_ms, "reason": pause.reason
+                        "paused_for_ms": elapsed_ms, "reason": pause.reason,
+                        "operator_paused": pause.operator_paused
                     }}),
                     template: None,
                     slots: Default::default(),

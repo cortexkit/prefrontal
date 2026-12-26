@@ -444,4 +444,5 @@ pub use prefrontal_ground::broca_turn_system_samples;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
+pub mod worker_control;
 mod worker_pause;

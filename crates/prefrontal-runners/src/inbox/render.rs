@@ -575,6 +575,8 @@ fn family_heading(family: &str) -> String {
         "flow_digest" => "Flow digests",
         "flow_owner_notice" => "Automations",
         "module_notice" => "Module notices",
+        "delegated_worker_control" => "Workers",
+        "spend_limit_reached" => "Spending limits",
         "flow_template_expiry" => "Expired flow watches",
         "external_event" => "External events",
         "schedule" => "Scheduled notices",

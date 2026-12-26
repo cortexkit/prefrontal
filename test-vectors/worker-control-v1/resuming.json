@@ -1,0 +1,19 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "actions": [
+        "cancel"
+      ],
+      "state": "resuming",
+      "worker": "bg_resuming"
+    }
+  },
+  "request": {
+    "method": "worker.control_state",
+    "params": {
+      "worker": "bg_resuming"
+    }
+  },
+  "route": "local_desktop"
+}

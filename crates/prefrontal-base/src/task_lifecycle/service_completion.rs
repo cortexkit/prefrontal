@@ -1828,6 +1828,36 @@ impl WorkService {
         expected_row_version: Option<i64>,
         cancel_scope: bool,
     ) -> Result<Option<TerminalTail>, ManagerOpError> {
+        self.finalize_terminal_durable_with_actor(
+            ports,
+            task,
+            event,
+            terminal_reason,
+            last_error,
+            succeeded,
+            suppress_parent_notify,
+            preserve_existing_delivery,
+            expected_row_version,
+            cancel_scope,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn finalize_terminal_durable_with_actor(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        event: TaskTransitionEvent,
+        terminal_reason: &str,
+        last_error: Option<String>,
+        succeeded: bool,
+        suppress_parent_notify: bool,
+        preserve_existing_delivery: bool,
+        expected_row_version: Option<i64>,
+        cancel_scope: bool,
+        operator_cancel: bool,
+    ) -> Result<Option<TerminalTail>, ManagerOpError> {
         let task_id = task.background_task_id.clone();
         if self.worker_is_paused(&task_id)
             && !matches!(
@@ -2073,13 +2103,28 @@ impl WorkService {
             let display_id = linked_work_item
                 .clone()
                 .unwrap_or_else(|| format!("wi_sk_{task_id}"));
-            completion = Some(crate::inbox::family_a::worker_completion_notice(
+            let mut notice = crate::inbox::family_a::worker_completion_notice(
                 &notify_payload,
                 &task_id,
                 task.started_at.unwrap_or(task.time_created),
                 &display_id,
                 parent,
-            ));
+            );
+            if operator_cancel {
+                let title = linked_work_item_title
+                    .as_deref()
+                    .or(task.description.as_deref())
+                    .unwrap_or(&task_id);
+                notice.notice.text = format!(
+                    "The user cancelled your worker {} ({task_id}). Don't start it again unless they ask for it; if other work needs its result, ask them how to go on.",
+                    json!(title)
+                );
+                notice.notice.source["actor"] = json!("operator");
+                // This was an explicit cancellation, not a failure requiring recovery.
+                notice.notice.template = None;
+                notice.notice.slots.clear();
+            }
+            completion = Some(notice);
         }
 
         let require_unbound = session_id.is_none();

@@ -1,0 +1,15 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "campaign_worker",
+    "message": "This worker is one step of a larger plan. Its Fonso can pause or stop the whole plan."
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "pause",
+      "worker": "bg_campaign_slice"
+    }
+  },
+  "route": "local_desktop"
+}

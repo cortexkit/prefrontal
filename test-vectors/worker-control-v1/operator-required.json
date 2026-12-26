@@ -1,0 +1,15 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "operator_carrier_required",
+    "message": "TODO(ALF): only the person's app can use worker controls"
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "pause",
+      "worker": "bg_worker_control"
+    }
+  },
+  "route": "plain"
+}

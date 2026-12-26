@@ -1,0 +1,17 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "actions": [],
+      "state": "running",
+      "worker": "bg_campaign_slice"
+    }
+  },
+  "request": {
+    "method": "worker.control_state",
+    "params": {
+      "worker": "bg_campaign_slice"
+    }
+  },
+  "route": "local_desktop"
+}

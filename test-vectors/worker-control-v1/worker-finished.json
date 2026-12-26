@@ -1,0 +1,15 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "worker_finished",
+    "message": "TODO(ALF): that worker already ended; nothing to control"
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "cancel",
+      "worker": "bg_finished"
+    }
+  },
+  "route": "local_desktop"
+}

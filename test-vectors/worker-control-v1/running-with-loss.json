@@ -1,0 +1,24 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "actions": [
+        "pause",
+        "cancel"
+      ],
+      "cancel_loses": {
+        "commits": 1,
+        "uncommitted": true
+      },
+      "state": "running",
+      "worker": "bg_checkout"
+    }
+  },
+  "request": {
+    "method": "worker.control_state",
+    "params": {
+      "worker": "bg_checkout"
+    }
+  },
+  "route": "local_desktop"
+}

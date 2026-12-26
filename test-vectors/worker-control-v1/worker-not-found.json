@@ -1,0 +1,15 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "worker_not_found",
+    "message": "TODO(ALF): no worker has that id"
+  },
+  "request": {
+    "method": "worker.control",
+    "params": {
+      "action": "pause",
+      "worker": "bg_missing"
+    }
+  },
+  "route": "local_desktop"
+}
