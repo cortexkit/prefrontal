@@ -9,29 +9,70 @@ use super::*;
 use crate::inbox::{InboxItem, InboxTarget};
 
 /// The messages of peer item `?1` that another computer handed over and whose
-/// recipient hasn't got them, in the shape of `PEER_ITEM_DELIVERIES_SQL`. A
-/// message sent on this computer always has a delivery row here; one that was
-/// handed over never does.
-const RECEIVED_SQL: &str = "SELECT p.recipient_agent_id,p.id,'',CAST(p.body AS BLOB),p.urgency,NULL,'accepted_queued',
-        'queued',NULL,p.sender_agent_id,p.created_at,NULL,0,NULL,NULL,agent.name
-        FROM inbox_peer_message m
-        JOIN peer_messages p ON p.id=m.message_id AND p.recipient_agent_id=m.recipient_agent_id
-        JOIN agent ON agent.agent_id=p.recipient_agent_id
-        WHERE m.item_id=?1 AND p.delivered_at IS NULL AND p.read_at IS NULL AND p.discarded_at IS NULL
-          AND NOT EXISTS(SELECT 1 FROM agent_delivery d
-              WHERE d.agent_id=p.recipient_agent_id AND d.delivery_id=p.id)";
+/// recipient hasn't got them, in the shape of `PEER_ITEM_DELIVERIES_SQL`. The
+/// text or the recipient's name is NULL where this computer doesn't know it.
+///
+/// A message that was handed over has no delivery row here, unless its sender
+/// lives here or did: the hand-over then settled that row as delivered and
+/// stamped the message. Neither says that the recipient got it, so they don't
+/// count for the item that the hand-over made, which has the hand-over's id in
+/// its key. An item of a message sent on this computer has another key: its
+/// settled delivery was a real one, and `accepted_queued` is left to
+/// `PEER_ITEM_DELIVERIES_SQL`.
+///
+/// A recipient that moves here brings its waiting items but not the messages
+/// they are about. The item itself holds each message's id and text, and its
+/// principal is the sender's id if all its messages have the same sender.
+const RECEIVED_SQL: &str = "SELECT m.recipient_agent_id,m.message_id,'',
+        CAST(COALESCE(p.body,(SELECT json_extract(slot.value,'$.body')
+            FROM json_each(i.notice_json,'$.content.template.slots.messages') slot
+            WHERE json_extract(slot.value,'$.pmid')=m.message_id LIMIT 1)) AS BLOB),
+        COALESCE(p.urgency,'medium'),NULL,'accepted_queued','queued',NULL,
+        CASE WHEN p.id IS NULL THEN NULLIF(i.principal,'external-peer') ELSE p.sender_agent_id END,
+        COALESCE(p.created_at,i.created_at_ms),NULL,0,NULL,NULL,
+        (SELECT name FROM agent WHERE agent_id=m.recipient_agent_id)
+        FROM inbox_item i
+        JOIN inbox_peer_message m ON m.item_id=i.item_id
+        LEFT JOIN peer_messages p ON p.id=m.message_id AND p.recipient_agent_id=m.recipient_agent_id
+        LEFT JOIN agent_delivery d ON d.agent_id=m.recipient_agent_id AND d.delivery_id=m.message_id
+        WHERE i.item_id=?1 AND p.read_at IS NULL AND p.discarded_at IS NULL
+          AND NOT (i.target_kind='head' AND i.read_at_ms IS NOT NULL)
+          AND CASE WHEN i.idempotency_key GLOB 'peer_message:handoff_*'
+              THEN d.delivery_id IS NULL OR (d.state='accepted_delivered' AND d.bounced_at_ms IS NULL)
+              ELSE d.delivery_id IS NULL AND p.delivered_at IS NULL END
+          AND NOT EXISTS(SELECT 1 FROM inbox_peer_message o JOIN inbox_item other ON other.item_id=o.item_id
+              WHERE o.recipient_agent_id=m.recipient_agent_id AND o.message_id=m.message_id
+                AND o.item_id<>i.item_id
+                AND other.state IN ('pending','in_flight','unconfirmed','landed','handed_off'))";
 
 /// This computer gave up on peer item `item`: tell the sender of each message
 /// in it that was handed over from another computer. The bounce discards the
 /// message, so it's sent once.
 pub(super) fn bounce(tx: &Connection, item: &str, cause: &str, now: i64) -> rusqlite::Result<()> {
+    let names_messages: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM inbox_peer_message WHERE item_id=?1)",
+        [item],
+        |row| row.get(0),
+    )?;
     let messages = tx
         .prepare(RECEIVED_SQL)?
         .query_map([item], |row| {
-            Ok((row_to_delivery(row)?, row.get::<_, String>(15)?))
+            let text: Option<Vec<u8>> = row.get(3)?;
+            let recipient: Option<String> = row.get(15)?;
+            match (text, recipient) {
+                (Some(_), Some(recipient)) => Ok(Some((row_to_delivery(row)?, recipient))),
+                _ => Ok(None),
+            }
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (message, recipient) in messages {
+    if !names_messages || messages.iter().any(Option::is_none) {
+        tracing::warn!(
+            item_id = %item,
+            cause,
+            "a peer inbox item wasn't delivered, and the sender can't be told: this computer doesn't know its messages"
+        );
+    }
+    for (message, recipient) in messages.into_iter().flatten() {
         // Without an agent id there is no address: the name is only what the
         // sender called itself on its own computer.
         let sender = message.sender_agent_id.clone();
@@ -44,6 +85,13 @@ pub(super) fn bounce(tx: &Connection, item: &str, cause: &str, now: i64) -> rusq
                 "a peer message from another computer wasn't delivered, and its sender can't be told: it has no agent id or is no longer live"
             );
         }
+        // `write_delivery_bounce` spares a message that has a delivery time.
+        // Here that time is only the hand-over's.
+        tx.execute(
+            "UPDATE peer_messages SET discarded_at=COALESCE(discarded_at,?3)
+              WHERE id=?1 AND recipient_agent_id=?2",
+            params![message.delivery_id, message.agent_id, now],
+        )?;
     }
     Ok(())
 }
