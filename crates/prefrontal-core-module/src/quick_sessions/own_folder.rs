@@ -112,17 +112,45 @@ pub(super) fn create(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<()
         .map_err(|error| folder_error(&row.id, error))
 }
 
-pub(super) fn remove(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<(), ErrorBody> {
+/// The folder that Prefrontal made for the session, and the root it lies under.
+/// `None` for a session that works in another folder.
+fn assigned(
+    store: &AlfonsoCoreStore,
+    row: &StoredSession,
+) -> Result<Option<(PathBuf, Workspace)>, ErrorBody> {
     if !row.own_folder {
-        return Ok(());
+        return Ok(None);
     }
     let root = root(store).map_err(|error| folder_error(&row.id, error))?;
     let workspace =
         Workspace::for_session(&root, &row.id).map_err(|error| folder_error(&row.id, error))?;
     if workspace.spelling != row.folder {
         tracing::warn!(session_id = %row.id, "leaving a quick session folder that does not match its workspace");
-        return Ok(());
+        return Ok(None);
     }
+    Ok(Some((root, workspace)))
+}
+
+/// Remove the folder of a session whose runner never got the first message. The
+/// session wrote nothing there, so any file in it is somebody else's.
+pub(super) fn remove_empty(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<(), ErrorBody> {
+    let Some((_, workspace)) = assigned(store, row)? else {
+        return Ok(());
+    };
+    match fs::remove_dir(&workspace.path) {
+        Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => {
+            tracing::warn!(session_id = %row.id, "leaving the folder of a quick session that never started, because it has files");
+            Ok(())
+        }
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(folder_error(&row.id, error)),
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn remove(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<(), ErrorBody> {
+    let Some((root, _)) = assigned(store, row)? else {
+        return Ok(());
+    };
     let shared = store
         .quick_session_folder_shared(&row.id, &row.folder)
         .map_err(super::store_error)?;

@@ -66,9 +66,7 @@ impl Service {
                 self.store.set_quick_session_model(&next)
             })?;
         }
-        let mut session = session_value(&next, &port.computer(&self.store)?);
-        self.add_opened_activity(&mut session);
-        Ok(json!({"session": session, "changed": changed}))
+        Ok(json!({"session": self.listed(&next.id, port)?, "changed": changed}))
     }
 
     async fn send_change(

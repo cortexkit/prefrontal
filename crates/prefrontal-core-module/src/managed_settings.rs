@@ -346,7 +346,7 @@ impl CoreHandler {
                 if state.breaker.is_none() && published {
                     super::startup::spawn_harness_switch_recovery(&state);
                     super::startup::spawn_runner_head_orphan_sweep(&state);
-                    super::app_operation::quick_sessions::resume_deletes(&state);
+                    super::app_operation::quick_sessions::resume_unfinished(&state);
                     // Deferred schema changes take the writer. Start them only once the
                     // store is serving and initialization needs no more writes.
                     super::startup::spawn_inbox_delivery_retention_indexes(&state);

@@ -1,0 +1,269 @@
+//! What a repeated `session.open` answers, and what becomes of an open that
+//! nobody repeats.
+use super::*;
+
+/// What the store keeps for the request `key`.
+fn kept(state: &CoreState, key: &str, request: &Value) -> RequestState {
+    let digest = prefrontal_base::fetch_plan::plan::jcs_digest(request).unwrap();
+    let store = &state.store;
+    store
+        .claim_quick_session_request(key, OPEN, &digest)
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_repeated_open_shows_the_session_as_the_list_does_and_nothing_after_its_deletion() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let service = service(&state);
+    let fixture = Fixture::default();
+    let request = open(SESSION_CHAT);
+    let opened = service
+        .open(request.clone(), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    assert_eq!(opened["session"]["title"], "Hello");
+    // The receipt outlives the session, so it keeps nothing that a person wrote.
+    let RequestState::Replay(receipt) = kept(&state, "open-chat", &request) else {
+        panic!("the open has a receipt");
+    };
+    assert_eq!(receipt, r#"{"Ok":{"id":"qs_chat"}}"#);
+
+    let second = json!({"provider":"example","model":"second-model"});
+    service
+        .set_model(json!({"id":"qs_chat","model":second}), &fixture)
+        .await
+        .unwrap();
+    let repeated = service.open(request.clone(), &fixture, None).await.unwrap();
+    assert_eq!(repeated["session"]["model"], second);
+    assert_eq!(
+        service.list(json!({}), &fixture).unwrap(),
+        json!({"sessions":[repeated["session"]]})
+    );
+
+    fixture
+        .erase_samples
+        .lock()
+        .unwrap()
+        .push_back(EraseSample(ERASED));
+    service
+        .delete(
+            json!({"request_key":"delete-chat","id":"qs_chat"}),
+            &fixture,
+        )
+        .await
+        .unwrap();
+    let hidden = service.open(request.clone(), &fixture, None).await;
+    assert_eq!(hidden.unwrap_err().code, "session_unknown");
+    service.cleanup_delete("qs_chat", &fixture).await;
+    let gone = service.open(request, &fixture, None).await;
+    assert_eq!(gone.unwrap_err().code, "session_unknown");
+    assert_eq!(fixture.sent.lock().unwrap().len(), 1);
+}
+
+/// A session without a project whose runner answered the first send to nobody.
+struct Lost {
+    state: Arc<CoreState>,
+    fixture: Fixture,
+    folder: PathBuf,
+}
+
+impl Lost {
+    async fn new(fates: impl IntoIterator<Item = SendFate>) -> Self {
+        let (handler, root) = initialized_handler_at();
+        let state = handler.state().unwrap();
+        let catalog = install_session_catalog(&state, &root).await;
+        let fixture = Fixture {
+            lose_first_reply: true.into(),
+            fates: Mutex::new(fates.into_iter().collect()),
+            ..Default::default()
+        };
+        let opened = service(&state)
+            .open(without_project("lost"), &fixture, Some(&catalog))
+            .await;
+        assert_eq!(opened.unwrap_err().code, "session_store_unavailable");
+        let row = state.store.pending_quick_session_open("lost").unwrap();
+        let folder = PathBuf::from(row.unwrap().folder);
+        assert!(folder.is_dir());
+        Self {
+            state,
+            fixture,
+            folder,
+        }
+    }
+
+    /// Settle it as the next process does at its start.
+    async fn settle(&self) {
+        let next = Service::new(Arc::clone(&self.state.store));
+        next.settle_open("lost", &self.fixture).await;
+    }
+
+    fn pending(&self) -> bool {
+        let row = self.state.store.pending_quick_session_open("lost");
+        row.unwrap().is_some()
+    }
+
+    fn sends(&self) -> usize {
+        self.fixture.sent.lock().unwrap().len()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_open_that_the_runner_took_is_listed_without_a_repeat() {
+    // The runner answers only the third time.
+    let lost = Lost::new([SendFate::Unknown, SendFate::NotTaken, SendFate::Taken]).await;
+    lost.settle().await;
+    let service = service(&lost.state);
+    let listed = service.list(json!({}), &lost.fixture).unwrap();
+    assert_eq!(listed["sessions"][0]["id"], "qs_lost", "{listed}");
+    assert_eq!(lost.sends(), 1);
+    // The app comes back after all, and later the person deletes the session.
+    let repeated = service
+        .open(without_project("lost"), &lost.fixture, None)
+        .await
+        .unwrap();
+    assert_eq!(repeated["session"], listed["sessions"][0]);
+    assert_eq!(lost.sends(), 1);
+    lost.fixture
+        .erase_samples
+        .lock()
+        .unwrap()
+        .push_back(EraseSample(ERASED));
+    service
+        .delete(
+            json!({"request_key":"delete-lost","id":"qs_lost"}),
+            &lost.fixture,
+        )
+        .await
+        .unwrap();
+    service.cleanup_delete("qs_lost", &lost.fixture).await;
+    assert!(!lost.folder.exists());
+    assert!(lost
+        .state
+        .store
+        .live_quick_session_scopes()
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_open_that_the_runner_never_got_leaves_nothing_and_can_be_repeated() {
+    let lost = Lost::new([
+        SendFate::NotTaken,
+        SendFate::Unknown,
+        SendFate::NotTaken,
+        SendFate::NotTaken,
+    ])
+    .await;
+    lost.settle().await;
+    assert!(
+        lost.fixture.fates.lock().unwrap().is_empty(),
+        "one answer isn't enough: the message can still be on its way"
+    );
+    assert!(!lost.pending());
+    assert!(!lost.folder.exists());
+    assert!(lost
+        .state
+        .store
+        .live_quick_session_scopes()
+        .unwrap()
+        .is_empty());
+    assert_eq!(lost.sends(), 1);
+
+    // No answer is kept, so the app can send the same request again.
+    assert!(matches!(
+        kept(&lost.state, "lost", &without_project("lost")),
+        RequestState::Pending
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dropped_open_leaves_a_folder_with_files_in_it() {
+    let lost = Lost::new([SendFate::NotTaken, SendFate::NotTaken]).await;
+    let file = lost.folder.join("notes.md");
+    std::fs::write(&file, b"put there by somebody").unwrap();
+    lost.settle().await;
+    assert!(!lost.pending());
+    assert_eq!(std::fs::read(&file).unwrap(), b"put there by somebody");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_open_waits_for_a_runner_that_does_not_answer() {
+    let lost = Lost::new([]).await;
+    let hour = Duration::from_secs(60 * 60);
+    assert!(tokio::time::timeout(hour, lost.settle()).await.is_err());
+    assert!(lost.pending());
+    assert!(lost.folder.is_dir());
+    assert_eq!(
+        lost.state.store.pending_quick_session_opens().unwrap(),
+        ["lost"]
+    );
+}
+
+#[tokio::test]
+async fn an_open_that_lost_its_answer_is_settled_without_another_request() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    install_session_catalog(&state, &root).await;
+    let fixture = Arc::new(Fixture {
+        lose_first_reply: true.into(),
+        fates: Mutex::new([SendFate::Taken].into()),
+        ..Default::default()
+    });
+    service(&state).fixture.set(fixture.clone()).ok().unwrap();
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let desktop = module
+        .bind_route(operator_app_authority::desktop_bind_request(
+            1110,
+            "ck-desktop",
+            "example-install",
+        ))
+        .await;
+    let (_, mut changes) = service(&state).subscribe().unwrap();
+    let opened = exchange(&mut module, desktop, &json!({}), OPEN, open(SESSION_CHAT)).await;
+    assert_eq!(
+        opened["reply"]["code"], "session_store_unavailable",
+        "{opened}"
+    );
+    let change = tokio::time::timeout(Duration::from_secs(5), changes.recv()).await;
+    assert_eq!(change.unwrap().unwrap().id, "qs_chat");
+    assert_eq!(fixture.sent.lock().unwrap().len(), 1);
+    module.shutdown().await;
+}
+
+#[test]
+fn only_a_runner_that_knows_nothing_of_a_send_proves_that_it_never_got_it() {
+    use subc_client_rs::CallError;
+    let state = |state: &str| Ok(json!({"result":{"state":state}}));
+    let refused = |code: &str| {
+        Err(CallError::Module(ErrorBody::new(
+            code,
+            "The runner's words.",
+        )))
+    };
+    for (answer, fate) in [
+        (state("active"), SendFate::Taken),
+        (state("pending"), SendFate::Taken),
+        // A turn that failed is still a turn of this chat.
+        (
+            Ok(json!({"result":{"state":"finished","reason":"error"}})),
+            SendFate::Taken,
+        ),
+        (state("not_delivered"), SendFate::NotTaken),
+        (refused("unknown_send"), SendFate::NotTaken),
+        (state("something-new"), SendFate::Unknown),
+        (refused("runner_restarting"), SendFate::Unknown),
+        (
+            Err(CallError::NotSent("route closed".into())),
+            SendFate::Unknown,
+        ),
+        (
+            Err(CallError::OutcomeUnknown("connection closed".into())),
+            SendFate::Unknown,
+        ),
+    ] {
+        let said = format!("{answer:?}");
+        assert_eq!(lost_opens::read_fate(answer), fate, "{said}");
+    }
+}

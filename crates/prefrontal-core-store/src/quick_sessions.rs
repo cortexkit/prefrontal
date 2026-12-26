@@ -4,11 +4,13 @@ use crate::fleet_status::FleetLastTurnFailure;
 use crate::local_persona::{private_persona_by_digest, LocalPersonaRow};
 use crate::{attribution, AlfonsoCoreStore, CoreStoreError};
 
+mod listing;
 mod requests;
 mod runs;
 #[cfg(test)]
 mod tests;
 mod turn_failures;
+pub use listing::{ListedSession, LiveScope};
 pub use requests::{DeleteStep, RequestState};
 pub use runs::{RecordedRun, RunPosition};
 
@@ -256,6 +258,15 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The request keys of all opens that have no outcome yet.
+    pub fn pending_quick_session_opens(&self) -> Result<Vec<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare("SELECT open_request_key FROM quick_sessions WHERE opened=0")?
+                .query_map([], |row| row.get(0))?
+                .collect()
+        })
+    }
+
     /// Freeze the plan-bearing send before dispatch, so a replay uses the same
     /// client message, selected model and plan even after a restart.
     pub fn quick_session_first_send(
@@ -343,10 +354,12 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Forget an open that started no session. Without a reply the same request
+    /// may start one later.
     pub fn abandon_quick_session_open(
         &self,
         key: &str,
-        reply_json: &str,
+        reply_json: Option<&str>,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             let tx = transaction(conn)?;
@@ -354,7 +367,9 @@ impl AlfonsoCoreStore {
                 "DELETE FROM quick_sessions WHERE open_request_key=?1 AND opened=0",
                 [key],
             )?;
-            requests::save_reply(&tx, key, reply_json)?;
+            if let Some(reply_json) = reply_json {
+                requests::save_reply(&tx, key, reply_json)?;
+            }
             tx.commit()
         })
     }
@@ -392,33 +407,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    pub fn list_quick_sessions(
-        &self,
-        project: Option<&str>,
-        before: Option<(i64, &str)>,
-        limit: u32,
-    ) -> Result<Vec<StoredSession>, CoreStoreError> {
-        let project_filter = if project.is_some() {
-            "AND project_id=?1"
-        } else {
-            "AND ?1 IS NULL"
-        };
-        let page_filter = if before.is_some() {
-            "AND (created_at_ms,id)<(?2,?3)"
-        } else {
-            "AND ?2 IS NULL AND ?3 IS NULL"
-        };
-        let (before_ms, before_id) = before.unzip();
-        self.with_read(|conn| {
-            conn.prepare_cached(&format!(
-                "{SELECT} WHERE opened=1 AND delete_step=0 {project_filter} {page_filter}
-             ORDER BY created_at_ms DESC, id DESC LIMIT ?4",
-            ))?
-            .query_map(params![project, before_ms, before_id, limit], decode)?
-            .collect()
-        })
-    }
-
     pub fn quick_session_version(&self) -> Result<i64, CoreStoreError> {
         self.with_read(|conn| {
             conn.query_row(
@@ -426,14 +414,6 @@ impl AlfonsoCoreStore {
                 [],
                 |r| r.get(0),
             )
-        })
-    }
-
-    pub fn live_quick_session_scopes(&self) -> Result<Vec<StoredSession>, CoreStoreError> {
-        self.with_read(|conn| {
-            conn.prepare_cached(&format!("{SELECT} WHERE scope_live=1 ORDER BY scope"))?
-                .query_map([], decode)?
-                .collect()
         })
     }
 

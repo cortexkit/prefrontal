@@ -108,7 +108,7 @@ impl Service {
             .expect("quick session activity poisoned")
     }
 
-    pub(super) fn add_activity(&self, value: &mut Value, row: &StoredSession) {
+    pub(super) fn add_activity(&self, value: &mut Value, row: &ListedSession) {
         if let Some(working) = self.working().get(&row.id) {
             value["activity"] = json!(if *working { "working" } else { "idle" });
         }
@@ -117,21 +117,6 @@ impl Service {
         }
         if let Some(failure) = &row.last_turn_failed {
             value["last_turn_failed"] = json!(failure);
-        }
-    }
-
-    /// Add the current activity and outcome to an open reply, including a replay
-    /// of an already saved reply that predates those changes.
-    pub(super) fn add_opened_activity(&self, value: &mut Value) {
-        let Some(id) = value["id"].as_str() else {
-            return;
-        };
-        match self.store.quick_session(id) {
-            Ok(Some(row)) => self.add_activity(value, &row),
-            Ok(None) => {}
-            Err(error) => {
-                tracing::warn!(%error, "could not read an opened quick session's activity");
-            }
         }
     }
 }

@@ -1,5 +1,8 @@
 use super::*;
+use futures_util::stream;
 use prefrontal_base::persona::manifest::PersonaCapability;
+
+const CATALOGS_AT_ONCE: usize = 4;
 
 /// Compose only the persona's direct tools, without a saved agent configuration
 /// or the additional capabilities that a registered head agent receives.
@@ -28,17 +31,26 @@ pub async fn compose_persona_direct_tools<P: PreflightPort>(
         );
     }
     let selection = inventory.head_selection(&lists, &[])?;
-    let mut items = Vec::new();
+    let mut reads = Vec::new();
     for (module, provider) in providers {
         let (_, names) = provider.select_capabilities(&selection);
         if names.is_empty() {
             continue;
         }
         let item = provider.request(&names, &names)?;
-        match provider
-            .fetch_selected(preflighter, root, &item, &names)
-            .await
-        {
+        reads.push(async move {
+            let answer = provider
+                .fetch_selected(preflighter, root, &item, &names)
+                .await;
+            (module, item, answer)
+        });
+    }
+    // The providers don't depend on each other, and the first message waits for
+    // all of them. The plan keeps their order whoever answers first.
+    let mut answers = stream::iter(reads).buffered(CATALOGS_AT_ONCE);
+    let mut items = Vec::new();
+    while let Some((module, item, answer)) = answers.next().await {
+        match answer {
             Ok(manifest) => items.push(ToolItem {
                 item,
                 tools: manifest.tools,

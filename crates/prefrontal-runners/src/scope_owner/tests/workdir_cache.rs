@@ -259,3 +259,77 @@ async fn ended_scopes_are_evicted_from_the_live_set_and_on_apply_end() {
     owner.decorate_set(&mut []).await.unwrap();
     assert_eq!(owner.scope_metadata_cache.lock().await.len(), 0);
 }
+
+/// A projects provider that takes a second for each folder and names the
+/// project after it.
+#[derive(Default)]
+struct SlowProjects {
+    now: std::sync::atomic::AtomicUsize,
+    most: std::sync::atomic::AtomicUsize,
+}
+
+impl crate::projects_consumer::ProjectsConsumer for SlowProjects {
+    fn resolve<'a>(
+        &'a self,
+        path: &'a str,
+    ) -> std::pin::Pin<
+        Box<
+            dyn std::future::Future<
+                    Output = Option<crate::projects_consumer::ProjectsResolveResult>,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async move {
+            let now = self.now.fetch_add(1, Ordering::SeqCst) + 1;
+            self.most.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            self.now.fetch_sub(1, Ordering::SeqCst);
+            let folder = std::path::Path::new(path).file_name().unwrap();
+            Some(crate::projects_consumer::ProjectsResolveResult {
+                project_id: format!("project-{}", folder.to_str().unwrap()),
+                via: Some("registered".into()),
+                workspace_id: None,
+                workspace_root: None,
+                generation: None,
+                implicit: None,
+            })
+        })
+    }
+
+    fn is_connected(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn unknown_folders_are_looked_up_eight_at_a_time_and_each_scope_gets_its_own() {
+    let fixture = Fixture::new("folders-side-by-side");
+    for index in 0..10 {
+        let id = format!("head-{index}");
+        let session = format!("session-{index}");
+        let folder = fixture.scratch.path().join(&id);
+        std::fs::create_dir(&folder).unwrap();
+        fixture.add_head(&id, "pi", &session);
+        let address = json!({"v":1,"route":"pi_plugin","session":session,"registration_id":"registration",
+            "project_root":folder,"connection_epoch":1,"generation":1});
+        fixture.sql(
+            "UPDATE agent SET residence_address_json=?1 WHERE agent_id=?2",
+            &[&address.to_string(), &id],
+        );
+    }
+    let projects = Arc::new(SlowProjects::default());
+    let shared = crate::projects_consumer::SharedProjectsConsumer::new(projects.clone());
+    let owner =
+        owner(&fixture, &Arc::new(MetadataPort::default())).with_scope_workdir(true, shared);
+    let mut records = owner.read_set(1_000).unwrap();
+    assert_eq!(records.len(), 10);
+    owner.decorate_set(&mut records).await.unwrap();
+    for record in &records {
+        let head = record.attributes.agent_id.as_deref().unwrap();
+        assert_eq!(record.project_id, Some(format!("project-{head}")));
+        let workdir = std::path::Path::new(record.workdir.as_deref().unwrap());
+        assert_eq!(workdir.file_name().unwrap(), head);
+    }
+    assert_eq!(projects.most.load(Ordering::SeqCst), 8);
+}

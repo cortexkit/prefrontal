@@ -26,11 +26,15 @@ struct Fixture {
     cleanup: Mutex<Vec<&'static str>>,
     erase_samples: Mutex<std::collections::VecDeque<EraseSample>>,
     lose_first_reply: std::sync::atomic::AtomicBool,
+    /// What the runner says became of the first send, one for each time it's asked.
+    fates: Mutex<std::collections::VecDeque<SendFate>>,
     /// Every `session.refresh` that reached the runner.
     changes: Mutex<Vec<Value>>,
     /// What the runner answers to the next ones, instead of taking them.
     change_answers: Mutex<std::collections::VecDeque<Result<Value, subc_client_rs::CallError>>>,
     picked_unavailable: std::sync::atomic::AtomicBool,
+    /// Both tool providers answer for their selected tools only once both are asked.
+    asked_together: Option<tokio::sync::Barrier>,
     reject_backup: bool,
     omit_editor: bool,
     omit_keep: bool,
@@ -127,6 +131,13 @@ impl PreflightPort for &Fixture {
                 _ => panic!("unexpected provider {module}"),
             };
             let selected = request["params"]["tools"].as_array();
+            let together = self.asked_together.as_ref();
+            if let Some(both) = together.filter(|_| selected.is_some() && module != CONTEXT) {
+                both.wait().await;
+                if module == EDITOR {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
             let tools: Vec<_> = tools
                 .iter()
                 .filter(|(name, _)| selected.is_none_or(|names| names.contains(&json!(name))))
@@ -518,6 +529,18 @@ impl SessionPort for Fixture {
         Ok(json!({"result":{"run_id":"run-example"}}))
     }
 
+    async fn first_send_fate(&self, _: &StoredSession, send_id: &str) -> SendFate {
+        assert_eq!(
+            self.sent.lock().unwrap().last().unwrap()["send_id"],
+            send_id
+        );
+        self.fates
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(SendFate::Unknown)
+    }
+
     async fn release_runner(&self, _: &StoredSession) -> Result<(), ErrorBody> {
         self.cleanup.lock().unwrap().push("session.release");
         Ok(())
@@ -593,7 +616,9 @@ const SESSION_WEB: &str = "@cortexkit/persona-session-code-web";
 const ALFONSO: &str = "@example/persona-alfonso";
 
 mod activity;
+mod catalogs;
 mod model;
+mod opens;
 mod private_slots;
 mod turn_failures;
 mod workspaces;

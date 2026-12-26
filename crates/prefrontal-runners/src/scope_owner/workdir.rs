@@ -1,6 +1,11 @@
 //! Descriptive scope location metadata, never an admission or ownership input.
 use super::*;
+use futures_util::{stream, StreamExt, TryStreamExt};
 use prefrontal_core::manager::store::ManagerTaskStore;
+
+/// How many scopes are located at once. A lookup can wait for the daemon and for the
+/// projects provider, and a start waits for all lookups before it's ready.
+const LOOKUPS_AT_ONCE: usize = 8;
 
 #[derive(Default)]
 pub(super) struct ScopeMetadataCache {
@@ -354,7 +359,10 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
             return Ok(false);
         }
         if let Some(projects) = &self.projects_consumer {
-            let source = if !std::path::Path::new(&workdir).exists() {
+            // A folder on a slow volume must not hold up the other lookups.
+            let folder = std::path::PathBuf::from(&workdir);
+            let exists = tokio::task::spawn_blocking(move || folder.exists());
+            let source = if !exists.await.unwrap_or(false) {
                 row.task_id
                     .map(|task| self.store.get_task(&task))
                     .transpose()
@@ -471,7 +479,6 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         &self,
         set: &mut [ScopeRecord],
     ) -> Result<Vec<(String, u64)>, ScopeCallError> {
-        let mut repairs = Vec::new();
         // A quick chat's record comes with its folder and project. Neither the
         // session rows nor an agent know them, so looking there would lose both.
         let quick: HashSet<String> = self
@@ -481,32 +488,59 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
             .into_iter()
             .map(|row| row.scope)
             .collect();
+        let mut sessions = Vec::new();
         for record in set.iter_mut().filter(|record| {
             matches!(record.kind, ScopeKind::Head | ScopeKind::Worker)
                 && !quick.contains(&record.scope_ref)
         }) {
             self.widen_runner_carrier(record)?;
-            if self.decorate_scope(record, None).await? {
-                repairs.push((record.scope_ref.clone(), record.scope_epoch));
-            }
+            sessions.push((record, None));
         }
-        for index in 0..set.len() {
-            if !inherits_head_folder(&set[index]) {
-                continue;
-            }
-            let parent = set[index]
-                .parent
-                .as_ref()
-                .and_then(|parent| {
-                    set.iter().find(|record| {
-                        record.scope_ref == parent.scope_ref
-                            && record.scope_epoch == parent.scope_epoch
+        let repairs = self.decorate_each(sessions).await?;
+        // These take over what their heads just got, so they come second.
+        let parents: Vec<Option<ScopeRecord>> = set
+            .iter()
+            .map(|record| {
+                let parent = record.parent.as_ref()?;
+                if !inherits_head_folder(record) {
+                    return None;
+                }
+                set.iter()
+                    .find(|candidate| {
+                        candidate.scope_ref == parent.scope_ref
+                            && candidate.scope_epoch == parent.scope_epoch
                     })
-                })
-                .cloned();
-            self.decorate_scope(&mut set[index], parent.as_ref())
-                .await?;
-        }
+                    .cloned()
+            })
+            .collect();
+        let inheriting = set
+            .iter_mut()
+            .zip(parents)
+            .filter(|(record, _)| inherits_head_folder(record))
+            .collect();
+        self.decorate_each(inheriting).await?;
         Ok(repairs)
+    }
+
+    /// Locate several scopes, each with the parent it may inherit from. The scopes
+    /// that need a new epoch come back in the order of `records`.
+    async fn decorate_each(
+        &self,
+        records: Vec<(&mut ScopeRecord, Option<ScopeRecord>)>,
+    ) -> Result<Vec<(String, u64)>, ScopeCallError> {
+        let mut lookups = Vec::with_capacity(records.len());
+        for (record, parent) in records {
+            lookups.push(async move {
+                let repair = self.decorate_scope(record, parent.as_ref()).await?;
+                Ok::<_, ScopeCallError>(
+                    repair.then(|| (record.scope_ref.clone(), record.scope_epoch)),
+                )
+            });
+        }
+        let repairs: Vec<Option<(String, u64)>> = stream::iter(lookups)
+            .buffered(LOOKUPS_AT_ONCE)
+            .try_collect()
+            .await?;
+        Ok(repairs.into_iter().flatten().collect())
     }
 }

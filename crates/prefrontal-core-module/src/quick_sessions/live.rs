@@ -16,7 +16,7 @@ use prefrontal_base::{
     inbox::runner_head::{verdict, Verdict},
     llm_runner_consumer::session_retention,
     outbound_scope::{core_scope_selector, open_core_route_scoped_raw},
-    runner_head::declared_groups,
+    runner_head::{declared_groups, declares_group},
     scope_owner::{
         quick_sessions::quick_session_scope, scope_set_changed, wait_next_sync_pass,
         wait_scope_held, SCOPE_SYNC_WAIT,
@@ -269,6 +269,19 @@ impl QuickRuntime<'_> {
         }
     }
 
+    async fn describe_runner(&self, row: &StoredSession) -> Result<Value, ErrorBody> {
+        self.call(
+            row,
+            &row.runner,
+            json!({"method":"role.describe","params":{}}),
+            false,
+            false,
+        )
+        .await
+        .map(|answer| answer.get("result").cloned().unwrap_or(answer))
+        .map_err(|_| refusal("host_unavailable"))
+    }
+
     async fn project_folder(
         &self,
         project_id: &str,
@@ -380,17 +393,7 @@ impl SessionPort for QuickRuntime<'_> {
             .daemon_catalog_modules()
             .await
             .map_err(|_| refusal("host_unavailable"))?;
-        let describe = self
-            .call(
-                row,
-                &row.runner,
-                json!({"method":"role.describe","params":{}}),
-                false,
-                false,
-            )
-            .await
-            .map_err(|_| refusal("host_unavailable"))?;
-        let describe = describe.get("result").unwrap_or(&describe);
+        let describe = &self.describe_runner(row).await?;
         if !admission::describe_advertises_plans(describe) || !session_retention::declared(describe)
         {
             tracing::warn!(
@@ -477,6 +480,29 @@ impl SessionPort for QuickRuntime<'_> {
             }
             _ => Err(FirstSendError::Uncertain),
         }
+    }
+
+    async fn first_send_fate(&self, row: &StoredSession, send_id: &str) -> SendFate {
+        use cortexkit_role_llm_runner::{capabilities::SEND_STATUS, ops::SESSION_SEND_STATUS};
+        // Any other runner tells it only in answer to the same send again, which
+        // would start a chat that nobody waits for any more.
+        let answers = self
+            .describe_runner(row)
+            .await
+            .is_ok_and(|describe| declares_group(&describe, SEND_STATUS));
+        if !answers {
+            return SendFate::Unknown;
+        }
+        lost_opens::read_fate(
+            self.call(
+                row,
+                &row.runner,
+                json!({"method":SESSION_SEND_STATUS,"params":{"send_id":send_id}}),
+                true,
+                false,
+            )
+            .await,
+        )
     }
 
     async fn change(&self, row: &StoredSession, params: Value) -> Result<(), ChangeError> {

@@ -115,10 +115,7 @@ fn unfinished_delete_keeps_its_runner_release_checkpoint_after_restart() {
     store
         .begin_quick_session_delete("delete-1", &row.id)
         .unwrap();
-    assert_eq!(
-        store.list_quick_sessions(None, None, 2).unwrap(),
-        [row.clone()]
-    );
+    assert!(store.listed_quick_session(&row.id).unwrap().is_some());
     store
         .mark_quick_session_runner_released("delete-1", &row.id, "{}")
         .unwrap();
@@ -133,6 +130,7 @@ fn unfinished_delete_keeps_its_runner_release_checkpoint_after_restart() {
         .list_quick_sessions(None, None, 2)
         .unwrap()
         .is_empty());
+    assert_eq!(reopened.listed_quick_session(&row.id).unwrap(), None);
     assert_eq!(reopened.quick_session(&row.id).unwrap(), Some(row));
 }
 

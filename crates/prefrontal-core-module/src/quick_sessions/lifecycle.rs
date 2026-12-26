@@ -42,11 +42,7 @@ impl Service {
         let sessions = rows
             .iter()
             .take(limit as usize)
-            .map(|row| {
-                let mut value = session_value(row, &computer);
-                self.add_activity(&mut value, row);
-                value
-            })
+            .map(|row| self.listed_value(row, &computer))
             .collect::<Vec<_>>();
         let mut reply = json!({"sessions":sessions});
         if rows.len() > limit as usize {
@@ -55,6 +51,22 @@ impl Service {
             reply["next_cursor"] = json!(URL_SAFE_NO_PAD.encode(cursor.to_string()));
         }
         Ok(reply)
+    }
+
+    /// The session as a list shows it, for the answers that name one session.
+    pub(super) fn listed(&self, id: &str, port: &dyn SessionPort) -> Reply {
+        let row = self
+            .store
+            .listed_quick_session(id)
+            .map_err(store_error)?
+            .ok_or_else(|| refusal("session_unknown"))?;
+        Ok(self.listed_value(&row, &port.computer(&self.store)?))
+    }
+
+    fn listed_value(&self, row: &ListedSession, computer: &Value) -> Value {
+        let mut value = session_value(row, computer);
+        self.add_activity(&mut value, row);
+        value
     }
 
     pub(super) async fn delete(&self, params: Value, port: &dyn SessionPort) -> Reply {
@@ -171,15 +183,20 @@ async fn retry_delete<F: std::future::Future<Output = Result<(), ErrorBody>>>(
     }
 }
 
-pub(crate) fn resume_deletes(state: &CoreState) {
+/// Go on with the opens and deletions that the last process left without an outcome.
+pub(crate) fn resume_unfinished(state: &CoreState) {
     state
         ._background_tasks
-        .quick_session_delete_recovery
+        .quick_session_recovery
         .get_or_init(|| {
             let service = Arc::clone(service(state));
             let manager = state.manager.clone();
             tokio::spawn(async move {
-                let pending = match service.store.pending_quick_session_deletes() {
+                let pending = service
+                    .store
+                    .pending_quick_session_opens()
+                    .and_then(|opens| Ok((opens, service.store.pending_quick_session_deletes()?)));
+                let (opens, deletes) = match pending {
                     Ok(pending) => pending,
                     Err(error) => {
                         store_error(error);
@@ -187,7 +204,14 @@ pub(crate) fn resume_deletes(state: &CoreState) {
                     }
                 };
                 let mut tasks = tokio::task::JoinSet::new();
-                for (key, id, step) in pending {
+                for key in opens {
+                    let service = Arc::clone(&service);
+                    let manager = manager.clone();
+                    tasks.spawn(async move {
+                        service.settle_open(&key, &QuickRuntime(&manager)).await;
+                    });
+                }
+                for (key, id, step) in deletes {
                     let service = Arc::clone(&service);
                     let manager = manager.clone();
                     tasks.spawn(async move {

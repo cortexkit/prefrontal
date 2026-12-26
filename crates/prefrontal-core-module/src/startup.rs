@@ -5,7 +5,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct BackgroundTasks {
     pub(crate) quick_sessions: OnceLock<Arc<crate::app_operation::quick_sessions::Service>>,
-    pub(crate) quick_session_delete_recovery: OnceLock<tokio::task::JoinHandle<()>>,
+    pub(crate) quick_session_recovery: OnceLock<tokio::task::JoinHandle<()>>,
     #[cfg(test)]
     pub(crate) project_removal_fixture:
         OnceLock<Arc<dyn crate::app_operation::project_removal::ReviewPort>>,
@@ -37,7 +37,7 @@ impl BackgroundTasks {
             .chain(self.waiting_review_indexes.get())
             .chain(self.room_unread_index.get())
             .chain(self.sidekick_journal_retention_indexes.get())
-            .chain(self.quick_session_delete_recovery.get())
+            .chain(self.quick_session_recovery.get())
         {
             handle.abort();
         }

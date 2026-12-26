@@ -123,7 +123,7 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     let conn = Connection::open(&path).unwrap();
     assert_eq!(
         recorded_versions(&conn).unwrap().get("quick_sessions"),
-        Some(&5)
+        Some(&6)
     );
     assert_eq!(rows(&conn), before);
     assert_eq!(objects(&conn), before_objects);
@@ -147,6 +147,53 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
         .next()
         .unwrap()
         .is_none());
+}
+
+#[test]
+fn quick_session_migration_leaves_only_the_id_in_the_receipt_of_an_open() {
+    let scratch = ScratchDir::new("quick-session-receipts-migration");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    let refused = r#"{"Err":{"code":"model_unavailable","message":"Not offered."}}"#;
+    let deleted = r#"{"Ok":{"deleted":true}}"#;
+    let conn = Connection::open(&path).unwrap();
+    for (key, method, reply) in [
+        (
+            "opened",
+            "session.open",
+            Some(
+                r#"{"Ok":{"session":{"id":"qs_one","title":"What a person wrote","folder":"/folder"}}}"#,
+            ),
+        ),
+        ("pending", "session.open", None),
+        ("refused", "session.open", Some(refused)),
+        ("deleted", "session.delete", Some(deleted)),
+    ] {
+        conn.execute(
+            "INSERT INTO quick_session_requests VALUES (?1,?2,'fingerprint',?3)",
+            params![key, method, reply],
+        )
+        .unwrap();
+    }
+    drop(conn);
+
+    production_open(&path);
+    let conn = Connection::open(&path).unwrap();
+    let reply = |key: &str| -> Option<String> {
+        conn.query_row(
+            "SELECT reply_json FROM quick_session_requests WHERE request_key=?1",
+            [key],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        reply("opened").as_deref(),
+        Some(r#"{"Ok":{"id":"qs_one"}}"#)
+    );
+    assert_eq!(reply("pending"), None);
+    assert_eq!(reply("refused").as_deref(), Some(refused));
+    assert_eq!(reply("deleted").as_deref(), Some(deleted));
 }
 
 #[test]
@@ -1129,6 +1176,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("quick_sessions", 3),
             ("quick_sessions", 4),
             ("quick_sessions", 5),
+            ("quick_sessions", 6),
             ("room_hub", 20),
             ("runner_head", 28),
             ("runner_head_restart_prompt", 1),

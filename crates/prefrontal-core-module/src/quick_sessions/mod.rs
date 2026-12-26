@@ -7,7 +7,7 @@ use std::{
 use prefrontal_base::{catalog_consumer::CatalogConsumer, llm_runner_consumer::session_retention};
 use prefrontal_base::{persona::quick_session, runner_head::ModelRef};
 use prefrontal_core_store::{
-    quick_sessions::{DeleteStep, RequestState, SessionChange, StoredSession},
+    quick_sessions::{DeleteStep, ListedSession, RequestState, SessionChange, StoredSession},
     AlfonsoCoreStore, CoreStoreError,
 };
 use serde::Deserialize;
@@ -22,6 +22,7 @@ use crate::{error_body_outcome, operator_app_authority, result_outcome, CoreStat
 
 mod activity;
 pub(super) mod live;
+mod lost_opens;
 mod model;
 mod own_folder;
 mod personas;
@@ -31,6 +32,7 @@ mod text;
 mod turn_failures;
 mod watch;
 use live::QuickRuntime;
+use lost_opens::SendFate;
 pub(crate) use text::{check_runner_grant, serve_catalog};
 
 const OPEN: &str = "session.open";
@@ -122,9 +124,21 @@ pub(super) async fn serve(
                 #[cfg(test)]
                 let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
                 if opening {
-                    quick
+                    let key = params["request_key"].as_str().map(str::to_owned);
+                    let reply = quick
                         .open(params, port, manager.persona.catalog_consumer())
-                        .await
+                        .await;
+                    // After most refusals nothing is pending, and this ends at once.
+                    if let Some(key) = key.filter(|_| reply.is_err()) {
+                        tokio::spawn(async move {
+                            let live = QuickRuntime(&manager);
+                            let port: &dyn SessionPort = &live;
+                            #[cfg(test)]
+                            let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
+                            quick.settle_open(&key, port).await;
+                        });
+                    }
+                    reply
                 } else {
                     let id = params["id"].as_str().map(str::to_owned);
                     let reply = quick.delete(params, port).await;
@@ -295,11 +309,17 @@ impl Service {
         port: &dyn SessionPort,
         catalog: Option<&CatalogConsumer>,
     ) -> Reply {
-        let mut reply = self.open_once(params, port, catalog).await?;
-        self.add_opened_activity(&mut reply["session"]);
-        Ok(reply)
+        let receipt = self.open_once(params, port, catalog).await?;
+        let id = receipt["id"]
+            .as_str()
+            .ok_or_else(|| refusal("session_store_unavailable"))?;
+        Ok(json!({"session": self.listed(id, port)?}))
     }
 
+    /// Open the session once and answer with its receipt. The receipt is kept
+    /// for good, so that a repeated request never opens a second session. It
+    /// names the session and says nothing else of it: the rest changes, and has
+    /// to go when the person deletes the session.
     async fn open_once(
         &self,
         params: Value,
@@ -350,7 +370,6 @@ impl Service {
             }
         };
         own_folder::create(&self.store, &row)?;
-        let computer = port.computer(&self.store)?;
         let send = match self
             .store
             .saved_quick_session_first_send(&row.id)
@@ -371,12 +390,7 @@ impl Service {
                 serde_json::from_str(&frozen).map_err(|_| refusal("session_store_unavailable"))?
             }
         };
-        row.context_provider = Some(
-            send["plan"]["compaction_item"]["provider"]
-                .as_str()
-                .ok_or_else(|| refusal("persona_unavailable"))?
-                .into(),
-        );
+        row.context_provider = Some(context_provider(&send)?);
         let plan_id = self.describe_plan(&row, &send, port.now_ms())?;
         let mut result = port.send(&row, send.clone()).await;
         if matches!(result, Err(FirstSendError::BackupUnsupported)) {
@@ -390,27 +404,37 @@ impl Service {
             }
         }
         match result {
-            Ok(_) => {
-                if let Some(plan_id) = plan_id {
-                    self.store
-                        .mark_session_description_applied(&row.scope, &plan_id, port.now_ms())
-                        .map_err(store_error)?;
-                }
-            }
+            Ok(_) => self.finish_open(&key, &row, plan_id, port),
             // A refusal is final; a lost reply instead keeps the exact request
             // for the next open to replay with the same runner send id.
-            Err(FirstSendError::Refused(error)) => return self.abandon_open(&key, &row, error),
+            // Without one, `settle_open` asks the runner about that id.
+            Err(FirstSendError::Refused(error)) => self.abandon_open(&key, &row, error),
             Err(FirstSendError::BackupUnsupported) => {
-                return self.abandon_open(&key, &row, refusal("host_unavailable"))
+                self.abandon_open(&key, &row, refusal("host_unavailable"))
             }
-            Err(FirstSendError::Uncertain) => return Err(refusal("session_store_unavailable")),
+            Err(FirstSendError::Uncertain) => Err(refusal("session_store_unavailable")),
         }
-        let reply = Ok(json!({"session": session_value(&row, &computer)}));
+    }
+
+    /// Put the session whose first message the runner took in the list.
+    fn finish_open(
+        &self,
+        key: &str,
+        row: &StoredSession,
+        plan_id: Option<String>,
+        port: &dyn SessionPort,
+    ) -> Reply {
+        if let Some(plan_id) = plan_id {
+            self.store
+                .mark_session_description_applied(&row.scope, &plan_id, port.now_ms())
+                .map_err(store_error)?;
+        }
+        let receipt = Ok(json!({"id": row.id}));
         self.changed(&row.id, false, || {
             self.store
-                .finish_quick_session_open(&key, &row, &encoded_reply(&reply), port.now_ms())
+                .finish_quick_session_open(key, row, &encoded_reply(&receipt), port.now_ms())
         })?;
-        reply
+        receipt
     }
 
     /// Write down what the plan in the first send says about the session, before
@@ -440,18 +464,28 @@ impl Service {
     fn abandon_open(&self, key: &str, row: &StoredSession, error: ErrorBody) -> Reply {
         own_folder::remove(&self.store, row)?;
         let reply = Err(error);
+        self.forget_open(key, row, Some(&encoded_reply(&reply)))?;
+        reply
+    }
+
+    fn forget_open(
+        &self,
+        key: &str,
+        row: &StoredSession,
+        reply: Option<&str>,
+    ) -> Result<(), ErrorBody> {
         {
             let _guard = self
                 .mutation
                 .lock()
                 .expect("quick session publication lock poisoned");
             self.store
-                .abandon_quick_session_open(key, &encoded_reply(&reply))
+                .abandon_quick_session_open(key, reply)
                 .map_err(store_error)?;
             self.working().remove(&row.id);
         }
         prefrontal_base::scope_owner::scope_set_changed();
-        reply
+        Ok(())
     }
 
     pub(in crate::app_operation) fn changed(
@@ -542,6 +576,8 @@ trait SessionPort: Send + Sync {
     /// Send the open session's runner another plan for its next message.
     async fn change(&self, row: &StoredSession, params: Value) -> Result<(), model::ChangeError>;
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
+    /// What became of the first send `send_id`. Asking never starts anything.
+    async fn first_send_fate(&self, row: &StoredSession, send_id: &str) -> SendFate;
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn release_scope(&self) -> Result<(), ErrorBody>;
@@ -583,19 +619,38 @@ fn first_send(row: &StoredSession, message: &Message, plan: Value) -> Value {
     params
 }
 
+/// The module that the plan in a first send names for the chat's context.
+fn context_provider(send: &Value) -> Result<String, ErrorBody> {
+    send["plan"]["compaction_item"]["provider"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| refusal("persona_unavailable"))
+}
+
 /// The stored model in the same shape `agent.hire` takes and returns:
 /// `{provider, model, variant?, service_tier?}`. The store holds the
 /// validated parts; unknown tier spellings fall back to no tier, which runs
 /// as standard.
 pub(super) fn row_model(row: &StoredSession) -> ModelRef {
+    stored_model(
+        &row.model_provider,
+        &row.model_id,
+        row.model_variant.as_deref(),
+        row.model_service_tier.as_deref(),
+    )
+}
+
+fn stored_model(
+    provider: &str,
+    model: &str,
+    variant: Option<&str>,
+    tier: Option<&str>,
+) -> ModelRef {
     ModelRef {
-        provider: row.model_provider.clone(),
-        model: row.model_id.clone(),
-        variant: row.model_variant.clone(),
-        service_tier: row
-            .model_service_tier
-            .as_deref()
-            .and_then(|tier| serde_json::from_value(json!(tier)).ok()),
+        provider: provider.into(),
+        model: model.into(),
+        variant: variant.map(str::to_owned),
+        service_tier: tier.and_then(|tier| serde_json::from_value(json!(tier)).ok()),
     }
 }
 
@@ -610,11 +665,17 @@ fn stored_tier(model: &ModelRef) -> Option<String> {
     })
 }
 
-fn session_value(row: &StoredSession, computer: &Value) -> Value {
+fn session_value(row: &ListedSession, computer: &Value) -> Value {
+    let model = stored_model(
+        &row.model_provider,
+        &row.model_id,
+        row.model_variant.as_deref(),
+        row.model_service_tier.as_deref(),
+    );
     let mut value = json!({
         "id": row.id, "folder": row.folder, "persona": row.persona,
         "persona_version": row.persona_version, "persona_incarnation": row.persona_incarnation,
-        "model": serde_json::to_value(row_model(row)).expect("quick session model serializes"),
+        "model": serde_json::to_value(model).expect("quick session model serializes"),
         "runner": row.runner, "harness": row.harness, "session": row.session,
         "computer": computer, "created_at_ms": row.created_at_ms,
         "open_request_key": row.open_request_key,
@@ -633,6 +694,6 @@ fn session_value(row: &StoredSession, computer: &Value) -> Value {
 
 mod lifecycle;
 pub(in crate::app_operation) use lifecycle::cleanup_after_removal;
-pub(crate) use lifecycle::resume_deletes;
+pub(crate) use lifecycle::resume_unfinished;
 #[cfg(test)]
 mod tests;

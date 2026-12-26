@@ -1,5 +1,5 @@
 use super::*;
-use prefrontal_core_store::quick_sessions::StoredSession;
+use prefrontal_core_store::quick_sessions::{LiveScope, StoredSession};
 
 /// A quick chat keeps one scope from its start to its deletion, so its epoch never rises.
 pub(super) const SCOPE_EPOCH: u64 = 1;
@@ -11,9 +11,18 @@ pub(super) const SCOPE_EPOCH: u64 = 1;
 /// without one and no other row knows it. Deleting a chat retires its scope
 /// reference permanently.
 pub fn quick_session_scope(row: &StoredSession) -> ScopeRecord {
+    scope_record(LiveScope {
+        scope: row.scope.clone(),
+        project_id: row.project_id.clone(),
+        folder: row.folder.clone(),
+        runner: row.runner.clone(),
+    })
+}
+
+fn scope_record(row: LiveScope) -> ScopeRecord {
     ScopeRecord::new(&row.scope, SCOPE_EPOCH, ScopeKind::Head)
-        .with_project_id(row.project_id.clone())
-        .with_workdir(Some(row.folder.clone()))
+        .with_project_id(row.project_id)
+        .with_workdir(Some(row.folder))
         .with_carriers(scope_carriers_with_runner(
             SessionScopeKind::Worker,
             ScopeHarness::Broca,
@@ -31,7 +40,7 @@ pub(super) fn add_records<P: ScopeSyncPort>(
             .store
             .live_quick_session_scopes()
             .map_err(|error| error.to_string())?;
-        set.extend(rows.iter().map(quick_session_scope));
+        set.extend(rows.into_iter().map(scope_record));
     }
     Ok(())
 }
