@@ -106,6 +106,21 @@ fn bun_test_name(raw: &str) -> String {
     raw[..end.unwrap_or(raw.len())].trim().to_string()
 }
 
+/// Python's `unittest -v` prints `test_name (module.Class.test_name)`, and before Python
+/// 3.11 `test_name (module.Class)`. Give the qualified name, so that `Class.test_name`
+/// and the bare name both match it.
+fn unittest_test_name(raw: &str) -> Option<String> {
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(\w+) \((\w+(?:\.\w+)+)\)$").expect("valid pattern"));
+    let found = NAME.captures(raw.trim())?;
+    let (name, owner) = (&found[1], &found[2]);
+    Some(if owner.ends_with(&format!(".{name}")) {
+        owner.to_owned()
+    } else {
+        format!("{owner}.{name}")
+    })
+}
+
 fn runner_test_name(raw: &str) -> String {
     // Nextest prefixes the name with a bracketed duration and the binary name.
     let raw = raw.trim();
@@ -343,10 +358,15 @@ fn named_test_line(raw_line: &str) -> Option<(String, bool, &'static str)> {
         .or_else(|| line.split_once(" --- "))
     {
         let status = status.split_whitespace().next().unwrap_or("");
-        let failed = status.eq_ignore_ascii_case("fail") || status.eq_ignore_ascii_case("failed");
+        let unittest = unittest_test_name(name);
+        let failed = status.eq_ignore_ascii_case("fail")
+            || status.eq_ignore_ascii_case("failed")
+            || (unittest.is_some() && status == "ERROR");
         (failed || status.eq_ignore_ascii_case("ok")).then(|| {
             (
-                runner_test_name(name.strip_prefix("test ").unwrap_or(name)),
+                unittest.unwrap_or_else(|| {
+                    runner_test_name(name.strip_prefix("test ").unwrap_or(name))
+                }),
                 failed,
                 SUFFIX_STATUS,
             )
@@ -727,6 +747,27 @@ mod tests {
             assert!(named_test_lines(summary).names.is_empty(), "{summary}");
             assert!(!expected_test_failed(summary, bare), "{summary}");
         }
+    }
+
+    #[test]
+    fn python_unittest_lines_name_failed_tests() {
+        for output in [
+            "test_kept (__main__.GateTests.test_kept) ... FAIL",
+            "test_kept (__main__.GateTests) ... FAIL",
+            "test_kept (tests.gate.GateTests.test_kept) ... ERROR",
+        ] {
+            for expected in ["GateTests.test_kept", "test_kept"] {
+                assert!(expected_test_failed(output, expected), "{output}");
+            }
+            assert!(!expected_test_failed(output, "OtherTests.test_kept"));
+            assert!(!expected_test_failed(output, "GateTests.test_other"));
+        }
+        let passed = "test_kept (__main__.GateTests.test_kept) ... ok";
+        assert!(!expected_test_failed(passed, "GateTests.test_kept"));
+        assert_eq!(
+            named_test_lines(passed).names,
+            [("__main__.GateTests.test_kept".to_owned(), false)]
+        );
     }
 
     #[test]
