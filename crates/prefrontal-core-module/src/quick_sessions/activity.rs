@@ -12,7 +12,7 @@ use prefrontal_base::{
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
 use prefrontal_core_store::quick_sessions::RunPosition;
 
-use super::turn_failures::{TurnReadPort, TurnReads};
+use super::turn_failures::{TurnEnd, TurnReadPort, TurnReads};
 
 struct Listener {
     service: Arc<Service>,
@@ -65,10 +65,10 @@ impl Service {
             RunChange::Ended => Some(false),
             RunChange::Lost => None,
         };
-        // Lost events only take back what the row shows. Nothing shown, nothing changes.
-        if working.is_none() && !self.working().contains_key(&id) {
-            return Ok(());
-        }
+        // Lost events only take back what the row shows. With nothing shown there
+        // is no change to tell, but a start from before the loss must still come
+        // too late, so the row's position moves on in any case.
+        let shown = working.is_some() || self.working().contains_key(&id);
         let position = RunPosition {
             epoch: &activity.epoch,
             seq,
@@ -78,6 +78,7 @@ impl Service {
             &activity.session_ref,
             position,
             working.is_some(),
+            shown,
         )?
         else {
             return Ok(());
@@ -139,7 +140,8 @@ impl RunActivityListener for Listener {
     fn run_changed(&self, activity: &RunActivity, at_ms: i64) {
         if let Err(error) = self.service.apply_run(activity, at_ms, |id| {
             if let Some(turns) = &self.turns {
-                turns.enqueue(&self.service, id, at_ms);
+                let run_id = activity.run_id.clone();
+                turns.enqueue(&self.service, id, TurnEnd { run_id, at_ms });
             }
         }) {
             tracing::warn!(%error, "could not record a quick session's run");

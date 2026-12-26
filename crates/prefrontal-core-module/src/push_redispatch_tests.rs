@@ -1075,6 +1075,126 @@ async fn a_pending_elicitation_is_retried_until_it_settles() {
     assert_eq!(due_at(&rig, i64::MAX), 0);
 }
 
+fn record_card(rig: &Rig, purpose: &str, round: u32, now: i64) -> crate::session_notice::Notice {
+    let fields = match purpose {
+        "settled" => json!({"outcome":"answered"}),
+        _ => json!({"card_kind":"config_plan","subject":"Grace in project CortexKit"}),
+    };
+    let notice = crate::session_notice::Notice::parse(json!({
+        "elicitation_id":"el_first_send", "purpose":purpose, "round":round, "fields":fields
+    }))
+    .unwrap();
+    let body = serde_json::to_string(&notice).unwrap();
+    rig.manager
+        .store
+        .record_tool_permission_notice("el_first_send", purpose, &body, None, None, &[], now)
+        .unwrap();
+    notice
+}
+
+#[tokio::test]
+async fn a_card_whose_first_push_tried_no_phone_is_pushed_once_while_it_is_open() {
+    for (round, closes) in [(0, false), (0, true), (1, false)] {
+        let mut rig = rig("push-card-first-send", &[("phone-a", "iPhone")]).await;
+        let roster = flaky_roster(&mut rig);
+        acknowledge(&rig, "phone-a").await;
+        if round == 1 {
+            let first = record_card(&rig, "escalated", 0, crate::clock::now_ms());
+            rig.manager
+                .push_tool_permission_notice_to(&first, None)
+                .await;
+            assert_eq!(rig.transport.take().len(), 1);
+            record_card(&rig, "settled", 0, crate::clock::now_ms());
+        }
+        let opened = record_card(&rig, "escalated", round, crate::clock::now_ms());
+        roster.down.store(true, Ordering::SeqCst);
+        rig.manager
+            .push_tool_permission_notice_to(&opened, None)
+            .await;
+        let tried_at = crate::clock::now_ms();
+        roster.down.store(false, Ordering::SeqCst);
+        assert_eq!(rig.manager.redispatch_due_pushes(tried_at).await, 0);
+        assert!(rig.transport.take().is_empty());
+        if closes {
+            record_card(&rig, "settled", round, tried_at);
+        }
+
+        let expected = usize::from(!closes);
+        assert_eq!(
+            rig.manager.redispatch_due_pushes(tried_at + 30_000).await,
+            expected,
+            "round {round}, closes: {closes}"
+        );
+        assert_eq!(rig.transport.take().len(), expected);
+        // The receipt settles what was owed.
+        let later = crate::clock::now_ms() + 3_600_000;
+        assert_eq!(rig.manager.redispatch_due_pushes(later).await, 0);
+        assert!(rig.transport.take().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_card_stored_just_before_a_stop_is_pushed_once_after_the_start() {
+    let name = "push-card-stopped";
+    let rig = rig(name, &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    record_card(&rig, "escalated", 0, crate::clock::now_ms());
+
+    let rig = rig.restart(name);
+    let started_at = crate::clock::now_ms();
+    assert_eq!(rig.manager.redispatch_due_pushes(started_at).await, 0);
+    assert!(rig.transport.take().is_empty());
+    let retry = started_at + 30_000;
+    assert_eq!(rig.manager.redispatch_due_pushes(retry).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    let later = crate::clock::now_ms() + 3_600_000;
+    assert_eq!(rig.manager.redispatch_due_pushes(later).await, 0);
+    assert!(rig.transport.take().is_empty());
+}
+
+#[tokio::test]
+async fn a_card_that_leaves_the_computer_during_a_roster_outage_still_reaches_the_phone_once() {
+    let mut rig = rig("push-card-promoted", &[("phone-a", "iPhone")]).await;
+    let roster = flaky_roster(&mut rig);
+    acknowledge(&rig, "phone-a").await;
+    let id = "acc_promoted";
+    let body = serde_json::to_string(&notice(id)).unwrap();
+    rig.manager
+        .store
+        .record_tool_permission_notice(
+            id,
+            "escalated",
+            &body,
+            None,
+            None,
+            &[],
+            crate::clock::now_ms(),
+        )
+        .unwrap();
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    rig.manager
+        .push_tool_permission_notice_to(&notice(id), None)
+        .await;
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    roster.down.store(true, Ordering::SeqCst);
+    let recheck = crate::clock::now_ms() + OFF_PHONE_RECHECK_MS;
+    assert_eq!(rig.manager.redispatch_due_pushes(recheck).await, 0);
+    assert_eq!(
+        rig.manager
+            .store
+            .presence_deliveries("card", &[id.to_owned()])
+            .unwrap()[0]
+            .deliver,
+        "phone"
+    );
+    roster.down.store(false, Ordering::SeqCst);
+    let retry = crate::clock::now_ms() + 30_000;
+    assert_eq!(rig.manager.redispatch_due_pushes(retry).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(rig.manager.redispatch_due_pushes(retry).await, 0);
+    assert!(rig.transport.take().is_empty());
+}
+
 /// Recovers a failed device lookup while desktop presence holds its first retry.
 async fn lookup_failure_then_desktop(name: &str) -> Rig {
     let rig = rig(name, &[("phone-a", "iPhone")]).await;

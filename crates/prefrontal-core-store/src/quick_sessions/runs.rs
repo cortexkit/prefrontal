@@ -12,13 +12,13 @@ pub struct RunPosition<'a> {
     pub at_ms: i64,
 }
 
-/// A run event that changed its session's row.
+/// A run event that was newer than what its session's row had.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedRun {
     pub id: String,
-    /// The version of the change for `session.watch`. `None` while the session
-    /// is still opening: no list shows it yet, and the end of the open sends
-    /// its own notice.
+    /// The version of the change for `session.watch`. `None` if no list shows
+    /// a change, also while the session is still opening: the end of the open
+    /// sends its own notice.
     pub version: Option<i64>,
 }
 
@@ -40,16 +40,23 @@ impl AlfonsoCoreStore {
 
     /// Apply one run event to its session, unless the row already has this
     /// event or a later one. `moved` says that a run started or ended, which
-    /// is what `last_activity_at_ms` tells.
+    /// is what `last_activity_at_ms` tells. `shown` says that a list shows the
+    /// change. Without it only the row's position moves on, so that an older
+    /// event delivered later still counts as late.
     pub fn record_quick_session_run(
         &self,
         runner_ref: &str,
         position: RunPosition<'_>,
         moved: bool,
+        shown: bool,
     ) -> Result<Option<RecordedRun>, CoreStoreError> {
         self.with_conn(|conn| {
             let tx = transaction(conn)?;
             // Numbers of two epochs can't be compared, so there the time decides.
+            // An event that only says that the runner dropped some events doesn't
+            // move that time, so a late start of the epoch before it still passes.
+            // An epoch only changes when the runner restarts, and the session's next
+            // event corrects the row.
             let recorded: Option<(String, bool)> = tx
                 .query_row(
                     "UPDATE quick_sessions SET run_epoch=?2, run_seq=?3,
@@ -72,7 +79,7 @@ impl AlfonsoCoreStore {
             let Some((id, opened)) = recorded else {
                 return Ok(None);
             };
-            let version = opened.then(|| next_version(&tx)).transpose()?;
+            let version = (opened && shown).then(|| next_version(&tx)).transpose()?;
             tx.commit()?;
             Ok(Some(RecordedRun { id, version }))
         })

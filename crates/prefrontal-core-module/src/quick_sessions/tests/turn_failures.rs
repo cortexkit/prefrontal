@@ -12,7 +12,10 @@ struct Read {
     params: Value,
     answer: Answer,
 }
-struct Port(mpsc::UnboundedSender<Read>);
+struct Port {
+    session: &'static str,
+    reads: mpsc::UnboundedSender<Read>,
+}
 
 #[async_trait]
 impl TurnReadPort for Port {
@@ -22,9 +25,9 @@ impl TurnReadPort for Port {
         method: &str,
         params: Value,
     ) -> Result<Value, CallError> {
-        assert_eq!(row.id, "qs_code");
+        assert_eq!(row.id, self.session);
         let (answer, response) = oneshot::channel();
-        self.0
+        self.reads
             .send(Read {
                 method: method.into(),
                 params,
@@ -45,15 +48,19 @@ async fn request(calls: &mut mpsc::UnboundedReceiver<Read>, method: &str, params
     read.answer
 }
 
-async fn end(events: &BrocaRunEvents, seq: u64) -> i64 {
+async fn end(events: &BrocaRunEvents, seq: u64, run: &str) -> i64 {
     let at = NOW + 100_000 + i64::try_from(seq).unwrap();
-    let event = activity::broca_event("quick-session-code", "run.ended", "epoch", seq);
+    let event = activity::broca_event_of("quick-session-code", "run.ended", "epoch", seq, run);
     activity::deliver(events, &event, at).await;
     at
 }
 
 fn head(run: &str, state: &str) -> Value {
     json!({"result":{"last_run_state":{"run_id":run,"state":state}}})
+}
+
+fn ended(run: &str, state: &str) -> Value {
+    json!({"result":{"run_id":run,"state":state}})
 }
 
 fn result(run: &str, sample: &str) -> Value {
@@ -69,11 +76,8 @@ const WAIT: &str = include_str!(
     "../../../../../test-vectors/broca-run-awaits-v1/terminal-account.after.run.result.json"
 );
 
-async fn failed_result(calls: &mut mpsc::UnboundedReceiver<Read>, run: &str) -> Answer {
-    request(calls, SESSION_HEAD, json!({}))
-        .await
-        .send(Ok(head(run, "error")))
-        .unwrap();
+/// The read of a turn whose end named its run.
+async fn run_result(calls: &mut mpsc::UnboundedReceiver<Read>, run: &str) -> Answer {
     request(calls, RUN_RESULT, json!({"run_id":run})).await
 }
 
@@ -106,7 +110,13 @@ pub(super) async fn sample(
 ) -> Value {
     let (port, mut calls) = mpsc::unbounded_channel();
     let events = &BrocaRunEvents::default();
-    service(state).listen_for_runs(events, Some(Arc::new(Port(port))));
+    service(state).listen_for_runs(
+        events,
+        Some(Arc::new(Port {
+            session: "qs_code",
+            reads: port,
+        })),
+    );
     let watch = module
         .send_request(
             route,
@@ -124,16 +134,16 @@ pub(super) async fn sample(
         );
     };
 
-    let first_at = end(events, 10).await;
+    let first_at = end(events, 10, "r1").await;
     changed(module).await;
-    let first = failed_result(&mut calls, "r1").await;
+    let first = run_result(&mut calls, "r1").await;
     // Neither a new event nor an existing event replay waits for the runner.
-    end(events, 11).await;
-    end(events, 11).await;
+    end(events, 11, "r1").await;
+    end(events, 11, "r1").await;
     changed(module).await;
     assert!(
         calls.try_recv().is_err(),
-        "a second head read began during run.result"
+        "a second read began during run.result"
     );
     first.send(Ok(result("r1", FAILED))).unwrap();
     changed(module).await;
@@ -143,14 +153,14 @@ pub(super) async fn sample(
         Some(&expected)
     );
 
-    // The later event can see the same last run. It must not move its failure time or count.
-    failed_result(&mut calls, "r1")
+    // A later event of the same run must not move its failure time or count.
+    run_result(&mut calls, "r1")
         .await
         .send(Ok(result("r1", FAILED)))
         .unwrap();
-    let second_at = end(events, 12).await;
+    let second_at = end(events, 12, "r2").await;
     changed(module).await;
-    let second = failed_result(&mut calls, "r2").await;
+    let second = run_result(&mut calls, "r2").await;
     assert_eq!(
         listed_failure(&lists(module, route, label).await),
         Some(&expected)
@@ -173,8 +183,8 @@ pub(super) async fn sample(
     assert_eq!(row["last_turn_failed"], expected);
 
     unchanged_ends(events, &mut calls).await;
-    // The final head read proves the preceding answers were all handled before checking the list.
-    let completed = request(&mut calls, SESSION_HEAD, json!({})).await;
+    // The final read proves the preceding answers were all handled before checking the list.
+    let completed = run_result(&mut calls, "r7").await;
     for _ in 0..5 {
         changed(module).await;
     }
@@ -182,7 +192,7 @@ pub(super) async fn sample(
         listed_failure(&lists(module, route, label).await),
         Some(&expected)
     );
-    completed.send(Ok(head("r7", "completed"))).unwrap();
+    completed.send(Ok(ended("r7", "completed"))).unwrap();
     changed(module).await;
     assert_eq!(listed_failure(&lists(module, route, label).await), None);
 
@@ -192,33 +202,119 @@ pub(super) async fn sample(
 }
 
 async fn unchanged_ends(events: &BrocaRunEvents, calls: &mut mpsc::UnboundedReceiver<Read>) {
-    end(events, 13).await;
-    failed_result(calls, "r3")
+    end(events, 13, "r3").await;
+    run_result(calls, "r3")
         .await
         .send(Ok(result("r3", WAIT)))
         .unwrap();
 
-    end(events, 14).await;
-    request(calls, SESSION_HEAD, json!({}))
+    end(events, 14, "r4").await;
+    run_result(calls, "r4")
         .await
-        .send(Ok(head("r4", "cancelled")))
+        .send(Ok(ended("r4", "cancelled")))
         .unwrap();
 
-    end(events, 15).await;
+    let ended_scope = "sample-scope-ended-run";
+    end(events, 15, ended_scope).await;
     let scope_ended = serde_json::from_str(include_str!(
-        "../../../../../test-vectors/broca-scope-ended-v1/now.session.head.reply.json"
+        "../../../../../test-vectors/broca-scope-ended-v1/now.run.result.reply.json"
     ))
     .unwrap();
-    request(calls, SESSION_HEAD, json!({}))
+    run_result(calls, ended_scope)
         .await
         .send(Ok(scope_ended))
         .unwrap();
 
-    end(events, 16).await;
-    failed_result(calls, "r6")
+    end(events, 16, "r6").await;
+    run_result(calls, "r6")
         .await
         .send(Err(CallError::OutcomeUnknown("timed out".into())))
         .unwrap();
 
-    end(events, 17).await;
+    end(events, 17, "r7").await;
+}
+
+/// Deliver one end of Third-Party Harnesses, and return when it ended.
+async fn turn_end(events: &BrocaRunEvents, seq: u64, run: Option<&str>) -> i64 {
+    let at = NOW + i64::try_from(seq).unwrap();
+    let mut event = activity::turn_event("quick-session-code_web", "turn_ended", seq);
+    if let Some(run) = run {
+        event.headers.insert("run_id".into(), run.into());
+    }
+    activity::deliver(events, &event, at).await;
+    at
+}
+
+async fn turn_ends_rig() -> (activity::Rig, BrocaRunEvents, mpsc::UnboundedReceiver<Read>) {
+    let rig = activity::Rig::new().await;
+    rig.open(SESSION_WEB).await.unwrap();
+    let (reads, calls) = mpsc::unbounded_channel();
+    let events = BrocaRunEvents::default();
+    let port = Port {
+        session: "qs_code_web",
+        reads,
+    };
+    service(&rig.state).listen_for_runs(&events, Some(Arc::new(port)));
+    (rig, events, calls)
+}
+
+/// Wait until every queued end was handled, and return the recorded failure.
+async fn settled_failure(
+    rig: &activity::Rig,
+    calls: &mut mpsc::UnboundedReceiver<Read>,
+    in_a_row: u64,
+) -> Value {
+    let recorded = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let row = rig.state.store.quick_session("qs_code_web").unwrap();
+            let failure = json!(row.unwrap().last_turn_failed);
+            if failure["in_a_row"] == in_a_row {
+                return failure;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(calls.try_recv().is_err(), "an end was read once too often");
+    recorded
+}
+
+#[tokio::test]
+async fn ends_that_name_their_run_each_record_their_own_outcome() {
+    let (rig, events, mut calls) = turn_ends_rig().await;
+    turn_end(&events, 1, Some("r1")).await;
+    let first = run_result(&mut calls, "r1").await;
+    turn_end(&events, 2, Some("r2")).await;
+    let last_at = turn_end(&events, 3, Some("r3")).await;
+    first.send(Ok(ended("r1", "completed"))).unwrap();
+    for run in ["r2", "r3"] {
+        run_result(&mut calls, run)
+            .await
+            .send(Ok(result(run, FAILED)))
+            .unwrap();
+    }
+    let failure = settled_failure(&rig, &mut calls, 2).await;
+    assert_eq!(failure["at_ms"], last_at);
+}
+
+#[tokio::test]
+async fn an_end_without_a_run_leaves_the_newest_run_to_a_later_end_that_waits() {
+    let (rig, events, mut calls) = turn_ends_rig().await;
+    turn_end(&events, 1, None).await;
+    let first = request(&mut calls, SESSION_HEAD, json!({})).await;
+    // Both end while the first one's read is open.
+    turn_end(&events, 2, None).await;
+    let last_at = turn_end(&events, 3, None).await;
+    first.send(Ok(head("r1", "completed"))).unwrap();
+    request(&mut calls, SESSION_HEAD, json!({}))
+        .await
+        .send(Ok(head("r3", "error")))
+        .unwrap();
+    run_result(&mut calls, "r3")
+        .await
+        .send(Ok(result("r3", FAILED)))
+        .unwrap();
+    let failure = settled_failure(&rig, &mut calls, 1).await;
+    assert_eq!(failure["at_ms"], last_at);
 }

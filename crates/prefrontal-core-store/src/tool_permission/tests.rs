@@ -535,3 +535,29 @@ fn new_run_permission_wait_index_preserves_release_predicates() {
         })
         .unwrap();
 }
+
+#[test]
+fn undecided_cards_are_found_within_their_window_by_the_notice_index() {
+    let (_directory, store) = store();
+    let steps = store
+        .with_read(|conn| {
+            conn.prepare(&format!(
+                "EXPLAIN QUERY PLAN {OPEN_CARDS_WITHOUT_A_DECISION_SQL}"
+            ))?
+            .query_map([0, 1], |row| row.get::<_, String>(3))?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap();
+    println!("{}", steps.join("\n"));
+    assert!(
+        steps[0].contains("INDEX tool_permission_notice_pending")
+            && steps[0].contains("(delivered=? AND created_at>? AND created_at<?)"),
+        "{steps:?}"
+    );
+    assert!(
+        steps
+            .iter()
+            .all(|step| !step.contains("SCAN") && !step.contains("TEMP B-TREE")),
+        "{steps:?}"
+    );
+}

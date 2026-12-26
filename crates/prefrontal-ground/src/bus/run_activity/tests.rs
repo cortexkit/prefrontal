@@ -81,6 +81,7 @@ fn a_turn_event_names_the_session_prefrontal_opened() {
                 change,
                 epoch: String::new(),
                 seq,
+                run_id: None,
             }))
         );
     }
@@ -104,8 +105,13 @@ fn a_notice_captured_on_the_bus_decodes() {
             change: RunChange::Ended,
             epoch: String::new(),
             seq: 8192,
+            run_id: None,
         }))
     );
+    let mut named = message;
+    named.headers.insert("run_id".into(), "run-named".into());
+    let activity = decode_turn(&named, &account).unwrap().unwrap();
+    assert_eq!(activity.run_id.as_deref(), Some("run-named"));
 }
 
 #[test]

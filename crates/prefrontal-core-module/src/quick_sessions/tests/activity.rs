@@ -63,8 +63,17 @@ pub(super) async fn deliver(events: &BrocaRunEvents, message: &Message, at_ms: i
 
 /// An event of Model Runner for the chat `session`.
 pub(super) fn broca_event(session: &str, kind: &str, epoch: &str, seq: u64) -> Message {
+    broca_event_of(session, kind, epoch, seq, "run-example")
+}
+
+pub(super) fn broca_event_of(
+    session: &str,
+    kind: &str,
+    epoch: &str,
+    seq: u64,
+    run: &str,
+) -> Message {
     let subject = account().event_subject("broca", kind, 1).unwrap();
-    let run = "run-example";
     let mut headers = Headers::from([
         ("kind".into(), kind.into()),
         ("epoch".into(), epoch.into()),
@@ -101,8 +110,8 @@ pub(super) fn turn_event(session: &str, name: &str, seq: u64) -> Message {
     }
 }
 
-struct Rig {
-    state: Arc<CoreState>,
+pub(super) struct Rig {
+    pub(super) state: Arc<CoreState>,
     catalog: Arc<CatalogConsumer>,
     service: Arc<Service>,
     events: BrocaRunEvents,
@@ -110,7 +119,7 @@ struct Rig {
 }
 
 impl Rig {
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let (handler, root) = initialized_handler_at();
         let state = handler.state().unwrap();
         let catalog = install_session_catalog(&state, &root).await;
@@ -126,7 +135,7 @@ impl Rig {
         }
     }
 
-    async fn open(&self, persona: &str) -> Reply {
+    pub(super) async fn open(&self, persona: &str) -> Reply {
         self.service
             .open(open(persona), &self.fixture, Some(&self.catalog))
             .await
@@ -336,6 +345,14 @@ async fn lost_events_take_back_whether_the_session_works() {
         500,
     )
     .await;
+    // The start from before the loss comes late: its end may be among what was lost.
+    deliver(
+        &rig.events,
+        &broca_event(chat, "run.started", "epoch", 1),
+        600,
+    )
+    .await;
+    assert_eq!(rig.listed(), json!([["qs_chat", null, null]]));
     assert_eq!(notices(&mut changes), [] as [Value; 0]);
     deliver(
         &rig.events,

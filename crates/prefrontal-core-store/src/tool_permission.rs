@@ -100,20 +100,55 @@ pub enum ToolPermissionNoticeReceipt {
     SessionNotLive,
 }
 
-/// A card that opened again counts by its newest round. The decisions are few,
-/// so they are read first, and each card's notices are found by its id.
-const OPEN_CARDS_OFF_THE_PHONES_SQL: &str = "SELECT opened.body_json
-     FROM push_presence_delivery AS decision
-     CROSS JOIN tool_permission_notice AS opened
-       ON opened.elicitation_id=decision.item_id AND opened.purpose IN ('escalated','user_ask')
-     WHERE decision.kind='card' AND decision.deliver!='phone'
-       AND opened.created_at>?1 AND decision.decided_at_ms<=?2
-       AND NOT EXISTS (SELECT 1 FROM tool_permission_notice AS later
+/// Whether the card that `opened` opens still waits. A card that opened again
+/// counts by its newest round.
+macro_rules! still_open_sql {
+    () => {
+        "NOT EXISTS (SELECT 1 FROM tool_permission_notice AS later
          WHERE later.elicitation_id=opened.elicitation_id
            AND later.purpose IN ('escalated','user_ask','settled','withdrawn')
            AND (later.round>opened.round
              OR later.round=opened.round AND later.purpose IN ('settled','withdrawn')))
-     ORDER BY opened.created_at LIMIT 64";
+     ORDER BY opened.created_at LIMIT 64"
+    };
+}
+
+/// The decisions are few, so they are read first, and each card's notices are
+/// found by its id.
+///
+/// A decision for the phones is also the record that their first alert is owed:
+/// it stays owed until a receipt exists under the delivery key of the card's
+/// current round, whatever the attempt's outcome was. The key is spelled as
+/// `elicitation_push_key_in_round` in the core module spells it.
+const OPEN_CARDS_OWED_A_PUSH_SQL: &str = concat!(
+    "SELECT opened.body_json
+     FROM push_presence_delivery AS decision
+     CROSS JOIN tool_permission_notice AS opened
+       ON opened.elicitation_id=decision.item_id AND opened.purpose IN ('escalated','user_ask')
+     WHERE decision.kind='card' AND opened.created_at>?1
+       AND CASE WHEN decision.deliver!='phone' THEN decision.decided_at_ms<=?2
+         ELSE decision.decided_at_ms<=?3 AND opened.created_at<=?3
+           AND NOT EXISTS (SELECT 1 FROM ask_push_delivery AS receipt
+             WHERE receipt.ask_id=opened.elicitation_id
+               AND receipt.delivery_key=opened.elicitation_id || ':elicitation:delivery' ||
+                 CASE opened.round WHEN 0 THEN '' ELSE ':round:' || opened.round END) END
+       AND ",
+    still_open_sql!()
+);
+
+/// Cards whose place was never decided, because Prefrontal stopped between
+/// storing the notice and deciding. An opening notice is stored as delivered, so
+/// the index on `(delivered, created_at)` finds those of the window.
+const OPEN_CARDS_WITHOUT_A_DECISION_SQL: &str = concat!(
+    "SELECT opened.body_json
+     FROM tool_permission_notice AS opened
+     WHERE opened.delivered=1 AND opened.created_at>?1 AND opened.created_at<=?2
+       AND opened.purpose IN ('escalated','user_ask')
+       AND NOT EXISTS (SELECT 1 FROM push_presence_delivery AS decision
+         WHERE decision.kind='card' AND decision.item_id=opened.elicitation_id)
+       AND ",
+    still_open_sql!()
+);
 
 impl AlfonsoCoreStore {
     /// Repair old receipts in indexed pages once, then inspect only tracked open
@@ -377,16 +412,30 @@ impl AlfonsoCoreStore {
     }
 
     /// The opening notices of cards from after `since` that still wait for the
-    /// person and were kept off the phones, last before `decided_before`.
-    pub fn open_cards_kept_off_the_phones(
+    /// person and that the phones should be tried for: those kept off the
+    /// phones, last before `off_phone_before`, those meant for the phones before
+    /// `phone_before` without any attempt since, and those stored before
+    /// `phone_before` for which no place was decided yet.
+    pub fn open_cards_owed_a_push(
         &self,
         since: i64,
-        decided_before: i64,
+        off_phone_before: i64,
+        phone_before: i64,
     ) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|conn| {
-            conn.prepare_cached(OPEN_CARDS_OFF_THE_PHONES_SQL)?
-                .query_map(params![since, decided_before], |row| row.get(0))?
-                .collect()
+            let mut cards = conn
+                .prepare_cached(OPEN_CARDS_OWED_A_PUSH_SQL)?
+                .query_map(params![since, off_phone_before, phone_before], |row| {
+                    row.get(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for body in conn
+                .prepare_cached(OPEN_CARDS_WITHOUT_A_DECISION_SQL)?
+                .query_map(params![since, phone_before], |row| row.get(0))?
+            {
+                cards.push(body?);
+            }
+            Ok(cards)
         })
     }
 

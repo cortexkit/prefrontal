@@ -6,8 +6,8 @@
 //! Harnesses' `turn_started` and `turn_ended` are decoded here: a turn there is
 //! one run. Its notice has an empty payload and these headers, which say all
 //! that is needed: `Nats-Msg-Id` (`{session_ref}:{event}:{seq}`), the body's
-//! digest and `session_ref`. `seq` rises through the session's whole life, so
-//! there is no epoch.
+//! digest, `session_ref` and, from a newer module, `run_id`. `seq` rises through
+//! the session's whole life, so there is no epoch.
 use super::broca_run_events::{lower_hex, BrocaEvent, RunEventKind};
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_trait::Message;
@@ -33,6 +33,9 @@ pub struct RunActivity {
     /// `seq` counts within one epoch; empty for a runner without epochs.
     pub epoch: String,
     pub seq: u64,
+    /// The run that started or ended. Absent on a loss, which can span runs, and
+    /// on a turn event of an older Third-Party Harnesses.
+    pub run_id: Option<String>,
 }
 
 pub trait RunActivityListener: Send + Sync {
@@ -45,7 +48,7 @@ pub trait RunActivityListener: Send + Sync {
 /// What a Model Runner event says about its session's run, if anything. A
 /// paused run is still open.
 pub(super) fn of_broca(event: &BrocaEvent) -> Option<RunActivity> {
-    let (session_ref, change, epoch, seq) = match event {
+    let (session_ref, change, epoch, seq, run_id) = match event {
         BrocaEvent::Run(notice) => {
             let change = match notice.kind {
                 RunEventKind::Started => RunChange::Started,
@@ -54,13 +57,20 @@ pub(super) fn of_broca(event: &BrocaEvent) -> Option<RunActivity> {
                     return None
                 }
             };
-            (&notice.session_ref, change, &notice.epoch, notice.seq)
+            (
+                &notice.session_ref,
+                change,
+                &notice.epoch,
+                notice.seq,
+                Some(notice.run_id.clone()),
+            )
         }
         BrocaEvent::Skipped(notice) => (
             &notice.session_ref,
             RunChange::Lost,
             &notice.epoch,
             notice.seq,
+            None,
         ),
     };
     Some(RunActivity {
@@ -68,6 +78,7 @@ pub(super) fn of_broca(event: &BrocaEvent) -> Option<RunActivity> {
         change,
         epoch: epoch.clone(),
         seq,
+        run_id,
     })
 }
 
@@ -113,6 +124,11 @@ pub fn decode_turn(
         change,
         epoch: String::new(),
         seq,
+        run_id: message
+            .headers
+            .get("run_id")
+            .filter(|value| !value.is_empty())
+            .cloned(),
     }))
 }
 

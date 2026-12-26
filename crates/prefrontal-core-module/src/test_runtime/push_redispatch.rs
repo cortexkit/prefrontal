@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 use prefrontal_base::push_auth::OP_SENDER_KEY_ACK;
 use prefrontal_base::push_sender::{PushFuture, PushKind, PushSubmission, PushTransport};
 use prefrontal_base::test_support::push_auth::MAC_SENDER_PK;
-use prefrontal_core_store::ScratchDir;
+use prefrontal_core_store::{
+    dev_descriptor, open_migrated_for_tests, AlfonsoCoreStore, ScratchDir,
+};
 use serde_json::{json, Value};
 
 use crate::manager_runtime::ManagerRuntime;
@@ -76,13 +78,48 @@ pub fn target_of(fingerprint: &str) -> String {
     lab_phone(fingerprint, "", 1).target_x25519_pubkey_hex
 }
 
-pub async fn rig(name: &str, phones: &[(&str, &str)]) -> Rig {
-    let (dir, store) = test_store(name);
+fn runtime(
+    dir: &ScratchDir,
+    store: Arc<AlfonsoCoreStore>,
+    vault: &Arc<LabVault>,
+    roster: &Arc<Roster>,
+    transport: &Arc<Transport>,
+) -> ManagerRuntime {
     let path = dir.join("store.sqlite");
     let mut manager =
         ManagerRuntime::new_for_tests(store, dir.join("subc.json"), path, dir.join("project"));
-    let vault = LabVault::new();
     manager.push_auth().replace_vault_for_test(vault.clone());
+    manager.configure_push_sender_transport_for_test(roster.clone(), transport.clone());
+    manager
+}
+
+impl Rig {
+    /// Stop the runtime, and start one on what its store holds.
+    pub fn restart(self, name: &str) -> Self {
+        drop(self.manager);
+        let path = self._dir.join("store.sqlite");
+        let store = Arc::new(
+            open_migrated_for_tests(&dev_descriptor(name, path.to_string_lossy())).unwrap(),
+        );
+        Self {
+            manager: runtime(
+                &self._dir,
+                store,
+                &self.vault,
+                &self.roster,
+                &self.transport,
+            ),
+            _dir: self._dir,
+            vault: self.vault,
+            transport: self.transport,
+            roster: self.roster,
+        }
+    }
+}
+
+pub async fn rig(name: &str, phones: &[(&str, &str)]) -> Rig {
+    let (dir, store) = test_store(name);
+    let vault = LabVault::new();
     let transport = Arc::new(Transport::default());
     // Both phones share one Callosum peer name; only fingerprints tell them apart.
     let roster = Arc::new(Roster(Mutex::new(
@@ -91,7 +128,7 @@ pub async fn rig(name: &str, phones: &[(&str, &str)]) -> Rig {
             .map(|(fingerprint, name)| lab_phone(fingerprint, name, 1))
             .collect(),
     )));
-    manager.configure_push_sender_transport_for_test(roster.clone(), transport.clone());
+    let manager = runtime(&dir, store, &vault, &roster, &transport);
     Rig {
         _dir: dir,
         manager,

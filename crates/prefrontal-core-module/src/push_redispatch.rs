@@ -69,7 +69,7 @@ impl ManagerRuntime {
     pub async fn redispatch_due_pushes(&self, now: i64) -> usize {
         let recovered = self.dispatch_say_retractions(now).await
             + self.recover_missing_ask_pushes(now).await
-            + self.look_again_at_cards_off_the_phones(now).await
+            + self.push_cards_that_await_the_phones(now).await
             + self.recover_user_notice_pushes(now).await;
         let due = match self.store.due_push_redispatches(now, DUE_BATCH) {
             Ok(due) => due,
@@ -251,15 +251,19 @@ impl ManagerRuntime {
     }
 
     /// A card that the computer announced rings on the phones once the person has
-    /// left the computer without answering it.
-    async fn look_again_at_cards_off_the_phones(&self, now: i64) -> usize {
-        let cards = match self.store.open_cards_kept_off_the_phones(
+    /// left the computer without answering it. A card that was meant for the
+    /// phones, but whose first push tried none of them (their list couldn't be
+    /// read, or Prefrontal stopped before the push), is pushed again. A card for
+    /// which no place was decided gets its decision and its push now.
+    async fn push_cards_that_await_the_phones(&self, now: i64) -> usize {
+        let cards = match self.store.open_cards_owed_a_push(
             now.saturating_sub(CARD_WINDOW_MS),
             now.saturating_sub(OFF_PHONE_RECHECK_MS),
+            now.saturating_sub(prefrontal_core_store::push_retry_backoff_ms(1)),
         ) {
             Ok(cards) => cards,
             Err(error) => {
-                eprintln!("[push] cards kept off the phones can't be read: {error}");
+                eprintln!("[push] cards that await the phones can't be read: {error}");
                 return 0;
             }
         };
