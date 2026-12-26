@@ -164,9 +164,7 @@ pub(super) fn release_waiting(
 ) -> rusqlite::Result<Vec<ImportRow>> {
     let failure = ImportFailure {
         code: WAITED_CHAT_TAKEN_OVER.into(),
-        // TODO(ALF): this chat waited for another one, which another import brings
-        // over now; nothing was created for this chat, and it can be imported again.
-        message: "This chat was waiting for another chat, which another import brings over now. Nothing was created for this chat. Import it again.".into(),
+        message: "This chat waited for another one, and a newer import brings that one over now. Nothing was created for this chat yet. You can import it again.".into(),
         detail: json!({"importId": import_id}),
         retryable: false,
         failed_call: None,
