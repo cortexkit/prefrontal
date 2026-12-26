@@ -1087,7 +1087,7 @@ async fn runner_head_inbox_treats_queued_start_account_refusal_like_an_error_fra
     }
 }
 
-/// Model Runner's recordings of a message whose model can't be used. It refuses one that is
+/// The runners' recordings of a message whose model can't be used. They refuse one that is
 /// sent to an idle chat at once, and one that waited behind an answer when its turn comes.
 /// Neither reached the model, so both wait here and the person reads the same.
 #[tokio::test]
@@ -1103,37 +1103,66 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
             )) as &[u8]
         };
     }
+    macro_rules! hosted {
+        ($file:literal) => {
+            include_bytes!(concat!(
+                "../../../../../../test-vectors/thalamus-model-unavailable-v1/",
+                $file,
+                ".json"
+            )) as &[u8]
+        };
+    }
+    let waited = |bytes| queued_refusal_sample(bytes);
+    // The hosted harnesses record bare bodies, and no reply of `session.send_status`.
+    let hosted_wait = json!({"state":"finished", "run_id":"hosted-run", "reason":"error"});
+    let bare = |bytes| serde_json::from_slice::<Value>(bytes).unwrap();
     let recordings = [
         (
             "provider_not_signed_in",
+            ("broca", "broca"),
             recorded!("provider_not_signed_in", "session.send"),
-            recorded!("provider_not_signed_in", "session.send_status"),
-            recorded!("provider_not_signed_in", "run.status"),
+            waited(recorded!("provider_not_signed_in", "session.send_status")),
+            waited(recorded!("provider_not_signed_in", "run.status")),
         ),
         (
             "model_unknown",
+            ("broca", "broca"),
             recorded!("model_unknown", "session.send"),
-            recorded!("model_unknown", "session.send_status"),
-            recorded!("model_unknown", "run.status"),
+            waited(recorded!("model_unknown", "session.send_status")),
+            waited(recorded!("model_unknown", "run.status")),
+        ),
+        (
+            "provider_not_signed_in",
+            ("claude-code", "thalamus-harness"),
+            hosted!("send-provider-not-signed-in"),
+            hosted_wait.clone(),
+            bare(hosted!("run-status-provider-not-signed-in")),
+        ),
+        (
+            "model_unknown",
+            ("claude-code", "thalamus-harness"),
+            hosted!("send-model-unknown"),
+            hosted_wait,
+            bare(hosted!("run-status-model-unknown")),
         ),
     ];
-    for (code, refused, waited, run) in recordings {
+    for (code, (harness, runner), refused, waited, run) in recordings {
         let mut notices = vec![];
         // A runner may also say outright that the queued message never ran, with a reason that
         // this build doesn't know. The run's error names the cause all the same.
         for in_queue in [None, Some("finished"), Some("not_delivered")] {
-            let (f, sender, clock) = setup_on_runner("broca", "broca");
+            let (f, sender, clock) = setup_on_runner(harness, runner);
             let item = f.sibling();
             if let Some(state) = in_queue {
                 *sender.reply.lock().unwrap() =
                     Ok(json!({"state":"pending","submission_id":"waiting"}));
-                let mut status = queued_refusal_sample(waited);
+                let mut status = waited.clone();
                 if state == "not_delivered" {
                     status["state"] = json!(state);
                     status["reason"] = json!("start_refused");
                 }
                 *sender.status.lock().unwrap() = Some(status);
-                *sender.result.lock().unwrap() = Ok(queued_refusal_sample(run));
+                *sender.result.lock().unwrap() = Ok(run.clone());
             } else {
                 *sender.reply.lock().unwrap() = Err(serde_json::from_slice(refused).unwrap());
             }

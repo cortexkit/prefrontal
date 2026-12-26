@@ -1,9 +1,12 @@
 use super::{observation_port::HeadReading, restart_prompt, RunnerHeadSubscription};
-use cortexkit_role_llm_runner::{awaits::RunAwaits, read::HeadMeta, run::states};
+use cortexkit_role_llm_runner::{
+    awaits::RunAwaits, live::LiveEvent, read::HeadMeta, run::states, subscribe::SubscribeEvent,
+};
 use prefrontal_base::llm_runner_consumer::{run_state_has_ended, LlmRunnerLineageRunState};
 use prefrontal_base::subscription_hub::SubscriptionRetries;
 use prefrontal_core_store::runner_head::{RunnerHeadObservation, RunnerHeadPause};
 use serde::{de::value::StrDeserializer, Deserialize};
+use serde_json::Value;
 
 impl RunnerHeadSubscription {
     pub(super) fn has_paused_run(&self) -> bool {
@@ -13,6 +16,33 @@ impl RunnerHeadSubscription {
             .latest
             .paused_run
             .is_some()
+    }
+
+    /// Whether a control says that the known pause changed or ended, so that the head
+    /// has to be read again.
+    pub(super) fn pause_may_have_changed(
+        &self,
+        reading: &RunnerHeadObservation,
+        frame: &SubscribeEvent,
+        event: Option<&LiveEvent>,
+        frame_run: Option<&str>,
+        activity: bool,
+    ) -> bool {
+        let Some(pause) = &reading.paused_run else {
+            return false;
+        };
+        match event {
+            Some(LiveEvent::RunStatus(_)) => frame_run.is_none_or(|run| run == pause.run_id),
+            // The start of the paused run may be a live-attach replay.
+            Some(LiveEvent::RunStarted(started)) => started.run_id == pause.run_id,
+            // The hosted harnesses put a changed wait on the frame, with no event in it.
+            None if frame.body.get("event").is_none() => {
+                frame.body.get("runner_event").and_then(Value::as_str) == Some("run_status")
+                    && frame_run.is_none_or(|run| run == pause.run_id)
+            }
+            // They announce no resume either: its first sign is a message or a tool call.
+            _ => activity && self.claim_activity_reconcile(),
+        }
     }
 
     pub(super) async fn refresh_paused_head(&self) {
@@ -174,6 +204,13 @@ impl RunnerHeadSubscription {
         }
         Ok(reading)
     }
+}
+
+/// Whether a live event shows that a run works on something.
+pub(super) fn is_activity(kind: &str) -> bool {
+    kind.starts_with("message_")
+        || (kind.starts_with("tool_") && kind != "tool_changed")
+        || matches!(kind, "text_delta" | "reasoning_delta")
 }
 
 pub(super) fn pause_reading(

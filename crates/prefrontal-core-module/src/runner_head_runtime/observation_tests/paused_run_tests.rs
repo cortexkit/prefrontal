@@ -196,3 +196,72 @@ async fn stale_paused_head_rechecks_on_its_stream_and_opens_the_ordinary_lane() 
         .stop_subscription_and_wait(&subscription_key(&binding))
         .await;
 }
+
+/// The hosted harnesses' recording of one turn that meets the plan's limit, waits, gets a
+/// later reset, goes on, waits again without a time and ends.
+#[tokio::test]
+async fn a_hosted_harness_pause_follows_its_recorded_stream() {
+    macro_rules! recorded {
+        ($name:literal) => {
+            serde_json::from_slice::<Value>(include_bytes!(concat!(
+                "../../../../../test-vectors/thalamus-plan-wait-v1/",
+                $name,
+                ".json"
+            )))
+            .unwrap()
+        };
+    }
+    let (scratch, store, binding) = fixture_on_runner("claude-code", "thalamus-harness");
+    let rt = runtime(store.clone(), scratch.path());
+    let (port, _opened) = port();
+    let sub = chat_subscription(&rt, &binding, &port);
+    *port.result_response.lock().unwrap() = Some(recorded!("05-ended.run-result"));
+    let (reset, moved, resumed) = (
+        recorded!("01-timed.session-head"),
+        recorded!("02-reset-moved.session-head"),
+        recorded!("03-resumed.session-head"),
+    );
+    let (untimed, ended) = (
+        recorded!("04-untimed.session-head"),
+        recorded!("05-ended.session-head"),
+    );
+    // The head as it is when each control arrives, and the wait that is known after it.
+    let known = |seq: u64| match seq {
+        ..=8 => (&reset, None),
+        9 => (&reset, Some(Some(1_600_000))),
+        10 => (&moved, Some(Some(1_660_000))),
+        11 | 12 => (&resumed, None),
+        13 => (&untimed, Some(None)),
+        14 | 15 => (&resumed, None),
+        _ => (&ended, None),
+    };
+    let frames = recorded!("session-subscribe");
+    for frame in frames.as_array().unwrap() {
+        let seq = frame["seq"].as_u64().unwrap();
+        let (head, wait) = known(seq);
+        *port.head_response.lock().unwrap() = Ok(head.clone());
+        // The recording's clock runs for minutes, the test's for milliseconds.
+        *sub.last_activity_reconcile.lock().unwrap() = None;
+        sub.consume(serde_json::from_value(frame.clone()).unwrap())
+            .await
+            .unwrap_or_else(|error| panic!("{seq}: {error}"));
+        let reading = store.runner_head_observation(&binding.agent_id).unwrap();
+        assert_eq!(
+            reading
+                .paused_run
+                .map(|pause| (pause.reason, pause.next_ms)),
+            wait.map(|next| ("account_limit".to_owned(), next)),
+            "{seq}"
+        );
+        assert_eq!(reading.busy, (seq >= 6).then_some(seq < 16), "{seq}");
+    }
+    let reading = store.runner_head_observation(&binding.agent_id).unwrap();
+    assert_eq!(reading.account_pause_spans.len(), 2);
+    let waiting = store
+        .inbox_pending_signals(&InboxTarget::Head(binding.agent_id.clone()))
+        .unwrap();
+    assert!(
+        waiting.is_empty(),
+        "the turn goes on by itself, so nothing has to continue it"
+    );
+}

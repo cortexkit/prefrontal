@@ -14,6 +14,8 @@ What the second one adds:
 - the pairs to Pi in `harness_move.within`, which exist only with sealed files.
 - the operations of these moves, and the group `sealed_history`.
 
+New since v5.4, in both answers: `service_tiers_by_provider`. It names for each provider which answer speeds can be asked for on which way to its models: Fast and Ultrafast for a ChatGPT sign-in and for an OpenAI API key, Fast for an Anthropic API key.
+
 New since v5.3, in both answers: the group `scope_end_wait`. A run that waits while its scope has ended for good ends with the reason `scope_ended`, not before the scope's owner had a minute to come back.
 
 New since v5.2, in both answers: the group `saved_output`. The whole text of a tool result that was cut is kept in a file for up to seven days, and the note in the result names it.

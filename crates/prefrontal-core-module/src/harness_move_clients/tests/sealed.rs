@@ -584,7 +584,7 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
     // Thalamus as it answers with sealed history switched on and off.
     let recorded = |text| serde_json::from_str::<Value>(text).unwrap();
     let with = recorded(include_str!(
-        "../../../../../test-vectors/thalamus-sealed-history-describe-v5.4/with-sealed-history.json"
+        "../../../../../test-vectors/thalamus-sealed-history-describe-v5.5/with-sealed-history.json"
     ));
     let formats: Formats = parse(with["sealed_history"]["formats"].clone()).unwrap();
     assert!(formats["broca"].contains(&"record-fields/v21".into()));
@@ -602,7 +602,7 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
     );
     assert_eq!(
         stores(recorded(include_str!(
-            "../../../../../test-vectors/thalamus-sealed-history-describe-v5.4/without-sealed-history.json"
+            "../../../../../test-vectors/thalamus-sealed-history-describe-v5.5/without-sealed-history.json"
         ))),
         Ok(None)
     );

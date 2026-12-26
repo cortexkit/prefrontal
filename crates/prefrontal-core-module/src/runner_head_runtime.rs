@@ -4210,17 +4210,8 @@ impl RunnerHeadSubscription {
         let covered = |reading: &_, run: &str| {
             turn_failures::covered_stream_turn(reading, run, frame.cursor.as_ref())
         };
-        // A status control asks the reader to re-read the head. A start for the
-        // same paused run may be live-attach replay, so confirm it the same way.
-        if reading
-            .paused_run
-            .as_ref()
-            .is_some_and(|pause| match &event {
-                Some(LiveEvent::RunStatus(_)) => frame_run.is_none_or(|run| run == pause.run_id),
-                Some(LiveEvent::RunStarted(started)) => started.run_id == pause.run_id,
-                _ => false,
-            })
-        {
+        let activity = kind.is_some_and(activity_reconcile::is_activity);
+        if self.pause_may_have_changed(&reading, &frame, event.as_ref(), frame_run, activity) {
             if let Ok(updated) = self.reconcile_activity().await {
                 if updated.paused_run != reading.paused_run && !self.is_window_canary()? {
                     runtime
@@ -4279,11 +4270,6 @@ impl RunnerHeadSubscription {
                 .lock()
                 .expect("runner activity reconcile time poisoned") = None;
         }
-        let activity = kind.is_some_and(|kind| {
-            kind.starts_with("message_")
-                || (kind.starts_with("tool_") && kind != "tool_changed")
-                || matches!(kind, "text_delta" | "reasoning_delta")
-        });
         let unknown_run = event.is_none() && kind.is_some_and(|kind| kind.starts_with("run_"));
         if ((reading.busy == Some(false) && activity) || (unknown_run && named_run.is_none()))
             && self.claim_activity_reconcile()

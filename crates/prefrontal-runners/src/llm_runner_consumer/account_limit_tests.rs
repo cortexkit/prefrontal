@@ -247,3 +247,58 @@ fn account_limit_prompt_is_held_for_the_existing_run_without_cancelling() {
     assert!(!state.abort_initiated);
     assert!(state.run_paused_failure.is_none());
 }
+
+/// The hosted harnesses pause a turn at the plan's limit in the same words. A worker's reader
+/// gets every state of one such turn, and of one that a person stopped while it waited.
+#[cfg(test)]
+#[tokio::test]
+async fn hosted_harness_plan_waits_read_like_model_runners() {
+    macro_rules! recorded {
+        ($name:literal) => {
+            (
+                $name,
+                include_bytes!(concat!(
+                    "../../../../test-vectors/thalamus-plan-wait-v1/",
+                    $name,
+                    ".run-status.json"
+                )) as &[u8],
+                include_bytes!(concat!(
+                    "../../../../test-vectors/thalamus-plan-wait-v1/",
+                    $name,
+                    ".session-head.json"
+                )) as &[u8],
+            )
+        };
+    }
+    for ((name, status, head), waits, resume) in [
+        (recorded!("01-timed"), true, Some(1_600_000)),
+        (recorded!("02-reset-moved"), true, Some(1_660_000)),
+        (recorded!("03-resumed"), false, None),
+        (recorded!("04-untimed"), true, None),
+        (recorded!("05-ended"), false, None),
+        (recorded!("06-stopped"), false, None),
+    ] {
+        let core = crate::test_support::runner::consumer_with_raw_call_transport(Arc::new(
+            CapturedReplies { status, head },
+        ));
+        let root = Path::new("/synthetic");
+        let snapshot = core
+            .status_snapshot(root, "sample", Some("sample-run"))
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+        assert_eq!(snapshot.non_tool_runner_wait_at(1_100_000), waits, "{name}");
+        assert_eq!(
+            snapshot.pause_reason,
+            waits.then_some(LlmRunnerPauseReason::AccountLimit),
+            "{name}"
+        );
+        assert_eq!(snapshot.account_limit_resume_ms(), resume, "{name}");
+        assert_eq!(
+            run_state_has_ended(snapshot.state),
+            matches!(name, "05-ended" | "06-stopped"),
+            "{name}"
+        );
+        let head = core.session_head(root, "sample").await.unwrap();
+        assert_eq!(head["last_run_state"]["state"] == "paused", waits, "{name}");
+    }
+}
