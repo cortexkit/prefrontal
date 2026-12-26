@@ -15,6 +15,18 @@ pub(super) const SETTLE_SQL: &str = "UPDATE llm_attempt SET state='canceled',
       settled_at=?2,next_action_at=?2,cancel_grace_at=NULL
     WHERE attempt_id=?1 AND state='canceling'";
 
+/// Attempts whose consult ended or moved on while their run was under way. An attempt that was
+/// never sent has no run to stop.
+pub(crate) const PARENT_TERMINAL_CANCEL_SUFFIX: &str = "INDEXED BY llm_attempt_parent_cancel_idx
+    WHERE cancel_grace_at IS NULL AND settled_at>=?1
+      AND ((state='canceled' AND sent_at IS NOT NULL
+            AND json_extract(error_json,'$.code') IN ('parent_terminal','parent_parked'))
+        OR (state='superseded' AND json_extract(error_json,'$.phase_advanced')=1))
+      AND (sent_at IS NOT NULL
+        OR CASE WHEN json_valid(registry_context_json)
+                THEN json_extract(registry_context_json,'$.brocaSend.sendId')=send_id END)
+    ORDER BY settled_at, attempt_id LIMIT ?2";
+
 /// Canceled attempts whose send was written down but never acknowledged. The runner may have
 /// it all the same. An attempt that was never sent has no such note.
 ///

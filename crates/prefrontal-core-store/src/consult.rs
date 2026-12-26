@@ -351,12 +351,6 @@ pub(crate) fn overdue_canceling_attempts_sql() -> String {
               AND NOT EXISTS(SELECT 1 FROM consult_pause p WHERE p.consult_id=llm_attempt.consult_id AND p.resumed_at IS NULL)
               ORDER BY COALESCE(cancel_grace_at,cancel_requested_at),created_at,attempt_id")
 }
-pub(crate) const PARENT_TERMINAL_CANCEL_SUFFIX: &str = "INDEXED BY llm_attempt_parent_cancel_idx
-    WHERE cancel_grace_at IS NULL AND settled_at>=?1
-      AND ((state='canceled' AND sent_at IS NOT NULL
-            AND json_extract(error_json,'$.code') IN ('parent_terminal','parent_parked'))
-        OR (state='superseded' AND json_extract(error_json,'$.phase_advanced')=1))
-    ORDER BY settled_at, attempt_id LIMIT ?2";
 
 pub(crate) const SELECT_SNAPSHOT_ATTEMPTS: &str = "SELECT
     a.attempt_id,a.consult_id,a.phase,a.round,a.subject_key,a.attempt_n,

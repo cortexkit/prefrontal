@@ -330,7 +330,7 @@ fn parent_terminal_cancel_pages_seek_clock_without_sorting_history() {
         .with_read(|c| {
             for (suffix, search) in [
                 (
-                    crate::consult::PARENT_TERMINAL_CANCEL_SUFFIX,
+                    crate::consult::parent_stop::PARENT_TERMINAL_CANCEL_SUFFIX,
                     "SEARCH llm_attempt USING INDEX llm_attempt_parent_cancel_idx (settled_at>?)",
                 ),
                 (

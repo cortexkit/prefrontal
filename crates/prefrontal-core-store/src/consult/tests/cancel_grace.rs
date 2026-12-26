@@ -111,10 +111,12 @@ fn a_consult_that_ends_owes_a_stop_to_every_send_that_may_have_arrived() {
     let error = |id: &str| -> serde_json::Value {
         serde_json::from_str(row(id).error_json.as_deref().unwrap()).unwrap()
     };
-    assert_eq!(error("never-sent"), json!({"code":"parent_terminal"}));
+    // Attempts under way are superseded by the consult's end, and one that was already
+    // being canceled is settled.
+    assert_eq!(error("never-sent"), json!({"phase_advanced":1}));
     let uncertain = error("uncertain");
-    assert_eq!(uncertain["code"], "parent_terminal");
-    assert_eq!(uncertain["cause"]["send_outcome"], "unknown");
+    assert_eq!(uncertain["phase_advanced"], 1);
+    assert_eq!(uncertain["send_outcome"], "unknown");
     assert_eq!(
         error("expired"),
         json!({"code":"parent_terminal","cause":"lost \"contact\""})
