@@ -27,6 +27,9 @@ impl AlfonsoCoreStore {
     /// reply can safely repeat the call without the user seeing the entry
     /// twice. The check and the write share one writer transaction, so two
     /// concurrent identical appends store one entry.
+    ///
+    /// An append that replies to the person lets the countdown of the default
+    /// go on by `clock`, with time for the person to read the reply.
     pub fn append_ask_context_unless_repeated(
         &self,
         request_id: &str,
@@ -34,6 +37,7 @@ impl AlfonsoCoreStore {
         artifact_ids: &[String],
         max_total_bytes: i64,
         at_ms: i64,
+        clock: &CountdownClock<'_>,
     ) -> Result<AskContextAppend, AskWriteError> {
         let associations = existing_associations(artifact_ids);
         self.append_ask_context_inner(
@@ -44,6 +48,7 @@ impl AlfonsoCoreStore {
             max_total_bytes,
             at_ms,
             true,
+            clock,
         )
         .map(|(thread, _, duplicate_of_recent)| AskContextAppend {
             thread,
@@ -69,6 +74,7 @@ impl AlfonsoCoreStore {
             &associations,
             max_total_bytes,
             at_ms,
+            &CountdownClock::PLAIN,
         )
         .map(|(thread, _)| thread)
     }
@@ -78,6 +84,7 @@ impl AlfonsoCoreStore {
     /// ask closed, attachments over the limit) or a failed association leaves
     /// no new artifact and every upload still committed for a retry. Returns
     /// the thread and the associated artifact ids in association order.
+    #[allow(clippy::too_many_arguments)]
     pub fn append_ask_context_with_associations(
         &self,
         request_id: &str,
@@ -86,6 +93,7 @@ impl AlfonsoCoreStore {
         associations: &[crate::ArtifactAssociation],
         max_total_bytes: i64,
         at_ms: i64,
+        clock: &CountdownClock<'_>,
     ) -> Result<(Vec<AskThreadEntry>, Vec<String>), AskWriteError> {
         self.append_ask_context_inner(
             request_id,
@@ -95,6 +103,7 @@ impl AlfonsoCoreStore {
             max_total_bytes,
             at_ms,
             false,
+            clock,
         )
         .map(|(thread, artifact_ids, _)| (thread, artifact_ids))
     }
@@ -112,6 +121,7 @@ impl AlfonsoCoreStore {
         max_total_bytes: i64,
         at_ms: i64,
         skip_repeat: bool,
+        clock: &CountdownClock<'_>,
     ) -> Result<(Vec<AskThreadEntry>, Vec<String>, bool), AskWriteError> {
         crate::artifact::validate_artifact_associations(associations)
             .map_err(|error| AskWriteError::Store(AskStoreError(error.to_string())))?;
@@ -160,6 +170,9 @@ impl AlfonsoCoreStore {
                     ASK_ATTACHMENT_TOO_LARGE,
                     format!("ask attachments exceed the total limit of {max_total_bytes} bytes"),
                 )));
+            }
+            if request.answered_at.is_none() {
+                veto_timer::resume_after_reply(&transaction, request_id, at_ms, clock)?;
             }
             let first_index = extras.attachments.len();
             let artifact_ids = crate::artifact::resolve_artifact_associations_in_transaction(

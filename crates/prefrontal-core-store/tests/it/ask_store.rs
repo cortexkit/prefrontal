@@ -705,12 +705,11 @@ fn update_keeps_the_ask_id_and_revises_every_field_in_place() {
     assert!(untouched.get("revisions").is_none());
 }
 
-/// The phone may submit an answer while looking at the revision before an update.
-/// It is the same decision, so a choice the update kept is accepted (and the answer
-/// records the revision it landed on); a choice the update removed no longer exists
-/// and is refused by name instead of being recorded as a decision nobody offered.
+/// The phone may submit an answer while looking at the revision before an update. If it
+/// doesn't say which one, the words may be others than the person saw, so the answer is
+/// refused; a choice that the update removed is refused by name.
 #[test]
-fn an_answer_against_an_earlier_revision_is_accepted_unless_its_option_was_removed() {
+fn an_answer_without_a_revision_to_changed_words_is_refused() {
     let (_dir, store) = fresh_store();
     record_pickable(&store, "ask_kept", &["ship", "wait"]);
     record_pickable(&store, "ask_removed", &["ship", "wait"]);
@@ -727,13 +726,21 @@ fn an_answer_against_an_earlier_revision_is_accepted_unless_its_option_was_remov
         );
     }
 
-    let kept = store.persist_answer("ask_kept", "ship", 6_000).unwrap();
+    let unnamed = store.persist_answer("ask_kept", "ship", 6_000).unwrap();
+    let PersistAnswerResult::Conflict(present) = unnamed else {
+        panic!("the words changed since the person may have read them, got {unnamed:?}");
+    };
+    assert_eq!(present.question, "Ship after the restart?");
+    assert!(present.answered_at.is_none());
+    let kept = store
+        .persist_answer_by_at_revision("ask_kept", "ship", 6_000, None, Some(2))
+        .unwrap();
     let PersistAnswerResult::Ok {
         request,
         already_answered: false,
     } = kept
     else {
-        panic!("an option the update kept is still answerable, got {kept:?}");
+        panic!("an answer to the present words is taken, got {kept:?}");
     };
     assert_eq!(request.answer.as_deref(), Some("ship"));
     let wire = store.ask_wire_projection(&request).unwrap();
@@ -752,7 +759,23 @@ fn an_answer_against_an_earlier_revision_is_accepted_unless_its_option_was_remov
     );
     // The ask stays open for a real answer.
     assert!(matches!(
-        store.persist_answer("ask_removed", "hold", 7_000).unwrap(),
+        store
+            .persist_answer_by_at_revision("ask_removed", "hold", 7_000, None, Some(2))
+            .unwrap(),
+        PersistAnswerResult::Ok { .. }
+    ));
+
+    // New evidence under the same words doesn't make an answer outdated.
+    record_pickable(&store, "ask_evidence", &["ship", "wait"]);
+    let ask = store.get("ask_evidence").unwrap().unwrap();
+    let mut evidence = update_of("ask_evidence", &ask.question, &["ship", "wait"], 5_000);
+    evidence.context = Some("the tests are green now".into());
+    assert!(matches!(
+        store.update_user_ask(&evidence, 262_144).unwrap(),
+        UpdateUserAskResult::Updated(_)
+    ));
+    assert!(matches!(
+        store.persist_answer("ask_evidence", "ship", 6_000).unwrap(),
         PersistAnswerResult::Ok { .. }
     ));
 }
@@ -2943,6 +2966,7 @@ fn refused_ask_append_mints_no_artifact_from_its_staged_upload() {
             )],
             262_144,
             1_300,
+            &prefrontal_core_store::CountdownClock::PLAIN,
         )
         .unwrap_err();
     assert_eq!(
@@ -2969,6 +2993,7 @@ fn refused_ask_append_mints_no_artifact_from_its_staged_upload() {
             )],
             262_144,
             1_400,
+            &prefrontal_core_store::CountdownClock::PLAIN,
         )
         .unwrap();
     let minted = store

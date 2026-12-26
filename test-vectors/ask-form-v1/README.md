@@ -50,6 +50,10 @@ producer compares it with today's reply, which differs only in its code.
   `recommended` sources, a form resolved on silence, a two-round form after
   its follow-up and after its round-2 answer, and a form holding a question of
   an unknown kind before and after answering.
+  An open question with a `silencePolicy.waitUntil` also has `now_ms`: what the
+  computer's clock showed when the record was made. The deadline is on that
+  clock, so an app counts down from `waitUntil - now_ms` instead of its own
+  clock. The member is optional. The producer replaces it with 1700.
 - `replies.json`: the `ask.record` `invalid_form` refusal, and the
   `ask.persist_answer` success, `conflict`, `ask_revised` and `invalid_answers` replies. It
   also holds the `wrong_type` refusal for a value sent to the unknown-kind

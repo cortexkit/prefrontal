@@ -3,6 +3,7 @@
 use super::worker_liveness_service_watch::{
     local_minutes_since_midnight, parse_hhmm, QuietHoursConfig,
 };
+use prefrontal_core_store::CountdownClock;
 
 const MINUTE_MS: i64 = 60_000;
 const DAY_MINUTES: i32 = 24 * 60;
@@ -41,6 +42,24 @@ impl QuietWindow {
         let quarter_at = at - at.rem_euclid(QUARTER_MS) + QUARTER_MS;
         Ok((quiet, turn_at.min(quarter_at)))
     }
+}
+
+/// Give `act` a clock for countdowns that stand still during `quiet`. Quiet hours that can't
+/// be read hold nothing.
+pub fn with_countdown_clock<T>(
+    quiet: Option<&QuietHoursConfig>,
+    act: impl FnOnce(&CountdownClock<'_>) -> T,
+) -> T {
+    let left = |from: i64, until: i64| {
+        countdown_left(from, until, quiet).unwrap_or_else(|_| until.saturating_sub(from).max(0))
+    };
+    let end = |from: i64, left: i64| {
+        countdown_end(from, left, quiet).unwrap_or_else(|_| from.saturating_add(left))
+    };
+    act(&CountdownClock {
+        left: &left,
+        end: &end,
+    })
 }
 
 /// When a countdown of `wait_ms` that starts at `from` ends, if it stands still during the

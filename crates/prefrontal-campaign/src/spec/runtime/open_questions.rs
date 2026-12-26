@@ -51,15 +51,28 @@ pub fn open_question_list_item_text(line: &str) -> Option<&str> {
 
 const OPEN_QUESTION_FIELD_NAMES: [&str; 4] = ["answer", "answered", "resolution", "ruling"];
 
+/// Whether the text only says that nothing is open: "none" or "n/a", alone on its line or
+/// followed by a full stop, a dash or a bracket. A question can begin with the same word, such
+/// as "None of these fits, which one?", and dropping it would let a draft go on unanswered.
 pub fn is_open_question_placeholder(question: &str) -> bool {
-    let first_word = question
-        .trim_start()
-        .split(|character: char| character.is_whitespace() || matches!(character, '—' | '–'))
-        .next()
-        .unwrap_or_default()
-        .trim_matches(|character: char| !character.is_alphanumeric() && character != '/')
+    const EMPHASIS: [char; 4] = ['*', '_', '`', '~'];
+    if question.contains('?') {
+        return false;
+    }
+    let line = question.trim_start().lines().next().unwrap_or_default();
+    let line = line
+        .trim_start_matches(|character: char| !character.is_alphanumeric() && character != '/')
         .to_ascii_lowercase();
-    matches!(first_word.as_str(), "none" | "n/a")
+    ["none", "n/a"].into_iter().any(|word| {
+        line.strip_prefix(word).is_some_and(|rest| {
+            rest.trim_start_matches(|character: char| {
+                character.is_whitespace() || EMPHASIS.contains(&character)
+            })
+            .chars()
+            .next()
+            .is_none_or(|next| matches!(next, '.' | '-' | '–' | '—' | '(' | ')' | '[' | ']'))
+        })
+    })
 }
 
 pub fn open_question_record_field_values(item: &str, names: &[&str]) -> Vec<String> {
@@ -525,7 +538,7 @@ pub fn fold_spec_refire_open_questions(
 /// question. Markers are `-`, `*`, `+`, and numbered `N.` / `N)` forms; a marker line that names
 /// a decision field (`answer:`, `ruling:`, `resolution:`) stays with its question instead of
 /// starting a new one. Nested markers belong to their parent question. Question entries
-/// beginning with conventional `None` or `N/A` placeholders are omitted; a question mark is not
+/// that are conventional `None` or `N/A` placeholders are omitted; a question mark is not
 /// required because genuine clarifications may be phrased without one.
 pub fn parse_open_question_list(text: &str) -> Vec<String> {
     parse_open_question_items(text, true)

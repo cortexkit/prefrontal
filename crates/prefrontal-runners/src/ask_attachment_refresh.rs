@@ -700,6 +700,7 @@ mod tests {
                 &[],
                 ASK_ATTACHMENTS_MAX_BYTES,
                 2,
+                &prefrontal_core_store::CountdownClock::PLAIN,
             )
             .unwrap();
         let artifact_count = || {

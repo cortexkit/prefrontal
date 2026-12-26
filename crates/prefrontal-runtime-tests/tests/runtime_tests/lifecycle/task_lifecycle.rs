@@ -50538,6 +50538,84 @@ async fn a_delivered_parent_ask_does_not_expire_while_core_is_switched_off() {
     assert!(canceled(expires).await);
 }
 
+/// A parent whose account is used up until tomorrow can't answer, and the worker must not go on
+/// with its own guess meanwhile.
+#[tokio::test]
+async fn a_delivered_parent_ask_waits_while_its_parent_cannot_work_and_an_hour_after() {
+    use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
+    use prefrontal_core_store::inbox::{account_continuation, InboxContext, InboxTarget};
+
+    const HOUR: i64 = 60 * 60_000;
+    for hold in ["account wait", "module without a yes"] {
+        let rt = runtime();
+        let (id, head, agent) = ("ask_parent_held", "ses_parent_held", "head-parent-held");
+        let delivered = now_ms();
+        rt.store
+            .register_inbox_test_head(agent, "opencode", head)
+            .unwrap();
+        record_pi_head_child(&rt, "bg_parent_held", head);
+        record_pi_head_ask(&rt, id, "bg_parent_held", head, "Continue?", delivered);
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute(
+            "UPDATE ask_requests SET parent_delivered_at=?2 WHERE request_id=?1",
+            rusqlite::params![id, delivered],
+        )
+        .unwrap();
+        let (held, over) = (delivered + HOUR, delivered + 8 * HOUR);
+        let continuation = match hold {
+            "account wait" => {
+                let posted = rt.store.inbox_insert(
+                    &InboxContext::core(account_continuation::FAMILY, Attention::Wake),
+                    &InboxTarget::Head(agent.into()),
+                    &Notice::new("held", Content::text("Go on."), Attention::Wake),
+                    &[],
+                    held,
+                );
+                posted.unwrap().unwrap().item_id
+            }
+            _ => {
+                let notice = prefrontal_core_store::user_notice::UserNoticeContent {
+                    severity: "attention".into(),
+                    key: None,
+                    title: "{name} waits".into(),
+                    body: None,
+                    attachments: None,
+                };
+                rt.store
+                    .hold_head_for_module(agent, &json!({"module": "sample"}), &notice, held)
+                    .unwrap();
+                None
+            }
+        };
+        let canceled = |at: i64| {
+            let rt = Arc::clone(&rt);
+            async move {
+                rt.work
+                    .run_parent_renudge(rt.work_context().ports, at)
+                    .await;
+                let ask = AskStore::get(rt.store.as_ref(), id).unwrap().unwrap();
+                ask.canceled_at.is_some()
+            }
+        };
+
+        assert!(!canceled(delivered + MAX_PARENT_AWAIT_MS).await, "{hold}");
+        assert!(!canceled(over).await, "{hold}");
+        match continuation {
+            Some(item) => {
+                conn.execute(
+                    "UPDATE inbox_item SET state='retired',retired_reason='withdrawn',
+                         terminal_at_ms=?2 WHERE item_id=?1",
+                    rusqlite::params![item, over],
+                )
+                .unwrap();
+            }
+            None => assert!(rt.store.release_head_module_hold(agent, over).unwrap()),
+        }
+        assert!(!canceled(over + HOUR - 1).await, "{hold}");
+        assert!(canceled(over + HOUR).await, "{hold}");
+    }
+}
+
 /// The reminder-attempt cap counts only reminders the parent was shown:
 /// a question that never reached its parent stays open however many times
 /// the inbox tried. Retry pacing for an unreachable head is the inbox

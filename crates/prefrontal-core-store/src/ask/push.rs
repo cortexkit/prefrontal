@@ -159,10 +159,11 @@ pub struct MissingAskPush {
     pub event_at_ms: i64,
 }
 
-/// How far back first-send recovery looks, by the ask's first `asked_at`.
-/// Older asks predate phone pushes or a long-past outage; sending them now
-/// would surprise the user with stale questions.
-pub const MISSING_ASK_PUSH_WINDOW_MS: i64 = 24 * 60 * 60_000;
+/// How far back first-send recovery looks, by the ask's first `asked_at`. Nobody
+/// was told about such a question, so a day offline must not end its alert, as
+/// with a permission card. A week bounds the search, and an open question that
+/// waited longer is found in the app.
+pub const MISSING_ASK_PUSH_WINDOW_MS: i64 = 7 * 24 * 60 * 60_000;
 
 /// Pending user asks with no push attempt in the current round. In the first
 /// round, any receipt counts, including legacy unkeyed receipts. For a follow-up,
@@ -170,7 +171,7 @@ pub const MISSING_ASK_PUSH_WINDOW_MS: i64 = 24 * 60 * 60_000;
 /// rounds and unkeyed settlement pushes do not. In-place edits do not push, so
 /// a receipt from any revision in the current round counts, even `no_device`.
 ///
-/// `?1` is the 60-second age cutoff and `?2` the 24-hour window start. The
+/// `?1` is the 60-second age cutoff and `?2` the seven-day window start. The
 /// window is checked twice: on `asked_at`, which is the actual rule, and on
 /// the indexed `COALESCE(updated_at, asked_at)`, which lets the index seek
 /// skip older rows. An update is stamped after the first ask, so the indexed
@@ -325,7 +326,7 @@ impl AlfonsoCoreStore {
     }
 
     /// Find asks whose current round has no push attempt: pending, last changed
-    /// more than 60 s before `now`, and first asked within the last 24 hours.
+    /// more than 60 s before `now`, and first asked within the last seven days.
     /// Alert eligibility belongs to the push planner, so low-urgency opt-outs
     /// are filtered by the caller.
     pub fn missing_ask_pushes(&self, now: i64) -> Result<Vec<MissingAskPush>, AskStoreError> {
@@ -797,7 +798,7 @@ mod tests {
                         "SEARCH a USING INDEX ask_requests_missing_push_due (<expr>>? AND <expr><?)"
                     )
                     }),
-                    "the 24-hour window must bound the index seek: {plan:?}"
+                    "the window must bound the index seek: {plan:?}"
                 );
                 assert!(
                     plan.iter().any(|line| line.contains(
@@ -816,8 +817,8 @@ mod tests {
             .unwrap();
     }
 
-    /// A sweep time past the 24-hour window, so asks can sit on either side.
-    const NOW: i64 = 100_000_000;
+    /// A sweep time past the window, so asks can sit on either side.
+    const NOW: i64 = 1_000_000_000;
 
     fn insert_ask(store: &AlfonsoCoreStore, asked_at: i64, revision: i64, updated_at: Option<i64>) {
         store
@@ -952,7 +953,7 @@ mod tests {
     }
 
     #[test]
-    fn ask_without_any_receipt_first_asked_over_a_day_ago_is_not_swept() {
+    fn ask_without_any_receipt_first_asked_over_a_week_ago_is_not_swept() {
         for updated_at in [None, Some(NOW - 120_000)] {
             let store = store();
             // A recent revision does not make an old ask recent.
@@ -967,10 +968,21 @@ mod tests {
                 "updated_at {updated_at:?}"
             );
         }
-        // The same never-pushed ask was due while it was inside the window.
+    }
+
+    /// Nobody was told about the question, so days without a connection don't end its alert.
+    #[test]
+    fn a_question_without_a_first_alert_is_owed_it_for_seven_days() {
+        const DAY: i64 = 24 * 60 * 60_000;
         let store = store();
-        insert_ask(&store, NOW - MISSING_ASK_PUSH_WINDOW_MS + 1_000, 1, None);
-        assert_eq!(store.missing_ask_pushes(NOW).unwrap().len(), 1);
+        insert_ask(&store, NOW, 1, None);
+        for (after, owed) in [(6 * DAY, 1), (7 * DAY - 1, 1), (7 * DAY, 0)] {
+            assert_eq!(
+                store.missing_ask_pushes(NOW + after).unwrap().len(),
+                owed,
+                "{after}"
+            );
+        }
     }
 
     fn receipt(device: &str, fingerprint: Option<&str>, at: i64, status: &str) -> AskPushDelivery {

@@ -191,6 +191,8 @@ async fn bounded_cleanup(handler: &CoreHandler) -> usize {
         // The handoff touches SQLite and can wait for a busy writer. Keep it
         // off the serving future so the shutdown deadline can still advance.
         let mut handoff = tokio::task::spawn_blocking(move || {
+            let awake = &state.manager.work.awake;
+            awake.note_stop(&state.store, prefrontal_base::clock::now_ms());
             state.manager.interrupt_detached_sidekick_for_shutdown()
         });
         match tokio::time::timeout(shutdown::BLOCKING_WORK_GRACE, &mut handoff).await {

@@ -112,6 +112,59 @@ fn a_change_to_a_kept_question_starts_a_countdown_that_stands_still_too() {
     );
 }
 
+/// The asker's update makes these questions mere information, which proceed at once when nobody
+/// touched them.
+#[test]
+fn an_update_never_closes_a_question_that_the_person_put_aside_or_asked_back_on() {
+    let store = fresh_store("ask-kept-fyi");
+    for id in ["untouched", "kept", "asked-back"] {
+        file(&store, id, 30 * MINUTE);
+    }
+    store
+        .set_ask_keep_for_later("kept", KeepForLaterChange::Keep(None), 10 * MINUTE)
+        .unwrap();
+    store
+        .request_ask_clarification("asked-back", "Which one?", 10 * MINUTE)
+        .unwrap();
+    for (id, closes) in [("untouched", true), ("kept", false), ("asked-back", false)] {
+        let input = refs_input(id);
+        let updated = store
+            .update_user_ask(
+                &crate::UpdateUserAskInput {
+                    request_id: id.into(),
+                    asker_session_id: input.asker_session_id,
+                    question: "I shipped it.".into(),
+                    context: None,
+                    why_it_matters: None,
+                    reversibility: None,
+                    scope: None,
+                    material_damage: None,
+                    default_decision: Some("Ship it".into()),
+                    options: None,
+                    answer_kind: None,
+                    urgency: None,
+                    silence_policy: Some(AskSilencePolicy {
+                        mode: SilencePolicyMode::Fyi,
+                        wait_until: None,
+                        effective_autonomy: 0.9,
+                    }),
+                    attachments: None,
+                    artifact_ids: None,
+                    at: 20 * MINUTE,
+                },
+                4096,
+            )
+            .unwrap();
+        let crate::UpdateUserAskResult::Updated(ask) = updated else {
+            panic!("{id}: {updated:?}");
+        };
+        assert_eq!(ask.auto_proceeded_at.is_some(), closes, "{id}");
+        let policy = ask.silence_policy.unwrap();
+        assert_eq!(policy.mode == SilencePolicyMode::Fyi, closes, "{id}");
+        assert_eq!(policy.wait_until, None, "{id}");
+    }
+}
+
 #[test]
 fn the_note_stays_readable_in_the_closed_question() {
     let store = fresh_store("ask-kept-note");

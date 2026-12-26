@@ -28,7 +28,7 @@ use crate::schedule_driver_contract::SingleFlightRelease;
 const DUE_BATCH: usize = 64;
 
 /// A card that the computer announced isn't looked at again once it is older
-/// than this, as with asks. Approvals also stops trying to tell that a card
+/// than this. Approvals also stops trying to tell that a card
 /// closed after a day, so an older card counts as open only when it says so.
 const CARD_WINDOW_MS: i64 = 24 * 60 * 60_000;
 

@@ -499,7 +499,7 @@ impl AlfonsoCoreStore {
                 return Ok(None);
             };
             if let Some(conflict) =
-                answer_revision_conflict_conn(&transaction, ask_id, expected_revision)?
+                answer_revision_conflict_conn(&transaction, ask_id, answer, expected_revision)?
             {
                 return Ok(Some(PolicyParkAnswerResult::Other(conflict)));
             }

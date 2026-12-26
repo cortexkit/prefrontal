@@ -38,6 +38,14 @@ pub struct CountdownClock<'a> {
     pub end: &'a dyn Fn(i64, i64) -> i64,
 }
 
+impl CountdownClock<'static> {
+    /// A countdown that never stands still.
+    pub const PLAIN: Self = Self {
+        left: &|from: i64, until: i64| until.saturating_sub(from).max(0),
+        end: &|from: i64, left: i64| from.saturating_add(left),
+    };
+}
+
 pub(super) fn is_kept(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM ask_kept_for_later WHERE request_id=?1)")?
         .query_row([id], |row| row.get(0))
@@ -51,11 +59,7 @@ impl AlfonsoCoreStore {
         change: KeepForLaterChange<'_>,
         at_ms: i64,
     ) -> Result<Option<KeptForLater>, AskWriteError> {
-        let clock = CountdownClock {
-            left: &|from: i64, until: i64| (until - from).max(0),
-            end: &|from: i64, left: i64| from + left,
-        };
-        self.set_ask_keep_for_later_at(id, change, at_ms, &clock)
+        self.set_ask_keep_for_later_at(id, change, at_ms, &CountdownClock::PLAIN)
     }
 
     /// Keep an open question for later, or stop keeping it. While it's kept its countdown

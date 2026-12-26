@@ -1,10 +1,10 @@
 use prefrontal_core::ask::{store::AskStoreError, AskSilencePolicy, SilencePolicyMode};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{err, parse_json, stored_policy::StoredPolicy, AskThreadEntry};
+use super::{err, parse_json, stored_policy::StoredPolicy, AskThreadEntry, CountdownClock};
 use crate::{startup_indexes::USER_VETO_DEADLINE, AlfonsoCoreStore};
 
-const DUE_USER_VETOES_SQL: &str = "
+pub(super) const DUE_USER_VETOES_SQL: &str = "
     SELECT request_id, silence_policy_json, asked_at, rowid
     FROM ask_requests INDEXED BY ask_user_veto_deadline_idx
     WHERE recipient_kind = 'user' AND answered_at IS NULL AND canceled_at IS NULL
@@ -17,9 +17,18 @@ const DUE_USER_VETOES_SQL: &str = "
       AND (?2 IS NULL OR (asked_at, rowid) > (?2, ?3))
     ORDER BY asked_at, rowid";
 
+/// What a countdown that rested has at least left once it goes on, so that the person can read
+/// the reply, or see the question at all, before its default applies.
+pub(super) const MIN_COUNTDOWN_AFTER_REST_MS: i64 = 15 * 60_000;
+
 /// Whether the person asked for a clarification in the current round and has no reply yet. One
 /// from an earlier round holds nothing: the person has answered that round since.
 pub(super) fn timer_suspended(conn: &Connection, request_id: &str) -> rusqlite::Result<bool> {
+    Ok(resting_since(conn, request_id)?.is_some())
+}
+
+/// Since when the countdown rests because the person waits for a reply, if it does.
+pub(super) fn resting_since(conn: &Connection, request_id: &str) -> rusqlite::Result<Option<i64>> {
     #[cfg(test)]
     tests::THREAD_READS.set(tests::THREAD_READS.get() + 1);
     let thread = conn
@@ -29,9 +38,40 @@ pub(super) fn timer_suspended(conn: &Connection, request_id: &str) -> rusqlite::
         .flatten();
     let entries = parse_json::<Vec<AskThreadEntry>>(thread).unwrap_or_default();
     if entries.last().is_none_or(|entry| entry.who != "user") {
-        return Ok(false);
+        return Ok(None);
     }
-    Ok(entries.len() > StoredPolicy::read(conn, request_id)?.earlier_entries())
+    let earlier = StoredPolicy::read(conn, request_id)?.earlier_entries();
+    // The person can write more than once before the reply. The first of it stopped the countdown.
+    Ok(entries
+        .get(earlier..)
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .take_while(|entry| entry.who == "user")
+        .last()
+        .map(|entry| entry.at_ms))
+}
+
+/// Let the countdown that rested since the person asked back go on at `at`, with the time that
+/// was left then and at least [`MIN_COUNTDOWN_AFTER_REST_MS`]. Call it before the reply is
+/// stored: afterwards nothing says that the countdown rested. A question kept for later has no
+/// deadline here, and its countdown goes on standing still.
+pub(super) fn resume_after_reply(
+    conn: &Connection,
+    request_id: &str,
+    at: i64,
+    clock: &CountdownClock<'_>,
+) -> rusqlite::Result<()> {
+    let Some(since) = resting_since(conn, request_id)? else {
+        return Ok(());
+    };
+    let mut policy = StoredPolicy::read(conn, request_id)?;
+    let Some(deadline) = policy.take_deadline() else {
+        return Ok(());
+    };
+    let left = (clock.left)(since, deadline).max(MIN_COUNTDOWN_AFTER_REST_MS);
+    policy.set_deadline((clock.end)(at, left));
+    policy.write(conn, request_id)
 }
 
 #[derive(Default)]

@@ -956,13 +956,15 @@ fn form_clarification_from_an_answered_round_does_not_hold_the_next_one() {
     ask_back(3500);
     assert!(due(4000).is_empty());
     assert!(store
-        .proceed_elapsed_veto("ask_form", 4000, None)
+        .proceed_elapsed_veto("ask_form", 4000, Some(2))
         .unwrap()
         .is_none());
     store
         .append_ask_context_with_artifacts("ask_form", "The second one.", &[], &[], 4096, 3600)
         .unwrap();
-    let proceed = || store.proceed_elapsed_veto("ask_form", 4000, None).unwrap();
-    assert!(proceed().is_some());
-    assert!(proceed().is_none());
+    // The reply gives the person a quarter of an hour to read it.
+    let proceed = |at| store.proceed_elapsed_veto("ask_form", at, Some(2)).unwrap();
+    assert!(proceed(4000).is_none());
+    assert!(proceed(3600 + 15 * 60_000).is_some());
+    assert!(proceed(3600 + 15 * 60_000).is_none());
 }

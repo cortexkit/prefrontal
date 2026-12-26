@@ -54,6 +54,8 @@ pub(crate) mod list;
 mod parent_reminder;
 pub(crate) mod response_photos;
 mod retention;
+mod slept_countdown;
+pub use slept_countdown::RunningCountdown;
 mod stored_policy;
 pub mod supervisor;
 pub(crate) mod thread;
@@ -2813,6 +2815,17 @@ impl AlfonsoCoreStore {
             } else {
                 existing.silence_policy.clone()
             };
+            // The person put this question aside or waits for a reply to theirs, so an update
+            // must not close it. It waits for them instead.
+            let silence_policy = match silence_policy {
+                Some(policy) if !routed && policy.mode == SilencePolicyMode::Fyi
+                    && (keep_for_later::is_kept(&transaction, &input.request_id)?
+                        || veto_timer::timer_suspended(&transaction, &input.request_id)?) =>
+                {
+                    Some(AskSilencePolicy { mode: SilencePolicyMode::Block, wait_until: None, ..policy })
+                }
+                policy => policy,
+            };
             // Mirrors record: an FYI ask proceeds as soon as it is filed.
             let auto_proceeded_at = silence_policy
                 .as_ref()
@@ -3023,7 +3036,7 @@ impl AlfonsoCoreStore {
         self.with_ask_conn(|connection| {
             let transaction = crate::board_generations::transaction(connection)?;
             if let Some(conflict) =
-                answer_revision_conflict_conn(&transaction, id, expected_revision)?
+                answer_revision_conflict_conn(&transaction, id, answer, expected_revision)?
             {
                 return Ok((conflict, None));
             }

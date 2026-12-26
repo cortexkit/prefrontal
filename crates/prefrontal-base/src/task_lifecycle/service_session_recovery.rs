@@ -34,6 +34,7 @@ use crate::task_lifecycle::work_recovery_items::RetryableSessionErrorClass;
 use crate::task_lifecycle::work_recovery_items::CAPACITY_ROUTE_COOLDOWN_MS;
 use crate::task_lifecycle::work_recovery_items::MAX_PARENT_AWAIT_MS;
 use crate::task_lifecycle::work_recovery_items::MAX_PARENT_RENUDGE_ATTEMPTS;
+use crate::task_lifecycle::work_recovery_items::PARENT_AWAIT_AFTER_HOLD_MS;
 use crate::task_lifecycle::work_recovery_items::PROGRESS_CAS_ATTEMPTS;
 use crate::task_lifecycle::work_recovery_items::RESPONSE_DEADLINE_CONTINUATION_PROMPT;
 use crate::task_lifecycle::work_recovery_items::RESPONSE_DEADLINE_RESUME_NOTICE;
@@ -902,12 +903,12 @@ impl WorkService {
                     .is_held_worker_ask(&ask.request_id)
                     .unwrap_or(true)
             {
-                if clock
+                let over = clock
                     .delivered_age_ms
                     .is_some_and(|age| age >= MAX_PARENT_AWAIT_MS)
                     || (clock.delivered_age_ms.is_some()
-                        && ask.renudge_attempts.unwrap_or(0) >= MAX_PARENT_RENUDGE_ATTEMPTS)
-                {
+                        && ask.renudge_attempts.unwrap_or(0) >= MAX_PARENT_RENUDGE_ATTEMPTS);
+                if over && !self.parent_could_not_work_lately(&ask, now) {
                     self.cancel_pending_parent_ask_and_wake(ports, &ask, now)
                         .await;
                     continue;
@@ -926,6 +927,24 @@ impl WorkService {
                 .inbox_record_ask_wake(&ask.request_id, now, true)
             {
                 eprintln!("[ask] record reminder {} failed: {error}", ask.request_id);
+            }
+        }
+    }
+
+    /// Whether the parent can't work now, or could again only for less than an hour. A wait for
+    /// an account, a hold on its deliveries or an outage can last longer than the whole
+    /// deadline, and the worker would then go on without an answer that nobody could give.
+    fn parent_could_not_work_lately(&self, ask: &AskRequest, now: i64) -> bool {
+        match self.ctx.store.ask_parent_held_until(&ask.request_id, now) {
+            Ok(held) => held.is_some_and(|until| {
+                self.awake.awake_between(until, now) < PARENT_AWAIT_AFTER_HOLD_MS
+            }),
+            Err(error) => {
+                eprintln!(
+                    "[ask] holds of the parent of {} unread: {error}",
+                    ask.request_id
+                );
+                true
             }
         }
     }

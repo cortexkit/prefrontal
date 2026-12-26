@@ -118,3 +118,68 @@ async fn pending_ask_watch_emits_keep_for_later_and_clear() {
         .is_none());
     rig.module.shutdown().await;
 }
+
+/// The deadline is on this computer's clock, and a phone's own clock can be minutes off.
+#[tokio::test]
+async fn a_question_with_a_deadline_says_when_its_record_was_made() {
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    let started = crate::now_ms() as i64;
+    for (id, policy) in [
+        (
+            "ask-deadline",
+            json!({"mode": "veto_window", "waitUntil": started + 3_600_000, "effectiveAutonomy": 0.5}),
+        ),
+        (
+            "ask-waits",
+            json!({"mode": "block", "effectiveAutonomy": 0.5}),
+        ),
+    ] {
+        let input = serde_json::from_value(json!({
+            "requestID": id, "recipientKind": "user", "askerSessionID": "ses_a",
+            "question": "Proceed?", "askedAt": started, "silencePolicy": policy,
+        }))
+        .unwrap();
+        AskStore::record(state.store.as_ref(), &input).unwrap();
+    }
+    let made_now = |row: &Value| {
+        let made = row["now_ms"].as_i64().unwrap_or_else(|| panic!("{row}"));
+        assert!((started..=crate::now_ms() as i64).contains(&made), "{row}");
+    };
+    let phone = rig.phone(187).await;
+    let read = rig
+        .read(phone, "ask.list_pending_for_user", json!({}))
+        .await
+        .unwrap();
+    made_now(&read[0]);
+    assert!(read[1].get("now_ms").is_none(), "{read}");
+    let ask = rig
+        .read(phone, "ask.get", json!({"requestID": "ask-deadline"}))
+        .await
+        .unwrap();
+    made_now(&ask);
+
+    let corr = rig
+        .send(phone, "ask.watch_pending_for_user", json!({}))
+        .await;
+    rig.next(phone, corr).await.notice();
+    state
+        .store
+        .append_ask_context_with_artifacts("ask-deadline", "More context.", &[], &[], 0, started)
+        .unwrap();
+    let changed = rig.next(phone, corr).await.notice();
+    assert_eq!(changed_ids(&changed), ["ask-deadline"]);
+    made_now(&changed["changed"][0]["row"]);
+    // The clock alone is no change of the question.
+    state.store.clear_auto_proceeded("ask-deadline").unwrap();
+    rig.quiet(phone, corr, Duration::from_millis(2200)).await;
+
+    state
+        .store
+        .persist_answer("ask-deadline", "yes", started + 1)
+        .unwrap();
+    let closed = rig.next(phone, corr).await.notice();
+    let closed = &closed["changed"][0]["row"];
+    assert!(closed.get("now_ms").is_none(), "{closed}");
+    rig.module.shutdown().await;
+}

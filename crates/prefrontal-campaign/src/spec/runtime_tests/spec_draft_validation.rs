@@ -1130,3 +1130,34 @@ fn refire_closure_rejects_near_matches() {
         );
     }
 }
+
+/// A dropped question lets the draft go on as if nothing were open.
+#[test]
+fn a_question_that_begins_with_none_is_a_question() {
+    for question in [
+        "None of the existing tables fits, which one do we change?",
+        "None of these fits, which one?",
+        "N/A for the old clients, or do they get the banner, too?",
+        "None (or should the cache stay?)",
+        "None of the listed owners has agreed yet",
+    ] {
+        for text in [question.to_owned(), format!("- {question}")] {
+            assert_eq!(super::parse_open_question_list(&text), [question], "{text}");
+            assert!(super::open_question_item_is_live(question), "{text}");
+        }
+    }
+    for placeholder in [
+        "None",
+        "none.",
+        "**None.**",
+        "_None_",
+        "None - decided above",
+        "N/A — decided above",
+        "n/a (see the rulings)",
+        "None\nThe rulings answer everything",
+    ] {
+        for text in [placeholder.to_owned(), format!("- {placeholder}")] {
+            assert!(super::parse_open_question_list(&text).is_empty(), "{text}");
+        }
+    }
+}

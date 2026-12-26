@@ -1,5 +1,7 @@
 //! Timers for work that must not wait for a worker's or a runner's answer.
 
+mod slept_countdowns;
+
 use super::*;
 use crate::bus::event_readers::{bounded, ReadFailure};
 

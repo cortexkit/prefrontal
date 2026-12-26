@@ -1467,10 +1467,10 @@ fn ask_revision_checked_dismiss_requires_a_positive_integer() {
 }
 
 /// The phone answers by option label and may still show the revision before
-/// an update. A label the update kept is the same decision and is accepted; a
-/// label the update removed is refused by name, and nothing is recorded.
+/// an update. If it names no revision, the answer is refused like one to an
+/// outdated revision; a label the update removed is refused by name.
 #[test]
-fn answer_after_update_accepts_kept_options_and_refuses_removed_ones_by_name() {
+fn answer_after_update_without_a_revision_is_refused_with_the_present_question() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-update-answer.db");
     for id in ["ask_kept", "ask_gone"] {
@@ -1495,15 +1495,20 @@ fn answer_after_update_accepts_kept_options_and_refuses_removed_ones_by_name() {
         )
         .unwrap();
     }
-    let kept = dispatch(
-        "persist_answer",
-        json!({
+    let answer = |revision: Option<i64>| {
+        let mut params = json!({
             "requestID": "ask_kept", "answer": "Deploy", "callerOperatorAuthenticated": true,
-        }),
-        &store,
-        None,
-    )
-    .unwrap();
+        });
+        if let Some(revision) = revision {
+            params["expectedRevision"] = json!(revision);
+        }
+        dispatch("persist_answer", params, &store, None).unwrap()
+    };
+    let unnamed = answer(None);
+    assert_eq!(unnamed["code"], "ask_revised", "{unnamed}");
+    assert_eq!(unnamed["request"]["question"], "Deploy after the restart?");
+    assert_eq!(unnamed, answer(Some(1)));
+    let kept = answer(Some(2));
     assert_eq!(kept["ok"], true, "{kept}");
     assert_eq!(kept["request"]["answeredRevision"], 2);
 

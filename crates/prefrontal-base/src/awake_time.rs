@@ -95,6 +95,12 @@ impl AwakeTime {
         self.note_pass_inner(store, now, true);
     }
 
+    /// Call when core stops, so that a restart counts only the time in which core didn't run.
+    pub fn note_stop(&self, store: &AlfonsoCoreStore, now: i64) {
+        self.state().stored_pass = None;
+        self.note_pass(store, now);
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("awake time poisoned")
     }
@@ -235,6 +241,14 @@ mod tests {
         assert_eq!(awake.awake_between(T, started), 20 * MINUTE);
         awake.note_pass(&store, started);
         assert_eq!(awake.awake_between(T, started + MINUTE), 21 * MINUTE);
+        // After an orderly stop the time is known exactly, and a quick restart is no sleep.
+        awake.note_pass(&store, started + 5 * MINUTE);
+        awake.note_stop(&store, started + 5 * MINUTE + 1_000);
+        let restarted = started + 6 * MINUTE;
+        assert_eq!(
+            AwakeTime::load(&store).sleeps(restarted),
+            awake.sleeps(started)
+        );
     }
 
     #[test]

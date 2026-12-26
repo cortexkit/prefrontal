@@ -1,0 +1,223 @@
+//! Countdowns of the person's questions without the time in which nobody could answer: the
+//! computer slept, or core didn't run.
+
+use prefrontal_core::ask::store::AskStoreError;
+use rusqlite::{params, Connection, OptionalExtension};
+
+use super::{
+    err,
+    keep_for_later::UNSETTLED_SQL,
+    stored_policy::StoredPolicy,
+    veto_timer::{resting_since, DUE_USER_VETOES_SQL, MIN_COUNTDOWN_AFTER_REST_MS},
+    CountdownClock,
+};
+use crate::{startup_indexes::USER_VETO_DEADLINE, AlfonsoCoreStore};
+
+/// Up to when the sleeps are already taken off the stored deadlines, in `module_config`.
+const TAKEN_OFF_UNTIL_KEY: &str = "ask_countdowns_without_sleep_until";
+
+/// A shorter gap is no time that a person misses, for example a restart of core.
+const SHORTEST_SLEEP_MS: i64 = 2 * 60_000;
+
+/// An open question to the person whose default applies at `deadline`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RunningCountdown {
+    pub request_id: String,
+    pub deadline: i64,
+    asked_at: i64,
+    resting_since: Option<i64>,
+}
+
+impl RunningCountdown {
+    /// The deadline without `sleeps`, which are in order and don't overlap, or `None` when they
+    /// change nothing. After each of them at least a quarter of an hour is left.
+    pub fn without(&self, sleeps: &[(i64, i64)], clock: &CountdownClock<'_>) -> Option<i64> {
+        let mut deadline = None;
+        for &(from, woke) in sleeps {
+            // While the person waits for a reply the countdown rests anyway, and the reply gives
+            // it the time that was left when they asked.
+            if woke <= self.asked_at || self.resting_since.is_some_and(|since| woke > since) {
+                continue;
+            }
+            let left = (clock.left)(from.max(self.asked_at), deadline.unwrap_or(self.deadline));
+            deadline = Some((clock.end)(woke, left.max(MIN_COUNTDOWN_AFTER_REST_MS)));
+        }
+        deadline.filter(|deadline| *deadline != self.deadline)
+    }
+}
+
+fn taken_off_until(conn: &Connection) -> rusqlite::Result<i64> {
+    let stored: Option<String> = conn
+        .prepare_cached("SELECT value_json FROM module_config WHERE key=?1")?
+        .query_row([TAKEN_OFF_UNTIL_KEY], |row| row.get(0))
+        .optional()?;
+    Ok(stored.and_then(|at| at.parse().ok()).unwrap_or_default())
+}
+
+impl AlfonsoCoreStore {
+    /// The part of `sleeps` that no stored deadline accounts for yet.
+    pub fn sleeps_to_take_off_countdowns(
+        &self,
+        sleeps: &[(i64, i64)],
+    ) -> Result<Vec<(i64, i64)>, AskStoreError> {
+        if sleeps.is_empty() {
+            return Ok(Vec::new());
+        }
+        let done = self.with_read(taken_off_until).map_err(err)?;
+        // A sleep that was already taken off can have become longer since: a computer that wakes
+        // for a moment and sleeps on has one sleep.
+        Ok(sleeps
+            .iter()
+            .map(|&(from, woke)| (from.max(done), woke))
+            .filter(|(from, woke)| woke.saturating_sub(*from) >= SHORTEST_SLEEP_MS)
+            .collect())
+    }
+
+    /// Every open question to the person whose default applies at some time.
+    pub fn running_user_countdowns(&self) -> Result<Vec<RunningCountdown>, AskStoreError> {
+        self.with_read(|conn| {
+            let sql = USER_VETO_DEADLINE.sql(conn, DUE_USER_VETOES_SQL)?;
+            let rows = conn
+                .prepare_cached(&sql)?
+                .query_map(params![i64::MAX, None::<i64>, None::<i64>], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(2)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut running = Vec::with_capacity(rows.len());
+            for (request_id, asked_at) in rows {
+                let Some(deadline) = StoredPolicy::read(conn, &request_id)?.take_deadline() else {
+                    continue;
+                };
+                running.push(RunningCountdown {
+                    deadline,
+                    asked_at,
+                    resting_since: resting_since(conn, &request_id)?,
+                    request_id,
+                });
+            }
+            Ok(running)
+        })
+        .map_err(err)
+    }
+
+    /// Store the deadlines from which the sleeps up to `woke` are taken off. The same write notes
+    /// that, so no sleep is taken off twice.
+    pub fn move_user_countdowns(
+        &self,
+        moved: &[(RunningCountdown, i64)],
+        woke: i64,
+        now: i64,
+    ) -> Result<(), AskStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction(conn)?;
+            for (countdown, deadline) in moved {
+                let id = &countdown.request_id;
+                // A question that is moving, or has moved, belongs to the other computer.
+                if crate::agent_move::ask_write(&tx, id).is_err() {
+                    continue;
+                }
+                let open: bool = tx.query_row(
+                    &format!("SELECT {UNSETTLED_SQL} FROM ask_requests a WHERE a.request_id=?1"),
+                    [id],
+                    |row| row.get(0),
+                )?;
+                let mut policy = StoredPolicy::read(&tx, id)?;
+                // Whoever changed the deadline meanwhile counted it from a time after the sleep.
+                if !open || policy.take_deadline() != Some(countdown.deadline) {
+                    continue;
+                }
+                policy.set_deadline(*deadline);
+                policy.write(&tx, id)?;
+            }
+            tx.execute(
+                "INSERT INTO module_config (key, value_json, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(key) DO UPDATE SET value_json=?2, updated_at=?3",
+                params![TAKEN_OFF_UNTIL_KEY, woke.to_string(), now],
+            )?;
+            tx.commit()
+        })
+        .map_err(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ask::tests::{fresh_store, refs_input};
+    use prefrontal_core::ask::{store::AskStore, AskSilencePolicy, SilencePolicyMode};
+
+    const MINUTE: i64 = 60_000;
+    const HOUR: i64 = 60 * MINUTE;
+    const T: i64 = 1_800_000_000_000;
+
+    #[test]
+    fn a_sleep_is_taken_off_once_and_leaves_a_quarter_of_an_hour() {
+        let store = fresh_store("slept-countdown");
+        // One hour passes before the computer sleeps for ten.
+        let (from, woke) = (T + HOUR, T + 11 * HOUR);
+        for (id, asked_at, minutes) in [
+            ("long", T, 240),
+            ("almost-over", T, 65),
+            ("after-the-sleep", woke + MINUTE, 240),
+            ("waits-for-a-reply", T, 240),
+        ] {
+            let mut input = refs_input(id);
+            input.asked_at = Some(asked_at);
+            input.silence_policy = Some(AskSilencePolicy {
+                mode: SilencePolicyMode::VetoWindow,
+                wait_until: Some(asked_at + minutes * MINUTE),
+                effective_autonomy: 0.5,
+            });
+            store.record(&input).unwrap();
+        }
+        store
+            .request_ask_clarification("waits-for-a-reply", "Which one?", T + 30 * MINUTE)
+            .unwrap();
+        let pass = |sleeps: &[(i64, i64)]| {
+            let left = store.sleeps_to_take_off_countdowns(sleeps).unwrap();
+            let Some(&(_, woke)) = left.last() else {
+                return false;
+            };
+            let moved: Vec<_> = store
+                .running_user_countdowns()
+                .unwrap()
+                .into_iter()
+                .filter_map(|countdown| {
+                    let deadline = countdown.without(&left, &CountdownClock::PLAIN)?;
+                    Some((countdown, deadline))
+                })
+                .collect();
+            store.move_user_countdowns(&moved, woke, woke).unwrap();
+            true
+        };
+        let deadlines = || {
+            [
+                "long",
+                "almost-over",
+                "after-the-sleep",
+                "waits-for-a-reply",
+            ]
+            .map(|id| {
+                let ask = store.get(id).unwrap().unwrap();
+                ask.silence_policy.unwrap().wait_until.unwrap()
+            })
+        };
+
+        // A short restart is no such time.
+        assert!(!pass(&[(T + 2 * MINUTE, T + 4 * MINUTE - 1)]));
+        assert!(pass(&[(from, woke)]));
+        let expected = [
+            woke + 180 * MINUTE,
+            woke + 15 * MINUTE,
+            woke + 241 * MINUTE,
+            T + 240 * MINUTE,
+        ];
+        assert_eq!(deadlines(), expected);
+        // The next pass sees the same sleep, perhaps noted a little later.
+        assert!(!pass(&[(from, woke + 30_000)]));
+        assert_eq!(deadlines(), expected);
+        // The computer slept on after a short waking, and both count as one sleep.
+        assert!(pass(&[(from, woke + 3 * HOUR)]));
+        assert_eq!(deadlines()[0], expected[0] + 3 * HOUR);
+    }
+}

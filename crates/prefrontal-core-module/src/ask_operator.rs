@@ -1,9 +1,12 @@
 use prefrontal_base::worker_liveness::{
-    quiet_countdown::{countdown_end, countdown_left},
+    quiet_countdown::with_countdown_clock,
     worker_liveness_service_watch::{merged_quiet_hours_for_directory, QuietHoursConfig},
 };
 use prefrontal_core::ask::store::AskStore;
-use prefrontal_core_store::{CountdownClock, KeepForLaterChange};
+use prefrontal_core_store::{
+    ArtifactAssociation, AskAttachment, AskThreadEntry, AskWriteError, KeepForLaterChange,
+    ASK_ATTACHMENTS_MAX_BYTES,
+};
 use serde_json::{json, Value};
 
 use crate::op_error::ManagerOpError;
@@ -53,22 +56,11 @@ pub(super) fn keep_for_later(
         }
         Some(_) => return invalid(),
     };
-    let quiet = quiet_hours(state, id);
-    let left = |from: i64, until: i64| {
-        countdown_left(from, until, quiet.as_ref())
-            .unwrap_or_else(|_| until.saturating_sub(from).max(0))
-    };
-    let end = |from: i64, left: i64| {
-        countdown_end(from, left, quiet.as_ref()).unwrap_or_else(|_| from.saturating_add(left))
-    };
-    let clock = CountdownClock {
-        left: &left,
-        end: &end,
-    };
-    match state
-        .store
-        .set_ask_keep_for_later_at(id, change, now_ms() as i64, &clock)
-    {
+    match with_countdown_clock(quiet_hours(state, id).as_ref(), |clock| {
+        state
+            .store
+            .set_ask_keep_for_later_at(id, change, now_ms() as i64, clock)
+    }) {
         Ok(mark) => result_outcome(json!({"id": id, "kept_for_later": mark})),
         Err(error) => match error.refusal() {
             Some(refusal) => error_outcome(refusal.code, refusal.message.as_str()),
@@ -84,6 +76,27 @@ pub(super) fn keep_for_later(
             }
         },
     }
+}
+
+/// Append context to question `id`, and let the countdown that rested for this reply go on.
+pub(super) fn append_context(
+    state: &CoreState,
+    id: &str,
+    text: &str,
+    attachments: &[AskAttachment],
+    associations: &[ArtifactAssociation],
+) -> Result<(Vec<AskThreadEntry>, Vec<String>), AskWriteError> {
+    with_countdown_clock(quiet_hours(state, id).as_ref(), |clock| {
+        state.store.append_ask_context_with_associations(
+            id,
+            text,
+            attachments,
+            associations,
+            ASK_ATTACHMENTS_MAX_BYTES,
+            now_ms() as i64,
+            clock,
+        )
+    })
 }
 
 /// Stamp the session for appending, revising, and dismissing an ask. Head

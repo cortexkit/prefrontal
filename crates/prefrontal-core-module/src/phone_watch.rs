@@ -944,6 +944,10 @@ async fn live_notice(
                     baseline: next,
                 };
             };
+            let mut value = value.clone();
+            if kind == SnapshotKind::Asks {
+                crate::dispatch::ask::stamp_countdown_clock(&mut value, crate::now_ms() as i64);
+            }
             changed.push(json!({"row": value, "version": version}));
         }
     }

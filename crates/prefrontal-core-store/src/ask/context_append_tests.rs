@@ -21,7 +21,7 @@ fn user_ask(store: &AlfonsoCoreStore, id: &str) {
 
 fn append(store: &AlfonsoCoreStore, id: &str, text: &str, at_ms: i64) -> AskContextAppend {
     store
-        .append_ask_context_unless_repeated(id, text, &[], 262_144, at_ms)
+        .append_ask_context_unless_repeated(id, text, &[], 262_144, at_ms, &CountdownClock::PLAIN)
         .unwrap()
 }
 
@@ -191,4 +191,50 @@ fn concurrent_identical_appends_store_one_entry() {
     repeats.sort();
     assert_eq!(repeats, [false, true]);
     assert_eq!(stored_thread(&store, "concurrent").len(), 1);
+}
+
+/// The person who asked back can be away when the reply comes.
+#[test]
+fn a_reply_gives_the_person_the_time_that_was_left_and_at_least_a_quarter_of_an_hour() {
+    let store = crate::ask::tests::fresh_store("append-resumes-countdown");
+    let reply_at = START_MS + 300 * MINUTE_MS;
+    // The countdown ends 60 minutes after the question, and the person asks back before that.
+    for (id, asked_back_after, left) in [("early", 20, 40), ("late", 55, 15)] {
+        let mut input: prefrontal_core::ask::RecordAskInput =
+            serde_json::from_value(serde_json::json!({
+                "requestID": id, "recipientKind": "user", "askerSessionID": "asker-session",
+                "question": "Delete the old folder?", "askedAt": START_MS,
+            }))
+            .unwrap();
+        input.silence_policy = Some(AskSilencePolicy {
+            mode: SilencePolicyMode::VetoWindow,
+            wait_until: Some(START_MS + 60 * MINUTE_MS),
+            effective_autonomy: 0.5,
+        });
+        store.record(&input).unwrap();
+        let asked_back_at = START_MS + asked_back_after * MINUTE_MS;
+        store
+            .request_ask_clarification(id, "Which folder?", asked_back_at)
+            .unwrap();
+        // Another line from the person doesn't shorten what is left.
+        store
+            .request_ask_clarification(id, "The one in Downloads?", asked_back_at + MINUTE_MS)
+            .unwrap();
+        append(&store, id, "The one from last year.", reply_at);
+
+        let deadline = store.get(id).unwrap().unwrap().silence_policy.unwrap();
+        let expected = reply_at + left * MINUTE_MS;
+        assert_eq!(deadline.wait_until, Some(expected), "{id}");
+        assert!(store
+            .proceed_elapsed_veto(id, expected - 1, None)
+            .unwrap()
+            .is_none());
+
+        // More context is no reply, so the countdown goes on.
+        append(&store, id, "It has 3 files.", reply_at + 5 * MINUTE_MS);
+        assert!(store
+            .proceed_elapsed_veto(id, expected, None)
+            .unwrap()
+            .is_some());
+    }
 }

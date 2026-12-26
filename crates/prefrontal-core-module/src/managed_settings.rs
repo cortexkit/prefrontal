@@ -463,13 +463,18 @@ pub(super) async fn ensure_ask_settings(
     params: &Value,
     route_root: Option<&Path>,
 ) -> Result<(), core_config::ConfigRefusal> {
-    if matches!(method, "ask.record" | "ask.update_user_ask") {
+    let replies = method == "ask.append_context";
+    if replies || matches!(method, "ask.record" | "ask.update_user_ask") {
         if let Some(root) = dispatch::resolve_caller_directory(params, route_root, &state.store) {
-            state
+            let ready = state
                 .manager
                 .core_config_files()
                 .ensure_root(Path::new(&root))
-                .await?;
+                .await;
+            // A reply only reads the quiet hours for its countdown, and it goes on without them.
+            if !replies {
+                ready?;
+            }
         }
     }
     Ok(())

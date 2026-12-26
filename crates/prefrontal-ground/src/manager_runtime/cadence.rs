@@ -138,6 +138,9 @@ async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
     }
 
 pub async fn proceed_elapsed_user_asks(&self, now: i64) {
+        if !self.take_sleeps_off_user_countdowns(now).await {
+            return;
+        }
         let candidates = match self.store.due_user_veto_request_ids(now, ASK_DELIVERY_PASS_LIMIT) {
             Ok(ids) => ids,
             Err(e) => {

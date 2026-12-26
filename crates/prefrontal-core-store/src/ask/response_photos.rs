@@ -169,10 +169,11 @@ impl AlfonsoCoreStore {
                 let result = if let Some(answers) = answers {
                     forms::persist_form_answers_conn(&tx, id, answers, at_ms, answered_by, expected_revision)?
                 } else {
-                    if answer_revision_conflict_conn(&tx, id, expected_revision)?.is_some() {
+                    let answer = params["answer"].as_str().ok_or(rusqlite::Error::InvalidQuery)?;
+                    if answer_revision_conflict_conn(&tx, id, answer, expected_revision)?.is_some() {
                         return Err(refuse(AskRefusal::new("conflict", "The question changed while you answered it. Reload it and answer again.")));
                     }
-                    persist_answer_by_conn(&tx, id, params["answer"].as_str().ok_or(rusqlite::Error::InvalidQuery)?, at_ms, answered_by)?
+                    persist_answer_by_conn(&tx, id, answer, at_ms, answered_by)?
                 };
                 super::record_answer_channel_conn(&tx, &result, params.get("_coreAnswerChannel").and_then(|value| serde_json::from_value(value.clone()).ok()))?;
                 match result {

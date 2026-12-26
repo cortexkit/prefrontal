@@ -166,3 +166,41 @@ async fn an_elapsed_veto_follows_its_head_to_another_session() {
         prefrontal_core_store::inbox::InboxTarget::Head(head)
     );
 }
+
+/// A computer can wake by itself while nobody is there to see the question.
+#[tokio::test]
+async fn a_veto_window_that_ended_while_the_computer_slept_waits_for_the_time_it_had_left() {
+    const MINUTE: i64 = 60_000;
+    let (rt, _stream) = runner_enqueue_operation_runtime("ses_answered_user");
+    let asked = now_ms();
+    record_runtime_form(
+        &rt,
+        "veto-slept",
+        Some(prefrontal_core::ask::AskSilencePolicy {
+            mode: SilencePolicyMode::VetoWindow,
+            wait_until: Some(asked + 240 * MINUTE),
+            effective_autonomy: 0.5,
+        }),
+    );
+    let read = || {
+        let ask = rt.store.get("veto-slept").unwrap().unwrap();
+        (
+            ask.silence_policy.unwrap().wait_until,
+            ask.auto_proceeded_at,
+        )
+    };
+    let awake = &rt.work.awake;
+    awake.note_pass(&rt.store, asked + 10 * MINUTE);
+
+    let woke = asked + 540 * MINUTE;
+    let deadline = woke + 230 * MINUTE;
+    rt.proceed_elapsed_user_asks(woke).await;
+    assert_eq!(read(), (Some(deadline), None));
+    for at in (woke..=deadline).step_by(MINUTE as usize) {
+        awake.note_pass(&rt.store, at);
+    }
+    rt.proceed_elapsed_user_asks(deadline - 1).await;
+    assert_eq!(read(), (Some(deadline), None));
+    rt.proceed_elapsed_user_asks(deadline).await;
+    assert_eq!(read(), (Some(deadline), Some(deadline)));
+}

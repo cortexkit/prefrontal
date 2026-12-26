@@ -1688,6 +1688,32 @@ impl AlfonsoCoreStore {
             Ok(clock)
         })
     }
+
+    /// The last moment up to `now` at which the parent that has to answer the question couldn't
+    /// work: it waited for an account, its deliveries were held, or its provider or runner was
+    /// out of reach. `None` when nothing of that is on record. A hold for less than five minutes
+    /// leaves no trace once it's over.
+    pub fn ask_parent_held_until(&self, id: &str, now: i64) -> Result<Option<i64>, CoreStoreError> {
+        self.with_read(|conn| {
+            let Some(ask) = crate::ask::get_ask_conn(conn, id)? else {
+                return Ok(None);
+            };
+            let Some(InboxTarget::Head(agent)) = target(conn, &ask, true)? else {
+                return Ok(None);
+            };
+            conn.query_row(
+                HEAD_HELD_UNTIL_SQL,
+                params![
+                    agent,
+                    now,
+                    super::account_continuation::FAMILY,
+                    crate::user_notice::system::head_delivery_refusals_key(&agent)
+                ],
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub fn inbox_record_ask_wake(
         &self,
         id: &str,
@@ -1786,6 +1812,23 @@ pub struct AskInboxClock {
     pub due: bool,
     pub held: bool,
 }
+
+/// Until when a head (`?1`) couldn't work, `?2` (now) while it still can't. In order: the message
+/// (`?3`) that continues it after a wait for an account or an outage of its provider; refused
+/// deliveries, and the notice (`?4`) that says when they ended; an outage of its runner; Sleep, a
+/// move or do-not-disturb.
+const HEAD_HELD_UNTIL_SQL: &str = "SELECT max(until) FROM (
+    SELECT CASE WHEN state IN ('pending','in_flight') THEN ?2 ELSE terminal_at_ms END AS until
+        FROM inbox_item WHERE target_kind='head' AND target_id=?1 AND family=?3
+    UNION ALL SELECT ?2 FROM runner_head_delivery_refusals WHERE agent_id=?1
+        AND (host_refused=1 OR agent_refusals>0 OR account_epoch IS NOT NULL
+            OR creating_plan_identity IS NOT NULL)
+    UNION ALL SELECT resolved_at FROM user_notice
+        WHERE sender_kind='system' AND sender_id='system' AND key=?4
+    UNION ALL SELECT COALESCE(resolved_at,?2) FROM user_notice
+        WHERE sender_kind='system' AND sender_id='system' AND outage_heads_json IS NOT NULL
+            AND EXISTS(SELECT 1 FROM json_each(outage_heads_json) WHERE value=?1)
+    UNION ALL SELECT COALESCE(ended_at_ms,?2) FROM inbox_dnd_interval WHERE agent_id=?1)";
 
 fn ask_clock_after_expiry(
     conn: &Connection,

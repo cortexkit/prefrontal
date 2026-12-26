@@ -76,6 +76,7 @@ async fn runner_head_keeps_own_ask_across_harness_switch() {
                 )],
                 prefrontal_core_store::ASK_ATTACHMENTS_MAX_BYTES,
                 at,
+                &prefrontal_core_store::CountdownClock::PLAIN,
             )
             .unwrap();
     }

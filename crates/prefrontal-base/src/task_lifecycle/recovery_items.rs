@@ -1039,3 +1039,5 @@ pub const MAX_PARENT_RENUDGE_ATTEMPTS: i64 = 80;
 /// Response window after the first confirmed delivery to the parent. A question
 /// still waiting for a reachable route has no response deadline.
 pub const MAX_PARENT_AWAIT_MS: i64 = 6 * 60 * 60_000;
+/// What a parent has at least to answer once it can work again, however old the question is.
+pub const PARENT_AWAIT_AFTER_HOLD_MS: i64 = 60 * 60_000;

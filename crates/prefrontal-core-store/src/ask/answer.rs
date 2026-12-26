@@ -1,14 +1,41 @@
 use super::*;
 
+/// The refusal of an answer that was given to other words than the question has now. An answer
+/// that names no revision can come from an old view or an old notification, so it's refused
+/// once the question or its options were worded in another way.
 pub(crate) fn answer_revision_conflict_conn(
     connection: &Connection,
     id: &str,
+    answer: &str,
     expected_revision: Option<i64>,
 ) -> rusqlite::Result<Option<PersistAnswerResult>> {
-    if ask_revision_mismatch_conn(connection, id, expected_revision)? {
+    let outdated = match expected_revision {
+        Some(_) => ask_revision_mismatch_conn(connection, id, expected_revision)?,
+        None => words_changed_conn(connection, id, answer)?,
+    };
+    if outdated {
         return Ok(get_ask_conn(connection, id)?.map(PersistAnswerResult::Conflict));
     }
     Ok(None)
+}
+
+/// Whether the open question once had other words. The answer's own check refuses an option
+/// that an update removed, and names it, so such an answer isn't counted here.
+fn words_changed_conn(connection: &Connection, id: &str, answer: &str) -> rusqlite::Result<bool> {
+    let Some(ask) = get_ask_conn(connection, id)?.filter(|ask| {
+        ask.answered_at.is_none() && ask.canceled_at.is_none() && ask.auto_proceeded_at.is_none()
+    }) else {
+        return Ok(false);
+    };
+    let extras = ask_extras_conn(connection, id)?.unwrap_or_default();
+    Ok(extras
+        .revisions
+        .iter()
+        .any(|earlier| earlier.question != ask.question || earlier.options != ask.options)
+        && !extras
+            .removed_option_labels(ask.options.as_deref())
+            .iter()
+            .any(|label| label == answer.trim()))
 }
 
 pub(crate) fn persist_answer_by_conn(
@@ -111,10 +138,9 @@ fn persist_answer_with_selections_conn(
         )));
     }
     ensure_no_spec_refire_for_ask_conn(connection, &existing)?;
-    // An answer given against an earlier revision of an ask that was updated in
-    // place is still the answer to the same decision, unless the option it names
-    // was removed by the update: then the choice no longer exists and is refused
-    // by name. Only labels a superseded revision offered can match here, so asks
+    // The callers refuse an answer that was given to an earlier wording. One that
+    // names an option which an update removed gets here: the choice no longer
+    // exists and is refused by name. Only labels a superseded revision offered can match here, so asks
     // that were never updated are unaffected.
     if let Some(extras) = ask_extras_conn(connection, id)? {
         let chosen = answer.trim();
@@ -355,7 +381,7 @@ impl AlfonsoCoreStore {
                 )));
             }
             if let Some(conflict) =
-                answer_revision_conflict_conn(&transaction, id, expected_revision)?
+                answer_revision_conflict_conn(&transaction, id, answer, expected_revision)?
             {
                 return Ok(conflict);
             }

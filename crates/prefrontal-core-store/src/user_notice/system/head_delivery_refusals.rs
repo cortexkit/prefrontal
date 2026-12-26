@@ -6,6 +6,11 @@ use crate::inbox::{sign_in_refusal, REFUSAL_RETRY_MS};
 /// end by themselves as well.
 const REFUSAL_NOTICE_DELAY_MS: i64 = 5 * 60_000;
 
+/// The key of the notice that `agent`'s messages are refused.
+pub(crate) fn head_delivery_refusals_key(agent: &str) -> String {
+    SystemNoticePrefix::HeadDeliveryRefusals.key(agent)
+}
+
 fn notice_is_due(first_refused_at: i64, now: i64) -> bool {
     now.saturating_sub(first_refused_at) >= REFUSAL_NOTICE_DELAY_MS
 }

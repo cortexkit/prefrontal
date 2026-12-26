@@ -13,7 +13,7 @@ use answer::{persist_result_to_json, record_answer_activity_after_commit};
 pub use operations::operations;
 use photo_response::photo_response;
 use prefrontal_campaign::spec::runtime::owner_loop_veto_notice;
-use quiet_countdown::hold_in_quiet_hours;
+use quiet_countdown::{hold_in_quiet_hours, quiet_hours_of};
 
 /// Shared by the missing and not-yours cases, so a reply never shows which.
 pub(crate) const ASK_NOT_VISIBLE: &str =
@@ -975,6 +975,29 @@ fn ask_wire_value_with_hire_titles(
     store
         .ask_wire_projection_with_hire_titles(request, include_hire_change_titles)
         .map_err(|error| store_err(error.to_string()))
+        .map(|mut ask| {
+            stamp_countdown_clock(&mut ask, now_ms());
+            ask
+        })
+}
+
+/// Tell the reader of an open question what this computer's clock showed when the record was
+/// made. The question's deadline is on this clock, and a phone's own can be minutes off. Watches
+/// compare records to find changes, so they add this only to what they send.
+pub(crate) fn stamp_countdown_clock(ask: &mut Value, now: i64) {
+    let ended = ["answeredAt", "canceledAt", "autoProceededAt"];
+    if ask["silencePolicy"]["waitUntil"].is_i64() && ended.iter().all(|end| ask[end].is_null()) {
+        ask["now_ms"] = json!(now);
+    }
+}
+
+/// A served record with a fixed clock, for samples that must not change from run to run.
+#[cfg(test)]
+pub(crate) fn with_fixed_clock(mut ask: Value) -> Value {
+    if let Some(now) = ask.get_mut("now_ms") {
+        *now = json!(1_700);
+    }
+    ask
 }
 
 fn ask_wire_values_with_hire_titles(
@@ -985,7 +1008,12 @@ fn ask_wire_values_with_hire_titles(
     store
         .ask_wire_projections_with_hire_titles(&requests, include_hire_change_titles)
         .map_err(|error| store_err(error.to_string()))
-        .map(Value::Array)
+        .map(|mut asks| {
+            let now = now_ms();
+            asks.iter_mut()
+                .for_each(|ask| stamp_countdown_clock(ask, now));
+            Value::Array(asks)
+        })
 }
 
 pub(crate) const HIRE_CHANGE_TITLES_FEATURE: &str = "hire-change-titles";
@@ -2310,15 +2338,22 @@ pub(super) fn dispatch_with_evidence_root(
             }
             // A runner that lost the reply repeats the call; an identical
             // append right after the first answers with the entry already there.
-            let appended = store
-                .append_ask_context_unless_repeated(
-                    &id,
-                    &text,
-                    &artifact_ids,
-                    ASK_ATTACHMENTS_MAX_BYTES,
-                    timestamp_param(&params, "atMs"),
-                )
-                .map_err(ask_write_err)?;
+            let project = resolve_caller_directory(&params, route_project_root, store);
+            let quiet = quiet_hours_of(project.as_deref().map(Path::new)).unwrap_or_default();
+            let appended = prefrontal_base::worker_liveness::quiet_countdown::with_countdown_clock(
+                quiet.as_ref(),
+                |clock| {
+                    store.append_ask_context_unless_repeated(
+                        &id,
+                        &text,
+                        &artifact_ids,
+                        ASK_ATTACHMENTS_MAX_BYTES,
+                        timestamp_param(&params, "atMs"),
+                        clock,
+                    )
+                },
+            )
+            .map_err(ask_write_err)?;
             let thread = appended.thread;
             // The refresh matches the session that filed the ask. A head keeps its
             // asks when its chat moves to another session, so that can be an older

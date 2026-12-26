@@ -3456,16 +3456,7 @@ async fn handle_ask_append_tool_call(
                 }
             }
         }
-        state
-            .store
-            .append_ask_context_with_associations(
-                request_id,
-                &text,
-                &attachments,
-                &associations,
-                ASK_ATTACHMENT_TOTAL_BYTES,
-                now_ms() as i64,
-            )
+        ask_operator::append_context(&state, request_id, &text, &attachments, &associations)
             .map_err(|error| match error {
                 // A refusal is a decision about the ask, not a storage failure:
                 // report its code and sentence, such as an ask that was already
@@ -7526,7 +7517,8 @@ mod ask_form_legacy_vector_tests {
     }
 
     fn get_ask(store: &SharedStore, id: &str) -> Value {
-        dispatch::dispatch("ask.get", json!({"requestID": id}), store, None).unwrap()
+        let ask = dispatch::dispatch("ask.get", json!({"requestID": id}), store, None);
+        dispatch::ask::with_fixed_clock(ask.unwrap())
     }
 
     fn persist_answers(
@@ -7808,6 +7800,7 @@ mod ask_form_legacy_vector_tests {
         let kinds = get_ask(&store, "ask_form_v1_kinds");
         let pending =
             dispatch::dispatch("ask.list_pending_for_user", json!({}), &store, None).unwrap();
+        let pending = json!([dispatch::ask::with_fixed_clock(pending[0].clone())]);
         assert_eq!(pending, json!([kinds.clone()]));
 
         // An answered form with mixed sources: a multiline option label and a
