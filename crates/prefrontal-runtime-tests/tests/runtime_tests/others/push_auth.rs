@@ -1197,7 +1197,7 @@ fn a_room_mention_excerpt_is_cut_like_an_ask_question() {
 pub(crate) use crate::test_support::push_auth::{bytes, MAC_SENDER_PK, MAC_SENDER_SK};
 
 #[tokio::test(flavor = "multi_thread")]
-async fn hub_room_mention_pushes_only_from_the_origin_after_restart() {
+async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_restart() {
     use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind, RoomPostInput};
     use prefrontal_core_store::room_hub::{
         hub_room_event_id, hub_room_subject, HubIntake, HubRoomCommand, HubRoomDelivery,
@@ -1209,7 +1209,7 @@ async fn hub_room_mention_pushes_only_from_the_origin_after_restart() {
     const ROOM: &str = "rm_hub_push_recovery";
     const NOW: i64 = 1_800_000_000_200;
     let dir = ScratchDir::new("hub-room-mention-recovery");
-    let path = dir.join("a.sqlite");
+    let path = dir.join("b.sqlite");
     let open = |path: &std::path::Path, machine| {
         let store = Arc::new(
             open_migrated_for_tests(&dev_descriptor(
@@ -1225,8 +1225,8 @@ async fn hub_room_mention_pushes_only_from_the_origin_after_restart() {
         );
         store
     };
-    let a = open(&path, A);
-    let b = open(&dir.join("b.sqlite"), B);
+    let a = open(&dir.join("a.sqlite"), A);
+    let b = open(&path, B);
     let author = RoomIdentity::new("opencode", "hub-author");
     let apply = |seq: u64, box_id, payload| {
         let record = HubRoomRecord {
@@ -1287,11 +1287,13 @@ async fn hub_room_mention_pushes_only_from_the_origin_after_restart() {
             reply_event_id: None,
         },
     );
-    assert!(b.hub_room_push_intents(32).unwrap().is_empty());
+    // The computer that created the room isn't needed any more.
+    assert!(a.hub_room_push_intents(32).unwrap().is_empty());
     drop(a);
-    let a = open(&path, A);
+    drop(b);
+    let b = open(&path, B);
     let mut manager = crate::manager_runtime::ManagerRuntime::new_for_tests(
-        a.clone(),
+        b.clone(),
         dir.join("subc.json"),
         path,
         dir.join("project"),
@@ -1307,7 +1309,7 @@ async fn hub_room_mention_pushes_only_from_the_origin_after_restart() {
     );
     configure_lab_sender(manager.push_auth(), &["lab-phone"]);
     for now in [NOW + 100, NOW + 200] {
-        crate::bus::dispatch_hub_pushes(&a, &manager, now)
+        crate::bus::dispatch_hub_pushes(&b, &manager, now)
             .await
             .unwrap();
     }
@@ -1315,12 +1317,13 @@ async fn hub_room_mention_pushes_only_from_the_origin_after_restart() {
     assert_eq!(pushed.len(), 1);
     assert_eq!(pushed[0].collapse_id, format!("{ROOM}:2"));
     assert_eq!(open_v2(&pushed[0], MAC_SENDER_PK)["postSeq"], 2);
-    assert!(a.hub_room_push_intents(32).unwrap().is_empty());
+    assert!(b.hub_room_push_intents(32).unwrap().is_empty());
 }
 
-/// A shared-room post that names the person, replicated from another computer,
-/// is queued in the transaction that applies it and pushed once. The hub
-/// delivering the same record again queues nothing and sends nothing more.
+/// A shared-room post that names the person is queued on the computer that wrote
+/// it, in the transaction that applies it, and pushed once. The hub delivering the
+/// same record again queues nothing and sends nothing more. A post that comes back
+/// from the hub more than an hour after it was written alerts nobody.
 #[tokio::test(flavor = "multi_thread")]
 async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
     use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind, RoomPostInput};
@@ -1345,12 +1348,13 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
     a.adopt_daemon_machine_id(A, NOW).unwrap();
     assert_eq!(a.hub_room_box_id(NOW).unwrap().as_deref(), Some(A));
     let author = RoomIdentity::new("opencode", "hub-author");
-    let deliver = |seq: u64, box_id: &str, payload| {
+    let deliver = |seq: u64, box_id: &str, received_at: i64, payload| {
         let record = HubRoomRecord {
             event_id: hub_room_event_id(ROOM, box_id, "l", &seq.to_string()),
             room_id: ROOM.into(),
             origin_box: box_id.into(),
-            created_at: NOW + seq as i64,
+            // An author's posts are at least two seconds apart.
+            created_at: NOW + seq as i64 * 3_000,
             payload,
             reseed: None,
         };
@@ -1363,7 +1367,7 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
         a.hub_room_intake(
             &delivery,
             &HubRoomOpen::Opened(clear, Box::new(record)),
-            NOW + 2,
+            received_at,
         )
         .unwrap()
     };
@@ -1377,12 +1381,12 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
             operator: None,
         }),
     };
-    assert_eq!(deliver(1, A, create), HubIntake::Applied);
+    assert_eq!(deliver(1, B, NOW + 9_000, create), HubIntake::Applied);
     let post = || HubRoomPayload::Post {
         author: author.clone(),
         author_agent_id: None,
         input: RoomPostInput {
-            text: "@operator the fleet notice from B".into(),
+            text: "@operator the fleet notice".into(),
             reply_to_seq: None,
             lease_generation: None,
             send_id: None,
@@ -1396,7 +1400,7 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
         via_flow: None,
         reply_event_id: None,
     };
-    assert_eq!(deliver(2, B, post()), HubIntake::Applied);
+    assert_eq!(deliver(2, A, NOW + 9_000, post()), HubIntake::Applied);
     assert_eq!(
         a.hub_room_push_intents(32)
             .unwrap()
@@ -1421,7 +1425,7 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
         capture.clone(),
     );
     configure_lab_sender(manager.push_auth(), &["lab-phone"]);
-    crate::bus::dispatch_hub_pushes(&a, &manager, NOW + 100)
+    crate::bus::dispatch_hub_pushes(&a, &manager, NOW + 9_100)
         .await
         .unwrap();
     assert_eq!(capture.0.lock().unwrap().len(), 1);
@@ -1430,9 +1434,9 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
         format!("{ROOM}:2")
     );
 
-    assert_ne!(deliver(2, B, post()), HubIntake::Applied);
+    assert_ne!(deliver(2, A, NOW + 9_000, post()), HubIntake::Applied);
     assert!(a.hub_room_push_intents(32).unwrap().is_empty());
-    crate::bus::dispatch_hub_pushes(&a, &manager, NOW + 200)
+    crate::bus::dispatch_hub_pushes(&a, &manager, NOW + 9_200)
         .await
         .unwrap();
     assert_eq!(
@@ -1440,4 +1444,12 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
         1,
         "a re-delivery must not push again"
     );
+
+    let late = NOW + 9_000 + 3_600_000;
+    assert_eq!(deliver(3, A, late, post()), HubIntake::Applied);
+    crate::bus::dispatch_hub_pushes(&a, &manager, late)
+        .await
+        .unwrap();
+    assert_eq!(capture.0.lock().unwrap().len(), 1);
+    assert!(a.hub_room_push_intents(32).unwrap().is_empty());
 }

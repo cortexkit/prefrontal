@@ -517,6 +517,8 @@ impl Follower {
             {
                 tracing::warn!(agent_id=%entry.agent_id, "ignoring stale epoch-zero unclaimed observation after a positive Entorhinal claim");
             }
+            // Every move and every restore of an archive names its cut in the claim.
+            let without_move = view.cut_id.is_none();
             let claim = EntorhinalResidence {
                 agent_id: entry.agent_id,
                 status: status.into(),
@@ -534,16 +536,24 @@ impl Follower {
                 claim,
                 matches!(view.moving, Presence::Present(_)),
                 waiting_modules,
+                without_move,
             ));
         }
-        let recorded =
-            self.store
-                .record_entorhinal_residence_batch(claims.iter().map(|(claim, moving, waiting)| {
-                    (claim, Some(*moving), Some(waiting.as_slice()))
-                }))
-                .map_err(|e| e.to_string())?;
+        let recorded = self
+            .store
+            .record_entorhinal_residence_batch(claims.iter().map(
+                |(claim, moving, waiting, without_move)| {
+                    (
+                        claim,
+                        Some(*moving),
+                        Some(waiting.as_slice()),
+                        *without_move,
+                    )
+                },
+            ))
+            .map_err(|e| e.to_string())?;
         let mut changed = false;
-        for ((claim, _, _), recorded) in claims.into_iter().zip(recorded) {
+        for ((claim, _, _, _), recorded) in claims.into_iter().zip(recorded) {
             changed |= recorded;
             if recorded && claim.status != "unknown" {
                 self.stale.remove(&claim.agent_id);

@@ -551,7 +551,7 @@ impl AlfonsoCoreStore {
         claim: &EntorhinalResidence,
         moving: Option<bool>,
     ) -> Result<bool, CoreStoreError> {
-        self.record_entorhinal_residence_batch(std::iter::once((claim, moving, None)))
+        self.record_entorhinal_residence_batch(std::iter::once((claim, moving, None, false)))
             .map(|recorded| recorded[0])
     }
 
@@ -559,6 +559,9 @@ impl AlfonsoCoreStore {
     /// in input order. An accepted re-read still refreshes `observed_at_ms`.
     /// `None` for waiting modules means the caller didn't read the list. An
     /// empty slice is an explicit observation that no modules are waiting.
+    /// The last value says that no move or archive wrote the claim. Such a claim
+    /// on this computer, above the one a Fonso left it with, means that the
+    /// person took the Fonso back from a lost computer.
     pub fn record_entorhinal_residence_batch<'a>(
         &self,
         claims: impl Iterator<
@@ -566,6 +569,7 @@ impl AlfonsoCoreStore {
                 &'a EntorhinalResidence,
                 Option<bool>,
                 Option<&'a [WaitingModule]>,
+                bool,
             ),
         >,
     ) -> Result<Vec<bool>, CoreStoreError> {
@@ -590,7 +594,7 @@ impl AlfonsoCoreStore {
                     WHERE excluded.epoch >= entorhinal_residence.epoch
                       AND (excluded.status <> 'unknown' OR entorhinal_residence.status='unknown')")?;
                 let mut recorded = Vec::new();
-                for (claim, moving, waiting_modules) in claims {
+                for (claim, moving, waiting_modules, without_move) in claims {
                     let status = match claim.status.as_str() {
                         "held_here" | "held_elsewhere" | "unclaimed" | "archived" => claim.status.as_str(),
                         _ => "unknown",
@@ -607,6 +611,9 @@ impl AlfonsoCoreStore {
                     if changed && status == "held_here" && moving == Some(false) {
                         tx.prepare_cached("UPDATE catalog_use_state SET after_residence=0 WHERE agent_id=?1 AND after_residence")?
                             .execute([&claim.agent_id])?;
+                        if without_move {
+                            self.end_departure_on_take(&tx, &claim.agent_id, claim.epoch, claim.observed_at_ms)?;
+                        }
                     }
                     recorded.push(changed);
                 }

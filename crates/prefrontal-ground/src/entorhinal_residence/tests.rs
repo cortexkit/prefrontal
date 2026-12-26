@@ -717,3 +717,47 @@ async fn entorhinal_unreadable_and_unknown_observations_preserve_remote_hold() {
         .unwrap();
     assert!(!follower.store.entorhinal_held_elsewhere(agent).unwrap());
 }
+
+/// Only a claim that a person took for this computer lacks a cut. A move names
+/// this computer before its package has been taken in.
+#[tokio::test]
+async fn only_a_taken_claim_above_the_departure_ends_it() {
+    const AGENT: &str = "agent_0000000000000042";
+    let (root, mut follower) = follower_with_heads(&[(AGENT, "local")]);
+    rusqlite::Connection::open(root.path().join("store.db"))
+        .unwrap()
+        .execute_batch(&format!(
+            r#"INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,header_json,last_request_at_ms)
+                 VALUES('left','{AGENT}','[]','exported','{{"entorhinal_epoch":3}}',1);
+               INSERT INTO agent_move_tombstone(agent_id,cut_id,destination_machine_id)
+                 VALUES('{AGENT}','left','lost-computer');"#
+        ))
+        .unwrap();
+    let moving =
+        json!({"cut_id":"back","peer":"lost-computer","side":"destination","step":"staged"});
+    for (epoch, cut, moving, stale, left) in [
+        (3, Value::Null, Value::Null, false, true),
+        (4, json!("back"), Value::Null, false, true),
+        (4, Value::Null, moving, false, true),
+        (4, Value::Null, Value::Null, true, true),
+        (4, Value::Null, Value::Null, false, false),
+    ] {
+        let mut entry = json!({"agent_id":AGENT, "cut_id":cut, "epoch":epoch, "holder":BOX_HOLDER,
+            "holder_box":BOX_HOLDER, "known":true, "read_at_ms":700, "stale":stale, "status":"held_here"});
+        if !moving.is_null() {
+            entry["moving"] = moving;
+        }
+        follower
+            .apply(vec![serde_json::from_value(entry.clone()).unwrap()])
+            .unwrap();
+        assert_eq!(
+            follower
+                .store
+                .agent_move_destination(AGENT)
+                .unwrap()
+                .is_some(),
+            left,
+            "{entry}"
+        );
+    }
+}

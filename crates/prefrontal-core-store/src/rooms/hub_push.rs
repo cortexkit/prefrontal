@@ -6,10 +6,12 @@
 //! module's push loop drains the rows; reading a room never writes one.
 //!
 //! Local rooms write the intent when the post is appended. A shared room's
-//! posts are written by the hub apply path instead, and only on the room's
-//! origin computer, so one phone gets one push for a post every computer
-//! applies. The row is keyed by room and sequence, so a repeated commit or a
-//! hub re-delivery can never queue a second push for the same post.
+//! posts are written by the hub apply path instead, and only on the computer
+//! that wrote the post, so one phone gets one push for a post every computer
+//! applies, and the computer that must send it is running. An older version sends
+//! it from the computer that created the room; both pushes carry the same id, so
+//! the phone shows one. The row is keyed by room and sequence, so a repeated
+//! commit or a hub re-delivery can never queue a second push for the same post.
 
 use super::*;
 
@@ -17,22 +19,22 @@ const MAX_AGE_MS: i64 = 60 * 60 * 1000;
 const MIN_RETRY_MS: i64 = 30 * 1000;
 const MAX_RETRY_MS: i64 = 5 * 60 * 1000;
 
-/// Queue the pushes for events a hub record appended, on the room's origin
-/// computer only.
+/// Queue the pushes for events that a hub record of `writer` appended, only on
+/// that computer. They age from when they were written: after a time offline the
+/// record can come back from the hub much later.
 pub(super) fn record(
     tx: &Connection,
     room: &str,
     first: i64,
     last: i64,
-    received_at: i64,
+    writer: &str,
 ) -> rusqlite::Result<()> {
-    let origin: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM rooms r JOIN room_hub_store h ON h.singleton=1
-            WHERE r.room_id=?1 AND r.hub_origin_box=h.box_id)",
-        [room],
+    let wrote: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM room_hub_store WHERE singleton=1 AND box_id=?1)",
+        [writer],
         |row| row.get(0),
     )?;
-    if !origin {
+    if !wrote {
         return Ok(());
     }
     let mut stmt = tx.prepare_cached(
@@ -48,7 +50,7 @@ pub(super) fn record(
     let person = room_person_mention_names(tx, room)?;
     for event in events {
         if pushes_person(tx, room, event.seq, event.kind, &event.author, &event.body)? {
-            insert(tx, room, &event, &person, received_at)?;
+            insert(tx, room, &event, &person, event.created_at)?;
         }
     }
     Ok(())
@@ -145,7 +147,8 @@ impl AlfonsoCoreStore {
             .collect())
     }
 
-    /// Intents due for an attempt or expiry. A shared room drains only on its hub origin.
+    /// Intents due for an attempt or expiry. A shared room's are drained only by the
+    /// computer that this store joined the hub as.
     pub fn hub_room_push_intents_due(
         &self,
         limit: u32,
@@ -160,8 +163,8 @@ impl AlfonsoCoreStore {
                 "SELECT p.room_id,p.seq,p.payload_json,p.enqueued_at FROM room_hub_push_intent p
                  JOIN rooms r USING(room_id)
                  WHERE p.retry_at<=?3 AND (r.hub_mode='local'
-                    OR (r.hub_origin_box=+?1 AND EXISTS(SELECT 1 FROM room_hub_store h
-                        WHERE h.singleton=1 AND h.box_id=+?1)))
+                    OR EXISTS(SELECT 1 FROM room_hub_store h
+                        WHERE h.singleton=1 AND h.box_id=+?1))
                  ORDER BY p.room_id,p.seq LIMIT +?2",
             )?;
             let rows = stmt
@@ -212,6 +215,24 @@ impl AlfonsoCoreStore {
                 params![room, seq],
             )?;
             Ok(())
+        })
+    }
+
+    /// Whether the invitation to speak at `seq` is over: the person gave the floor
+    /// back, someone else got it, or the meeting ended.
+    pub fn room_floor_invitation_is_over(
+        &self,
+        room: &str,
+        seq: i64,
+    ) -> Result<bool, crate::CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM room_events WHERE room_id=?1 AND seq>?2
+                    AND kind IN ('stage_grant','stage_release','adjourn','cancelled')
+                    AND hub_state IS NULL)",
+                params![room, seq],
+                |row| row.get(0),
+            )
         })
     }
 

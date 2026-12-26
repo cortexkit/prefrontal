@@ -226,6 +226,12 @@ async fn manager_push_paths_omit_agent_attribution_on_settlement() {
     manager.configure_push_sender_transport_for_test(Arc::new(ReadyPushLookup), transport.clone());
 
     let ask = ask();
+    let stored = serde_json::from_value(json!({
+        "requestID": ask.request_id, "recipientKind": "user", "askerSessionID": "ses_head",
+        "question": ask.question, "askedAt": 1000,
+    }))
+    .unwrap();
+    manager.store.record(&stored).unwrap();
     manager.push_ask(&ask, PushKind::Delivery, 1000, 1000).await;
     manager
         .push_ask(&ask, PushKind::Retraction, 2000, 2000)

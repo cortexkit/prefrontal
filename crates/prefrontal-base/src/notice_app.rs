@@ -5,7 +5,7 @@
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use prefrontal_core_store::{
     user_notice::{UserNoticeAppError, UserNoticeMute},
-    AlfonsoCoreStore,
+    AlfonsoCoreStore, CoreStoreError,
 };
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
@@ -22,6 +22,15 @@ fn refused(code: &str) -> ErrorBody {
 
 fn storage(error: impl std::fmt::Display) -> ErrorBody {
     ErrorBody::new("store_error", error.to_string())
+}
+
+/// A mute leaves with a Fonso that moves, so its change is refused as an answer to one
+/// of that Fonso's questions is.
+fn mute_storage(error: CoreStoreError) -> ErrorBody {
+    match crate::op_error::ManagerOpError::agent_move(&error.to_string()) {
+        Some(moving) => ErrorBody::new(moving.code, moving.message),
+        None => storage(error),
+    }
 }
 
 fn sender_name(store: &AlfonsoCoreStore, kind: &str, id: &str) -> Result<String, ErrorBody> {
@@ -192,7 +201,7 @@ pub fn call(
                 .map_err(|e| match e {
                     UserNoticeAppError::NotFound => refused("notice.not_found"),
                     UserNoticeAppError::MuteInvalid => refused("notice.mute_invalid"),
-                    UserNoticeAppError::Storage(e) => storage(e),
+                    UserNoticeAppError::Storage(e) => mute_storage(e),
                 })?;
             mute_value(store, &mute)
         }
@@ -200,7 +209,7 @@ pub fn call(
             let id = params["muteId"]
                 .as_i64()
                 .ok_or_else(|| refused("notice.mute_invalid"))?;
-            store.unmute_user_notice(id).map_err(storage)?;
+            store.unmute_user_notice(id).map_err(mute_storage)?;
             Ok(json!({"muteId":id}))
         }
         _ => Err(refused("method_not_found")),

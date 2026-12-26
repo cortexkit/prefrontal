@@ -35,7 +35,10 @@ pub(crate) use projection::{ask_wire_projection_in, ask_wire_projections_in, WOR
 
 mod attestation;
 mod context_append;
+mod departed_alerts;
 pub use context_append::{AskContextAppend, ASK_APPEND_REPEAT_WINDOW_MS};
+pub use departed_alerts::departed_ask_key;
+pub(crate) use departed_alerts::owe_departed_ask_withdrawals;
 #[cfg(test)]
 #[path = "ask/attribution_tests.rs"]
 mod attribution_tests;

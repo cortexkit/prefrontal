@@ -3,7 +3,9 @@ use super::incoming::{receive, two_stores, Receiver};
 use super::release::{release_request, BOX_A, BOX_B};
 use super::vectors::{check_package_sample, NOTICE_MUTES};
 use super::*;
+use prefrontal_core_store::agent_move::FROZEN_REFUSAL;
 use prefrontal_core_store::flow_instance::instance_flow_id;
+use prefrontal_core_store::user_notice::NewUserNotice;
 
 type Mute = (String, String, String, Option<String>, Option<i64>);
 
@@ -68,15 +70,7 @@ async fn mutes_of_a_head_and_its_flows_move_with_it_and_come_back() {
          VALUES('agent','head','sender',9000)",
     );
 
-    // Unmuting during the freeze doesn't reach the cut any more.
-    let door = take_over(
-        &a,
-        &b,
-        CUT,
-        BOX_B,
-        "UPDATE user_notice_mute SET until=6000 WHERE sender_id='head' AND prefix=''",
-    )
-    .await;
+    let door = take_over(&a, &b, CUT, BOX_B, "").await;
     let carried: Vec<_> = package(&door)
         .1
         .into_iter()
@@ -109,4 +103,91 @@ async fn mutes_of_a_head_and_its_flows_move_with_it_and_come_back() {
     let mut back = mutes(&a);
     back.sort();
     assert_eq!(back, staying);
+}
+
+fn notice_from(rig: &Rig, kind: &str, sender: &str) -> i64 {
+    rig.store
+        .create_user_notice(&NewUserNotice {
+            sender_kind: kind.into(),
+            sender_id: sender.into(),
+            subject_agent_id: Some("head".into()),
+            key: Some("build:x".into()),
+            requested_severity: "attention".into(),
+            delivered_severity: "attention".into(),
+            rate_limit_mark: "none".into(),
+            title: "fixture".into(),
+            body: None,
+            attachments: None,
+            now: 10,
+        })
+        .unwrap()
+        .id
+}
+
+/// The mutes of a leaving head and of its flows are already on their way, so the
+/// person changes them once the head has arrived. Every other mute still changes here.
+#[test]
+fn mutes_of_a_frozen_head_do_not_change() {
+    let rig = Rig::new();
+    let flow = instance_flow_id("nightly-watch", AGENT);
+    rig.sql(&format!(
+        "INSERT INTO flow_instance(flow_id,package,agent_id,updated_at_ms)
+           VALUES('{flow}','nightly-watch','head',1);
+         INSERT INTO user_notice_mute(id,sender_kind,sender_id,scope,until) VALUES
+           (1,'agent','head','sender',5000),(2,'flow','{flow}','sender',NULL),
+           (3,'agent','other','sender',NULL);"
+    ));
+    let mute_all = |sender_notice: i64| {
+        (
+            "notice.mute",
+            json!({"noticeId":sender_notice,"scope":"sender","duration":"forever"}),
+        )
+    };
+    let own = notice_from(&rig, "agent", "head");
+    let of_flow = notice_from(&rig, "flow", &flow);
+    let foreign = notice_from(&rig, "agent", "other");
+    let before = mutes(&rig);
+    rig.freeze();
+
+    let call =
+        |(method, params): (&str, Value)| crate::notice_app::call(&rig.store, method, &params, 30);
+    for change in [
+        mute_all(own),
+        mute_all(of_flow),
+        ("notice.unmute", json!({"muteId":1})),
+        ("notice.unmute", json!({"muteId":2})),
+    ] {
+        let refused = call(change).unwrap_err();
+        assert_eq!(refused.code, "agent_move_frozen");
+        assert_eq!(refused.message, FROZEN_REFUSAL);
+    }
+    assert_eq!(mutes(&rig), before);
+
+    call(("notice.unmute", json!({"muteId":3}))).unwrap();
+    call(mute_all(foreign)).unwrap();
+}
+
+/// A mute's row id is given out again after the mute is gone. Whatever stands under
+/// the id when the head leaves stays, unless it is still what the head took along.
+#[tokio::test]
+async fn a_release_leaves_a_mute_that_is_not_the_exported_one() {
+    let (a, b) = two_stores();
+    a.sql(
+        "INSERT INTO user_notice_mute(sender_kind,sender_id,scope) VALUES('agent','head','sender')",
+    );
+    take_over(
+        &a,
+        &b,
+        CUT,
+        BOX_B,
+        "DELETE FROM user_notice_mute;
+         INSERT INTO user_notice_mute(sender_kind,sender_id,scope) VALUES('agent','other','sender')",
+    )
+    .await;
+    assert_eq!(mutes(&a), [mute("agent", "other", None, None)]);
+    assert_eq!(mutes(&b), [mute("agent", "head", None, None)]);
+
+    // What stayed doesn't keep the head from coming back.
+    take_over(&b, &a, OTHER_CUT, BOX_A, "").await;
+    assert_eq!(mutes(&a).len(), 2);
 }

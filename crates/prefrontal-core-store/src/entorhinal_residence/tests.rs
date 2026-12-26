@@ -73,10 +73,10 @@ fn residence_batch_preserves_epoch_status_and_move_gate_rules() {
         store
             .record_entorhinal_residence_batch(
                 [
-                    (&claim("future_status", 3), Some(false), None),
-                    (&moving, Some(true), None),
-                    (&claim("held_here", 1), Some(false), None),
-                    (&fresh, Some(false), None),
+                    (&claim("future_status", 3), Some(false), None, false),
+                    (&moving, Some(true), None, false),
+                    (&claim("held_here", 1), Some(false), None, false),
+                    (&fresh, Some(false), None, false),
                 ]
                 .into_iter()
             )

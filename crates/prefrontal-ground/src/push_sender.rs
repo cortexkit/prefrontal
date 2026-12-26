@@ -1327,6 +1327,19 @@ where
             .await
     }
 
+    /// The settlement push of a question whose record is no longer here.
+    pub async fn prepare_ask_withdrawal(
+        &self,
+        ask_id: &str,
+        now_ms: i64,
+        filter: DeviceFilter<'_>,
+    ) -> PreparedPush {
+        let kind = PushKind::AskResolved;
+        let plaintext = json!({"askId": ask_id, "kind": kind.as_str(), "eventAtMs": now_ms});
+        self.prepare_pointer(ask_id, kind, now_ms, plaintext, None, filter)
+            .await
+    }
+
     #[cfg(test)]
     pub async fn send_elicitation_attributed(
         &self,

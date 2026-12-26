@@ -120,12 +120,25 @@ impl RunnerHeadBinding {
         self
     }
 
+    /// The session name that start reserves for a head on Broca. Broca refuses
+    /// the name of a session that moved away for good, so a head that left this
+    /// computer with the cut `departure` starts under another one.
+    pub fn broca_start_session(agent_id: &str, departure: Option<&str>) -> String {
+        match departure {
+            Some(cut) => format!("alfonso:head:{agent_id}:after:{cut}"),
+            None => format!("alfonso:head:{agent_id}"),
+        }
+    }
+
     /// The deterministic reservation made by start, not a session imported
     /// from Broca that may already hold messages.
     pub fn is_pending_broca_start(&self) -> bool {
         self.harness == "broca"
             && self.runner_module == "broca"
-            && self.native_session == format!("alfonso:head:{}", self.agent_id)
+            && self
+                .native_session
+                .strip_prefix(&Self::broca_start_session(&self.agent_id, None))
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(":after:"))
             && self.host_started_at_ms.is_none()
             && self.adopted_at_ms.is_none()
     }

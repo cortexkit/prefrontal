@@ -11,12 +11,14 @@ mod leftover;
 mod membership;
 mod missing_tools;
 mod prepare;
+mod proposals;
 mod purpose;
 mod release;
 mod remove;
 mod rooms;
 mod sealed;
 mod source_scope;
+mod taken_back;
 mod waiting_messages;
 mod writers;
 
@@ -90,8 +92,8 @@ pub(crate) use rooms::is_room;
 pub use rooms::record_move_tombstone;
 pub use rooms::RoomsToldUse;
 pub(crate) use writers::{
-    agent_write, artifact_write, ask_write, destination, frozen, kept_item, protected_item,
-    refuse_kept_item, refuse_new_released_ask, refuse_released, review_write,
+    agent_write, artifact_write, ask_write, destination, frozen, kept_item, mute_write,
+    protected_item, refuse_kept_item, refuse_new_released_ask, refuse_released, review_write,
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -289,6 +291,9 @@ pub enum PrepareSource {
     Frozen(Box<MoveHeader>),
     Busy(&'static str),
     NotExportable(&'static str),
+    /// A hire or a retirement that the agent proposed isn't finished. Holds what
+    /// the person is told.
+    UnfinishedProposal(String),
     /// The chat's older messages are in sealed parts that the move wouldn't take.
     SealedHistory,
     OtherRequest,
@@ -514,6 +519,12 @@ fn begin(
     }
     if busy(tx, agent)? {
         return Ok(Busy("head_busy"));
+    }
+    if let Some(reason) = proposals::unfinished(tx, agent)? {
+        return Ok(UnfinishedProposal(reason));
+    }
+    if proposals::decline_untold(tx, agent)? {
+        return Ok(Busy("hire_in_progress"));
     }
     if delegated_work::has_open_work(tx, agent)? {
         return Ok(Busy("delegated_work_open"));

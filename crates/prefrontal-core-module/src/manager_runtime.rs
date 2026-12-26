@@ -3660,12 +3660,12 @@ impl ManagerRuntime {
         } else {
             None
         };
-        // Sealing can take seconds, and the ask can settle meanwhile. Its
-        // settlement push was planned when it settled, from the receipts
-        // that existed then, so a banner sent now would never be taken away.
+        // Sealing can take seconds, and the ask can settle or leave with its Fonso
+        // meanwhile. The push that takes its banner away was planned then, from the
+        // receipts that existed, so a banner sent now would stay for good.
         if banner {
             match self.store.get(&ask.request_id) {
-                Ok(Some(current)) if ask_settled(&current) => {
+                Ok(current) if current.as_ref().is_none_or(ask_settled) => {
                     return Some(crate::push_redispatch::AskPushOutcome::Settled)
                 }
                 Ok(_) => {}
@@ -3703,7 +3703,7 @@ impl ManagerRuntime {
         Some(crate::push_redispatch::AskPushOutcome::Reached(reached))
     }
 
-    /// Send the push that takes the banner of a settled ask away.
+    /// Send the push that takes the banner of a settled or departed ask away.
     /// Boxed because this push goes back through [`Self::push_ask_to_devices`].
     fn retract_if_settled<'a>(
         &'a self,
@@ -3711,14 +3711,14 @@ impl ManagerRuntime {
         now: i64,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let Ok(Some(ask)) = self.store.get(request_id) else {
-                return;
-            };
-            if !ask_settled(&ask) {
-                return;
-            }
-            if let Some(transition) = crate::push_sender::settlement_transition(ask) {
-                self.push_ask_transition(&transition, now).await;
+            match self.store.get(request_id) {
+                Ok(Some(ask)) if ask_settled(&ask) => {
+                    if let Some(transition) = crate::push_sender::settlement_transition(ask) {
+                        self.push_ask_transition(&transition, now).await;
+                    }
+                }
+                Ok(None) => self.withdraw_departed_ask_later(request_id, now),
+                _ => {}
             }
         })
     }

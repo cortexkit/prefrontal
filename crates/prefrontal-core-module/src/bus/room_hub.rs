@@ -439,8 +439,8 @@ pub(super) async fn recover_pushes(
     }
 }
 
-/// Send the queued room-mention pushes: every local room's, and each shared
-/// room's on its origin computer. The store queues them in the transaction
+/// Send the queued room-mention pushes: every local room's, and those of the
+/// shared-room posts that this computer wrote. The store queues them in the transaction
 /// that commits the post, so this is the only place a mention push starts.
 /// `recover_pushes` runs this whenever a commit writes the queue, and on a
 /// backstop timer.
@@ -479,6 +479,15 @@ pub async fn dispatch_hub_pushes(
                     "already_read",
                     |line| eprintln!("{line}"),
                 );
+                continue;
+            }
+            // An invitation to speak that came too late would send the person into a
+            // meeting that moved on. After a failed read it goes out, as above.
+            if mention.reason == Some("floor")
+                && store
+                    .room_floor_invitation_is_over(&mention.room_id, mention.post_seq)
+                    .unwrap_or(false)
+            {
                 continue;
             }
             retry |= !manager.push_room_mention(&mention, now).await;

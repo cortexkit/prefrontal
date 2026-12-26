@@ -106,14 +106,18 @@ fn read_route(r: &rusqlite::Row<'_>) -> rusqlite::Result<Route> {
 
 const ROUTE_COLUMNS: &str = "q.ask_id,q.hire_agent_id,q.supervisor_agent_id,q.holder_box,q.claim_epoch,q.account,q.sent_revision,q.filed_at_ms,q.custody";
 
+// A question that its holder has accepted normally waits for that computer. Once the
+// supervisor lives on another one, the first may be gone for good, and the supervisor
+// can't see the question where it is now.
 pub(crate) const ROUTES_DUE_SQL: &str = "FROM fed_supervisor_route q
     LEFT JOIN ask_requests a ON a.request_id=q.ask_id
     LEFT JOIN entorhinal_residence e ON e.agent_id=q.supervisor_agent_id
     WHERE a.request_id IS NULL OR a.recipient_kind<>'supervisor' OR a.answered_at IS NOT NULL
        OR a.canceled_at IS NOT NULL OR a.auto_proceeded_at IS NOT NULL OR a.consumed_at IS NOT NULL
        OR (q.custody=0 AND (q.filed_at_ms<=:cutoff OR q.holder_box=:local_box OR
-           (e.epoch>q.claim_epoch AND (e.status IN ('unclaimed','archived','held_here')
-              OR (e.status='held_elsewhere' AND e.holder_box<>q.holder_box)))))
+           (e.epoch>q.claim_epoch AND e.status IN ('unclaimed','archived'))))
+       OR (e.epoch>q.claim_epoch AND (e.status='held_here'
+           OR (e.status='held_elsewhere' AND e.holder_box<>q.holder_box)))
        OR q.sent_revision IS NOT a.revision";
 
 pub(crate) fn reconcile(
@@ -126,9 +130,10 @@ pub(crate) fn reconcile(
     let rows = conn
         .prepare_cached(&format!(
             "SELECT {ROUTE_COLUMNS}, a.revision,
-          q.custody=0 AND (q.filed_at_ms<=:cutoff OR q.holder_box=:local_box OR
-           COALESCE(e.epoch>q.claim_epoch AND (e.status IN ('unclaimed','archived','held_here')
-              OR (e.status='held_elsewhere' AND e.holder_box<>q.holder_box)),0))
+          (q.custody=0 AND (q.filed_at_ms<=:cutoff OR q.holder_box=:local_box OR
+           COALESCE(e.epoch>q.claim_epoch AND e.status IN ('unclaimed','archived'),0)))
+          OR COALESCE(e.epoch>q.claim_epoch AND (e.status='held_here'
+              OR (e.status='held_elsewhere' AND e.holder_box<>q.holder_box)),0)
           {ROUTES_DUE_SQL} ORDER BY q.filed_at_ms LIMIT 64"
         ))?
         .query_map(
@@ -147,7 +152,11 @@ pub(crate) fn reconcile(
             .filter(|ask| ask.recipient_kind == AskRecipientKind::Supervisor && open(ask));
         match (ask, revision) {
             (Some(ask), Some(_)) if expired_or_moved => {
-                escalate_local(conn, &ask, None, now)?;
+                // The question may be frozen because its own Fonso is leaving. It then
+                // finds its new recipient where it arrives, and other handoffs go on.
+                if crate::agent_move::ask_write(conn, &route.ask_id).is_ok() {
+                    escalate_local(conn, &ask, None, now)?;
+                }
             }
             (Some(ask), Some(revision)) if route.sent_revision != Some(revision) => {
                 send_question(conn, account, &route, &ask, revision, now)?;

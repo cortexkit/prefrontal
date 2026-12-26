@@ -1260,6 +1260,101 @@ async fn agent_tool_post_naming_the_person_pushes_once_at_commit() {
     assert_eq!(capture.0.lock().unwrap().len(), 1);
 }
 
+/// The person is invited to speak only while the floor is still theirs.
+#[tokio::test]
+async fn an_invitation_to_speak_is_dropped_once_the_floor_or_the_meeting_is_gone() {
+    use prefrontal_core::rooms::types::{
+        AdjournRoomInput, GrantStageInput, ReleaseStageInput, RoomInviteeInput, RoomMemberRole,
+    };
+    let (handler, _, capture) = mention_push_fixture("rm_floor_channel").await;
+    let state = handler.state().unwrap();
+    let now = 1_800_000_030_000;
+    let _clock = InjectedClock::set(now);
+    let meeting = "rm_floor_meeting";
+    let host = RoomIdentity::new("opencode", "ses_caller");
+    let human = operator_identity();
+    let mut input = CreateRoomInput::meeting(
+        "Release meeting",
+        vec![RoomInviteeInput {
+            identity: human.clone(),
+            agent_id: None,
+            display_name: Some("User".into()),
+            role: RoomMemberRole::Human,
+            last_route: None,
+        }],
+    );
+    input.room_id = Some(meeting.into());
+    input.min_quorum = Some(1);
+    state.store.create_room_with_events(&host, &input).unwrap();
+    state
+        .store
+        .rsvp_with_events(
+            meeting,
+            &human,
+            &serde_json::from_value(json!({"rsvp": "accepted"})).unwrap(),
+        )
+        .unwrap();
+    for member in [&host, &human] {
+        state
+            .store
+            .enter_with_events(meeting, member, &serde_json::from_value(json!({})).unwrap())
+            .unwrap();
+    }
+    let grant = || {
+        let input = GrantStageInput {
+            target: human.clone(),
+            send_id: None,
+            expected_lease_generation: None,
+            ack_seq: None,
+            watermark_seq: None,
+            now: None,
+        };
+        state
+            .store
+            .grant_stage_with_events(meeting, &host, &input)
+            .unwrap();
+        assert_eq!(queued_mentions(&state).len(), 1);
+    };
+    let release = || {
+        let input = ReleaseStageInput {
+            reason: "done".into(),
+            expected_generation: None,
+            now: None,
+        };
+        state
+            .store
+            .release_stage_with_events(meeting, &host, &input)
+            .unwrap();
+    };
+    grant();
+    drain_mentions(&state, now + 100).await;
+    assert_eq!(capture.0.lock().unwrap().len(), 1, "the floor is theirs");
+    release();
+
+    grant();
+    release();
+    drain_mentions(&state, now + 200).await;
+    assert_eq!(
+        capture.0.lock().unwrap().len(),
+        1,
+        "the floor was given back"
+    );
+    assert!(queued_mentions(&state).is_empty());
+
+    grant();
+    let end = AdjournRoomInput {
+        minutes: None,
+        now: None,
+    };
+    state
+        .store
+        .adjourn_with_events(meeting, &host, &end)
+        .unwrap();
+    drain_mentions(&state, now + 300).await;
+    assert_eq!(capture.0.lock().unwrap().len(), 1, "the meeting is over");
+    assert!(queued_mentions(&state).is_empty());
+}
+
 /// Reading a room never plans or sends a mention push, including for a post
 /// that was never pushed when it was committed, and a read after the push
 /// does not send it again.

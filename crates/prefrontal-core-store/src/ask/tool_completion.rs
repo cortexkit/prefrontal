@@ -77,7 +77,7 @@ impl AlfonsoCoreStore {
         limit: i64,
     ) -> Result<Vec<AskToolCompletion>, crate::CoreStoreError> {
         const READY: &str = "SELECT a.request_id FROM ask_tool_completion a WHERE state IS NOT NULL
-            AND NOT EXISTS (SELECT 1 FROM agent_move_tombstone t JOIN agent_move_kept k USING(cut_id)
+            AND NOT EXISTS (SELECT 1 FROM agent_move_kept k
                 WHERE k.table_name='ask_requests' AND k.row_key=json_array(a.request_id))";
         // Most calls find nothing to claim. Check on a read connection first and
         // take the writer only when a committed completion is ready.

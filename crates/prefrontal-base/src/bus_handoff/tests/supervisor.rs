@@ -373,6 +373,34 @@ async fn remote_supervisor_claim_moves_before_custody_and_origin_escalates_witho
     assert!(wakes(&b, NOW + 3).is_empty());
 }
 
+/// The computer that accepted the question may never come back, so the person gets it as
+/// soon as the supervisor lives elsewhere. What the lost computer decides after that
+/// comes too late.
+#[tokio::test]
+async fn remote_supervisor_claim_moves_after_custody_and_the_person_gets_the_question() {
+    let (a, b) = stores();
+    let bus = FakeBus::default();
+    a.store.enable_supervisor_handoff_for_tests();
+    assert_eq!(file(&a), AskRecipientKind::Supervisor);
+    let question = issue(&a, &bus, NOW + 1).await;
+    assert_eq!(consume_at(&b, &question, NOW + 2).await, Settled::Ack);
+    deliver_pending(&b, &a, &bus, NOW + 3).await;
+    a.pass(NOW + 4);
+    assert!(pending(&a).is_empty());
+
+    a.claim(C, 3);
+    a.pass(NOW + 5);
+    assert_eq!(pending(&a), [ASK]);
+
+    b.store
+        .answer_supervisor_ask(ASK, Some(AGENT), Some("late"), None, NOW + 6)
+        .unwrap();
+    assert_eq!(deliver_pending(&b, &a, &bus, NOW + 7).await.len(), 1);
+    a.pass(NOW + 8);
+    assert!(a.store.get(ASK).unwrap().unwrap().answered_at.is_none());
+    assert_eq!(pending(&a), [ASK]);
+}
+
 #[tokio::test]
 async fn remote_supervisor_retirement_after_custody_escalates_on_the_origin() {
     let (a, b, epoch) = stores_with_holder_epoch();

@@ -19,12 +19,14 @@ use crate::agent_move::{handle, handle_with_scope_sync, MoveDoor, MoveScopeSync}
 mod archive;
 mod archive_vectors;
 mod board;
+mod carried_alerts;
 mod carried_content;
 mod delegated_work;
 mod every_fonso;
 mod harness_switch;
 mod incoming;
 mod notice_mutes;
+mod proposals;
 mod release;
 mod results;
 mod retire;
@@ -33,6 +35,7 @@ mod sealed_history;
 mod shared_rooms;
 mod sleep_refusals;
 mod source_scope;
+mod taken_back;
 mod vectors;
 
 const CUT: &str = "11111111111111111111111111111111";

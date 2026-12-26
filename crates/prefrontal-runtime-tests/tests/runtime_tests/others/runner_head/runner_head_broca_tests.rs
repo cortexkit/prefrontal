@@ -1456,6 +1456,24 @@ async fn broca_start_binds_without_opening_or_observing_a_session_and_repeats_re
     assert!(backend.calls.lock().unwrap().is_empty());
 }
 
+/// Broca keeps refusing the name of a session that moved to another computer.
+#[tokio::test]
+async fn a_broca_head_that_left_once_starts_under_another_session_name() {
+    let (runtime, backend, params, _dir) = broca_fixture();
+    let agent_id = params["agent_id"].as_str().unwrap();
+    backend.store.with_board_write_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms) VALUES('left',?1,'[]','exported',1)",
+            [agent_id],
+        )?;
+        conn.execute("INSERT INTO agent_move_release VALUES('left',0,0)", [])
+    }).unwrap();
+    let started = runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
+    assert_eq!(started["session"], format!("alfonso:head:{agent_id}:after:left"));
+    assert_eq!(runtime.runner_head_start_using(params.clone(), &backend).await.unwrap(), started);
+    assert!(backend.store.runner_head_binding(agent_id).unwrap().unwrap().is_pending_broca_start());
+}
+
 #[test]
 fn broca_heads_use_the_measured_broca_compaction_pair() {
     use crate::fetch_plan::plan::head_compaction_benchmarks;

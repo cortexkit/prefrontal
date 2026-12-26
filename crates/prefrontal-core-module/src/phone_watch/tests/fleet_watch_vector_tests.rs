@@ -271,6 +271,7 @@ async fn fleet_status_waiting_modules_full_and_watch_vectors_match_real_handlers
                     claim,
                     Some(false),
                     Some(modules),
+                    false,
                 )))
                 .unwrap(),
             [true]

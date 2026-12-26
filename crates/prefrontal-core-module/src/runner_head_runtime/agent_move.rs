@@ -144,6 +144,26 @@ impl ManagerRuntime {
         Ok((port, scope))
     }
 
+    /// The folder that a hire in a project without folders gets, for a Fonso
+    /// that arrives in such a project.
+    fn arriving_private_workspace(
+        &self,
+        header: &MoveHeader,
+        project_id: &str,
+    ) -> Result<String, MoveError> {
+        let agent = self
+            .store
+            .get_agent_row(&header.agent_id)
+            .map_err(unavailable)?
+            .ok_or_else(|| unavailable("the arriving Fonso isn't in the agent list here yet"))?;
+        prefrontal_base::head_workspace::for_rootless_fonso(&self.store, &agent)
+            .map_err(|error| unavailable(format!("opening the private working folder: {error}")))?
+            .filter(|workspace| workspace.project_id == project_id)
+            .map(|workspace| workspace.path)
+            // The stored copy of the projects follows Entorhinal a few seconds later.
+            .ok_or_else(|| unavailable("the project list here isn't up to date yet"))
+    }
+
     pub(super) async fn compose_moving_head(
         &self,
         binding: &RunnerHeadBinding,
@@ -280,6 +300,13 @@ impl MoveReceiver for ManagerRuntime {
             .enumerate()
             .await
             .map_err(|err| unavailable(format!("project checkout lookup: {err:?}")))?;
+        // Entorhinal marks a project that was registered without folders on any
+        // computer. A project whose folders are only missing here isn't marked.
+        if catalog.projects.iter().any(|project| {
+            project.project_id == project_id && project.rootless && project.roots.is_empty()
+        }) {
+            return self.arriving_private_workspace(header, project_id);
+        }
         let mut checkouts = std::collections::BTreeSet::new();
         for project in catalog
             .projects

@@ -9,10 +9,12 @@ use super::*;
 use crate::agent_identity_relay::{IdentityRelay, RelayFailure};
 use crate::manager_runtime::{tests::runtime, ManagerRuntime};
 use crate::projects_consumer::{
-    ProjectsConsumer, ProjectsEnumerateResult, ProjectsResolveResult, UnavailableCause,
+    EnumeratedProject, ProjectsConsumer, ProjectsEnumerateResult, ProjectsResolveResult,
+    UnavailableCause,
 };
 use futures_util::future::BoxFuture;
 use prefrontal_core::rooms::types::RoomIdentity;
+use prefrontal_core_store::agent_identity_replica::{Placement, PlacementSnapshot};
 use prefrontal_core_store::agent_move::MoveHome;
 
 const WORKSPACE: &str = "workspace-moving";
@@ -188,15 +190,15 @@ impl IdentityRelay for Workspaces {
     }
 }
 
-/// A computer on which no project is registered.
-struct NoProjects;
+/// What the module that keeps the projects answers on a computer.
+struct Projects(Result<Vec<EnumeratedProject>, UnavailableCause>);
 
-impl ProjectsConsumer for NoProjects {
+impl ProjectsConsumer for Projects {
     fn enumerate<'a>(&'a self) -> BoxFuture<'a, Result<ProjectsEnumerateResult, UnavailableCause>> {
-        Box::pin(async {
-            Ok(ProjectsEnumerateResult {
+        Box::pin(async move {
+            self.0.clone().map(|projects| ProjectsEnumerateResult {
                 workspaces: vec![],
-                projects: vec![],
+                projects,
                 generation: 1,
             })
         })
@@ -218,8 +220,124 @@ fn computer_with(workspace_root: Option<&str>) -> Arc<ManagerRuntime> {
     }]}))));
     runtime
         .shared_projects_consumer()
-        .store(Arc::new(NoProjects));
+        .store(Arc::new(Projects(Ok(vec![]))));
     runtime
+}
+
+/// The running module on `rig`'s own store, with this answer about the projects.
+fn module_on(
+    rig: &Rig,
+    projects: Result<Vec<EnumeratedProject>, UnavailableCause>,
+) -> Arc<ManagerRuntime> {
+    let runtime = Arc::new(ManagerRuntime::new_for_tests(
+        rig.store.clone(),
+        rig.dir.join("no-connection"),
+        rig.dir.join("store.db"),
+        rig.dir.to_path_buf(),
+    ));
+    runtime
+        .shared_projects_consumer()
+        .store(Arc::new(Projects(projects)));
+    runtime
+}
+
+fn folderless_project(rootless: bool) -> EnumeratedProject {
+    EnumeratedProject {
+        project_id: "project-head".into(),
+        name: "Head's project".into(),
+        workspace_id: None,
+        roots: vec![],
+        rootless,
+        root_records: None,
+        implicit: false,
+        ref_kind: "project".into(),
+        device_fingerprint: None,
+        last_route_activity_ms: None,
+    }
+}
+
+fn store_placement(rig: &Rig, rootless: bool) {
+    rig.store
+        .replace_agent_placement(&PlacementSnapshot {
+            watermark: "test".into(),
+            last_success_ms: 1,
+            lag_ms: 0,
+            projects: vec![Placement {
+                project_id: "project-head".into(),
+                workspace_id: None,
+                roots: vec![],
+                rootless,
+            }],
+        })
+        .unwrap();
+}
+
+/// A project that was registered without folders has a checkout nowhere, so the
+/// arriving Fonso works in a private folder, as a hire there does.
+#[tokio::test]
+async fn a_fonso_of_a_project_without_folders_arrives_in_a_private_folder() {
+    for restored in [false, true] {
+        let (a, b) = stores_with("role='head'");
+        let (_, door) = export(&a, CUT).await;
+        let (to, cut) = if restored {
+            super::archive::archived(&a);
+            super::archive::release(&a, &door).await;
+            door.restore(OTHER_CUT, Some(CUT));
+            (&a, OTHER_CUT)
+        } else {
+            (&b, CUT)
+        };
+        store_placement(to, true);
+        let mut receiver = Receiver::new(to);
+        receiver.folders = Some(module_on(to, Ok(vec![folderless_project(true)])));
+        receive(to, &door, &receiver, "agent_data.import", cut)
+            .await
+            .unwrap();
+        to.sql("UPDATE entorhinal_residence SET status='held_here',epoch=43 WHERE agent_id='head'");
+        receive(to, &door, &receiver, "agent_data.activate", cut)
+            .await
+            .unwrap();
+
+        let private = to
+            .store
+            .module_data_dir()
+            .unwrap()
+            .unwrap()
+            .join("agents")
+            .join(AGENT)
+            .join("workspace");
+        assert!(private.is_dir());
+        let binding = to.store.runner_head_binding(AGENT).unwrap().unwrap();
+        assert_eq!(binding.project_root, private.to_str().unwrap());
+    }
+}
+
+/// Only a confirmed answer that the project has no folders gives a private one.
+#[tokio::test]
+async fn a_missing_checkout_or_an_unanswered_lookup_gives_no_private_folder() {
+    for (projects, code) in [
+        (
+            Ok(vec![folderless_project(false)]),
+            RefusalCode::ParticipantFailed,
+        ),
+        (
+            Err(UnavailableCause::ModuleTimeout),
+            RefusalCode::Unavailable,
+        ),
+    ] {
+        let (a, b) = stores_with("role='head'");
+        let (_, door) = export(&a, CUT).await;
+        // An older answer said otherwise; only the current one counts.
+        store_placement(&b, true);
+        let mut receiver = Receiver::new(&b);
+        receiver.folders = Some(module_on(&b, projects));
+        let refused = receive(&b, &door, &receiver, "agent_data.import", CUT)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, code);
+        assert!(!b.dir.join("agents").exists());
+        assert!(!b.store.agent_move_reserved(AGENT).unwrap());
+    }
 }
 
 #[tokio::test]

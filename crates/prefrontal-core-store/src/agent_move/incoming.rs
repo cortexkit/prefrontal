@@ -465,6 +465,9 @@ impl AlfonsoCoreStore {
                 crate::consult::head_session::follow_head_residence(&tx, agent, &departed, &header.harness, &address)?;
             }
             tx.execute("DELETE FROM agent_move_tombstone WHERE agent_id=?1", [agent])?;
+            // The rows that a departure kept here are gone by now, and the package
+            // may have brought the same ones back.
+            tx.execute("DELETE FROM agent_move_kept WHERE cut_id IN (SELECT cut_id FROM agent_move_cut WHERE agent_id=?1)", [agent])?;
             tx.execute("INSERT OR REPLACE INTO agent_move_incoming_fence VALUES (?1,?2,?3,?4)", params![agent,cut,machine,epoch])?;
             tx.execute("UPDATE agent_move_incoming SET phase='adopting' WHERE cut_id=?1", [cut])?;
             self.reconcile_catalog_move(&tx, agent, now)?;

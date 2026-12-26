@@ -11,6 +11,8 @@
 //! replaced it, or when the phone accepts it. Presence can postpone the next
 //! attempt without recording a failure or spending the retry budget.
 
+mod departed;
+
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -95,6 +97,11 @@ impl ManagerRuntime {
         }
         let mut resent = recovered;
         for ((record_id, delivery_key, lookup_retry), (fingerprints, devices)) in groups {
+            if delivery_key == prefrontal_core_store::departed_ask_key(&record_id) {
+                let sent = self.withdraw_departed_ask(&record_id, now, &fingerprints);
+                resent += usize::from(sent.await);
+                continue;
+            }
             let outcome = if delivery_key.starts_with("notice-summary:")
                 || delivery_key.starts_with("notice-")
             {

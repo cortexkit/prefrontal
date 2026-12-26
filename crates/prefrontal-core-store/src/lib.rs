@@ -326,8 +326,8 @@ mod work_waiting_indexes;
 pub mod workspace_read;
 pub use ask::PRUNE_RESOLVED_ASKS_SQL;
 pub use ask::{
-    is_retryable_push_status, push_retry_backoff_ms, DuePushRedispatch, MissingAskPush,
-    PushPhoneAck, PushRetryPolicy,
+    departed_ask_key, is_retryable_push_status, push_retry_backoff_ms, DuePushRedispatch,
+    MissingAskPush, PushPhoneAck, PushRetryPolicy,
 };
 pub use observe::PRUNE_OBSERVE_RUNS_SQL;
 pub use peer_messages::PRUNE_SETTLED_PEER_MESSAGES_SQL;

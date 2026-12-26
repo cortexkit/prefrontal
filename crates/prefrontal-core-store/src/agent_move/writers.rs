@@ -27,11 +27,19 @@ pub(crate) fn refuse_released(c: &Connection, agent: &str) -> rusqlite::Result<(
     Ok(())
 }
 
+/// Where the Fonso went whose departure kept this row here. Its copy went along,
+/// so the row stays closed even after the Fonso was taken back to this computer.
+/// The answer is empty then, because it is nowhere else.
 fn kept_destination(c: &Connection, table: &str, key: &str) -> rusqlite::Result<Option<String>> {
     c.query_row(
-        "SELECT coalesce('archive:' || t.archive_id, t.destination_machine_id) FROM agent_move_tombstone t JOIN agent_move_kept k USING(cut_id)
-         WHERE k.table_name=?1 AND k.row_key=json_array(?2)", params![table,key], |r| r.get(0),
-    ).optional()
+        "SELECT coalesce((SELECT coalesce('archive:' || t.archive_id, t.destination_machine_id)
+                FROM agent_move_cut c JOIN agent_move_tombstone t ON t.agent_id=c.agent_id
+                WHERE c.cut_id=k.cut_id), '')
+         FROM agent_move_kept k WHERE k.table_name=?1 AND k.row_key=json_array(?2)",
+        params![table, key],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 pub(crate) fn kept_item(c: &Connection, item: &str) -> rusqlite::Result<bool> {
@@ -62,6 +70,28 @@ pub(crate) fn agent_write(c: &Connection, agent: &str) -> rusqlite::Result<()> {
 
 pub(crate) fn protected_item(c: &Connection, item: &str) -> rusqlite::Result<bool> {
     protected(c, "inbox_item", item)
+}
+
+/// Refuse to change a mute that is leaving with its sender. A head takes the mutes
+/// of its own notices along, and those of its flows.
+pub(crate) fn mute_write(c: &Connection, kind: &str, sender: &str) -> rusqlite::Result<()> {
+    let agent: Option<String> = match kind {
+        "agent" => Some(sender.to_owned()),
+        "flow" => c
+            .query_row(
+                "SELECT agent_id FROM flow_instance WHERE flow_id=?1",
+                [sender],
+                |r| r.get(0),
+            )
+            .optional()?,
+        _ => None,
+    };
+    if let Some(agent) = agent {
+        if frozen(c, &agent)? {
+            return Err(StoreRefusal::AgentMoveFrozen.error());
+        }
+    }
+    Ok(())
 }
 
 fn protected(c: &Connection, table: &str, key: &str) -> rusqlite::Result<bool> {

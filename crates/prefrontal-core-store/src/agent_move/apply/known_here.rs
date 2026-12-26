@@ -220,7 +220,7 @@ fn deliveries<'a>(
             params![agent, message],
         )? != 0
         {
-            remove::clear_local_dependents(tx, row.table.name, &row.values)?;
+            remove::clear_local_dependents(tx, row.table.name, &row.values, now)?;
             if matches(&row.values, "state", "accepted_delivered") {
                 delivered_at_home(tx, agent, message, now)?;
             }

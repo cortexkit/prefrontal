@@ -25,7 +25,7 @@ fn restore_request(source: &str) -> Value {
     params
 }
 
-async fn release(rig: &Rig, door: &Door) {
+pub(super) async fn release(rig: &Rig, door: &Door) {
     assert_eq!(
         rig.call(door, "agent_data.release", &archive_request(CUT))
             .await

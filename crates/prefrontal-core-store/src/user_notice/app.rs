@@ -159,6 +159,7 @@ impl AlfonsoCoreStore {
                 if row.sender_kind == "system" { return Ok(Err(UserNoticeAppError::MuteInvalid)); }
                 None
             };
+            crate::agent_move::mute_write(&tx, &row.sender_kind, &row.sender_id)?;
             // Scope participates in identity: a sender mute and an empty prefix coexist.
             let mute = tx.query_row("INSERT INTO user_notice_mute(sender_kind,sender_id,scope,prefix,until) VALUES (?1,?2,?3,?4,?5)
                 ON CONFLICT DO UPDATE SET until=CASE WHEN user_notice_mute.until IS NULL OR excluded.until IS NULL THEN NULL
@@ -171,8 +172,15 @@ impl AlfonsoCoreStore {
 
     pub fn unmute_user_notice(&self, id: i64) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
-            conn.execute("DELETE FROM user_notice_mute WHERE id=?1", [id])?;
-            Ok(())
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            let mute = tx
+                .query_row("SELECT * FROM user_notice_mute WHERE id=?1", [id], mute_row)
+                .optional()?;
+            if let Some(mute) = mute {
+                crate::agent_move::mute_write(&tx, &mute.sender_kind, &mute.sender_id)?;
+                tx.execute("DELETE FROM user_notice_mute WHERE id=?1", [id])?;
+            }
+            tx.commit()
         })
     }
 }

@@ -50,6 +50,9 @@ const SEALED_HISTORY: &str = cortexkit_role_llm_runner::errors::SEALED_HISTORY_N
 // module has no such list.
 const SEALED_HISTORY_TEXT: &str = "This Fonso switched harness, and its older messages aren't on the list of what a move or an archive takes along yet. Try again in a minute. If it stays this way, update CortexKit on this computer.";
 
+/// The code while a hire or a retirement that the Fonso proposed isn't finished.
+const HIRE_PROPOSAL_OPEN: &str = "hire_proposal_open";
+
 fn value(value: impl serde::Serialize) -> Value {
     serde_json::to_value(value).expect("agent-data types serialize")
 }
@@ -226,6 +229,17 @@ pub async fn handle_with_scope_sync(
                         BusyEntry::new(BusyState::Busy)
                             .with_reason_code(SEALED_HISTORY)
                             .with_reason(SEALED_HISTORY_TEXT),
+                    );
+                    continue;
+                }
+                if let Some(reason) = store
+                    .agent_move_unfinished_proposal(&reference.r#ref)
+                    .map_err(unavailable)?
+                {
+                    entries.push(
+                        BusyEntry::new(BusyState::Busy)
+                            .with_reason_code(HIRE_PROPOSAL_OPEN)
+                            .with_reason(reason),
                     );
                     continue;
                 }
@@ -683,6 +697,9 @@ async fn prepare(
                 RefusalCode::NotExportable,
                 format!("Agent {agent} can't move: {reason}."),
             ))
+        }
+        PrepareSource::UnfinishedProposal(reason) => {
+            return Err(incoming::busy(agent, HIRE_PROPOSAL_OPEN, reason))
         }
         PrepareSource::SealedHistory => {
             // Entorhinal, which drives the move, accepts only a fixed list of

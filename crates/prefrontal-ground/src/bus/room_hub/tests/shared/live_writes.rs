@@ -635,16 +635,16 @@ async fn operator_create_and_cross_box_push_survive_before_dispatch_restart() {
     assert!(fleet.publish(&b).await.unwrap());
     assert_eq!(fleet.receive_new(&a).await, vec![HubIntake::Applied]);
     assert_eq!(fleet.receive_new(&b).await, vec![HubIntake::Applied]);
-    drop(a);
-    let a = a_db.open(BOX);
-    let intents = a.hub_room_push_intents(10).unwrap();
+    drop(b);
+    let b = b_db.open(REPLICA);
+    let intents = b.hub_room_push_intents(10).unwrap();
     assert_eq!(intents.len(), 1);
-    assert!(b.hub_room_push_intents(10).unwrap().is_empty());
+    assert!(a.hub_room_push_intents(10).unwrap().is_empty());
     assert_eq!(intents[0].2["events"][0]["body"]["text"], json!(text));
     assert_eq!(a_db.records(room).last().unwrap().1, id);
-    assert!(fleet.receive_new(&a).await.is_empty());
-    a.hub_room_finish_push(room, intents[0].1).unwrap();
-    assert!(a.hub_room_push_intents(10).unwrap().is_empty());
+    assert!(fleet.receive_new(&b).await.is_empty());
+    b.hub_room_finish_push(room, intents[0].1).unwrap();
+    assert!(b.hub_room_push_intents(10).unwrap().is_empty());
 }
 
 #[tokio::test]

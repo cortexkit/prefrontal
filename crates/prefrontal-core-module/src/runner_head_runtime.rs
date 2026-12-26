@@ -1900,7 +1900,14 @@ impl ManagerRuntime {
             Some(session) => session.to_owned(),
             None => {
                 let session = if harness == ResidenceHarness::Broca {
-                    format!("alfonso:head:{}", request.agent_id)
+                    let departure = self
+                        .store
+                        .agent_move_last_departure(&request.agent_id)
+                        .map_err(|error| refuse("runner_head_store", error.to_string()))?;
+                    prefrontal_core_store::runner_head::RunnerHeadBinding::broca_start_session(
+                        &request.agent_id,
+                        departure.as_deref(),
+                    )
                 } else {
                     new_runner_session_id().map_err(|_| {
                     refuse(

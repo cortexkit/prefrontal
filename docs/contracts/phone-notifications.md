@@ -67,7 +67,7 @@ The agent answered in a question's thread.
 
 ### `ask_resolved`
 
-Silent. The question is settled: take its notification away. This is the only text about it; no `retraction` comes as well.
+Silent. The question is settled, or it left this computer with its Fonso: take its notification away. This is the only text about it; no `retraction` comes as well.
 
 - Always: `askId`.
 

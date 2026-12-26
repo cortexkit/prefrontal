@@ -98,17 +98,16 @@ pub(super) fn remove_members(
             removed.kept_changed += 1;
             continue;
         };
-        if table.name == NOTICE_MUTE.name {
-            // The person can change a mute while the head is frozen. A kept row
-            // would refuse the head's return, and the mute means nothing here.
-            delete(tx, table, &key)?;
-            continue;
-        }
         let exported = digest.is_some();
         if let Some(digest) = digest {
             let actual = Sha256::digest(membership::encode_row(table.name, row.clone())?);
             if format!("{actual:x}") != digest {
-                record_kept(tx, cut, table, &key)?;
+                // The id of a mute can be given out again, so another row under it may
+                // be another sender's. A kept row also refuses the head's return, which
+                // a mute must not do.
+                if table.name != NOTICE_MUTE.name {
+                    record_kept(tx, cut, table, &key)?;
+                }
                 removed.kept_changed += 1;
                 continue;
             }
@@ -136,7 +135,7 @@ pub(super) fn remove_members(
             removed.kept_for_child += 1;
             continue;
         }
-        clear_local_dependents(tx, table.name, &row)?;
+        clear_local_dependents(tx, table.name, &row, now)?;
         if table.name == "inbox_item"
             && row["family"].as_str() == Some(crate::awaited_work::delivery::AWAITED_WORK_RESULT)
         {
@@ -270,6 +269,7 @@ pub(super) fn clear_local_dependents(
     tx: &Transaction<'_>,
     table: &str,
     row: &Row,
+    now: i64,
 ) -> rusqlite::Result<()> {
     match table {
         "agent_delivery" => {
@@ -295,7 +295,14 @@ pub(super) fn clear_local_dependents(
             let ask = row["request_id"]
                 .as_str()
                 .ok_or(rusqlite::Error::InvalidQuery)?;
-            tx.execute("DELETE FROM ask_push_delivery WHERE ask_id=?1", [ask])?;
+            let open = ["answered_at", "canceled_at", "auto_proceeded_at"]
+                .iter()
+                .all(|column| row[*column].is_null());
+            if open {
+                crate::ask::owe_departed_ask_withdrawals(tx, ask, now)?;
+            } else {
+                tx.execute("DELETE FROM ask_push_delivery WHERE ask_id=?1", [ask])?;
+            }
         }
         _ => (),
     }
