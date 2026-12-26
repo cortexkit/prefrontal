@@ -6,8 +6,42 @@ use prefrontal_core_store::hire_request::{
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 
-use super::HireCheckFailure;
+use super::{HireCheckFailure, HireChecks};
 use HireCheckFailure::{Refused, Unavailable};
+
+/// Neither the stored copy of the projects nor a fresh read has the hire's project.
+pub(super) const PROJECT_UNKNOWN: &str = "project_unknown";
+
+/// The stored copy of the projects follows a change a moment later, so a hire that comes
+/// right after its project was made reads the projects itself.
+pub(super) async fn know_project(
+    store: &AlfonsoCoreStore,
+    checks: &dyn HireChecks,
+    project: &str,
+) -> Result<(), HireCheckFailure> {
+    if project_is_stored(store, project)? {
+        return Ok(());
+    }
+    checks.read_projects().await?;
+    if project_is_stored(store, project)? {
+        Ok(())
+    } else {
+        Err(Refused(PROJECT_UNKNOWN))
+    }
+}
+
+fn project_is_stored(store: &AlfonsoCoreStore, project: &str) -> Result<bool, HireCheckFailure> {
+    let placement = store.agent_placement_snapshot().map_err(|error| {
+        tracing::warn!(%error, "could not read project placement for hire");
+        Unavailable
+    })?;
+    Ok(placement.is_some_and(|placement| {
+        placement
+            .projects
+            .iter()
+            .any(|stored| stored.project_id == project)
+    }))
+}
 
 pub fn for_proposal(
     store: &AlfonsoCoreStore,

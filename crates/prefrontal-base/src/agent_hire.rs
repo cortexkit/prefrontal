@@ -135,6 +135,12 @@ pub trait HireChecks: Sync {
         root: &str,
     ) -> Result<(), HireCheckFailure>;
     async fn approved_workspace_root(&self, workspace: &str) -> Result<String, HireCheckFailure>;
+
+    /// Bring the stored copy of the projects up to date.
+    async fn read_projects(&self) -> Result<(), HireCheckFailure> {
+        Ok(())
+    }
+
     fn activate_persona(
         &self,
         agent_id: &str,
@@ -555,6 +561,15 @@ where
             let mut launch = check_launch(store, checks, &input, &placement, start_folder).await;
             if let Err(HireCheckFailure::Refused(INVALID_START_FOLDER)) = launch {
                 return HireReply::refused(INVALID_START_FOLDER);
+            }
+            if let Err(HireCheckFailure::Refused(folder::PROJECT_UNKNOWN)) = launch {
+                // Not stored, so the same key can be sent again.
+                return HireReply::Refused {
+                    code: folder::PROJECT_UNKNOWN.into(),
+                    detail: Some("This computer doesn't know the project of this hire yet. If you have just made it, try again in a moment.".into()),
+                    dependency: None,
+                    private_persona: Default::default(),
+                };
             }
             if let Err(HireCheckFailure::Refused(FOLDER_NOT_ON_THIS_COMPUTER)) = launch {
                 let detail = match start_folder {
@@ -999,6 +1014,7 @@ async fn check_launch(
         HirePlacement::Head(project) | HirePlacement::Hiree(project) => {
             let (selected, frozen) =
                 start_folder.map_or((None, false), |(root, frozen)| (Some(root), frozen));
+            folder::know_project(store, checks, project).await?;
             let root = folder::project_folder(store, placement, selected, frozen)?;
             if !root.is_empty() {
                 let path = Path::new(&root);

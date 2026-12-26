@@ -120,6 +120,18 @@ impl HireChecks for LiveChecks<'_> {
         })
     }
 
+    async fn read_projects(&self) -> Result<(), HireCheckFailure> {
+        prefrontal_base::projects_consumer::refresh_agent_placement(
+            &self.0.store,
+            &self.0.shared_projects_consumer(),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "could not read the projects for a hire");
+            HireCheckFailure::Unavailable
+        })
+    }
+
     async fn approved_workspace_root(&self, workspace: &str) -> Result<String, HireCheckFailure> {
         self.0
             .approved_workspace_start_root(workspace, None)

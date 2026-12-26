@@ -28,6 +28,8 @@ mod title_cards;
 
 const PROJECT: &str = "project-reef";
 const EMPTY_PROJECT: &str = "project-lagoon";
+/// Somebody has deleted its folder.
+const GONE_PROJECT: &str = "project-sandbar";
 const WORKSPACE: &str = "workspace-ocean";
 const WORKSPACE_NAME: &str = "Ocean Lab";
 const INCARNATION: &str = "0123456789abcdef";
@@ -160,15 +162,19 @@ fn set_project_roots(store: &AlfonsoCoreStore, root: &Path) {
                 watermark: "hire-app".into(),
                 last_success_ms: AT,
                 lag_ms: 0,
-                projects: [PROJECT, EMPTY_PROJECT]
-                    .into_iter()
-                    .map(|project| Placement {
-                        rootless: false,
-                        project_id: project.into(),
-                        workspace_id: Some(WORKSPACE.into()),
-                        roots: vec![root.to_str().unwrap().into()],
-                    })
-                    .collect(),
+                projects: [
+                    (PROJECT, root.to_owned()),
+                    (EMPTY_PROJECT, root.to_owned()),
+                    (GONE_PROJECT, root.join("gone")),
+                ]
+                .into_iter()
+                .map(|(project, folder)| Placement {
+                    rootless: false,
+                    project_id: project.into(),
+                    workspace_id: Some(WORKSPACE.into()),
+                    roots: vec![folder.to_str().unwrap().into()],
+                })
+                .collect(),
             },
             &BTreeMap::new(),
             Some(&BTreeMap::from([(WORKSPACE.into(), WORKSPACE_NAME.into())])),

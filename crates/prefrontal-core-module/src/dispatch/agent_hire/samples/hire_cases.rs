@@ -575,7 +575,12 @@ pub(super) async fn collect(f: &Fixture, samples: &mut Samples) -> Hired {
         (
             "hire-folder-missing",
             "folder_missing",
-            params("missing", json!({"project_id":"absent"})),
+            params("missing", json!({"project_id":GONE_PROJECT})),
+        ),
+        (
+            "hire-project-unknown",
+            "project_unknown",
+            params("unknown", json!({"project_id":"absent"})),
         ),
         (
             "hire-workspace-root-unset",

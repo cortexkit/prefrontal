@@ -109,6 +109,7 @@ impl Fixture {
             attempts: AtomicUsize::new(0),
             validation_reads: AtomicUsize::new(0),
             install_waits: Mutex::default(),
+            unread_projects: Mutex::default(),
         }
     }
 }
@@ -266,10 +267,20 @@ struct TestChecks {
     attempts: AtomicUsize,
     validation_reads: AtomicUsize,
     install_waits: Mutex<Vec<std::time::Duration>>,
+    /// The projects that the next read finds.
+    unread_projects:
+        Mutex<Option<prefrontal_core_store::agent_identity_replica::PlacementSnapshot>>,
 }
 
 #[async_trait::async_trait]
 impl HireChecks for TestChecks {
+    async fn read_projects(&self) -> Result<(), HireCheckFailure> {
+        if let Some(projects) = self.unread_projects.lock().unwrap().take() {
+            self.store.replace_agent_placement(&projects).unwrap();
+        }
+        Ok(())
+    }
+
     fn installed_packages(&self) -> Arc<crate::catalog_install::InstalledPackages> {
         self.installed.clone()
     }
@@ -388,6 +399,31 @@ async fn rootless_hire_freezes_no_folder_before_entorhinal_assigns_the_agent() {
     let calls = relay.calls.lock().unwrap();
     assert_eq!(calls[0]["project_id"], PROJECT);
     assert!(calls[0].get("residence").is_none());
+}
+
+#[tokio::test]
+async fn a_hire_right_after_its_project_was_made_reads_the_projects_again() {
+    let f = Fixture::new(false);
+    let relay = f.relay(Effect::Commit);
+    let checks = f.checks(PersonaEffect::Activate);
+    let current = f.store.agent_placement_snapshot().unwrap().unwrap();
+    let mut behind = current.clone();
+    behind.projects.clear();
+    f.store.replace_agent_placement(&behind).unwrap();
+
+    let refused = run(&f.store, &relay, &checks, head("new-project")).await;
+    assert!(
+        matches!(&refused, HireReply::Refused { code, .. } if code == "project_unknown"),
+        "{refused:?}"
+    );
+    assert!(
+        f.store.hire_request("new-project").unwrap().is_none(),
+        "the same key can be sent again"
+    );
+
+    *checks.unread_projects.lock().unwrap() = Some(current);
+    let reply = run(&f.store, &relay, &checks, head("new-project")).await;
+    assert!(matches!(reply, HireReply::Started { .. }), "{reply:?}");
 }
 
 #[test]
@@ -758,11 +794,6 @@ async fn step_a_refusals_never_claim_and_a_legacy_intent_is_not_replayed() {
             "model_not_offered",
         ),
         ("purpose", json!("猫".repeat(501)), "purpose_too_long"),
-        (
-            "placement",
-            json!({"project_id":"unknown"}),
-            "folder_missing",
-        ),
         (
             "placement",
             json!({"project_id":PROJECT,"hire":true}),
