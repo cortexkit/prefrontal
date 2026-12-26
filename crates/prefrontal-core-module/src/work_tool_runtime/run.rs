@@ -1234,6 +1234,9 @@ async fn render_launch(
             "Worktree Branch: {}",
             worktree["branch"].as_str().unwrap_or("")
         ));
+        if worktree["hydrationPending"] == true {
+            lines.push("Files that the brief names are being copied into the checkout now. The worker starts after that.".to_owned());
+        }
     }
     lines.push(format!(
         "Repository root: {}",
