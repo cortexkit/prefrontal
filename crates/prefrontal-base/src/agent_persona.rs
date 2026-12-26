@@ -268,7 +268,7 @@ pub fn choices(
             current: selected.map(|selected| &persona == selected),
             persona: &persona,
             description: if summary.is_empty() {
-                "A persona made on this computer, outside the catalog."
+                "Made on this computer."
             } else {
                 &summary
             },

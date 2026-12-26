@@ -29,7 +29,7 @@
         },
         {
           "current": true,
-          "description": "A persona made on this computer, outside the catalog.",
+          "description": "Made on this computer.",
           "id": "local:persona-notes",
           "selectable": true,
           "selector": {
