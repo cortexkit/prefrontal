@@ -16,9 +16,11 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub const FAMILY: &str = "runner_head_restart_cut";
 
-/// A turn that ended longer ago than this gets no prompt. Time the head spent
-/// on hold does not count: the prompt waits until the hold ends.
-pub const MAX_AGE_MS: i64 = 24 * 60 * 60_000;
+/// A turn that ended longer ago than this gets no prompt. It outlasts a computer
+/// that is off over a holiday, and is as long as Model Runner itself resumes a
+/// paused turn. Time the head spent on hold does not count: the prompt waits until
+/// the hold ends.
+pub const MAX_AGE_MS: i64 = 14 * 24 * 60 * 60_000;
 
 /// The migration whose recorded time separates turns from before core sent
 /// these prompts, which get none, from later ones.

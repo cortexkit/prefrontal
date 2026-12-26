@@ -190,6 +190,12 @@ fn refusal_class_samples_decide_retry_by_code_alone() {
             "{label}"
         );
     }
+    for code in ["model_unknown", "provider_not_signed_in"] {
+        let error =
+            module_error(&json!({"code":code,"message":"refused","detail":{"class":"permanent"}}));
+        assert!(is_permanent_send_refusal(&error), "{code}");
+        assert_eq!(permanent_open_refusal_code(&error), Some(code));
+    }
     let unknown = json!({"code":"future_refusal","message":"later","detail":{"class":"transient"}});
     assert!(is_permanent_send_refusal(&module_error(&unknown)));
     // An older Broca's stop refusal is a bare `open_failed`: final, whatever its message.

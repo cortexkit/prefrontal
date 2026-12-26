@@ -124,6 +124,7 @@ async fn every_restart_cut_gets_the_prompt_from_the_stream_and_from_a_head_read(
             "host_gone_at_start",
             "outcome_unknown",
             "restart_resume_expired",
+            "restart_loop",
         ] {
             let head = head();
             head.end(via_stream, "cut", "interrupted", Some(reason))

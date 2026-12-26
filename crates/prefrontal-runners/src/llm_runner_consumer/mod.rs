@@ -1130,16 +1130,16 @@ pub fn is_permanent_send_refusal(error: &LlmRunnerConsumerError) -> bool {
 }
 
 /// The runner's code when a send was refused before any run because the chosen
-/// model can't be opened at all, which routing records as a launch failure of
-/// that route: `open_failed` or `variant_unsupported` (the runner's catalog has
-/// no row for the model, or not that variant), recognized by code alone. Both
-/// are final refusals. Other final refusals describe core's own request, not
-/// the route, so they are not reported against the model.
+/// model can't be opened (unknown model or variant, no login for its provider),
+/// which routing records as a launch failure of that route. Other final refusals
+/// describe core's own request, so they are not reported against the model.
 pub fn permanent_open_refusal_code(error: &LlmRunnerConsumerError) -> Option<&str> {
     match error {
         LlmRunnerConsumerError::Module { method, code, .. }
-            if matches!(code.as_str(), "open_failed" | "variant_unsupported")
-                && !refusal_rule::daemon_route_refusal(method, code) =>
+            if matches!(
+                code.as_str(),
+                "open_failed" | "variant_unsupported" | "model_unknown" | "provider_not_signed_in"
+            ) && !refusal_rule::daemon_route_refusal(method, code) =>
         {
             Some(code)
         }
