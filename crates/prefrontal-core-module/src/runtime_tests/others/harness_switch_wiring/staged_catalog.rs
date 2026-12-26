@@ -72,7 +72,7 @@ async fn staged_broca_can_fetch_runner_head_catalog_and_system_text_before_cutov
     };
     use prefrontal_core_module::persona_selection_test_support::package_pin;
 
-    let mut rig = Rig::with_persona("claude-code", false, |root| {
+    let mut rig = Rig::with_persona("opencode2", false, |root| {
         package_pin(root, json!({
             "schema":"ck-package/v1", "name":DEFAULT_HEAD_PERSONA, "version":"1.0.0",
             "kind":"persona", "summary":"Fixture persona", "license":"MIT",

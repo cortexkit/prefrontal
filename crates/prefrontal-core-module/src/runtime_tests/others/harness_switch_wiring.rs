@@ -387,13 +387,12 @@ async fn live_targets_read_the_destination_role_without_a_session_scope() {
 }
 
 #[tokio::test]
-async fn live_start_drives_all_four_directions_through_the_owner_ports() {
+async fn live_start_drives_every_offered_direction_through_the_owner_ports() {
     let mut done_prompt = None;
     for (from, to) in [
         ("opencode2", "claude-code"),
         ("claude-code", "opencode2"),
         ("opencode2", BROCA),
-        ("claude-code", BROCA),
     ] {
         let mut rig = Rig::new(from, false).await;
         let id = rig.start(to).await;
