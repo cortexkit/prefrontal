@@ -942,6 +942,7 @@ fn a_post_lost_in_a_published_gap_notifies_its_author_once() {
         unreachable!();
     };
     store.with_conn(|conn| {
+        let conn = crate::board_generations::transaction(conn)?;
         conn.execute_batch(
             "INSERT INTO agent(agent_id,name,tag,role,created_at_ms,updated_at_ms)
                  VALUES('sender','Sender','sender','head',1,1);
@@ -953,15 +954,15 @@ fn a_post_lost_in_a_published_gap_notifies_its_author_once() {
              SELECT ?1,?2,?3,outbox_seq,'sender' FROM bus_outbox WHERE msg_id='post'",
             params![room, record.event_id, serde_json::to_string(&record).unwrap()],
         )?;
-        gap_after(conn, &room, 1, 2, 20_000)?;
-        gap_after(conn, &room, 1, 2, 20_001)?;
+        gap_after(&conn, &room, 1, 2, 20_000)?;
+        gap_after(&conn, &room, 1, 2, 20_001)?;
         let notices: i64 = conn.query_row(
             "SELECT count(*) FROM inbox_item WHERE target_id='sender' AND idempotency_key=?1",
             [format!("room_hub_delayed_post:{}:withdrawn", record.event_id)],
             |row| row.get(0),
         )?;
         assert_eq!(notices, 1);
-        Ok(())
+        conn.commit()
     }).unwrap();
 }
 

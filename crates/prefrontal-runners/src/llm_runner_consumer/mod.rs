@@ -6969,10 +6969,6 @@ pub struct LlmRunnerRunState {
     /// steers never replace the request that originally admitted their run.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub run_sends: BTreeMap<String, RecordedSend>,
-    /// One replacement admission claimed per legacy auth-paused run whose request
-    /// was lost. Persisted before I/O so restart or a lost reply cannot interrupt twice.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub auth_pause_recoveries: BTreeMap<String, RecordedSend>,
     /// The most recent worker send Broca did not accept (never sent, backpressure, a capability
     /// refusal, or a handler error such as a reused send id or an exhausted account), with the
     /// reason as Broca or the transport gave it. Cleared by the next accepted send. The effect
@@ -7409,34 +7405,6 @@ impl RecordedScope {
                 .expect("core sends use an explicit scope epoch"),
         }
     }
-}
-
-/// The interrupt that replaces an auth-paused run, on the run's frozen `model`.
-/// That model may be the recorded wire request's, whose credential pin sits in
-/// the request's `auth` rather than in the model, so the pin is carried over
-/// too: without it the interrupt would start a run on the provider's default
-/// credentials.
-pub fn auth_recovery_payload(state: &LlmRunnerRunState, model: Value) -> Value {
-    let mut payload = json!({
-        "model": model,
-        "prompt": "Continue the task from where you stopped; your last provider call failed on an expired credential, which is now refreshed."
-    });
-    if let Some(auth) = state
-        .last_send
-        .as_ref()
-        .and_then(|send| send.request.get("auth"))
-        .filter(|auth| auth.is_object())
-    {
-        payload["auth"] = auth.clone();
-    }
-    if let Some(send) = &state.last_send {
-        for setting in ["route_decision_id", "account_route"] {
-            if let Some(value) = send.request.get(setting) {
-                payload[setting] = value.clone();
-            }
-        }
-    }
-    payload
 }
 
 /// Build the wire request for one worker send and record it as the run state's latest send.
@@ -9428,154 +9396,6 @@ impl LlmRunnerEffectExecutor {
         self.update_run_state(&task.background_task_id, state)
             .map_err(|e| e.to_string())?;
         Ok(())
-    }
-
-    /// Old rows may have lost the admitting request to a later joined steer. Never
-    /// rebuild a request under that consumed id: one new interrupt admission resumes
-    /// the same transcript, with the frozen model, without spending a worker retry.
-    pub async fn recover_unjournaled_auth_pause(
-        &self,
-        session: &str,
-        paused_run: &str,
-    ) -> Result<bool, String> {
-        let initial = self.task_for_session(session).map_err(|e| e.to_string())?;
-        let lock = self.run_state_lock(&initial.background_task_id).await;
-        let _guard = lock.lock().await;
-        let task = self.task_for_session(session).map_err(|e| e.to_string())?;
-        if let Some(reason) = mason_plan_wake_refusal(
-            &task,
-            self.store
-                .work_item_for_execution(&task.background_task_id)
-                .ok()
-                .flatten()
-                .as_deref(),
-        ) {
-            return Err(reason);
-        }
-        let mut state = parse_run_state(&task);
-        let root = state
-            .last_send
-            .as_ref()
-            .and_then(|send| send.project_root.clone())
-            .unwrap_or_else(|| task_project_root(&self.default_project_root, &task));
-        if state.current_run_id() != Some(paused_run)
-            || state.send_for_run(&root, session, paused_run).is_some()
-            || state.auth_pause_recoveries.contains_key(paused_run)
-        {
-            return Ok(false);
-        }
-        let model = state
-            .session_send_frame
-            .as_ref()
-            .and_then(|frame| frame.repeated.get("model"))
-            .cloned()
-            .or_else(|| {
-                state
-                    .last_send
-                    .as_ref()
-                    .and_then(|send| send.request.get("model"))
-                    .cloned()
-            })
-            .or_else(|| {
-                task.model_json
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            })
-            .ok_or("the task has no frozen Broca model for auth recovery")?;
-        let send_id = format!(
-            "broca-auth-recovery-{}-{paused_run}",
-            task.background_task_id
-        );
-        let frozen_scope = state.session_send_scope.as_ref().or_else(|| {
-            state
-                .last_send
-                .as_ref()
-                .and_then(|send| send.scope.as_ref())
-        });
-        let scope = self
-            .frozen_send_scope(frozen_scope, state.scoped_sends, &task)
-            .await?;
-        let mut payload = auth_recovery_payload(&state, model);
-        supply_mason_workload(&task, &mut payload, &state);
-        let mut request = prepare_recorded_worker_send(
-            session,
-            &send_id,
-            payload,
-            SendDelivery::Interrupt,
-            &mut state,
-        )
-        .map_err(|e| e.to_string())?;
-        if crate::finalization_contract::mason_legacy_result_required(&task) {
-            request[crate::structured_output::LEGACY_MASON_RESULT_KEY] = json!(true);
-        }
-        apply_mason_contract(Some(&state), &mut request, true);
-        self.consumer
-            .apply_session_send_capabilities(&root, session, &mut request, false)
-            .await
-            .map_err(|error| error.to_string())?;
-        service_tier::apply(
-            &task,
-            &mut state,
-            &mut request,
-            self.consumer.cached_role_description().as_deref(),
-            true,
-        );
-        let recorded = state.last_send.as_mut().expect("prepared recovery send");
-        recorded.request = request.clone().into();
-        recorded.project_root = Some(root.clone());
-        recorded.scope = scope.as_ref().map(RecordedScope::capture);
-        let recorded = recorded.clone();
-        state
-            .auth_pause_recoveries
-            .insert(paused_run.to_owned(), recorded.clone());
-        state.queued_send_ids.push(send_id.clone());
-        state.journal_mason_run_send(&root, session, recorded, &task);
-        self.update_run_state(&task.background_task_id, state.clone())
-            .map_err(|e| e.to_string())?;
-        let mut receipt = self
-            .consumer
-            .send_call(
-                &root,
-                session,
-                scope.as_ref(),
-                OP_SESSION_SEND,
-                request.clone(),
-            )
-            .await;
-        if request.get("service_tier").is_some()
-            && receipt
-                .as_ref()
-                .err()
-                .is_some_and(service_tier::unsupported)
-        {
-            service_tier::fallback(&task, &mut state, &mut request);
-            self.update_run_state(&task.background_task_id, state.clone())
-                .map_err(|error| error.to_string())?;
-            receipt = self
-                .consumer
-                .send_call(&root, session, scope.as_ref(), OP_SESSION_SEND, request)
-                .await;
-        }
-        let bytes = receipt.map_err(|error| error.to_string())?;
-        let response = self
-            .consumer
-            .decode_live_reply::<LlmRunnerSendResponse>(OP_SESSION_SEND, &bytes)
-            .await
-            .map_err(|e| e.to_string())?;
-        if matches!(&response, LlmRunnerSendResponse::Active { run_id } if run_id == paused_run) {
-            return Err("Broca did not replace the auth-paused run on interrupt admission".into());
-        }
-        let pending = response.queued();
-        state.record_send_reply(&send_id, SendDelivery::Interrupt, response);
-        if pending {
-            state.active_run_id = None;
-        }
-        state.last_send_refusal = None;
-        state.permanent_open_refusal = None;
-        state.run_paused_failure = None;
-        self.update_run_state(&task.background_task_id, state)
-            .map_err(|e| e.to_string())?;
-        Ok(true)
     }
 }
 

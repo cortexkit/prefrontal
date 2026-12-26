@@ -954,15 +954,6 @@ pub fn task_project_root(default_root: &Path, task: &ManagerTaskRecord) -> PathB
         .unwrap_or_else(|| default_root.to_path_buf())
 }
 
-/// [`auth_recovery_replaced_observed_run`] over the two rows' decoded runs.
-pub fn auth_recovery_replaced_run(before: &LlmRunnerRunState, after: &LlmRunnerRunState) -> bool {
-    after.current_run_id() != before.current_run_id()
-        || before.current_run_id().is_some_and(|run| {
-            after.auth_pause_recoveries.contains_key(run)
-                && !before.auth_pause_recoveries.contains_key(run)
-        })
-}
-
 /// The outcome of a finalization-contract evaluation at the completion gate.
 pub enum ContractCheck {
     /// The agent has no finalization contract (explore/oracle/librarian/…).

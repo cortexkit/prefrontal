@@ -273,51 +273,6 @@ async fn broca_auth_replay_keeps_admitting_plan_scope_and_variant_after_tier_cha
 
 #[tokio::test]
 #[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
-async fn broca_legacy_auth_interrupt_uses_session_frozen_scope_with_a_plan() {
-    let mut harness = start("broca-plan-legacy-auth", planned()).await;
-    let task_id = launch_mason(&mut harness.rig, "Legacy plan auth replay").await;
-    let task_id = task_id.as_str();
-    harness.rig.launch_wait_running(task_id).await;
-    let original = harness.llm.lock().unwrap().sends[0].clone();
-    let run = harness.llm.lock().unwrap().active_run_id.clone().unwrap();
-    let first_scope = scope_of_send(&harness.llm, original["send_id"].as_str().unwrap())
-        .unwrap()
-        .unwrap();
-    let original_plan = run_state(&harness.rig, task_id)["plan"].clone();
-    let db = Connection::open(harness.rig.core_store_path()).unwrap();
-    db.execute("UPDATE manager_task SET substrate_run_json=json_remove(json_set(substrate_run_json, '$.last_send.send_id', 'legacy-joined-steer', '$.last_send.request.send_id', 'legacy-joined-steer'), '$.run_sends'), model_json=?1 WHERE background_task_id=?2", rusqlite::params![json!({"providerID":"mock", "modelID":"m-test", "variant":"low"}).to_string(), task_id]).unwrap();
-    {
-        let mut llm = harness.llm.lock().unwrap();
-        llm.auth_paused_send = Some(original);
-        llm.status_response = json!({"state":"paused", "reason":"auth_required", "run_id":run});
-    }
-    let before = harness.llm.lock().unwrap().send_attempts.len();
-    harness.rig.sweep().await;
-    let llm = harness.llm.lock().unwrap();
-    assert_eq!(llm.send_attempts.len(), before + 1);
-    let continuation = llm.send_attempts.last().unwrap();
-    assert_eq!(continuation["delivery"], "interrupt");
-    assert_eq!(continuation["model"]["variant"], "xhigh");
-    assert!(
-        continuation.get("plan").is_none(),
-        "a new continuation inherits the session's already admitted plan"
-    );
-    assert_eq!(
-        llm.send_scopes.last().unwrap().1.as_ref(),
-        Some(&first_scope),
-        "never interrupt the scoped session on an unscoped route"
-    );
-    drop(llm);
-    let state = run_state(&harness.rig, task_id);
-    assert_eq!(state["plan"], original_plan);
-    assert_eq!(
-        state["auth_pause_recoveries"][&run]["scope"],
-        state["session_send_scope"]
-    );
-}
-
-#[tokio::test]
-#[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
 async fn a_broca_mason_launches_with_a_plan_under_its_scope_and_stores_the_baseline() {
     let mut harness = start("broca-plan", planned()).await;
     let task_id = launch_mason(&mut harness.rig, "Scoped plan baseline").await;

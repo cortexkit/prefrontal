@@ -1309,10 +1309,10 @@ fn move_hold_set_at_migration_backfills_existing_claims() {
     )
     .unwrap();
     conn.execute(
-        "INSERT INTO agent(agent_id,name,tag,role,project_id,residence_machine_id,
-            residence_harness,residence_address_json,residence_epoch,residence_state,
-            created_at_ms,updated_at_ms)
-         VALUES('h','h','h','head','p','m','broca','{\"session\":\"s\"}',1,'live',1,1)",
+        "INSERT INTO agent_identity_replica_agent(agent_id,name,name_version,
+            name_normalization_version,tag,labels_json,role,created_at_ms,updated_at_ms,
+            generation,row_json)
+         VALUES('h','h',1,1,'h','[]','head',1,1,1,'{}')",
         [],
     )
     .unwrap();

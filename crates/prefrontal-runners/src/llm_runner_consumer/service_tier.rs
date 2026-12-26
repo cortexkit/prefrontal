@@ -154,7 +154,6 @@ pub(super) fn fallback(
         .iter_mut()
         .chain(state.send_requests.values_mut())
         .chain(state.run_sends.values_mut())
-        .chain(state.auth_pause_recoveries.values_mut())
     {
         if recorded.send_id == send_id {
             recorded.request = request.clone().into();

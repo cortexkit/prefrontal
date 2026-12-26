@@ -268,7 +268,7 @@ fn moving_worker_deadlines_share_one_writer_and_board_invalidation() {
     }).unwrap();
     let (seq, _) = store.board_change_snapshot().unwrap();
     // Under a stopped clock, a change takes the next number.
-    std::mem::forget(crate::InjectedClock::set(crate::now_ms()));
+    std::mem::forget(crate::InjectedClock::set(seq));
     let writers = store.writer_access_call_count();
     assert_eq!(
         store

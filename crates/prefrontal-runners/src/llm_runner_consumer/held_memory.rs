@@ -65,7 +65,6 @@ impl LlmRunnerRunState {
             .values()
             .chain(self.run_sends.values())
             .chain(&self.last_send)
-            .chain(self.auth_pause_recoveries.values())
             .chain(self.inbox_queued_sends.values())
     }
 
@@ -79,7 +78,6 @@ impl LlmRunnerRunState {
             .values_mut()
             .chain(self.run_sends.values_mut())
             .chain(&mut self.last_send)
-            .chain(self.auth_pause_recoveries.values_mut())
             .chain(self.inbox_queued_sends.values_mut());
         for send in sends {
             match known.get(&send.send_id) {

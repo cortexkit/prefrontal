@@ -607,7 +607,7 @@ fn person_wrote_ends_sleep_and_releases_what_waited_like_a_wake() {
     pw_fonso(&store, "head", "broca", "ses_sleep");
     let target = InboxTarget::Head("head".to_owned());
 
-    let mut expiring = Notice::new("ordinary", Content::text("waiting"), Attention::Wake);
+    let mut expiring = Notice::new("expiring", Content::text("waiting"), Attention::Wake);
     expiring.expires_at_ms = Some(250);
     let expiring_id = store
         .inbox_insert(
@@ -861,16 +861,7 @@ fn person_wrote_matches_only_a_local_fonsos_current_chat() {
     let store = pw_store("person-wrote-chat-match");
     pw_fonso(&store, "moved", "broca", "ses_old");
     pw_sleep(&store, "moved", None, 100);
-    store
-        .with_conn(|c| {
-            c.execute(
-                "UPDATE agent SET residence_address_json=json_object('session','ses_new')
-                  WHERE agent_id='moved'",
-                [],
-            )?;
-            Ok(())
-        })
-        .unwrap();
+    pw_fonso(&store, "moved", "broca", "ses_new");
     // Its previous chat no longer belongs to it; its current one does.
     assert_eq!(
         store

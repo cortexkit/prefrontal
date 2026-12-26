@@ -861,16 +861,6 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
             ),
             site(
                 "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
-                "LlmRunnerEffectExecutor::recover_unjournaled_auth_pause",
-                "OP_SESSION_SEND",
-            ),
-            site(
-                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
-                "LlmRunnerEffectExecutor::recover_unjournaled_auth_pause",
-                "send_for_run",
-            ),
-            site(
-                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
                 "LlmRunnerEffectExecutor::resend_recorded_send",
                 "OP_SESSION_SEND",
             ),

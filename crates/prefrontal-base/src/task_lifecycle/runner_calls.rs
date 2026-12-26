@@ -2473,17 +2473,6 @@ impl WorkService {
             // A new send landed during the poll. Never apply an old run's pause to it.
             return Ok(None);
         }
-        if snapshot.run_id.as_deref().is_some_and(|run| {
-            current.auth_pause_recoveries.contains_key(run)
-                && current.latest_run_id.as_deref() != Some(run)
-        }) && matches!(
-            snapshot.state,
-            Some(LlmRunnerLineageRunState::Paused | LlmRunnerLineageRunState::Cancelled)
-        ) {
-            // An interrupt admission replaced this legacy run. Its delayed pause
-            // or cancellation is not the status of the recovery episode.
-            return Ok(None);
-        }
         if !reused {
             ports.remember_broca_step(
                 &task.background_task_id,

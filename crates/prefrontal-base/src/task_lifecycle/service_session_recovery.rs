@@ -207,21 +207,6 @@ impl WorkService {
             if task.task_state.as_deref() != Some("running") {
                 return ProgressEdit::Done(false);
             }
-            if key == BROCA_EPISODE_KEY {
-                let run_state = parse_llm_runner_run_state(task);
-                if value
-                    .as_ref()
-                    .and_then(|value| value["runId"].as_str())
-                    .is_some_and(|run| {
-                        run_state.auth_pause_recoveries.contains_key(run)
-                            && run_state.latest_run_id.as_deref() != Some(run)
-                    })
-                {
-                    // A notice can await its parent across the recovery admission.
-                    // Its delayed receipt must not recreate the recovered run's stall.
-                    return ProgressEdit::Done(false);
-                }
-            }
             let progress = write_progress_key(task.progress_json.as_deref(), key, value.clone());
             if task.progress_json.as_deref() == Some(progress.as_str()) {
                 return ProgressEdit::Done(true);

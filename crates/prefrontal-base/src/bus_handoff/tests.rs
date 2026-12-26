@@ -101,10 +101,11 @@ impl BoxStore {
     }
 
     fn pending_handoff(&self) -> Option<OutboxRow> {
-        // Registering the fixture heads emits board and agent changes, not handoffs.
+        // Registering the fixture heads emits board and agent changes, and a queued
+        // message announces itself, too.
         let pending = self
             .store
-            .bus_pending_excluding(&["board", "agent"])
+            .bus_pending_excluding(&["board", "agent", "peer"])
             .unwrap();
         if let Some(row) = &pending {
             assert_eq!(

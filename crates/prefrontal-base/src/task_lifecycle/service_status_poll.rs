@@ -11,7 +11,6 @@ use crate::task_lifecycle::work_delivery_items::parent_wake_provider_for_task;
 use crate::task_lifecycle::work_delivery_items::SUBSTRATE_TRANSFORM_UNAVAILABLE_BOUND_MS;
 use crate::task_lifecycle::work_launch_items::ABSENT_SWEEPS_BEFORE_CHECK;
 use crate::task_lifecycle::work_ports::WorkPorts;
-use crate::task_lifecycle::work_prompt_items::auth_recovery_replaced_run;
 use crate::task_lifecycle::work_prompt_items::task_project_root;
 use crate::task_lifecycle::work_prompt_items::AwaitingCheck;
 use crate::task_lifecycle::work_prompt_items::SessionGoneConfirm;
@@ -1232,11 +1231,12 @@ impl WorkService {
                 .ok()
                 .flatten()
                 .is_some_and(|fresh| {
-                    auth_recovery_replaced_run(&self.worker_reads.run_state(task), &fresh.state)
+                    fresh.state.current_run_id()
+                        != self.worker_reads.run_state(task).current_run_id()
                 })
             {
-                // Legacy auth recovery replaced the observed paused run. Its old
-                // snapshot must not reopen the wait or stall on this poll.
+                // Another run took the place of the one that was read. The old snapshot
+                // must not open its wait or stall again.
                 return;
             }
             // The stall episode runs after the wait record so an auth pause can adopt the wait
@@ -1623,35 +1623,6 @@ impl WorkService {
         // paused run's own send. A revoked credential is often healthy again minutes later, so
         // retry on a widening backoff, and for as long as it takes. Other pause reasons are
         // left alone.
-        if on == WaitingOn::AuthRequired {
-            let run_state = self.worker_reads.run_state(task);
-            let root = task_project_root(&self.ctx.project_root, task);
-            if let Some(run) = run_id
-                .as_deref()
-                .filter(|run| run_state.send_for_run(&root, session_id, run).is_none())
-            {
-                if !run_state.auth_pause_recoveries.contains_key(run) {
-                    let result =
-                        match Box::pin(self.llm_runner_consumer_for_session(session_id)).await {
-                            Ok(consumer) => {
-                                self.llm_runner_effect_executor(consumer)
-                                    .recover_unjournaled_auth_pause(session_id, run)
-                                    .await
-                            }
-                            Err(error) => Err(error.message),
-                        };
-                    match result {
-                        Ok(true) => {
-                            let _ = self.persist_substrate_wait_records(&task.background_task_id, None, None, now);
-                            let _ = self.persist_progress_key(&task.background_task_id, BROCA_EPISODE_KEY, None, now);
-                        }
-                        Ok(false) => {}
-                        Err(error) => eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: legacy auth recovery for run {run} failed: {error}"),
-                    }
-                }
-                return false;
-            }
-        }
         if on != WaitingOn::AuthRequired {
             return false;
         }
@@ -1723,26 +1694,7 @@ impl WorkService {
         if task.task_state.as_deref() != Some("running") {
             return;
         }
-        let run_state = &task.state;
-        let recovered = |run: &str| {
-            run_state.auth_pause_recoveries.contains_key(run)
-                && run_state.latest_run_id.as_deref() != Some(run)
-        };
-        if observation
-            .as_ref()
-            .and_then(|observation| observation.run_id.as_deref())
-            .is_some_and(recovered)
-        {
-            return;
-        }
-        let recorded = broca_episode_state(task.progress_json.as_deref()).filter(|episode| {
-            if episode.run_id.as_deref().is_some_and(recovered) {
-                let _ = self.persist_progress_key(task_id, BROCA_EPISODE_KEY, None, now);
-                false
-            } else {
-                true
-            }
-        });
+        let recorded = broca_episode_state(task.progress_json.as_deref());
         match (recorded, observation) {
             (None, None) => {}
             (None, Some(observation)) => {

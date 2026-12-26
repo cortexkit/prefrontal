@@ -3,8 +3,8 @@ use crate::llm_runner_consumer::send_delivery::SendDeliveryGateCell;
 use crate::llm_runner_consumer::SUBSCRIPTION_EVENT_MATERIALIZATIONS;
 use crate::llm_runner_consumer::{
     abort_session_on, abort_target_state, apply_comment_review_cache, apply_keep_warm_for_purpose,
-    apply_mason_contract, auth_recovery_payload, bind_identity, broca_mason_stop_when,
-    broca_usage_from_value, build_send_payload, call_with_scope_backoff, classify_idle_session_run,
+    apply_mason_contract, bind_identity, broca_mason_stop_when, broca_usage_from_value,
+    build_send_payload, call_with_scope_backoff, classify_idle_session_run,
     confirm_terminal_steer_delivery, decode_run_status_reply_for_test, decode_send_reply_envelope,
     decode_send_reply_for_test, describe_advertises_step_boundary_cancel,
     deterministic_run_id_for_send, inherited_send_request, is_anthropic_family,
@@ -6053,21 +6053,6 @@ fn every_run_starting_send_of_a_pinned_platform_worker_carries_the_full_pin() {
         )
         .unwrap();
         check("unframed send", &unframed);
-
-        // Auth-pause recovery rebuilds from the recorded WIRE model, whose pin is
-        // in the request's `auth` rather than its model.
-        let wire_model = takeover["model"].clone();
-        let mut recovering = revived.clone();
-        recovering.session_send_frame = None;
-        let recovery = prepare_recorded_worker_send(
-            "ses_platform",
-            "auth-recovery",
-            auth_recovery_payload(&revived, wire_model),
-            SendDelivery::Interrupt,
-            &mut recovering,
-        )
-        .unwrap();
-        check("auth-pause recovery", &recovery);
 
         // Panel seats and consult rounds put routing's launch target itself in
         // `model`; the frozen form is replayed verbatim by `send_frozen`.
