@@ -686,7 +686,7 @@ impl AlfonsoCoreStore {
                     params![agent,plan.full_json(),plan.identity(),now_ms])?;
                 super::routes::mark(&tx, agent, generation)?;
                 if let Some(guard) = &guard {
-                    crate::catalog_plan::apply(&tx, agent, guard, now_ms)?;
+                    crate::catalog_plan::apply(&tx, agent, generation, next.observed_applied_generation(), guard, now_ms)?;
                 }
             } else {
                 tx.execute("UPDATE runner_head_binding SET updated_at_ms=?2 WHERE agent_id=?1",params![agent,now_ms])?;

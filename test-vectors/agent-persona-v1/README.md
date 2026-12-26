@@ -1,24 +1,37 @@
-# Alfonso details persona picker
+# Alfonso persona choice and application
 
 These samples come from the core management handler using a local desktop
-operator route. `SHA256SUMS` pins every JSON capture in this directory.
+operator route. Captures replace the runner's test scratch folder with
+`/example/project` and the folder-dependent skill inventory revision with a
+fixed value. `SHA256SUMS` pins every JSON capture in this directory.
 
-- `details-catalog.json` uses the active revision's recorded package and version,
-  not a pending selection. `details-default.json` shows a head that has not yet
+- `details-catalog.json` uses the recorded package and version in effect,
+  not the newer installed version listed in `persona_pending`. `details-default.json` shows a head that has not yet
   composed a plan and reports the installed default pin. Both use the installed
   package's display title; the active revision falls back to the package id if
   the package is not installed. `details-legacy.json` describes an active
-  revision that still uses built-in material. `details-private.json` shows a
+  revision that still uses built-in material while the default catalog persona waits. `details-private.json` shows a
   private persona by its own title and the digest chosen for the head. The
   `agent.details` persona is
   optional: workers have no persona, and a head without an active revision
   omits it if the package is not installed.
+- `details-pending-catalog.json`, `details-pending-private.json`, and
+  `details-pending-version.json` show changes awaiting runner application: to a
+  different package, to a private persona, and to a newer version of the same
+  package. `persona_pending` has the same `id`, `title`, and `source` as
+  `persona`, with `since_ms` if the waiting plan's request time is known.
+  `details-persona-applied.json` shows that `persona_pending` goes away when the
+  runner applies the chosen persona.
+- `configuration-persona-in-effect.json` shows `agent.configuration` editing the
+  chosen persona, with `persona_in_effect` (`id`, `title`, `version`) identifying
+  the differing persona that still runs.
 - `choices-default.json` and `choices-catalog.json` show `agent.persona_choices`
   with only the default installed and with other catalog packages installed.
   Served root personas for Alfonsos are selectable. Dependency and
   quick-session personas are omitted. Only `@cortexkit/persona-swe-head` has
   `default: true`, which an app
   can use to preselect a persona for a new hire before sending its id.
+  `current` marks the chosen persona, even before a runner applies it.
   `choices-without-agent.json` omits `current`; `choices-local.json` and
   `choices-unready.json` show non-selectable current personas.
 - `choices-private-versions.json` lists two versions of one private persona.
@@ -42,13 +55,14 @@ operator route. `SHA256SUMS` pins every JSON capture in this directory.
 
 The published `agent-details-v1`, `agent-details-v2`, and
 `agent-details-runner-harness-v1` samples remain unchanged. Their tests compare
-the corresponding live replies with the additive persona field removed.
+the corresponding live replies with the additive persona fields removed.
 
 Regenerate from the repository root:
 
 ```sh
 UPDATE_AGENT_PERSONA_VECTORS=1 cargo nextest run --locked -p prefrontal-core-module \
-  --bin ck-prefrontal -E 'test(=agent_details_vectors::agent_persona_vectors_match_real_handler)'
+  --features fault-seams,test-support --bin ck-prefrontal \
+  -E 'test(=agent_details_vectors::agent_persona_vectors_match_real_handler)'
 ```
 
 For remote captures, also set `AGENT_PERSONA_VECTORS_OUTPUT` to an untracked

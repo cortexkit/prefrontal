@@ -201,6 +201,8 @@ pub(crate) fn inputs(c: &Connection, agent: &str) -> rusqlite::Result<Inputs> {
 pub(crate) fn apply(
     c: &Transaction<'_>,
     agent: &str,
+    generation: i64,
+    applied: i64,
     guard: &Guard,
     now: i64,
 ) -> rusqlite::Result<()> {
@@ -208,6 +210,15 @@ pub(crate) fn apply(
         if guard.inputs.applied_revision.as_ref() != Some(&revision.source_revision_hash) {
             crate::persona_ledger::activate_plan_revision(c, agent, revision, now)?;
         }
+        crate::runner_head_plan_persona::record(
+            c,
+            agent,
+            generation,
+            applied,
+            &guard.inputs,
+            &revision.source_revision_hash,
+            now,
+        )?;
     }
     if let Some(revision) = guard.persona.as_ref().filter(|_| {
         // A plan guard captured before the first applied read can be used for a

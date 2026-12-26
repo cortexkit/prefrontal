@@ -1,0 +1,49 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "pendingPlanChanges": 0,
+      "persona": {
+        "id": "@example/persona-notes",
+        "source": {
+          "kind": "catalog",
+          "package": "@example/persona-notes",
+          "version": "1.0.0"
+        },
+        "title": "Notes"
+      },
+      "project": {
+        "id": "agent_cccccccc",
+        "working_root": "/example/project"
+      },
+      "reports": [],
+      "runnerHeadModel": {
+        "model": "small",
+        "provider": "example",
+        "service_tier": "standard"
+      },
+      "runnerModule": "runner",
+      "running": [],
+      "runningCounts": {},
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [],
+      "workCounts": {}
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_cccccccc"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

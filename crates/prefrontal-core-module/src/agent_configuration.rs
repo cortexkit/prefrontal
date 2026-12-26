@@ -635,6 +635,17 @@ impl ManagerRuntime {
             }
         }
         reply["persona"] = json!(configured.persona);
+        if let Some(in_effect) = prefrontal_base::agent_persona::in_effect_if_different(
+            &self.store,
+            &agent,
+            &installed,
+            &configured.persona.id,
+            configured.persona.version.as_deref(),
+        )
+        .map_err(|error| store_refusal(error.message))?
+        {
+            reply["persona_in_effect"] = in_effect;
+        }
         reply["supportsAutonomyLevel"] = json!(true);
         if let Some(level) = stored.as_ref().and_then(|row| row.autonomy_level) {
             reply["autonomyLevel"] = json!(level);

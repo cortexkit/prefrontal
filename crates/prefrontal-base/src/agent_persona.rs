@@ -13,6 +13,10 @@ use crate::op_error::ManagerOpError;
 use crate::persona::catalog::loader::{head_persona_package, DEFAULT_HEAD_PERSONA};
 use crate::persona::revision::CatalogRevisionPin;
 
+mod effect;
+pub(crate) use effect::add_details;
+pub use effect::{chosen_is_waiting, in_effect_if_different};
+
 pub const CHOICES_OP: &str = "agent.persona_choices";
 
 #[derive(PartialEq, Serialize)]
@@ -151,14 +155,11 @@ fn active_revision(
     Ok(Some((role, payload.catalog_pin)))
 }
 
-pub(crate) fn current(
+fn legacy_current(
     store: &AlfonsoCoreStore,
     agent: &AgentRow,
     installed: &InstalledPackages,
 ) -> Result<Option<Persona>, ManagerOpError> {
-    if !is_head(agent) {
-        return Ok(None);
-    }
     Ok(match active_revision(store, &agent.agent_id)? {
         Some((_, Some(pin))) => Some(Persona::catalog_with_installed_title(
             pin.head.name,
@@ -317,6 +318,16 @@ fn configured_choice(
             message: "Only a Fonso head has a persona to choose.".into(),
         });
     }
+    configured_choice_for_agent(store, installed, &agent)
+}
+
+fn configured_choice_for_agent(
+    store: &AlfonsoCoreStore,
+    installed: &InstalledPackages,
+    agent: &AgentRow,
+) -> Result<(Persona, bool, &'static str), ManagerOpError> {
+    let agent_id = &agent.agent_id;
+    let store_error = |_| ManagerOpError::store("the agent's persona record couldn't be read");
     if let Some(persona) = private_persona(store, agent_id)? {
         return Ok((persona, false, ""));
     }

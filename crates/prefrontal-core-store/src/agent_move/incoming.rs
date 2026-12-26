@@ -584,7 +584,7 @@ impl AlfonsoCoreStore {
                 // Start a new journal in place of any plan the runner refused as stale.
                 crate::runner_head_typed::initialize_admission_conn(&tx, &agent, Some(false), &prepared)?;
                 if let Some((agent, guard)) = checked {
-                    crate::catalog_plan::apply(&tx, &agent, guard, now)?;
+                    crate::catalog_plan::apply(&tx, &agent, 0, 0, guard, now)?;
                 }
             }
             tx.commit()?;

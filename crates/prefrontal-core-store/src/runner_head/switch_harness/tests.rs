@@ -715,6 +715,14 @@ fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
                 "INSERT INTO runner_head_observation(agent_id, observation_json) VALUES (?1, ?2)",
                 params![AGENT, r#"{"cursor":42,"busy":true}"#],
             )?;
+            c.execute_batch(
+                "INSERT INTO persona_source_content(digest,source_utf8) VALUES ('switch-template','{}');
+                 INSERT INTO persona_source_revision VALUES ('switch-persona','swe-head','{}','switch-template',1);",
+            )?;
+            c.execute(
+                "INSERT INTO runner_head_plan_persona VALUES (?1,0,'switch-persona',1,NULL), (?1,6,'switch-persona',2,NULL)",
+                [AGENT],
+            )?;
             Ok(())
         })
         .unwrap();
@@ -793,6 +801,8 @@ fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
     let head = store.typed_runner_head_for(&target).unwrap().unwrap();
     assert_eq!(head.generation, 0);
     assert_eq!(head.state.applied_ref, Some(0));
+    let personas = store.runner_head_plan_personas(AGENT).unwrap();
+    assert!(personas.in_effect.is_none() && personas.waiting.is_none());
     let entry = store.typed_runner_head_journal(AGENT, 0).unwrap().unwrap();
     assert_eq!(
         entry.plan_identity.as_deref(),

@@ -1079,9 +1079,7 @@ pub fn build(
     if let Some(cursor) = next_asks {
         reply["asksCursor"] = Value::String(cursor);
     }
-    if let Some(persona) = crate::agent_persona::current(store, &agent, installed)? {
-        reply["persona"] = json!(persona);
-    }
+    crate::agent_persona::add_details(&mut reply, store, &agent, installed)?;
     if agent.role == prefrontal_core_store::agent_registry::AgentRole::WorkspaceHead {
         reply["seat"] = json!("workspace_head");
         if let Some(id) = agent.workspace_id.as_deref() {

@@ -22,6 +22,7 @@ pub(super) const INPUTS: &[&str] = &[
     "entorhinal_residence",
     "runner_head_binding",
     "runner_head_state",
+    "runner_head_plan_persona",
     "catalog_plan_applied",
     "private_persona_pin",
     "persona_active_revision",
@@ -30,6 +31,7 @@ pub(super) const INPUTS: &[&str] = &[
 #[derive(Debug, PartialEq)]
 struct HintState {
     revision: Value,
+    persona_in_effect: Value,
     inventory_revision: Value,
     pin_states: BTreeMap<String, Value>,
     access_generation: u64,
@@ -40,6 +42,7 @@ impl HintState {
         let inventory = &read["skillInventory"];
         Self {
             revision: read["revision"].clone(),
+            persona_in_effect: read["persona_in_effect"].clone(),
             inventory_revision: inventory["revision"].clone(),
             pin_states: inventory["items"]
                 .as_array()
@@ -87,6 +90,7 @@ struct StoreState {
     holder: Option<(String, Option<String>, i64)>,
     runner_folder: Option<String>,
     applied_persona: Option<(String, Option<String>)>,
+    applied_generation: Option<i64>,
     pins: AppliedPins,
 }
 
@@ -106,6 +110,9 @@ fn store_state(store: &AlfonsoCoreStore, id: &str) -> Result<StoreState, ErrorBo
             applied_persona: store
                 .applied_catalog_plan(id)?
                 .map(|signature| (signature.persona, signature.material_key)),
+            applied_generation: store
+                .typed_runner_head(id)?
+                .map(|head| head.state.observed_applied_generation()),
             pins: applied_pins(store, binding.as_ref())?,
             runner_folder: binding.map(|binding| binding.project_root),
         })

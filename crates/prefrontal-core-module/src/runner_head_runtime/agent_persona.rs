@@ -83,11 +83,13 @@ impl ManagerRuntime {
         let (changed, local_digest) =
             self.record_agent_persona(agent_id, request.persona.as_str(), package.as_ref())?;
         let mut plan_sent = false;
-        if policy.is_some() && (changed || self.store.catalog_plan_is_pending(agent_id)
-            .map_err(|_| refusal("store_error"))?) && self.store
+        if policy.is_some() && self.store
         .runner_head_binding(agent_id)
         .map_err(|_| refuse("store_error", "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start."))?
-        .is_some_and(|binding| binding.adopted_at_ms.is_some()) {
+        .is_some_and(|binding| binding.adopted_at_ms.is_some())
+            && (changed || self.store.catalog_plan_is_pending(agent_id)
+                .map_err(|_| refusal("store_error"))? || self.chosen_persona_waits(agent_id)?)
+        {
             let outcome = refresh(agent_id.clone(), policy)
                 .await
                 .map_err(|error| refuse(&error.code, "The persona is stored, but sending the head its new plan failed. Set it again to retry."))?;
@@ -105,6 +107,16 @@ impl ManagerRuntime {
             request.persona
         };
         Ok(json!({"agent_id": agent_id, "persona": persona, "plan_sent": plan_sent}))
+    }
+
+    fn chosen_persona_waits(&self, agent_id: &str) -> Result<bool, ErrorBody> {
+        let agent = crate::agent_configuration::target(&self.store, agent_id)?;
+        prefrontal_base::agent_persona::chosen_is_waiting(
+            &self.store,
+            &agent,
+            &self.installed_packages(),
+        )
+        .map_err(|_| refusal("store_error"))
     }
 
     fn record_agent_persona(

@@ -194,7 +194,7 @@ impl AlfonsoCoreStore {
             put_app_server(&tx, agent, &app_server)?;
             candidates.collect(&tx)?;
             if let Some(guard) = guard {
-                crate::catalog_plan::apply(&tx, agent, guard, now_ms)?;
+                crate::catalog_plan::apply(&tx, agent, 0, 0, guard, now_ms)?;
             }
             tx.commit_at(now_ms)?;
             Ok(true)

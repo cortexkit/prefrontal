@@ -25,6 +25,15 @@
         },
         "title": "SWE head"
       },
+      "persona_pending": {
+        "id": "@cortexkit/persona-swe-head",
+        "source": {
+          "kind": "catalog",
+          "package": "@cortexkit/persona-swe-head",
+          "version": "1.2.3"
+        },
+        "title": "SWE head"
+      },
       "project": {
         "id": "agent_aaaaaaaa"
       },

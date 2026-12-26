@@ -1225,7 +1225,7 @@ impl AlfonsoCoreStore {
             let inbox_changed =
                 Self::record_runner_head_plan_tx(&tx, binding, probe, typed, &model, now_ms)?;
             if let Some(guard) = guard {
-                crate::catalog_plan::apply(&tx, &binding.agent_id, guard, now_ms)?;
+                crate::catalog_plan::apply(&tx, &binding.agent_id, 0, 0, guard, now_ms)?;
             }
             tx.commit()?;
             Ok(Some(inbox_changed))

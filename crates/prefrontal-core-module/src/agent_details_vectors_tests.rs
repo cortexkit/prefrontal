@@ -3,6 +3,8 @@ use base64::Engine;
 use std::collections::BTreeMap;
 use subc_client_rs::test_support::ModuleHarness;
 
+#[path = "agent_details_vectors_tests/persona_pending.rs"]
+mod persona_pending;
 #[path = "agent_details_vectors_tests/private_persona_switch.rs"]
 mod private_persona_switch;
 
@@ -784,6 +786,7 @@ async fn agent_details_vectors_match_real_serving_builder() {
 fn without_persona(mut reply: Value) -> Value {
     if let Some(result) = reply.get_mut("result").and_then(Value::as_object_mut) {
         result.remove("persona");
+        result.remove("persona_pending");
     }
     reply
 }
@@ -1439,6 +1442,7 @@ async fn agent_persona_vectors_match_real_handler() {
         json!({"id":"@example/persona","title":"Example persona","source":{"kind":"catalog","package":"@example/persona","version":"1.2.3"}})
     );
     module.shutdown().await;
+    persona_pending::record(&mut vectors).await;
     pin_vectors(
         "agent-persona-v1",
         vectors,

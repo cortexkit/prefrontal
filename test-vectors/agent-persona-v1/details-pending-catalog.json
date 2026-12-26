@@ -1,0 +1,60 @@
+{
+  "reply": {
+    "result": {
+      "activeCounts": {},
+      "closedAsks": [],
+      "paused": [],
+      "pausedCounts": {},
+      "pendingPlanChanges": 1,
+      "pendingPlanChangesSince": 1700000100010,
+      "persona": {
+        "id": "@cortexkit/persona-swe-head",
+        "source": {
+          "kind": "catalog",
+          "package": "@cortexkit/persona-swe-head",
+          "version": "1.0.0"
+        },
+        "title": "SWE head"
+      },
+      "persona_pending": {
+        "id": "@example/persona-notes",
+        "since_ms": 1700000100010,
+        "source": {
+          "kind": "catalog",
+          "package": "@example/persona-notes",
+          "version": "1.0.0"
+        },
+        "title": "Notes"
+      },
+      "project": {
+        "id": "agent_cccccccc",
+        "working_root": "/example/project"
+      },
+      "reports": [],
+      "runnerHeadModel": {
+        "model": "small",
+        "provider": "example",
+        "service_tier": "standard"
+      },
+      "runnerModule": "runner",
+      "running": [],
+      "runningCounts": {},
+      "statusHistory": [],
+      "timeline": {
+        "events": []
+      },
+      "work": [],
+      "workCounts": {}
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "agent_cccccccc"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

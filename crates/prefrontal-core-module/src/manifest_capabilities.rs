@@ -51,6 +51,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // and `persona.preview` take a fork with changes, and
             // `agent.configuration` lists what a new persona may name.
             "persona-authoring/v2".to_string(),
+            "agent-persona-pending/v1".to_string(),
             // `import.start` takes a project without `head`: its memories and notes
             // come over without a chat. An older core refuses such a project.
             "import-knowledge-only/v1".to_string(),

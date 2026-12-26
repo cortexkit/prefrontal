@@ -27,6 +27,15 @@
         },
         "title": "Example persona"
       },
+      "persona_pending": {
+        "id": "@example/persona",
+        "source": {
+          "kind": "catalog",
+          "package": "@example/persona",
+          "version": "2.0.0"
+        },
+        "title": "Example persona"
+      },
       "project": {
         "id": "agent_aaaaaaaa"
       },

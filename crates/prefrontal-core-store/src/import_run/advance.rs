@@ -89,7 +89,7 @@ fn record_plan_tx(
         now_ms,
     )?;
     if let Some(guard) = &plan.catalog_guard {
-        crate::catalog_plan::apply(tx, &b.agent_id, guard, now_ms)?;
+        crate::catalog_plan::apply(tx, &b.agent_id, 0, 0, guard, now_ms)?;
     }
     tx.execute("UPDATE runner_head_binding SET host_started_at_ms=NULL, adopted_at_ms=NULL WHERE agent_id=?1", [&b.agent_id])?;
     Ok(Ok(inbox_changed))

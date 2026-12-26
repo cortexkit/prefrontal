@@ -29,8 +29,9 @@
         },
         {
           "current": true,
-          "description": "Made on this computer.",
+          "description": "Local notes persona.",
           "id": "local:persona-notes",
+          "latest": true,
           "selectable": true,
           "selector": {
             "package": "local:persona-notes",
@@ -40,7 +41,7 @@
             "digest": "3d26f47210527aab52c30b54d4cd85ea92060f770f5ccb73d497443f921addbc",
             "kind": "local"
           },
-          "title": "local:persona-notes"
+          "title": "Local Notes"
         }
       ]
     }

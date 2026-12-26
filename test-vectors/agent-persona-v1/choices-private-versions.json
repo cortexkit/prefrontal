@@ -1,0 +1,115 @@
+{
+  "reply": {
+    "result": {
+      "choices": [
+        {
+          "current": false,
+          "default": true,
+          "description": "Default catalog test persona.",
+          "id": "@cortexkit/persona-swe-head",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "1.2.3"
+          },
+          "title": "SWE head"
+        },
+        {
+          "current": false,
+          "description": "A persona from the catalog.",
+          "id": "@cortexkit/persona-with-title",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-with-title",
+            "version": "1.0.0"
+          },
+          "title": "Catalog choice"
+        },
+        {
+          "current": false,
+          "description": "A persona from the catalog.",
+          "id": "@cortexkit/persona-without-title",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-without-title",
+            "version": "1.0.0"
+          },
+          "title": "@cortexkit/persona-without-title"
+        },
+        {
+          "current": false,
+          "description": "A persona from the catalog.",
+          "id": "@example/persona-external",
+          "selectable": true,
+          "source": {
+            "kind": "catalog",
+            "package": "@example/persona-external",
+            "version": "1.0.0"
+          },
+          "title": "Outside choice"
+        },
+        {
+          "current": false,
+          "description": "Local notes persona.",
+          "id": "local:persona-notes",
+          "latest": true,
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-notes",
+            "version": "3d26f47210527aab52c30b54d4cd85ea92060f770f5ccb73d497443f921addbc"
+          },
+          "source": {
+            "digest": "3d26f47210527aab52c30b54d4cd85ea92060f770f5ccb73d497443f921addbc",
+            "kind": "local"
+          },
+          "title": "Local Notes"
+        },
+        {
+          "current": false,
+          "description": "Keep notes.",
+          "id": "local:persona-switch-notes",
+          "latest": false,
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-switch-notes",
+            "version": "1512767947d0d51078e748ee75aab1404b8b0b608a71794bcb4c4c721eb3b3eb"
+          },
+          "source": {
+            "digest": "1512767947d0d51078e748ee75aab1404b8b0b608a71794bcb4c4c721eb3b3eb",
+            "kind": "local"
+          },
+          "title": "Switch Notes"
+        },
+        {
+          "current": true,
+          "description": "Keep notes.",
+          "id": "local:persona-switch-notes",
+          "latest": true,
+          "selectable": true,
+          "selector": {
+            "package": "local:persona-switch-notes",
+            "version": "3ca2e5936997be87e34c0bcb30be8229ff7cb10558603cc2771244eb3eb116cc"
+          },
+          "source": {
+            "digest": "3ca2e5936997be87e34c0bcb30be8229ff7cb10558603cc2771244eb3eb116cc",
+            "kind": "local"
+          },
+          "title": "Switch Notes"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.persona_choices",
+    "params": {
+      "agentId": "agent_bbbbbbbb"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

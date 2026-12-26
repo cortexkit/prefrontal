@@ -1,0 +1,49 @@
+{
+  "reply": {
+    "result": {
+      "capabilities": [],
+      "flows": [],
+      "options": [],
+      "other": {
+        "capabilities": [],
+        "flows": [],
+        "skills": []
+      },
+      "persona": {
+        "id": "@example/persona-notes",
+        "version": "1.0.0"
+      },
+      "persona_in_effect": {
+        "id": "@cortexkit/persona-swe-head",
+        "title": "SWE head",
+        "version": "1.0.0"
+      },
+      "plugins": [],
+      "pluginsUnavailable": true,
+      "revision": 1,
+      "skillInventory": {
+        "items": [],
+        "revision": "000000000000000000000000000000000000000000000000000000000000a000",
+        "unavailableSources": [
+          {
+            "kind": "plugin_package",
+            "reason": "Some plugin skills couldn't be loaded from Service Connections, so they may be missing.",
+            "reasonCode": "source_unavailable"
+          }
+        ]
+      },
+      "skills": [],
+      "supportsAutonomyLevel": true
+    }
+  },
+  "request": {
+    "method": "agent.configuration",
+    "params": {
+      "agentId": "agent_cccccccc"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

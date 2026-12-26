@@ -117,6 +117,7 @@ pub(crate) fn initialize_admission_conn(
             "runner_head_first_send",
             "runner_head_journal",
             "runner_head_state",
+            "runner_head_plan_persona",
             "runner_head_provider_absence",
             "runner_head_app_server",
         ] {

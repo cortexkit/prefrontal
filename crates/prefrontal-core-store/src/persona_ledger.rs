@@ -1754,7 +1754,8 @@ fn unreferenced_revision_predicate(alias: &str) -> String {
     format!(
         "NOT EXISTS (SELECT 1 FROM persona_active_revision p WHERE p.source_revision_hash = {alias}.source_revision_hash)
          AND NOT EXISTS (SELECT 1 FROM persona_activation_change a WHERE a.old_source_revision_hash = {alias}.source_revision_hash OR a.new_source_revision_hash = {alias}.source_revision_hash)
-         AND NOT EXISTS (SELECT 1 FROM persona_served_material s WHERE s.source_revision_hash = {alias}.source_revision_hash)"
+         AND NOT EXISTS (SELECT 1 FROM persona_served_material s WHERE s.source_revision_hash = {alias}.source_revision_hash)
+         AND NOT EXISTS (SELECT 1 FROM runner_head_plan_persona p WHERE p.source_revision_hash = {alias}.source_revision_hash)"
     )
 }
 

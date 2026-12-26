@@ -219,8 +219,11 @@ fn carried_persona_with_mark(dir: &ScratchDir, mark: bool) -> MoveContent {
                  INSERT INTO persona_activation_event(activation_id,actor_subject,actor_id,selector,created_at,reason)
                  VALUES('fixture-activation','operator','person','agent:head',4,'fixture');
                  INSERT INTO persona_active_revision(target,role,source_revision_hash,activation_id,updated_at)
-                 VALUES('agent:head','head','fixture-persona','fixture-activation',4);",
+                  VALUES('agent:head','head','fixture-persona','fixture-activation',4);
+                 INSERT INTO runner_head_plan_persona VALUES ('head',7,'fixture-persona',5,NULL);",
             )?;
+             assert!(membership::select_leftover(conn, &header)?
+                 .iter().all(|(table, _)| *table != "runner_head_plan_persona"));
             conn.execute(
                 "INSERT INTO agent_legacy_flow_rewrite SELECT 'head' WHERE ?1",
                 [mark],
@@ -300,6 +303,46 @@ fn shared_persona_revision_stored_at_another_time_does_not_collide_and_stays_loc
             tx.commit()
         })
         .unwrap();
+}
+
+#[test]
+fn a_move_in_records_its_own_generation_zero_persona() {
+    let dir = ScratchDir::new("persona-move-generation");
+    let content = carried_persona(&dir);
+    let destination = destination_with_revision(&dir, "{}");
+    destination.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        content.apply(&tx, &MoveBindingPlan {
+            project_root: "/destination", plan_json: "null", plan_identity: "",
+        }, 5)?.unwrap();
+        tx.execute_batch(
+            "INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms)
+             VALUES ('cut','head','[]','none',5);
+             INSERT INTO agent_move_incoming(cut_id,agent_id,phase,plan_json,plan_identity,project_root,staged_name)
+             VALUES ('cut','head','adopting','null','','/destination','stage');",
+        )?;
+        tx.commit()
+    }).unwrap();
+    let before = destination.runner_head_plan_personas("head").unwrap();
+    assert!(before.in_effect.is_none() && before.waiting.is_none());
+    let guard = crate::catalog_plan::Guard {
+        inputs: destination.catalog_plan_inputs("head").unwrap(),
+        projection: None,
+        persona: Some(crate::PersonaRevisionWrite {
+            source_revision_hash: "fixture-persona".into(),
+            role: "head".into(),
+            payload_json: "{}".into(),
+            template_bundle_json: "{}".into(),
+            created_at: 99,
+        }),
+        signature: Default::default(),
+    };
+    assert!(destination
+        .pin_rechecked_move_runner_plan("cut", &json!({}), "local-plan", Some(&guard), 6, None)
+        .unwrap());
+    let after = destination.runner_head_plan_personas("head").unwrap();
+    assert_eq!(after.in_effect.unwrap().role, "head");
+    assert!(after.waiting.is_none());
 }
 
 #[test]
