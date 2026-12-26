@@ -199,6 +199,7 @@ fn every_inbox_family_has_a_closed_writer_mapping() {
         ("worker_completion", "work_result"),
         ("sidekick_answer", "sidekick_answer"),
         (prefrontal_core_store::inbox::chat::FAMILY, "notice"),
+        (voice_call::FAMILY, "notice"),
     ];
     for row in crate::inbox::manifest::rows()
         .into_iter()
@@ -232,6 +233,14 @@ fn every_inbox_family_has_a_closed_writer_mapping() {
     assert_eq!(
         records(prefrontal_core_store::inbox::chat::FAMILY)[0].refs,
         json!({"family":"chat_message","title":"Chat message"})
+            .as_object()
+            .unwrap()
+            .clone()
+    );
+    // Chat Views recognizes a call's wake by this family.
+    assert_eq!(
+        records(voice_call::FAMILY)[0].refs,
+        json!({"family":"voice_call","title":"Voice call"})
             .as_object()
             .unwrap()
             .clone()

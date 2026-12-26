@@ -1271,6 +1271,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_calls_words_wait_for_a_full_account_and_arrive_once_there_is_room() {
+        use prefrontal_core_store::inbox::{voice_call, ReceiptOutcome};
+
+        let mut f = Fixture::new(true);
+        f.bind("head", "opencode2");
+        rusqlite::Connection::open(f._dir.join("core.sqlite"))
+            .unwrap()
+            .execute(
+                "INSERT INTO head_reader_lease(agent_id,reader_module,app_route,granted_at,expires_at,
+                    ended_at,end_reason,runner_module,native_session,residence_epoch,purpose,call_id)
+                 VALUES('head','example-voice','phone',1,2,2,'ended','fixture-runner','ses_gate:head',1,
+                    'voice_front','call')",
+                [],
+            )
+            .unwrap();
+        let params = json!({"agent_id":"head", "call_id":"call", "send_id":"send",
+            "text":"You: Did it work?", "said_at_ms":2});
+        crate::inbox::voice_call::deliver(&f.store, "example-voice", &params, 2).unwrap();
+        let waiting = f
+            .store
+            .inbox_pending_items(&InboxTarget::Head("head".into()))
+            .unwrap();
+        assert_eq!(waiting.len(), 1);
+        assert_eq!(waiting[0].family, voice_call::FAMILY);
+        let call = &waiting[0].item_id;
+
+        f.pass().await;
+        let refused = f.send().await;
+        f.refuse_account(&refused, START + 7_000, START);
+        f.assert_pending(call);
+        f.pass().await;
+        assert!(f.sends.try_recv().is_err());
+
+        f.advance(START + 7_000);
+        let next = f
+            .answer(PoolCheck::Blocked {
+                retry_after_secs: NonZeroU64::new(4),
+            })
+            .await;
+        assert_eq!(next, Some(START + 11_000));
+        assert!(f.sends.try_recv().is_err());
+        f.assert_pending(call);
+
+        f.advance(START + 11_000);
+        f.pass().await;
+        f.read().await.reply.send(PoolCheck::NoProof).unwrap();
+        let sent = f.send().await;
+        assert!(
+            String::from_utf8_lossy(sent.bytes.as_deref().unwrap()).contains("You: Did it work?")
+        );
+        f.store
+            .inbox_returned_send_receipt(
+                &sent.attempt_id,
+                &ReceiptOutcome::Landed,
+                START + 11_001,
+                None,
+            )
+            .unwrap();
+        f.advance(START + 2_000_000);
+        f.pass().await;
+        assert!(f.sends.try_recv().is_err(), "the words arrive once");
+        assert_eq!(
+            f.store.inbox_get(call).unwrap().unwrap().state,
+            ItemState::Landed
+        );
+    }
+
+    #[tokio::test]
     async fn model_less_refusal_keeps_existing_item_retry_and_does_not_query_on_another_wake() {
         let mut f = Fixture::new(true);
         f.bind("head", "pi");

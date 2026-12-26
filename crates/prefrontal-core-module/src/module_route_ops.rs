@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use prefrontal_base::awaited_work;
 use prefrontal_core_module::confirmation_push;
-use prefrontal_core_module::inbox::{chat, module_post};
+use prefrontal_core_module::inbox::{chat, module_post, voice_call};
 use subc_client_rs::HandlerOutcome;
+use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use super::app_operation::session_describe;
 use super::{
@@ -13,6 +14,18 @@ use super::{
     BreakerEvidence, CoreHandler, CoreState, DecodedRequest, MethodEnvelope, RouteContext,
     RouteSurface,
 };
+
+/// The operations served by [`serve_chat`] and [`serve_voice_call`].
+pub(super) fn operations() -> [ManagementOperation; 2] {
+    [
+        ManagementOperation {
+            name: chat::OP.into(),
+            kind: ManagementOperationKind::Mutate,
+            description: None,
+        },
+        voice_call::operation(),
+    ]
+}
 
 pub(super) fn breaker_refusal(evidence: &BreakerEvidence) -> HandlerOutcome {
     error_outcome("breaker_active", evidence.message(now_ms()))
@@ -140,6 +153,31 @@ pub(super) async fn serve_chat(
     })
 }
 
+/// The words of a voice call come from the module that led it. The store checks
+/// that the module held the call's lease; here it only has to be a module, on a
+/// route of its own.
+pub(super) fn serve_voice_call(
+    state: &CoreState,
+    route: Option<&RouteContext>,
+    envelope: &MethodEnvelope,
+) -> Option<HandlerOutcome> {
+    if envelope.method != voice_call::OP {
+        return None;
+    }
+    let carrier = route
+        .filter(|route| {
+            route.surface == RouteSurface::Management
+                && route.scope.is_none()
+                && !super::operator_app_authority::operator_route(Some(route))
+        })
+        .and_then(|route| route.carrier.as_ref());
+    let Some(subc_protocol::Principal::Reserved { module_id }) = carrier else {
+        return Some(error_body_outcome(voice_call::not_permitted()));
+    };
+    let reply = voice_call::deliver(&state.store, module_id, &envelope.params, now_ms() as i64);
+    Some(reply.map_or_else(error_body_outcome, result_outcome))
+}
+
 pub(super) async fn serve_awaited_work(
     core: &CoreHandler,
     state: &CoreState,
@@ -207,3 +245,7 @@ pub(super) async fn serve_inbox(
         },
     }
 }
+
+#[cfg(test)]
+#[path = "voice_call_deliver_tests.rs"]
+mod voice_call_deliver_tests;

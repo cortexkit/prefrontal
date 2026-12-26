@@ -26,6 +26,7 @@ pub mod runner_head;
 pub mod runner_wake;
 pub mod scheduler;
 pub mod tools;
+pub mod voice_call;
 pub mod wake;
 
 #[cfg(test)]

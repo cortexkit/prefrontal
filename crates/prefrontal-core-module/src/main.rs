@@ -4658,7 +4658,6 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
         description: None,
     };
     vec![
-        op(prefrontal_core_module::inbox::chat::OP, ManagementOperationKind::Mutate),
         op(prefrontal_core_module::window_check::OP, ManagementOperationKind::Mutate),
         op(
             prefrontal_core_module::fleet_status::OP_FLEET_STATUS,
@@ -4843,6 +4842,7 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
     .chain(prefrontal_core_module::module_permissions::operations())
     .chain(prefrontal_core_module::inbox::phone::operations())
     .chain(prefrontal_core_module::inbox::module_post::operations())
+    .chain(module_route_ops::operations())
     .chain(prefrontal_base::awaited_work::operations())
     .chain(prefrontal_base::worker_escape::operations())
     .chain(app_operation::operations())

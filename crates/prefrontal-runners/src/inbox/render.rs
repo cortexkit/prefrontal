@@ -11,7 +11,7 @@
 use cortexkit_role_agent_inbox::post::{Attention, Content, Link};
 use cortexkit_role_agent_inbox::{neutralize as neutralize_inbox, ENVELOPE_TAG};
 use prefrontal_core_store::inbox::{
-    FoldPost, FoldSnapshot, InboxItem, InboxTarget, UnnamedUnconfirmed,
+    voice_call, FoldPost, FoldSnapshot, InboxItem, InboxTarget, UnnamedUnconfirmed,
 };
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -569,6 +569,7 @@ fn family_heading(family: &str) -> String {
         "review" => "Reviews",
         "peer_message" => "Peer messages",
         prefrontal_core_store::inbox::chat::FAMILY => "Chat messages",
+        voice_call::FAMILY => voice_call::LABEL,
         "room_post" => "Room posts",
         "room_lifecycle" => "Room lifecycle",
         "runner_head_refresh" => "Plan updates",
@@ -620,6 +621,11 @@ pub(super) fn flow_label(item: &InboxItem) -> Option<String> {
 fn short_attribution(prepared: &PreparedItem, dominant: Attention, peer: bool) -> Option<String> {
     let item = &prepared.item;
     if item.principal == "core" && item.delegated_source == item.family {
+        return None;
+    }
+    // The heading says that these are the words of a call. The module that led
+    // it only passes them on, so naming it as their sender would mislead.
+    if item.family == voice_call::FAMILY {
         return None;
     }
     // Another module's notice names that module by its id, which is also its

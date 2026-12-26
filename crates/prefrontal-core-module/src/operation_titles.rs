@@ -152,9 +152,10 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
         "Show an agent's waiting plan change",
     ), // trusted desktop, paired desktop
     ("runner_head.set_model", "Change an agent's model"), // phone, phone-secrets
-    ("work.graph", "Show an agent's work"),              // phone, phone-secrets, app; app read
-    ("work.graph_watch", "Watch an agent's work"),       // app
-    ("work.row", "Show one piece of work"),              // phone, app
+    ("voice.call_deliver", "Hand over the words of a voice call"),
+    ("work.graph", "Show an agent's work"), // phone, phone-secrets, app; app read
+    ("work.graph_watch", "Watch an agent's work"), // app
+    ("work.row", "Show one piece of work"), // phone, app
     ("work.score_report", "Show scores given to workers"), // app read
     ("worker.roles", "Worker roles"),
     ("worker.control", "Pause, resume or cancel a worker"),
@@ -162,6 +163,7 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("session.open", "Start a quick session"),
     ("quick_session.folder", "Read a quick session's folder"),
     ("agent.chat_switches", "Read a Fonso's changes of harness"),
+    ("agent.sleep", "Ask whether a Fonso sleeps"),
     ("session.list", "List quick sessions"),
     ("session.watch", "Watch quick sessions"),
     ("session.delete", "Delete a quick session"),
@@ -188,6 +190,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "agent.set_purpose",
             "agent.set_supervisor",
             "agent.chat_switches",
+            "agent.sleep",
             "agent.switch_harness",
             "agent.switch_harness_cancel",
             "agent.switch_status",
@@ -219,6 +222,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "head_reader.grant",
             "head_reader.end",
             "head_reader.list",
+            "voice.call_deliver",
             "worker.roles",
             "worker.control",
             "worker.control_state",
@@ -433,6 +437,8 @@ pub(super) fn declare(mut builder: ModuleManifestBuilder) -> ModuleManifestBuild
 mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
+    use subc_protocol::manifest::ManagementOperationKind;
+
     use super::{OPERATION_GROUPS, OPERATION_REQUIRES, OPERATION_TITLES};
 
     // The local desktop also calls operations that aren't in the captured
@@ -458,10 +464,15 @@ mod tests {
         prefrontal_core_module::runner_head::OP_FLUSH,
         prefrontal_core_module::runner_head::OP_PENDING_CHANGES,
     ];
-    const MODULE_ONLY_OPS: &[&str] = &[
-        "agent.chat_switches",
-        "project.removal_deleted_chats",
-        "quick_session.folder",
+    const MODULE_ONLY_OPS: &[(&str, ManagementOperationKind)] = &[
+        ("agent.chat_switches", ManagementOperationKind::Query),
+        ("agent.sleep", ManagementOperationKind::Query),
+        (
+            "project.removal_deleted_chats",
+            ManagementOperationKind::Query,
+        ),
+        ("quick_session.folder", ManagementOperationKind::Query),
+        ("voice.call_deliver", ManagementOperationKind::Mutate),
     ];
 
     #[test]
@@ -495,7 +506,8 @@ mod tests {
                 .map(|operation| operation["name"].as_str().unwrap()),
         );
         exposed.extend(EXTRA_DESKTOP_OPS.iter().copied());
-        for &name in MODULE_ONLY_OPS {
+        for (name, kind) in MODULE_ONLY_OPS {
+            let name = *name;
             assert!(
                 !exposed.contains(name),
                 "module-only op exposed to apps: {name}"
@@ -505,8 +517,8 @@ mod tests {
                     .iter()
                     .find(|op| op.name == name)
                     .map(|op| &op.kind),
-                Some(&subc_protocol::manifest::ManagementOperationKind::Query),
-                "module-only query not served: {name}",
+                Some(kind),
+                "module-only operation not served: {name}",
             );
             exposed.insert(name);
         }

@@ -1,0 +1,15 @@
+{
+  "reply": {
+    "result": {
+      "asleep": false
+    }
+  },
+  "request": {
+    "method": "agent.sleep",
+    "params": {
+      "harness": "opencode2",
+      "runner": "thalamus-harness",
+      "session": "ses_waker"
+    }
+  }
+}

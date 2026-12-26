@@ -1213,10 +1213,12 @@ impl InboxScheduler {
                 )
             });
             // Keep the person's words in their own runner send, so retention
-            // never pins unrelated items. User turns are also separate on
-            // non-runner adapters.
+            // never pins unrelated items. User turns and the long text of a
+            // voice call are also separate on non-runner adapters.
             let separate = |item: &InboxItem| {
-                render::is_user_turn(item) || (runner_head && carries_person_words(&item.family))
+                render::is_user_turn(item)
+                    || item.family == prefrontal_core_store::inbox::voice_call::FAMILY
+                    || (runner_head && carries_person_words(&item.family))
             };
             let alone = anchor.is_some_and(|anchor| separate(&members[anchor]));
             // A result the worker waited on landed after its turn ended. Its

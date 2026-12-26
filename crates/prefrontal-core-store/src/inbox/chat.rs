@@ -117,6 +117,28 @@ impl AlfonsoCoreStore {
                 Delivery::Conflict { item_id }
             }));
         }
+        let (agent, held_elsewhere) = match self.living_recipient(tx, agent_id)? {
+            Ok(recipient) => recipient,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if agent
+            .as_ref()
+            .is_some_and(|row| row.role == AgentRole::Hiree)
+            || (agent.is_none() && !held_elsewhere)
+        {
+            return Ok(Err(Delivery::AgentUnknown));
+        }
+        Ok(Ok(agent))
+    }
+
+    /// The row this machine has for `agent_id`, and whether another computer
+    /// holds the agent. `Err` when the agent was retired, archived or merged.
+    /// Both are absent for an id that nobody knows.
+    pub(super) fn living_recipient(
+        &self,
+        tx: &Transaction<'_>,
+        agent_id: &str,
+    ) -> rusqlite::Result<Result<(Option<AgentRow>, bool), Delivery>> {
         if matches!(
             query_cutover_state(tx, self.is_agent_identity_cut())?,
             Some(CutoverState::AwaitingImport | CutoverState::ImportCommitted)
@@ -140,17 +162,10 @@ impl AlfonsoCoreStore {
                 |row| row.get(0),
             )
             .optional()?;
-        if residence.as_deref() == Some("archived") {
-            return Ok(Err(Delivery::AgentGone));
-        }
-        if agent
-            .as_ref()
-            .is_some_and(|row| row.role == AgentRole::Hiree)
-            || (agent.is_none() && residence.as_deref() != Some("held_elsewhere"))
-        {
-            return Ok(Err(Delivery::AgentUnknown));
-        }
-        Ok(Ok(agent))
+        Ok(match residence.as_deref() {
+            Some("archived") => Err(Delivery::AgentGone),
+            status => Ok((agent, status == Some("held_elsewhere"))),
+        })
     }
 }
 

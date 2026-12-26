@@ -1,0 +1,14 @@
+{
+  "reply": {
+    "error": {
+      "code": "invalid_params",
+      "message": "The request has missing or invalid fields."
+    }
+  },
+  "request": {
+    "method": "agent.sleep",
+    "params": {
+      "session": "ses_sleeper"
+    }
+  }
+}

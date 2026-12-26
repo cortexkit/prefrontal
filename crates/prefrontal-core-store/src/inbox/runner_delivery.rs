@@ -31,7 +31,11 @@ impl Group {
 pub fn carries_person_words(family: &str) -> bool {
     matches!(
         family,
-        "user_answer" | "user_clarification" | "review" | "user_message"
+        "user_answer"
+            | "user_clarification"
+            | "review"
+            | "user_message"
+            | super::voice_call::FAMILY
     )
 }
 
@@ -86,7 +90,7 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
             Group::NextStep
         }
         // The person's own words (an answer, a clarification, review notes, a
-        // message) reach the receiving head at its next step. A runner that can
+        // message, what they said in a call) reach the receiving head at its next step. A runner that can
         // hand back a running tool call is asked to, as for the person's typed
         // chat, so a long command never holds what the person just wrote.
         family if carries_person_words(family) => Group::NextStep,

@@ -137,6 +137,7 @@ mod pending_next_step_tests {
             ("user_clarification", "{}", true),
             ("review", "{}", true),
             ("user_message", "{}", true),
+            (crate::inbox::voice_call::FAMILY, "{}", true),
             ("peer_message", r#"{"urgency":"high"}"#, true),
             ("peer_message", r#"{"urgency":"low"}"#, false),
             ("peer_message", "{}", false),

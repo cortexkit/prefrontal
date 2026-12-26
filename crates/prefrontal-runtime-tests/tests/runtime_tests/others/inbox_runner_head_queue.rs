@@ -46,6 +46,9 @@ mod send_promote_v2_tests;
 #[path = "inbox_runner_head_queue/runner_head_bundle_tests.rs"]
 mod bundle_tests;
 
+#[path = "inbox_runner_head_queue/runner_head_voice_call_tests.rs"]
+mod voice_call_tests;
+
 #[path = "inbox_runner_head_queue/runner_head_hold_tests.rs"]
 mod hold_tests;
 

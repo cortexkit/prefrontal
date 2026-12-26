@@ -6,7 +6,10 @@ use prefrontal_core::ask::form::AnswerSource;
 use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::ask::types::AskRecipientKind;
 use prefrontal_core_store::{
-    inbox::{BytesCommit, FoldSnapshot, InboxAttempt, InboxItem, InboxTarget, RUNNER_HEAD_ADAPTER},
+    inbox::{
+        voice_call, BytesCommit, FoldSnapshot, InboxAttempt, InboxItem, InboxTarget,
+        RUNNER_HEAD_ADAPTER,
+    },
     AlfonsoCoreStore,
 };
 use serde_json::Map;
@@ -67,6 +70,7 @@ fn title(item: &InboxItem) -> String {
         "reasoning_stop_nudge" => "Reminder to continue",
         "module_notice" => "Module notice",
         prefrontal_core_store::inbox::chat::FAMILY => "Chat message",
+        voice_call::FAMILY => voice_call::LABEL,
         prefrontal_core_store::spend_limit_notices::INBOX_FAMILY => "Spend limit",
         prefrontal_core_store::unshipped_work_notices::INBOX_FAMILY => "Unreleased work",
         _ => {
@@ -452,7 +456,11 @@ pub fn freeze(
                 .iter()
                 .find(|i| i.item_id == member.item_id)
                 .ok_or("kept member missing")?;
-            if item.family == prefrontal_core_store::awaited_work::delivery::AWAITED_WORK_RESULT {
+            if matches!(
+                item.family.as_str(),
+                prefrontal_core_store::awaited_work::delivery::AWAITED_WORK_RESULT
+                    | voice_call::FAMILY
+            ) {
                 if let Some(pointer) = item
                     .notice
                     .data

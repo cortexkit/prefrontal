@@ -15,12 +15,12 @@ const GATEWAY: &str = "fixture-gateway";
 const AGENT: &str = "agent-chat";
 const SESSION: &str = "ses_chat";
 
-struct Rig {
-    handler: CoreHandler,
+pub(crate) struct Rig {
+    pub(crate) handler: CoreHandler,
     module: ModuleHarness,
     next_channel: u16,
     catalog: tokio::task::JoinHandle<()>,
-    root: PathBuf,
+    pub(crate) root: PathBuf,
 }
 
 impl Drop for Rig {
@@ -30,7 +30,7 @@ impl Drop for Rig {
 }
 
 impl Rig {
-    async fn new() -> Self {
+    pub(crate) async fn new() -> Self {
         let (handler, root) = bind_identity_tests::initialized_handler_at();
         let catalog = json!({"modules":[
             entry(GATEWAY, true, true, true),
@@ -55,11 +55,14 @@ impl Rig {
         }
     }
 
-    fn store(&self) -> SharedStore {
+    pub(crate) fn store(&self) -> SharedStore {
         self.handler.state().unwrap().store.clone()
     }
 
-    async fn bind(&mut self, principal: Option<subc_protocol::Principal>) -> RouteHandle {
+    pub(crate) async fn bind(
+        &mut self,
+        principal: Option<subc_protocol::Principal>,
+    ) -> RouteHandle {
         let channel = self.next_channel;
         self.next_channel += 1;
         let mut bind = RouteBindRequest::new(
@@ -75,14 +78,14 @@ impl Rig {
         self.module.bind_route(bind).await
     }
 
-    async fn gateway(&mut self, module: &str) -> RouteHandle {
+    pub(crate) async fn gateway(&mut self, module: &str) -> RouteHandle {
         self.bind(Some(subc_protocol::Principal::Reserved {
             module_id: module.into(),
         }))
         .await
     }
 
-    async fn call(
+    pub(crate) async fn call(
         &mut self,
         route: RouteHandle,
         method: &str,

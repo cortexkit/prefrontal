@@ -36,6 +36,7 @@ mod tests {
             "user_clarification",
             "review",
             "user_message",
+            "voice_call",
         ] {
             assert!(carries_person_words(family));
             for attention in [Attention::Wake, Attention::Ride] {

@@ -1472,6 +1472,7 @@ mod revive_tests {
         "review",
         "peer_message",
         super::super::chat::FAMILY,
+        super::super::voice_call::FAMILY,
         "room_post",
         "room_lifecycle",
         "room_seat_reminder",

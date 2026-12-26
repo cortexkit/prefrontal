@@ -8,6 +8,8 @@ use crate::{
 
 #[path = "agent_configuration_app.rs"]
 pub(super) mod agent_configuration_app;
+#[path = "agent_sleep.rs"]
+mod agent_sleep;
 #[path = "chat_switches.rs"]
 pub(crate) mod chat_switches;
 #[path = "project_removal/mod.rs"]
@@ -28,7 +30,7 @@ pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::Mana
         .chain(project_removal::operations())
         .chain(quick_sessions::operations())
         .chain(std::iter::once(quick_session_folder::operation()))
-        .chain(std::iter::once(chat_switches::operation()))
+        .chain([chat_switches::operation(), agent_sleep::operation()])
         .chain(session_describe::operations())
         .chain(worker_control_app::operations())
 }
@@ -42,6 +44,7 @@ pub(super) enum AppOperation {
     QuickSession,
     QuickSessionFolder,
     ChatSwitches,
+    Sleep,
     WorkerControl,
 }
 
@@ -66,6 +69,7 @@ impl AppOperation {
                 (method == quick_session_folder::METHOD).then_some(Self::QuickSessionFolder)
             })
             .or_else(|| (method == chat_switches::METHOD).then_some(Self::ChatSwitches))
+            .or_else(|| (method == agent_sleep::METHOD).then_some(Self::Sleep))
             .or_else(|| project_removal::handles(method).then_some(Self::ProjectRemoval))
             .or_else(|| worker_control_app::handles(method).then_some(Self::WorkerControl))
             .or_else(|| harness_switch_app::handles(method).then_some(Self::HarnessSwitch))
@@ -106,6 +110,7 @@ impl AppOperation {
             Self::ChatSwitches => {
                 chat_switches::serve(&state, route.as_ref(), envelope.params).await
             }
+            Self::Sleep => agent_sleep::serve(&state, route.as_ref(), envelope.params).await,
             Self::WorkerControl => {
                 if let Some(refusal) =
                     crate::breaker_method_gate(state.breaker.as_ref(), &envelope.method)

@@ -92,6 +92,11 @@ impl CoreHandler {
         {
             return outcome;
         }
+        if let Some(outcome) =
+            module_route_ops::serve_voice_call(&state, route_context.as_ref(), &envelope)
+        {
+            return outcome;
+        }
         if state.breaker.is_none() {
             if let Some(refusal) = project_config_refusal(
                 &state.manager,

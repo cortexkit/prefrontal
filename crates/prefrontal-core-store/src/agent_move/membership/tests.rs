@@ -179,3 +179,52 @@ fn a_message_that_continues_the_last_turn_does_not_move_with_its_head() {
         .collect::<Vec<_>>();
     assert_eq!(moved, [json!([notice]).to_string()]);
 }
+
+/// The card of a call lies in the chat store of the computer that took the
+/// call, so only the words move.
+#[test]
+fn a_calls_words_move_with_their_agent_but_the_pointer_to_the_card_stays() {
+    use crate::inbox::voice_call::{Call, Delivery};
+    let scratch = ScratchDir::new("voice-call-move");
+    let store = open_store(&scratch);
+    store
+        .register_inbox_test_head("head", "broca", "session")
+        .unwrap();
+    store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO head_reader_lease(agent_id,reader_module,app_route,granted_at,expires_at,
+                    runner_module,native_session,residence_epoch,purpose,call_id)
+                 VALUES('head','voice','phone',1,9,'runner','session',1,'voice_front','call')",
+                [],
+            )
+        })
+        .unwrap();
+    let call = Call {
+        module: "voice",
+        agent_id: "head",
+        call_id: "call",
+        send_id: "send",
+        text: "You: See you there.",
+        said_at_ms: 1,
+        notice_record: Some(json!({"writer":"voice","id":"card"})),
+    };
+    assert_eq!(
+        store.deliver_voice_call(&call, 2).unwrap(),
+        Delivery::Accepted { duplicate: false }
+    );
+    let item = store
+        .inbox_pending_items(&InboxTarget::Head("head".into()))
+        .unwrap()
+        .pop()
+        .unwrap();
+    assert!(item.notice.data.is_some());
+
+    let table = super::table("inbox_item").unwrap();
+    let key = json!([item.item_id]).to_string();
+    let row = store.with_conn(|c| super::project(c, table, &key)).unwrap();
+    let moved: Notice = serde_json::from_str(row["notice_json"].as_str().unwrap()).unwrap();
+    assert_eq!(moved.data, None);
+    assert_eq!(moved.content, item.notice.content);
+    assert_eq!(row["family"], "voice_call");
+}

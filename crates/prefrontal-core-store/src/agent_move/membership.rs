@@ -730,6 +730,12 @@ pub(super) fn project(c: &Connection, table: &Table, key: &str) -> rusqlite::Res
             values.insert("attempt_id".into(), Value::Null);
             values.insert("notice_attempt_id".into(), Value::Null);
             values.insert("notice_state".into(), Value::from("unnamed"));
+            if values["family"] == crate::inbox::voice_call::FAMILY {
+                let notice = values["notice_json"].as_str().unwrap_or_default();
+                let notice =
+                    crate::inbox::voice_call::notice_for_a_move(notice).map_err(json_error)?;
+                values.insert("notice_json".into(), Value::from(notice));
+            }
         }
         if table.name == "runner_head_observation" {
             let observation: Value =

@@ -1207,6 +1207,13 @@ impl AlfonsoCoreStore {
                                   )?;
                                   tx.execute("UPDATE inbox_item SET created_at_ms=?2 WHERE item_id=?1",
                                       params![item_id, frame.item.created_at_ms])?;
+                              } else if frame.family == Family::Wake && frame.item.kind == inbox::voice_call::FAMILY {
+                                  // A build without this family stores the same version 1 frame as
+                                  // an ordinary forwarded notice, so the text arrives there too.
+                                  inbox::voice_call::land_handed_over(
+                                      &tx, &frame.agent_id, &frame.delivery_id, &frame.item.text,
+                                      frame.item.created_at_ms, now,
+                                  )?;
                               } else {
                                  land_forwarded_notice(&tx, origin, frame, now)?;
                              }

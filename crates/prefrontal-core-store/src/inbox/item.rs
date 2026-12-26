@@ -531,12 +531,12 @@ fn insert_fresh_tx(
             return Err(crate::StoreRefusal::AgentMoveFrozen.error());
         }
     }
-    // Federation bounds the complete frame; chat intake checks its own text
-    // limit before quoting. Both can carry more than an inbox.post notice.
+    // Federation bounds the complete frame; chat and voice-call intake check
+    // their own text limits. All can carry more than an inbox.post notice.
     if !context.core_internal
         || !matches!(
             context.family.as_str(),
-            crate::fed_handoff::INBOX_FAMILY | super::chat::FAMILY
+            crate::fed_handoff::INBOX_FAMILY | super::chat::FAMILY | super::voice_call::FAMILY
         )
     {
         if let Err(refusal) = check_notice_len(notice) {

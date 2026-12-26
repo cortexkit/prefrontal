@@ -149,7 +149,8 @@ pub const WORKERS: &[Residence] = &[Residence::Broca];
 pub enum Dnd {
     /// Held while effective DND is active for the head target.
     Held,
-    /// Passes: input whose attested principal is the user (phone or CLI ops).
+    /// Passes: input whose attested principal is the user (phone or CLI ops), and
+    /// what the person said in a voice call.
     ExemptUserInput,
     /// Passes: an answer or clarification to an ask the target owns.
     ExemptAnswerToOwnAsk,
