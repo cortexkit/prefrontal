@@ -1086,3 +1086,55 @@ fn structural_writes_trust_a_stored_digest_and_compare_only_rows_without_one() {
     assert_eq!(wide(&store), wide_before);
     assert_structure(&store, Some(&changed.to_string()));
 }
+
+#[test]
+fn a_repeated_poll_and_movement_write_compile_nothing_while_holding_the_writer() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+    use std::cell::Cell;
+    thread_local! {
+        static COMPILED: Cell<usize> = const { Cell::new(0) };
+    }
+    let store = store();
+    let mut raw = json!({"plan":"retained","active_run_id":"run","latest_run_id":"run"});
+    seed(&store, &raw);
+    // SQLite asks the authorizer about each table while it compiles a
+    // statement, not when a cached one runs again.
+    store
+        .with_conn_mut(|c| {
+            c.authorizer(Some(|context: AuthContext<'_>| {
+                if matches!(
+                    context.action,
+                    AuthAction::Read { .. } | AuthAction::Insert { .. } | AuthAction::Update { .. }
+                ) {
+                    COMPILED.set(COMPILED.get() + 1);
+                }
+                Authorization::Allow
+            }))
+        })
+        .unwrap();
+    let mut poll = |at: i64| {
+        let previous = raw.clone();
+        raw["last_active_status_at"] = json!(at);
+        raw["last_control_event_at"] = json!(at);
+        raw["control_tool_calls"] = json!([format!("call-{at}")]);
+        store
+            .set_task_run_poll_value("task", previous, raw.clone(), Some(("run", at)), at)
+            .unwrap();
+        store
+            .record_owned_execution_movement("session", "session", at, "tool_call")
+            .unwrap();
+        assert_eq!(state(&store.get_task("task").unwrap().unwrap()), raw);
+    };
+    poll(60_000);
+    assert!(COMPILED.get() > 0, "the first poll compiles its statements");
+    poll(120_000);
+    COMPILED.set(0);
+    let writers = store.writer_access_call_count();
+    poll(180_000);
+    assert_eq!(
+        store.writer_access_call_count() - writers,
+        2,
+        "one poll write and one movement write"
+    );
+    assert_eq!(COMPILED.get(), 0);
+}

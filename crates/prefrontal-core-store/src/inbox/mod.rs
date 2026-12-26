@@ -377,6 +377,9 @@ mod undelivered_index_tests;
 mod claim_block_tests;
 
 #[cfg(test)]
+mod claim_read_tests;
+
+#[cfg(test)]
 mod scheduler_writer_tests;
 
 #[cfg(test)]

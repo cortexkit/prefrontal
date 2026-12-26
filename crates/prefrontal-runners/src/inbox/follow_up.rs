@@ -195,21 +195,22 @@ impl FollowUpLauncher {
             return Ok(Err(NoFollowUp::NothingClaimable));
         }
         let inbox_target = InboxTarget::Worker(target.task_id.clone());
+        let items = self.store.inbox_pending_items_shared(&inbox_target)?;
         let mut candidates = Vec::new();
         let mut ride_only = Vec::new();
         let mut anchored = false;
-        for item in self.store.inbox_pending_items(&inbox_target)? {
+        for item in items.iter() {
             if i128::from(item.notice.deliver_after_ms.unwrap_or(0)) > i128::from(now_ms) {
                 continue;
             }
-            let readiness = self.families.readiness(&item, now_ms);
+            let readiness = self.families.readiness(item, now_ms);
             if readiness.is_not_ready() {
                 continue;
             }
             if item.notice.attention == Attention::Wake {
                 let admitted = target
                     .cutoff
-                    .is_none_or(|cutoff| cutoff.admits(&item, now_ms));
+                    .is_none_or(|cutoff| cutoff.admits(item, now_ms));
                 let unexpired = item
                     .notice
                     .expires_at_ms
@@ -220,7 +221,7 @@ impl FollowUpLauncher {
                     ride_only.push(item.item_id.clone());
                 }
             }
-            candidates.push(item);
+            candidates.push(item.item_id.clone());
         }
         if !anchored {
             return Ok(Err(NoFollowUp::NothingReady));
@@ -229,7 +230,7 @@ impl FollowUpLauncher {
             task_id: target.task_id.clone(),
             expected_row_version: target.row_version,
             expected_residence_epoch: target.residence.as_ref().map(|residence| residence.epoch),
-            candidate_ids: candidates.iter().map(|item| item.item_id.clone()).collect(),
+            candidate_ids: candidates,
             ride_only_ids: ride_only.clone(),
             // A worker with no running turn reads as idle now. A busy block
             // from an earlier refused send clears at that reading.

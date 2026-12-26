@@ -6,10 +6,7 @@
 //! here does. A page ends where the form changes, and paging goes on across it.
 
 use std::path::Path;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
-};
+use std::sync::Mutex;
 
 use cortexkit_role_llm_runner::{
     capabilities::{READ_DISPLAY_FACTS, SEALED_HISTORY},
@@ -25,9 +22,9 @@ use super::{
     before_lineage_start, capability_retry::mode3_capability_advertised,
     contract_read_page_with_host_facts, contract_read_reply, discard_undecodable_host_frame, msg,
     observation, read_complete_transcript, read_envelope_to_page_with_frames, read_message,
-    read_params, runner_server_fallback_part, verified_host_frames, LlmRunnerConsumer,
-    LlmRunnerConsumerError, LlmRunnerReadEnvelope, LlmRunnerReadPage, LlmRunnerReadPagePart,
-    OP_SESSION_READ, READ_LIMIT,
+    read_params, read_snapshot_from_page, runner_server_fallback_part, verified_host_frames,
+    LlmRunnerConsumer, LlmRunnerConsumerError, LlmRunnerReadEnvelope, LlmRunnerReadPage,
+    OP_SESSION_READ,
 };
 
 /// Only a runner that declares the group knows the members and calls of sealed
@@ -115,8 +112,12 @@ impl LlmRunnerConsumer {
 
 /// Whether `caller` can act on a transcript read with this gap. These callers
 /// act on work that never happened, and a transcript without one of its sealed
-/// parts can't show that. Everyone else looks at what is there.
+/// parts can't show that. Everyone else looks at what is there, unless the read
+/// found nothing it can vouch for.
 pub fn gap_is_tolerable(gap: Option<&str>, caller: Option<&str>) -> bool {
+    if gap == Some(NEWEST_STEP_NOT_REACHED) {
+        return false;
+    }
     let proves_absence = matches!(
         caller,
         Some("quota_reroute" | "model_route_refusal" | "stream_cut_progress")
@@ -185,81 +186,100 @@ where
     ))
 }
 
-/// How much text of a transcript an outline still holds in full. A complete
-/// transcript above it is too large to be shared between readers anyway.
-const OUTLINE_AFTER_BYTES: usize = observation::MAX_OBSERVATION_BYTES / 2;
+/// How many messages the readers of a chat's end ask for. A step is one assistant
+/// message and the results of its calls, so this holds the newest step unless it made
+/// about twenty calls at once.
+const NEWEST_MESSAGES: u64 = 20;
 
-/// [`read_complete_transcript_observed`] for a reader that looks through all
-/// messages, but at the contents of the newest step only: its calls and what came
-/// after them. A long worker chat is mostly old tool results, over 100 MB of them.
-/// So once the text passes [`OUTLINE_AFTER_BYTES`], the pages lose the contents of
-/// every message before their last assistant message. The flag says whether the
-/// transcript stayed below that and is complete.
-pub async fn read_transcript_outline<F, Fut>(
-    mut read_page: F,
-) -> Result<(Vec<CanonicalMessage>, Option<String>, bool), LlmRunnerConsumerError>
-where
-    F: FnMut(u64) -> Fut,
-    Fut: std::future::Future<Output = Result<LlmRunnerReadPage, LlmRunnerConsumerError>>,
-{
-    let read = AtomicUsize::new(0);
-    let (messages, gap) = read_complete_transcript_observed(|from| {
-        let (page, read) = (read_page(from), &read);
-        async move {
-            let mut page = page.await?;
-            let parts = page.messages.iter().flat_map(|message| &message.parts);
-            let bytes: usize = parts.map(LlmRunnerReadPagePart::payload_bytes).sum();
-            if read.fetch_add(bytes, Ordering::Relaxed) + bytes > OUTLINE_AFTER_BYTES {
-                drop_older_payloads(&mut page);
-            }
-            Ok(page)
-        }
-    })
-    .await?;
-    Ok((messages, gap, read.into_inner() <= OUTLINE_AFTER_BYTES))
+/// How much of them. These readers look at every running worker again and again, and a
+/// step's tool results can hold megabytes of which they use only the ids and times. The
+/// runner drops the oldest messages of a page that is too large, but never cuts one: a
+/// single larger message still comes whole.
+const NEWEST_MAX_BYTES: u64 = 256 * 1024;
+
+/// The gap of a read that found no assistant message at the end of a chat. Which call
+/// runs now is then unknown, which is not the same as none.
+const NEWEST_STEP_NOT_REACHED: &str = "newest_step_not_reached";
+
+fn has_assistant(page: &LlmRunnerReadPage) -> bool {
+    page.messages
+        .iter()
+        .any(|message| message.role == "assistant")
 }
 
 impl LlmRunnerConsumer {
-    /// [`Self::observed_transcript`] for a reader that needs the contents of the newest
-    /// step only. Of a long transcript it gets an outline, see
-    /// [`read_transcript_outline`]. No other reader is ever given that one.
-    pub async fn observed_outline(
+    async fn newest_page(
         &self,
         root: &Path,
         session: &str,
-    ) -> Result<(Arc<Vec<CanonicalMessage>>, Option<String>, bool), LlmRunnerConsumerError> {
-        let read = || {
-            self.note_view_read("transcript", false);
-            read_transcript_outline(|from| self.read_page(root, session, Some(from), READ_LIMIT))
-        };
-        let Some(lease) = self.observation_lease(root, session, None) else {
-            return read()
+    ) -> Result<LlmRunnerReadPage, LlmRunnerConsumerError> {
+        let facts = self.mode3_feature_advertised(READ_DISPLAY_FACTS).await;
+        let mut params = read_params(None, NEWEST_MESSAGES, facts);
+        params["max_bytes"] = json!(NEWEST_MAX_BYTES);
+        self.read_page_with(root, session, params, None).await
+    }
+
+    /// The newest messages of a chat, at least one unless the chat is empty. That is
+    /// enough to see whether anything happened since some moment: rows are in the order
+    /// they were written, so if the newest is older than that, all are.
+    pub async fn read_newest(
+        &self,
+        root: &Path,
+        session: &str,
+    ) -> Result<Vec<CanonicalMessage>, LlmRunnerConsumerError> {
+        let page = self.newest_page(root, session).await?;
+        Ok(read_snapshot_from_page(page).messages)
+    }
+
+    /// The end of a chat from its newest assistant message on, and the reason when that
+    /// message wasn't reached. A page cut before it is followed by one page of the
+    /// messages just before; if that isn't enough either, there are no messages, only the
+    /// reason. The one exception is a fresh read, which confirms a finding before anyone
+    /// is told: it then reads the whole chat.
+    pub async fn read_newest_step(
+        &self,
+        root: &Path,
+        session: &str,
+    ) -> Result<(Vec<CanonicalMessage>, Option<String>), LlmRunnerConsumerError> {
+        let mut page = self.newest_page(root, session).await?;
+        // Ordinals start at 1. A page without messages is an empty chat.
+        let oldest = page.messages.iter().map(|message| message.ordinal).min();
+        let mut reached = has_assistant(&page) || oldest.is_none_or(|oldest| oldest <= 1);
+        if let Some(oldest) = oldest.filter(|_| !reached) {
+            let from = oldest.saturating_sub(NEWEST_MESSAGES).max(1);
+            match self
+                .read_page(root, session, Some(from), oldest - from)
                 .await
-                .map(|(messages, gap, _)| (Arc::new(messages), gap, false));
-        };
-        let (transcript, reused) = lease.transcript_or_outline(read).await?;
-        if reused {
-            self.note_view_read("transcript", true);
+            {
+                Ok(mut older) => {
+                    older.messages.retain(|message| message.ordinal < oldest);
+                    // A range drops its newest messages when it is too large, and one of
+                    // those could be a later step than the ones it kept.
+                    let joins = older.history_version == page.history_version
+                        && older.incarnation == page.incarnation
+                        && older.next_from_ordinal.is_none_or(|next| next >= oldest);
+                    reached = joins && (has_assistant(&older) || from == 1);
+                    older.messages.append(&mut page.messages);
+                    page.messages = older.messages;
+                }
+                // The older messages can't be read, so nothing says what they hold.
+                Err(error)
+                    if before_lineage_start(&error) || unreadable_part_end(&error).is_some() => {}
+                Err(error) => return Err(error),
+            }
         }
-        Ok((transcript.0, transcript.1, reused))
+        if reached {
+            return Ok((read_snapshot_from_page(page).messages, None));
+        }
+        if observation::is_fresh() {
+            return self.read_with_diagnostics(root, session).await;
+        }
+        Ok((Vec::new(), Some(NEWEST_STEP_NOT_REACHED.into())))
     }
 }
 
-fn drop_older_payloads(page: &mut LlmRunnerReadPage) {
-    let assistants = page.messages.iter().filter(|m| m.role == "assistant");
-    let Some(newest) = assistants.map(|message| message.ordinal).max() else {
-        return;
-    };
-    for message in &mut page.messages {
-        if message.ordinal < newest {
-            message
-                .parts
-                .iter_mut()
-                .for_each(LlmRunnerReadPagePart::drop_payload);
-        }
-    }
-}
-
+#[cfg(test)]
+mod newest_tests;
 #[cfg(test)]
 mod sealed_tests;
 #[cfg(test)]

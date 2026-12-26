@@ -113,24 +113,31 @@ async fn shared_run_view_production_readers_report_each_read_and_reuse_by_purpos
     }
     assert_eq!(transport.calls.lock().unwrap()["run.status"], 1);
     let mut transcripts = Vec::new();
-    for purpose in ["delivery_review", "watchdog", "stall_ladder"] {
+    for _ in 0..2 {
         transcripts.push(
             rt.work
-                .liveness_transcript_as(&task, purpose)
+                .liveness_transcript_as(&task, "stall_ladder")
                 .await
                 .unwrap(),
         );
     }
     assert!(Arc::ptr_eq(&transcripts[0], &transcripts[1]));
-    assert!(Arc::ptr_eq(&transcripts[1], &transcripts[2]));
     assert_eq!(transport.calls.lock().unwrap()["session.read"], 1);
+    // These two read only the end of the chat, which no other reader may be given.
+    for purpose in ["delivery_review", "watchdog"] {
+        rt.work
+            .liveness_transcript_as(&task, purpose)
+            .await
+            .unwrap();
+    }
+    assert_eq!(transport.calls.lock().unwrap()["session.read"], 3);
     for _ in 0..2 {
         consumer
             .observed_page(root, "worker", None, 20)
             .await
             .unwrap();
     }
-    assert_eq!(transport.calls.lock().unwrap()["session.read"], 2);
+    assert_eq!(transport.calls.lock().unwrap()["session.read"], 4);
     // Completion-gate readers require independent evidence despite a warm view.
     for _ in 0..2 {
         rt.work
@@ -138,16 +145,17 @@ async fn shared_run_view_production_readers_report_each_read_and_reuse_by_purpos
             .await
             .unwrap();
     }
-    assert_eq!(transport.calls.lock().unwrap()["session.read"], 4);
+    assert_eq!(transport.calls.lock().unwrap()["session.read"], 6);
     let counts = hub.health()["read_calls"].clone();
     assert_eq!(counts["attached/shared_view.worker_event.read/status"], 1);
     assert_eq!(counts["attached/shared_view.watchdog.reuse/status"], 1);
     assert_eq!(counts["attached/shared_view.worker_status.reuse/status"], 1);
     assert_eq!(
-        counts["attached/shared_view.delivery_review.read/transcript"],
+        counts["attached/shared_view.stall_ladder.read/transcript"],
         1
     );
-    assert_eq!(counts["attached/shared_view.watchdog.reuse/transcript"], 1);
+    assert_eq!(counts["attached/delivery_review/session.read"], 1);
+    assert_eq!(counts["attached/watchdog/session.read"], 1);
     assert_eq!(
         counts["attached/shared_view.stall_ladder.reuse/transcript"],
         1

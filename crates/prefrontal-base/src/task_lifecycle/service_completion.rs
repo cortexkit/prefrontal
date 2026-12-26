@@ -1416,7 +1416,8 @@ impl WorkService {
     /// `initial_prompt_undeliverable` give-up: measured from the run start, and held while a
     /// worktree operation for the task is in flight. A prompt whose intent is still being
     /// delivered is left to that intent's own reconcile deadline, which settles it and brings the
-    /// task back here. Returns how many tasks this pass failed.
+    /// task back here. A run whose session was once seen working since it began is never looked
+    /// at again. Returns how many tasks this pass failed.
     pub async fn task_lifecycle_run_revival_prompt_delivery_checks(
         &self,
         ports: &dyn WorkPorts,
@@ -1428,6 +1429,18 @@ impl WorkService {
         else {
             return 0;
         };
+        let run_start = |task: &ManagerTaskRecord| task.started_at.unwrap_or(task.time_created);
+        let landed = || {
+            self.revival_prompts_landed
+                .lock()
+                .expect("landed revival prompts poisoned")
+        };
+        // Forget runs that ended or started again.
+        landed().retain(|id, at| {
+            tasks
+                .iter()
+                .any(|task| task.background_task_id == *id && run_start(task) == *at)
+        });
         let mut failed = 0;
         for task in tasks {
             if self.worker_is_paused(&task.background_task_id) {
@@ -1452,8 +1465,10 @@ impl WorkService {
                 }
                 continue;
             }
-            let anchor = task.started_at.unwrap_or(task.time_created);
-            if now.saturating_sub(anchor) < INITIAL_PROMPT_RECONCILE_DEADLINE_MS {
+            let anchor = run_start(&task);
+            if now.saturating_sub(anchor) < INITIAL_PROMPT_RECONCILE_DEADLINE_MS
+                || landed().contains_key(&task.background_task_id)
+            {
                 continue;
             }
             // Only an unproven receipt pays for transcript reads. A live account wait owns its
@@ -1466,13 +1481,16 @@ impl WorkService {
             else {
                 continue; // no transcript: delivery unknown, never fail on a read gap
             };
-            if self.run_prompt_landing_at(&task, Some(&messages), now)
-                != RunPromptLanding::Undelivered
-            {
-                continue;
+            match self.run_prompt_landing_at(&task, Some(&messages), now) {
+                RunPromptLanding::Undelivered => {}
+                RunPromptLanding::Landed => {
+                    landed().insert(task.background_task_id.clone(), anchor);
+                    continue;
+                }
+                _ => continue,
             }
             drop(messages);
-            // Absence in a shared observation is not proof that delivery failed.
+            // The prompt may have arrived since that read, so one absence is no proof.
             let Some(messages) = crate::llm_runner_consumer::observation::fresh(Box::pin(
                 self.liveness_transcript_as(&task, "delivery_review"),
             ))

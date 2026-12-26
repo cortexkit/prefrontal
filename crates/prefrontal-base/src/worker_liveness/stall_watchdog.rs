@@ -920,6 +920,9 @@ pub struct StallWatchdogRuntime {
     sightings: Mutex<HashMap<String, ToolSighting>>,
     /// When this watchdog last read each Broca task's `run.status` itself.
     status_reads: Mutex<HashMap<String, (i64, u128)>>,
+    /// The tasks whose chat held a tool result, with the start of the run it was seen in.
+    /// The watchdog reads only the end of a chat, and the result leaves it again.
+    tool_results: Mutex<HashMap<String, i64>>,
     pub tool_wait_diagnostics: super::tool_wait_diagnostics::ToolWaitDiagnostics,
     /// Thresholds that replace the alfonso config (tests).
     config_override: Mutex<Option<StallWatchdogConfig>>,
@@ -949,6 +952,7 @@ impl StallWatchdogRuntime {
             },
         );
         report.collection("work.status_reads", &self.status_reads);
+        report.collection("work.tool_results", &self.tool_results);
         report.collection("work.tool_sightings", &self.sightings);
         self.tool_wait_diagnostics.held_memory(report);
         self.probe().held_memory(report);
@@ -966,6 +970,7 @@ impl Default for StallWatchdogRuntime {
             process_cache: Mutex::new(HashMap::new()),
             sightings: Mutex::new(HashMap::new()),
             status_reads: Mutex::new(HashMap::new()),
+            tool_results: Mutex::new(HashMap::new()),
             tool_wait_diagnostics: Default::default(),
             config_override: Mutex::new(None),
             #[cfg(any(test, feature = "test-support"))]
@@ -1137,12 +1142,29 @@ impl StallWatchdogRuntime {
             .insert(task_id.to_string(), (now, event_count));
     }
 
+    /// Whether the task's chat was ever seen to hold a tool result during the run that
+    /// began at `run_started_at`; `now_seen` is what this pass read.
+    pub fn tool_result_seen(&self, task_id: &str, run_started_at: i64, now_seen: bool) -> bool {
+        let mut seen = self.tool_results.lock().expect("tool results poisoned");
+        if seen.get(task_id) == Some(&run_started_at) {
+            return true;
+        }
+        if now_seen {
+            seen.insert(task_id.to_string(), run_started_at);
+        }
+        now_seen
+    }
+
     /// Drop the in-memory state of tasks no longer running.
     pub fn retain_tasks(&self, running: &std::collections::HashSet<String>) {
         self.tool_wait_diagnostics.retain_tasks(running);
         self.status_reads
             .lock()
             .expect("stall status reads poisoned")
+            .retain(|task, _| running.contains(task));
+        self.tool_results
+            .lock()
+            .expect("tool results poisoned")
             .retain(|task, _| running.contains(task));
         self.process_cache
             .lock()
@@ -3604,5 +3626,16 @@ mod tests {
         ] {
             assert!(text.contains(expected), "missing {expected:?} in {text}");
         }
+    }
+
+    #[test]
+    fn a_tool_result_stays_seen_for_the_run_it_was_seen_in() {
+        let watch = StallWatchdogRuntime::default();
+        assert!(!watch.tool_result_seen("bg_1", 10, false));
+        assert!(watch.tool_result_seen("bg_1", 10, true));
+        assert!(watch.tool_result_seen("bg_1", 10, false));
+        assert!(!watch.tool_result_seen("bg_1", 20, false));
+        watch.retain_tasks(&Default::default());
+        assert!(!watch.tool_result_seen("bg_1", 10, false));
     }
 }

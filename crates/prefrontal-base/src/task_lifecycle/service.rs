@@ -174,6 +174,9 @@ pub struct WorkService {
     pub unconditional_completion_sweep_in_flight: Arc<AtomicBool>,
     pub(crate) unconditional_completion_sweep_cursor: Arc<Mutex<Option<(i64, String)>>>,
     pub(crate) completion_retries: Arc<crate::worker_liveness::completion_retry::CompletionRetries>,
+    /// Revived tasks whose session was seen working since the run began, with that run's
+    /// start. Their prompt arrived, so the delivery check needn't look at them again.
+    pub(crate) revival_prompts_landed: Arc<Mutex<HashMap<String, i64>>>,
     /// Keeps one pass over unconfirmed Mason first sends running at a time; a slow Broca
     /// must not stack a probe per recovery cadence. Process-local throttle only.
     pub first_send_probe_in_flight: Arc<AtomicBool>,
@@ -304,6 +307,7 @@ impl WorkService {
         report.collection("work.queued_launches", &self.queued);
         report.collection("work.first_sends", &self.initial_launch_sends);
         report.collection("work.launch_starts", &self.launch_started_at);
+        report.collection("work.landed_prompts", &self.revival_prompts_landed);
         report.collection("work.task_locks", &self.llm_runner_task_locks);
         report.collection("work.retry_launches", &self.retry_launches);
         report.measured("work.launch_slots", &self.slot_guards, |slots, meter| {
@@ -375,6 +379,7 @@ impl WorkService {
             unconditional_completion_sweep_in_flight: Arc::new(AtomicBool::new(false)),
             unconditional_completion_sweep_cursor: Arc::default(),
             completion_retries: Arc::default(),
+            revival_prompts_landed: Arc::default(),
             first_send_probe_in_flight: Arc::new(AtomicBool::new(false)),
             #[cfg(any(test, feature = "test-support"))]
             delivery_backfill_list_calls: Arc::new(AtomicUsize::new(0)),

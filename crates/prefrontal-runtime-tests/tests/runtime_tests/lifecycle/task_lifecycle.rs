@@ -39591,7 +39591,7 @@ fn first_run_transcript(anchor: i64) -> Vec<CanonicalMessage> {
 /// A mason task that delivered once and was then revived by `claim_follow_up`; the revived
 /// row's `started_at` is the run anchor, strictly after the first delivery was captured. The follow-up's prompt intent is left in
 /// `prompt_status` (None keeps it `sent_pending`).
-async fn revived_follow_up_fixture(
+pub(crate) async fn revived_follow_up_fixture(
     rt: &Arc<ManagerRuntime>,
     task_id: &str,
     session_id: &str,
@@ -39669,7 +39669,7 @@ async fn revived_follow_up_fixture(
     revived
 }
 
-fn refused_prompt() -> Option<prefrontal_core::effects::types::IntentOutcome> {
+pub(crate) fn refused_prompt() -> Option<prefrontal_core::effects::types::IntentOutcome> {
     Some(prefrontal_core::effects::types::IntentOutcome::Terminal {
         error_code: Some("session_busy".into()),
         error_json: None,

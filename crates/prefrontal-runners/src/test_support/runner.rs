@@ -327,3 +327,99 @@ pub fn event(seq: u64, run: &str, kind: &str, incarnation: &str) -> LlmRunnerSub
     )
     .unwrap()
 }
+
+/// A runner that serves one chat as the read contract says: without a start the newest
+/// rows, else the rows from there on. A page over `max_bytes` loses its oldest rows in
+/// the first case and its newest in the second, but always keeps one. It refuses every
+/// other method, so a test sets the run's status itself.
+pub fn chat_runner(rows: Vec<Value>) -> Arc<ScriptedBroca> {
+    let rows = Arc::new(rows);
+    ScriptedBroca::new(Arc::new(move |_, request| {
+        let rows = Arc::clone(&rows);
+        Box::pin(async move {
+            if request["method"] == OP_SESSION_READ {
+                Ok(chat_page(&rows, &request["params"]))
+            } else {
+                Err(
+                    json!({"code": "unknown_method", "message": "this runner only serves its chat"}),
+                )
+            }
+        })
+    }))
+}
+
+fn chat_page(rows: &[Value], params: &Value) -> Value {
+    let ordinal = |row: &Value| row["ordinal"].as_u64().unwrap();
+    let limit = params["limit"].as_u64().unwrap() as usize;
+    let cap = params["max_bytes"].as_u64().unwrap() as usize;
+    let from = params["from_ordinal"].as_u64();
+    let mut page: Vec<&Value> = match from {
+        Some(from) => rows
+            .iter()
+            .filter(|row| ordinal(row) >= from)
+            .take(limit)
+            .collect(),
+        None => rows[rows.len().saturating_sub(limit)..].iter().collect(),
+    };
+    let mut bytes: usize = page.iter().map(|row| row.to_string().len()).sum();
+    while bytes >= cap && page.len() > 1 {
+        let dropped = page.remove(if from.is_none() { 0 } else { page.len() - 1 });
+        bytes -= dropped.to_string().len();
+    }
+    let next = page.last().map(|row| ordinal(row) + 1);
+    let next = next.filter(|next| *next <= ordinal(rows.last().unwrap()));
+    let mut reply = json!({
+        "history_version": 1, "incarnation": "chat", "messages": page,
+        "lineage_state": {"state": "active"},
+    });
+    if let Some(next) = next {
+        reply["next_from_ordinal"] = json!(next);
+    }
+    reply
+}
+
+/// A chat row in which the model calls `bash` once for each id.
+pub fn chat_calls(ordinal: u64, at: i64, ids: &[&str]) -> Value {
+    let calls: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({"type": "tool_call", "tool_name": "bash", "tool_call_id": id,
+                "input": {"command": "make check"}})
+        })
+        .collect();
+    json!({"ordinal": ordinal, "mid": format!("m{ordinal}"), "created_at_ms": at,
+        "message": {"role": "assistant", "content": calls}})
+}
+
+/// A chat row that holds the result of the call `id`.
+pub fn chat_result(ordinal: u64, at: i64, id: &str, output: &str) -> Value {
+    json!({"ordinal": ordinal, "mid": format!("m{ordinal}"), "created_at_ms": at,
+        "message": {"role": "tool", "content": [
+            {"type": "tool_result", "tool_call_id": id, "output": output}]}})
+}
+
+/// `steps` finished steps of one call each, a second between any two rows, the last of
+/// them at `ends_at`. The next free ordinal is `2 * steps + 1`.
+pub fn chat_history(steps: u64, ends_at: i64) -> Vec<Value> {
+    (1..=2 * steps)
+        .map(|ordinal| {
+            let at = ends_at - (2 * steps - ordinal) as i64 * 1_000;
+            let id = format!("old-{}", ordinal.div_ceil(2));
+            if ordinal % 2 == 1 {
+                chat_calls(ordinal, at, &[&id])
+            } else {
+                chat_result(ordinal, at, &id, "done")
+            }
+        })
+        .collect()
+}
+
+/// The params of every `session.read` a scripted runner was asked for.
+pub fn chat_reads(runner: &ScriptedBroca) -> Vec<Value> {
+    let calls = runner.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|(_, _, request)| request["method"] == OP_SESSION_READ)
+        .map(|(_, _, request)| request["params"].clone())
+        .collect()
+}

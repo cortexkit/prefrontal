@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 const MAX_VIEWS: usize = 256;
 const MAX_BYTES: usize = 16 * 1024 * 1024;
-pub(super) const MAX_OBSERVATION_BYTES: usize = 1024 * 1024;
+const MAX_OBSERVATION_BYTES: usize = 1024 * 1024;
 const PROBE_AFTER: Duration = Duration::from_secs(30);
 
 tokio::task_local! { static FRESH: bool; }
@@ -84,8 +84,7 @@ impl<T> Default for Lane<T> {
 struct Cell {
     state: Mutex<StreamState>,
     status: Lane<LlmRunnerStatusSnapshot>,
-    /// The flag says whether the transcript is complete, not an outline.
-    transcript: Lane<(Arc<Vec<CanonicalMessage>>, Option<String>, bool)>,
+    transcript: Lane<(Arc<Vec<CanonicalMessage>>, Option<String>)>,
     liveness: Lane<(String, u128, i64, Arc<Vec<CanonicalMessage>>)>,
     page: Lane<(u64, Arc<LlmRunnerReadPage>)>,
 }
@@ -485,40 +484,20 @@ impl Lease {
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<(Vec<CanonicalMessage>, Option<String>), E>>,
     {
-        self.transcript_or_outline(|| {
-            let future = load();
-            async move { future.await.map(|(messages, gap)| (messages, gap, true)) }
-        })
+        self.read(
+            &self.cell.transcript,
+            || {
+                let future = load();
+                async move {
+                    future
+                        .await
+                        .map(|(messages, gap)| (Arc::new(messages), gap))
+                }
+            },
+            |(_, gap)| gap.is_none(),
+            |(messages, gap)| payload_charge(&(messages.as_ref(), gap)),
+        )
         .await
-    }
-
-    /// The transcript for a reader that an outline is enough for. `load` says
-    /// whether it read everything. An outline isn't kept, because the next reader
-    /// may need what it lacks.
-    pub async fn transcript_or_outline<E, F, Fut>(
-        &self,
-        mut load: F,
-    ) -> Result<((Arc<Vec<CanonicalMessage>>, Option<String>), bool), E>
-    where
-        F: FnMut() -> Fut,
-        Fut: Future<Output = Result<(Vec<CanonicalMessage>, Option<String>, bool), E>>,
-    {
-        let ((messages, gap, _), reused) = self
-            .read(
-                &self.cell.transcript,
-                || {
-                    let future = load();
-                    async move {
-                        future
-                            .await
-                            .map(|(messages, gap, complete)| (Arc::new(messages), gap, complete))
-                    }
-                },
-                |(_, gap, complete)| gap.is_none() && *complete,
-                |(messages, gap, _)| payload_charge(&(messages.as_ref(), gap)),
-            )
-            .await?;
-        Ok(((messages, gap), reused))
     }
 
     /// Event-served watchdog passes may sample transcript evidence on their own

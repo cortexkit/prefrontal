@@ -84,6 +84,61 @@ fn warm_deadline_walks_do_not_decode_or_copy_held_payloads() {
     });
 }
 
+#[test]
+fn planning_shares_pending_rows_for_held_busy_and_claimable_targets() {
+    let f = Fixture::new();
+    adopt_head(&f, "head-b");
+    adopt_head(&f, "head-c");
+    f.store
+        .register_inbox_test_head("native-head", "opencode", "native-session")
+        .unwrap();
+    f.activity("native-head", false, json!({}));
+    let targets = [HEAD, "head-b", "head-c", "native-head"];
+    let mut claimable = Vec::new();
+    for id in targets {
+        for index in 0..5 {
+            let key = format!("{id}-{index}");
+            if id == "head-b" {
+                f.held.0.lock().unwrap().insert(key.clone());
+            }
+            let item = f.insert_to(
+                &InboxTarget::Head(id.into()),
+                Notice::new(&key, Content::text(&key), Attention::Wake),
+                json!({"details": ["source metadata ".repeat(64)]}),
+                false,
+                &[],
+            );
+            if id == HEAD {
+                claimable.push(item);
+            }
+        }
+    }
+    f.store
+        .inbox_dnd_set(&DndLayerKey::MoveHold("head-c".into()), 90_000, 5)
+        .unwrap()
+        .unwrap();
+    let (report, reads) = measure_shared_pass(
+        &f.scheduler(),
+        &SchedulerState::default(),
+        &SessionActivityTracker::default(),
+        10,
+    );
+    assert_eq!((report.claimed, report.sent, report.failures), (1, 1, 0));
+    for item in &claimable {
+        assert_eq!(
+            f.store.inbox_get(item).unwrap().unwrap().state,
+            ItemState::InFlight
+        );
+    }
+    for id in targets {
+        assert!(reads.contains_key(&(format!("head:{id}"), "pending_items")));
+        assert!(
+            !reads.contains_key(&(format!("head:{id}"), "pending_items_owned_copy")),
+            "planning {id} copied its pending items: {reads:?}"
+        );
+    }
+}
+
 struct CommitDuringSelection {
     store: Arc<AlfonsoCoreStore>,
     arrival: Mutex<Option<(Notice, Value)>>,

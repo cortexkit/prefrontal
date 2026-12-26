@@ -241,6 +241,15 @@ impl InboxItem {
         self.family == "user_message" && self.principal == "user"
     }
 
+    /// This pending item as its row reads after `attempt` claimed it. A claim's
+    /// own update changes only these two columns, so the item it loaded earlier
+    /// in the same transaction need not be read and decoded again.
+    pub(super) fn claimed_by(mut self, attempt: &str) -> Self {
+        self.state = ItemState::InFlight;
+        self.attempt_id = Some(attempt.to_owned());
+        self
+    }
+
     /// Whether this item is delivered while do-not-disturb holds its head.
     pub fn passes_dnd(&self) -> bool {
         passes_dnd(&self.family, &self.source, self.dnd_exempt)

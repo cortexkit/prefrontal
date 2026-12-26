@@ -470,10 +470,8 @@ pub(crate) fn record_movement(
     at: i64,
     event: &str,
 ) -> rusqlite::Result<()> {
-    c.execute(
-        include_str!("owned_execution_stall/movement_write.sql"),
-        params![kind, id, at, event, throttled(event)],
-    )?;
+    c.prepare_cached(include_str!("owned_execution_stall/movement_write.sql"))?
+        .execute(params![kind, id, at, event, throttled(event)])?;
     Ok(())
 }
 
@@ -1870,8 +1868,14 @@ impl AlfonsoCoreStore {
         at: i64,
         event: &str,
     ) -> Result<(), CoreStoreError> {
-        if !self.with_read(|c|c.query_row("SELECT ?3>moved_at_ms AND (?4=0 OR ?3-moved_at_ms>=60000) FROM owned_execution_movement WHERE kind=?1 AND execution_id=?2",
-            params![kind,id,at,throttled(event)],|r|r.get::<_,bool>(0)).optional().map(|r|r.unwrap_or(true)))? {return Ok(());}
+        let due = self.with_read(|c| {
+            c.prepare_cached("SELECT ?3>moved_at_ms AND (?4=0 OR ?3-moved_at_ms>=60000) FROM owned_execution_movement WHERE kind=?1 AND execution_id=?2")?
+                .query_row(params![kind, id, at, throttled(event)], |r| r.get::<_, bool>(0))
+                .optional()
+        })?;
+        if due == Some(false) {
+            return Ok(());
+        }
         self.with_conn(|c| record_movement(c, kind, id, at, event))
     }
 

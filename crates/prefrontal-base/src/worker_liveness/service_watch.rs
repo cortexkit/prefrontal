@@ -1748,7 +1748,8 @@ impl WorkService {
             .await
     }
 
-    /// [`Self::observe_worker_stall`]. With `fresh` false, a Broca worker that run events
+    /// [`Self::observe_worker_stall`]. It reads only the end of the worker's chat, from the
+    /// newest assistant message on. With `fresh` false, a Broca worker that run events
     /// demonstrably serve is observed from the last transcript and run step this core
     /// read, up to the configured probe interval while no lifecycle or content event
     /// invalidates the evidence; a pass whose rules trip on that reused
@@ -1973,8 +1974,14 @@ impl WorkService {
             },
             None => (None, false, None),
         };
-        let durable_sighting = sighting
-            .filter(|sighting| now.saturating_sub(sighting.at) >= FIRST_SIGHTING_PERSIST_AFTER_MS);
+        let durable_sighting = if broca && !transcript_known && sighting.is_none() {
+            // Not knowing which call runs is no proof that the timed one ended.
+            state.first_sighting.clone()
+        } else {
+            sighting.filter(|sighting| {
+                now.saturating_sub(sighting.at) >= FIRST_SIGHTING_PERSIST_AFTER_MS
+            })
+        };
         let last_stream_activity_at = messages
             .iter()
             .filter(|message| message.role == "assistant" && !message.is_compaction)
@@ -2070,7 +2077,7 @@ impl WorkService {
             .as_ref()
             .and_then(|c| c.in_flight_tool.as_ref())
             .is_some_and(|tool| !tool.active);
-        let result_seen = messages
+        let result_read = messages
             .iter()
             .filter(|m| !m.is_compaction)
             .flat_map(|m| &m.parts)
@@ -2081,6 +2088,9 @@ impl WorkService {
                 }
                 _ => false,
             });
+        let result_seen =
+            self.stall_watchdog
+                .tool_result_seen(&task_id, run_started_at, result_read);
         let transcript_activity = messages
             .iter()
             .filter(|m| !m.is_compaction && (m.role == "assistant" || m.role == "tool"))

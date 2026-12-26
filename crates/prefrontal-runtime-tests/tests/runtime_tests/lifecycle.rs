@@ -7,6 +7,7 @@ pub(crate) mod task_lifecycle;
 mod task_lifecycle_admission_refusal;
 mod task_lifecycle_broca_run_provider_code;
 mod task_lifecycle_broca_runaway_loop;
+mod task_lifecycle_chat_end;
 mod task_lifecycle_initial_prompt_size;
 mod task_lifecycle_model_refusal_retry;
 mod task_lifecycle_paused_prompt;

@@ -675,19 +675,19 @@ pub(crate) fn write_activity(
     now: i64,
 ) -> rusqlite::Result<()> {
     if let Some(at) = activity {
-        c.execute(
+        c.prepare_cached(
             "INSERT INTO manager_task_run_heartbeat(background_task_id,last_active_status_at,time_updated)
              SELECT background_task_id,?2,?3 FROM manager_task WHERE background_task_id=?1
              ON CONFLICT(background_task_id) DO UPDATE SET last_active_status_at=excluded.last_active_status_at,time_updated=excluded.time_updated
              WHERE last_active_status_at IS NOT excluded.last_active_status_at",
-            params![task, at, now],
-        )?;
+        )?
+        .execute(params![task, at, now])?;
     } else {
-        c.execute(
+        c.prepare_cached(
             "UPDATE manager_task_run_heartbeat SET last_active_status_at=NULL,time_updated=?2
             WHERE background_task_id=?1 AND last_active_status_at IS NOT NULL",
-            params![task, now],
-        )?;
+        )?
+        .execute(params![task, now])?;
     }
     Ok(())
 }
@@ -699,19 +699,19 @@ pub(crate) fn write_control_activity(
     now: i64,
 ) -> rusqlite::Result<()> {
     if let Some(at) = control {
-        c.execute(
+        c.prepare_cached(
             "INSERT INTO manager_task_run_heartbeat(background_task_id,last_control_event_at,time_updated)
              SELECT background_task_id,?2,?3 FROM manager_task WHERE background_task_id=?1
              ON CONFLICT(background_task_id) DO UPDATE SET last_control_event_at=excluded.last_control_event_at,time_updated=excluded.time_updated
              WHERE last_control_event_at IS NOT excluded.last_control_event_at",
-            params![task, at, now],
-        )?;
+        )?
+        .execute(params![task, at, now])?;
     } else {
-        c.execute(
+        c.prepare_cached(
             "UPDATE manager_task_run_heartbeat SET last_control_event_at=NULL,time_updated=?2
              WHERE background_task_id=?1 AND last_control_event_at IS NOT NULL",
-            params![task, now],
-        )?;
+        )?
+        .execute(params![task, now])?;
     }
     Ok(())
 }
@@ -1426,11 +1426,8 @@ fn check_active(
     activity: Option<i64>,
 ) -> rusqlite::Result<ActiveCheck> {
     let state: Option<String> = conn
-        .query_row(
-            "SELECT task_state FROM manager_task WHERE background_task_id=?1",
-            [task],
-            |r| r.get(0),
-        )
+        .prepare_cached("SELECT task_state FROM manager_task WHERE background_task_id=?1")?
+        .query_row([task], |r| r.get(0))
         .optional()?
         .flatten();
     if state.as_deref() != Some("running") {
@@ -1462,7 +1459,9 @@ fn persist_active(
     };
     let run = value.and_then(|v| v["runId"].as_str());
     let at = value.and_then(|v| v["at"].as_i64());
-    let paused: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM manager_task_pause WHERE background_task_id=?1 AND resumed_at IS NULL)", [task], |r| r.get(0))?;
+    let paused: bool = tx
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM manager_task_pause WHERE background_task_id=?1 AND resumed_at IS NULL)")?
+        .query_row([task], |r| r.get(0))?;
     if paused {
         return Ok(false);
     }
@@ -1476,12 +1475,12 @@ fn persist_active(
                 params![task, run, now],
             )?;
     }
-    tx.execute(
-                "INSERT INTO manager_task_run_heartbeat(background_task_id,active_run_id,active_at,time_updated,last_active_status_at) VALUES(?1,?2,?3,?4,?5)
-                 ON CONFLICT(background_task_id) DO UPDATE SET active_run_id=excluded.active_run_id,active_at=excluded.active_at,time_updated=excluded.time_updated,
-                 last_active_status_at=COALESCE(excluded.last_active_status_at,last_active_status_at)",
-                params![task, run, at, now, activity],
-            )?;
+    tx.prepare_cached(
+        "INSERT INTO manager_task_run_heartbeat(background_task_id,active_run_id,active_at,time_updated,last_active_status_at) VALUES(?1,?2,?3,?4,?5)
+         ON CONFLICT(background_task_id) DO UPDATE SET active_run_id=excluded.active_run_id,active_at=excluded.active_at,time_updated=excluded.time_updated,
+         last_active_status_at=COALESCE(excluded.last_active_status_at,last_active_status_at)",
+    )?
+    .execute(params![task, run, at, now, activity])?;
     Ok(true)
 }
 

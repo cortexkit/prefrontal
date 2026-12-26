@@ -370,11 +370,20 @@ pub struct InboxScheduler {
     pub claim_target_calls: Arc<std::sync::atomic::AtomicUsize>,
 }
 
+/// One pending item of a planned target and why it stays. It points into the
+/// list the store read for the whole pass, so notices are not copied per target.
 struct PendingHold {
-    item: InboxItem,
+    items: Arc<Vec<InboxItem>>,
+    index: usize,
     reason: Option<String>,
     clock_sensitive: bool,
     due_at_ms: u64,
+}
+
+impl PendingHold {
+    fn item(&self) -> &InboxItem {
+        &self.items[self.index]
+    }
 }
 
 #[derive(Default)]
@@ -811,7 +820,7 @@ impl InboxScheduler {
                 self.store.inbox_dnd_commit_expiries(now_ms)?;
             }
         }
-        let items = self.store.inbox_pending_items(target)?;
+        let items = self.store.inbox_pending_items_shared(target)?;
         let evidence =
             self.account_continuations(target, &items, record_holds.then_some(now_ms))?;
         let wait = self.store.inbox_account_wait(target)?;
@@ -822,14 +831,16 @@ impl InboxScheduler {
             .as_ref()
             .and_then(|current| current.pending_claimable());
         *holds = items
-            .into_iter()
-            .filter(|item| Self::schedulable(item, current))
-            .map(|item| {
-                let due_at_ms = due_at(&item);
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| Self::schedulable(item, current))
+            .map(|(index, item)| {
+                let due_at_ms = due_at(item);
                 let reason = (i128::from(due_at_ms) > i128::from(now_ms))
                     .then(|| "deliver_after".to_owned());
                 PendingHold {
-                    item,
+                    items: Arc::clone(&items),
+                    index,
                     reason,
                     clock_sensitive: true,
                     due_at_ms,
@@ -855,8 +866,10 @@ impl InboxScheduler {
         }
         if record_holds && self.adapter(kind, &residence.harness).is_none() {
             if kind == TargetKind::Head {
-                let waiting: Vec<String> =
-                    holds.iter().map(|hold| hold.item.item_id.clone()).collect();
+                let waiting: Vec<String> = holds
+                    .iter()
+                    .map(|hold| hold.item().item_id.clone())
+                    .collect();
                 self.store
                     .inbox_note_head_no_adapter(target, residence.epoch, &waiting, now_ms)?;
             }
@@ -886,12 +899,12 @@ impl InboxScheduler {
             self.observer.observe(target, &residence)
         };
         let dnd = self.store.inbox_dnd_active(target)?;
-        let mut candidates = Vec::new();
+        let mut candidates: Vec<&InboxItem> = Vec::new();
         let mut ride_only = Vec::new();
         let mut wake_ready = false;
         let mut ride_ready = false;
         for hold in holds.iter_mut() {
-            let item = &hold.item;
+            let item = &items[hold.index];
             // An item not yet due is never passed. DND holds every head item
             // that doesn't pass it; the claim transaction enforces both again.
             if i128::from(hold.due_at_ms) > i128::from(now_ms) {
@@ -902,7 +915,7 @@ impl InboxScheduler {
                 hold.reason = Some("head_dnd".into());
                 continue;
             }
-            let readiness = self.known_readiness(&item, now_ms, readiness)?;
+            let readiness = self.known_readiness(item, now_ms, readiness)?;
             hold.clock_sensitive =
                 readiness != Readiness::Ready || item.source.get("wake_policy").is_some();
             if readiness.is_not_ready() {
@@ -926,7 +939,7 @@ impl InboxScheduler {
             if item.notice.attention == Attention::Wake && readiness.is_ride_only() {
                 ride_only.push(item.item_id.clone());
             }
-            candidates.push(item.clone());
+            candidates.push(item);
         }
         if runner_head && !wake_ready {
             return Ok(Err(NoClaim::NothingReady));
@@ -937,7 +950,10 @@ impl InboxScheduler {
             let InboxTarget::Worker(task_id) = target else {
                 unreachable!()
             };
-            let since = if candidates.iter().any(is_terminal_result_notice) {
+            let since = if candidates
+                .iter()
+                .any(|item| is_terminal_result_notice(item))
+            {
                 self.store
                     .get_task(task_id)
                     .map_err(|error| InboxError(error.to_string()))?
@@ -960,7 +976,7 @@ impl InboxScheduler {
                 if since.is_none() {
                     return Ok(Err(NoClaim::NotSent));
                 }
-                candidates.retain(is_terminal_result_notice);
+                candidates.retain(|item| is_terminal_result_notice(item));
                 wake_ready = candidates
                     .iter()
                     .any(|item| justifies(item, ClaimTrigger::Wake, dnd, &ride_only));
@@ -976,9 +992,9 @@ impl InboxScheduler {
         // messages bypass activity; notices must not ride on this admission.
         let queued_user_turn = kind == TargetKind::Head
             && residence.harness == "opencode"
-            && candidates.iter().any(InboxItem::is_user_turn);
+            && candidates.iter().any(|item| item.is_user_turn());
         if queued_user_turn {
-            candidates.retain(InboxItem::is_user_turn);
+            candidates.retain(|item| item.is_user_turn());
         }
         // An urgent user mention queues the room notice itself on OpenCode's
         // normal prompt transport. It must not carry unrelated notices past idle.
@@ -989,9 +1005,9 @@ impl InboxScheduler {
             && activity.as_ref().is_some_and(|activity| !activity.idle)
         {
             let mut urgent = Vec::new();
-            for item in &candidates {
+            for &item in &candidates {
                 if self.store.inbox_room_post_interrupts_busy(item)? {
-                    urgent.push(item.clone());
+                    urgent.push(item);
                 }
             }
             urgent_room_turn = urgent.iter().any(|item| {
@@ -1337,7 +1353,7 @@ impl InboxScheduler {
                     // failed members are no longer holds, even in a partial batch.
                     holds.retain(|hold| {
                         !request.members.iter().any(|member| {
-                            member.item_id == hold.item.item_id
+                            member.item_id == hold.item().item_id
                                 && (member.kept || member.render_failed)
                         })
                     });
@@ -1345,15 +1361,17 @@ impl InboxScheduler {
                 }
                 BytesReply::MembershipChanged(remaining) => {
                     holds.retain(|hold| {
-                        !members.iter().any(|item| item.item_id == hold.item.item_id)
-                            || remaining.contains(&hold.item.item_id)
+                        !members
+                            .iter()
+                            .any(|item| item.item_id == hold.item().item_id)
+                            || remaining.contains(&hold.item().item_id)
                     });
                     members.retain(|item| remaining.contains(&item.item_id));
                 }
                 BytesReply::Abandoned => {
                     holds.retain(|hold| {
                         !request.members.iter().any(|member| {
-                            member.item_id == hold.item.item_id && member.render_failed
+                            member.item_id == hold.item().item_id && member.render_failed
                         })
                     });
                     return Ok(DeliveryOutcome::Abandoned);
@@ -1552,7 +1570,7 @@ impl InboxScheduler {
             // committed members, leaving batch-deferred items without another scan.
             if holds
                 .iter()
-                .any(|hold| !Self::schedulable(&hold.item, None))
+                .any(|hold| !Self::schedulable(hold.item(), None))
             {
                 // A newer run can replace the continuation while its bytes
                 // are being rendered. Do not log or time a hold on that row.
@@ -1563,7 +1581,7 @@ impl InboxScheduler {
                 let current = evidence
                     .as_ref()
                     .and_then(|current| current.pending_claimable());
-                holds.retain(|hold| Self::schedulable(&hold.item, current));
+                holds.retain(|hold| Self::schedulable(hold.item(), current));
             }
             for hold in holds {
                 let through = i128::from(now_ms.saturating_add(COALESCE_MS));
@@ -1571,13 +1589,13 @@ impl InboxScheduler {
                 timing.clock_sensitive |= hold.clock_sensitive
                     || (due > i128::from(now_ms) && due <= through)
                     || hold
-                        .item
+                        .item()
                         .notice
                         .expires_at_ms
                         .is_some_and(|at| i128::from(at) <= through);
-                pending_ids.insert(hold.item.item_id.clone());
+                pending_ids.insert(hold.item().item_id.clone());
                 hold_logs.log_item(
-                    &hold.item,
+                    hold.item(),
                     hold.reason.as_deref().unwrap_or(&pending_reason),
                 );
             }

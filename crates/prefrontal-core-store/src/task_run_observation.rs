@@ -252,14 +252,15 @@ pub(crate) fn replace_observations(
     raw: &str,
     now: i64,
 ) -> rusqlite::Result<bool> {
-    Ok(c.execute(
-            "INSERT INTO manager_task_run_heartbeat(background_task_id,run_observation_json,time_updated)
-             SELECT background_task_id,?2,?3 FROM manager_task WHERE background_task_id=?1
-             ON CONFLICT(background_task_id) DO UPDATE SET
-              run_observation_json=excluded.run_observation_json,time_updated=excluded.time_updated
-             WHERE run_observation_json IS NOT excluded.run_observation_json",
-            params![task, raw, now],
-        )? != 0)
+    Ok(c.prepare_cached(
+        "INSERT INTO manager_task_run_heartbeat(background_task_id,run_observation_json,time_updated)
+         SELECT background_task_id,?2,?3 FROM manager_task WHERE background_task_id=?1
+         ON CONFLICT(background_task_id) DO UPDATE SET
+          run_observation_json=excluded.run_observation_json,time_updated=excluded.time_updated
+         WHERE run_observation_json IS NOT excluded.run_observation_json",
+    )?
+    .execute(params![task, raw, now])?
+        != 0)
 }
 
 enum MasonBookkeeping {

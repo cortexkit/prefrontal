@@ -699,8 +699,9 @@ fn blocked_inner(
     if super::runner_head_refusals::head_blocked(c, item, now)? {
         return Ok(true);
     }
-    let refusal = c.query_row(
+    let refusal = c.prepare_cached(
         "SELECT code,residence_epoch FROM inbox_target_refusal WHERE item_id=?1 AND permanent=1",
+    )?.query_row(
         [item],
         |r| Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?)),
     ).optional()?;
@@ -720,21 +721,20 @@ fn blocked_inner(
         }
     }
     let block = c
-        .query_row(
+        .prepare_cached(
             "SELECT kind,boot_id,activity_seq,residence_epoch,capabilities_json,retry_at_ms
         FROM inbox_claim_block WHERE item_id=?1",
-            [item],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, Option<String>>(1)?,
-                    r.get::<_, Option<i64>>(2)?,
-                    r.get::<_, Option<i64>>(3)?,
-                    r.get::<_, Option<String>>(4)?,
-                    r.get::<_, Option<i64>>(5)?,
-                ))
-            },
-        )
+        )?
+        .query_row([item], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, Option<i64>>(5)?,
+            ))
+        })
         .optional()?;
     let Some((kind, boot, seq, old_epoch, caps, retry)) = block else {
         return Ok(false);
@@ -1047,8 +1047,8 @@ fn select_claim(
         )? {
             continue;
         }
-        let released: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM inbox_release_member m JOIN inbox_release r USING(release_id)
-            WHERE m.item_id=?1 AND r.state IN ('pending','in_flight'))", [id], |r| r.get(0))?;
+        let released: bool = c.prepare_cached("SELECT EXISTS(SELECT 1 FROM inbox_release_member m JOIN inbox_release r USING(release_id)
+            WHERE m.item_id=?1 AND r.state IN ('pending','in_flight'))")?.query_row([id], |r| r.get(0))?;
         if released || !fold::has_free(c, &item)? {
             continue;
         }
@@ -1340,14 +1340,14 @@ impl AlfonsoCoreStore {
             }
             let mut folds = Vec::new();
             let mut claimed = Vec::new();
-            for (ordinal, item) in items.iter().enumerate() {
-                let changed = tx.execute("UPDATE inbox_item SET state='in_flight',attempt_id=?2 WHERE item_id=?1 AND state='pending'", params![item.item_id, id])?;
+            for (ordinal, item) in items.into_iter().enumerate() {
+                let changed = tx.prepare_cached("UPDATE inbox_item SET state='in_flight',attempt_id=?2 WHERE item_id=?1 AND state='pending'")?.execute(params![item.item_id, id])?;
                 if changed == 0 { continue; }
-                let snapshot = fold::reserve(&tx, item, &id)?;
-                tx.execute("INSERT INTO inbox_attempt_member(attempt_id,item_id,ordinal,fold_snapshot_json) VALUES(?1,?2,?3,?4)",
+                let snapshot = fold::reserve(&tx, &item, &id)?;
+                tx.prepare_cached("INSERT INTO inbox_attempt_member(attempt_id,item_id,ordinal,fold_snapshot_json) VALUES(?1,?2,?3,?4)")?.execute(
                     params![id, item.item_id, ordinal as i64, snapshot.as_ref().map(encode).transpose()?])?;
                 if let Some(snapshot) = snapshot { folds.push(snapshot); }
-                claimed.push(load_item(&tx, &item.item_id)?.expect("claimed item exists"));
+                claimed.push(item.claimed_by(&id));
             }
             let attempt = attempt::get_attempt(&tx, &id)?.expect("created attempt exists");
             tx.commit()?;

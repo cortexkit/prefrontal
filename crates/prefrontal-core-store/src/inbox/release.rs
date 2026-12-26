@@ -1018,7 +1018,7 @@ fn claim_tx(
     }
     let mut folds = Vec::new();
     let mut claimed = Vec::new();
-    for (ordinal, item) in ordered.iter().enumerate() {
+    for (ordinal, item) in ordered.into_iter().enumerate() {
         let moved = tx.execute(
             "UPDATE inbox_item SET state='in_flight',attempt_id=?2 WHERE item_id=?1 AND state='pending'",
             params![item.item_id, id],
@@ -1026,13 +1026,13 @@ fn claim_tx(
         if moved == 0 {
             continue;
         }
-        let snapshot = fold::reserve(tx, item, &id)?;
+        let snapshot = fold::reserve(tx, &item, &id)?;
         tx.execute(
             "INSERT INTO inbox_attempt_member(attempt_id,item_id,ordinal,fold_snapshot_json) VALUES(?1,?2,?3,?4)",
             params![id, item.item_id, ordinal as i64, snapshot.as_ref().map(encode).transpose()?],
         )?;
         folds.extend(snapshot);
-        claimed.push(load_item(tx, &item.item_id)?.expect("claimed member exists"));
+        claimed.push(item.claimed_by(&id));
     }
     let attempt = attempt::get_attempt(tx, &id)?.expect("created release attempt exists");
     Ok(ReleaseClaimReply::Claimed(ClaimedInbox {

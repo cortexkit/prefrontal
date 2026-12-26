@@ -2893,12 +2893,23 @@ impl WorkService {
             crate::bus::broca_run_events::read_caller().unwrap_or("liveness_other"),
             async {
                 let purpose = crate::bus::broca_run_events::read_caller();
-                if matches!(purpose, Some("delivery_review" | "stall_ladder")) {
+                if purpose == Some("stall_ladder") {
                     consumer
                         .observed_transcript(&project_root, session_id)
                         .await
+                } else if purpose == Some("delivery_review") {
+                    // The caller asks whether the session did anything since the run began.
+                    consumer
+                        .read_newest(&project_root, session_id)
+                        .await
+                        .map(|messages| (Arc::new(messages), None, false))
                 } else if purpose == Some("watchdog") {
-                    consumer.observed_outline(&project_root, session_id).await
+                    // The stall watch looks at every running worker once a minute and
+                    // uses nothing older than the newest step.
+                    consumer
+                        .read_newest_step(&project_root, session_id)
+                        .await
+                        .map(|(messages, gap)| (Arc::new(messages), gap, false))
                 } else {
                     crate::llm_runner_consumer::observation::fresh(
                         consumer.read_with_diagnostics(&project_root, session_id),
