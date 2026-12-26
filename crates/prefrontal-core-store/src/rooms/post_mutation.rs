@@ -2,6 +2,8 @@ use super::*;
 use crate::room_hub::{pending, HubRoomPayload, HubWriteReply, HubWriteState, RoomPostAdmission};
 use prefrontal_core::attestation::VerifiedWords;
 
+mod shared_time;
+
 pub(super) struct PostCommitSnapshot {
     pub(super) snapshot: RoomSnapshot,
     pub(super) departed: BTreeSet<String>,
@@ -133,6 +135,9 @@ impl AlfonsoCoreStore {
                     }
                 }
                 crate::runner_head::check_probe_room_post(tx, room_id).map_err(sql_room_error)?;
+                let author = load_member(tx, room_id, caller)?
+                    .map_or_else(|| caller.clone(), |member| member.identity);
+                let at = shared_time::shared_post_time(tx, room_id, &author, now)?;
                 // Some room seats name a session instead of an agent ID.
                 // Keep that identity in the event and save the locally
                 // resolved agent ID only for a later notice.
@@ -142,8 +147,7 @@ impl AlfonsoCoreStore {
                     (None, Some(_)) => None,
                 };
                 let payload = HubRoomPayload::Post {
-                    author: load_member(tx, room_id, caller)?
-                        .map_or_else(|| caller.clone(), |member| member.identity),
+                    author,
                     author_agent_id,
                     input: input.clone(),
                     operator: operator.cloned(),
@@ -154,7 +158,7 @@ impl AlfonsoCoreStore {
                     via_flow: None,
                 };
                 let event_id =
-                    pending::reserve(tx, room_id, origin, now, payload, mode == "seeding")?;
+                    pending::reserve(tx, room_id, origin, at, payload, mode == "seeding")?;
                 let target = post_target(room_id, &fingerprint);
                 pending::tag_visible(tx, room_id, &event_id, &caller_key, &target)?;
                 if let Some(sender) = notice_sender {

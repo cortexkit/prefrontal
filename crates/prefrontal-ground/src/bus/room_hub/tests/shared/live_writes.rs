@@ -4,6 +4,7 @@ mod board_proposals;
 use cortexkit_role_agent_inbox::post::Attention;
 use prefrontal_core::rooms::{
     EnterRoomInput, JoinPolicy, RoomEventKind, RoomMemberRole, RoomRsvp, RoomState, RoomStore,
+    RoomStoreErrorCode,
 };
 use prefrontal_core_store::room_hub::{
     HubWakeResidence, HubWakeScan, HubWriteReply, HubWriteState,
@@ -497,6 +498,85 @@ async fn queued_create_post_and_state_echoes_share_one_order_and_durable_outcome
 }
 
 #[tokio::test]
+async fn a_channel_burst_is_dated_so_that_every_computer_accepts_it() {
+    use HubIntake::Applied;
+
+    let dir = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+    let a_db = Database::new(&dir, "writer");
+    let b_db = Database::new(&dir, "replica");
+    let a = a_db.open(BOX);
+    let b = b_db.open(REPLICA);
+    let fleet = Fleet::new();
+    let room = "rm_channel_burst";
+    let author = chair();
+    let participant = RoomIdentity::new("opencode", "participant");
+    bind_agent(&a_db, REMOVED, &participant, BOX);
+    create(&a, room, vec![invite(participant.clone(), Some(REMOVED))]);
+    settle(&fleet, &a, &a, &b).await;
+    state(
+        &a,
+        room,
+        HubRoomCommand::Enter {
+            caller: participant.clone(),
+            input: enter_at(3_000),
+        },
+        3_000,
+    );
+    settle(&fleet, &a, &a, &b).await;
+
+    let start = 200_000;
+    let send = |store: &AlfonsoCoreStore, member: &RoomIdentity, text: &str, at| {
+        store.admit_room_post(room, member, &post_input(text, at), false, None, &[])
+    };
+    let assert_limited = |at: i64, retry_after: i64| {
+        let refused = send(&a, &author, "one too many", at).unwrap_err().error;
+        assert_eq!(refused.code, RoomStoreErrorCode::RateLimited);
+        assert_eq!(refused.retry_after_ms, Some(retry_after));
+    };
+    // None of these has come back from the hub when the next one is written.
+    for n in 1..=8 {
+        pending_id(send(&a, &author, &format!("answer {n}"), start).unwrap());
+    }
+    assert_limited(start, 2_000);
+    assert_limited(start + 1_999, 1);
+    pending_id(send(&a, &participant, "another author", start).unwrap());
+    pending_id(send(&a, &author, "answer 9", start + 2_000).unwrap());
+
+    while fleet.publish(&a).await.unwrap() {}
+    for store in [&a, &b] {
+        assert_eq!(fleet.receive_new(store).await, [Applied; 10]);
+    }
+    assert_parity(&a, &b, &a_db, &b_db, room);
+    // The rule on arrival refuses two posts of one author that are less than
+    // two seconds apart, so the times are what makes them pass it.
+    let times = |member: &RoomIdentity| -> Vec<i64> {
+        transcript(&b, room)
+            .into_iter()
+            .filter(|event| {
+                event.kind == RoomEventKind::Post
+                    && event.author.as_member_key().as_ref() == Some(member)
+            })
+            .map(|event| event.created_at)
+            .collect()
+    };
+    let expected: Vec<i64> = (0..9).map(|n| start + n * 2_000).collect();
+    assert_eq!(times(&author), expected);
+    assert_eq!(times(&participant), [start]);
+
+    // Posts that have arrived count as well.
+    assert_limited(start + 2_000, 2_000);
+    pending_id(send(&a, &author, "answer 10", start + 4_000).unwrap());
+
+    // The person's other computer can have a clock that runs an hour ahead.
+    // Its post must not keep the author from posting here until then.
+    let hour = 3_600_000;
+    pending_id(send(&b, &author, "from the other computer", start + hour).unwrap());
+    while fleet.publish(&b).await.unwrap() {}
+    assert_eq!(fleet.receive_new(&a).await, [Applied]);
+    pending_id(send(&a, &author, "answer 11", start + 30_000).unwrap());
+}
+
+#[tokio::test]
 async fn channel_backlog_and_bursts_use_enqueue_time_on_each_replica() {
     use HubIntake::{Applied, Rejected};
 
@@ -541,12 +621,26 @@ async fn channel_backlog_and_bursts_use_enqueue_time_on_each_replica() {
 
     let start = 200_000;
     let end = start + 3_600_000;
-    let enqueue = |store: &AlfonsoCoreStore, member, text, at| {
-        pending_id(
+    // A version that doesn't keep an author's posts apart dates each one when it is
+    // written. Its records must be judged alike on every computer.
+    let enqueue = |store: &AlfonsoCoreStore, db: &Database, member, text, at| {
+        let id = pending_id(
             store
                 .admit_room_post(room, member, &post_input(text, at), false, None, &[])
                 .unwrap(),
-        )
+        );
+        for waiting in ["room_hub_pending", "bus_outbox"] {
+            db.sql
+                .execute(
+                    &format!(
+                        "UPDATE {waiting} SET payload_json=json_set(payload_json,'$.created_at',?1)
+                         WHERE json_extract(payload_json,'$.event_id')=?2"
+                    ),
+                    params![at, id],
+                )
+                .unwrap();
+        }
+        id
     };
     let backlog = [
         (&author, "first delayed post", start, Applied),
@@ -565,7 +659,7 @@ async fn channel_backlog_and_bursts_use_enqueue_time_on_each_replica() {
     ];
     let mut expected_rejections = Vec::new();
     for (member, text, at, expected) in backlog {
-        let id = enqueue(&a, member, text, at);
+        let id = enqueue(&a, &a_db, member, text, at);
         if expected == Rejected {
             expected_rejections.push((id, "rate_limited".to_owned()));
         }
@@ -575,11 +669,12 @@ async fn channel_backlog_and_bursts_use_enqueue_time_on_each_replica() {
     // The nearest post to the last queued entry isn't the last one in hub order.
     enqueue(
         &b,
+        &b_db,
         &author,
         "arrives before the nearby earlier post",
         end + 4_000,
     );
-    enqueue(&b, &author, "written much later", end + 7_200_000);
+    enqueue(&b, &b_db, &author, "written much later", end + 7_200_000);
     let flush_at = end + 7_201_000;
     for (sender, expected) in [
         (&b, vec![Applied, Applied]),

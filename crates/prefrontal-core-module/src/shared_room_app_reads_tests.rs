@@ -441,7 +441,9 @@ fn rooms_dismiss_rejected_manifest_advertises_one_mutation() {
 }
 
 pub(crate) async fn room_dismiss_rejected_samples(on_desktop: bool) -> Vec<(&'static str, Value)> {
-    use crate::room_hub_test_support::{attach, duplicate_create_chair, echo_at_with};
+    use crate::room_hub_test_support::{
+        attach, date_waiting_post, duplicate_create_chair, echo_at_with,
+    };
 
     const DISMISS: &str = "rooms.dismiss_rejected";
     const POST: &str = "dismiss-post";
@@ -505,6 +507,7 @@ pub(crate) async fn room_dismiss_rejected_samples(on_desktop: bool) -> Vec<(&'st
             .unwrap(),
         json!({"dismissed": false})
     );
+    date_waiting_post(&db, AT);
     assert_eq!(echo_at_with(store, &db, AT, |_| {}), HubIntake::Rejected);
 
     let create = json!({"title": "Refused create", "sendId": CREATE});
@@ -967,8 +970,9 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
     );
     vector(WatchOp::RoomList, "shared-room-after-mark-read", &after);
 
-    // A second operator post at the same time as the first is refused at
-    // apply. Its rejection is local to the sending store, not to one device.
+    // A second operator post at the same time as the first, as an older version
+    // wrote it, is refused at apply. Its rejection is local to the sending store,
+    // not to one device.
     let cursor = json!({"roomId": ROOM, "sinceSeq": a_head + 1});
     let posts_watch = b.send(phone, "rooms.posts_watch", cursor.clone()).await;
     let rejected = b_store
@@ -996,6 +1000,10 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
     let sending_notice = b.next(phone, posts_watch).await.notice();
     assert_eq!(sending_notice["pending"][0]["state"], "sending");
     assert_eq!(sending_notice["events"], json!([]));
+    crate::room_hub_test_support::date_waiting_post(
+        &b.root.join("store.sqlite"),
+        a_events[1]["createdAt"].as_i64().unwrap(),
+    );
     hub.send(b_store).await;
     assert_eq!(hub.catch_up(a_store).await, [HubIntake::Rejected]);
     assert_eq!(hub.catch_up(b_store).await, [HubIntake::Rejected]);
