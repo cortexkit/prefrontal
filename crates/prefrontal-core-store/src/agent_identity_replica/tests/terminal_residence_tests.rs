@@ -258,3 +258,132 @@ fn fed_handoff_ignores_a_stale_claim_for_a_terminal_agent() {
         SendOutcome::Changed
     );
 }
+
+#[test]
+fn an_ended_agents_unstarted_import_chat_is_queued_for_release() {
+    let root = if cfg!(windows) {
+        r"C:\project"
+    } else {
+        "/project"
+    };
+    let (_dir, store) = store();
+    let mut staged = agent("agent_00000011", "Staged");
+    let mut same_as_residence = agent("agent_00000012", "Residence");
+    let mut shared = agent("agent_00000013", "Shared");
+    let live_user = agent("agent_00000014", "LiveUser");
+    let mut no_session = agent("agent_00000015", "NoSession");
+    let folder_only = || AgentResidence {
+        machine_id: "machine-test".into(),
+        harness: ResidenceHarness::Pi,
+        address_json: json!({"project_root": root}).to_string(),
+        epoch: 1,
+        state: ResidenceState::Live,
+    };
+    let mut initial = snapshot(
+        vec![
+            staged.clone(),
+            same_as_residence.clone(),
+            shared.clone(),
+            live_user.clone(),
+            no_session.clone(),
+        ],
+        vec![],
+    );
+    let epoch = activate(&store, &initial);
+    for (id, residence) in [
+        (&staged.agent_id, folder_only()),
+        (
+            &same_as_residence.agent_id,
+            runner_residence(ResidenceHarness::OpenCode2, "ses_both", Some(root)),
+        ),
+        (&shared.agent_id, folder_only()),
+        (
+            &live_user.agent_id,
+            runner_residence(ResidenceHarness::OpenCode2, "ses_used_live", Some(root)),
+        ),
+        (&no_session.agent_id, folder_only()),
+    ] {
+        store
+            .bind_agent_first_residence(id, &residence, None, 40)
+            .unwrap();
+    }
+
+    let binding = |harness: &str, session: Option<&str>| {
+        json!({
+            "runner_module": "thalamus-harness",
+            "harness": harness,
+            "native_session": session,
+            "project_root": root,
+            "model": {"provider": "p", "model": "m"},
+            "plan": null,
+            "plan_identity": "plan-1",
+            "host_started_at_ms": null,
+            "adopted_at_ms": null,
+        })
+        .to_string()
+    };
+    let staged_rows = [
+        (&staged.agent_id, binding("pi", Some("ses_staged"))),
+        (
+            &same_as_residence.agent_id,
+            binding("opencode2", Some("ses_both")),
+        ),
+        (
+            &shared.agent_id,
+            binding("opencode2", Some("ses_used_live")),
+        ),
+        (&no_session.agent_id, binding("pi", None)),
+    ];
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "INSERT INTO import_run (import_id, request_key, body_digest, frozen_projects_json, state, started_at_ms)
+                 VALUES ('import-terminal', 'key-import-terminal', 'digest', '[]', 'stopped', 10)",
+                [],
+            )?;
+            for (ordinal, (agent_id, binding_json)) in staged_rows.iter().enumerate() {
+                c.execute(
+                    "INSERT INTO import_run_row
+                       (import_id, ordinal, row_id, project_id, step, state, role, chat_harness, chat_session, agent_id, binding_json)
+                     VALUES ('import-terminal', ?1, ?2, 'project-1', 'install', 'running', 'head', 'pi', ?2, ?2, ?3)",
+                    rusqlite::params![ordinal as i64, agent_id, binding_json],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    for person in [
+        &mut staged,
+        &mut same_as_residence,
+        &mut shared,
+        &mut no_session,
+    ] {
+        person.status = "retired".into();
+        person.terminal_at_ms = Some(80);
+    }
+    initial.agents = vec![staged, same_as_residence, shared, live_user, no_session];
+    initial.generation += 1;
+    store
+        .replace_agent_identity_snapshot(&initial, epoch, 82)
+        .unwrap();
+    let mut again = initial.clone();
+    again.generation += 1;
+    store
+        .replace_agent_identity_snapshot(&again, epoch, 83)
+        .unwrap();
+
+    let releases = store.list_runner_session_releases().unwrap();
+    assert_eq!(releases.len(), 2, "{releases:?}");
+    let staged_release = releases
+        .iter()
+        .find(|r| r.session_id == "ses_staged")
+        .expect("the staged import chat is queued for release");
+    assert_eq!(staged_release.project_root, root);
+    assert_eq!(staged_release.reason, reason::AGENT_TERMINAL);
+    assert_eq!(staged_release.placement.module, "thalamus-harness");
+    assert_eq!(staged_release.placement.harness, "pi");
+    assert!(staged_release.run_id.is_empty());
+    assert!(releases.iter().any(|r| r.session_id == "ses_both"));
+    assert_eq!(store.due_runner_session_releases(100, 10).unwrap().len(), 2);
+}

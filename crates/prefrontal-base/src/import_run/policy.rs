@@ -36,12 +36,17 @@ pub(super) fn disposition(call: Option<&str>, code: &str) -> Disposition {
             Final
         };
     }
+    // `already_installed` is not listed as final below: the runner refuses
+    // `install` because it still holds the earlier copy of this source chat.
+    // That copy is released once its Fonso ends, and a retry then installs for
+    // the Fonso this row already created (`failure` keeps the install's key for
+    // a prepared chat, and the driver prepares again if the old snapshot was
+    // discarded on stop).
     if matches!(
         code,
         "unresolved_workspace"
             | "invalid_supervisor"
             | "invalid_params"
-            | "already_installed"
             | "unsupported"
             | "prepare_mismatch"
             | "not_found"

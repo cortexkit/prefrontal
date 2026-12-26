@@ -1211,7 +1211,14 @@ impl WorkService {
                 if !release {
                     return Some(Ok(CleanupOutcome::Cancelled));
                 }
-                if consumer.session_retention_declared().await != Some(true) {
+                // A former head's release frees the chat itself (including an
+                // imported copy on Thalamus), not a worker retention policy, and
+                // Pi on Thalamus doesn't declare `session_retention`. Send it
+                // even without that group; a runner that serves no
+                // `session.release` refuses it and the intent backs off.
+                if target != ReleaseTarget::FormerHead
+                    && consumer.session_retention_declared().await != Some(true)
+                {
                     return None;
                 }
                 if target == ReleaseTarget::FormerHead {

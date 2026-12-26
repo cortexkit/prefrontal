@@ -10,7 +10,10 @@
 //! An abandoned, published switch source is already frozen and can skip cancellation.
 //! The runner answers
 //! `pending` (it deletes once the active run ends, on its own), `deleted` or
-//! `absent`; each means core is done. Failed calls retry with backoff. If the
+//! `absent`; each means core is done. Thalamus also answers `released` when it
+//! deleted an imported copy and its claim on the source chat on this call (and
+//! `absent` when that copy was already gone); it too means core is done. Failed
+//! calls retry with backoff. If the
 //! runner says core isn't the owner, ordinary release intents stop, but an
 //! abandoned switch source keeps its cleanup obligation. A refused conditional
 //! release (`revision_changed` or `run_active`) stops every intent: the runner
@@ -375,6 +378,15 @@ where
             )) => {
                 let state: String = state.into();
                 if settle(&state, None).unwrap_or(false) {
+                    pass.released += 1;
+                }
+                continue;
+            }
+            // Releasing an imported copy is finished when Thalamus dropped the
+            // copy and its claim on the source; its `released` is not a
+            // session_retention state, so it arrives as `Unknown`.
+            Ok(CleanupOutcome::Released(ReleaseState::Unknown(text))) if text == "released" => {
+                if settle("released", None).unwrap_or(false) {
                     pass.released += 1;
                 }
                 continue;

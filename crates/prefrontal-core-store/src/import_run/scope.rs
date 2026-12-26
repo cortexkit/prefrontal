@@ -9,6 +9,36 @@ pub(super) fn staged_address(row: &ImportRow) -> Option<(&str, &str)> {
         .and_then(|b| Some((b.harness.as_str(), b.native_session.as_deref()?)))
 }
 
+/// A chat installed on a runner by an import that hasn't committed its record
+/// yet. Until record commits, the runner's binding and the agent's residence
+/// session aren't written for it, so only the row's binding names it.
+pub(crate) struct StagedImportChat {
+    pub runner: String,
+    pub harness: String,
+    pub session: String,
+    pub project_root: String,
+}
+
+pub(crate) fn staged_import_chat(
+    c: &Connection,
+    agent_id: &str,
+) -> rusqlite::Result<Option<StagedImportChat>> {
+    let row = c
+        .prepare_cached("SELECT * FROM import_run_row WHERE agent_id=?1")?
+        .query_row([agent_id], read_row)
+        .optional()?;
+    Ok(row.and_then(|row| {
+        let (harness, session) = staged_address(&row)?;
+        let binding = row.binding.as_ref()?;
+        Some(StagedImportChat {
+            runner: binding.runner_module.clone(),
+            harness: harness.to_owned(),
+            session: session.to_owned(),
+            project_root: binding.project_root.clone(),
+        })
+    }))
+}
+
 /// Before record commits, the import's staged session is the head's scope.
 /// After it, the live runner binding supplies the scope only while the head's
 /// residence names no session; the record step names the binding's session

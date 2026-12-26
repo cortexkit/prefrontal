@@ -1026,3 +1026,115 @@ fn import_row_converting_persists_with_the_row_and_clears() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_chat_is_claimed_until_its_imported_agent_ends_and_its_old_row_is_not_retried() {
+    let s = store();
+    let mut first = request("first", "project-1", "retired-chat");
+    first.projects[0].hires = vec![
+        pick("live", "live-chat"),
+        pick("archived", "archived-chat"),
+        pick("moved", "moved-chat"),
+    ];
+    s.start_import_run(&first).unwrap().unwrap();
+
+    add_agent_on(&s, "agent_retired", "pi", json!({"session":"folder-res"}));
+    add_agent_on(&s, "agent_live", "pi", json!({"session":"live-res"}));
+    add_agent_on(
+        &s,
+        "agent_archived",
+        "pi",
+        json!({"session":"archived-res"}),
+    );
+    add_agent_on(&s, "agent_moved", "pi", json!({"session":"moved-res"}));
+
+    update(&s, "first", "knowledge", |r| r.state = ImportRowState::Done);
+    update(&s, "first", "head", |r| {
+        created(r, "agent_retired");
+        r.step = ImportStep::Install;
+        fail(r, true);
+    });
+    for (row_id, agent_id) in [
+        ("live", "agent_live"),
+        ("archived", "agent_archived"),
+        ("moved", "agent_moved"),
+    ] {
+        update(&s, "first", row_id, |r| {
+            created(r, agent_id);
+            r.state = ImportRowState::Done;
+        });
+    }
+    finish(&s, "first");
+
+    let preflight = |session: &str| {
+        let chat = ImportChat {
+            harness: "opencode2".into(),
+            session: session.into(),
+        };
+        s.preflight_import_start(&format!("key-{session}"), "digest", &[], &[&chat])
+            .unwrap()
+    };
+    // While the Fonso lives, even a row that failed after creation holds the chat.
+    assert_eq!(
+        preflight("retired-chat").unwrap_err().code,
+        "chat_already_imported"
+    );
+
+    s.with_board_write_for_test(|c| {
+        // Ended (retired): terminal_reason set and local residence cleared, as at end.
+        c.execute(
+            "UPDATE agent SET terminal_reason='deleted', terminal_at_ms=30, residence_machine_id=NULL
+             WHERE agent_id='agent_retired'",
+            [],
+        )?;
+        // Archived: still live, without a local residence.
+        c.execute(
+            "UPDATE agent SET residence_machine_id=NULL WHERE agent_id='agent_archived'",
+            [],
+        )?;
+        // Moved away: still live, residing on another computer.
+        c.execute(
+            "INSERT INTO machine_binding(machine_id,binding_kind,pairing_state)
+             VALUES ('machine-away','remote','paired')",
+            [],
+        )?;
+        c.execute(
+            "UPDATE agent SET residence_machine_id='machine-away' WHERE agent_id='agent_moved'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+
+    assert_eq!(preflight("retired-chat"), Ok(None));
+    for (session, agent_id) in [
+        ("live-chat", "agent_live"),
+        ("archived-chat", "agent_archived"),
+        ("moved-chat", "agent_moved"),
+    ] {
+        let refusal = preflight(session).unwrap_err();
+        assert_eq!(refusal.code, "chat_already_imported");
+        assert_eq!(refusal.detail["agentId"], agent_id);
+    }
+
+    // Try again on the ended Fonso's own row is still refused, even though its
+    // stored failure is retryable and no other import holds the chat now.
+    let old = row(&s, "first", "head");
+    let mut next = old.clone();
+    next.state = ImportRowState::Pending;
+    next.failure = None;
+    assert_eq!(
+        s.retry_import_row(&old, &next, 40).unwrap(),
+        ImportAdvance::Refused(ImportRefusal {
+            code: "row_not_retryable",
+            detail: json!(null),
+        })
+    );
+    assert_eq!(row(&s, "first", "head").state, ImportRowState::Failed);
+
+    assert_eq!(
+        s.start_import_run(&request("second", "project-2", "retired-chat"))
+            .unwrap(),
+        Ok("second".into())
+    );
+}

@@ -230,6 +230,17 @@ impl AlfonsoCoreStore {
                 if let Some(refusal) = start::in_progress(&tx, Some(&current.import_id))? {
                     return Ok(ImportAdvance::Refused(refusal));
                 }
+                // Retrying a row continues on its own Fonso. Once that Fonso has
+                // ended nothing can continue on it; the chat's claim is already
+                // free for a new import, which creates a new Fonso.
+                if let Some(agent) = current.agent_id.as_deref() {
+                    if crate::runner_history_release::chat_has_ended(&tx, agent)? {
+                        return Ok(ImportAdvance::Refused(ImportRefusal {
+                            code: "row_not_retryable",
+                            detail: Value::Null,
+                        }));
+                    }
+                }
                 if let Some(chat) = current.chat.as_ref().filter(|_| current.is_initial_preflight()) {
                     if let Some(refusal) = start::chat_claim(&tx, chat, Some(&current.import_id), &[])? {
                         return Ok(ImportAdvance::Refused(refusal));

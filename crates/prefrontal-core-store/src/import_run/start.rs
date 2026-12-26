@@ -102,6 +102,9 @@ pub(super) fn chat_claim(
 
 /// Who holds a project's head or a chat. The caller brings `taking_over` over, so rows
 /// that wait for a failed one of those don't count: `release_waiting` ends them.
+/// Nor does a row whose Fonso has ended: nobody can go on with that Fonso, so its
+/// source chat may be imported into a new one. A living Fonso keeps its chat,
+/// also while archived or moved to another computer.
 fn claim(
     c: &Connection,
     claim: Claim<'_>,
@@ -124,9 +127,8 @@ fn claim(
     // an uncreated chat also leaves it available to import in a new run.
     // Other rows are held unless a final failure in their chain stops them, or
     // the caller takes over the failed chat that they wait for.
-    c.query_row(
-        &format!(
-            "SELECT r.import_id, r.row_id, r.agent_id FROM import_run_row r WHERE {pick}
+    let mut statement = c.prepare(&format!(
+        "SELECT r.import_id, r.row_id, r.agent_id FROM import_run_row r WHERE {pick}
            AND r.import_id IS NOT ?3
            AND NOT (r.agent_id IS NULL AND r.state='failed' AND r.step IN ('check','prepare'))
           AND (r.agent_id IS NOT NULL OR r.state='done' OR NOT EXISTS (
@@ -144,12 +146,24 @@ fn claim(
                   WHERE json_extract(t.value,'$.harness')=w.chat_harness
                     AND json_extract(t.value,'$.session')=w.chat_session)))
           ))
-          ORDER BY r.import_id, r.ordinal LIMIT 1"
-        ),
-        params![first, second, except, encode_json(&taking_over)?],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )
-    .optional()
+          ORDER BY r.import_id, r.ordinal"
+    ))?;
+    let candidates = statement
+        .query_map(
+            params![first, second, except, encode_json(&taking_over)?],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<ClaimHolder>>>()?;
+    for (import_id, row_id, agent_id) in candidates {
+        let agent_ended = match agent_id.as_deref() {
+            Some(agent) => crate::runner_history_release::chat_has_ended(c, agent)?,
+            None => false,
+        };
+        if !agent_ended {
+            return Ok(Some((import_id, row_id, agent_id)));
+        }
+    }
+    Ok(None)
 }
 
 /// End the rows of other imports that wait for one of `chats`, which `import_id`

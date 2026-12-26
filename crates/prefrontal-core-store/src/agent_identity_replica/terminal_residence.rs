@@ -25,6 +25,10 @@ pub(super) fn end(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusq
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
         })
         .optional()?;
+    let residence_session = local.as_ref().and_then(|(harness, address)| {
+        crate::residence_session::address_session_text(address)
+            .map(|session| (harness.clone(), session))
+    });
     let current = match local {
         Some((harness, address)) => {
             crate::residence_session::address_session_text(&address).map(|session| EndedSession {
@@ -51,6 +55,30 @@ pub(super) fn end(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusq
             .as_ref()
             .map(|current| (current.harness.as_str(), current.session.as_str()));
         crate::runner_history_release::record(tx, agent, current, now)?;
+    }
+    // An import can have installed its chat on the runner before record gave the
+    // agent a residence session for it. Once the agent ends, that staged copy is
+    // nobody's chat either, unless it already is the residence's chat or another
+    // live agent uses the session.
+    if let Some(staged) = crate::import_run::staged_import_chat(tx, agent)? {
+        let is_residence = residence_session
+            .as_ref()
+            .is_some_and(|(harness, session)| {
+                harness == &staged.harness && session == &staged.session
+            });
+        if !is_residence && !session_has_live_residence(tx, &staged.harness, &staged.session)? {
+            // queue_release reads the folder from a session address or an
+            // existing binding; a staged import has neither, so name its folder
+            // in an address object and its runner directly.
+            let ended = EndedSession {
+                harness: staged.harness,
+                address: serde_json::json!({"project_root": staged.project_root}).to_string(),
+                session: staged.session,
+                runner: Some(staged.runner),
+                reason: reason::AGENT_TERMINAL,
+            };
+            queue_release(tx, agent, &ended, now)?;
+        }
     }
     tx.execute(
         "UPDATE agent_residence SET residence_machine_id=NULL,residence_harness=NULL,

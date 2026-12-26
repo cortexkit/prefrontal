@@ -392,7 +392,10 @@ fn named_by_another_chat(
     Ok(false)
 }
 
-fn chat_has_ended(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+/// Whether the chat owned by `agent` has ended. A merged agent's chat lives on
+/// with its survivor. An agent row that is missing counts as ended only when a
+/// terminal receipt proves the end, so an unrecorded id is never treated as gone.
+pub(crate) fn chat_has_ended(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
     let mut agent = agent.to_owned();
     // A survivor can be merged on. The bound only ends a loop in broken rows.
     for _ in 0..64 {

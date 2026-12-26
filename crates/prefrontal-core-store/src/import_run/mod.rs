@@ -18,7 +18,7 @@ pub use watch::{Brought, ImportChange, ImportRowSnapshot, ImportWatch};
 #[cfg(test)]
 mod tests;
 
-pub(crate) use scope::import_scope;
+pub(crate) use scope::{import_scope, staged_import_chat};
 
 use std::collections::BTreeMap;
 

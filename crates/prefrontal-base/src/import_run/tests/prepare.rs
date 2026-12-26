@@ -476,10 +476,64 @@ async fn already_installed_refusal_stops_without_inventing_a_destination() {
     let failure = row.failure.as_ref().unwrap();
     assert_eq!(failure.code, "already_installed");
     assert_eq!(failure.detail["session_id_new"], "unverified-destination");
-    assert!(!failure.retryable);
+    assert!(failure.retryable);
     assert!(row.binding.as_ref().unwrap().native_session.is_none());
     assert_eq!(keys(&f, OwnerCall::Prepare).len(), 1);
     assert_eq!(keys(&f, OwnerCall::Install).len(), 1);
+}
+
+#[tokio::test]
+async fn already_installed_refusal_can_be_retried_on_the_same_fonso() {
+    let installs = AtomicUsize::new(0);
+    let f = Fixture::new(
+        move |req| {
+            if req.call == OwnerCall::Install {
+                return match installs.fetch_add(1, Ordering::SeqCst) {
+                    0 => stop(
+                        "already_installed",
+                        json!({"session_id_new":"unverified-destination"}),
+                    ),
+                    // Stopping discarded the unused preparation, so retrying
+                    // Install on its old snapshot is answered prepare_gone.
+                    1 => stop("prepare_gone", Value::Null),
+                    _ => None,
+                };
+            }
+            None
+        },
+        None,
+    );
+    f.start(vec![f.project(0, "pi", false)]);
+    f.driver().run(RUN).await.unwrap();
+    let stopped = f.run();
+    assert_eq!(stopped.state, ImportRunState::Stopped);
+    let row = find_row(&stopped, "head0");
+    let failure = row.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "already_installed");
+    assert!(failure.retryable);
+    assert!(row.binding.as_ref().unwrap().native_session.is_none());
+    let fonso = row.agent_id.clone().unwrap();
+
+    retry(&f);
+    f.driver().run(RUN).await.unwrap();
+    let run = f.run();
+    assert_eq!(run.state, ImportRunState::Done);
+    let head = find_row(&run, "head0");
+    assert_eq!(head.agent_id.as_deref(), Some(fonso.as_str()));
+    assert_eq!(
+        head.binding.as_ref().unwrap().native_session.as_deref(),
+        Some("ses_head0")
+    );
+    assert_eq!(
+        f.relay
+            .sends
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(op, _)| op == "agent.create")
+            .count(),
+        1
+    );
 }
 
 #[tokio::test(start_paused = true)]

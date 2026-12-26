@@ -432,3 +432,84 @@ async fn check_absent_reader_release(refusal: serde_json::Value, prior_attempts:
     assert_eq!(rt.work.run_runner_session_release_pass().await.released, 0);
     assert_eq!(cancelled_runs(&runner), [run]);
 }
+
+#[tokio::test]
+async fn retired_import_copy_release_finishes_on_released_and_absent_without_retention_group() {
+    use crate::test_support::runner::ScriptedBroca;
+    use std::sync::Arc;
+
+    // Thalamus on Pi serves session.release for an imported copy without
+    // declaring session_retention in role.describe.
+    let placement = WorkerPlacement::new("thalamus-harness", Some("pi"));
+    let runner = ScriptedBroca::new(Arc::new(|session, request| {
+        Box::pin(async move {
+            Ok(match request["method"].as_str().unwrap() {
+                "run.status" => serde_json::json!({"state": "idle"}),
+                "session.release" if session.ends_with("ses_import_released") => {
+                    serde_json::json!({"state": "released"})
+                }
+                "session.release" if session.ends_with("ses_import_absent") => {
+                    serde_json::json!({"state": "absent"})
+                }
+                other => panic!("unexpected release call {other}"),
+            })
+        })
+    }));
+    *runner.description.lock().unwrap() = serde_json::json!({
+        "majors": [{"version": "llm-runner/v1"}], "capabilities": ["run_status"]
+    });
+    let rt = runner.runtime();
+    rt.work
+        .set_worker_runner_for_test(runner.placed_consumer(rt.store.clone(), placement.clone()));
+
+    let root = rt.core_ctx.project_root.to_str().unwrap().to_owned();
+    let now = crate::relay_custody::now_ms();
+    rt.store
+        .record_placed_runner_session_releases(
+            &[
+                (
+                    root.clone(),
+                    "ses_import_released".into(),
+                    placement.clone(),
+                ),
+                (root.clone(), "ses_import_absent".into(), placement),
+            ],
+            reason::AGENT_TERMINAL,
+            now,
+        )
+        .unwrap();
+
+    let pass = rt.work.run_runner_session_release_pass_at(now).await;
+    assert_eq!(pass.released, 2, "{pass:?}");
+    assert_eq!(pass.deferred, 0, "{pass:?}");
+    for (session, outcome) in [
+        ("ses_import_released", "released"),
+        ("ses_import_absent", "absent"),
+    ] {
+        let row = rt
+            .store
+            .runner_session_release(&root, session)
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.outcome.as_deref(), Some(outcome), "{row:?}");
+        assert_eq!(row.finished_at_ms, Some(now), "{row:?}");
+    }
+    assert_eq!(
+        runner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, _, request)| request["method"] == "session.release")
+            .count(),
+        2
+    );
+
+    // Both queue entries ended: a later pass finds nothing due and calls nothing.
+    let again = rt
+        .work
+        .run_runner_session_release_pass_at(now + 10_000)
+        .await;
+    assert_eq!(again.released, 0, "{again:?}");
+    assert_eq!(again.deferred, 0, "{again:?}");
+}
