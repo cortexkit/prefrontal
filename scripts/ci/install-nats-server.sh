@@ -13,6 +13,7 @@ pin() {
   printf '%s' "$value"
 }
 version="$(pin NATS_SERVER_VERSION)"
+check=(sha256sum)
 case "$(uname -sm)" in
   "Linux x86_64")
     platform=linux-amd64
@@ -24,6 +25,8 @@ case "$(uname -sm)" in
     ;;
   "Darwin arm64")
     platform=darwin-arm64
+    # The sha256sum of macOS doesn't take --check.
+    check=(shasum -a 256)
     sha256="$(pin NATS_SERVER_SHA256_DARWIN_ARM64)"
     ;;
   *) echo "Unsupported NATS CI platform: $(uname -sm)" >&2; exit 1 ;;
@@ -45,7 +48,7 @@ archive="nats-server-v${version}-${platform}.tar.gz"
 curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 5 \
   "https://github.com/nats-io/nats-server/releases/download/v${version}/${archive}" \
   --output "$download_dir/$archive"
-printf '%s  %s\n' "$sha256" "$download_dir/$archive" | shasum -a 256 --check --strict
+printf '%s  %s\n' "$sha256" "$download_dir/$archive" | "${check[@]}" --check --strict
 tar -xzf "$download_dir/$archive" -C "$download_dir"
 binary="$RUNNER_TEMP/nats-server-v${version}/nats-server"
 mkdir -p "$(dirname "$binary")"

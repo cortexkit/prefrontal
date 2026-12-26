@@ -36,9 +36,9 @@ the repository, so rustup also needs a default toolchain (`rustup default stable
 `BUN_VERSION` in [`tests/docker/versions.env`](tests/docker/versions.env).
 
 For the bus tests, install the `NATS_SERVER_VERSION` from that same file and set
-`CK_NATS_SERVER_BIN` to the absolute path to `nats-server`. On Linux, the
-[CI installer](scripts/ci/install-nats-server.sh) downloads and verifies the pinned
-binary. It needs curl 7.71 or later, `sha256sum`, `tar` and `install`. To use it outside Actions, run:
+`CK_NATS_SERVER_BIN` to the absolute path to `nats-server`. On Linux and on a Mac with Apple
+silicon, the [CI installer](scripts/ci/install-nats-server.sh) downloads and verifies the pinned
+binary. It needs curl 7.71 or later, `sha256sum` or `shasum`, `tar` and `install`. To use it outside Actions, run:
 
 ```sh
 export RUNNER_TEMP="$(mktemp -d)"
@@ -50,9 +50,7 @@ export CK_NATS_SERVER_BIN="$(cut -d= -f2- "$GITHUB_ENV")"
 Set `TMPDIR` to a writable directory on a filesystem that supports copy-on-write
 clones: on Linux, use a reflink-enabled filesystem (CI mounts a sparse 64 GiB XFS
 image made with `mkfs.xfs -m reflink=1`, from the `xfsprogs` package; see the [mount commands](.github/workflows/ci.yml)),
-not an ordinary `/tmp`. On macOS, use an APFS directory for `TMPDIR` and the
-[matching macOS release asset](https://github.com/nats-io/nats-server/releases) for
-the pinned NATS version (verify it against the release's checksum list).
+not an ordinary `/tmp`. On macOS, use an APFS directory for `TMPDIR`.
 
 ```sh
 python3 scripts/check-public-tree.py
