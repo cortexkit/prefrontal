@@ -986,6 +986,51 @@ mod recovery_tests {
     }
 
     #[tokio::test]
+    async fn a_restored_provider_with_a_lower_position_is_read_on_from_there() {
+        let (_dir, mut rt, _) = crate::consent_test_support::runtime();
+        let wire = Arc::new(Wire::default());
+        let settled = |id: &str| json!({"elicitation_id":id,"state":"expired"});
+        *wire.records.lock().unwrap() = vec![settled("known")];
+        *wire.cursor.lock().unwrap() = 10;
+        Arc::get_mut(&mut rt)
+            .unwrap()
+            .set_consent_transport(wire.clone());
+        rt.read_consent_event(100).await.unwrap();
+
+        *wire.records.lock().unwrap() = vec![settled("known"), settled("new")];
+        *wire.cursor.lock().unwrap() = 3;
+        rt.read_consent_event(130).await.unwrap();
+        let outbox = ConsentRuntime::load(&rt.store, 130).unwrap();
+        let first_seen: Vec<_> = outbox
+            .records
+            .values()
+            .map(|record| (record.elicitation_id.as_deref(), record.recorded_at_ms))
+            .collect();
+        // The known record keeps its first time: it wasn't handled again.
+        assert_eq!(
+            first_seen,
+            [(Some("known"), Some(100)), (Some("new"), Some(130))]
+        );
+
+        rt.read_consent_event(131).await.unwrap();
+        let asked_from: Vec<_> = wire
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|call| call["params"]["since"].as_u64().unwrap())
+            .collect();
+        assert_eq!(asked_from, [0, 10, 3]);
+        assert!(rt
+            .consent_client()
+            .unwrap()
+            .health
+            .load()
+            .findings(131)
+            .is_empty());
+    }
+
+    #[tokio::test]
     async fn recovery_and_card_event_passes_exclude_each_other() {
         use std::{future::Future, task::Poll};
 
@@ -1262,7 +1307,6 @@ mod recovery_tests {
                     crate::consent_client::FeedProgress {
                         safe: 4,
                         observed: 4,
-                        regressed_to: None,
                     },
                 );
                 l.outcome_poll = Some(OutcomePoll {

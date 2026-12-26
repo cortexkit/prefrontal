@@ -117,6 +117,10 @@ pub struct GraphExecution {
     pub model_json: Option<String>,
     pub paused_at: Option<i64>,
     pub paused_reason: Option<String>,
+    /// The code and the error text that a failed task ended with; `None` in
+    /// every other state.
+    pub terminal_reason: Option<String>,
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,6 +315,8 @@ fn execution_row(row: &Row<'_>) -> rusqlite::Result<GraphExecution> {
         model_json: row.get(9)?,
         paused_at: row.get(10)?,
         paused_reason: row.get(11)?,
+        terminal_reason: row.get(12)?,
+        last_error: row.get(13)?,
     })
 }
 

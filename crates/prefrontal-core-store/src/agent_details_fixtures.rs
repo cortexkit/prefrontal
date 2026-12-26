@@ -381,6 +381,31 @@ pub fn seed_busy(store: &AlfonsoCoreStore) -> Result<(), CoreStoreError> {
     store.record_agent_sidekick_work("sk_d_live", "agent_dddddddd", "Read the design note", 3_000)
 }
 
+/// An agent with three finished workers: one that failed with an error text, one
+/// that failed without any, and one that delivered.
+pub fn seed_failed(store: &AlfonsoCoreStore) -> Result<(), CoreStoreError> {
+    store.with_board_write_for_test(|c| {
+        let machine: String = c.query_row("SELECT machine_id FROM machine_binding WHERE binding_kind='local' LIMIT 1", [], |r| r.get(0))?;
+        c.execute("INSERT INTO agent(agent_id, name, tag, role, residence_machine_id, residence_harness, residence_address_json, residence_epoch, residence_state, created_at_ms, updated_at_ms)
+          VALUES('agent_99999999','agent_99999999','fixture','assistant',?1,'opencode',?2,0,'live',100,100)",
+          params![machine, r#"{"server":"server","session":"head-failed","version":1}"#])?;
+        for (at, id, title, state, reason, error) in [
+            (300, "bg_f_refused", "Port the parser", "error", Some("provider_policy_refusal"), Some("provider openai: cyber_policy in run run-sid-refused")),
+            (400, "bg_f_silent", "Rename the module", "error", Some("work_execution_reconciled_error_without_delivery"), None),
+            (500, "bg_f_delivered", "Update the readme", "completed", Some("completed"), None),
+        ] {
+            c.execute("INSERT INTO manager_task(background_task_id,parent_session_id,session_id,description,substrate,task_state,status_snapshot,time_created,time_updated,started_at,completed_at,model_json,terminal_reason,last_error)
+              VALUES(?1,'head-failed',?2,?1,'broca',?3,?3,?4,?4,?4,?4+50,'{\"providerID\":\"fixture\",\"modelID\":\"worker\"}',?5,?6)",
+              params![id, format!("session-{id}"), state, at, reason, error])?;
+            c.execute("INSERT INTO work_items(id,type,title,description,status,created_by,created_at,updated_at) VALUES(?1,'task',?2,?2,'in_progress','head-failed',?3,?3)",
+              params![format!("wi_{id}"), title, at])?;
+            c.execute("INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at,origin_directory) VALUES(?1,?2,?3,?4,'/fixture')",
+              params![format!("x_{id}"), format!("wi_{id}"), id, at])?;
+        }
+        Ok(())
+    })
+}
+
 /// Durable owner operations with fixed clocks relative to the sample anchor.
 pub fn seed_timeline(store: &AlfonsoCoreStore, anchor: i64) -> Result<(), CoreStoreError> {
     crate::board_records::with_fixture_ids(|| seed_timeline_with_owner(store, anchor))

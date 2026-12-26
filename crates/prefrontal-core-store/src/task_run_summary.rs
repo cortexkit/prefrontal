@@ -52,7 +52,10 @@ const DETAILS_TASK_RUN_SQL: &str = "WITH task AS MATERIALIZED (
         CASE WHEN t.finalized_at IS NULL AND json_valid(t.substrate_run_json)
             AND json_type(t.substrate_run_json)='object' THEN jsonb(t.substrate_run_json) END AS run,
         CASE WHEN json_valid(h.run_observation_json) AND json_type(h.run_observation_json)='object'
-            THEN h.run_observation_json END AS observed
+            THEN h.run_observation_json END AS observed,
+        t.terminal_reason,
+        CASE WHEN COALESCE(t.task_state,t.status_snapshot) IN ('error','interrupt')
+            THEN t.last_error END AS failure
     FROM manager_task t LEFT JOIN manager_task_run_heartbeat h USING(background_task_id)
     WHERE t.background_task_id=?1
 ), status AS (
@@ -80,7 +83,8 @@ SELECT background_task_id,session_id,parent_session_id,substrate,model_json,task
                 AND s.type='object' AND json_type(s.value,'$.send_id')='text'
                 AND json_type(s.value,'$.request') IS NOT NULL
             LIMIT 1), '{}'))
-    ) END
+    ) END,
+    terminal_reason,failure
 FROM status";
 
 /// The small run document: the summary keys from the overlay when there is
@@ -136,6 +140,7 @@ pub struct TaskSessionPlacement {
 impl AlfonsoCoreStore {
     /// Only the lifecycle and run fields used by Details, without restoring
     /// finalized task payloads. Finalized tasks show pause totals but no turn state.
+    /// `last_error` is filled only for a task that failed.
     pub fn details_task_run_summary(
         &self,
         task_id: &str,
@@ -156,6 +161,8 @@ impl AlfonsoCoreStore {
                         time_created: row.get(9)?,
                         progress_json: row.get(10)?,
                         substrate_run_json: row.get(11)?,
+                        terminal_reason: row.get(12)?,
+                        last_error: row.get(13)?,
                         ..ManagerTaskRecord::default()
                     })
                 })

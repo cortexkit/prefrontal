@@ -990,6 +990,12 @@ pub fn seed_campaign(store: &AlfonsoCoreStore) -> Result<(), CoreStoreError> {
         }
         task(c, "bg_wg_s1", "completed", at + 2_000, Some(at + 3_900))?;
         task(c, "bg_wg_s2a", "error", at + 4_100, Some(at + 4_500))?;
+        c.execute(
+            "UPDATE manager_task SET terminal_reason='session_error',
+               last_error='APIError: the stream ended before the answer was complete'
+             WHERE background_task_id='bg_wg_s2a'",
+            [],
+        )?;
         task(c, "bg_wg_s2b", "running", at + 4_600, None)?;
         for (id, item, bg, created) in [
             ("x_wg_s1", "s1", "bg_wg_s1", at + 2_000),

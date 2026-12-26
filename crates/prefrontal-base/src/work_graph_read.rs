@@ -19,6 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::agent_details::{bound_session_ref, session_ref, Session};
 use crate::op_error::ManagerOpError;
+use crate::task_lifecycle::failure_reason::app_failure;
 
 pub const OP: &str = "work.graph";
 
@@ -88,6 +89,9 @@ pub struct Node {
     pub group: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    /// Why a failed execution's worker failed, for a person.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replaced: Option<Replaced>,
     /// When the step came into being; orders nodes that never started.
@@ -117,6 +121,7 @@ impl Node {
             parents: Vec::new(),
             group: None,
             detail: None,
+            failure: None,
             replaced: None,
             created_at: 0,
             background_task_id: None,
@@ -834,6 +839,12 @@ fn graph_nodes(
             node.started_at_ms = run.started_at;
             node.ended_at_ms = run.completed_at.or(run.terminalized_at);
             node.background_task_id = Some(run.background_task_id.clone());
+            if state == State::Failed {
+                node.failure = Some(app_failure(
+                    run.terminal_reason.as_deref(),
+                    run.last_error.as_deref(),
+                ));
+            }
             if state == State::Paused {
                 node.paused_at_ms = run.paused_at;
                 node.paused_reason = run
@@ -1448,6 +1459,35 @@ mod tests {
             )
             .get("group")
             .is_none());
+        }
+    }
+
+    #[test]
+    fn work_graph_failed_execution_says_why_and_moves_the_version() {
+        let (dir, store) = store();
+        fx::seed_campaign(&store).unwrap();
+        let sql = rusqlite::Connection::open(dir.path().join("store.db")).unwrap();
+        let end = |reason: Option<&str>, error: Option<&str>| {
+            sql.execute(
+                "UPDATE manager_task SET terminal_reason=?1,last_error=?2 WHERE background_task_id='bg_wg_s2a'",
+                [reason, error],
+            )
+            .unwrap();
+            graph(&store, fx::CAMPAIGN)
+        };
+        let silent = end(None, None);
+        assert_eq!(
+            node(&silent, "execution:x_wg_s2a")["failure"],
+            "It ended with an error."
+        );
+        let told = end(Some("zombie_start"), Some("no answer in ten minutes"));
+        assert_eq!(
+            node(&told, "execution:x_wg_s2a")["failure"],
+            "It started but never answered. no answer in ten minutes"
+        );
+        assert_ne!(told["version"], silent["version"]);
+        for id in ["execution:x_wg_s1", "execution:x_wg_s2b"] {
+            assert!(node(&told, id).get("failure").is_none(), "{id}");
         }
     }
 
@@ -2379,6 +2419,8 @@ mod tests {
             model_json: None,
             paused_at: None,
             paused_reason: None,
+            terminal_reason: None,
+            last_error: None,
         };
         for (task, terminal, expected) in [
             (Some("completed"), None, State::Done),

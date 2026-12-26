@@ -13,6 +13,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+use crate::task_lifecycle::failure_reason::app_failure;
 use crate::{catalog_install::InstalledPackages, op_error::ManagerOpError};
 
 pub const OP: &str = "agent.details";
@@ -228,6 +229,9 @@ struct Work {
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
     status: String,
+    /// Why the worker failed, for a person. Absent for every other state.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    failure: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     activity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -342,6 +346,10 @@ fn work_entry(
         .transpose()
         .map_err(|error| ManagerOpError::store(error.to_string()))?
         .flatten();
+    let failure = task
+        .as_ref()
+        .filter(|_| matches!(row.status.as_str(), "error" | "interrupt"))
+        .map(|task| app_failure(task.terminal_reason.as_deref(), task.last_error.as_deref()));
     let ended = task
         .as_ref()
         .and_then(crate::llm_runner_consumer::ended_run::for_task);
@@ -371,6 +379,7 @@ fn work_entry(
         parent,
         prompt,
         status: row.status,
+        failure,
         activity: ended.as_ref().map(|ended| ended.activity(now)),
         run_state,
         paused_total_ms,

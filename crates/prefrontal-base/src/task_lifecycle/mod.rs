@@ -12,6 +12,7 @@ pub mod coding_worker_admission;
 pub mod comparison_argument;
 pub mod deleted_texts;
 pub mod execution_facts;
+pub mod failure_reason;
 mod first_send_plan;
 mod held_launch;
 pub(crate) use crate::inherited_capabilities;

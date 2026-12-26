@@ -7,10 +7,10 @@ use crate::llm_runner_consumer::service_items::route_identity_for_task;
 use crate::llm_runner_consumer::SESSION_SEND_FRAME_KEY;
 use crate::op_error::ManagerOpError;
 use crate::system_reminder::system_reminder;
+use crate::task_lifecycle::failure_reason::{notice_reason, NoticeReason};
 use crate::task_lifecycle::work_params::opt_str;
 use crate::task_lifecycle::work_prompt_items::is_terminal_state_token;
 use crate::task_lifecycle::work_prompt_items::resolve_model_key;
-use crate::task_lifecycle::work_recovery_items::notice_failure_detail;
 use crate::task_lifecycle::work_recovery_items::route_switch_lines;
 use crate::task_lifecycle::work_recovery_items::session_error_auto_resume_state;
 use crate::task_lifecycle::work_session_items::sanitize_broca_text;
@@ -682,45 +682,17 @@ pub(super) fn build_notify_payload_with_state(
     // task. Other failures stay stack-stripped: a stall timestamp must not be
     // followed by a chunk path.
     let route_key = route_identity_for_task(task).map(|identity| identity.route_key);
-    let routing_summary = task
-        .last_error
-        .as_deref()
-        .filter(|_| terminal_reason == crate::routing_cooldown::ROUTING_LAUNCH_REFUSED)
-        .map(crate::routing_cooldown::routing_refusal_summary);
-    let (detail, routing_blockers) = match routing_summary.as_deref() {
-        Some(summary) => {
-            let (cause, blockers) = summary.split_once('\n').unwrap_or((summary, ""));
-            (Some(cause.to_owned()), blockers)
-        }
-        None => (
-            task.last_error
-                .as_deref()
-                .map(|raw| notice_failure_detail(raw, route_key.as_deref()))
-                .filter(|error| !error.is_empty() && error != terminal_reason),
-            "",
-        ),
-    };
-    let reason = if terminal_reason == crate::worker_liveness::PROVIDER_QUOTA_EXHAUSTED {
-        task.last_error
-            .as_deref()
-            .and_then(crate::worker_liveness::parse_host_rate_limit_text)
-            .map(|quota| {
-                format!(
-                    "{terminal_reason}: provider {} was rate-limited; quota resets in {}",
-                    quota.provider, quota.reset_window
-                )
-            })
-            .unwrap_or_else(|| match detail {
-                // A Broca worker's quota failure has no host banner; its stored error names
-                // the reset time and how to resume.
-                Some(detail) => format!("{terminal_reason}: {detail}"),
-                None => terminal_reason.to_string(),
-            })
-    } else {
-        match detail {
-            Some(detail) => format!("{terminal_reason}: {detail}"),
-            None => terminal_reason.to_string(),
-        }
+    let NoticeReason {
+        detail,
+        routing_blockers,
+    } = notice_reason(
+        terminal_reason,
+        task.last_error.as_deref(),
+        route_key.as_deref(),
+    );
+    let reason = match detail {
+        Some(detail) => format!("{terminal_reason}: {detail}"),
+        None => terminal_reason.to_string(),
     };
     // A completed run whose worker declared itself blocked or failed is not a
     // finished delivery: the notice says what the worker declared, and why.
@@ -733,7 +705,7 @@ pub(super) fn build_notify_payload_with_state(
     };
     if !routing_blockers.is_empty() {
         body.push('\n');
-        body.push_str(routing_blockers);
+        body.push_str(&routing_blockers);
     }
     if terminal_reason == "context_ceiling" {
         let progress = task
@@ -807,7 +779,10 @@ pub(super) fn build_notify_payload_with_state(
         body.push('\n');
         body.push_str(advice);
     }
-    if routing_summary.is_some() && work_item_id.is_some() {
+    if terminal_reason == crate::routing_cooldown::ROUTING_LAUNCH_REFUSED
+        && task.last_error.is_some()
+        && work_item_id.is_some()
+    {
         body.push('\n');
         body.push_str(crate::routing_cooldown::ROUTING_REFUSAL_STORAGE_NOTICE);
     }

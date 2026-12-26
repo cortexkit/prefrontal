@@ -36966,15 +36966,16 @@ async fn consent_outcome_safe_cursor_never_passes_an_undisposed_record() {
         9
     );
     assert!(deliveries.try_recv().is_err());
-    // An empty high water page advances, a regressed one cannot rewind.
+    // An empty page advances. A lower position after it means that the provider
+    // went back to an older copy of its store, and reading goes on from there.
     wire.records.lock().unwrap().clear();
     *wire.cursor.lock().unwrap() = 10;
     rt.poll_consent_outcomes(103).await.unwrap();
     *wire.cursor.lock().unwrap() = 8;
-    assert!(rt.poll_consent_outcomes(104).await.is_err());
+    rt.poll_consent_outcomes(104).await.unwrap();
     assert_eq!(
         rt.consent_client().unwrap().health.load().feeds["cingulate"]["outcomes"].safe,
-        10
+        8
     );
 }
 

@@ -663,6 +663,49 @@ async fn agent_details_vectors_match_real_serving_builder() {
         assert_eq!(row["spendLimit"], detail);
         vectors.insert(format!("{name}.json"), json!({"request":{"method":"agent.details","params":params},"route":{"principal":"reserved:callosum","harness":"fed-phone:details"},"reply":reply}));
     }
+    prefrontal_core_store::agent_details_fixtures::seed_failed(store).unwrap();
+    let params = json!({"agentId":"agent_99999999"});
+    let mut reply = request(&mut module, phone, params.clone()).await;
+    let failures: Vec<_> = reply["result"]["work"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["id"].as_str().unwrap(),
+                row.get("failure").and_then(Value::as_str),
+            )
+        })
+        .collect();
+    assert_eq!(
+        failures,
+        [
+            ("wi_bg_f_delivered", None),
+            (
+                "wi_bg_f_silent",
+                Some("It ended with an error and delivered nothing.")
+            ),
+            (
+                "wi_bg_f_refused",
+                Some("The model's provider refused the request under its usage rules. provider openai: cyber_policy in run run-sid-refused")
+            ),
+        ]
+    );
+    let first = request(
+        &mut module,
+        phone,
+        json!({"agentId":"agent_99999999","limit":2}),
+    )
+    .await;
+    let older = request(
+        &mut module,
+        phone,
+        json!({"agentId":"agent_99999999","limit":2,"workCursor":first["result"]["workCursor"]}),
+    )
+    .await;
+    assert_eq!(older["result"]["work"][0], reply["result"]["work"][2]);
+    reply = without_persona(reply);
+    let failed_work = json!({"request":{"method":"agent.details","params":params},"route":{"principal":"reserved:callosum","harness":"fed-phone:details"},"reply":reply});
     module.shutdown().await;
     // The v1 and v2 details captures predate the persona field. Keep their reply bytes pinned.
     for vector in vectors.values_mut() {
@@ -730,7 +773,10 @@ async fn agent_details_vectors_match_real_serving_builder() {
     );
     pin_vectors(
         "agent-details-v2",
-        BTreeMap::from([("broca-work.json".into(), broca_work)]),
+        BTreeMap::from([
+            ("broca-work.json".into(), broca_work),
+            ("failed-work.json".into(), failed_work),
+        ]),
         std::env::var_os("UPDATE_WORK_ROW_VECTORS").is_some(),
     );
 }
@@ -1503,6 +1549,7 @@ async fn work_row_vectors_match_real_handler() {
     let state = handler.state().unwrap();
     agent_details_fixtures::seed(&state.store).unwrap();
     agent_details_fixtures::seed_executions(&state.store).unwrap();
+    agent_details_fixtures::seed_failed(&state.store).unwrap();
     state
         .store
         .work_status_test_insert_head_scope(HEAD_SCOPE, 1, "head-a", "head-a")
@@ -1801,6 +1848,16 @@ async fn work_row_vectors_match_real_handler() {
             assert_eq!(executions[1]["label"], label);
         }
         vectors.insert(format!("{name}.json"), json!({"request":{"method":WORK_ROW_OP,"params":params},"route":{"principal":principal,"harness":harness},"reply":reply}));
+    }
+    for (name, id, says_why) in [
+        ("worker-failed", "wi_bg_f_refused", true),
+        ("worker-failed-no-detail", "wi_bg_f_silent", true),
+        ("worker-delivered", "wi_bg_f_delivered", false),
+    ] {
+        let params = json!({"id":id});
+        let reply = request_op(&mut module, desktop, WORK_ROW_OP, params.clone()).await;
+        assert_eq!(reply["result"]["failure"].is_string(), says_why, "{name}");
+        vectors.insert(format!("{name}.json"), json!({"request":{"method":WORK_ROW_OP,"params":params},"route":{"principal":"direct","harness":"ckdesk"},"reply":reply}));
     }
     // A campaign slice names its campaign's owner, not the slice's launcher.
     let params = json!({"id":"wi_slice_demo"});

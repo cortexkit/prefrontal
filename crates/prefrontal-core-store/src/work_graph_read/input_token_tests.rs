@@ -55,6 +55,17 @@ fn the_token_follows_the_graphs_rows_and_ignores_other_tasks() {
     assert_ne!(token(&store), Some(before));
 }
 
+#[test]
+fn a_failed_tasks_reason_moves_the_token() {
+    let store = store();
+    let before = token(&store);
+    sql(
+        &store,
+        "UPDATE manager_task SET last_error='a later reason' WHERE background_task_id='bg_wg_s2a';",
+    );
+    assert_ne!(token(&store), before);
+}
+
 /// An open owner pause's total grows with the clock, so such a graph has no
 /// token and its watch rebuilds on every wake.
 #[test]

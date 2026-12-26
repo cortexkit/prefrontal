@@ -84,9 +84,11 @@ impl OutstandingWork {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FeedProgress {
+    /// The position the feed gave with its last page.
     pub observed: u64,
+    /// The position up to which every record is handled; the next read asks
+    /// from here. Never above `observed`.
     pub safe: u64,
-    pub regressed_to: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -130,7 +132,7 @@ impl ConsentLedger {
                 .feeds
                 .values()
                 .flat_map(|feeds| feeds.values())
-                .any(|feed| feed.safe < feed.observed || feed.regressed_to.is_some())
+                .any(|feed| feed.safe < feed.observed)
             || !self.blocked_intake.is_empty()
     }
 
@@ -160,13 +162,6 @@ impl ConsentLedger {
                 "consent: replacement by {provider} refused; generation {} has outstanding work",
                 self.generation.as_deref().unwrap_or("unknown")
             ));
-        }
-        for (generation, feeds) in &self.feeds {
-            for (feed, progress) in feeds {
-                if let Some(cursor) = progress.regressed_to {
-                    findings.push(format!("consent: {generation} {feed} cursor regressed from {} to {cursor}; ack blocked", progress.observed));
-                }
-            }
         }
         for blocked in self
             .blocked_intake
@@ -405,11 +400,7 @@ impl ConsentClient {
                         || l.generation
                             .as_ref()
                             .and_then(|old| l.feeds.get(old))
-                            .is_some_and(|feeds| {
-                                feeds
-                                    .values()
-                                    .any(|f| f.safe < f.observed || f.regressed_to.is_some())
-                            }))
+                            .is_some_and(|feeds| feeds.values().any(|f| f.safe < f.observed)))
                 {
                     l.replacement_refused = Some(provider.to_owned());
                     return Ok(());
@@ -453,8 +444,12 @@ impl ConsentClient {
         })
     }
 
-    /// Record a high-water mark before intake. Regression commits a finding but
-    /// never rewinds either cursor. A later consistent poll can clear the finding.
+    /// Record the feed's position before its page is handled. A position below
+    /// the last one means that the provider went back to an older copy of its
+    /// store: it answers a `since` it never gave out as if it were 0 and sends
+    /// its records again. Nothing of that feed counts as handled until
+    /// [`Self::mark_safe`], so after a stop in between the next read asks for
+    /// all of them once more; known records are recognized by their id.
     pub fn observe_cursor(
         &self,
         generation: &str,
@@ -462,7 +457,7 @@ impl ConsentClient {
         cursor: u64,
         now: i64,
     ) -> Result<(), ErrorBody> {
-        let mut regression = false;
+        let mut went_back_from = None;
         self.update(now, |l| {
             let f = l
                 .feeds
@@ -471,19 +466,18 @@ impl ConsentClient {
                 .entry(feed.into())
                 .or_default();
             if cursor < f.observed {
-                f.regressed_to = Some(cursor);
-                regression = true;
-            } else {
-                f.observed = cursor;
-                f.regressed_to = None;
+                went_back_from = Some(f.observed);
+                f.safe = 0;
             }
+            f.observed = cursor;
             Ok(())
         })?;
-        if regression {
-            Err(unavailable("cursor_regressed"))
-        } else {
-            Ok(())
+        if let Some(before) = went_back_from {
+            eprintln!(
+                "[consent] {generation} went back from position {before} to {cursor} in {feed}; reading on from there"
+            );
         }
+        Ok(())
     }
 
     /// Called only after durable dispositions (and execution reports for answers).
@@ -500,7 +494,7 @@ impl ConsentClient {
                 .get_mut(generation)
                 .and_then(|feeds| feeds.get_mut(feed))
                 .ok_or_else(|| unavailable("cursor_unobserved"))?;
-            if f.regressed_to.is_some() || cursor < f.safe || cursor > f.observed {
+            if cursor < f.safe || cursor > f.observed {
                 return Err(unavailable("cursor_unsafe"));
             }
             f.safe = cursor;
@@ -719,7 +713,7 @@ impl ConsentClient {
                 .feeds
                 .get(&provider)
                 .and_then(|feeds| feeds.get(&answer_feed(scope)));
-            if progress.is_none_or(|f| f.regressed_to.is_some() || cursor > f.safe)
+            if progress.is_none_or(|f| cursor > f.safe)
                 || l.outstanding
                     .get(&provider)
                     .is_some_and(|w| w.unprocessed_answers > 0 || w.unreported_executions > 0)
@@ -2031,7 +2025,7 @@ pub mod tests {
 
     #[cfg(test)]
     #[tokio::test]
-    async fn regressed_feed_raises_durable_health_and_never_acks() {
+    async fn a_lower_feed_position_is_taken_and_never_acked_above() {
         let f = Fixture::new();
         f.bind("scratch-consent");
         *f.wire.reply.lock().unwrap() = Ok(json!({"result":{"records":[],"cursor":10}}));
@@ -2042,27 +2036,35 @@ pub mod tests {
         f.client
             .mark_safe("scratch-consent", "answers", 10, 11)
             .unwrap();
-        *f.wire.reply.lock().unwrap() = Ok(json!({"result":{"records":[],"cursor":9}}));
-        assert_eq!(
-            f.client
-                .call("consent.answers", json!({"since":10}), None, 12)
-                .await
-                .unwrap_err()
-                .detail
-                .unwrap()["cause"],
-            "cursor_regressed"
-        );
-        assert!(f
+        *f.wire.reply.lock().unwrap() =
+            Ok(json!({"result":{"records":[{"elicitation_id":"new"}],"cursor":3}}));
+        let page = f
             .client
-            .call("consent.ack", json!({"cursor":10}), None, 13)
+            .call("consent.answers", json!({"since":10}), None, 12)
             .await
-            .is_err());
-        assert!(f.client.health.load().findings(14)[0].contains("cursor regressed from 10 to 9"));
-        assert_eq!(
-            f.client.health.load().feeds["scratch-consent"]["answers"].safe,
-            10
-        );
+            .unwrap();
+        assert_eq!(page["records"][0]["elicitation_id"], "new");
+        // A stop before the page is handled must read the feed from its start.
         let restarted = ConsentClient::new(f.store.clone(), f.wire.clone()).unwrap();
+        assert_eq!(
+            restarted.health.load().feeds["scratch-consent"]["answers"],
+            FeedProgress {
+                observed: 3,
+                safe: 0
+            }
+        );
+        for unhandled in [3, 10] {
+            assert!(restarted
+                .call("consent.ack", json!({"cursor":unhandled}), None, 13)
+                .await
+                .is_err());
+        }
+        assert!(restarted
+            .mark_safe("scratch-consent", "answers", 10, 14)
+            .is_err());
+        restarted
+            .mark_safe("scratch-consent", "answers", 3, 14)
+            .unwrap();
         assert!(restarted
             .call("consent.ack", json!({"cursor":10}), None, 15)
             .await
@@ -2074,6 +2076,11 @@ pub mod tests {
             .unwrap()
             .iter()
             .all(|(_, _, body)| body["method"] != "consent.ack"));
+        restarted
+            .call("consent.ack", json!({"cursor":3}), None, 16)
+            .await
+            .unwrap();
+        assert!(restarted.health.load().findings(17).is_empty());
     }
 
     #[cfg(test)]

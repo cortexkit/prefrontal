@@ -1,10 +1,12 @@
-# work.graph v1.6: how a consult or campaign ran
+# work.graph v1.7: how a consult or campaign ran
 
 These samples are captured through core's real management request path: the daemon-stamped route admission, manager dispatch, SQLite reader queries, and the reply builder. Their rows are synthetic and deterministic (`prefrontal_core_store::work_graph_fixtures`). There are no model transcripts or live-store contents. The phone app can pin the JSON bytes with `SHA256SUMS`; the paths are relative to this folder.
 
 Sample set v1.5 adds owner-paused executions to v1.4's node shape. The folder remains `work-graph-v1`; the reply's opaque `version` is a content digest, not this sample-set version.
 
 Sample set v1.6 adds optional `runState` and `pausedTotalMs` on worker execution nodes without changing existing fields. The real-handler fixture uses a fixed test clock (`work_graph_fixtures::T + 100_000`) so current-pause durations and graph digests are deterministic. Production uses wall time.
+
+Sample set v1.7 adds the optional `failure` on worker execution nodes.
 
 `runState` is absent when core has no recorded run evidence, including legacy OpenCode and Pi workers without worker-turn records. Readers then retain their existing display. The state samples are `run-state-running.json`, `run-state-research.json`, `run-state-answer.json`, and `paused-campaign.json` (two pause episodes).
 
@@ -22,7 +24,7 @@ Poll it; there is no watch. Compare `version` to the version from the previous p
 { id, kind: "consult"|"campaign", title, state, version,
   nodes: [ { id, kind, label, state, startedAtMs?, endedAtMs?, pausedAtMs?, pausedReason?, model?, variant?,
               runState?: {state: "running"|"waiting"|"paused", sinceMs, waitingOn?: "answer"|"research"}, pausedTotalMs?,
-              session: {runner, harness, session} | null, parents: [node ids], group?, detail?,
+              session: {runner, harness, session} | null, parents: [node ids], group?, detail?, failure?,
              replaced?: {code: string, cause?: string} } ],
   truncated?: true, total? }
 ```
@@ -41,6 +43,7 @@ Poll it; there is no watch. Compare `version` to the version from the previous p
 - `model` is `provider/model` and `variant` is the requested effort, when stored.
 - `session`, when present, is exactly `{runner, harness, session}`, the same ref `agent.details` returns. Open it through Thalamus as for a worker. It is `null` when the step ran in no model session (rounds, slices, asks and mint rows), or when core holds no Entorhinal registration receipt for that session.
 - `detail` is optional: one short plain line, such as `2 of 2 seats`, `failed: provider refused`, `relaunched`, `answered`, or `waiting for an answer`. It is never an error dump. Failure details carry only a stored error code.
+- `failure` is present on every worker execution node with `state: "failed"`, and on no other node: a plain sentence that says why the worker failed, and after it the technical detail that the worker's head got, when there is one. Show the first sentence and let a person copy the whole. It has at most 600 Unicode scalars, cut at a word. `campaign-slices-masons.json` has one with a detail, `delivered-revived-slice.json` one without.
 - `replaced` is present only on superseded attempt nodes with a stored error code. It copies the stored `code` and optional string `cause` verbatim, never `message`. These strings are open vocabulary: consumers must tolerate unknown values, and must not parse `detail` to recover them. The existing `detail` text is unchanged for older consumers.
 - Omitted `startedAtMs` or `endedAtMs` means unknown or not yet; it is never zero.
 - An owner-paused execution has `state: "paused"` and `pausedAtMs`, plus the owner's `pausedReason` when nonempty (at most 200 Unicode scalars). Other states omit both fields. A paused execution keeps its registered `session`, so its transcript can still be opened. After resuming, the same execution reports its underlying task state again.
