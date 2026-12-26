@@ -256,6 +256,7 @@ impl AlfonsoCoreStore {
             let tx = crate::board_generations::transaction(conn)?;
             tx.execute("INSERT INTO bus_quarantine(msg_id,family,reason,expected_digest,observed_digest,created_at) VALUES(?1,'peer',?2,?3,?4,?5)",params![id,reason,expected,observed,now])?;
             if let Some(delivery) = delivery {
+                crate::agent_registry::bounce_set_aside_delivery(&tx, agent, delivery, now)?;
                 tx.execute("UPDATE peer_messages SET discarded_at=coalesce(discarded_at,?3) WHERE id=?2 AND recipient_agent_id=?1 AND delivered_at IS NULL",params![agent,delivery,now])?;
                 tx.execute("UPDATE wake_fire SET superseded_at=?3 WHERE agent_id=?1 AND source_kind='peer_message' AND input_key=?2 AND delivered_at IS NULL AND acked_at IS NULL",params![agent,delivery,now])?;
             }

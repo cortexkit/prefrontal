@@ -106,6 +106,41 @@ const REFUSALS: &[&str] = &[
     "unauthorized_caller",
 ];
 
+/// The chat of a Fonso on Broca, the only kind that takes a session command.
+const COMMAND_SESSION: &str = "ses_command";
+
+fn seed_command_session(state: &CoreState) {
+    let agent = "agent_command";
+    let store = &state.store;
+    store
+        .register_inbox_test_head(agent, "broca", COMMAND_SESSION)
+        .unwrap();
+    store
+        .with_board_write_for_test(|conn| {
+            let address = json!({"version": 1, "lineage": COMMAND_SESSION}).to_string();
+            conn.execute(
+                "UPDATE agent SET residence_address_json=?2 WHERE agent_id=?1",
+                [agent, address.as_str()],
+            )
+        })
+        .unwrap();
+    store.register_head_session_scope(agent, 1).unwrap();
+    store
+        .upsert_primary_session_evidence_with_project_identity(
+            COMMAND_SESSION,
+            "/fixture",
+            &prefrontal_core_store::ProjectIdentitySnapshot::new(
+                "/fixture",
+                "pj-command",
+                false,
+                None,
+            )
+            .unwrap(),
+            1,
+        )
+        .unwrap();
+}
+
 /// Parameters for the operations that read them before they look at the caller.
 fn params_before_the_gate(operation: &str) -> Value {
     match operation {
@@ -116,8 +151,13 @@ fn params_before_the_gate(operation: &str) -> Value {
         "ask.attachment_content" => {
             json!({"requestID": "ask_private", "index": 0})
         }
+        "llm.oneshot" => {
+            json!({"prompt": "Hello", "model": {"provider": "example", "model": "fast"}})
+        }
         "manager.cancel" | "manager.discard" => json!({"backgroundTaskId": "bg_broca"}),
         "peer.enqueue_message" => json!({"fromHarness": "opencode"}),
+        "session.user_command" => json!({"session": COMMAND_SESSION, "command": "compact",
+            "input": "", "invocation_id": "one"}),
         _ => json!({}),
     }
 }
@@ -167,6 +207,7 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
     let (handler, _) = bind_identity_tests::session_state_fixture("opencode", true).await;
     let state = handler.state().unwrap();
     prefrontal_core_store::agent_details_fixtures::seed(&state.store).unwrap();
+    seed_command_session(&state);
     state
         .store
         .record_with_attachments_and_artifacts(

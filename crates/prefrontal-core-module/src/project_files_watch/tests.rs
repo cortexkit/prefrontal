@@ -292,3 +292,34 @@ async fn gap_continues_with_the_rows_engram_serves() {
     assert_eq!(f.notices().len(), 1);
     assert_eq!(watch_params(&f.store).unwrap(), json!({"afterSeq": 2}));
 }
+
+#[tokio::test]
+async fn a_refused_file_list_files_the_short_notice_and_saves_the_position() {
+    let f = Fixture::new();
+    f.add_matching_head();
+    let row = serde_json::to_vec(&f.reply("watch-pushed-row")).unwrap();
+    // A lost connection says nothing about the files, so the row must come again.
+    handle_frame(&f.store, &row, |_| {
+        ready(Err(CallError::OutcomeUnknown("connection lost".into())))
+    })
+    .await
+    .unwrap_err();
+    assert!(f.notices().is_empty());
+    assert_eq!(watch_params(&f.store).unwrap(), json!({}));
+
+    handle_frame(&f.store, &row, |_| {
+        ready(Err(CallError::Module(subc_protocol::ErrorBody::new(
+            "project_not_here",
+            "No folder for this project is bound on this computer.",
+        ))))
+    })
+    .await
+    .unwrap();
+    let notices = f.notices();
+    assert_eq!(notices.len(), 1);
+    assert!(notices[0].1.contains(
+        "Files brought over from Example computer changed on both computers, so 1 file(s)"
+    ));
+    assert!(!notices[0].1.contains("docs/conflict"));
+    assert_eq!(watch_params(&f.store).unwrap(), json!({"afterSeq": 2}));
+}

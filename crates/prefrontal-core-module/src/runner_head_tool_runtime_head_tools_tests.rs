@@ -174,13 +174,13 @@ impl Fixture {
 
     fn seed_consult(&self, id: &str, session: &str) {
         let directory = self.head.route_origin_path.to_string_lossy().into_owned();
-        let project = prefrontal_core_store::ProjectIdentitySnapshot::new(
-            directory.clone(),
-            "fixture-project",
-            false,
-            None,
-        )
-        .unwrap();
+        self.seed_consult_from(id, session, &directory, "fixture-project");
+    }
+
+    fn seed_consult_from(&self, id: &str, session: &str, directory: &str, project: &str) {
+        let project =
+            prefrontal_core_store::ProjectIdentitySnapshot::new(directory, project, false, None)
+                .unwrap();
         self.state
             .store
             .create_consult_with_project_identity(
@@ -188,7 +188,7 @@ impl Fixture {
                     consult_id: id.into(),
                     caller_kind: "primary".into(),
                     caller_session: Some(session.into()),
-                    caller_directory: directory.clone(),
+                    caller_directory: directory.into(),
                     prompt_json: json!({"prompt":"Inspect the consult."}).to_string(),
                     panel_context: None,
                     resolved_scope_json: json!({"root":directory}).to_string(),
@@ -904,6 +904,56 @@ async fn a_runner_heads_athena_cannot_control_another_heads_consult() {
     .await;
     assert!(!is_error, "{text}");
     assert_eq!(text, "Athena consult ct_missing was not found.");
+    module.shutdown().await;
+}
+
+/// A consult's id proves nothing about who may read it. One of another project
+/// gets the reply of an id that doesn't exist, through both tools that show it.
+#[tokio::test]
+async fn a_runner_head_shows_only_consults_of_its_project_or_its_own() {
+    let f = Fixture::new(&["athena", "work"]).await;
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, 971).await;
+    let session = f.head_route(route).session;
+    f.seed_consult_from("ct_foreign", "ses_other_head", "/elsewhere", "pj-other");
+    f.seed_consult("ct_same_folder", "ses_other_head");
+    f.seed_consult_from(
+        "ct_same_project",
+        "ses_other_head",
+        "/second-root",
+        "pj-caller",
+    );
+    f.seed_consult_from("ct_own", &session, "/elsewhere", "pj-other");
+
+    let mut hidden = Vec::new();
+    for id in ["ct_foreign", "ct_missing"] {
+        for (tool, args) in [
+            ("athena", json!({"action":"show","consult_id":id})),
+            ("work", json!({"action":"show","id":id})),
+            ("work", json!({"action":"show","id":id,"delivery":"full"})),
+        ] {
+            let (text, is_error, code) = call(&mut module, route, tool, args).await;
+            hidden.push((text.replace(id, "ID"), is_error, code));
+        }
+    }
+    let missing = hidden.split_off(3);
+    assert_eq!(hidden, missing);
+    assert_eq!(missing[0].0, "Athena consult ID was not found.");
+    assert_eq!(missing[1].2, "not_found", "{missing:?}");
+
+    for id in ["ct_same_folder", "ct_same_project", "ct_own"] {
+        for (tool, args) in [
+            ("athena", json!({"action":"show","consult_id":id})),
+            ("work", json!({"action":"show","id":id})),
+        ] {
+            let (text, is_error, _) = call(&mut module, route, tool, args).await;
+            assert!(!is_error, "{tool} {id}: {text}");
+            assert!(
+                text.contains(id) && !text.contains("was not found"),
+                "{tool} {id}: {text}"
+            );
+        }
+    }
     module.shutdown().await;
 }
 

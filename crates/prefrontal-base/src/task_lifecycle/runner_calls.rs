@@ -90,6 +90,30 @@ pub fn mason_report_snapshot_reads_on_this_thread() -> usize {
     MASON_REPORT_SNAPSHOT_READS.with(std::cell::Cell::get)
 }
 
+fn verified_command_caller(caller: Option<&str>) -> Result<&str, subc_protocol::ErrorBody> {
+    caller.filter(|caller| !caller.is_empty()).ok_or_else(|| {
+        subc_protocol::ErrorBody::new(
+            "unauthorized_caller",
+            "user commands require a verified caller",
+        )
+    })
+}
+
+/// A person's command in the form the runner takes.
+fn user_command_request(params: &Value, caller: &str) -> Result<Value, subc_protocol::ErrorBody> {
+    use crate::user_commands::{invalid, invocation_id, text};
+    let command = text(params, "command", 32)?;
+    let input = params["input"]
+        .as_str()
+        .filter(|input| input.len() <= 4096)
+        .ok_or_else(|| invalid("input"))?;
+    let id = invocation_id(caller, text(params, "invocation_id", 4096)?)?;
+    Ok(serde_json::to_value(
+        cortexkit_role_llm_runner::user_commands::UserCommandRequest::new(command, input, id),
+    )
+    .expect("user command serializes"))
+}
+
 impl WorkService {
     /// Relays person-only replies without passing through any model-facing queue.
     /// Caller identity is transport authority and must never come from params.
@@ -99,21 +123,57 @@ impl WorkService {
         params: Value,
         caller: Option<&str>,
     ) -> Result<Value, subc_protocol::ErrorBody> {
-        use crate::user_commands::{invalid, text, unsupported, INVOKE};
-        use prefrontal_core_store::session_scope::{ScopeHarness, SessionScopeKind};
-        let caller = caller.filter(|caller| !caller.is_empty()).ok_or_else(|| {
-            subc_protocol::ErrorBody::new(
-                "unauthorized_caller",
-                "user commands require a verified caller",
+        let caller = verified_command_caller(caller)?;
+        let (_, native) = self.user_command_target(&params)?;
+        let request = if method == crate::user_commands::INVOKE {
+            user_command_request(&params, caller)?
+        } else {
+            serde_json::to_value(
+                cortexkit_role_llm_runner::user_commands::UserCommandStatusRequest::new(
+                    crate::user_commands::text(&params, "call_key", 4096)?,
+                ),
             )
-        })?;
+            .expect("user command status serializes")
+        };
+        let consumer = self
+            .llm_runner_consumer()
+            .await
+            .map_err(|error| subc_protocol::ErrorBody::new("runner_unavailable", error.message))?;
+        consumer.user_command_relay(&native, method, request).await
+    }
+
+    /// Reads an invocation the way the relay does, without calling the runner.
+    /// Returns the name of the Fonso whose chat it goes to and the command's
+    /// first word, so that the person can be asked about exactly these two.
+    pub fn check_user_command(
+        &self,
+        params: &Value,
+        caller: Option<&str>,
+    ) -> Result<(String, String), subc_protocol::ErrorBody> {
+        let caller = verified_command_caller(caller)?;
+        let (name, _) = self.user_command_target(params)?;
+        user_command_request(params, caller)?;
+        let command = params["command"]
+            .as_str()
+            .and_then(|command| command.split_whitespace().next())
+            .ok_or_else(|| crate::user_commands::invalid("command"))?;
+        Ok((name, command.to_owned()))
+    }
+
+    /// The live Broca Fonso a request names: its name and its native session.
+    fn user_command_target(
+        &self,
+        params: &Value,
+    ) -> Result<(String, String), subc_protocol::ErrorBody> {
+        use crate::user_commands::{invalid, text, unsupported};
+        use prefrontal_core_store::session_scope::{ScopeHarness, SessionScopeKind};
         let target = if params.get("session").is_some() {
             if params.get("session_ref").is_some() {
                 return Err(invalid("session_ref"));
             }
-            text(&params, "session", 4096)?
+            text(params, "session", 4096)?
         } else {
-            text(&params, "session_ref", 4096)?
+            text(params, "session_ref", 4096)?
         };
         fn store_error(error: impl std::fmt::Display) -> subc_protocol::ErrorBody {
             subc_protocol::ErrorBody::new("store_error", error.to_string())
@@ -240,33 +300,7 @@ impl WorkService {
         }
         self.resolve_enqueue_target_directory(native)
             .ok_or_else(|| unsupported("no_runner_for_session"))?;
-        let request = if method == INVOKE {
-            let command = text(&params, "command", 32)?;
-            let input = params["input"]
-                .as_str()
-                .filter(|input| input.len() <= 4096)
-                .ok_or_else(|| invalid("input"))?;
-            let id =
-                crate::user_commands::invocation_id(caller, text(&params, "invocation_id", 4096)?)?;
-            serde_json::to_value(
-                cortexkit_role_llm_runner::user_commands::UserCommandRequest::new(
-                    command, input, id,
-                ),
-            )
-            .expect("user command serializes")
-        } else {
-            serde_json::to_value(
-                cortexkit_role_llm_runner::user_commands::UserCommandStatusRequest::new(text(
-                    &params, "call_key", 4096,
-                )?),
-            )
-            .expect("user command status serializes")
-        };
-        let consumer = self
-            .llm_runner_consumer()
-            .await
-            .map_err(|error| subc_protocol::ErrorBody::new("runner_unavailable", error.message))?;
-        consumer.user_command_relay(native, method, request).await
+        Ok((agent.name, native.to_owned()))
     }
 
     pub async fn llm_runner_consumer_runtime_start_task_body(

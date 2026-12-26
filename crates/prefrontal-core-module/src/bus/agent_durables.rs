@@ -189,14 +189,16 @@ pub(super) struct AgentConsumers {
     /// census and delete for every agent that ever ended. The set is lost on
     /// reconnect or restart, which costs one more census per terminal agent.
     retired: HashSet<String>,
-    /// Agents whose durables last failed to bind, and when to try again.
+    /// Agents whose durables last failed to bind or whose reader ended, and
+    /// when to try again.
     bind_retry: BindBackoff,
 }
 
 /// Per-agent backoff for failed durable binds. The bind step runs every
 /// second, and each attempt calls ck-bus and opens two bus consumers, so an
 /// agent whose bind keeps failing waits longer between attempts: from
-/// [`BIND_RETRY_FIRST_MS`], doubling up to [`BIND_RETRY_MAX_MS`].
+/// [`BIND_RETRY_FIRST_MS`], doubling up to [`BIND_RETRY_MAX_MS`]. A reader that
+/// ends counts as a failed bind.
 #[derive(Default)]
 struct BindBackoff(HashMap<String, BindFailure>);
 
@@ -232,8 +234,15 @@ impl BindBackoff {
         );
     }
 
-    fn bound(&mut self, agent: &str) {
-        self.0.remove(agent);
+    /// The agent's readers are running. Its wait starts over only once they have
+    /// run for as long as the last one: a bind can succeed and its reader still
+    /// end at once.
+    fn running(&mut self, agent: &str, now: i64) {
+        let recovered =
+            |failure: &BindFailure| now >= failure.next_at.saturating_add(failure.delay);
+        if self.0.get(agent).is_some_and(recovered) {
+            self.0.remove(agent);
+        }
     }
 
     fn retain(&mut self, live: &HashSet<String>) {
@@ -241,7 +250,38 @@ impl BindBackoff {
     }
 }
 
+/// Why the agent's reader in `tasks` ended. `None` while it runs or has none.
+async fn end_reason(
+    tasks: &mut HashMap<String, AbortOnDrop<String>>,
+    agent: &str,
+) -> Option<String> {
+    if tasks.get(agent).is_none_or(|task| !task.0.is_finished()) {
+        return None;
+    }
+    let mut task = tasks.remove(agent)?;
+    Some(match (&mut task.0).await {
+        Ok(reason) => reason,
+        Err(error) => error.to_string(),
+    })
+}
+
 impl AgentConsumers {
+    /// Forget the agent's readers that ended, write down why, and hold back the
+    /// next bind like after one that failed.
+    async fn note_ended_readers(&mut self, agent: &str, now: i64) {
+        let mut ended = Vec::new();
+        for (stream, tasks) in [("wake", &mut self.tasks), ("peer", &mut self.peer_tasks)] {
+            let Some(reason) = end_reason(tasks, agent).await else {
+                continue;
+            };
+            crate::log_throttle::throttled!(warn, "bus.agent_reader_ended", format!("{agent} {stream} {reason}"); agent, stream, reason, "bus.agent_durable.reader_ended");
+            ended.push(format!("{stream} reader ended: {reason}"));
+        }
+        if !ended.is_empty() {
+            self.bind_retry.failed(agent, now, ended.join("; "));
+        }
+    }
+
     /// Ask ck-bus for its durable inventory and retire terminal agents'
     /// durables. Each problem is confined to its own row or agent: a bad list
     /// row, a failed census or a failed delete never stops the other agents'
@@ -376,18 +416,14 @@ impl AgentConsumers {
                 manager.wake_replan_notify(id).notify_one();
             }
             self.residence.insert(id.clone(), identity);
-            if self.tasks.get(id).is_some_and(|t| t.0.is_finished()) {
-                self.tasks.remove(id);
-            }
-            if self.peer_tasks.get(id).is_some_and(|t| t.0.is_finished()) {
-                self.peer_tasks.remove(id);
-            }
+            self.note_ended_readers(id, now).await;
             if self.tasks.contains_key(id)
                 && self.peer_tasks.contains_key(id)
                 && (!reconcile
                     || route.is_none()
                     || known.as_ref().is_none_or(|known| known.contains(id)))
             {
+                self.bind_retry.running(id, now);
                 continue;
             }
             if let Some(error) = self.bind_retry.waiting(id, now) {
@@ -434,7 +470,6 @@ impl AgentConsumers {
             .await;
             match bind {
                 Ok((cursor, peer)) => {
-                    self.bind_retry.bound(id);
                     self.tasks.insert(
                         id.clone(),
                         AbortOnDrop(tokio::spawn(super::wake_consumer::run(
@@ -552,14 +587,56 @@ mod tests {
             now += expected;
         }
         assert_eq!(expected, BIND_RETRY_MAX_MS);
-        // Other agents are not held back, and a success starts over.
+        // Other agents are not held back. Readers that run for as long as the
+        // last wait start over; a shorter run doesn't.
         assert_eq!(backoff.waiting("agent_b", now), None);
-        backoff.bound("agent_a");
+        backoff.running("agent_a", now + expected - 1);
+        backoff.failed("agent_a", now, "down".into());
+        assert!(backoff.waiting("agent_a", now + expected - 1).is_some());
+        now += expected;
+        backoff.running("agent_a", now + expected);
         backoff.failed("agent_a", now, "down".into());
         assert_eq!(backoff.waiting("agent_a", now + BIND_RETRY_FIRST_MS), None);
         // An agent no longer live is forgotten.
         backoff.retain(&HashSet::new());
         assert_eq!(backoff.waiting("agent_a", now), None);
+    }
+    #[tokio::test]
+    async fn a_reader_that_ends_is_logged_and_waits_like_a_failed_bind() {
+        let mut consumers = AgentConsumers::default();
+        let mut now = 0;
+        for delay in [BIND_RETRY_FIRST_MS, 2 * BIND_RETRY_FIRST_MS] {
+            // The bind succeeded, and the reader ended at once.
+            let reader = tokio::spawn(async { "cursor closed".to_owned() });
+            while !reader.is_finished() {
+                tokio::task::yield_now().await;
+            }
+            consumers
+                .tasks
+                .insert("agent_a".into(), AbortOnDrop(reader));
+            consumers.peer_tasks.insert(
+                "agent_a".into(),
+                AbortOnDrop(tokio::spawn(std::future::pending::<String>())),
+            );
+            consumers.note_ended_readers("agent_a", now).await;
+            assert!(consumers.tasks.is_empty());
+            assert!(consumers.peer_tasks.contains_key("agent_a"));
+            assert_eq!(
+                consumers.bind_retry.waiting("agent_a", now + delay - 1),
+                Some("wake reader ended: cursor closed")
+            );
+            now += delay;
+            assert_eq!(consumers.bind_retry.waiting("agent_a", now), None);
+        }
+        // The line was written once, so a repeat is held back.
+        let cause = "agent_a wake cursor closed";
+        assert_eq!(
+            crate::log_throttle::admit("bus.agent_reader_ended", cause),
+            None
+        );
+        // Without an ended reader nothing waits.
+        consumers.note_ended_readers("agent_b", now).await;
+        assert_eq!(consumers.bind_retry.waiting("agent_b", now), None);
     }
     #[test]
     fn bus_agent_bind_wire_fixture() {

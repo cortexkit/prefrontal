@@ -31,8 +31,11 @@ impl AlfonsoCoreStore {
                        JOIN work_items w ON w.id=x.work_item_id
                        JOIN work_owner o ON o.kind='consult' AND o.id=w.campaign_id
                        WHERE x.background_task_id=?1 AND o.agent_id=?2)",
-                    params![id, agent], |row| row.get(0),
+                    params![id, agent],
+                    |row| row.get(0),
                 )?),
+            // An item can have workers of two agents. Then no agent owns all of its
+            // workers, and only the agent recorded for the item itself can settle it.
             WorkControlTarget::Item(id) => conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM work_items w
                    JOIN work_owner o ON o.kind='consult' AND o.id=w.campaign_id
@@ -41,9 +44,9 @@ impl AlfonsoCoreStore {
                    AND NOT EXISTS(SELECT 1 FROM work_item_executions x
                      LEFT JOIN work_owner o ON o.kind='task' AND o.id=x.background_task_id
                      WHERE x.work_item_id=?1 AND o.agent_id IS NOT ?2))
-                 OR (NOT EXISTS(SELECT 1 FROM work_item_executions WHERE work_item_id=?1)
-                   AND EXISTS(SELECT 1 FROM work_owner WHERE kind='item' AND id=?1 AND agent_id=?2))",
-                params![id, agent], |row| row.get(0),
+                 OR EXISTS(SELECT 1 FROM work_owner WHERE kind='item' AND id=?1 AND agent_id=?2)",
+                params![id, agent],
+                |row| row.get(0),
             ),
             WorkControlTarget::Campaign(id) => owns_work(conn, agent, "consult", id),
         })

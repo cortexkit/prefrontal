@@ -163,6 +163,29 @@ fn work_authority_accepts_the_launcher_and_the_campaign_owner() {
 }
 
 #[test]
+fn an_item_with_workers_of_two_agents_stays_with_its_recorded_owner() {
+    let (_dir, store) = fixture();
+    store
+        .with_board_write_for_test(|c| {
+            item(c, "wi_shared", "head-a", None);
+            task(c, "bg_first", "head-a", None, 101);
+            execution(c, "first-execution", "wi_shared", "bg_first", 102);
+            task(c, "bg_second", "head-b", None, 103);
+            execution(c, "second-execution", "wi_shared", "bg_second", 104);
+            assert_owner(c, "work_items", "id", "wi_shared", Some("agent_aaaaaaaa"));
+            Ok(())
+        })
+        .unwrap();
+    let controls = |agent: &str| {
+        store
+            .can_control_work(agent, WorkControlTarget::Item("wi_shared"))
+            .unwrap()
+    };
+    assert!(controls("agent_aaaaaaaa"));
+    assert!(!controls("agent_bbbbbbbb"));
+}
+
+#[test]
 fn ownership_insert_stamps_nested_tasks_consults_items_and_first_execution() {
     let (_dir, store) = fixture();
     store

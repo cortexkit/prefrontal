@@ -34,9 +34,20 @@ fn routing_refusal_summary_caps_untrusted_blocking_fields_and_drops_other_reason
 type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 
 async fn fixture() -> (Arc<CoreState>, RouteContext) {
+    use prefrontal_core::work_graph::{
+        store::WorkGraphStore,
+        types::{CreateWorkItemInput, WorkItemType},
+    };
+
     let (handler, route) =
         crate::bind_identity_tests::session_state_fixture_with_manager("pi", true, |_| {}).await;
-    (handler.state().unwrap(), route)
+    let state = handler.state().unwrap();
+    // The stubbed calls answer everything but who owns the item: that comes from the store.
+    let mut item = CreateWorkItemInput::new(WorkItemType::Task, "Retry");
+    item.id = Some("wi_retry".into());
+    item.created_by = Some(route.session.clone());
+    state.store.create_item(&item).unwrap();
+    (state, route)
 }
 
 fn work<'a>(

@@ -1,3 +1,6 @@
+use prefrontal_base::op_error::ManagerOpError;
+use prefrontal_base::task_lifecycle::work_service_launch::RETRY_NOT_OWNER;
+use prefrontal_core::consult::store::ConsultStore;
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core_module::agent_registry_ops::RegistryCaller;
 use prefrontal_core_module::forwarding_provider::system_text::{
@@ -130,6 +133,62 @@ pub(super) fn require_work_owner(
         Ok(WorkActor::Head { agent, session })
     } else {
         Err(denied())
+    }
+}
+
+/// A retry cancels the item's waiting worker, and the new worker reports to the
+/// caller. So only the item's owner may start one, whatever else the call carries.
+/// The refusal is the one that a retry of a queued worker already gives.
+pub(super) fn require_retry_owner(
+    state: &CoreState,
+    route: &RouteContext,
+    item: &str,
+) -> Result<(), ErrorBody> {
+    match require_work_owner(state, Some(route), WorkControlTarget::Item(item)) {
+        Ok(_) => Ok(()),
+        Err(error) if error.code == "not_work_owner" => {
+            let refusal = ManagerOpError::invalid(RETRY_NOT_OWNER);
+            Err(ErrorBody::new(refusal.code, refusal.message))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Whether the caller may read a consult or a campaign by its id. Rooms, messages
+/// and log lines carry such ids, so knowing one proves nothing: the consult must
+/// come from the caller's project, by its folder or its project id, or belong to
+/// the caller. An id without a consult counts as unreadable, so that the reply
+/// doesn't tell whether another project has it.
+pub(super) fn can_read_consult(
+    state: &CoreState,
+    route: &RouteContext,
+    id: &str,
+) -> Result<bool, ErrorBody> {
+    let store_error = |error: String| ErrorBody::new("store_error", error);
+    let Some(consult) = ConsultStore::get_consult(state.store.as_ref(), id)
+        .map_err(|error| store_error(error.to_string()))?
+    else {
+        return Ok(false);
+    };
+    let caller = route.caller_project_from_stamp_or_unstamped_route();
+    if caller.folder.is_some_and(|folder| {
+        prefrontal_core::directory_key(&folder.to_string_lossy()) == consult.caller_directory
+    }) {
+        return Ok(true);
+    }
+    if let Some(project) = caller.project_id {
+        let consult_project = state
+            .store
+            .consult_caller_project_id(id)
+            .map_err(|error| store_error(error.to_string()))?;
+        if consult_project.as_deref() == Some(project) {
+            return Ok(true);
+        }
+    }
+    match require_work_owner(state, Some(route), WorkControlTarget::Campaign(id)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.code == "not_work_owner" => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

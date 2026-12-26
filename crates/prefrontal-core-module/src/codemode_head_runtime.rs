@@ -828,6 +828,10 @@ pub(super) async fn work(
         return Ok(ProgramReply::text(text(core_op(state, route, "work.render_wait", json!({"task_ids":[id],"visible":[visible],"offset":args.get("offset").cloned().unwrap_or(json!(0)),"timeout_ms":0,"wait_started_at_ms":now,"now_ms":now})).await?)?));
     }
     if let Some(id) = id.filter(|id| action == "show" && id.starts_with("ct_")) {
+        if !crate::authority::can_read_consult(state, route, id)? {
+            // What `work.campaign_view` answers for an id that doesn't exist.
+            return Err(ErrorBody::new("not_found", format!("no campaign {id}")));
+        }
         let value = core_op(state, route, "work.campaign_view", params).await?;
         let structured = value.clone();
         let mut rendered = text(

@@ -7,6 +7,7 @@ use super::{
 use crate::manager_runtime::ManagerRuntime;
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_trait::{BusError, StreamCursor};
+use prefrontal_core_store::bus_outbox::OutboxDigest;
 use std::{sync::Arc, time::Duration};
 
 #[cfg(any(test, feature = "test-support"))]
@@ -60,19 +61,20 @@ pub(crate) async fn consume_one_at<C: StreamCursor>(
         if !identity_ok {
             reason = Some("not_an_agent_peer");
         } else {
-            match store.bus_digest(row) {
-                Ok(digest) => {
+            match store.bus_publish_digest(row) {
+                Ok(OutboxDigest::Ready(digest)) => {
                     observed = digest;
                     if observed != expected {
                         reason = Some("digest_mismatch");
                     }
                 }
-                Err(_) => {
-                    if count >= 5 {
-                        reason = Some("body_absent");
-                    } else {
-                        return call(cursor.nak(backoff(count))).await;
-                    }
+                Ok(OutboxDigest::Invalid { .. }) if count >= 5 => {
+                    reason = Some("body_absent");
+                }
+                // A store that can't be read says nothing about the message.
+                // Setting it aside would lose it, so it comes again later.
+                Ok(OutboxDigest::Invalid { .. }) | Err(_) => {
+                    return call(cursor.nak(backoff(count))).await;
                 }
             }
         }
@@ -374,6 +376,79 @@ macro_rules! peer_consumer_manager_tests_items {
                 assert_eq!(rt.store.bus_health().unwrap().quarantined_total,1);
                 assert_eq!(count(&rt),1,"quarantine does not erase the durable item");
                 assert_eq!(intents(&rt),0,"quarantined content must never be presented");
+            }
+            /// Hands out the same announcement every time, as delivered for the fifth time.
+            struct FifthDelivery {
+                delivery: cortexkit_bus_trait::StreamDelivery,
+                settled: Vec<&'static str>,
+            }
+            #[async_trait::async_trait]
+            impl StreamCursor for FifthDelivery {
+                async fn next(&mut self) -> Result<Option<cortexkit_bus_trait::StreamDelivery>, cortexkit_bus_trait::BusError> {
+                    Ok(Some(self.delivery.clone()))
+                }
+                async fn ack(&mut self) -> Result<(), cortexkit_bus_trait::BusError> {
+                    self.settled.push("ack");
+                    Ok(())
+                }
+                async fn nak(&mut self, _: std::time::Duration) -> Result<(), cortexkit_bus_trait::BusError> {
+                    self.settled.push("nak");
+                    Ok(())
+                }
+                async fn term(&mut self, _: Option<&str>) -> Result<(), cortexkit_bus_trait::BusError> {
+                    self.settled.push("term");
+                    Ok(())
+                }
+                async fn in_progress(&mut self) -> Result<(), cortexkit_bus_trait::BusError> {
+                    Ok(())
+                }
+            }
+            #[tokio::test]
+            async fn peer_message_survives_a_store_that_cant_be_read() {
+                let (rt,agent,bus)=fixture();
+                let row=queue(&rt,&agent,"pm_unreadable","high","still there");
+                let names=cortexkit_bus_naming::AccountNames::derive("box_test").unwrap();
+                let published=bus.publish(&names.peer_delivery(&agent,"agent").unwrap(),&row.msg_id,rt.store.bus_digest(&row).unwrap().parse().unwrap(),Headers::new()).await.unwrap();
+                assert!(!published.duplicate());
+                let mut delivery=bus.consumer(DurableOwner::Agent(&agent)).await.unwrap().next().await.unwrap().unwrap();
+                delivery.delivery_count=5;
+                let mut cursor=FifthDelivery{delivery,settled:Vec::new()};
+                // Without its table, reading the stored message fails like on a locked
+                // or busy file. The old rename rules leave the triggers' text alone.
+                let conn=rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+                conn.execute_batch("PRAGMA legacy_alter_table=ON; ALTER TABLE agent_delivery RENAME TO agent_delivery_away").unwrap();
+                consume_one(&rt,&agent,&mut cursor).await.unwrap();
+                conn.execute_batch("ALTER TABLE agent_delivery_away RENAME TO agent_delivery").unwrap();
+                assert_eq!(cursor.settled,["nak"]);
+                assert_eq!(rt.store.bus_health().unwrap().quarantined_total,0);
+                consume_one(&rt,&agent,&mut cursor).await.unwrap();
+                assert_eq!(cursor.settled,["nak","ack"]);
+                assert_eq!(count(&rt),1);
+                let discarded:Option<i64>=conn.query_row("SELECT discarded_at FROM peer_messages WHERE id='pm_unreadable'",[],|r|r.get(0)).unwrap();
+                assert_eq!(discarded,None);
+            }
+            #[tokio::test]
+            async fn peer_message_set_aside_bounces_to_its_sender_once() {
+                let (rt,agent,bus)=fixture();
+                rt.store.register_inbox_test_head("agent_sender","opencode","ses_sender").unwrap();
+                let body=json!({"kind":"peer_message","from_agent":"Sender","from_session_id":"ses_sender","from_harness":"opencode","content":"please look"});
+                rt.store.queue_agent_delivery(&agent,Some("pm_changed"),&"a".repeat(64),body.to_string().as_bytes(),"high",None,Some("agent_sender"),None,false).unwrap();
+                let id=prefrontal_core_store::bus_peer::message_id(&agent,"pm_changed");
+                let names=cortexkit_bus_naming::AccountNames::derive("box_test").unwrap();
+                let published=bus.publish(&names.peer_delivery(&agent,"agent").unwrap(),&id,"b".repeat(64).parse().unwrap(),Headers::new()).await.unwrap();
+                assert!(!published.duplicate());
+                let mut cursor=bus.consumer(DurableOwner::Agent(&agent)).await.unwrap();
+                consume_one(&rt,&agent,&mut cursor).await.unwrap();
+                assert_eq!(rt.store.bus_health().unwrap().quarantined_total,1);
+                let original=rt.store.get_agent_delivery(&agent,"pm_changed").unwrap().unwrap();
+                assert!(original.bounced_at_ms.is_some());
+                let conn=rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+                let bounces:Vec<Vec<u8>>=conn.prepare("SELECT canonical_body_bytes FROM agent_delivery WHERE agent_id='agent_sender'").unwrap()
+                    .query_map([],|r|r.get(0)).unwrap().collect::<Result<_,_>>().unwrap();
+                assert_eq!(bounces.len(),1);
+                let bounce:serde_json::Value=serde_json::from_slice(&bounces[0]).unwrap();
+                assert_eq!(bounce["delivery_failure"]["delivery_id"],"pm_changed");
+                assert!(bounce["content"].as_str().unwrap().contains("please look"),"{bounce}");
             }
             #[tokio::test]
             async fn unclaimed_peer_and_room_sources_become_separate_inbox_items() {

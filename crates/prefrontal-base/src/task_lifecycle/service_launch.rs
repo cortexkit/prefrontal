@@ -152,9 +152,7 @@ impl WorkService {
             return Ok(json!({"ok":true,"retried":false}));
         };
         if task.parent_session_id.as_deref() != Some(parent_session_id.as_str()) {
-            return Err(ManagerOpError::invalid(
-                "Only the launching owner can retry a queued execution",
-            ));
+            return Err(ManagerOpError::invalid(RETRY_NOT_OWNER));
         }
         if task
             .agent
@@ -3300,3 +3298,5 @@ impl WorkService {
 
 /// The refusal code of a launch made while the launch hold is in place.
 pub const LAUNCHES_HELD: &str = "launches_held";
+/// The refusal of a retry from a Fonso that doesn't own the work item.
+pub const RETRY_NOT_OWNER: &str = "Only the launching owner can retry a queued execution";

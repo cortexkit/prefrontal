@@ -2477,6 +2477,37 @@ pub(crate) fn bounce_undeliverable_peer_item(
     bounce_peer_item_deliveries(tx, &sql, item, INBOX_UNDELIVERABLE, now)
 }
 
+/// The bus reader sets the queued message `delivery_id` aside, so nothing offers
+/// it to the recipient again: tell its sender. A message whose inbox item is
+/// already on its way is left to that item, which settles or bounces it.
+pub(crate) fn bounce_set_aside_delivery(
+    tx: &Connection,
+    agent_id: &str,
+    delivery_id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let queued = tx
+        .query_row(
+            "SELECT delivery.agent_id,delivery.delivery_id,delivery.canonical_request_hash,
+                delivery.canonical_body_bytes,delivery.urgency,delivery.expected_residence_epoch,delivery.state,
+                delivery.accepted_disposition,delivery.committed_order,delivery.sender_agent_id,delivery.queued_at_ms,
+                delivery.expires_at_ms,delivery.attempts,delivery.bounced_at_ms,delivery.failure_reason,agent.name
+              FROM agent_delivery delivery JOIN agent ON agent.agent_id=delivery.agent_id
+              WHERE delivery.agent_id=?1 AND delivery.delivery_id=?2
+                AND delivery.state='accepted_queued' AND delivery.bounced_at_ms IS NULL
+                AND NOT EXISTS(SELECT 1 FROM inbox_peer_message m JOIN inbox_item i ON i.item_id=m.item_id
+                  WHERE m.recipient_agent_id=delivery.agent_id AND m.message_id=delivery.delivery_id
+                    AND i.state IN ('in_flight','unconfirmed','landed','handed_off','delivered_remote'))",
+            params![agent_id, delivery_id],
+            |row| Ok((row_to_delivery(row)?, row.get::<_, String>(15)?)),
+        )
+        .optional()?;
+    if let Some((delivery, name)) = queued {
+        bounce_agent_delivery(tx, &delivery, &name, INBOX_UNDELIVERABLE, now)?;
+    }
+    Ok(())
+}
+
 struct PreparedDeliveryExpiry {
     delivery: AgentDeliveryRow,
     target_name: String,

@@ -479,6 +479,7 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
                 value["nextOrdinal"].as_u64().unwrap_or(1),
             ));
         }
+        crate::authority::require_retry_owner(work.state, work.route, item_id)?;
         if let Some(status) = item["status"]
             .as_str()
             .filter(|status| matches!(*status, "done" | "cancelled"))

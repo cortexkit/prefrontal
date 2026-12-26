@@ -31,7 +31,46 @@ pub(super) fn manifest_confirm_operations() -> Vec<String> {
     named_operations().map(str::to_owned).collect()
 }
 
-pub(super) fn summary(
+/// What the person is asked to allow, or `None` when the request needs no
+/// confirmation. A session command and a model request are read first, and one
+/// that can't run as sent is refused here: the person must see whose chat or
+/// which model it is about, and never a card for a request that does nothing.
+pub(super) fn card(
+    route: Option<&RouteContext>,
+    state: &CoreState,
+    operation: &str,
+    params: &Value,
+) -> Result<Option<String>, HandlerOutcome> {
+    let from_terminal = route.is_some_and(|route| {
+        route.surface == RouteSurface::Management && runner_head_maintenance::terminal_route(route)
+    });
+    match operation {
+        prefrontal_core_module::user_commands::INVOKE if from_terminal => {
+            let (fonso, command) = state
+                .manager
+                .work
+                .check_user_command(params, user_command_caller(route).as_deref())
+                .map_err(error_body_outcome)?;
+            Ok(Some(format!(
+                "Agent Coordination: run the command {} in {}'s chat",
+                bounded_fact(&command),
+                bounded_fact(&fonso)
+            )))
+        }
+        OP_LLM_ONESHOT if from_terminal => {
+            let request = LlmOneshotParams::parse(params)
+                .map_err(|message| error_outcome("invalid_request", message))?;
+            Ok(Some(format!(
+                "Agent Coordination: send one request to the model {}/{}",
+                bounded_fact(&request.provider),
+                bounded_fact(&request.model)
+            )))
+        }
+        _ => Ok(summary(route, &state.store, operation, params)),
+    }
+}
+
+fn summary(
     route: Option<&RouteContext>,
     store: &AlfonsoCoreStore,
     operation: &str,
@@ -111,18 +150,13 @@ pub(super) fn summary(
             "Agent Coordination: {operation} {target}{selection}"
         ));
     }
-    if operation == OP_LLM_ONESHOT || PROMPT_OPERATIONS.contains(&operation) {
+    if operation == persona::wire::OP_FLUSH {
         if route.surface != RouteSurface::Management
             || !runner_head_maintenance::terminal_route(route)
         {
             return None;
         }
-        let action = match operation {
-            persona::wire::OP_FLUSH => "activate persona changes",
-            prefrontal_core_module::user_commands::INVOKE => "run a session command",
-            _ => "make one model request",
-        };
-        return Some(format!("Agent Coordination: {action}"));
+        return Some("Agent Coordination: activate persona changes".into());
     }
     let widening = match operation {
         // A head managing its own worker is routine work; only another owner's
@@ -344,24 +378,44 @@ mod tests {
     async fn plain_named_operations_obey_the_daemon_and_keep_desktop_admission() {
         use subc_protocol::session::OperatorConfirmKind;
 
-        let operations = [
-            ("persona.flush", "activate persona changes"),
-            ("session.user_command", "run a session command"),
-            ("llm.oneshot", "make one model request"),
-        ];
         let decline = || OperatorAnswer::Refused {
             refusal: OperatorRefusal::Declined,
             reason: "declined".into(),
         };
-        let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
+        let (handler, head) =
+            crate::bind_identity_tests::session_state_fixture("broca", true).await;
+        let state = handler.state().unwrap();
+        // The relay finds a chat's folder through what its session said it works on.
+        let folder = head.route_origin_path.to_str().unwrap();
+        state
+            .store
+            .upsert_primary_session_evidence_with_project_identity(
+                &head.session,
+                folder,
+                &prefrontal_core_store::ProjectIdentitySnapshot::new(
+                    folder,
+                    "pj-caller",
+                    false,
+                    None,
+                )
+                .unwrap(),
+                1,
+            )
+            .unwrap();
         let mut module = ModuleHarness::start(
             |handle| {
                 assert!(handler.inner.confirm_handle.set(handle).is_ok());
                 handler.clone()
             },
-            operations
-                .into_iter()
-                .flat_map(|_| [decline(), OperatorAnswer::Confirmed, decline()]),
+            [
+                decline(),
+                OperatorAnswer::Confirmed,
+                decline(),
+                decline(),
+                decline(),
+                decline(),
+                decline(),
+            ],
         )
         .await;
         let direct = bind(&mut module, 918, subc_protocol::Principal::Direct, None).await;
@@ -373,53 +427,93 @@ mod tests {
                 "operator-test",
             ))
             .await;
-        for (operation, _) in operations {
-            let params = if operation == "llm.oneshot" {
-                json!({"maxWaitMs": 1})
-            } else {
-                json!({})
-            };
-            let refused = call(&mut module, direct, operation, params.clone()).await;
+
+        let refused = call(&mut module, direct, "persona.flush", json!({})).await;
+        assert_eq!(refused["code"], "operator_declined", "{refused}");
+        for route in [direct, desktop] {
+            let reply = call(&mut module, route, "persona.flush", json!({})).await;
             assert_eq!(
-                refused["code"], "operator_declined",
-                "{operation}: {refused}"
-            );
-            for route in [direct, desktop] {
-                let reply = call(&mut module, route, operation, params.clone()).await;
-                let code = if operation == "persona.flush" {
-                    &reply["result"]["error"]["code"]
-                } else {
-                    &reply["code"]
-                };
-                assert_eq!(code, "invalid_request", "{operation}: {reply}");
-            }
-            let refused = call(&mut module, mislabeled, operation, params).await;
-            assert_eq!(
-                refused["code"], "operator_declined",
-                "{operation}: {refused}"
+                reply["result"]["error"]["code"], "invalid_request",
+                "{reply}"
             );
         }
+        let refused = call(&mut module, mislabeled, "persona.flush", json!({})).await;
+        assert_eq!(refused["code"], "operator_declined", "{refused}");
+        assert_eq!(module.confirm_requests().count(), 3);
+
+        // A request that can't run as sent, or that names no Fonso core knows,
+        // is refused without a card.
+        let command = |session: &str| json!({"session":session, "command":"compact now", "input":"", "invocation_id":"one"});
+        let mut without_input = command("ses_caller");
+        without_input.as_object_mut().unwrap().remove("input");
+        let model = json!({"provider":"example", "model":"fast\nmodel"});
+        for (operation, params, code) in [
+            ("session.user_command", json!({}), "invalid_request"),
+            ("session.user_command", without_input, "invalid_request"),
+            (
+                "session.user_command",
+                command("ses_unknown"),
+                "user_commands_unsupported",
+            ),
+            ("llm.oneshot", json!({}), "invalid_request"),
+            ("llm.oneshot", json!({"model":model}), "invalid_request"),
+        ] {
+            for route in [direct, mislabeled, desktop] {
+                let reply = call(&mut module, route, operation, params.clone()).await;
+                assert_eq!(reply["code"], code, "{operation} {params}: {reply}");
+            }
+        }
+        assert_eq!(module.confirm_requests().count(), 3);
+
+        for (operation, params) in [
+            ("session.user_command", command("ses_caller")),
+            ("llm.oneshot", json!({"prompt":"Hello", "model":model})),
+        ] {
+            for route in [direct, mislabeled] {
+                let refused = call(&mut module, route, operation, params.clone()).await;
+                assert_eq!(
+                    refused["code"], "operator_declined",
+                    "{operation}: {refused}"
+                );
+            }
+        }
+        let command_card = "Agent Coordination: run the command compact in Caller's chat";
+        let model_card = "Agent Coordination: send one request to the model example/fast_model";
+        let expected = [
+            (
+                direct,
+                "persona.flush",
+                "Agent Coordination: activate persona changes",
+            ),
+            (
+                direct,
+                "persona.flush",
+                "Agent Coordination: activate persona changes",
+            ),
+            (
+                mislabeled,
+                "persona.flush",
+                "Agent Coordination: activate persona changes",
+            ),
+            (direct, "session.user_command", command_card),
+            (mislabeled, "session.user_command", command_card),
+            (direct, "llm.oneshot", model_card),
+            (mislabeled, "llm.oneshot", model_card),
+        ];
         let requests: Vec<_> = module
             .confirm_requests()
             .map(|(_, request)| request)
             .collect();
-        let mut requests = requests.iter();
-        for (operation, action) in operations {
-            for route in [direct, direct, mislabeled] {
-                let request = requests.next().expect("plain request must ask the daemon");
-                assert_eq!(
-                    (request.route_channel, request.route_epoch),
-                    (route.channel, route.epoch)
-                );
-                assert_eq!(request.kind, Some(OperatorConfirmKind::Operation));
-                assert_eq!(request.operation.as_deref(), Some(operation));
-                assert_eq!(request.summary, format!("Agent Coordination: {action}"));
-            }
+        assert_eq!(requests.len(), expected.len());
+        for (request, (route, operation, summary)) in requests.iter().zip(expected) {
+            assert_eq!(
+                (request.route_channel, request.route_epoch),
+                (route.channel, route.epoch)
+            );
+            assert_eq!(request.kind, Some(OperatorConfirmKind::Operation));
+            assert_eq!(request.operation.as_deref(), Some(operation));
+            assert_eq!(request.summary, summary);
         }
-        assert!(
-            requests.next().is_none(),
-            "desktop requests must not prompt"
-        );
         module.shutdown().await;
     }
 

@@ -8,7 +8,7 @@ use std::fmt::Write;
 use std::future::Future;
 use std::path::Path;
 use std::time::Duration;
-use subc_client_rs::{CallOptions, SubcConsumer, SubscribeOptions};
+use subc_client_rs::{CallError, CallOptions, SubcConsumer, SubscribeOptions};
 use subc_protocol::{BindIdentity, RouteTarget};
 
 const WATCH: &str = "project_files.watch";
@@ -88,7 +88,7 @@ async fn handle_frame<F>(
     sources: impl FnOnce(Value) -> F,
 ) -> Result<(), String>
 where
-    F: Future<Output = Result<Vec<u8>, String>>,
+    F: Future<Output = Result<Vec<u8>, CallError>>,
 {
     let frame =
         serde_json::from_slice(bytes).map_err(|error| format!("invalid {WATCH} frame: {error}"))?;
@@ -103,15 +103,26 @@ where
     // If its numbers pass ours while we aren't connected, the rows up to ours
     // are missed: nothing in Engram's answer tells the two stores apart.
     let text = if row.conflicts > 0 {
-        let bytes = sources(json!({"projectId": row.project_id})).await?;
-        let reply: SourcesReply = serde_json::from_slice(&bytes)
-            .map_err(|error| format!("invalid {SOURCES} reply: {error}"))?;
+        let targets = match sources(json!({"projectId": row.project_id})).await {
+            Ok(bytes) => {
+                let reply: SourcesReply = serde_json::from_slice(&bytes)
+                    .map_err(|error| format!("invalid {SOURCES} reply: {error}"))?;
+                reply.result
+            }
+            // Engram answered that it won't name the files, for example because the
+            // project is gone. Asking for this row again would get the same answer
+            // and hold up every row after it, so its notice goes without the files.
+            Err(CallError::Module(refusal)) => {
+                tracing::warn!(code = %refusal.code, reason = %refusal.message, "Engram refused {SOURCES}");
+                Vec::new()
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         let mut text = format!(
             "Files brought over from {} changed on both computers, so {} file(s) in your project folder kept your version, with the incoming copy saved beside each one. Compare each pair and merge what you need:",
             row.from.name, row.conflicts
         );
-        if let Some(last_bring) = reply
-            .result
+        if let Some(last_bring) = targets
             .into_iter()
             .find(|target| {
                 target.target_root == row.target_root && target.generation == row.generation
@@ -193,7 +204,6 @@ async fn follow_connection(
                 },
             )
             .await
-            .map_err(|error| error.to_string())
         })
         .await?;
         *backoff = RETRY;

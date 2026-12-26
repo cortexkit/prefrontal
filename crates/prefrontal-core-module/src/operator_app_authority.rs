@@ -84,8 +84,8 @@ pub(crate) fn desktop_bind_request(
 /// phone's or app's call under a federated scope once prefrontal declares
 /// `scope-federated/v1`. That scope only names the peer: the same call arrived
 /// unscoped before, and its handlers authorize it from the route's paired-device
-/// identity, so such a route counts as unscoped. A paired computer's federated
-/// scope stays, because the cross-computer share reads check it.
+/// identity, so such a route counts as unscoped. Every other peer keeps its
+/// federated scope: the cross-computer share reads check a paired computer's.
 pub(crate) fn authorization_scope(
     scope: Option<subc_protocol::scope::ScopeStamp>,
     principal: Option<&subc_protocol::Principal>,
@@ -95,11 +95,12 @@ pub(crate) fn authorization_scope(
         let paired_device = scope.kind == ScopeKind::Federated
             && matches!(principal, Some(subc_protocol::Principal::Reserved { module_id })
                 if module_id == "callosum")
-            && scope
-                .attributes
-                .federated
-                .as_ref()
-                .is_none_or(|facts| facts.peer_class != FederatedPeerClass::Computer);
+            && scope.attributes.federated.as_ref().is_none_or(|facts| {
+                matches!(
+                    facts.peer_class,
+                    FederatedPeerClass::Phone | FederatedPeerClass::App
+                )
+            });
         !paired_device
     })
 }
@@ -147,8 +148,13 @@ pub(super) fn local_program(route: &RouteContext) -> bool {
         && (crate::runner_head_maintenance::terminal_route(route) || operator_desktop(route))
 }
 
+/// A paired computer, or a kind of paired device that isn't the person's phone or
+/// app. A new kind gets no more than a computer until core knows what it is.
 fn paired_computer_route(route: &RouteContext) -> bool {
-    route.harness.starts_with("fed-computer:")
+    route.harness.strip_prefix("fed-").is_some_and(|label| {
+        label.starts_with("computer:")
+            || (route.fed_operator && !label.starts_with("phone:") && !label.starts_with("app:"))
+    })
 }
 
 pub(super) fn refuse_paired_computer(route: Option<&RouteContext>) -> Option<HandlerOutcome> {
@@ -390,11 +396,18 @@ mod tests {
                 "{class:?}"
             );
         }
-        let computer = federated(Some(FederatedPeerClass::Computer));
-        assert_eq!(
-            authorization_scope(Some(computer.clone()), Some(&callosum)),
-            Some(computer)
-        );
+        for class in [
+            FederatedPeerClass::Computer,
+            FederatedPeerClass::Sim,
+            FederatedPeerClass::Unknown,
+        ] {
+            let other = federated(Some(class));
+            assert_eq!(
+                authorization_scope(Some(other.clone()), Some(&callosum)),
+                Some(other),
+                "{class:?}"
+            );
+        }
         let phone = federated(Some(FederatedPeerClass::Phone));
         assert_eq!(
             authorization_scope(Some(phone.clone()), Some(&reserved("broca"))),
@@ -535,14 +548,6 @@ mod tests {
             Some(AppRoute::Phone)
         );
         assert_eq!(
-            head_reader_route(Some(&route(
-                reserved("callosum"),
-                "fed-desktop:fp",
-                "ckmac"
-            ))),
-            Some(AppRoute::Desktop)
-        );
-        assert_eq!(
             head_reader_route(Some(&route(reserved("callosum"), "fed-app:fp", "ckmac"))),
             Some(AppRoute::Desktop)
         );
@@ -552,6 +557,7 @@ mod tests {
             route(Some(Principal::Unverified), "ck-desktop", "app"),
             route(None, "ck-desktop", "app"),
             route(Some(Principal::Direct), "fed-phone:fp", "ckios"),
+            route(reserved("callosum"), "fed-desktop:fp", "ckmac"),
             route(
                 Some(Principal::Direct),
                 "alfonso",
@@ -669,11 +675,17 @@ mod tests {
             answer_channel(Some(&desktop)),
             Some(prefrontal_core::attestation::AnswerChannel::Apps)
         );
-        // Another Callosum device passes operator gates but not paired app gates.
-        let device = route(reserved("callosum"), "fed-desktop:fp", "ckmac");
-        assert!(!operator_desktop(&device));
-        assert!(operator_route(Some(&device)));
-        assert!(!operator_app(Some(&device)));
+        for known in [&phone, &desktop] {
+            assert!(refuse_paired_computer(Some(known)).is_none());
+        }
+        // A kind of paired device that core doesn't know is refused like a computer.
+        for harness in ["fed-computer:fp", "fed-desktop:fp", "fed-sim:fp", "fed-sim"] {
+            let device = route(reserved("callosum"), harness, "ckmac");
+            assert!(refuse_paired_computer(Some(&device)).is_some(), "{harness}");
+            assert!(!operator_route(Some(&device)), "{harness}");
+            assert!(!operator_app(Some(&device)), "{harness}");
+            assert_eq!(answer_channel(Some(&device)), None, "{harness}");
+        }
     }
 
     #[test]
@@ -1471,7 +1483,7 @@ mod content_list_tests {
             ("opencode", "head-a", Principal::Direct, false),
             ("opencode", "ses_caller", Principal::Direct, false),
             (
-                "fed-desktop:content-list",
+                "fed-app:content-list",
                 "desktop",
                 Principal::Reserved {
                     module_id: "callosum".into(),

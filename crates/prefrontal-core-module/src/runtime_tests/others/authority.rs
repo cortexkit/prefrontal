@@ -324,6 +324,44 @@ async fn authority_manager_bg_ops_require_owner_or_operator() {
     }
 }
 
+/// A retry with a prompt would cancel the waiting worker of the Fonso that owns
+/// the item, and leave the item with workers of two Fonsos.
+#[tokio::test]
+async fn authority_work_tool_cannot_retry_a_foreign_item_with_a_prompt() {
+    let (handler, head) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let state = handler.state().unwrap();
+    let other = other_head(&state, &head);
+    let (item, task) = record_work(&state, &head);
+    state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE manager_task SET task_state='pending',status_snapshot='pending'
+                 WHERE background_task_id=?1",
+                [task],
+            )
+        })
+        .unwrap();
+    let refused = work_tool_runtime::execute(
+        &state,
+        &other,
+        &json!({"action":"run","id":item,"prompt":"Take this over","iq":50}),
+        "retry",
+        10,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, "invalid_request");
+    assert_eq!(
+        refused.message,
+        "Only the launching owner can retry a queued execution"
+    );
+    assert_eq!(state.store.executions(&item).unwrap(), [task]);
+    let waiting = state.store.get_task(task).unwrap().unwrap();
+    assert_eq!(waiting.task_state.as_deref(), Some("pending"));
+    authority::require_retry_owner(&state, &head, &item).unwrap();
+}
+
 /// A stamp says that a step was merged and lets later steps start, so only the
 /// Fonso that owns the item or its campaign may give it.
 #[tokio::test]

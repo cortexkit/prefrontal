@@ -246,12 +246,16 @@ impl CoreHandler {
         }
 
         // A confirmation belongs to this request, not to the bound route.
-        let confirmed = if let Some(summary) = operator_confirmation::summary(
+        let card = match operator_confirmation::card(
             route_context.as_ref(),
-            &state.store,
+            &state,
             &envelope.method,
             &envelope.params,
         ) {
+            Ok(card) => card,
+            Err(refusal) => return refusal,
+        };
+        let confirmed = if let Some(summary) = card {
             let operation = operator_confirmation::named_operations()
                 .find(|&operation| operation == envelope.method);
             if let Err(refusal) = operator_confirmation::confirm_request(

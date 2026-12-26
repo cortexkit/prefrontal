@@ -177,6 +177,11 @@ async fn view(
     let manager =
         |method: &'static str, params: Value| crate::core_op(state, route, method, params);
     if let Some(id) = consult_id {
+        if action == "show" && !crate::authority::can_read_consult(state, route, id)? {
+            return Ok(ProgramReply::text(
+                prefrontal_base::athena_render::render_not_found(id),
+            ));
+        }
         // Specs have ct_ ids too; only the stored kind tells them apart.
         let kind = state.store.get_consult_kind(id).map_err(|error| {
             let error = op_error::ManagerOpError::store(error);

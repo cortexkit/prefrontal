@@ -140,7 +140,7 @@ async fn scope_owner_describe_agent_returns_the_daemon_stamp_only_to_operators()
         ),
         (
             921,
-            "fed-desktop:scope-reader",
+            "fed-app:scope-reader",
             Principal::Reserved {
                 module_id: "callosum".into(),
             },

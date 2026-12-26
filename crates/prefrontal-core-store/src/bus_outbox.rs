@@ -692,7 +692,7 @@ impl AlfonsoCoreStore {
         self.with_read(|c| record_digest(c, row))
     }
     /// Classify content errors before the store wrapper erases SQLite's error
-    /// type. Keep `bus_digest` unchanged so room, wake and peer consumers verify
+    /// type. Keep `bus_digest` unchanged so room and wake consumers verify
     /// the same announced content digest as before.
     pub fn bus_publish_digest(&self, row: &OutboxRow) -> Result<OutboxDigest, CoreStoreError> {
         self.with_read(|c| match record_digest(c, row) {

@@ -17,7 +17,7 @@
       "sha256": "3fe475798905e03b2669f173041446d7fdec06e99afed4735d6c928ab0d9d302"
     },
     "route": {
-      "harness": "fed-sim:operator-file-fixture",
+      "harness": "fed-phone:",
       "operator": true,
       "principal": "reserved:callosum",
       "session": "ckios-operator-file-fixture"
