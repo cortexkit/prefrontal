@@ -14691,7 +14691,7 @@ async fn rescore_dispatch_updates_one_evaluation_and_work_show_keeps_history() {
         .dispatch("work.rescore", request.clone())
         .await
         .unwrap_err();
-    assert!(unsettled.message.contains("not settled"), "{unsettled:?}");
+    assert!(unsettled.message.contains("settled yet"), "{unsettled:?}");
     assert!(Command::new("git")
         .arg("-C")
         .arg(&worktree.repo_root)
