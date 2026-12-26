@@ -210,11 +210,6 @@ const FLOW_BOARD_REFUSAL_CODES: &[FlowBoardRefusalDefinition] = &[
         carries_detail: false,
     },
     FlowBoardRefusalDefinition {
-        code: "sink_instance_expired",
-        message: "This flow instance has expired.",
-        carries_detail: false,
-    },
-    FlowBoardRefusalDefinition {
         code: "board_read_target_not_granted",
         message: "This flow has no grant to read that agent's board.",
         carries_detail: false,

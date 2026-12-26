@@ -991,6 +991,53 @@ fn install_registered(
     install_with_hooks_root(git, repo, worktree, id, &hooks_root())
 }
 
+/// Gives the checkout a commit identity of its own if Git has none for it, or only
+/// half of one. The project's folder can have a name that its checkouts don't:
+/// settings of that folder alone, or an `includeIf` that matches only it.
+fn settle_commit_identity(
+    project: &Git,
+    repo: &str,
+    git: &Git,
+    worktree: &str,
+) -> Result<(), String> {
+    let mut complete = true;
+    let mut fallbacks = Vec::new();
+    for (key, fallback) in FALLBACK_COMMIT_IDENTITY {
+        // Git lists last the value that it uses. A fallback from an earlier install
+        // doesn't count, because the person may have told Git a name since.
+        let listed = git
+            .config_value(worktree, &["config", "--show-scope", "--get-all", key])?
+            .unwrap_or_default();
+        let ours = format!("worktree\t{fallback}");
+        if listed.lines().any(|line| line == ours) {
+            fallbacks.push(key);
+        }
+        complete &= listed
+            .lines()
+            .rfind(|line| *line != ours)
+            .and_then(|line| line.split_once('\t'))
+            .is_some_and(|(_, value)| !value.trim().is_empty());
+    }
+    if complete {
+        for key in fallbacks {
+            git.run(worktree, &["config", "--worktree", "--unset-all", key])?;
+        }
+        return Ok(());
+    }
+    let identity = super::RepositoryCommitIdentity::resolve(|key| {
+        Ok(project
+            .config_value(repo, &["config", "--get", key])?
+            .unwrap_or_default())
+    })?;
+    for (key, value) in [("user.name", identity.name), ("user.email", identity.email)] {
+        git.run(
+            worktree,
+            &["config", "--worktree", "--replace-all", key, &value],
+        )?;
+    }
+    Ok(())
+}
+
 fn install_with_hooks_root(
     git: &Git,
     repo: &str,
@@ -1023,12 +1070,7 @@ fn install_with_hooks_root(
     enable_worktree_config(git, repo, worker.common())?;
     let common = worker.common().to_owned();
     let admin = worker.admin().to_owned();
-    let mut nameless = false;
-    for (key, _) in FALLBACK_COMMIT_IDENTITY {
-        // Asked in the project's own folder, where a checkout's fallback doesn't answer.
-        let value = git.config_value(repo, &["config", "--get", key])?;
-        nameless |= value.is_none_or(|value| value.trim().is_empty());
-    }
+    let project = git;
     let git = &Git {
         worker: Some(worker),
         #[cfg(test)]
@@ -1049,21 +1091,7 @@ fn install_with_hooks_root(
         worktree,
         &["config", "--worktree", "--replace-all", GC_AUTO, "0"],
     )?;
-    for (key, value) in FALLBACK_COMMIT_IDENTITY {
-        if nameless {
-            git.run(
-                worktree,
-                &["config", "--worktree", "--replace-all", key, value],
-            )?;
-        } else if git
-            .config_value(worktree, &["config", "--worktree", "--get", key])?
-            .as_deref()
-            == Some(value)
-        {
-            // Git learned the person's name after this checkout was made.
-            git.run(worktree, &["config", "--worktree", "--unset-all", key])?;
-        }
-    }
+    settle_commit_identity(project, repo, git, worktree)?;
     // Remember the original hooks path before overriding it. An adoption or
     // continuation refresh must not chain back into our own wrappers.
     let original_path_file = admin.join("mason-original-hooks-path");

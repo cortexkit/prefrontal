@@ -305,15 +305,6 @@ fn apply_snapshot(
     Ok(())
 }
 
-pub(crate) fn check_deadline(conn: &Connection, id: &str, now: i64) -> rusqlite::Result<()> {
-    if let Some(row) = lookup(conn, id)? {
-        if row.state != "ended" && now >= row.record.expires_at {
-            return Err(crate::StoreRefusal::SinkInstanceExpired.error());
-        }
-    }
-    Ok(())
-}
-
 impl AlfonsoCoreStore {
     pub fn flow_template_instance(&self, id: &str) -> Result<Option<InstanceRow>, CoreStoreError> {
         self.with_read(|c| lookup(c, id))
@@ -342,9 +333,6 @@ impl AlfonsoCoreStore {
     pub fn flow_template_expire(&self, now: i64) -> Result<usize, CoreStoreError> {
         let _lifecycle = self.flow_template_lifecycle_gate.lock().unwrap();
         self.repair_template_expiry(now)
-    }
-    pub fn flow_template_check_deadline(&self, id: &str, now: i64) -> Result<(), CoreStoreError> {
-        self.with_read(|c| check_deadline(c, id, now))
     }
     /// Apply a complete live snapshot before buffered events. The snapshot is
     /// authoritative about absence, but must not rewind a retained watermark.

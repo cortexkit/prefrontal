@@ -9,5 +9,5 @@ crates/prefrontal-core-module/src/dispatch.rs 9366 routes wire operations to the
 crates/prefrontal-core-module/src/main.rs 8340 wires the core module and admits requests before dispatch
 crates/prefrontal-core-module/src/manager_runtime.rs 13586 holds ManagerRuntime's fields, constructors and manager-op dispatch
 crates/prefrontal-core-store/src/consult.rs 6353 stores consult attempts, validation runs, and snapshots
-crates/prefrontal-core-store/src/rooms.rs 9655 persists room mutations, deadlines, and flow boards
+crates/prefrontal-core-store/src/rooms.rs 9650 persists room mutations, deadlines, and flow boards
 crates/prefrontal-core-store/src/work_graph.rs 7306 stores work dependencies, execution state, and campaign dispatch

@@ -188,7 +188,6 @@ fn sink_refusal_code(refusal: StoreRefusal) -> Option<&'static str> {
         StoreRefusal::SinkInputConflict | StoreRefusal::WakeFireInputConflict => {
             "sink_input_conflict"
         }
-        StoreRefusal::SinkInstanceExpired => "sink_instance_expired",
         StoreRefusal::SinkFlowNotInstalled => "sink_flow_not_installed",
         StoreRefusal::SinkStatusTargetNotGranted => "sink_status_target_not_granted",
         StoreRefusal::SinkTargetNotGranted => "sink_target_not_granted",
@@ -1062,14 +1061,14 @@ mod tests {
     fn store_errors_get_sink_codes_from_their_kind_not_their_text() {
         use prefrontal_core_store::CoreStoreErrorKind;
 
-        let expired = SinkError::from(CoreStoreError::with_kind(
-            "the flow instance ran out of time".into(),
-            CoreStoreErrorKind::Refused(StoreRefusal::SinkInstanceExpired),
+        let missing = SinkError::from(CoreStoreError::with_kind(
+            "nobody approved this flow version".into(),
+            CoreStoreErrorKind::Refused(StoreRefusal::SinkFlowNotInstalled),
         ));
-        assert_eq!(expired.code, "sink_instance_expired");
+        assert_eq!(missing.code, "sink_flow_not_installed");
         assert_eq!(
-            expired.message,
-            "prefrontal store: the flow instance ran out of time"
+            missing.message,
+            "prefrontal store: nobody approved this flow version"
         );
 
         let wake_conflict = SinkError::from(CoreStoreError::with_kind(
@@ -1182,14 +1181,14 @@ mod tests {
             prefrontal_core::module_name!("[", "] WARN slow sink.digest: totalMs=5140 flow=board-hygiene outcome=ok admissionMs=2 preflightMs=30 lockWaitMs=5000 txnMs=100 commitMs=90 postCommitMs=8 dominantStage=lock_wait")
         );
         let mut refused = stages(1_200);
-        refused.outcome = "sink_instance_expired";
+        refused.outcome = "sink_flow_not_installed";
         refused.lock_wait = Duration::ZERO;
         refused.txn = Duration::ZERO;
         refused.commit = Duration::ZERO;
         refused.post_commit = Duration::ZERO;
         refused.preflight = Duration::from_millis(1_190);
         let line = refused.slow_line().unwrap();
-        assert!(line.contains(" outcome=sink_instance_expired "), "{line}");
+        assert!(line.contains(" outcome=sink_flow_not_installed "), "{line}");
         assert!(line.ends_with(" dominantStage=preflight"), "{line}");
     }
 

@@ -81,7 +81,7 @@ const LOCAL_PERSONA: Table = Table {
     order: "agent_id",
 };
 
-/// What the Fonso is for. Format 4 carries it.
+/// What the Fonso is for. Format 4 carries it, and a null for one that was cleared.
 const PURPOSE: Table = Table {
     name: "agent_purpose",
     key: "agent_id",
@@ -89,9 +89,11 @@ const PURPOSE: Table = Table {
     order: "agent_id",
 };
 
-pub(super) fn has_purpose(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+/// Whether the Fonso has a purpose, or had one that was cleared since. The other
+/// computer may still have the old one.
+pub(super) fn had_purpose(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
     c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_purpose WHERE agent_id=?1 AND purpose IS NOT NULL)",
+        "SELECT EXISTS(SELECT 1 FROM agent_purpose WHERE agent_id=?1)",
         [agent],
         |r| r.get(0),
     )
@@ -412,8 +414,7 @@ fn select_members(
     }
     if header.format == FORMAT_V4 {
         keys(c, &mut out, NOTICE_MUTE.name, OWN_MUTES, agent)?;
-        let predicate = "agent_id=?1 AND purpose IS NOT NULL";
-        keys(c, &mut out, PURPOSE.name, predicate, agent)?;
+        keys(c, &mut out, PURPOSE.name, "agent_id=?1", agent)?;
     }
     if header.carries_configuration() {
         keys(c, &mut out, LOCAL_PERSONA.name, "agent_id=?1", agent)?;

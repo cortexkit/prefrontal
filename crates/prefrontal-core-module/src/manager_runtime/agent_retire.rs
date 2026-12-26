@@ -72,11 +72,13 @@ impl ManagerRuntime {
                 tokio::select! {
                     _ = &mut stopped => return,
                     _ = identity_applied.notified() => {}
+                    _ = drivers.switch_stopped() => {}
                 }
             } else {
                 let retry = tokio::select! {
                     _ = &mut stopped => return,
                     _ = identity_applied.notified() => false,
+                    _ = drivers.switch_stopped() => false,
                     _ = tokio::time::sleep(Duration::from_secs(5)) => true,
                 };
                 if retry {

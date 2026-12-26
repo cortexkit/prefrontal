@@ -438,6 +438,46 @@ async fn retirement_releases_a_running_post_point_switch_source_without_closing_
 }
 
 #[tokio::test]
+async fn a_switch_that_stops_after_the_retirement_cleanup_still_releases_its_destination() {
+    // Magic Context answers move.run late, and with a source that went on meanwhile.
+    let mut rig = Rig::new("opencode2", true).await;
+    let id = rig.start(BROCA).await;
+    rig.wait("switch did not reach move.run", || {
+        rig.owners
+            .calls()
+            .iter()
+            .any(|call| call.method == "move.run")
+    })
+    .await;
+    let destination = rig.row(&id).destination.unwrap().native_session;
+    retire(&rig.state.store);
+    let task = cleanup(&rig);
+    rig.wait(
+        "the cleanup did not finish beside the running switch",
+        || {
+            rig.state
+                .store
+                .retired_agents_for_cleanup()
+                .unwrap()
+                .is_empty()
+        },
+    )
+    .await;
+    assert_eq!(rig.row(&id).state, SwitchState::Running);
+
+    rig.owners.settle_move_run.notify_one();
+    rig.wait("the stopped switch kept its unused destination", || {
+        release_status(&rig, &id) == "accepted"
+    })
+    .await;
+    assert_eq!(rig.row(&id).state, SwitchState::Aborted);
+    assert!(!rig.held());
+    assert_eq!(releases(&rig.owners, &destination).len(), 1);
+    stop_cleanup(task).await;
+    rig.close().await;
+}
+
+#[tokio::test]
 async fn retirement_thaws_an_untranslated_switch_source_before_releasing_it() {
     let rig = Rig::new("opencode2", false).await;
     let id = "frozen-before-translate";

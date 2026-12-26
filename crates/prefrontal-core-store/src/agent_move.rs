@@ -33,9 +33,10 @@ pub const FORMAT_V4: &str = "prefrontal-agent/4";
 pub const READ_FORMATS: [&str; 4] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4];
 // Format 3 carries the agent's saved configuration and local persona packages.
 // Format 4 adds what only some Fonsos have: a home in a workspace instead of a
-// project, a purpose, notices that the person muted, and a waiting notice about
-// a meeting in a shared room. A move is written in format 3 whenever that can
-// say everything about the Fonso, so an older computer can still receive it.
+// project, a purpose or one that was cleared, notices that the person muted, and
+// a waiting notice about a meeting in a shared room. A move is written in format
+// 3 whenever that can say everything about the Fonso, so an older computer can
+// still receive it.
 pub const WRITE_FORMAT: &str = FORMAT_V3;
 
 /// Refusal for a write to an agent whose data is frozen while it moves to another computer.
@@ -437,7 +438,7 @@ fn begin(
     };
     let format = if options.format == WRITE_FORMAT
         && (matches!(home, MoveHome::Workspace(_))
-            || membership::has_purpose(tx, agent)?
+            || membership::had_purpose(tx, agent)?
             || membership::has_notice_mutes(tx, agent)?
             || rooms::meeting_notice_waits(tx, agent)?)
     {

@@ -143,6 +143,17 @@ async fn hired_and_c_level_fonsos_move_to_another_computer_and_back() {
     }
 }
 
+#[tokio::test]
+async fn a_cleared_purpose_stays_cleared_when_the_fonso_returns() {
+    let (a, b) = stores_with("role='head'");
+    a.store.set_agent_purpose(AGENT, Some("Lead")).unwrap();
+    arrive(&a, &b, CUT, BOX_B).await;
+    b.store.set_agent_purpose(AGENT, None).unwrap();
+
+    arrive(&b, &a, OTHER_CUT, BOX_A).await;
+    assert_eq!(purpose(&a), None);
+}
+
 /// Only what format 3 can't say makes a move need format 4, so an older
 /// computer still receives every other Fonso.
 #[tokio::test]

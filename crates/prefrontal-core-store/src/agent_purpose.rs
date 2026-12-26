@@ -93,11 +93,15 @@ impl AlfonsoCoreStore {
             if role == "hiree" && purpose.is_none() {
                 return Ok(Err(AgentPurposeError::Required));
             }
-            tx.execute(
+            // A cleared purpose keeps its row: when the Fonso moves, that row tells the
+            // other computer to clear its own copy. Without a purpose there's no row.
+            let sql = if purpose.is_some() {
                 "INSERT INTO agent_purpose (agent_id, purpose) VALUES (?1, ?2)
-                 ON CONFLICT(agent_id) DO UPDATE SET purpose = excluded.purpose",
-                params![agent_id, purpose],
-            )?;
+                 ON CONFLICT(agent_id) DO UPDATE SET purpose = excluded.purpose"
+            } else {
+                "UPDATE agent_purpose SET purpose = ?2 WHERE agent_id = ?1"
+            };
+            tx.execute(sql, params![agent_id, purpose])?;
             tx.commit()?;
             Ok(Ok(purpose))
         })

@@ -2,7 +2,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
-use tokio::{runtime::Handle, sync::watch};
+use tokio::{
+    runtime::Handle,
+    sync::{watch, Notify},
+};
 
 use super::{driver::Driver, ports::*};
 use crate::inbox::runner_head::RunnerHeadAdapter;
@@ -24,6 +27,7 @@ pub(super) struct Shared {
     pub notices: Arc<dyn Notices>,
     pub sends: Arc<RunnerHeadAdapter>,
     tasks: Mutex<HashMap<String, watch::Sender<()>>>,
+    pub switch_stopped: Notify,
     #[cfg(test)]
     clock: (i64, tokio::time::Instant),
 }
@@ -55,6 +59,7 @@ impl DriverRegistry {
                 notices,
                 sends,
                 tasks: Mutex::new(HashMap::new()),
+                switch_stopped: Notify::new(),
                 #[cfg(test)]
                 clock: (crate::clock::now_ms(), tokio::time::Instant::now()),
             }),
@@ -79,6 +84,13 @@ impl DriverRegistry {
     /// not touch the store or wait for the task.
     pub fn signal(&self, switch_id: &str) {
         self.spawn_or_signal(switch_id);
+    }
+
+    /// Wait until a switch that can't be undone any more stops halfway. The clean-up
+    /// of retired Fonsos leaves such a switch alone while it runs, and nothing else
+    /// tells it that it has to come back.
+    pub async fn switch_stopped(&self) {
+        self.shared.switch_stopped.notified().await;
     }
 
     pub(super) fn shared(&self) -> &Shared {

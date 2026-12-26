@@ -5,12 +5,6 @@ use std::path::{Path, PathBuf};
 use super::commands::{spool_file, AttachmentOpError};
 use super::{Attachments, AttachmentsStore};
 
-/// Bytes and media type from one committed attachment upload.
-pub struct CommittedAttachment {
-    pub bytes: Vec<u8>,
-    pub mime: String,
-}
-
 impl Attachments {
     /// Pin a committed attachment before delivery effect minting. The component
     /// keeps the upload lock while it checks and links the spool bytes.
@@ -77,44 +71,6 @@ impl Attachments {
             }
         })
     }
-
-    /// The attachment-id syntax check (`att_` followed by hex digits) for
-    /// readers outside this domain, such as the full-resolution attachment
-    /// viewer, so they accept and refuse the same ids the staging commands do.
-    pub fn is_attachment_id(name: &str) -> bool {
-        is_attachment_id(name)
-    }
-}
-
-/// Read bytes only from a committed upload row and its fixed module spool.
-/// Unknown, expired, staging, and GC'd attachments are expected absence, not
-/// operation errors.
-#[cfg(test)]
-pub fn read_committed_attachment_at(
-    store: &dyn AttachmentsStore,
-    attachment_id: &str,
-    spool: &Path,
-) -> Result<Option<CommittedAttachment>, AttachmentOpError> {
-    if !is_attachment_id(attachment_id) {
-        return Ok(None);
-    }
-    let Some(upload) = store
-        .attachment_upload(attachment_id)
-        .map_err(AttachmentOpError::store)?
-    else {
-        return Ok(None);
-    };
-    if upload.state != "committed" {
-        return Ok(None);
-    }
-    match std::fs::read(spool_file(spool, attachment_id)) {
-        Ok(bytes) => Ok(Some(CommittedAttachment {
-            bytes,
-            mime: upload.mime,
-        })),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(AttachmentOpError::store(error)),
-    }
 }
 
 /// Whether `name` has the shape of a module-minted attachment id: `att_`
@@ -178,4 +134,25 @@ fn canonical_override_path(path: &Path) -> Option<PathBuf> {
         resolved.push(name);
     }
     Some(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_attachment_id;
+
+    #[test]
+    fn an_attachment_id_is_its_prefix_and_hex_digits() {
+        for (id, expected) in [
+            ("att_0123456789abcdef", true),
+            ("att_ABCDEF", true),
+            ("att_", false),
+            ("att_xyz", false),
+            ("att_ab-cd", false),
+            ("att_ab/../cd", false),
+            ("ATT_ab", false),
+            ("attab", false),
+        ] {
+            assert_eq!(is_attachment_id(id), expected, "{id}");
+        }
+    }
 }

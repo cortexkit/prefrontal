@@ -283,9 +283,21 @@ impl<'a> Driver<'a> {
             STOP_MESSAGE,
             self.now(),
         )? {
-            self.notice_due.notify_one();
+            self.stopped_halfway();
         }
         Ok(())
+    }
+
+    fn stopped_halfway(&self) {
+        self.notice_due.notify_one();
+        // The clean-up of a retired Fonso resumes a move that is being undone. Waking
+        // it for a stop of that move would try a refusing owner again without a pause.
+        let undoing = self.row().is_ok_and(|row| {
+            row.is_some_and(|row| progress(&row).point_of_no_return_at_ms.is_none())
+        });
+        if !undoing {
+            self.shared.switch_stopped.notify_one();
+        }
     }
 }
 

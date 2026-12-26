@@ -500,8 +500,6 @@ pub enum StoreRefusal {
     WakeFireInputConflict,
     /// A flow sink receipt key was reused for a different request.
     SinkInputConflict,
-    /// The flow instance's deadline has passed.
-    SinkInstanceExpired,
     /// The flow version is not installed or its approval was revoked.
     SinkFlowNotInstalled,
     /// The flow has no grant to set that agent's status.
@@ -519,7 +517,7 @@ pub enum StoreRefusal {
 }
 
 impl StoreRefusal {
-    const ALL: [StoreRefusal; 15] = [
+    const ALL: [StoreRefusal; 14] = [
         StoreRefusal::AgentMoveFrozen,
         StoreRefusal::AgentMoveReleased,
         StoreRefusal::HeadReaderCallEnded,
@@ -527,7 +525,6 @@ impl StoreRefusal {
         StoreRefusal::IdempotencyConflict,
         StoreRefusal::WakeFireInputConflict,
         StoreRefusal::SinkInputConflict,
-        StoreRefusal::SinkInstanceExpired,
         StoreRefusal::SinkFlowNotInstalled,
         StoreRefusal::SinkStatusTargetNotGranted,
         StoreRefusal::SinkTargetNotGranted,
@@ -551,7 +548,6 @@ impl StoreRefusal {
                 "wake fire input_key conflicts with recorded content"
             }
             StoreRefusal::SinkInputConflict => "sink_input_conflict",
-            StoreRefusal::SinkInstanceExpired => "sink_instance_expired",
             StoreRefusal::SinkFlowNotInstalled => "sink_flow_not_installed",
             StoreRefusal::SinkStatusTargetNotGranted => "sink_status_target_not_granted",
             StoreRefusal::SinkTargetNotGranted => "sink_target_not_granted",
@@ -2699,10 +2695,10 @@ mod error_kind_tests {
         );
         let read = store
             .with_read(|_| -> rusqlite::Result<()> {
-                Err(StoreRefusal::SinkInstanceExpired.error())
+                Err(StoreRefusal::SinkFlowNotInstalled.error())
             })
             .unwrap_err();
-        assert_eq!(read.refusal(), Some(StoreRefusal::SinkInstanceExpired));
+        assert_eq!(read.refusal(), Some(StoreRefusal::SinkFlowNotInstalled));
 
         // A payload that only mentions a refusal's spelling is not that refusal.
         let unnamed = store

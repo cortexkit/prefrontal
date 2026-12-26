@@ -708,7 +708,7 @@ impl Driver<'_> {
             Some(&no_list_detail()),
             self.now(),
         )? {
-            self.notice_due.notify_one();
+            self.stopped_halfway();
         }
         Ok(())
     }

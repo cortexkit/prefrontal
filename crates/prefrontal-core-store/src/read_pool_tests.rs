@@ -554,7 +554,6 @@ fn every_moved_method_executes_on_a_query_only_reader() {
         store.list_non_terminal_tasks();
         store.get_result("reader-task");
         // The reads a flow sink makes before its commit transaction.
-        store.flow_template_check_deadline("reader-flow", 1);
         store.flow_template_instance("reader-flow");
         store.flow_sink_receipt("reader-key", "reader-digest");
         store.flow_install_resolve_agent("ag_reader");

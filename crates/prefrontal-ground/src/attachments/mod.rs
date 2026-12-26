@@ -16,11 +16,9 @@ pub mod state;
 pub use commands::{
     advertised_operations, dispatch, handles, AttachmentOpError, ATTACHMENT_CHUNK_BYTES,
 };
-#[cfg(test)]
-pub use queries::read_committed_attachment_at;
+pub use queries::attachment_spool_location;
 #[cfg(any(test, feature = "test-support"))]
 pub use queries::ATTACHMENT_SPOOL_DIRECTORY;
-pub use queries::{attachment_spool_location, CommittedAttachment};
 pub use recovery::{ATTACHMENTS_RECOVERY_DRIVER_COUNT, ATTACHMENTS_RECOVERY_WORK_ITEM_LIMIT};
 pub use runtime::{attachments_runtime_items, attachments_runtime_methods};
 pub use seams::AttachmentsStore;

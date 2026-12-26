@@ -14,15 +14,17 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock, TryLockError};
+use std::time::{Duration, Instant};
 
 const LOG_FILE_NAME: &str = "daemon.log";
 const LOG_SIZE_LIMIT: u64 = 20 * 1024 * 1024;
 const LOG_BACKUPS: usize = 5;
+/// How long lines go only to standard error after a write failed. A full disk
+/// often has room again soon, and opening the file for every line would be slow.
+const REOPEN_PAUSE: Duration = Duration::from_secs(60);
 
-/// The open log, once [`install`] has run in this process. `None` inside the
-/// mutex after a write failed: the failure is reported once on standard error
-/// and later lines go only there.
-static LOG: OnceLock<Mutex<Option<RollingFile>>> = OnceLock::new();
+/// The open log, once [`install`] has run in this process.
+static LOG: OnceLock<Mutex<RollingFile>> = OnceLock::new();
 
 /// Open the daemon log and copy every later panic message into it. Lines from
 /// [`copy_line`] are appended from then on. Standard error itself is not touched.
@@ -32,7 +34,7 @@ pub fn install() -> io::Result<()> {
         crate::private_state::create_private_dir(parent)?;
     }
     let rolling = RollingFile::open(path, LOG_SIZE_LIMIT, LOG_BACKUPS)?;
-    if LOG.set(Mutex::new(Some(rolling))).is_err() {
+    if LOG.set(Mutex::new(rolling)).is_err() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "the daemon log is already open in this process",
@@ -62,7 +64,7 @@ pub fn copy_line(line: &[u8]) {
         return;
     };
     let mut log = log.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    write_or_disable(&mut log, line);
+    write_or_pause(&mut log, line);
 }
 
 /// A panic can happen while this thread already holds the log, inside a write.
@@ -77,18 +79,19 @@ fn copy_line_from_panic(line: &[u8]) {
         Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
         Err(TryLockError::WouldBlock) => return,
     };
-    write_or_disable(&mut log, line);
+    write_or_pause(&mut log, line);
 }
 
-fn write_or_disable(log: &mut Option<RollingFile>, line: &[u8]) {
-    let Some(rolling) = log.as_mut() else {
+fn write_or_pause(log: &mut RollingFile, line: &[u8]) {
+    if log.file.is_none() && Instant::now() < log.reopen_at {
         return;
-    };
-    if let Err(error) = rolling.write_line(line) {
-        *log = None;
+    }
+    if let Err(error) = log.write_line(line) {
+        log.file = None;
+        log.reopen_at = Instant::now() + REOPEN_PAUSE;
         let _ = writeln!(
             io::stderr(),
-            "[{}] daemon log write failed; later lines go only to stderr: {error}",
+            "[{}] daemon log write failed; lines go only to stderr for the next minute: {error}",
             prefrontal_core::MODULE_ID
         );
     }
@@ -112,7 +115,11 @@ pub(crate) fn log_path_under(data_home: Option<PathBuf>) -> io::Result<PathBuf> 
 
 struct RollingFile {
     path: PathBuf,
+    /// `None` after a write failed, until a line arrives after `reopen_at`.
     file: Option<File>,
+    reopen_at: Instant,
+    /// Bytes in the file, or those written since a rotation failed, so that the
+    /// next try waits for another `size_limit` bytes.
     size: u64,
     size_limit: u64,
     backups: usize,
@@ -126,6 +133,7 @@ impl RollingFile {
         Ok(Self {
             path,
             file: Some(file),
+            reopen_at: Instant::now(),
             size,
             size_limit: size_limit.max(1),
             backups,
@@ -143,6 +151,11 @@ impl RollingFile {
             .format("%Y-%m-%dT%H:%M:%S%.3fZ ")
             .to_string();
         let len = (stamp.len() + bytes.len()) as u64;
+        if self.file.is_none() {
+            let file = open_append_only(&self.path)?;
+            self.size = file.metadata()?.len();
+            self.file = Some(file);
+        }
         if self.size > 0 && self.size.saturating_add(len) > self.size_limit {
             self.rotate()?;
         }
@@ -156,28 +169,38 @@ impl RollingFile {
     }
 
     fn rotate(&mut self) -> io::Result<()> {
+        // Windows doesn't rename a file while it is open.
         if let Some(mut file) = self.file.take() {
             file.flush()?;
         }
-
-        if self.backups > 0 {
-            let oldest = backup_path(&self.path, self.backups);
-            remove_if_present(&oldest)?;
-            for index in (1..self.backups).rev() {
-                let source = backup_path(&self.path, index);
-                if source.exists() {
-                    fs::rename(source, backup_path(&self.path, index + 1))?;
-                }
-            }
-            if self.path.exists() {
-                fs::rename(&self.path, backup_path(&self.path, 1))?;
-            }
-        } else {
-            remove_if_present(&self.path)?;
+        if let Err(error) = self.move_to_backups() {
+            // On Windows, any program that has one of the files open can prevent
+            // this. A log that grows past its limit is better than none.
+            let _ = writeln!(
+                io::stderr(),
+                "[{}] daemon log rotation failed; the current file grows on: {error}",
+                prefrontal_core::MODULE_ID
+            );
         }
-
         self.file = Some(open_append_only(&self.path)?);
         self.size = 0;
+        Ok(())
+    }
+
+    fn move_to_backups(&self) -> io::Result<()> {
+        if self.backups == 0 {
+            return remove_if_present(&self.path);
+        }
+        remove_if_present(&backup_path(&self.path, self.backups))?;
+        for index in (1..self.backups).rev() {
+            let source = backup_path(&self.path, index);
+            if source.exists() {
+                fs::rename(source, backup_path(&self.path, index + 1))?;
+            }
+        }
+        if self.path.exists() {
+            fs::rename(&self.path, backup_path(&self.path, 1))?;
+        }
         Ok(())
     }
 }
@@ -236,6 +259,47 @@ mod tests {
         assert_stamped(fs::read(&path).unwrap(), second);
         assert!(!backup_path(&path, 2).exists());
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_rotation_that_fails_keeps_the_log_and_is_tried_again_after_the_next_limit() {
+        let directory = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+        let path = directory.path().join(LOG_FILE_NAME);
+        // With its time, each of these lines has 32 bytes, so three of them fit.
+        let mut log = RollingFile::open(path.clone(), 100, LOG_BACKUPS).unwrap();
+        let mut write = |number: usize| {
+            write_or_pause(&mut log, format!("line {number}\n").as_bytes());
+            fs::read_to_string(&path).unwrap().lines().count()
+        };
+        // A folder can't be removed as a file, on any system.
+        let oldest = backup_path(&path, LOG_BACKUPS);
+        fs::create_dir(&oldest).unwrap();
+        for number in 1..=4 {
+            assert_eq!(write(number), number);
+        }
+
+        fs::remove_dir(&oldest).unwrap();
+        assert_eq!(write(5), 5);
+        assert_eq!(write(6), 6);
+        assert_eq!(write(7), 1);
+        let older = fs::read_to_string(backup_path(&path, 1)).unwrap();
+        assert_eq!(older.lines().count(), 6, "{older}");
+    }
+
+    #[test]
+    fn a_failed_write_opens_the_log_again_after_a_pause() {
+        let directory = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+        let path = directory.path().join(LOG_FILE_NAME);
+        let mut log = RollingFile::open(path.clone(), LOG_SIZE_LIMIT, LOG_BACKUPS).unwrap();
+        log.file = Some(File::open(&path).unwrap());
+
+        write_or_pause(&mut log, b"the handle can only read\n");
+        write_or_pause(&mut log, b"during the pause\n");
+        assert_eq!(fs::read(&path).unwrap(), b"");
+
+        log.reopen_at = Instant::now();
+        write_or_pause(&mut log, b"after the pause\n");
+        assert_stamped(fs::read(&path).unwrap(), b"after the pause\n");
     }
 
     const ABORT_CHILD_HOME: &str = "PREFRONTAL_TEST_DAEMON_LOG_ABORT_CHILD_HOME";

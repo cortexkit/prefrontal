@@ -1293,17 +1293,18 @@ impl CoreHandler {
                     message: error.message,
                     retry_after_ms: None,
                 }),
-                // TODO(ALF): a caller of attachment.begin has no id yet to ask the status of.
-                // Proposal for it: "attachment.begin did not finish: {error}. Send it again; it
-                // goes on with the upload it may have started."
                 Err(error) => {
+                    // A caller of `attachment.begin` has no id yet to ask the status of. Sent
+                    // again for the same file, it goes on with the upload it started.
+                    let next = if envelope.method == "attachment.begin" {
+                        "Send it again"
+                    } else {
+                        "Check attachment.status before retrying"
+                    };
                     return error_outcome(
                         "executor_error",
-                        format!(
-                            "{} did not finish: {error}. Check attachment.status before retrying.",
-                            envelope.method
-                        ),
-                    )
+                        format!("{} did not finish: {error}. {next}.", envelope.method),
+                    );
                 }
             }
         } else if let Some(session) = head_ask_session {

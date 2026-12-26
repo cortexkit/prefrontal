@@ -70,7 +70,7 @@ impl Driver<'_> {
             self.now(),
         )? {
             self.warn_refusal(row, call, &detail);
-            self.notice_due.notify_one();
+            self.stopped_halfway();
         }
         Ok(())
     }
@@ -251,7 +251,7 @@ impl Driver<'_> {
                     self.now(),
                 )?;
                 if changed {
-                    self.notice_due.notify_one();
+                    self.stopped_halfway();
                 }
                 changed
             }
