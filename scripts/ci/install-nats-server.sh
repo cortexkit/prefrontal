@@ -15,12 +15,16 @@ pin() {
 version="$(pin NATS_SERVER_VERSION)"
 case "$(uname -sm)" in
   "Linux x86_64")
-    arch=amd64
+    platform=linux-amd64
     sha256="$(pin NATS_SERVER_SHA256_LINUX_AMD64)"
     ;;
   "Linux aarch64")
-    arch=arm64
+    platform=linux-arm64
     sha256="$(pin NATS_SERVER_SHA256_LINUX_ARM64)"
+    ;;
+  "Darwin arm64")
+    platform=darwin-arm64
+    sha256="$(pin NATS_SERVER_SHA256_DARWIN_ARM64)"
     ;;
   *) echo "Unsupported NATS CI platform: $(uname -sm)" >&2; exit 1 ;;
 esac
@@ -36,16 +40,16 @@ cleanup() {
     exit "$status"
 }
 trap cleanup EXIT
-archive="nats-server-v${version}-linux-${arch}.tar.gz"
+archive="nats-server-v${version}-${platform}.tar.gz"
 # GitHub's release download fails now and then with a transient HTTP error.
 curl --fail --silent --show-error --location --retry 5 --retry-all-errors --retry-delay 5 \
   "https://github.com/nats-io/nats-server/releases/download/v${version}/${archive}" \
   --output "$download_dir/$archive"
-printf '%s  %s\n' "$sha256" "$download_dir/$archive" | sha256sum --check --strict
+printf '%s  %s\n' "$sha256" "$download_dir/$archive" | shasum -a 256 --check --strict
 tar -xzf "$download_dir/$archive" -C "$download_dir"
 binary="$RUNNER_TEMP/nats-server-v${version}/nats-server"
 mkdir -p "$(dirname "$binary")"
-install -m 755 "$download_dir/nats-server-v${version}-linux-${arch}/nats-server" "$binary"
+install -m 755 "$download_dir/nats-server-v${version}-${platform}/nats-server" "$binary"
 observed_version=$("$binary" --version)
 test "$observed_version" = "nats-server: v${version}"
 echo "$observed_version"

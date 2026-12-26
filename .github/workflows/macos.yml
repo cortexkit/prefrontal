@@ -45,6 +45,8 @@ jobs:
           bun-version: ${{ steps.inputs.outputs.bun-version }}
       - run: bun install --frozen-lockfile
       - run: bash scripts/ci/install-nextest.sh
+      - name: Install the pinned NATS server for the bus tests
+        run: bash scripts/ci/install-nats-server.sh
       # The parts that touch files, Git, processes and the store. The parts above
       # them take over an hour here and hold little that depends on the system.
       - name: Run the tests of the lower crates
