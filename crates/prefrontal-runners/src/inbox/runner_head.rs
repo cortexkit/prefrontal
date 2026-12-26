@@ -43,6 +43,11 @@ pub use catalog::{catalog_snapshot, head_catalog_record, head_catalog_snapshot};
 #[async_trait]
 pub trait RunnerHeadSender: Send + Sync {
     async fn write_wake(&self, _bytes: &[u8]) {}
+    fn request_head_refresh(
+        &self,
+        _binding: &prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding,
+    ) {
+    }
     async fn send(&self, agent_id: &str, request: Value) -> Result<Value, ErrorBody>;
     /// On a definite refusal of the send that creates the head's session,
     /// return the identity of the plan sent, even if storage now has a new plan.
@@ -121,6 +126,8 @@ pub trait RunnerHeadSender: Send + Sync {
 pub const RETRACT_UNAVAILABLE: &str = "runner_head_queue_controls_unavailable";
 
 const QUEUED_PROBE_INTERVAL_MS: i64 = 30_000;
+const PAUSED_QUEUED_PROBE_INTERVAL_MS: i64 = 5 * 60_000;
+const PAUSE_REFRESH_INTERVAL_MS: i64 = 15 * 60_000;
 
 /// Candidate rows shared by recovery and retry scheduling for a single pass.
 pub struct RunnerHeadOrphans {
@@ -133,6 +140,7 @@ pub struct RunnerHeadOrphans {
 #[derive(Default)]
 pub struct RunnerHeadQueueState {
     deadlines: std::sync::Mutex<std::collections::HashMap<String, (String, i64)>>,
+    pause_refreshes: std::sync::Mutex<std::collections::HashMap<(String, (String, i64)), i64>>,
     send_waits: std::sync::Mutex<
         std::collections::HashMap<String, crate::llm_runner_consumer::RunnerSendWait>,
     >,
@@ -150,6 +158,7 @@ pub struct RunnerHeadQueueState {
 impl RunnerHeadQueueState {
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
         report.collection("inbox.head_deadlines", &self.deadlines);
+        report.collection("inbox.pause_refreshes", &self.pause_refreshes);
         report.measured("inbox.send_waits", &self.send_waits, |waits, meter| {
             let each = std::mem::size_of::<(String, crate::llm_runner_consumer::RunnerSendWait)>();
             let names: usize = waits.keys().map(|send| send.held_bytes(meter)).sum();
@@ -197,7 +206,7 @@ impl RunnerHeadQueueState {
         changed
     }
 
-    fn reserve_probe(&self, id: &str, head: &str, now: i64) -> bool {
+    fn reserve_probe(&self, id: &str, head: &str, now: i64, paused: bool) -> bool {
         let mut deadlines = self.deadlines.lock().unwrap();
         if deadlines.get(id).is_some_and(|(_, at)| *at > now) {
             return false;
@@ -206,7 +215,11 @@ impl RunnerHeadQueueState {
             id.to_owned(),
             (
                 head.to_owned(),
-                now.saturating_add(QUEUED_PROBE_INTERVAL_MS),
+                now.saturating_add(if paused {
+                    PAUSED_QUEUED_PROBE_INTERVAL_MS
+                } else {
+                    QUEUED_PROBE_INTERVAL_MS
+                }),
             ),
         );
         true
@@ -903,8 +916,7 @@ impl RunnerHeadAdapter {
     }
 
     /// Queued sends need receipt probes even if the runner emits no event.
-    /// Preserve their former thirty-second retry bound, but arm it only while
-    /// the adapter actually owns a queued send.
+    /// Also arm the next head refresh while a pause holds ordinary inbox work.
     pub fn next_action_at(
         &self,
         now: i64,
@@ -939,6 +951,15 @@ impl RunnerHeadAdapter {
             .next_probe(&queued, now)
             .into_iter()
             .chain(retry)
+            .chain(
+                self.queue_state
+                    .pause_refreshes
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .min()
+                    .copied(),
+            )
             .min())
     }
 
@@ -948,6 +969,7 @@ impl RunnerHeadAdapter {
         &self,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        let pause_refresh = self.request_stale_pause_refreshes(now);
         self.reconcile_queued_matching(
             now,
             |_| true,
@@ -966,6 +988,39 @@ impl RunnerHeadAdapter {
                     "runner inbox send is still unsettled; new ordinary wakes can proceed without resending its items"
                 );
             }
+        }
+        pause_refresh
+    }
+
+    fn request_stale_pause_refreshes(
+        &self,
+        now: i64,
+    ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        let holds = self.store.inbox_runner_head_pause_holds()?;
+        let mut requested = Vec::new();
+        {
+            let mut deadlines = self.queue_state.pause_refreshes.lock().unwrap();
+            let mut current = std::collections::HashMap::with_capacity(holds.len());
+            for (head, run, since, first_waiting) in holds {
+                let key = (head.agent_id.clone(), (run, since));
+                let first = first_waiting
+                    .max(since)
+                    .saturating_add(PAUSE_REFRESH_INTERVAL_MS);
+                // Updates can replace a pending item without letting its head
+                // take a turn. Keep the deadline while the lane remains held.
+                let mut next = deadlines.remove(&key).unwrap_or(first);
+                if now >= next {
+                    requested.push(head);
+                    // A failed read leaves the pause in place. Don't spin on the
+                    // same hold, even when there is no live stream to ask yet.
+                    next = now.saturating_add(PAUSE_REFRESH_INTERVAL_MS);
+                }
+                current.insert(key, next);
+            }
+            *deadlines = current;
+        }
+        for binding in requested {
+            self.sender.request_head_refresh(&binding);
         }
         Ok(())
     }
@@ -996,13 +1051,14 @@ impl RunnerHeadAdapter {
                 self.unstamped().remove(&id);
             }
         }
-        for (id, head) in self.store.inbox_runner_head_queued_ids()? {
+        for send in self.store.inbox_runner_head_queued_sends()? {
+            let (id, head) = (send.attempt_id, send.agent_id);
             if !keep(&head) {
                 continue;
             }
             let users = self.queue_state.session_users(&head);
             let _following = if matches!(follow, QueuedFollow::Scheduler(_)) {
-                if !self.queue_state.reserve_probe(&id, &head, now) {
+                if !self.queue_state.reserve_probe(&id, &head, now, send.paused) {
                     continue;
                 }
                 // A pass over every head doesn't wait for one that is being

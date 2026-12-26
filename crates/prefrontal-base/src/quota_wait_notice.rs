@@ -331,7 +331,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         // Only the first check is stored. After it, Routing is asked again at least once in
         // this interval.
         let every = routing_wait::ACCOUNT_WAIT_RECHECK_MS;
-        let next = if head.next_check > now {
+        let next = if head.runner_pause || head.next_check > now {
             head.next_check
         } else {
             now.saturating_add(every - now.saturating_sub(head.next_check) % every)

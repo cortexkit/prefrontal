@@ -2,7 +2,7 @@ use super::{
     attempt, claim, load_item, InboxAttempt, InboxItem, InboxTarget, ReceiptOutcome, ReturnCause,
     RUNNER_HEAD_ADAPTER, RUNNER_HEAD_QUEUE,
 };
-use crate::{AlfonsoCoreStore, CoreStoreError};
+use crate::{runner_head::RunnerHeadSubscriptionBinding, AlfonsoCoreStore, CoreStoreError};
 use cortexkit_role_agent_inbox::read::ItemState;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -11,6 +11,21 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 const ORDINARY_IDLE_COALESCE_MS: i64 = 60_000;
 pub(super) const ORDINARY_QUEUE_GRACE_MS: i64 = 15 * 60_000;
 const PEER_READ_RETRACT_INTERVAL_MS: i64 = 60_000;
+
+// Keep checks for pending and already-submitted notices on the same clock.
+macro_rules! paused_queue_diagnostic_after_sql {
+    ($observation:ident) => {
+        concat!(
+            "coalesce(json_extract(",
+            stringify!($observation),
+            ".observation_json,'$.paused_run.next_ms')+3600000,",
+            "json_extract(",
+            stringify!($observation),
+            ".observation_json,'$.paused_run.since_ms')+86400000)"
+        )
+    };
+}
+pub(crate) use paused_queue_diagnostic_after_sql;
 
 macro_rules! runner_orphan_filter {
     () => {
@@ -216,7 +231,7 @@ macro_rules! ordinary_queue_owner {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum OrdinaryQueueSlot {
     Free,
-    Held,
+    Held { paused: bool },
     Overdue,
 }
 
@@ -228,18 +243,22 @@ pub(super) fn queue_slot(
     target: &InboxTarget,
     epoch: i64,
     now: i64,
+    check_owners: bool,
 ) -> rusqlite::Result<OrdinaryQueueSlot> {
     let InboxTarget::Head(head) = target else {
         return Ok(OrdinaryQueueSlot::Free);
     };
-    let all_overdue: Option<bool> = c
+    let slot: Option<i64> = c
         .prepare_cached(concat!(
-            "SELECT min(a.phase='sending' AND coalesce(a.send_returned_at_ms<=?5,0))
+            "SELECT CASE WHEN (SELECT json_type(observation_json,'$.paused_run')='object'
+                 FROM runner_head_observation WHERE agent_id=?1) THEN 2 WHEN NOT ?6 THEN NULL ELSE (
+             SELECT min(a.phase='sending' AND coalesce(a.send_returned_at_ms<=?5,0))
          FROM inbox_attempt a
          LEFT JOIN runner_head_observation o ON o.agent_id=a.target_id
          WHERE a.target_kind='head' AND a.target_id=?1 AND a.residence_epoch=?2
            AND a.adapter=?3 AND a.phase IN ('claimed','ready','sending') AND a.delivery_mode=?4",
             ordinary_queue_owner!(),
+            ") END",
         ))?
         .query_row(
             rusqlite::params![
@@ -247,14 +266,16 @@ pub(super) fn queue_slot(
                 epoch,
                 RUNNER_HEAD_ADAPTER,
                 RUNNER_HEAD_QUEUE,
-                now.saturating_sub(ORDINARY_QUEUE_GRACE_MS)
+                now.saturating_sub(ORDINARY_QUEUE_GRACE_MS),
+                check_owners,
             ],
             |row| row.get(0),
         )?;
-    Ok(match all_overdue {
+    Ok(match slot {
         None => OrdinaryQueueSlot::Free,
-        Some(false) => OrdinaryQueueSlot::Held,
-        Some(true) => OrdinaryQueueSlot::Overdue,
+        Some(0) => OrdinaryQueueSlot::Held { paused: false },
+        Some(1) => OrdinaryQueueSlot::Overdue,
+        Some(_) => OrdinaryQueueSlot::Held { paused: true },
     })
 }
 
@@ -342,13 +363,23 @@ fn peer_read_retract_due(c: &Connection, id: &str, now: i64) -> rusqlite::Result
     )
 }
 
-fn queued_head_sends(c: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
-    c.prepare_cached("SELECT a.attempt_id, a.target_id FROM inbox_attempt a
+pub struct RunnerHeadQueuedSend {
+    pub attempt_id: String,
+    pub agent_id: String,
+    pub paused: bool,
+}
+
+fn queued_head_sends(c: &Connection) -> rusqlite::Result<Vec<RunnerHeadQueuedSend>> {
+    c.prepare_cached("SELECT a.attempt_id, a.target_id,
+                 coalesce(json_type(o.observation_json,'$.paused_run')='object',0)
+         FROM inbox_attempt a LEFT JOIN runner_head_observation o ON o.agent_id=a.target_id
          WHERE a.adapter=?1 AND a.target_kind='head' AND a.phase='sending'
            AND a.body_cleared=0 AND a.send_returned_at_ms IS NOT NULL
            AND NOT EXISTS(SELECT 1 FROM agent h WHERE h.agent_id=a.target_id AND h.terminal_reason IS NOT NULL)
          ORDER BY a.created_at_ms,a.attempt_id")?
-        .query_map([RUNNER_HEAD_ADAPTER], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .query_map([RUNNER_HEAD_ADAPTER], |row| Ok(RunnerHeadQueuedSend {
+            attempt_id: row.get(0)?, agent_id: row.get(1)?, paused: row.get(2)?,
+        }))?
         .collect()
 }
 
@@ -361,7 +392,38 @@ impl AlfonsoCoreStore {
         epoch: i64,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        self.with_read(|c| Ok(queue_slot(c, target, epoch, now)? == OrdinaryQueueSlot::Held))
+        self.with_read(|c| {
+            Ok(matches!(
+                queue_slot(c, target, epoch, now, true)?,
+                OrdinaryQueueSlot::Held { .. }
+            ))
+        })
+    }
+
+    /// One clock per head, however many ordinary items have to wait there.
+    pub fn inbox_runner_head_pause_holds(
+        &self,
+    ) -> Result<Vec<(RunnerHeadSubscriptionBinding, String, i64, i64)>, CoreStoreError> {
+        self.with_inbox_reader("runner_pause_holds", |c| {
+            c.prepare_cached(
+                "SELECT b.agent_id,b.runner_module,b.harness,b.native_session,b.project_root,
+                        b.plan_identity,b.adopted_at_ms,
+                        json_extract(o.observation_json,'$.paused_run.run_id'),
+                        json_extract(o.observation_json,'$.paused_run.since_ms'),
+                        (SELECT min(max(i.created_at_ms,coalesce(i.deliver_after_ms,i.created_at_ms)))
+                          FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=b.agent_id
+                            AND i.state='pending' AND i.runner_next_step=0 AND i.attention='wake') AS first_waiting
+                 FROM runner_head_observation o JOIN agent a USING(agent_id)
+                 JOIN runner_head_binding b USING(agent_id)
+                 WHERE json_type(o.observation_json,'$.paused_run')='object'
+                   AND a.terminal_reason IS NULL AND a.residence_state='live'
+                   AND a.residence_harness=b.harness AND b.adopted_at_ms IS NOT NULL
+                   AND json_extract(a.residence_address_json,'$.session')=b.native_session
+                   AND first_waiting IS NOT NULL",
+            )?.query_map([], |row| Ok((
+                RunnerHeadSubscriptionBinding::from_row(row)?, row.get(7)?, row.get(8)?, row.get(9)?,
+            )))?.collect()
+        })
     }
 
     /// Identify current plain-queue owners whose grace period ended without a receipt.
@@ -376,11 +438,12 @@ impl AlfonsoCoreStore {
                  JOIN agent h ON h.agent_id=a.target_id AND h.residence_epoch=a.residence_epoch
                  LEFT JOIN runner_head_observation o ON o.agent_id=a.target_id
                  WHERE a.target_kind='head' AND a.adapter=?1 AND a.delivery_mode=?2 AND a.phase='sending'
-                   AND a.send_returned_at_ms<=?3 AND h.terminal_reason IS NULL AND h.residence_state='live'",
+                    AND a.send_returned_at_ms<=?3 AND h.terminal_reason IS NULL AND h.residence_state='live'
+                    AND coalesce(", paused_queue_diagnostic_after_sql!(o), "<=?4,1)",
                 ordinary_queue_owner!(),
                 " ORDER BY a.send_returned_at_ms,a.attempt_id"
             ))?
-            .query_map(rusqlite::params![RUNNER_HEAD_ADAPTER, RUNNER_HEAD_QUEUE, now.saturating_sub(ORDINARY_QUEUE_GRACE_MS)], |row| {
+            .query_map(rusqlite::params![RUNNER_HEAD_ADAPTER, RUNNER_HEAD_QUEUE, now.saturating_sub(ORDINARY_QUEUE_GRACE_MS), now], |row| {
                 Ok(OverdueRunnerQueueOwner {
                     agent_id: row.get(0)?,
                     attempt_id: row.get(1)?,
@@ -404,8 +467,9 @@ impl AlfonsoCoreStore {
         self.with_inbox_reader("runner_queued", |c| {
             queued_head_sends(c)?
                 .iter()
-                .map(|(id, _)| {
-                    attempt::get_attempt(c, id).map(|a| a.expect("selected attempt exists"))
+                .map(|send| {
+                    attempt::get_attempt(c, &send.attempt_id)
+                        .map(|a| a.expect("selected attempt exists"))
                 })
                 .collect()
         })
@@ -414,6 +478,16 @@ impl AlfonsoCoreStore {
     /// Attempt and head IDs, without the send body. Unknown admissions also
     /// need a receipt, even when they are not ordinary queued bundles.
     pub fn inbox_runner_head_queued_ids(&self) -> Result<Vec<(String, String)>, CoreStoreError> {
+        Ok(self
+            .inbox_runner_head_queued_sends()?
+            .into_iter()
+            .map(|send| (send.attempt_id, send.agent_id))
+            .collect())
+    }
+
+    pub fn inbox_runner_head_queued_sends(
+        &self,
+    ) -> Result<Vec<RunnerHeadQueuedSend>, CoreStoreError> {
         self.with_inbox_reader("runner_queued", queued_head_sends)
     }
 

@@ -410,6 +410,15 @@ pub const STRANDED_INBOX_SQL: &str = concat!(
     crate::inbox::same_account_route_sql!(),
     " ELSE 0 END ELSE 0 END
     ))
+    AND (i.target_kind!='head' OR i.runner_next_step!=0 OR NOT EXISTS(
+        SELECT 1 FROM runner_head_observation o JOIN runner_head_binding rb USING(agent_id)
+        WHERE o.agent_id=i.target_id AND a.residence_state='live'
+          AND a.residence_harness=rb.harness
+          AND json_extract(a.residence_address_json,'$.session')=rb.native_session
+          AND ",
+    crate::inbox::paused_queue_diagnostic_after_sql!(o),
+    ">?2
+    ))
     AND CASE i.target_kind
           WHEN 'head' THEN EXISTS(
             SELECT 1 FROM agent a

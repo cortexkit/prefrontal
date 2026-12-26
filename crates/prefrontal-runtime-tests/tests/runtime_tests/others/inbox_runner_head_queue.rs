@@ -51,6 +51,8 @@ mod voice_call_tests;
 
 #[path = "inbox_runner_head_queue/runner_head_hold_tests.rs"]
 mod hold_tests;
+#[path = "inbox_runner_head_queue/runner_head_pause_tests.rs"]
+mod pause_tests;
 
 #[path = "inbox_runner_head_queue/runner_head_catalog_input_tests.rs"]
 mod catalog_input_tests;

@@ -434,7 +434,7 @@ pub struct RunnerHeadSubscriptionBinding {
 }
 
 impl RunnerHeadSubscriptionBinding {
-    fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
+    pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Self> {
         Ok(Self {
             agent_id: row.get(0)?,
             runner_module: row.get(1)?,
@@ -490,6 +490,11 @@ pub struct RunnerHeadObservation {
     pub cursor: Option<Value>,
     pub busy: Option<bool>,
     pub current_run: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paused_run: Option<RunnerHeadPause>,
+    /// Closed account-limit pauses still count as time away when aging inbox items.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub account_pause_spans: Vec<(i64, i64)>,
     pub observed_at_ms: Option<i64>,
     pub primary_registered: bool,
     pub last_finished_run: Option<String>,
@@ -520,6 +525,27 @@ pub struct RunnerHeadObservation {
 }
 
 impl RunnerHeadObservation {
+    pub fn observe_pause(&mut self, pause: Option<RunnerHeadPause>, now: i64) {
+        if let (Some(previous), Some(current)) = (&self.paused_run, &pause) {
+            if previous.run_id == current.run_id && previous.reason == current.reason {
+                self.paused_run = pause;
+                return;
+            }
+        }
+        if let Some(previous) = self
+            .paused_run
+            .take()
+            .filter(RunnerHeadPause::is_account_limit)
+        {
+            crate::head_availability::close_account_pause(
+                &mut self.account_pause_spans,
+                previous.since_ms,
+                now,
+            );
+        }
+        self.paused_run = pause;
+    }
+
     /// Whether the two readings differ at most in their intake cursor.
     pub fn same_apart_from_cursor(&self, other: &Self) -> bool {
         // Destructured so a new field must be added to this comparison.
@@ -527,6 +553,8 @@ impl RunnerHeadObservation {
             cursor: _,
             busy,
             current_run,
+            paused_run,
+            account_pause_spans,
             observed_at_ms,
             primary_registered,
             last_finished_run,
@@ -543,6 +571,8 @@ impl RunnerHeadObservation {
         } = self;
         *busy == other.busy
             && *current_run == other.current_run
+            && *paused_run == other.paused_run
+            && *account_pause_spans == other.account_pause_spans
             && *observed_at_ms == other.observed_at_ms
             && *primary_registered == other.primary_registered
             && *last_finished_run == other.last_finished_run
@@ -595,6 +625,20 @@ impl RunnerHeadObservation {
             }
         }
         runs
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct RunnerHeadPause {
+    pub run_id: String,
+    pub reason: String,
+    pub since_ms: i64,
+    pub next_ms: Option<i64>,
+}
+
+impl RunnerHeadPause {
+    pub fn is_account_limit(&self) -> bool {
+        self.reason == "account_limit"
     }
 }
 
@@ -1312,6 +1356,44 @@ impl AlfonsoCoreStore {
                 },
             )
             .optional()?;
+        if let Some((runner, harness, session, _, _)) = &old_selection {
+            let same_session = harness == &binding.harness && session == &binding.native_session;
+            if !same_session || runner != &binding.runner_module {
+                let old: Option<String> = tx
+                    .query_row(
+                        "SELECT observation_json FROM runner_head_observation WHERE agent_id=?1",
+                        [&binding.agent_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if let Some(old) = old {
+                    // A chat replacement can recover from an unreadable old observation.
+                    let mut old: RunnerHeadObservation =
+                        serde_json::from_str(&old).unwrap_or_default();
+                    old.observe_pause(None, now_ms);
+                    // A different runner cannot reuse the stream position. For the same
+                    // session, keep the head registered and don't repeat completed-run effects.
+                    let reset = RunnerHeadObservation {
+                        primary_registered: same_session && old.primary_registered,
+                        last_finished_run: old.last_finished_run.filter(|_| same_session),
+                        recent_finished_runs: if same_session {
+                            old.recent_finished_runs
+                        } else {
+                            Vec::new()
+                        },
+                        account_pause_spans: old.account_pause_spans,
+                        ..Default::default()
+                    };
+                    let json = serde_json::to_string(&reset).map_err(|error| {
+                        rusqlite::Error::ToSqlConversionFailure(Box::new(error))
+                    })?;
+                    tx.execute(
+                        "UPDATE runner_head_observation SET observation_json=?2 WHERE agent_id=?1",
+                        params![binding.agent_id, json],
+                    )?;
+                }
+            }
+        }
         let inbox_changed =
             old_selection.is_none_or(|(runner, harness, session, identity, selected)| {
                 runner != binding.runner_module
@@ -1339,25 +1421,6 @@ impl AlfonsoCoreStore {
                 now_ms
             ],
         )?;
-        // A new runner cannot reuse the cursor or activity saved in the observation row.
-        // On the same harness session, primary_registered and last_finished_run
-        // keep the head's board membership and completed-run effects from repeating.
-        tx.execute(
-                "INSERT INTO runner_head_observation(agent_id) SELECT agent_id FROM runner_head_binding WHERE agent_id=?1
-                 ON CONFLICT(agent_id) DO UPDATE SET observation_json=CASE WHEN EXISTS (
-                     SELECT 1 FROM runner_head_binding b WHERE b.agent_id=?1 AND b.runner_module=?2
-                     AND b.harness=?3 AND b.native_session=?4
-                 ) THEN observation_json WHEN EXISTS (
-                     SELECT 1 FROM runner_head_binding b WHERE b.agent_id=?1
-                     AND b.harness=?3 AND b.native_session=?4
-                 ) THEN json_object(
-                     'primary_registered', json(CASE WHEN json_extract(observation_json, '$.primary_registered')
-                         THEN 'true' ELSE 'false' END),
-                      'last_finished_run', json_extract(observation_json, '$.last_finished_run'),
-                      'recent_finished_runs', json(COALESCE(json_extract(observation_json, '$.recent_finished_runs'), '[]'))
-                 ) ELSE '{}' END",
-                params![binding.agent_id, binding.runner_module, binding.harness, binding.native_session],
-            )?;
         tx.execute(
                 "INSERT INTO runner_head_binding(agent_id, runner_module, harness, native_session,
                      project_root, model_json, plan_json, plan_identity, created_at_ms, updated_at_ms, probe,
@@ -3595,8 +3658,14 @@ mod tests {
             .unwrap();
         let reading = RunnerHeadObservation {
             cursor: Some(json!({"runner_cursor": 42})),
-            busy: Some(false),
-            current_run: None,
+            busy: Some(true),
+            current_run: Some("run-b".into()),
+            paused_run: Some(RunnerHeadPause {
+                run_id: "run-b".into(),
+                reason: "account_limit".into(),
+                since_ms: 3,
+                next_ms: Some(60_000),
+            }),
             observed_at_ms: Some(3),
             primary_registered: true,
             last_finished_run: Some("run-a".into()),
@@ -3621,7 +3690,10 @@ mod tests {
         store.record_runner_head_plan(&replacement, 5).unwrap();
         assert_eq!(
             store.runner_head_observation(&original.agent_id).unwrap(),
-            RunnerHeadObservation::default()
+            RunnerHeadObservation {
+                account_pause_spans: vec![(3, 5)],
+                ..Default::default()
+            }
         );
         assert!(!store
             .record_runner_head_observation(&original, &reading)

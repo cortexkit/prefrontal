@@ -3819,6 +3819,8 @@ struct RunnerHeadSubscription {
     eligible: std::sync::atomic::AtomicBool,
     store: std::sync::Arc<prefrontal_core_store::AlfonsoCoreStore>,
     observation: std::sync::Mutex<RunnerHeadObservationState>,
+    refreshing_head: std::sync::atomic::AtomicBool,
+    head_refresh: tokio::sync::Notify,
     unknown_control_kinds: std::sync::Mutex<std::collections::BTreeSet<String>>,
     last_activity_reconcile: std::sync::Mutex<Option<std::time::Instant>>,
     reconciled_active_run: std::sync::Mutex<Option<String>>,
@@ -3980,6 +3982,8 @@ impl RunnerHeadSubscription {
                 persisted: reading,
                 last_write: None,
             }),
+            refreshing_head: Default::default(),
+            head_refresh: Default::default(),
             unknown_control_kinds: Default::default(),
             last_activity_reconcile: Default::default(),
             reconciled_active_run: Default::default(),
@@ -4001,6 +4005,7 @@ impl RunnerHeadSubscription {
             .expect("runner head observation poisoned");
         let semantic_change = reading.busy != state.persisted.busy
             || reading.current_run != state.persisted.current_run
+            || reading.paused_run != state.persisted.paused_run
             || reading.primary_registered != state.persisted.primary_registered
             || reading.last_finished_run != state.persisted.last_finished_run;
         state.latest = reading;
@@ -4204,6 +4209,31 @@ impl RunnerHeadSubscription {
         let covered = |reading: &_, run: &str| {
             turn_failures::covered_stream_turn(reading, run, frame.cursor.as_ref())
         };
+        // A status control asks the reader to re-read the head. A start for the
+        // same paused run may be live-attach replay, so confirm it the same way.
+        if reading
+            .paused_run
+            .as_ref()
+            .is_some_and(|pause| match &event {
+                Some(LiveEvent::RunStatus(_)) => frame_run.is_none_or(|run| run == pause.run_id),
+                Some(LiveEvent::RunStarted(started)) => started.run_id == pause.run_id,
+                _ => false,
+            })
+        {
+            if let Ok(updated) = self.reconcile_activity().await {
+                if updated.paused_run != reading.paused_run && !self.is_window_canary()? {
+                    runtime
+                        .inbox
+                        .runner_head_inbox_boundary(&self.binding.agent_id);
+                }
+                reading = updated;
+                reconciled_active_pending = self.reconciled_active_run_pending(frame_run);
+            }
+            if matches!(&event, Some(LiveEvent::RunStarted(_))) {
+                reading.cursor = frame.cursor.map(Value::Object).or(reading.cursor);
+                return self.save_observation(reading, false);
+            }
+        }
         // Live attaches replay controls from the step in flight. A repeated start
         // must not move the activity clock or resurrect a run that just ended.
         let replayed_boundary = match &event {
@@ -4286,11 +4316,36 @@ impl RunnerHeadSubscription {
                 self.retire_account_wait(&mut reading, &started.run_id)?;
                 self.retire_restart_prompt(&mut reading, &started.run_id)?;
                 reading.latest_started_run = Some(started.run_id.clone());
+                reading.observe_pause(None, now);
                 reading.busy = Some(true);
                 reading.current_run = Some(started.run_id);
                 reading.observed_at_ms = Some(now);
             }
+            Some(LiveEvent::RunPaused(paused))
+                if !reconciled_active_pending
+                    && reading.current_run.as_deref() == Some(&paused.run_id)
+                    && !finished(&reading, &paused.run_id)
+                    && !covered(&reading, &paused.run_id)
+                    && reconciled_terminal_run.as_deref() != Some(&paused.run_id) =>
+            {
+                let pause = activity_reconcile::pause_reading(
+                    &reading,
+                    &paused.run_id,
+                    Some(&paused.reason),
+                    paused.awaits.as_ref(),
+                    paused.resume_not_before_ms,
+                    now,
+                );
+                reading.observe_pause(Some(pause), now);
+            }
             Some(LiveEvent::RunFinished(ended)) => {
+                if reading
+                    .paused_run
+                    .as_ref()
+                    .is_some_and(|pause| pause.run_id == ended.run_id)
+                {
+                    reading.observe_pause(None, now);
+                }
                 if runtime.catalog_policy.as_ref().is_some_and(|policy| {
                     policy.observes_run_code(
                         raw_event.and_then(|event| event["error"]["provider_code"].as_str()),
@@ -4383,7 +4438,9 @@ impl RunnerHeadSubscription {
         if let (Some(busy), Some(at)) = (reading.busy, reading.observed_at_ms) {
             runtime.observe_runner_head_activity(&self.binding.native_session, busy, at);
         }
-        if (run_boundary || crate::inbox::runner_wake::is_tool_boundary(kind))
+        if (run_boundary
+            || kind == Some("run_paused")
+            || crate::inbox::runner_wake::is_tool_boundary(kind))
             && !self.is_window_canary()?
         {
             runtime
@@ -4405,6 +4462,15 @@ impl Drop for RunnerHeadSubscription {
 
 #[async_trait]
 impl crate::inbox::runner_head::RunnerHeadSender for RuntimeRunnerHeadSender {
+    fn request_head_refresh(
+        &self,
+        binding: &prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding,
+    ) {
+        self.0
+            .subscription_hub()
+            .request_head_refresh(&subscription_key_for(binding));
+    }
+
     async fn write_wake(&self, bytes: &[u8]) {
         let ctx = &self.0.core_ctx;
         crate::inbox::wake::write(&ctx.connection_file, &ctx.catalog_consumer, bytes).await;
@@ -4634,6 +4700,27 @@ impl crate::subscription_hub::HeadSubscriptionStream for RunnerHeadSubscription 
         self.read_access.succeeded();
     }
 
+    fn request_head_refresh(&self) {
+        if !self
+            .refreshing_head
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            self.head_refresh.notify_one();
+        }
+    }
+
+    fn head_refresh_requested(&self) -> crate::subscription_hub::SubscriptionFuture<'_> {
+        Box::pin(self.head_refresh.notified())
+    }
+
+    fn refresh_head(&self) -> crate::subscription_hub::SubscriptionFuture<'_> {
+        Box::pin(async {
+            self.refresh_paused_head().await;
+            self.refreshing_head
+                .store(false, std::sync::atomic::Ordering::Release);
+        })
+    }
+
     fn scope_retry_wake(&self) -> crate::subscription_hub::SubscriptionFuture<'_> {
         self.wake_on_scope_rebind()
     }
@@ -4667,13 +4754,13 @@ impl crate::subscription_hub::HeadSubscriptionStream for RunnerHeadSubscription 
             } else {
                 cursor
             };
-            let initial = cursor.is_none();
+            let check_head = cursor.is_none() || self.has_paused_run();
             // Subscribe first so a run ending during the head read remains queued on the stream.
             let subscription = self
                 .port
                 .subscribe(cursor.unwrap_or_else(|| json!("live")))
                 .await?;
-            if initial {
+            if check_head {
                 if let Err(error) = self.reconcile_activity().await {
                     tracing::warn!(agent_id = %self.binding.agent_id, %error,
                         "Couldn't read a runner head's state after subscribing; its busy or idle state stays unknown until the stream reports a run");

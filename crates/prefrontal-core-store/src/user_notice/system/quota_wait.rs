@@ -33,6 +33,7 @@ pub struct QuotaHeadWait {
     pub model_json: String,
     pub since: i64,
     pub next_check: i64,
+    pub runner_pause: bool,
 }
 
 fn key(scope: &str) -> String {
@@ -179,18 +180,26 @@ fn quota_head_waits(
         let Ok(reading) = serde_json::from_str::<RunnerHeadObservation>(&raw) else {
             continue;
         };
-        let (Some(wait), Some(since)) =
-            (reading.account_wait_continuation, reading.last_turn_end_ms)
-        else {
-            continue;
+        let (since, next_check, runner_pause) = if let Some(pause) = reading.paused_run {
+            let Some(next) = pause.next_ms.filter(|_| pause.is_account_limit()) else {
+                continue;
+            };
+            (pause.since_ms, next, true)
+        } else {
+            let (Some(wait), Some(since)) =
+                (reading.account_wait_continuation, reading.last_turn_end_ms)
+            else {
+                continue;
+            };
+            if !is_quota_reason(&wait.provider_code)
+                || reading
+                    .latest_started_run
+                    .is_some_and(|run| run != wait.run_id)
+            {
+                continue;
+            }
+            (since, wait.due_at_ms, false)
         };
-        if !is_quota_reason(&wait.provider_code)
-            || reading
-                .latest_started_run
-                .is_some_and(|run| run != wait.run_id)
-        {
-            continue;
-        }
         // The observation and the binding are read from the same snapshot.
         let agent_id: String = row.get(0)?;
         let (plan_json, model_json) =
@@ -200,7 +209,8 @@ fn quota_head_waits(
             plan_json,
             model_json,
             since,
-            next_check: wait.due_at_ms,
+            next_check,
+            runner_pause,
         });
     }
     Ok(waits)

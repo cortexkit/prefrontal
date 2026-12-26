@@ -397,6 +397,46 @@ async fn thalamus_account_wait_queues_one_due_wake_and_later_start_retires_it() 
 }
 
 #[tokio::test]
+async fn user_message_on_another_model_retires_an_ended_paused_runs_continuation() {
+    let (scratch, store, binding) = fixture();
+    let rt = runtime(store.clone(), scratch.path());
+    let (port, _) = port();
+    let subscription = chat_subscription(&rt, &binding, &port);
+    boundary(&subscription, "run_started", "limited", 1).await;
+    subscription
+        .consume(
+            serde_json::from_value(json!({
+                "kind":"control", "cursor":{"position":2},
+                "event":{"type":"run_paused", "run_id":"limited", "reason":"account_limit"},
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    let reading = || store.runner_head_observation(&binding.agent_id).unwrap();
+    assert!(reading().paused_run.is_some());
+    assert!(pending(&store, &binding).is_empty());
+
+    // The runner ends the old turn before starting the person's send on the
+    // new model. Its terminal error still takes the existing continuation path.
+    result(&port, "limited", "account_limit_exhausted", Some(600.0));
+    boundary(&subscription, "run_finished", "limited", 3).await;
+    assert!(reading().paused_run.is_none());
+    let items = pending(&store, &binding);
+    assert_eq!(items.len(), 1);
+    subscription.consume(serde_json::from_value(json!({
+        "kind":"control", "cursor":{"position":4},
+        "event":{"type":"run_started", "run_id":"different-model-run", "send_id":"user-send"},
+    })).unwrap()).await.unwrap();
+    assert_eq!(
+        store.inbox_get(&items[0].item_id).unwrap().unwrap().state,
+        ItemState::Retired
+    );
+    assert!(reading().account_wait_continuation.is_none());
+    assert!(pending(&store, &binding).is_empty());
+}
+
+#[tokio::test]
 async fn thalamus_account_wait_backoff_caps_and_normal_end_resets_it() {
     let (scratch, store, binding) = fixture();
     let rt = runtime(store.clone(), scratch.path());

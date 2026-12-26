@@ -1,6 +1,6 @@
 use std::sync::RwLock;
 
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection};
 
 use crate::{inbox::dnd, AlfonsoCoreStore, CoreStoreError};
 
@@ -9,6 +9,7 @@ use crate::{inbox::dnd, AlfonsoCoreStore, CoreStoreError};
 /// for a whole hour, a grace after every wake would keep such a message forever.
 const PEER_WAKE_GRACE_MS: i64 = 60 * 60_000;
 const KEPT_SLEEPS: usize = 16;
+const KEPT_ACCOUNT_PAUSE_AGE_MS: i64 = 14 * 24 * 60 * 60_000;
 pub const LONGEST_AWAKE_PASS_GAP_MS: i64 = 3 * 60_000;
 
 #[derive(Default)]
@@ -109,6 +110,24 @@ impl Availability {
     }
 }
 
+pub(crate) fn close_account_pause(spans: &mut Vec<(i64, i64)>, start: i64, end: i64) {
+    spans.retain(|&(_, stop)| stop >= end.saturating_sub(KEPT_ACCOUNT_PAUSE_AGE_MS));
+    if start >= end {
+        return;
+    }
+    if let Some(last) = spans
+        .last_mut()
+        .filter(|last| start <= last.1.saturating_add(60_000))
+    {
+        last.0 = last.0.min(start);
+        last.1 = last.1.max(end);
+    } else {
+        spans.push((start, end));
+    }
+    let excess = spans.len().saturating_sub(KEPT_SLEEPS);
+    spans.drain(..excess);
+}
+
 fn account_spans(
     c: &Connection,
     head: &str,
@@ -132,14 +151,31 @@ fn account_spans(
             .then_some((start, end))
         })
         .collect::<Vec<_>>();
-    let refusal = c
+    let observed = c
         .prepare_cached(
             "SELECT first_refused_at_ms,?2 FROM runner_head_delivery_refusals
-         WHERE agent_id=?1 AND account_epoch IS NOT NULL AND first_refused_at_ms<?2",
+         WHERE agent_id=?1 AND account_epoch IS NOT NULL AND first_refused_at_ms<?2
+         UNION ALL
+         SELECT json_extract(observation_json,'$.paused_run.since_ms'),?2
+         FROM runner_head_observation WHERE agent_id=?1
+           AND json_extract(observation_json,'$.paused_run.reason')='account_limit'
+         UNION ALL
+         SELECT json_extract(span.value,'$[0]'), json_extract(span.value,'$[1]')
+         FROM runner_head_observation o, json_each(o.observation_json,'$.account_pause_spans') span
+         WHERE o.agent_id=?1 AND json_extract(span.value,'$[1]')>?3
+           AND json_extract(span.value,'$[1]')>=?4",
         )?
-        .query_row(params![head, now], |row| Ok((row.get(0)?, row.get(1)?)))
-        .optional()?;
-    spans.extend(refusal);
+        .query_map(
+            params![
+                head,
+                now,
+                since,
+                now.saturating_sub(KEPT_ACCOUNT_PAUSE_AGE_MS)
+            ],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    spans.extend(observed);
     Ok(spans)
 }
 

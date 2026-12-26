@@ -1,11 +1,35 @@
 use super::{observation_port::HeadReading, restart_prompt, RunnerHeadSubscription};
-use cortexkit_role_llm_runner::{read::HeadMeta, run::states};
+use cortexkit_role_llm_runner::{awaits::RunAwaits, read::HeadMeta, run::states};
 use prefrontal_base::llm_runner_consumer::{run_state_has_ended, LlmRunnerLineageRunState};
 use prefrontal_base::subscription_hub::SubscriptionRetries;
-use prefrontal_core_store::runner_head::RunnerHeadObservation;
+use prefrontal_core_store::runner_head::{RunnerHeadObservation, RunnerHeadPause};
 use serde::{de::value::StrDeserializer, Deserialize};
 
 impl RunnerHeadSubscription {
+    pub(super) fn has_paused_run(&self) -> bool {
+        self.observation
+            .lock()
+            .expect("runner head observation poisoned")
+            .latest
+            .paused_run
+            .is_some()
+    }
+
+    pub(super) async fn refresh_paused_head(&self) {
+        if !self.has_paused_run() || !self.eligible.load(std::sync::atomic::Ordering::Acquire) {
+            return;
+        }
+        if let Ok(reading) = self.reconcile_activity().await {
+            if reading.paused_run.is_none() && self.is_window_canary().ok() == Some(false) {
+                if let Ok(runtime) = self.runtime() {
+                    runtime
+                        .inbox
+                        .runner_head_inbox_boundary(&self.binding.agent_id);
+                }
+            }
+        }
+    }
+
     /// The head can already report a run whose first frame is queued behind
     /// older frames. Once its first frame arrives, stream order takes over.
     pub(super) fn reconciled_active_run_pending(&self, frame_run: Option<&str>) -> bool {
@@ -77,6 +101,18 @@ impl RunnerHeadSubscription {
         let active = head.last_run_state.as_ref().filter(|_| busy == Some(true));
         let terminal = head.last_run_state.as_ref().filter(|_| busy == Some(false));
         let current_run = active.map(|run| run.run_id.clone());
+        let now = crate::clock::now_ms();
+        let pause = active.filter(|run| run.state == states::PAUSED).map(|run| {
+            pause_reading(
+                &reading,
+                &run.run_id,
+                run.reason.as_deref(),
+                run.awaits.as_ref(),
+                run.resume_not_before_ms,
+                now,
+            )
+        });
+        reading.observe_pause(pause, now);
         if let Some(run) = &current_run {
             self.observe_catalog_start(&mut reading, run, crate::clock::now_ms())
                 .await?;
@@ -90,7 +126,6 @@ impl RunnerHeadSubscription {
                 .map(serde_json::to_value)
                 .transpose()
                 .map_err(|error| error.to_string())?;
-            let now = crate::clock::now_ms();
             self.observe_catalog_start(&mut reading, &run.run_id, now)
                 .await?;
             self.retire_account_wait(&mut reading, &run.run_id)?;
@@ -138,6 +173,43 @@ impl RunnerHeadSubscription {
             runtime.observe_runner_head_activity(&self.binding.native_session, busy, at);
         }
         Ok(reading)
+    }
+}
+
+pub(super) fn pause_reading(
+    reading: &RunnerHeadObservation,
+    run_id: &str,
+    reason: Option<&str>,
+    awaits: Option<&RunAwaits>,
+    resume_not_before_ms: Option<u64>,
+    now: i64,
+) -> RunnerHeadPause {
+    let wait_reason = awaits
+        .and_then(|wait| wait.reason.clone())
+        .map(String::from);
+    let reason = reason.or(wait_reason.as_deref());
+    let previous = reading
+        .paused_run
+        .as_ref()
+        .filter(|pause| pause.run_id == run_id);
+    let reason = reason
+        .or_else(|| previous.map(|pause| pause.reason.as_str()))
+        .unwrap_or_default();
+    RunnerHeadPause {
+        run_id: run_id.to_owned(),
+        reason: reason.to_owned(),
+        since_ms: awaits
+            .and_then(|wait| i64::try_from(wait.since_ms).ok())
+            .or_else(|| {
+                previous
+                    .filter(|pause| pause.reason == reason)
+                    .map(|pause| pause.since_ms)
+            })
+            .unwrap_or(now),
+        next_ms: awaits
+            .and_then(|wait| wait.next_ms)
+            .or(resume_not_before_ms)
+            .and_then(|next| i64::try_from(next).ok()),
     }
 }
 

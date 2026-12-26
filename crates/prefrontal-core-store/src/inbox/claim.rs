@@ -923,15 +923,19 @@ fn select_claim(
     )?;
     let worker_hold = worker_catalog::admission(c, &request.target, catalog_enabled)?;
     use super::runner_head_queue::OrdinaryQueueSlot;
-    let queue_slot = if !check_preview
-        && adapter == RUNNER_HEAD_ADAPTER
-        && request.trigger != ClaimTrigger::UserInput
-    {
-        super::runner_head_queue::queue_slot(c, &request.target, epoch, request.now_ms)?
+    let queue_slot = if !check_preview && adapter == RUNNER_HEAD_ADAPTER {
+        super::runner_head_queue::queue_slot(
+            c,
+            &request.target,
+            epoch,
+            request.now_ms,
+            request.trigger != ClaimTrigger::UserInput,
+        )?
     } else {
         OrdinaryQueueSlot::Free
     };
-    let queue_has_owner = queue_slot != OrdinaryQueueSlot::Free;
+    let queue_has_owner =
+        queue_slot != OrdinaryQueueSlot::Free && request.trigger != ClaimTrigger::UserInput;
     let mut continuation = None;
     let mut restart_prompt_waits = None;
     let mut items = Vec::new();
@@ -1031,6 +1035,13 @@ fn select_claim(
             continue;
         }
         if dnd && !item.passes_dnd() {
+            continue;
+        }
+        // A next-step send can pass a paused run, but it does not take ordinary
+        // wakes along. Those wakes share one send when the run moves on.
+        if matches!(queue_slot, OrdinaryQueueSlot::Held { paused: true })
+            && super::runner_head_queue::ordinary_queue_item(&item)
+        {
             continue;
         }
         if cleanup.is_some() && busy_room_prompt {
@@ -1161,7 +1172,7 @@ fn select_claim(
                 .iter()
                 .all(super::runner_head_queue::ordinary_queue_item)
                 && !(tool_result_lane && items.iter().any(tool_result_anchor)));
-    if needs_ordinary_slot && queue_slot == OrdinaryQueueSlot::Held {
+    if needs_ordinary_slot && matches!(queue_slot, OrdinaryQueueSlot::Held { .. }) {
         return Ok(Err(ClaimReply::NothingClaimable));
     }
     // Recheck after currentness, holds and fold selection: the wake that

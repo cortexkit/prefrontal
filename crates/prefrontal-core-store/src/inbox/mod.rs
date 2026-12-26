@@ -124,7 +124,8 @@ pub use item::*;
 pub(crate) use owned_stall::retire_pending_task_stalls;
 pub use read::*;
 pub use release::*;
-pub use runner_head_queue::OverdueRunnerQueueOwner;
+pub(crate) use runner_head_queue::paused_queue_diagnostic_after_sql;
+pub use runner_head_queue::{OverdueRunnerQueueOwner, RunnerHeadQueuedSend};
 pub use scan::*;
 
 use rusqlite::{Connection, OptionalExtension};

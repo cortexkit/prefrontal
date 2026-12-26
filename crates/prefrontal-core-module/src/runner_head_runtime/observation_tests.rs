@@ -260,6 +260,7 @@ mod broca_reply_method_tests;
 mod call_times_v1_tests;
 mod catalog_turn_tests;
 mod fixtures;
+mod paused_run_tests;
 mod plan_application_tests;
 mod refetch_tests;
 mod restart_prompt_tests;

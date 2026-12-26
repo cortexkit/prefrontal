@@ -151,6 +151,13 @@ pub trait HeadSubscriptionStream: Send + Sync {
     fn forget_cursor(&self) -> Result<(), String>;
     fn read_access_refused(&self);
     fn read_access_succeeded(&self);
+    fn request_head_refresh(&self) {}
+    fn head_refresh_requested(&self) -> SubscriptionFuture<'_> {
+        Box::pin(std::future::pending())
+    }
+    fn refresh_head(&self) -> SubscriptionFuture<'_> {
+        Box::pin(async {})
+    }
     /// Capture the current scope before opening, then wait for a new live scope
     /// for the same binding if the attempt is refused.
     fn scope_retry_wake(&self) -> SubscriptionFuture<'_> {
@@ -906,6 +913,21 @@ impl SubscriptionHub {
             .unwrap_or(false)
     }
 
+    pub fn request_head_refresh(&self, key: &str) {
+        let consumer = self
+            .subscriptions
+            .lock()
+            .expect("subscription tasks poisoned")
+            .get(key)
+            .and_then(|task| task.consumer.upgrade());
+        if let Some(head) = consumer
+            .as_ref()
+            .and_then(|consumer| consumer.head_stream())
+        {
+            head.request_head_refresh();
+        }
+    }
+
     pub fn active_subscriptions(&self) -> usize {
         self.subscriptions.lock().map(|map| map.len()).unwrap_or(0)
     }
@@ -1221,6 +1243,12 @@ impl SubscriptionHub {
                                 intake_error = Some(error);
                                 break;
                             }
+                        }
+                        continue;
+                    }
+                    _ = async { if let Some(head) = head { head.head_refresh_requested().await } }, if head.is_some() => {
+                        if let Some(head) = head {
+                            head.refresh_head().await;
                         }
                         continue;
                     }
