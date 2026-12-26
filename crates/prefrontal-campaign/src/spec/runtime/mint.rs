@@ -1629,18 +1629,25 @@ impl CampaignService {
             .store()
             .list_panel_rounds(&campaign.campaign_id)
             .map_err(ManagerOpError::store)?;
+        let mut refired_source = None;
         if panels.is_empty() {
             if let Some(source) = campaign.refired_from.as_deref() {
                 panels = ports
                     .store()
                     .list_panel_rounds(source)
                     .map_err(ManagerOpError::store)?;
+                if !panels.is_empty() {
+                    refired_source = ports
+                        .store()
+                        .get_consult_snapshot(source)
+                        .map_err(ManagerOpError::store)?;
+                }
             }
         }
         // Existing seats can be carried into another review round. A fresh
         // selection belongs to Continue, not to approval of the mint candidate:
         // a shortfall can require its own blocking owner answer.
-        let panel = panels.pop().map(|panel| PanelRoundInput {
+        let mut panel = panels.pop().map(|panel| PanelRoundInput {
             consult_id: campaign.campaign_id.clone(),
             round: next_round,
             panel_json: panel.panel_json,
@@ -1649,6 +1656,13 @@ impl CampaignService {
             shortfall_json: panel.shortfall_json,
             selection_meta_json: panel.selection_meta_json,
         });
+        if let Some(panel) = panel.as_mut() {
+            // Replacements are stored with the attempts of the campaign that made
+            // them, and this campaign's next round no longer reads the source's.
+            let seated_by = refired_source.as_ref().unwrap_or(snapshot);
+            crate::consult::panel_record::keep_in_round(panel, &seated_by.attempts)
+                .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
+        }
         let parked = ports
             .store()
             .park_spec_owner_mint(

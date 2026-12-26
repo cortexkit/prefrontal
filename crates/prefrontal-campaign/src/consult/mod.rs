@@ -13,6 +13,7 @@ pub mod follow_up_progress;
 pub use runtime::harvest;
 pub mod named_paths;
 mod named_text;
+pub(crate) mod panel_record;
 pub mod panel_seating;
 pub mod partition_scope;
 mod pause;

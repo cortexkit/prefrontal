@@ -3,7 +3,8 @@
 use super::*;
 use crate::consult::runtime::review_reseat::PreStartSeatRefusal;
 use crate::consult::runtime::{
-    account_seat_budget_spent, finish_reseat, selection_wait_error, SeatPreparation,
+    account_seat_budget_spent, finish_reseat, seat_needs_another_model, SeatPreparation,
+    SeatReplacement,
 };
 use prefrontal_core_store::inbox::CoreNoticeOutcome;
 use prefrontal_core_store::PartialMemberVerdictOutcome;
@@ -646,8 +647,8 @@ impl CampaignService {
             return Ok(false);
         };
         let snapshot = &seated_snapshot;
-        // Every route this campaign has already seated or tried: a seat the provider
-        // refused moves to the first stored spare of its own phase outside that set.
+        // Every route this campaign has already seated or tried: a seat that needs
+        // another model never moves to one of them.
         let panel_rounds = ports
             .store()
             .list_panel_rounds(&snapshot.consult.consult_id)
@@ -756,52 +757,39 @@ impl CampaignService {
                     self.create_consult_successor(ports.as_ref(), &snapshot.consult, current)?;
                     waiting = true;
                 }
-                // The provider refused the seat's input on safety grounds. The same model
-                // refuses the same input again, so the seat is never resent to it: the slot
-                // is re-seated on the next routed model, or, with no runner-up left, dropped
-                // for the round like a dead seat. The round's record names the refusal.
+                // The model used up its output limit without an answer, or its provider
+                // refused the seat's input on safety grounds. The same model fails the
+                // same input again, so the seat is never resent to it: the slot is
+                // re-seated on another model, or, if there is none, dropped for the round
+                // like a dead seat. The round's record names the failure.
                 LlmAttemptState::Failed | LlmAttemptState::Dead
-                    if prefrontal_base::worker_liveness::attempt_error_is_provider_refused(
-                        current.error_json.as_deref(),
-                    ) || pause_exceeds_deadline
-                        || attempt_error_code(current).as_deref()
-                            == Some("output_exhausted_without_answer") =>
+                    if pause_exceeds_deadline || seat_needs_another_model(current) =>
                 {
-                    let spares = phase_spares(
-                        &panel.runner_up_json,
-                        seat_phase(panel.selection_meta_json.as_deref(), slot),
-                    )
-                    .map_err(ManagerOpError::corrupt)?;
                     let seated_families = members
                         .iter()
                         .enumerate()
                         .filter(|(other, _)| *other != slot)
                         .filter_map(|(_, member)| member.as_ref()?.family.clone())
                         .collect::<BTreeSet<_>>();
-                    let spare = self
-                        .first_uncooled_runner_up(&snapshot.consult, slot, &spares, |candidate| {
-                            spare_may_fill_seat(candidate, &consumed_routes, &seated_families)
-                        })
-                        .await;
-                    let spare = if pause_exceeds_deadline
-                        && !matches!(spare, Ok(Some(_)))
-                        && !spare.as_ref().err().is_some_and(|error| {
-                            prefrontal_base::routing_wait::is_routing_outage(error)
-                        }) {
-                        let routed = self
-                            .routed_member_reseat(slot, member, &consumed_routes)
-                            .await;
-                        finish_reseat(routed, spare.err())
-                    } else {
-                        spare
-                    };
-                    let spare = match spare {
-                        Err(error) if pause_exceeds_deadline && selection_wait_error(&error) => {
+                    let replacement = self
+                        .replace_failed_seat(
+                            snapshot,
+                            slot,
+                            current,
+                            pause_exceeds_deadline,
+                            preparation.panel_record(member, &members),
+                            &consumed_routes,
+                            &seated_families,
+                        )
+                        .await?;
+                    let spare = match replacement {
+                        SeatReplacement::Replace(spare) => Some(*spare),
+                        SeatReplacement::Wait(error) => {
                             replacement_waits.push(error);
                             dropped.push((slot, current));
                             continue;
                         }
-                        other => other.map_err(ManagerOpError::executor)?,
+                        SeatReplacement::Drop => None,
                     };
                     if let Some(mut spare) = spare {
                         eprintln!(

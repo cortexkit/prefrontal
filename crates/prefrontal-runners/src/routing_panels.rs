@@ -9,6 +9,14 @@ use cortexkit_role_routing::panel::{
 
 const PANEL_RULE_VIOLATION: &str = "panel_rule_violation";
 
+/// Where a panel round's selection metadata keeps the panel's record: the request,
+/// Routing's answer for all seats, and the replacements so far.
+pub const PANEL_RECORD: &str = "routing_v1_panel";
+/// Where a replacement member keeps Routing's answer that seated it.
+pub const PANEL_REPLACEMENT: &str = "panel_replacement";
+/// Where members stored by older versions keep a copy of the panel's whole record.
+pub const MEMBER_PANEL_RECORD: &str = "panel_record";
+
 /// Recover a selection refusal that rejects the request, rather than a route's
 /// current availability. Unknown codes and capacity refusals can still be retried.
 pub fn terminal_select_request_refusal(error: &str) -> Option<Refusal> {
@@ -243,10 +251,14 @@ pub(super) fn retained_selection(
     Some((|| {
         let answer = serde_json::from_value::<SelectAnswer>(value.clone())
             .map_err(|error| error.to_string())?;
-        let request = serde_json::from_value::<SelectPanelRequest>(
-            member.prompt_params["panel_record"]["request"].clone(),
-        )
-        .map_err(|error| error.to_string())?;
+        let request = match member.prompt_params.get(MEMBER_PANEL_RECORD) {
+            Some(record) => serde_json::from_value::<SelectPanelRequest>(record["request"].clone())
+                .map_err(|error| error.to_string())?,
+            None => SelectPanelRequest::new(
+                cortexkit_role_routing::panel::PanelClass::Audit,
+                prefrontal_core::module_name!(".athena"),
+            ),
+        };
         let mut selected = route_select_from_v1(&request.seat_request(&[]), answer)
             .map_err(|error| error.to_string())?;
         if let Some(project) = member.prompt_params["project_id"].as_str() {
@@ -432,10 +444,7 @@ impl LazyRoutingCooldownRecorder {
         policy["size"] = json!(answer.policy.size);
         policy["topK"] = json!(answer.policy.top);
         policy["extras"] = json!(answer.policy.extra);
-        policy["routing_v1_panel"] = json!({"request":request,"answer":original,"history":history,"project_id":project,"exclude_providers":bare});
-        for member in &mut members {
-            member.prompt_params["panel_record"] = policy["routing_v1_panel"].clone();
-        }
+        policy[PANEL_RECORD] = json!({"request":request,"answer":original,"history":history,"project_id":project,"exclude_providers":bare});
         let shortfall = if answer.seats.len() < answer.policy.size as usize {
             Some(
                 answer
@@ -535,7 +544,11 @@ impl LazyRoutingCooldownRecorder {
                         )
                         .map_err(|e| e.to_string())?;
                 }
-                result_member = Some(member(&request, &answer.panel_id, seat)?);
+                let mut seated = member(&request, &answer.panel_id, seat)?;
+                // Models of excluded providers that Routing offered first never held
+                // the seat, so the member keeps only the answer that seated it.
+                seated.prompt_params[PANEL_REPLACEMENT] = json!(replacement);
+                result_member = Some(seated);
             } else {
                 result_member = None;
             }
@@ -545,7 +558,6 @@ impl LazyRoutingCooldownRecorder {
         record["history"] = json!(history);
         record["dropped"] = json!(dropped && result_member.is_none());
         if let Some(member) = &mut result_member {
-            member.prompt_params["panel_record"] = record.clone();
             if let Some(project) = record["project_id"].as_str() {
                 member.prompt_params["project_id"] = json!(project);
             }

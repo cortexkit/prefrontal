@@ -1651,70 +1651,35 @@ impl CampaignService {
                                 .or_else(|| member.as_ref()?.family.clone())
                         })
                         .collect::<BTreeSet<_>>();
-                    // A seat whose provider refused the input is re-seated on the next routed
-                    // model whatever the class: its own model refuses the same input again.
-                    let refused = current.state == LlmAttemptState::Failed
-                        && prefrontal_base::worker_liveness::attempt_error_is_provider_refused(
-                            current.error_json.as_deref(),
-                        );
-                    let exhausted = crate::consult::panel_seating::output_exhausted(current);
-                    let spare = if !crate::consult::panel_seating::host_refused(current)
-                        && (replacement_enabled || refused || exhausted || pause_exceeds_deadline)
+                    let seated_families = surviving_families
+                        .union(&replacement_families)
+                        .cloned()
+                        .collect::<BTreeSet<_>>();
+                    let replacement = if !crate::consult::panel_seating::host_refused(current)
+                        && (replacement_enabled
+                            || pause_exceeds_deadline
+                            || seating::seat_needs_another_model(current))
                     {
-                        // The vacated seat takes the first unused spare of the
-                        // phase routing seated it in (topK or extra), never a
-                        // spare of the other phase.
-                        let spares = phase_spares(
-                            &panel_round.runner_up_json,
-                            seat_phase(panel_round.selection_meta_json.as_deref(), slot),
+                        self.replace_failed_seat(
+                            snapshot,
+                            slot,
+                            current,
+                            pause_exceeds_deadline,
+                            preparation.panel_record(member, &members),
+                            &consumed_routes,
+                            &seated_families,
                         )
-                        .map_err(ManagerOpError::corrupt)?;
-                        let seated_families = surviving_families
-                            .union(&replacement_families)
-                            .cloned()
-                            .collect::<BTreeSet<_>>();
-                        let spare = self
-                            .first_uncooled_runner_up(
-                                &snapshot.consult,
-                                slot,
-                                &spares,
-                                |candidate| {
-                                    spare_may_fill_seat(
-                                        candidate,
-                                        &consumed_routes,
-                                        &seated_families,
-                                    )
-                                },
-                            )
-                            .await;
-                        // A seat whose model spent its whole output budget without an
-                        // answer, and could not be stepped down, is re-seated rather
-                        // than dropped: with no stored spare left, routing is asked for
-                        // a fresh model outside the routes and families already used.
-                        let replacement = if (exhausted || pause_exceeds_deadline)
-                            && !matches!(spare, Ok(Some(_)))
-                            && !spare.as_ref().err().is_some_and(|error| {
-                                prefrontal_base::routing_wait::is_routing_outage(error)
-                            }) {
-                            let routed = self
-                                .routed_member_reseat(slot, member, &consumed_routes)
-                                .await;
-                            seating::finish_reseat(routed, spare.err())
-                        } else {
-                            spare
-                        };
-                        match replacement {
-                            Err(error)
-                                if pause_exceeds_deadline
-                                    && seating::selection_wait_error(&error) =>
-                            {
-                                replacement_waits.push(error);
-                                None
-                            }
-                            other => other.map_err(ManagerOpError::executor)?,
-                        }
+                        .await?
                     } else {
-                        None
+                        SeatReplacement::Drop
+                    };
+                    let spare = match replacement {
+                        SeatReplacement::Replace(spare) => Some(*spare),
+                        SeatReplacement::Wait(error) => {
+                            replacement_waits.push(error);
+                            None
+                        }
+                        SeatReplacement::Drop => None,
                     };
                     if let Some(mut spare) = spare {
                         consumed_routes.insert(spare.route_key.clone());
@@ -2133,7 +2098,7 @@ impl CampaignService {
                 "merge has no surviving panel members",
             ));
         }
-        let panel = PanelRoundInput {
+        let mut panel = PanelRoundInput {
             consult_id: snapshot.consult.consult_id.clone(),
             round: snapshot.consult.round + 1,
             panel_json: serde_json::to_string(&next_slots)
@@ -2143,6 +2108,8 @@ impl CampaignService {
             shortfall_json: current.shortfall_json.clone(),
             selection_meta_json: current.selection_meta_json.clone(),
         };
+        crate::consult::panel_record::keep_in_round(&mut panel, &snapshot.attempts)
+            .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         let entered = ports
             .store()
             .enter_fanout(

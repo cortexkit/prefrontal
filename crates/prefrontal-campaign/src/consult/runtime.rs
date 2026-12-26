@@ -48,7 +48,6 @@ use crate::consult::reply_contracts::validate_member_verdict;
 use crate::consult::reply_contracts::ClassifiedPlan;
 use crate::consult::reply_contracts::ClassifiedRoute;
 use crate::gather_evidence::final_output::parse_gather_final_output_with_repairs;
-use crate::gather_evidence::runtime::append_evidence_drift_context;
 use crate::gather_evidence::runtime::collect_reply_objects;
 use crate::gather_evidence::runtime::consult_gather_registry_context;
 use crate::gather_evidence::runtime::estimate_tokens;

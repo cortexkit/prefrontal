@@ -1,6 +1,6 @@
 //! A recorder of route cooldowns, which also hands out routes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -60,6 +60,11 @@ pub struct FakeRouteCooldownRecorder {
     pub panel_select_result:
         Arc<Mutex<Option<Result<crate::routing_cooldown::RouteSelectPanelResult, String>>>>,
     pub panel_replace_calls: Arc<Mutex<Vec<u64>>>,
+    /// The panel record each replacement was asked with.
+    pub panel_replace_records: Arc<Mutex<Vec<Value>>>,
+    /// Routes that successive replacements seat, each with the answer that seated
+    /// it. Once they are used up, `panel_replace_result` answers.
+    pub panel_replace_routes: Arc<Mutex<VecDeque<String>>>,
     pub panel_replace_result: Arc<Mutex<Option<Result<(Option<PanelMember>, Value), String>>>>,
     pub cooled_routes: Arc<Mutex<BTreeSet<String>>>,
     pub model_fact_calls: Arc<Mutex<Vec<(String, String)>>>,
@@ -102,6 +107,8 @@ impl Default for FakeRouteCooldownRecorder {
             panel_select_calls: Default::default(),
             panel_select_result: Default::default(),
             panel_replace_calls: Default::default(),
+            panel_replace_records: Default::default(),
+            panel_replace_routes: Default::default(),
             panel_replace_result: Default::default(),
             cooled_routes: Default::default(),
             model_fact_calls: Default::default(),
@@ -148,12 +155,39 @@ impl RouteCooldownRecorder for FakeRouteCooldownRecorder {
     }
     fn replace_panel<'a>(
         &'a self,
-        _record: Value,
+        mut record: Value,
         slot: u64,
         _exclude: Vec<String>,
     ) -> crate::peer_presence::BoxFuture<'a, Result<(Option<PanelMember>, Value), String>> {
         Box::pin(async move {
             self.panel_replace_calls.lock().unwrap().push(slot);
+            self.panel_replace_records
+                .lock()
+                .unwrap()
+                .push(record.clone());
+            let route = self.panel_replace_routes.lock().unwrap().pop_front();
+            if let Some(route) = route {
+                let panel = record["answer"]["panel_id"].clone();
+                let decision = format!("replacement:{route}");
+                let answer = json!({"panel_id":panel, "slot":slot,
+                    "seat":{"slot":slot, "answer":{"decision_id":decision}}});
+                record["history"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(answer.clone());
+                let member = PanelMember {
+                    seat_variant: None,
+                    context_window: None,
+                    prompt_params: json!({"runner":test_pin_runner(&route),
+                        "panel_id":panel, "panel_slot":slot, "decision_id":decision,
+                        "panel_replacement":answer}),
+                    family: Some(route.clone()),
+                    route_key: route,
+                    temperature: None,
+                    max_output_tokens: None,
+                };
+                return Ok((Some(member), record));
+            }
             self.panel_replace_result
                 .lock()
                 .unwrap()

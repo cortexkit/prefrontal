@@ -35380,6 +35380,102 @@ Read the following references.
         );
     }
 
+    /// Routing's panels come without spares, so only routing can name the model that
+    /// takes over a seat whose own model can't answer the prompt.
+    #[tokio::test]
+    async fn a_spec_seat_that_cannot_answer_is_replaced_by_routing_when_no_spare_is_stored() {
+        use crate::routing_cooldown::s09_tests::{panel, seat};
+        for (case, error) in [
+            (
+                "exhausted",
+                json!({"code":"output_exhausted_without_answer","recovery":{"action":"reseat"}}),
+            ),
+            ("refused", json!({"code":"provider_refused"})),
+        ] {
+            let recorder = Arc::new(FakeRouteCooldownRecorder::default());
+            let rt = runtime_with_cooldown_recorder(recorder.clone());
+            let id = format!("ct_spec_public_panel_{case}");
+            let now = now_ms();
+            seed_round_one_reseat(&rt, &id, now);
+            let subject = "slot1:test-provider/one";
+            let failed = consult_attempt_id(&id, ConsultPhase::Fanout, 1, subject, 1);
+            let member = |slot: u64, model: &str| {
+                json!({"routeKey":format!("test-provider/{model}"),
+                    "promptParams":{"variant":"high","panel_id":"panel","panel_slot":slot}})
+            };
+            let answer = panel(vec![
+                seat(0, "test-provider", "zero"),
+                seat(1, "test-provider", "one"),
+            ]);
+            let record = json!({
+                "request":{"class":"spec","consumer":prefrontal_core::module_name!(".athena"),"settings":{}},
+                "answer":answer["result"], "history":[], "project_id":null, "exclude_providers":[],
+            });
+            let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+            conn.execute(
+                "UPDATE panel_round SET panel_json=?2,selection_meta_json=?3 WHERE consult_id=?1 AND round=1",
+                rusqlite::params![
+                    id,
+                    json!([member(0, "zero"), member(1, "one")]).to_string(),
+                    json!({"routing_v1_panel":record}).to_string()
+                ],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO llm_attempt
+                 (attempt_id,consult_id,consult_kind,phase,round,subject_key,attempt_n,phase_epoch,payload_digest,
+                  session_id,send_id,state,error_json,next_action_at,created_at,sent_at,settled_at)
+                 VALUES (?1,?2,'spec','fanout',1,?3,1,3,'d',?4,?5,'failed',?6,?7,?7,?7,?7)",
+                rusqlite::params![
+                    failed,
+                    id,
+                    subject,
+                    format!("session-{failed}"),
+                    format!("send-{failed}"),
+                    error.to_string(),
+                    now
+                ],
+            )
+            .unwrap();
+            drop(conn);
+            *recorder.panel_replace_routes.lock().unwrap() =
+                [String::from("test-provider/two")].into();
+
+            drive_reseat_fanout(&rt, &id).await;
+            drive_reseat_fanout(&rt, &id).await;
+
+            assert_eq!(
+                *recorder.panel_replace_calls.lock().unwrap(),
+                [1],
+                "{case}: routing is asked once, for the failed seat"
+            );
+            assert_eq!(
+                recorder.panel_replace_records.lock().unwrap()[0],
+                record,
+                "{case}"
+            );
+            let attempts = round_fanout_attempts(&rt, &id, 1);
+            assert_eq!(
+                attempts
+                    .iter()
+                    .filter(|attempt| attempt.subject_key == subject)
+                    .count(),
+                1,
+                "{case}: the same model never gets the prompt again"
+            );
+            let replacement = attempts
+                .iter()
+                .find(|attempt| attempt.subject_key == "slot1:test-provider/two")
+                .unwrap_or_else(|| panic!("{case}: the seat was dropped: {attempts:?}"));
+            let context = registry_context_of(replacement);
+            assert_eq!(context["replaces_subject"], subject, "{case}");
+            assert_eq!(
+                context["member"]["promptParams"]["panel_replacement"]["slot"], 1,
+                "{case}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn completed_length_merge_without_answer_is_typed_and_never_replayed_identically() {
         let rt = runtime();

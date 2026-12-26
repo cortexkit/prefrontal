@@ -383,6 +383,7 @@ impl CampaignService {
                 members,
                 &families,
                 (snapshot.consult.kind == ConsultKind::Verdict).then_some(preparation.panel_rounds),
+                &preparation.replacements,
             )
             .await?;
         let member = members[slot].as_ref().expect("called for an occupied seat");

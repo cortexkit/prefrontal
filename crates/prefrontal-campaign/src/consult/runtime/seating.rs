@@ -4,18 +4,21 @@ use super::chair_credit::synthesizer_route_input;
 use super::*;
 use crate::gather_evidence::runtime::SeatEvidenceDrift;
 use crate::spec::runtime::SpecMemberRoundInputs;
-use prefrontal_base::routing_cooldown::terminal_select_request_refusal;
+use prefrontal_base::routing_cooldown::{terminal_select_request_refusal, PANEL_REPLACEMENT};
 use prefrontal_base::routing_wait::{
     concurrency_full_error_reset, is_routing_outage, RoutingWait, CONCURRENCY_FULL, ROUTING_OUTAGE,
 };
 
 #[path = "seating/panel_wait.rs"]
 pub(super) mod panel_wait;
+mod seat_replacement;
 mod selection_readiness;
+mod shared_evidence;
 use panel_wait::replacement_capacity_error;
 pub(crate) use panel_wait::{
     account_seat_budget_spent, finish_reseat, panel_model_wait_error, selection_wait_error,
 };
+pub(crate) use seat_replacement::{seat_needs_another_model, SeatReplacement};
 #[cfg(feature = "test-support")]
 mod visit_tests;
 mod writer_selection;
@@ -116,11 +119,15 @@ fn synthesizer_pin_refused(consult: &ConsultRecord, route: &str, cause: &str) ->
 pub(crate) struct SeatPreparation<'a> {
     pub(crate) snapshot: &'a ConsultSnapshot,
     pub(crate) panel_rounds: &'a [PanelRoundRecord],
+    /// Members seated in this visit by asking routing for a replacement. The
+    /// snapshot is older than their attempts.
+    pub(crate) replacements: Vec<PanelMember>,
     prompt_inputs: Option<SeatPromptInputs>,
 }
 
 struct SeatPromptInputs {
     evidence: Vec<EvidenceUnit>,
+    evidence_text: shared_evidence::SharedEvidence,
     evidence_drift: SeatEvidenceDrift,
     previous_watermark: usize,
     last_round: i64,
@@ -133,8 +140,27 @@ impl<'a> SeatPreparation<'a> {
         Self {
             snapshot,
             panel_rounds,
+            replacements: Vec::new(),
             prompt_inputs: None,
         }
+    }
+
+    /// The record of `member`'s panel, with the replacements this visit made.
+    pub(crate) fn panel_record(
+        &self,
+        member: &PanelMember,
+        members: &[Option<PanelMember>],
+    ) -> Option<Value> {
+        crate::consult::panel_record::current(
+            self.snapshot
+                .panel_round
+                .as_ref()
+                .and_then(|round| round.selection_meta_json.as_deref()),
+            member,
+            members,
+            &self.snapshot.attempts,
+            &self.replacements,
+        )
     }
 
     fn prompt_inputs(
@@ -177,6 +203,7 @@ impl<'a> SeatPreparation<'a> {
                     .flatten();
                 empty.insert(SeatPromptInputs {
                     evidence,
+                    evidence_text: Default::default(),
                     evidence_drift: SeatEvidenceDrift::default(),
                     previous_watermark,
                     last_round,
@@ -2113,39 +2140,6 @@ impl CampaignService {
         finish_reseat(Ok(None), refusals)
     }
 
-    /// Ask routing to replace an exhausted seat against its stored panel decision.
-    /// Without a decision or an admissible replacement, the caller drops the seat
-    /// and records the cause.
-    pub async fn routed_member_reseat(
-        &self,
-        slot: usize,
-        failed: &PanelMember,
-        used: &BTreeSet<String>,
-    ) -> Result<Option<PanelMember>, String> {
-        if let Some(record) = failed.prompt_params.get("panel_record") {
-            return match self
-                .ctx
-                .route_cooldown_recorder
-                .replace_panel(record.clone(), slot as u64, used.iter().cloned().collect())
-                .await
-            {
-                Ok((Some(member), _)) => Ok(Some(member)),
-                Ok((None, record)) => finish_reseat(Ok(None), replacement_capacity_error(&record)),
-                Err(error)
-                    if terminal_select_request_refusal(&error).is_some()
-                        || selection_wait_error(&error) =>
-                {
-                    Err(error)
-                }
-                Err(error) => {
-                    eprintln!("[{PREFRONTAL_MODULE_ID}] panel replacement failed: {error}");
-                    Ok(None)
-                }
-            };
-        }
-        Ok(None)
-    }
-
     /// Permanent provider failures cannot be healed by resending a frozen pin.
     /// Before the following round sends that slot, ask automatic routing for a
     /// replacement using the campaign's IQ floor, exclusions and surviving families.
@@ -2259,6 +2253,7 @@ impl CampaignService {
                         &members,
                         &families,
                         panel_rounds,
+                        &[],
                     )
                     .await?;
                 if let Some(mut spare) = spare {
@@ -2288,6 +2283,8 @@ impl CampaignService {
         }
         panel.panel_json = serde_json::to_string(&members)
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
+        crate::consult::panel_record::keep_in_round(&mut panel, &snapshot.attempts)
+            .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         crate::consult::panel_seating::count_seated(&mut panel, members.iter().flatten().count())
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         self.freeze_member_seating(ports, snapshot, panel)
@@ -2298,6 +2295,8 @@ impl CampaignService {
     /// own phase whose route is unused and whose family is not seated. Routing
     /// admits that exact route again to obtain its launch target, without choosing
     /// a substitute. Returns the spare, the shortfall reason, and its decision.
+    /// `replacements` are the members already seated since `snapshot` was read.
+    #[allow(clippy::too_many_arguments)]
     pub async fn select_member_replacement(
         &self,
         ports: &dyn CampaignPorts,
@@ -2307,18 +2306,22 @@ impl CampaignService {
         members: &[Option<PanelMember>],
         families: &BTreeSet<String>,
         panel_rounds: Option<&[PanelRoundRecord]>,
+        replacements: &[PanelMember],
     ) -> Result<(Option<PanelMember>, String, String), ManagerOpError> {
-        if let Some(previous) = members
+        let public_seat = members
             .get(slot)
             .and_then(Option::as_ref)
-            .filter(|member| member.prompt_params.get("panel_record").is_some())
-        {
-            let record = members
-                .iter()
-                .flatten()
-                .filter_map(|member| member.prompt_params.get("panel_record"))
-                .max_by_key(|record| record["history"].as_array().map_or(0, Vec::len))
-                .unwrap();
+            .and_then(|previous| {
+                let record = crate::consult::panel_record::current(
+                    panel.selection_meta_json.as_deref(),
+                    previous,
+                    members,
+                    &snapshot.attempts,
+                    replacements,
+                )?;
+                Some((previous, record))
+            });
+        if let Some((previous, record)) = public_seat {
             let exclude = members
                 .iter()
                 .flatten()
@@ -2327,7 +2330,7 @@ impl CampaignService {
             let replacement = match self
                 .ctx
                 .route_cooldown_recorder
-                .replace_panel(record.clone(), slot as u64, exclude)
+                .replace_panel(record, slot as u64, exclude)
                 .await
             {
                 Ok((Some(member), _)) => {
@@ -2500,6 +2503,9 @@ impl CampaignService {
         attempt_n: i64,
         submit_tool: bool,
     ) -> Result<LlmAttemptRecord, ManagerOpError> {
+        if member.prompt_params.get(PANEL_REPLACEMENT).is_some() {
+            preparation.replacements.push(member.clone());
+        }
         let snapshot = preparation.snapshot;
         let panel_round = snapshot
             .panel_round
@@ -2608,24 +2614,32 @@ impl CampaignService {
                 )
             }
         };
-        // The whole current state, as a seat's first round (or a rebuild) shows it.
+        let evidence_text = &view.evidence_text;
         let full_view = || {
-            let mut rendered =
-                render_consult_member_view(&snapshot.consult, evidence, previous_watermark, root);
-            append_evidence_drift_context(&mut rendered.package, drift.as_ref());
-            rendered
+            evidence_text.full(
+                || {
+                    render_consult_member_view(
+                        &snapshot.consult,
+                        evidence,
+                        previous_watermark,
+                        root,
+                    )
+                },
+                drift.as_ref(),
+            )
         };
-        // Only what this round adds to the seat's previous prompt.
         let increment_view = || {
-            let mut rendered = prefrontal_core::evidence::render::render_member_increment_parts(
-                evidence,
-                previous_watermark,
-                current_watermark,
-                Some(root),
-            );
-            append_evidence_drift_context(&mut rendered.package, drift.as_ref());
-            rendered.package = rendered.package.trim_start_matches('\n').to_string();
-            rendered
+            evidence_text.increment(
+                || {
+                    prefrontal_core::evidence::render::render_member_increment_parts(
+                        evidence,
+                        previous_watermark,
+                        current_watermark,
+                        Some(root),
+                    )
+                },
+                drift.as_ref(),
+            )
         };
         let subject = format!("slot{slot}:{}", member.route_key);
         let carried_replacement = panel_round
@@ -2683,6 +2697,8 @@ impl CampaignService {
                 "forced_final": forced_final,
                 "spec": snapshot.consult.kind == ConsultKind::Spec,
                 "prompt_layout": prompt_layout,
+                // Attribution bills the seat to the consumer that selected its panel.
+                "consumer": prefrontal_core::module_name!(".athena"),
             });
             if picture_seat && prompt_layout["session"]["mode"] == "fresh" {
                 metadata[repository_session::KEY] = json!({"version":1, "pictureSeat":true});

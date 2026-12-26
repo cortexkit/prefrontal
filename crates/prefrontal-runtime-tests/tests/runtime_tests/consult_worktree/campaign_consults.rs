@@ -13355,6 +13355,11 @@ pub mod runtime_behavior_tests {
         "/tests/runtime_tests/consult_worktree/consult_model_wait_cases.rs"
     ));
 
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/runtime_tests/consult_worktree/panel_record_cases.rs"
+    ));
+
     #[tokio::test(start_paused = true)]
     async fn concurrency_full_athena_stale_panel_shortfall_uses_the_bounded_recheck() {
         use crate::routing_cooldown::concurrency_full_tests as sample;

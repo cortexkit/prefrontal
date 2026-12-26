@@ -7,6 +7,9 @@ use crate::{consult_usage::summary_valid_tx, AlfonsoCoreStore, CoreStoreError};
 
 #[cfg(test)]
 mod consult_evidence_index_tests;
+mod panel_records;
+#[cfg(test)]
+mod panel_records_tests;
 
 // A pass keeps its caller's budget, but releases the writer between small commits.
 const RETENTION_WRITE_BATCH: usize = 32;
@@ -562,7 +565,8 @@ impl AlfonsoCoreStore {
     }
 
     /// Plan on a reader, then delete whole consult groups in separate writer
-    /// transactions. A summary mismatch blocks the entire group.
+    /// transactions. A summary mismatch blocks the entire group. The same lap
+    /// shrinks a few stored panel rounds of consults that ended a week ago.
     pub fn prune_raw_consult_attempts(
         &self,
         now: i64,
@@ -582,6 +586,9 @@ impl AlfonsoCoreStore {
         let result = self.apply_raw_consult_attempt_prune(plan, cutoff, limit);
         if let Err(error) = self.run_raw_attempt_diagnostics(now, cutoff, limit) {
             eprintln!("[alfonso-core] WARN: raw attempt retention diagnostics failed: {error}");
+        }
+        if let Err(error) = self.strip_ended_panel_records(now) {
+            eprintln!("[alfonso-core] WARN: shrinking ended panel rounds failed: {error}");
         }
         result.map_err(|error| ConsultStoreError(error.to_string()))
     }

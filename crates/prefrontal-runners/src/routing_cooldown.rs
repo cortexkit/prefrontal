@@ -50,7 +50,9 @@ pub use context::decode_routing_context;
 #[cfg(any(test, feature = "test-support"))]
 pub use context::routing_context_decodes_for_test;
 pub(crate) use routing_outage::since as routing_outage_since;
-pub use routing_panels::terminal_select_request_refusal;
+pub use routing_panels::{
+    terminal_select_request_refusal, MEMBER_PANEL_RECORD, PANEL_RECORD, PANEL_REPLACEMENT,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn retained_panel_selection(member: &PanelMember) -> Option<Result<RouteSelectResult, String>> {

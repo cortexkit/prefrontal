@@ -1674,7 +1674,7 @@ impl CampaignService {
                 let Ok(panel_json) = serde_json::to_string(&survivors) else {
                     return reject("aggregator_panel_serialize_failed", "survivors".into());
                 };
-                Some(PanelRoundInput {
+                let mut next = PanelRoundInput {
                     consult_id: attempt.consult_id.clone(),
                     round: snapshot.consult.round + 1,
                     panel_json,
@@ -1682,7 +1682,13 @@ impl CampaignService {
                     admission_snapshot_ref: current_panel.admission_snapshot_ref.clone(),
                     shortfall_json: current_panel.shortfall_json.clone(),
                     selection_meta_json: current_panel.selection_meta_json.clone(),
-                })
+                };
+                if let Err(error) =
+                    crate::consult::panel_record::keep_in_round(&mut next, &snapshot.attempts)
+                {
+                    return reject("aggregator_panel_serialize_failed", error.to_string());
+                }
+                Some(next)
             }
         } else {
             None
