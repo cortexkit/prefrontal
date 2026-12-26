@@ -3353,7 +3353,7 @@
         "name": "missing",
         "persona": "@cortexkit/persona-swe-head",
         "placement": {
-          "project_id": "absent"
+          "project_id": "project-sandbar"
         },
         "purpose": "Triage new GitHub issues for this project.",
         "request_key": "missing",
@@ -3775,6 +3775,33 @@
       }
     }
   },
+  "hire-project-unknown": {
+    "reply": {
+      "result": {
+        "code": "project_unknown",
+        "detail": "This computer doesn't know the project of this hire yet. If you have just made it, try again in a moment.",
+        "state": "refused"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "unknown",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "project_id": "absent"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "unknown",
+        "tag": "unknown"
+      }
+    }
+  },
   "hire-project-without-local-folders": {
     "reply": {
       "result": {
@@ -3963,6 +3990,33 @@
         "purpose": "Triage new GitHub issues for this project.",
         "request_key": "rootless-head",
         "tag": "rootless-head"
+      }
+    }
+  },
+  "hire-rootless-project-hiree": {
+    "reply": {
+      "result": {
+        "agent_id": "agent_00000004",
+        "state": "started"
+      }
+    },
+    "request": {
+      "method": "agent.hire",
+      "params": {
+        "harness": "opencode2",
+        "model": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic"
+        },
+        "name": "rootless-hiree",
+        "persona": "@cortexkit/persona-swe-head",
+        "placement": {
+          "hire": true,
+          "project_id": "project-cove"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "request_key": "rootless-hiree",
+        "tag": "rootless-hiree"
       }
     }
   },

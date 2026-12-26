@@ -552,7 +552,9 @@ impl ManagerRuntime {
     ) -> Result<(), &'static str> {
         let bound = &launch.bound_folder;
         match &request.placement {
-            HirePlacement::Head(project) if workspace::froze_rootless(request) => {
+            HirePlacement::Head(project) | HirePlacement::Hiree(project)
+                if workspace::froze_rootless(request) =>
+            {
                 if !self.store.project_is_rootless(project).map_err(|error| {
                     tracing::warn!(%error, "could not read the hire's current placement");
                     fallback

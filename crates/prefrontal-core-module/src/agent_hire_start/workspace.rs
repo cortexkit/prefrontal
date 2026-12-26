@@ -1,13 +1,13 @@
 use std::borrow::Cow;
 
 use prefrontal_core_store::hire_request::{
-    HireLaunch, HirePlacement, HireRequest, ROOTLESS_WORKSPACE_UNAVAILABLE,
+    HireLaunch, HireRequest, ROOTLESS_WORKSPACE_UNAVAILABLE,
 };
 
 use crate::manager_runtime::ManagerRuntime;
 
 pub(super) fn froze_rootless(request: &HireRequest) -> bool {
-    matches!(request.placement, HirePlacement::Head(_))
+    request.placement.project_id().is_some()
         && request
             .launch
             .as_ref()
@@ -33,7 +33,7 @@ impl ManagerRuntime {
                 fallback
             })?
             .ok_or(fallback)?;
-        let workspace = prefrontal_base::head_workspace::for_rootless_head(&self.store, &agent)
+        let workspace = prefrontal_base::head_workspace::for_rootless_fonso(&self.store, &agent)
             .map_err(|error| {
                 tracing::warn!(%error, %agent_id, "could not open rootless hire's private workspace");
                 ROOTLESS_WORKSPACE_UNAVAILABLE

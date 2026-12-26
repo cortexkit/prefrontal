@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use super::{hire_cases, Fixture, RunnerReply, Samples, AT, WORKSPACE};
 
 const STARTED: &str = "hire-rootless-project-head";
+const STARTED_HIREE: &str = "hire-rootless-project-hiree";
 pub(super) const FAILED: &str = "hire-rootless-workspace-unavailable";
 const STARTED_PROJECT: &str = "project-cove";
 const FAILED_PROJECT: &str = "project-islet";
@@ -116,6 +117,30 @@ pub(super) async fn collect(samples: &mut Samples) {
     assert_eq!(binding.project_root, workspace.to_str().unwrap());
     let hire = f.store().hire_request("rootless-head").unwrap().unwrap();
     assert_eq!(hire.launch.unwrap().bound_folder, "");
+
+    let params = hire_cases::params(
+        "rootless-hiree",
+        json!({"project_id": STARTED_PROJECT, "hire": true}),
+    );
+    let started = hire_cases::capture(
+        &f,
+        samples,
+        STARTED_HIREE,
+        &desktop,
+        params,
+        RunnerReply::Accept,
+    )
+    .await;
+    let HireReply::Started { agent_id } = serde_json::from_value(started).unwrap() else {
+        panic!("rootless hiree did not start");
+    };
+    let hiree_workspace = agents.join(&agent_id).join("workspace");
+    assert_ne!(hiree_workspace, workspace);
+    assert!(hiree_workspace.is_dir());
+    let binding = f.store().runner_head_binding(&agent_id).unwrap().unwrap();
+    assert_eq!(binding.project_root, hiree_workspace.to_str().unwrap());
+    let hire = f.store().hire_request("rootless-hiree").unwrap().unwrap();
+    assert_eq!(hire.launch.unwrap().bound_folder, "");
 }
 
 #[test]
@@ -125,25 +150,31 @@ fn hire_app_samples_decode_rootless_hires() {
         "/../../test-vectors/hire-app-v1/samples.json"
     )))
     .unwrap();
-    let decode = |case, project: &str| {
+    let decode = |case, placement| {
         let sample = &samples[case];
         assert_eq!(sample["request"]["method"], "agent.hire");
         let params = &sample["request"]["params"];
         assert_eq!(
             parse_placement(&params["placement"]),
-            Some((HirePlacement::Head(project.into()), None))
+            Some((placement, None))
         );
         assert!(params.get("project_root").is_none());
         serde_json::from_value::<HireReply>(sample["reply"]["result"].clone()).unwrap()
     };
     assert_eq!(
-        decode(STARTED, STARTED_PROJECT),
+        decode(STARTED, HirePlacement::Head(STARTED_PROJECT.into())),
         HireReply::Started {
             agent_id: "agent_00000003".into()
         }
     );
     assert_eq!(
-        decode(FAILED, FAILED_PROJECT),
+        decode(STARTED_HIREE, HirePlacement::Hiree(STARTED_PROJECT.into())),
+        HireReply::Started {
+            agent_id: "agent_00000004".into()
+        }
+    );
+    assert_eq!(
+        decode(FAILED, HirePlacement::Head(FAILED_PROJECT.into())),
         HireReply::failed(
             HireStep::D,
             "rootless_workspace_unavailable",

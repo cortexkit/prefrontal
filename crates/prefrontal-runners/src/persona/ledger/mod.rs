@@ -238,7 +238,7 @@ fn residence_project_root(
             )
         })?;
     if row.project_id.as_deref() == Some(project_id) {
-        if let Some(workspace) = crate::head_workspace::for_rootless_head(store, &row)
+        if let Some(workspace) = crate::head_workspace::for_rootless_fonso(store, &row)
             .map_err(super::ops::private_workspace_read_error)?
         {
             return Ok(Some(workspace.path));

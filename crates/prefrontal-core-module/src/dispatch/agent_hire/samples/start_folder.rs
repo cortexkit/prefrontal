@@ -40,22 +40,26 @@ async fn setup(proposer_root: &str) -> (Fixture, RouteContext) {
         hire_cases::params("proposing-head", json!({"project_id":PROJECT})),
     )
     .await;
+    set_roots(&f, &[FIRST, SECOND], false);
+    let mut route = proposer_route(&f, &head);
+    route.route_origin_path = f.root.join(FIRST);
+    (f, route)
+}
+
+fn proposer_route(f: &Fixture, head: &Value) -> RouteContext {
     assert_eq!(head["state"], "started", "{head}");
-    let session = f
+    let binding = f
         .store()
         .runner_head_binding(head["agent_id"].as_str().unwrap())
         .unwrap()
-        .unwrap()
-        .native_session;
-    set_roots(&f, &[FIRST, SECOND], false);
-    let route = RouteContext {
-        session,
-        route_origin_path: f.root.join(FIRST),
+        .unwrap();
+    RouteContext {
+        session: binding.native_session,
+        route_origin_path: binding.project_root.into(),
         classified_project_id: Some(PROJECT.into()),
         provisional: false,
         ..hire_cases::route("opencode2", false, false)
-    };
-    (f, route)
+    }
 }
 
 async fn propose(
@@ -181,6 +185,25 @@ async fn hire_start_folder_defaults_to_the_proposing_heads_working_root() {
     let (f, route) = setup(SECOND).await;
     let proposal = propose(&f, &route, None).await.unwrap();
     assert_started(&f, &approve(&f, &proposal).await, &f.root.join(SECOND)).await;
+}
+
+#[tokio::test]
+async fn hire_start_folder_omits_the_rootless_proposers_private_folder() {
+    let f = Fixture::new();
+    set_roots(&f, &[], true);
+    let head = app_hire(
+        &f,
+        hire_cases::params("proposing-head", json!({"project_id":PROJECT})),
+    )
+    .await;
+    let route = proposer_route(&f, &head);
+    let proposal = propose(&f, &route, None).await.unwrap();
+    let result = approve(&f, &proposal).await;
+    assert_eq!(result["state"], "started", "{result}");
+    let key = format!("hire-ask:{}", proposal["requestID"].as_str().unwrap());
+    let saved = f.store().hire_request(&key).unwrap().unwrap();
+    assert!(saved.params.get("start_folder").is_none());
+    assert_eq!(saved.launch.unwrap().bound_folder, "");
 }
 
 #[tokio::test]

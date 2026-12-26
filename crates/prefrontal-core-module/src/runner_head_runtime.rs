@@ -1801,10 +1801,10 @@ impl ManagerRuntime {
             .as_ref()
             .and_then(|residence| serde_json::from_str::<Value>(&residence.address_json).ok())
             .unwrap_or(Value::Null);
-        let private_workspace = prefrontal_base::head_workspace::for_rootless_head(&self.store, &agent)
+        let private_workspace = prefrontal_base::head_workspace::for_rootless_fonso(&self.store, &agent)
             .map_err(|error| {
                 tracing::warn!(agent_id = %agent.agent_id, %error, "could not open private head workspace");
-                refuse(ROOTLESS_WORKSPACE_UNAVAILABLE, "Could not create or open this Fonso's private working folder, which a head on a project with no folder runs in. Try again; if it keeps failing, check disk space and permissions in prefrontal's data folder.")
+                refuse(ROOTLESS_WORKSPACE_UNAVAILABLE, "This Fonso's project has no folder, so it works in a private folder of its own, and that folder couldn't be made or opened. Try again. If it keeps failing, check the disk space and the permissions of CortexKit's data folder.")
             })?;
         if let (Some(private), Some(requested)) = (&private_workspace, &request.project_root) {
             if private.path != *requested {

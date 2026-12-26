@@ -38,7 +38,7 @@ pub fn project_location(
     {
         return None;
     }
-    if let Some(workspace) = crate::head_workspace::for_rootless_head(store, agent)
+    if let Some(workspace) = crate::head_workspace::for_rootless_fonso(store, agent)
         .inspect_err(|error| tracing::warn!(%error, agent_id = %agent.agent_id, "could not open private head workspace"))
         .ok()?
     {

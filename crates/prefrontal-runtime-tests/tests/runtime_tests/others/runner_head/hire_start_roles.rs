@@ -112,7 +112,7 @@ fn workspace_roster_reads_hire_supervisor_from_replica() {
 }
 
 #[tokio::test]
-async fn rootless_project_head_starts_in_its_private_workspace() {
+async fn rootless_project_fonsos_start_in_separate_private_workspaces() {
     let (runtime, backend, mut params, dir) = replica_fixture();
     let mut snapshot = backend.store.agent_placement_snapshot().unwrap().unwrap();
     snapshot.projects[0].roots.clear();
@@ -128,7 +128,7 @@ async fn rootless_project_head_starts_in_its_private_workspace() {
     snapshot.projects[0].rootless = true;
     backend.store.replace_agent_placement(&snapshot).unwrap();
     runtime
-        .runner_head_start_using(params, &backend)
+        .runner_head_start_using(params.clone(), &backend)
         .await
         .expect("a rootless head can start without an explicit project root");
     let binding = backend.store.runner_head_binding(HEAD).unwrap().unwrap();
@@ -141,6 +141,18 @@ async fn rootless_project_head_starts_in_its_private_workspace() {
     }
     let agent = backend.store.get_agent_row(HEAD).unwrap().unwrap();
     assert_eq!(agent.project_id.as_deref(), Some(PROJECT));
+
+    hire_row(&backend, "hiree", Some(HIREE), "started", "");
+    params["agent_id"] = json!(HIREE);
+    runtime
+        .runner_head_start_using(params, &backend)
+        .await
+        .expect("a rootless hiree can restart without an explicit project root");
+    let hiree_workspace = dir.join("agents").join(HIREE).join("workspace");
+    assert!(hiree_workspace.is_dir());
+    let binding = backend.store.runner_head_binding(HIREE).unwrap().unwrap();
+    assert_eq!(binding.project_root, hiree_workspace.to_str().unwrap());
+    assert_ne!(binding.project_root, workspace.to_str().unwrap());
 }
 
 #[tokio::test]

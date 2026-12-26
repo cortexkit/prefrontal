@@ -402,6 +402,34 @@ async fn rootless_hire_freezes_no_folder_before_entorhinal_assigns_the_agent() {
 }
 
 #[tokio::test]
+async fn rootless_hiree_freezes_no_folder_and_is_created_without_residence() {
+    let f = Fixture::new(true);
+    let relay = f.relay(Effect::Commit);
+    let checks = f.checks(PersonaEffect::Activate);
+    let mut snapshot = f.store.agent_placement_snapshot().unwrap().unwrap();
+    snapshot.projects[0].roots.clear();
+    snapshot.projects[0].rootless = true;
+    f.store.replace_agent_placement(&snapshot).unwrap();
+
+    let key = "rootless-hiree";
+    let input = params(key, json!({"project_id":PROJECT,"hire":true}), "opencode2");
+    let reply = run(&f.store, &relay, &checks, input).await;
+    let HireReply::Started { agent_id } = reply else {
+        panic!("{reply:?}");
+    };
+    let agent = f.store.get_agent_row(&agent_id).unwrap().unwrap();
+    assert_eq!(agent.role, AgentRole::Hiree);
+    assert!(agent.residence.is_none());
+    let request = f.store.hire_request(key).unwrap().unwrap();
+    assert_eq!(request.launch.unwrap().bound_folder, "");
+    let calls = relay.calls.lock().unwrap();
+    assert_eq!(calls[0]["role"], "hiree");
+    assert_eq!(calls[0]["project_id"], PROJECT);
+    assert_eq!(calls[0]["supervisor_agent_id"], SUPERVISOR);
+    assert!(calls[0].get("residence").is_none());
+}
+
+#[tokio::test]
 async fn a_hire_right_after_its_project_was_made_reads_the_projects_again() {
     let f = Fixture::new(false);
     let relay = f.relay(Effect::Commit);

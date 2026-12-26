@@ -49,12 +49,21 @@ pub fn for_proposal(
     target: &HirePlacement,
     named: Option<&str>,
 ) -> Result<Option<String>, HireCheckFailure> {
-    if target.project_id().is_none() {
+    let Some(project_id) = target.project_id() else {
         return if named.is_some() {
             Err(Refused(INVALID_START_FOLDER))
         } else {
             Ok(None)
         };
+    };
+    // The proposer's private folder belongs to that agent, not the new hire.
+    if named.is_none()
+        && store.project_is_rootless(project_id).map_err(|error| {
+            tracing::warn!(%error, "could not read project placement for hire proposal");
+            Unavailable
+        })?
+    {
+        return Ok(None);
     }
     let working_root = if named.is_none() {
         store
@@ -63,11 +72,7 @@ pub fn for_proposal(
                 tracing::warn!(%error, "could not read the hire proposer's working folder");
                 Unavailable
             })?
-            .and_then(|(project, _, _, root)| {
-                (Some(project.as_str()) == target.project_id())
-                    .then_some(root)
-                    .flatten()
-            })
+            .and_then(|(project, _, _, root)| (project == project_id).then_some(root).flatten())
     } else {
         None
     };
@@ -119,16 +124,15 @@ pub(super) fn project_folder(
         // On approval, keep the exact folder shown on the card.
         return Ok(if frozen { selected } else { root }.to_owned());
     }
-    if matches!(target, HirePlacement::Head(_)) && placement.is_rootless() {
+    if placement.is_rootless() {
         // The private workspace path depends on the agent ID assigned at creation.
         return Ok(String::new());
     }
-    let missing = if placement.is_rootless() {
-        missing
-    } else {
-        Refused(FOLDER_NOT_ON_THIS_COMPUTER)
-    };
-    placement.roots.into_iter().next().ok_or(missing)
+    placement
+        .roots
+        .into_iter()
+        .next()
+        .ok_or(Refused(FOLDER_NOT_ON_THIS_COMPUTER))
 }
 
 pub fn matching_project_root<'a>(placement: &'a Placement, folder: &str) -> Option<&'a str> {

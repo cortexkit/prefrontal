@@ -694,8 +694,8 @@ impl ManagerRuntime {
 
     pub(super) async fn inventory_head_folder(&self, agent: &AgentRow) -> Option<String> {
         match agent.role {
-            AgentRole::Head => {
-                prefrontal_base::head_workspace::for_rootless_head(&self.store, agent)
+            AgentRole::Head | AgentRole::Hiree => {
+                prefrontal_base::head_workspace::for_rootless_fonso(&self.store, agent)
                     .ok()
                     .flatten()
                     .map(|workspace| workspace.path)

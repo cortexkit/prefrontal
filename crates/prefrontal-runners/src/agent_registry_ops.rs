@@ -2283,8 +2283,11 @@ fn prepare_identity_relay_inner(
             let optional = &["/persona_ref", "/project_id", "/workspace_id"];
             if rootless_hire {
                 let r: CreateRequest<Option<ResidenceInput>> = decode(params, method, optional)?;
-                if r.residence.is_some() || r.role != WireRole::Head || r.project_id.is_none() {
-                    return Err(RegistryOpError::invalid("a hire on a project with no folder creates a head with a project_id and no residence; prefrontal makes its working folder when the head starts"));
+                if r.residence.is_some()
+                    || !matches!(r.role, WireRole::Head | WireRole::Hiree)
+                    || r.project_id.is_none()
+                {
+                    return Err(RegistryOpError::invalid("a hire into a project with no folder creates a head or a hiree with a project_id and no residence; prefrontal makes its working folder at the first start"));
                 }
                 let body = create_relay_body(&r, agent_id, install);
                 (

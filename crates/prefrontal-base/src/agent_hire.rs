@@ -1092,8 +1092,7 @@ async fn create_identity(
         .as_ref()
         .ok_or_else(|| pending(request.agent_id.clone()))?;
     let mut create = create_body(request, input, launch, &machine.machine_id);
-    let rootless_hire =
-        matches!(request.placement, HirePlacement::Head(_)) && launch.bound_folder.is_empty();
+    let rootless_hire = request.placement.project_id().is_some() && launch.bound_folder.is_empty();
     let relay_key = hire_create_relay_key(&request.request_key);
     let existing = store
         .agent_identity_relay_intent(&relay_key)
@@ -1373,7 +1372,7 @@ pub(crate) fn build_create_body(parts: CreateIdentity<'_>) -> Value {
             "address_json": {"project_root": parts.bound_folder},
         },
     });
-    if parts.bound_folder.is_empty() && parts.role == "head" {
+    if parts.bound_folder.is_empty() && matches!(parts.role, "head" | "hiree") {
         create
             .as_object_mut()
             .expect("create body is an object")

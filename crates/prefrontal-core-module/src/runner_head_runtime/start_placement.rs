@@ -72,19 +72,17 @@ impl ManagerRuntime {
                 .ok_or_else(hire_unfinished)?,
             None => return Err(hire_unfinished()),
         };
-        if bound.is_empty() && agent.role == AgentRole::Head {
-            if let Some(project_id) = project_id {
-                if self
-                    .store
-                    .project_is_rootless(project_id)
-                    .map_err(store_error)?
-                {
-                    return Ok(None);
-                }
+        let rootless = bound.is_empty() && matches!(agent.role, AgentRole::Head | AgentRole::Hiree);
+        if rootless {
+            match project_id {
+                Some(project_id)
+                    if self
+                        .store
+                        .project_is_rootless(project_id)
+                        .map_err(store_error)? => {}
+                _ => return Err(placement_root_changed()),
             }
-            return Err(placement_root_changed());
-        }
-        if requested_root.is_some_and(|root| root != bound) {
+        } else if requested_root.is_some_and(|root| root != bound) {
             return Err(placement_root_changed());
         }
         if agent.role == AgentRole::WorkspaceHead {
@@ -110,6 +108,9 @@ impl ManagerRuntime {
                 "project_has_no_head",
                 "This hire's project has no head Fonso to report to. Give the project a head first.",
             ));
+        }
+        if rootless {
+            return Ok(None);
         }
         let matches = self
             .store

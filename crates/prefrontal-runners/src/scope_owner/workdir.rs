@@ -145,7 +145,7 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         };
         if let Some(head) = &head {
             if let Some(workspace) =
-                crate::head_workspace::for_rootless_head(&self.store, head).map_err(read_error)?
+                crate::head_workspace::for_rootless_fonso(&self.store, head).map_err(read_error)?
             {
                 return Ok((Some(workspace.path), false, Some(workspace.project_id)));
             }

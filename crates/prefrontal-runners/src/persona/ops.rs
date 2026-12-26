@@ -108,7 +108,7 @@ fn head_project_root(
 ) -> Result<Option<String>, WireError> {
     let agent = store.get_agent_row(agent_id).map_err(persona_store_error)?;
     if let Some(agent) = &agent {
-        if let Some(workspace) = crate::head_workspace::for_rootless_head(store, agent)
+        if let Some(workspace) = crate::head_workspace::for_rootless_fonso(store, agent)
             .map_err(private_workspace_read_error)?
         {
             return Ok(Some(workspace.path));

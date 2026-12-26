@@ -9,17 +9,15 @@ pub struct RootlessWorkspace {
     pub path: String,
 }
 
-/// A rootless head works in module-owned state, not in an Entorhinal checkout.
+/// A Fonso in a rootless project works in module-owned state, not in an Entorhinal checkout.
 /// Local roots missing from the replica do not make a project rootless.
-pub fn for_rootless_head(
+pub fn for_rootless_fonso(
     store: &AlfonsoCoreStore,
     agent: &AgentRow,
 ) -> io::Result<Option<RootlessWorkspace>> {
-    let Some(project_id) = agent
-        .project_id
-        .as_ref()
-        .filter(|_| agent.role == AgentRole::Head && agent.terminal.is_none())
-    else {
+    let Some(project_id) = agent.project_id.as_ref().filter(|_| {
+        matches!(agent.role, AgentRole::Head | AgentRole::Hiree) && agent.terminal.is_none()
+    }) else {
         return Ok(None);
     };
     if !store
