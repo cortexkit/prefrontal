@@ -2,7 +2,7 @@
   "samples": [
     {
       "name": "head-pending",
-      "text": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## spend_limit_reached\nThe daily overall spend limit of $11.00 is reached ($9.00 spent). Paid work that would cross it is paused while an approval card waits for the person. It continues on its own if they allow it, or when the limit resets at 2026-01-02 00:00 UTC.\n</system-reminder>"
+      "text": "<system-reminder>\nInbox: 1 notice (1 wake).\n\n## spend_limit_reached\nPaid work waits while an approval card asks the person, because it could cost more than the daily overall spend limit of $11.00 has left ($2.00; $9.00 is used or held for running work). It continues on its own if they allow it, or when there is room again; the limit resets at 2026-01-02 00:00 UTC.\n</system-reminder>"
     },
     {
       "method": "notice.list",
@@ -14,7 +14,7 @@
         "notices": [
           {
             "attachments": null,
-            "body": "The daily overall spend limit of $10.00 is reached ($9.00 spent). Paid work that would cross it is refused until it resets at 2026-01-02 00:00 UTC. You can raise the limit in the spend limit settings.",
+            "body": "The next step could cost more than your daily overall spend limit of $10.00 has left ($1.00; $9.00 is used or held for running work). It goes on by itself when there is room: after other work has finished, after you raise the limit, or when it resets at 2026-01-02 00:00 UTC.",
             "createdAt": 1767268808000,
             "id": 1,
             "key": "spend-limit:17bb55671482822e3ce0915239e40150eda2a9449cf08b5ddb50d3d3222a657f",
@@ -30,7 +30,7 @@
             "senderName": "system",
             "severity": "attention",
             "state": "unread",
-            "title": "Spend limit reached",
+            "title": "Not enough left under a spend limit",
             "updatedAt": 1767268808000
           }
         ]
@@ -39,7 +39,7 @@
     {
       "name": "phone-push-refused",
       "payload": {
-        "body": "The daily overall spend limit of $10.00 is reached ($9.00 spent). Paid work that would cross it is refused until it resets at 2026-01-02 00:00 UTC. You can raise the limit in the spend limit settings.",
+        "body": "The next step could cost more than your daily overall spend limit of $10.00 has left ($1.00; $9.00 is used or held for running work). It goes on by itself when there is room: after other work has finished, after you raise the limit, or when it resets at 2026-01-02 00:00 UTC.",
         "eventAtMs": 1767268808000,
         "kind": "notice",
         "noticeId": 1,
@@ -49,7 +49,7 @@
           "name": "Alfonso"
         },
         "severity": "attention",
-        "title": "Spend limit reached"
+        "title": "Not enough left under a spend limit"
       }
     }
   ]
