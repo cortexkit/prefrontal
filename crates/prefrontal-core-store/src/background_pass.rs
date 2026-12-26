@@ -774,13 +774,15 @@ mod tests {
     }
 
     fn create_input_table(c: &rusqlite::Connection, table: &str) {
-        let pending_columns = if table == "inbox_item" {
-            ",target_kind TEXT DEFAULT 'head',target_id TEXT DEFAULT 'a',state TEXT DEFAULT 'pending'"
-        } else {
-            ""
+        let trigger_columns = match table {
+            "inbox_item" => {
+                ",target_kind TEXT DEFAULT 'head',target_id TEXT DEFAULT 'a',state TEXT DEFAULT 'pending'"
+            }
+            "module_config" => ",key TEXT",
+            _ => "",
         };
         c.execute_batch(&format!(
-            "CREATE TABLE \"{table}\"(id INTEGER PRIMARY KEY,value INTEGER{pending_columns})"
+            "CREATE TABLE \"{table}\"(id INTEGER PRIMARY KEY,value INTEGER{trigger_columns})"
         ))
         .unwrap();
     }

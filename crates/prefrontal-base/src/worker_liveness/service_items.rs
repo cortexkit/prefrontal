@@ -1147,7 +1147,8 @@ pub fn stored_message_order(value: &str) -> Option<MessageOrder> {
 /// The stall watchdog: a soft-gated task gets a continuation nudge
 /// after this long soft-gated, capped at MAX_STALL_NUDGE_ATTEMPTS, then is terminalized
 /// `stalled` after STALL_TERMINALIZE_AFTER_MS, once the last nudge had
-/// STALL_NUDGE_INTERVAL_MS to work. The computer's sleep counts for none of these.
+/// STALL_NUDGE_INTERVAL_MS to work or no nudge could be sent for as long as the ladder runs.
+/// The computer's sleep counts for none of these.
 pub const STALL_NUDGE_AFTER_MS: i64 = 5 * 60_000;
 
 /// When this cooldown expires, probe the durable running task again even if no new host event has

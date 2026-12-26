@@ -101,6 +101,64 @@ async fn a_quiet_worker_is_not_ended_before_a_nudge_had_its_time() {
     );
 }
 
+/// A worker that no nudge reaches would keep its place in the project forever.
+#[tokio::test]
+async fn a_quiet_worker_that_no_nudge_reaches_is_ended_too() {
+    for (id, stuck_prompt) in [("bg_quiet_refused", false), ("bg_quiet_stuck", true)] {
+        let (rt, session, quiet_since) = quiet_worker(id).await;
+        let outcome = |outcome| {
+            *rt.work.dispatch_outcome_override.lock().unwrap() = Some(outcome);
+        };
+        if stuck_prompt {
+            // Its run has ended, so this prompt never settles.
+            outcome(DispatchOutcome::WaitingOnRun {
+                run_id: "ended-run".into(),
+            });
+            assert!(
+                rt.work
+                    .send_stall_nudge(rt.work_context().ports, &session, "prov-probe")
+                    .await
+            );
+        }
+        outcome(DispatchOutcome::Terminal {
+            error_code: Some("session_missing".into()),
+            error_json: None,
+        });
+        for minute in 5..20 {
+            let (_, ended) = ladder(&rt, id, quiet_since + minute * MINUTE).await;
+            assert_eq!(ended, None, "{id}, minute {minute}");
+        }
+        let (prompts, ended) = ladder(&rt, id, quiet_since + 20 * MINUTE).await;
+        assert_eq!(ended.as_deref(), Some("stalled"), "{id}");
+        // One refused try per pass, and none while the older prompt is open.
+        let tries = if stuck_prompt { 1..=1 } else { 1..=15 };
+        assert!(tries.contains(&prompts), "{id}: {prompts}");
+    }
+}
+
+/// The first try can come late, for example after a wait of the worker's runner. It starts the
+/// time in which a nudge may still get through.
+#[tokio::test]
+async fn a_refused_first_nudge_after_the_ceiling_ends_no_worker_at_once() {
+    let id = "bg_quiet_refused_late";
+    let (rt, _, quiet_since) = quiet_worker(id).await;
+    *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::NotSent);
+    let first = quiet_since + 60 * MINUTE;
+    for minute in [0, 14] {
+        assert_eq!(ladder(&rt, id, first + minute * MINUTE).await.1, None);
+    }
+    *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result {
+        result_json: "{}".into(),
+    });
+    assert_eq!(ladder(&rt, id, first + 14 * MINUTE).await.1, None);
+    // This nudge got through and has its own five minutes.
+    assert_eq!(ladder(&rt, id, first + 18 * MINUTE).await.1, None);
+    assert_eq!(
+        ladder(&rt, id, first + 19 * MINUTE).await.1.as_deref(),
+        Some("stalled")
+    );
+}
+
 #[tokio::test]
 async fn sleep_makes_no_tool_call_look_stalled() {
     let asleep = STALL_WATCH_NOW;

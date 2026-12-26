@@ -7,22 +7,34 @@
 //! passes.
 
 use prefrontal_core::manager::ManagerTaskStore;
-use prefrontal_core_store::AlfonsoCoreStore;
+use prefrontal_core_store::{change_feed::COMPUTER_SLEEPS_KEY, AlfonsoCoreStore};
+use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
 
-/// Passes further apart than this mean that the computer slept in between. The timer is due at
-/// least once a minute and waits for nothing else.
+/// Passes further apart than this mean that the computer slept in between. The timer is due
+/// every 30 seconds and does nothing but note its passes.
 const LONGEST_PAUSE_MS: i64 = 3 * 60_000;
 /// How many sleeps are kept, the newest ones.
 const KEPT_SLEEPS: usize = 16;
-const CONFIG_KEY: &str = "computer_sleeps";
+/// How often the moment of the last pass is stored. After a start, up to this much waking time
+/// counts as sleep, which only makes a limit a little longer.
+const STORE_PASS_EVERY_MS: i64 = 10 * 60_000;
 
 pub struct AwakeTime {
     state: Mutex<State>,
 }
 
+/// What outlives a restart.
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    last_pass: i64,
+    sleeps: Vec<(i64, i64)>,
+}
+
 struct State {
     last_pass: Option<i64>,
+    /// The last pass that was written to the store.
+    stored_pass: Option<i64>,
     /// Start and end of each sleep, oldest first. No two overlap.
     sleeps: Vec<(i64, i64)>,
 }
@@ -34,21 +46,31 @@ impl State {
             .filter(|last| now.saturating_sub(*last) > LONGEST_PAUSE_MS)
             .map(|last| (last, now))
     }
+
+    /// Whether the pass at `now` is due to be stored. It is after a clock that was set back, too.
+    fn store_due(&self, now: i64) -> bool {
+        self.stored_pass
+            .is_none_or(|at| !(at..at.saturating_add(STORE_PASS_EVERY_MS)).contains(&now))
+    }
 }
 
 impl AwakeTime {
-    /// Start with the sleeps that an earlier run of core stored, because stored moments outlive
-    /// a restart.
+    /// Start with what an earlier run of core stored, because stored moments outlive a restart.
+    /// The time since its last pass then counts as sleep: the computer or core was switched off.
     pub fn load(store: &AlfonsoCoreStore) -> Self {
-        let sleeps = store
-            .load_module_config(CONFIG_KEY)
-            .ok()
-            .flatten()
-            .and_then(|raw| serde_json::from_str(&raw).ok())
-            .unwrap_or_default();
+        let raw = store.load_module_config(COMPUTER_SLEEPS_KEY).ok().flatten();
+        let raw = raw.as_deref().unwrap_or("[]");
+        // Earlier versions stored the bare list of sleeps.
+        let (last_pass, sleeps) = match serde_json::from_str::<Vec<(i64, i64)>>(raw) {
+            Ok(sleeps) => (None, sleeps),
+            Err(_) => serde_json::from_str::<Stored>(raw)
+                .map(|stored| (Some(stored.last_pass), stored.sleeps))
+                .unwrap_or_default(),
+        };
         Self {
             state: Mutex::new(State {
-                last_pass: None,
+                last_pass,
+                stored_pass: last_pass,
                 sleeps,
             }),
         }
@@ -58,25 +80,35 @@ impl AwakeTime {
         self.state.lock().expect("awake time poisoned")
     }
 
-    /// Note that the timer runs. Only a sleep since its last pass is written to the store.
+    /// Note that the timer runs. A sleep since its last pass is written to the store at once, the
+    /// pass itself only now and then.
     pub fn note_pass(&self, store: &AlfonsoCoreStore, now: i64) {
-        let sleeps = {
+        let stored = {
             let mut state = self.state();
             let slept = state.unnoted(now);
             state.last_pass = Some(now);
-            let Some((from, to)) = slept else {
+            if slept.is_none() && !state.store_due(now) {
                 return;
-            };
-            match state.sleeps.last_mut() {
-                // The computer woke for less than a pass, as laptops do at night.
-                Some(last) if last.1 == from => last.1 = to,
-                _ => state.sleeps.push((from, to)),
             }
-            let surplus = state.sleeps.len().saturating_sub(KEPT_SLEEPS);
-            state.sleeps.drain(..surplus);
-            serde_json::json!(state.sleeps).to_string()
+            state.stored_pass = Some(now);
+            if let Some((from, to)) = slept {
+                match state.sleeps.last_mut() {
+                    // Closed laptops wake for a minute or two again and again. Each such waking as
+                    // an entry of its own would push the real sleeps out of the list, and a few
+                    // minutes too many are harmless in every limit.
+                    Some(last) if (0..=LONGEST_PAUSE_MS).contains(&(from - last.1)) => last.1 = to,
+                    _ => state.sleeps.push((from, to)),
+                }
+                let surplus = state.sleeps.len().saturating_sub(KEPT_SLEEPS);
+                state.sleeps.drain(..surplus);
+            }
+            serde_json::json!(Stored {
+                last_pass: now,
+                sleeps: state.sleeps.clone(),
+            })
+            .to_string()
         };
-        if let Err(error) = store.save_module_config(CONFIG_KEY, &sleeps, now) {
+        if let Err(error) = store.save_module_config(COMPUTER_SLEEPS_KEY, &stored, now) {
             tracing::warn!(%error, "a sleep of the computer could not be stored");
         }
     }
@@ -104,7 +136,9 @@ impl AwakeTime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
+    use prefrontal_core_store::{
+        background_pass::PassOwner, dev_descriptor, open_migrated_for_tests, ScratchDir,
+    };
 
     const MINUTE: i64 = 60_000;
     const HOUR: i64 = 60 * MINUTE;
@@ -125,7 +159,6 @@ mod tests {
         let awake = AwakeTime::load(&store);
         awake.note_pass(&store, T);
         awake.note_pass(&store, T + 3 * MINUTE);
-        assert!(store.load_module_config(CONFIG_KEY).unwrap().is_none());
         let asleep = T + 3 * MINUTE;
         let woke = asleep + 8 * HOUR;
 
@@ -142,6 +175,78 @@ mod tests {
     }
 
     #[test]
+    fn the_time_switched_off_counts_as_sleep() {
+        let scratch = ScratchDir::new("awake-time-off");
+        let store = store(&scratch);
+        let awake = AwakeTime::load(&store);
+        for pass in 0..=50 {
+            awake.note_pass(&store, T + pass * MINUTE / 2);
+        }
+        // The last pass ran after 25 minutes, and the one after 20 minutes was stored.
+        let started = T + 25 * MINUTE + 8 * HOUR;
+        let awake = AwakeTime::load(&store);
+        assert_eq!(awake.awake_between(T, started), 20 * MINUTE);
+        awake.note_pass(&store, started);
+        assert_eq!(awake.awake_between(T, started + MINUTE), 21 * MINUTE);
+    }
+
+    #[test]
+    fn the_bare_list_of_an_earlier_version_is_still_read() {
+        let scratch = ScratchDir::new("awake-time-list");
+        let store = store(&scratch);
+        let list = serde_json::json!([[T, T + HOUR]]).to_string();
+        store
+            .save_module_config(COMPUTER_SLEEPS_KEY, &list, T)
+            .unwrap();
+        assert_eq!(
+            AwakeTime::load(&store).sleeps(T + 9 * HOUR),
+            [(T, T + HOUR)]
+        );
+    }
+
+    /// The passes over the inbox and the reviews run again after a change of the settings, which
+    /// are in the same table.
+    #[test]
+    fn storing_a_pass_wakes_no_reader_of_the_settings() {
+        let scratch = ScratchDir::new("awake-time-quiet");
+        let store = store(&scratch);
+        let revisions = || {
+            [PassOwner::Inbox, PassOwner::Consult]
+                .map(|owner| store.background_pass_checkpoint(owner).unwrap().revision)
+        };
+        let before = revisions();
+        let awake = AwakeTime::load(&store);
+        awake.note_pass(&store, T);
+        awake.note_pass(&store, T + HOUR);
+        assert!(store
+            .load_module_config(COMPUTER_SLEEPS_KEY)
+            .unwrap()
+            .is_some());
+        assert_eq!(revisions(), before);
+        store.save_module_config("artifacts", "{}", T).unwrap();
+        assert_eq!(revisions(), before.map(|revision| revision + 1));
+    }
+
+    #[test]
+    fn a_night_of_short_wakings_stays_one_sleep() {
+        let scratch = ScratchDir::new("awake-time-wakings");
+        let store = store(&scratch);
+        let awake = AwakeTime::load(&store);
+        let mut now = T;
+        awake.note_pass(&store, now);
+        for _ in 0..40 {
+            now += HOUR;
+            for _ in 0..3 {
+                awake.note_pass(&store, now);
+                now += MINUTE / 2;
+            }
+        }
+        // Less than the forty wakings together, and no sleep fell out of the list.
+        let counted = awake.awake_between(T, now);
+        assert!(counted <= 40 * MINUTE, "{counted}");
+    }
+
+    #[test]
     fn the_newest_sleeps_are_kept_and_a_short_waking_joins_two() {
         let scratch = ScratchDir::new("awake-time-kept");
         let store = store(&scratch);
@@ -154,12 +259,16 @@ mod tests {
         let days = KEPT_SLEEPS as i64 + 2;
         for day in 1..=days {
             awake.note_pass(&store, T + 24 * day * HOUR);
-            awake.note_pass(&store, T + 24 * day * HOUR + MINUTE);
+            // Awake for longer than a short waking.
+            awake.note_pass(&store, T + 24 * day * HOUR + 2 * MINUTE);
+            awake.note_pass(&store, T + 24 * day * HOUR + 4 * MINUTE);
         }
-        let now = T + 24 * days * HOUR + MINUTE;
+        let now = T + 24 * days * HOUR + 4 * MINUTE;
         let kept = awake.sleeps(now);
         assert_eq!(kept.len(), KEPT_SLEEPS);
-        assert_eq!(kept[KEPT_SLEEPS - 1].1, now - MINUTE);
-        assert_eq!(AwakeTime::load(&store).sleeps(now), kept);
+        assert_eq!(kept[KEPT_SLEEPS - 1].1, now - 4 * MINUTE);
+        // The last sleep was stored when it ended.
+        let woke = now - 4 * MINUTE;
+        assert_eq!(AwakeTime::load(&store).sleeps(woke), kept);
     }
 }

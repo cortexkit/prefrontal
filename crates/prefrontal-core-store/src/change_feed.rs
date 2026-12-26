@@ -39,6 +39,11 @@ pub type ChangeWaker = Arc<dyn Fn() + Send + Sync>;
 mod inbox;
 mod outbox_enqueues;
 
+/// The row of `module_config` that keeps when the computer slept. It is no setting, and it is
+/// written while nothing else happens, so its writes aren't reported: they would wake every
+/// pass that reads the settings.
+pub const COMPUTER_SLEEPS_KEY: &str = "computer_sleeps";
+
 pub(crate) const BOARD_REVIEW_TABLES: &[&str] = &[
     "work_item_executions",
     "work_items",
@@ -419,9 +424,18 @@ impl ChangeFeed {
                 } else {
                     format!("{CHANGE_FUNCTION}('{literal}')")
                 };
+                let condition = match (*table, event) {
+                    ("module_config", "DELETE") => {
+                        format!("WHEN OLD.key IS NOT '{COMPUTER_SLEEPS_KEY}'")
+                    }
+                    ("module_config", _) => {
+                        format!("WHEN NEW.key IS NOT '{COMPUTER_SLEEPS_KEY}'")
+                    }
+                    _ => String::new(),
+                };
                 ddl.push_str(&format!(
                     "CREATE TEMP TRIGGER IF NOT EXISTS {trigger} AFTER {event} ON main.{quoted}
-                     BEGIN SELECT {touch}; END;\n"
+                     {condition} BEGIN SELECT {touch}; END;\n"
                 ));
             }
         }

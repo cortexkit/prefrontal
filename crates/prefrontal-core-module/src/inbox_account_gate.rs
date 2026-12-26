@@ -328,6 +328,16 @@ mod tests {
         }
 
         fn reserve(&self, binding: &RunnerHeadBinding, due: i64, old_model: &str) {
+            self.reserve_before_reset(binding, due, old_model, None);
+        }
+
+        fn reserve_before_reset(
+            &self,
+            binding: &RunnerHeadBinding,
+            due: i64,
+            old_model: &str,
+            reset: Option<i64>,
+        ) {
             let target = InboxTarget::Head(binding.agent_id.clone());
             let epoch = self
                 .store
@@ -346,6 +356,7 @@ mod tests {
                         account_wait_continuation: Some(RunnerHeadAccountWait {
                             run_id: "interrupted".into(),
                             due_at_ms: due,
+                            account_resets_at_ms: reset,
                             provider_code: "usage_limit".into(),
                             account_ref: None,
                             provider: Some("fictional-platform".into()),
@@ -421,6 +432,16 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap()
+        }
+
+        /// Answer the one read of a pass, and return when the head asks again.
+        async fn answer(&mut self, answer: PoolCheck) -> Option<i64> {
+            self.pass().await;
+            self.read().await.reply.send(answer).unwrap();
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            self.pass().await
         }
 
         async fn send(&mut self) -> InboxAttempt {
@@ -539,6 +560,63 @@ mod tests {
             f.reads.try_recv().is_err(),
             "current in-flight continuations exclude another read"
         );
+        assert!(f.sends.try_recv().is_err());
+    }
+
+    const RESET: i64 = START + 4 * 24 * 60 * 60_000;
+
+    /// A head whose turn ended at a limit that lasts for four more days.
+    fn far_reset() -> (Fixture, String) {
+        let f = Fixture::new(true);
+        let head = f.bind("head", "opencode2");
+        f.reserve_before_reset(&head, START, "selected", Some(RESET));
+        let continuation = f.continuation(&head, START);
+        (f, continuation)
+    }
+
+    #[tokio::test]
+    async fn an_answer_without_proof_starts_no_turn_before_the_reset() {
+        let (mut f, continuation) = far_reset();
+        for (now, next) in [
+            (START, START + 900_000),
+            (START + 900_000, START + 1_800_000),
+            (RESET - 1_000, RESET),
+        ] {
+            f.advance(now);
+            assert_eq!(f.answer(PoolCheck::NoProof).await, Some(next));
+            assert!(f.sends.try_recv().is_err());
+            f.assert_pending(&continuation);
+        }
+        f.advance(RESET);
+        f.answer(PoolCheck::NoProof).await;
+        f.send().await;
+        assert!(f.sends.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn the_confirmed_end_of_a_block_starts_one_turn_before_the_reset() {
+        let blocked = || PoolCheck::Blocked {
+            retry_after_secs: None,
+        };
+        let (mut f, continuation) = far_reset();
+        let mut now = START;
+        // The second block starts over, and a reader that can't answer changes nothing.
+        for (answer, delay) in [
+            (blocked(), 900_000),
+            (PoolCheck::NoProof, 60_000),
+            (blocked(), 900_000),
+            (PoolCheck::NoProof, 60_000),
+            (PoolCheck::Unavailable, 5_000),
+        ] {
+            f.advance(now);
+            assert_eq!(f.answer(answer).await, Some(now + delay));
+            assert!(f.sends.try_recv().is_err());
+            f.assert_pending(&continuation);
+            now += delay;
+        }
+        f.advance(now);
+        f.answer(PoolCheck::NoProof).await;
+        f.send().await;
         assert!(f.sends.try_recv().is_err());
     }
 

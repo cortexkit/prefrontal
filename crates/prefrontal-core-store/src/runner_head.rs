@@ -630,6 +630,10 @@ pub struct RunnerHeadRestartCut {
 pub struct RunnerHeadAccountWait {
     pub run_id: String,
     pub due_at_ms: i64,
+    /// The account's own reset, if `due_at_ms` is an earlier check. Until then the head goes on
+    /// only once a block that Routing reported has ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account_resets_at_ms: Option<i64>,
     pub provider_code: String,
     pub account_ref: Option<String>,
     /// Scheduling selection at reservation, not the identity of the failed account.

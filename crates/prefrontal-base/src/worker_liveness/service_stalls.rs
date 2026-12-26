@@ -1349,7 +1349,7 @@ pub fn update_stall_soft_gate(
             candidacy.soft_gate_watermark_ms = watermark.at;
             candidacy.soft_gate_watermark_seq = watermark.seq;
             candidacy.soft_gate_watermark_mid = watermark.mid;
-            candidacy.stall_nudge_attempts = 0;
+            candidacy.reset_stall_nudges();
         }
         return;
     }
@@ -1367,6 +1367,6 @@ pub fn update_stall_soft_gate(
         candidacy.soft_gate_watermark_ms = watermark.at;
         candidacy.soft_gate_watermark_seq = watermark.seq;
         candidacy.soft_gate_watermark_mid = watermark.mid;
-        candidacy.stall_nudge_attempts = 0;
+        candidacy.reset_stall_nudges();
     }
 }

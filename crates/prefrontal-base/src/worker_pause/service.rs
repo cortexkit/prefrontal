@@ -1700,7 +1700,7 @@ impl WorkService {
             candidate.contract_last_nudge_ms = None;
             candidate.contract_nudge_text = None;
             candidate.contract_refusal = None;
-            candidate.stall_nudge_attempts = 0;
+            candidate.reset_stall_nudges();
             candidate.last_activity_ms = now;
         }
         let state = self

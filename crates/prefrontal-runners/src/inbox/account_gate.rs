@@ -22,6 +22,9 @@ use super::{
 };
 use crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS;
 
+/// Before the account's own reset, a block has to be gone for this long before a turn starts.
+const BLOCK_GONE_CONFIRM_MS: i64 = 60_000;
+
 pub type AccountGateClock = Arc<dyn Fn() -> i64 + Send + Sync>;
 type Route = Option<(String, String)>;
 
@@ -46,7 +49,10 @@ struct Candidate {
 struct History {
     snapshot: AccountWaitSnapshot,
     unavailable: u32,
+    /// Routing has reported a block for this wait.
     previous_blocked: bool,
+    /// The last answer after that block was `NoProof`.
+    block_gone: bool,
     at: i64,
     returned_at: i64,
     attempt: Option<String>,
@@ -58,6 +64,7 @@ impl History {
             snapshot,
             unavailable: 0,
             previous_blocked: false,
+            block_gone: false,
             at: returned_at,
             returned_at,
             attempt: None,
@@ -76,18 +83,41 @@ impl History {
             PoolCheck::Blocked { retry_after_secs } => {
                 self.unavailable = 0;
                 self.previous_blocked = true;
+                self.block_gone = false;
                 retry_after_secs.map_or(ACCOUNT_WAIT_RECHECK_MS, |secs| {
                     i64::try_from(secs.get().saturating_mul(1_000))
                         .unwrap_or(i64::MAX)
                         .min(ACCOUNT_WAIT_RECHECK_MS)
                 })
             }
-            PoolCheck::NoProof => unreachable!("NoProof is spent by a claim attempt"),
+            PoolCheck::NoProof => unreachable!("NoProof is handled by hold_until_reset or a claim"),
         };
         self.returned_at = returned_at;
         self.at = returned_at
             .saturating_add(delay)
             .max(self.snapshot.due_at());
+    }
+
+    /// Whether `NoProof` leaves the head waiting before the account resets at `reset`. Routing also
+    /// gives this answer for a login it doesn't manage and while it renews its readings, so it
+    /// means that the account is free only after a block that Routing had proof of.
+    fn hold_until_reset(&mut self, reset: i64, returned_at: i64) -> bool {
+        if self.block_gone {
+            return false;
+        }
+        self.unavailable = 0;
+        self.block_gone = self.previous_blocked;
+        let delay = if self.block_gone {
+            BLOCK_GONE_CONFIRM_MS
+        } else {
+            ACCOUNT_WAIT_RECHECK_MS
+        };
+        self.returned_at = returned_at;
+        self.at = returned_at
+            .saturating_add(delay)
+            .min(reset)
+            .max(self.snapshot.due_at());
+        true
     }
 }
 
@@ -329,6 +359,10 @@ impl AccountGate {
                     {
                         return Ok(None);
                     }
+                    if &history.snapshot != fresh {
+                        // The runner refused the account again, so the block isn't gone.
+                        history.block_gone = false;
+                    }
                     history.snapshot = fresh.clone();
                     history.at = history
                         .returned_at
@@ -365,22 +399,36 @@ impl AccountGate {
         if wait.snapshot != candidate.snapshot.wait || !wait.can_check(now) {
             return Ok(());
         }
-        if *result != PoolCheck::NoProof {
+        let previous = {
             let mut state = self.state.lock().unwrap();
-            let previous = state
+            let mut history = state
                 .history
-                .remove(&candidate.head)
-                .filter(|old| old.snapshot == wait.snapshot);
-            let mut history = previous.unwrap_or_else(|| History::new(wait.snapshot, returned_at));
-            history.negative(result, returned_at);
-            state.history.insert(candidate.head, history);
-            return Ok(());
-        }
+                .get(&candidate.head)
+                .cloned()
+                .filter(|old| old.snapshot == wait.snapshot)
+                .unwrap_or_else(|| History::new(wait.snapshot.clone(), returned_at));
+            let held = if *result == PoolCheck::NoProof {
+                wait.snapshot
+                    .reset_ahead(now)
+                    .is_some_and(|reset| history.hold_until_reset(reset, returned_at))
+            } else {
+                history.negative(result, returned_at);
+                true
+            };
+            if held {
+                state.history.insert(candidate.head, history);
+                return Ok(());
+            }
+            history
+        };
 
         // Record only the outcome clock and the existing attempt ID, never the
         // Routing reply. Even if no items are claimed, wait before asking Routing again.
         let matches_check = wait.matches_check(&candidate.snapshot);
         let mut history = History::new(wait.snapshot, returned_at);
+        // A claim that delivers nothing leaves the block as gone as it was.
+        history.previous_blocked = previous.previous_blocked;
+        history.block_gone = previous.block_gone;
         history.at = returned_at
             .saturating_add(REFUSAL_RETRY_MS)
             .max(history.snapshot.due_at());

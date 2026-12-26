@@ -89,21 +89,28 @@ impl RunnerHeadSubscription {
         {
             let error = error.expect("account wait has an error");
             let delay = crate::routing_wait::runner_retry_after_ms(error);
+            let mut account_resets_at_ms = None;
             let due_at_ms = delay
                 .map(|delay| now.saturating_add(delay))
                 .or_else(|| {
                     let reset = error["resets_at_ms"].as_i64()?;
                     // Another account can free up long before this one's reset. Asking Routing
-                    // early costs no turn: while it reports the accounts as blocked, the wait
-                    // goes on. A send without a model has no such check, so it would start a
-                    // turn at the limit.
+                    // early costs no turn: before the reset, only the end of a block that
+                    // Routing had proof of starts one. A send without a model has no such check,
+                    // so it would start a turn at the limit.
                     let checked = self.store.inbox_account_gate_enabled()
                         && !wire_sends_no_model(&self.binding.harness);
-                    Some(if checked {
-                        reset.min(now.saturating_add(crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS))
-                    } else {
-                        reset
-                    })
+                    // If the last turns ended at the limit again, Routing's answers don't fit
+                    // this account, so the next check comes later.
+                    let early = now.saturating_add(
+                        crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS
+                            << reading.account_wait_ends.min(4),
+                    );
+                    if !checked || reset <= early {
+                        return Some(reset);
+                    }
+                    account_resets_at_ms = Some(reset);
+                    Some(early)
                 })
                 .unwrap_or_else(|| {
                     now.saturating_add(
@@ -133,6 +140,7 @@ impl RunnerHeadSubscription {
             reading.account_wait_continuation = Some(RunnerHeadAccountWait {
                 run_id: run.into(),
                 due_at_ms: due_at_ms.max(now),
+                account_resets_at_ms,
                 provider_code: code.unwrap().into(),
                 account_ref: error["account_ref"].as_str().map(str::to_owned),
                 provider: model
@@ -147,6 +155,16 @@ impl RunnerHeadSubscription {
             // or increment the consecutive-end count when the run end is observed again.
             self.save_observation(reading.clone(), true)?;
         }
+        let key = key(&self.binding.native_session, run);
+        // The end of a run can be seen again after an update that changed the text below. The
+        // inbox refuses another text under a key it knows, and the stored message still serves.
+        if self
+            .store
+            .inbox_core_notice_recorded(FAMILY, &key)
+            .map_err(|error| error.to_string())?
+        {
+            return Ok(());
+        }
         let wait = reading.account_wait_continuation.as_ref().unwrap();
         let context = InboxContext::core(FAMILY, Attention::Wake).with_source(
             json!({
@@ -156,7 +174,7 @@ impl RunnerHeadSubscription {
             false,
         );
         let mut notice = Notice::new(
-            key(&self.binding.native_session, run),
+            key,
             Content::text(continuation_text(&wait.provider_code)),
             Attention::Wake,
         );
@@ -193,7 +211,7 @@ mod tests {
         let refused = super::continuation_text("account_selection_refused");
         assert!(refused.contains("no model account was free"), "{refused}");
         for text in [limit, refused] {
-            assert!(text.contains("Pick up the work that turn was doing"));
+            assert!(text.contains("pick up the work that turn was doing"));
             assert!(!text.contains("account_"), "{text}");
         }
     }
@@ -299,6 +317,11 @@ mod tests {
                 .unwrap();
             let wait = reading.account_wait_continuation.unwrap();
             assert_eq!(wait.due_at_ms, due, "{harness}, {asks_routing}");
+            assert_eq!(
+                wait.account_resets_at_ms,
+                (due != reset).then_some(reset),
+                "{harness}, {asks_routing}"
+            );
             let item = store
                 .inbox_core_item_by_key(
                     FAMILY,
@@ -307,7 +330,58 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(item.notice.deliver_after_ms, Some(due as u64));
+            assert_eq!(
+                item.source,
+                json!({
+                    "run_id": "interrupted", "provider_code": "account_limit_exhausted",
+                    "account_ref": null, "due_at_ms": due,
+                })
+            );
         }
+    }
+
+    #[tokio::test]
+    async fn each_turn_that_ends_at_the_limit_again_doubles_the_early_check() {
+        let (_scratch, store, _runtime, subscription, _epoch) = fixture();
+        store.enable_inbox_account_gate();
+        let agent = &subscription.binding.agent_id;
+        let mut reading = store.runner_head_observation(agent).unwrap();
+        let day = 24 * 60 * 60_000;
+        for (end, reset, factor) in [
+            (0, day, Some(1)),
+            (1, day, Some(2)),
+            (2, day, Some(4)),
+            (3, day, Some(8)),
+            (4, day, Some(16)),
+            (5, day, Some(16)),
+            (6, day / 24, None),
+        ] {
+            assert_eq!(reading.account_wait_ends, end);
+            let error = json!({"provider_code":"account_limit_exhausted", "resets_at_ms":reset});
+            subscription
+                .account_wait_ended(
+                    &mut reading,
+                    &format!("run-{end}"),
+                    "error",
+                    Some(&error),
+                    100,
+                )
+                .unwrap();
+            let wait = reading.account_wait_continuation.as_ref().unwrap();
+            let due = factor.map_or(reset, |factor| {
+                100 + factor * crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS
+            });
+            assert_eq!(wait.due_at_ms, due, "end {end}");
+            assert_eq!(
+                wait.account_resets_at_ms,
+                factor.map(|_| reset),
+                "end {end}"
+            );
+        }
+        subscription
+            .account_wait_ended(&mut reading, "run-well", "completed", None, 200)
+            .unwrap();
+        assert_eq!(reading.account_wait_ends, 0);
     }
 
     #[tokio::test]
@@ -316,6 +390,38 @@ mod tests {
         let (_scratch, store, _runtime, subscription, epoch) = fixture();
         let binding = &subscription.binding;
         let selected = &binding.plan["model"];
+
+        // An earlier version stored this message, with a text that has changed since.
+        let legacy_key = "account-wait:native:session:interrupted";
+        let legacy_source = json!({
+            "run_id": "interrupted", "provider_code": "account_limit_exhausted",
+            "account_ref": "fixture", "due_at_ms": 2100,
+        });
+        let mut legacy_notice = Notice::new(
+            legacy_key,
+            Content::text("Your last turn stopped before it finished: the model account it ran on reached its usage limit. The time named for trying again has passed, so this message continues it. Pick up the work that turn was doing. If it is already done or no longer needed, say so in one line and stop."),
+            Attention::Wake,
+        );
+        legacy_notice.deliver_after_ms = Some(2100);
+        let post = |now| {
+            store
+                .inbox_insert(
+                    &InboxContext::core(FAMILY, Attention::Wake)
+                        .with_source(legacy_source.clone(), false),
+                    &InboxTarget::Head(binding.agent_id.clone()),
+                    &legacy_notice,
+                    &[],
+                    now,
+                )
+                .unwrap()
+                .unwrap()
+        };
+        post(50);
+        let item = store
+            .inbox_core_item_by_key(FAMILY, legacy_key)
+            .unwrap()
+            .unwrap();
+
         let mut reading = store.runner_head_observation(&binding.agent_id).unwrap();
         let error = json!({"provider_code":"account_limit_exhausted", "retry_after_secs":2, "account_ref":"fixture"});
         subscription
@@ -329,45 +435,11 @@ mod tests {
         assert_eq!(wait.plan_identity.as_deref(), Some("updated-plan"));
         assert_eq!(wait.residence_epoch, Some(epoch));
 
-        let legacy_key = "account-wait:native:session:interrupted";
-        let legacy_source = json!({
-            "run_id": "interrupted", "provider_code": "account_limit_exhausted",
-            "account_ref": "fixture", "due_at_ms": 2100,
-        });
-        let mut legacy_notice = Notice::new(
-            legacy_key,
-            Content::text("Your last turn stopped before it finished: the model account it ran on reached its usage limit. It can go on now, so pick up the work that turn was doing. If it is already done or no longer needed, say so in one line and stop."),
-            Attention::Wake,
-        );
-        legacy_notice.deliver_after_ms = Some(2100);
-        let item = store
-            .inbox_core_item_by_key(FAMILY, legacy_key)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            serde_json::to_vec(&item.source).unwrap(),
-            serde_json::to_vec(&legacy_source).unwrap()
-        );
-        assert_eq!(
-            serde_json::to_vec(&item.notice).unwrap(),
-            serde_json::to_vec(&legacy_notice).unwrap()
-        );
-
         subscription
             .account_wait_ended(&mut reading, "interrupted", "error", Some(&error), 300)
             .unwrap();
-        let reply = store
-            .inbox_insert(
-                &InboxContext::core(FAMILY, Attention::Wake).with_source(legacy_source, false),
-                &InboxTarget::Head(binding.agent_id.clone()),
-                &legacy_notice,
-                &[],
-                400,
-            )
-            .unwrap()
-            .unwrap();
         assert_eq!(
-            serde_json::to_value(reply).unwrap(),
+            serde_json::to_value(post(400)).unwrap(),
             serde_json::to_value(PostReply::accepted(&item.item_id)).unwrap()
         );
         assert_eq!(

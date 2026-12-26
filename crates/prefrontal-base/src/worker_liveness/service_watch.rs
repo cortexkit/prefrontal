@@ -124,7 +124,8 @@ impl WorkService {
     /// gated ≥ STALL_NUDGE_AFTER_MS, send up to MAX_STALL_NUDGE_ATTEMPTS continuation
     /// nudges (a `prompt_session` effect re-prompting the worker to finish); past
     /// STALL_TERMINALIZE_AFTER_MS soft-gated, terminalize it `stalled` (resumeAllowed), but
-    /// not before a nudge reached it and had its time. The computer's sleep doesn't count.
+    /// not before a nudge reached it and had its time, or none could be sent for a quarter of an
+    /// hour. The computer's sleep doesn't count.
     /// Activity clears the soft-gate (handled in the candidacy fold), resetting the ladder.
     pub async fn worker_liveness_run_stall_ladder(&self, ports: &dyn WorkPorts, now: i64) {
         // Snapshot the soft-gated sessions + their ladder state.
@@ -165,6 +166,7 @@ impl WorkService {
                 || self.worker_session_has_refused_send(&s.session_id)
                 || self.runner_outage_for_session(&s.session_id)
             {
+                self.forget_blocked_stall_nudge(&s.session_id);
                 continue;
             }
             // INFRASTRUCTURE soft-gates (ask-store / transcript-todos read faults) are NOT
@@ -202,6 +204,7 @@ impl WorkService {
                     .worker_runner_wait(ports, &task, &s.session_id, now)
                     .await
                 {
+                    self.forget_blocked_stall_nudge(&s.session_id);
                     continue;
                 }
                 if let Some(messages) = self.liveness_transcript_as(&task, "stall_ladder").await {
@@ -374,11 +377,12 @@ impl WorkService {
             // NEW one at `now` (soft_gated_ms ≈ 0). Acting on the stale age would prematurely
             // nudge/terminalize a task that just became active again. stall_action_still_valid only
             // confirms "still soft-gated", not that the age is current. None → resumed/gone (skip).
-            let (cur_since, cur_attempts, nudged_at) = {
+            let (cur_since, cur_attempts, nudged_at, blocked_at) = {
                 let map = crate::session_lock!(self.candidacy, Candidacy);
                 match map.get(&s.session_id).and_then(|c| {
-                    c.soft_gate_since
-                        .map(|g| (g, c.stall_nudge_attempts, c.stall_nudged_at))
+                    let since = c.soft_gate_since?;
+                    let (nudged, blocked) = (c.stall_nudged_at, c.stall_nudge_blocked_at);
+                    Some((since, c.stall_nudge_attempts, nudged, blocked))
                 }) {
                     Some(v) => v,
                     None => continue, // no longer soft-gated → resumed/gone; skip the ladder.
@@ -395,13 +399,21 @@ impl WorkService {
             // healthy-but-slow task at ~6 min, making the 20-min ceiling dead. The time ceiling
             // triggers it, and attempts caps how many NUDGES are sent.
             // The ceiling can pass without a nudge, for example while the runner refused to take
-            // one. Then the worker still gets one, and the time to answer it.
+            // one. Then the worker still gets one, and the time to answer it. But a worker that no
+            // nudge can reach would keep its place forever, so the ladder tries only for as long as
+            // it takes from the first nudge to the ceiling.
             let since_nudge = nudged_at
                 .filter(|_| cur_attempts > 0)
                 .map(|at| self.awake.awake_between(at, now));
+            let out_of_reach = blocked_at.is_some_and(|at| {
+                self.awake.awake_between(at, now)
+                    >= STALL_TERMINALIZE_AFTER_MS - STALL_NUDGE_AFTER_MS
+            });
+            // A message stuck in a run that has ended never settles, so only a young prompt can
+            // keep the worker here.
             if cur_soft_gated_ms >= STALL_TERMINALIZE_AFTER_MS
-                && since_nudge.is_some_and(|age| age >= STALL_NUDGE_INTERVAL_MS)
-                && !self.prompt_intent_pending_or_unreadable(&s.session_id)
+                && (out_of_reach || since_nudge.is_some_and(|age| age >= STALL_NUDGE_INTERVAL_MS))
+                && !self.undeclared_idle_prompt_pending_or_unreadable(&s.session_id, now)
             {
                 self.terminalize_stalled(ports, &s.session_id).await;
                 continue;
@@ -426,23 +438,31 @@ impl WorkService {
             // would insert a NEW timestamped stall-nudge effect_id → unbounded effect_intent growth
             // during a sustained outage (the existing unsettled row redrives / hits its deadline).
             // Mirrors run_parent_renudge's has_unsettled_intent_for_target guard.
-            if self.prompt_intent_pending_or_unreadable(&s.session_id) {
-                continue;
-            }
+            let sent = !self.prompt_intent_pending_or_unreadable(&s.session_id)
+                && self
+                    .send_stall_nudge(ports, &s.session_id, &s.provider_id)
+                    .await;
             // Advance the stall-nudge budget ONLY when the nudge was at least sent: a NotSent/
             // errored nudge never reached the worker, so counting it could exhaust
             // MAX_STALL_NUDGE_ATTEMPTS and stall-terminalize a task that never got a reminder.
-            if self
-                .send_stall_nudge(ports, &s.session_id, &s.provider_id)
-                .await
+            if let Some(c) = crate::session_lock!(self.candidacy, Candidacy).get_mut(&s.session_id)
             {
-                if let Some(c) =
-                    crate::session_lock!(self.candidacy, Candidacy).get_mut(&s.session_id)
-                {
+                if sent {
                     c.stall_nudge_attempts += 1;
                     c.stall_nudged_at = Some(now);
+                    c.stall_nudge_blocked_at = None;
+                } else {
+                    c.stall_nudge_blocked_at.get_or_insert(now);
                 }
             }
+        }
+    }
+
+    /// A pause, an account wait or a runner outage explains why a worker stands still. Once it is
+    /// over, the worker gets a nudge again before anything ends it.
+    fn forget_blocked_stall_nudge(&self, session_id: &str) {
+        if let Some(c) = crate::session_lock!(self.candidacy, Candidacy).get_mut(session_id) {
+            c.stall_nudge_blocked_at = None;
         }
     }
 

@@ -277,6 +277,7 @@ async fn inbox_pass_schedules_the_next_catalog_check_without_reading_before_it()
                     account_wait_continuation: Some(RunnerHeadAccountWait {
                         run_id: "account-wait".into(),
                         due_at_ms: now,
+                        account_resets_at_ms: None,
                         provider_code: "usage_limit".into(),
                         account_ref: None,
                         provider: Some("fixture-provider".into()),

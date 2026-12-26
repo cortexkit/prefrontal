@@ -5710,8 +5710,8 @@ impl ManagerRuntime {
 
     /// Start the cadence loops: a FAST candidacy tick with the queue's own timer beside it, a
     /// SLOW status sweep, an independent DRAINS loop (stall ladder / circuit breaker / parent
-    /// renudge: off the sweep so a slow provider poll cannot delay them) with the timer for user
-    /// deadlines beside it, and a RECOVERY loop (reconcile / completing-recovery /
+    /// renudge: off the sweep so a slow provider poll cannot delay them) with the timers for
+    /// deadlines and waking time beside it, and a RECOVERY loop (reconcile / completing-recovery /
     /// settled-create / slot+candidacy reconcilers / orphan reaper / prune / ping: off the sweep so
     /// a parked sweep cannot starve recovery). Each is an unref'd tokio task so they do not hold the
     /// process alive past shutdown. Returns the join handles (dropped on exit; best-effort).
@@ -5823,7 +5823,7 @@ impl ManagerRuntime {
             // Keep late-result pulls and user deadlines off the drains' network waits.
             // Dropping this task's JoinSet also stops them during shutdown.
             let mut children = tokio::task::JoinSet::new();
-            children.spawn(Arc::clone(&drains_rt).serve_user_deadlines());
+            drains_rt.start_beside_drains(&mut children);
             let generic_late_relay = Arc::clone(&drains_rt.core_ctx.head_tools);
             let late_ledger = Arc::clone(&drains_rt.cadence_panics);
             let event_cadence = Arc::clone(&drains_rt.event_cadence);

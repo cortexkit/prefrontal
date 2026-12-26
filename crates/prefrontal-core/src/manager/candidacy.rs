@@ -79,6 +79,9 @@ pub struct SessionCandidacy {
     /// When the newest of those nudges was sent. It says something only while
     /// `stall_nudge_attempts` isn't zero.
     pub stall_nudged_at: Option<i64>,
+    /// When the ladder first wanted to nudge and couldn't: the send failed, or an older prompt held
+    /// it back. A nudge that is sent clears it.
+    pub stall_nudge_blocked_at: Option<i64>,
     /// Finalization-contract nudges sent so far (the mason commit+clean-worktree / athena-junior
     /// council-result enforcement). SEPARATE from the stall budget: the contract ladder
     /// terminalizes on attempt exhaustion (`output_contract_missing`), not the stall time
@@ -217,6 +220,7 @@ impl SessionCandidacy {
             soft_gate_watermark_mid: None,
             stall_nudge_attempts: 0,
             stall_nudged_at: None,
+            stall_nudge_blocked_at: None,
             contract_nudge_attempts: 0,
             contract_nudge_text: None,
             contract_refusal: None,
@@ -229,6 +233,12 @@ impl SessionCandidacy {
             in_flight_tool: None,
             held_gate: None,
         }
+    }
+
+    /// Start the stall ladder anew: what it did about the last standstill says nothing any more.
+    pub fn reset_stall_nudges(&mut self) {
+        self.stall_nudge_attempts = 0;
+        self.stall_nudge_blocked_at = None;
     }
 
     /// Whether the session is idle, and late enough for that to be about its work.
@@ -322,7 +332,7 @@ pub fn apply_event_to_candidacy(c: &mut SessionCandidacy, event: &CanonicalEvent
             c.soft_gate_since = None;
             c.held_gate = None;
             c.soft_gate_reason = None;
-            c.stall_nudge_attempts = 0;
+            c.reset_stall_nudges();
             clear_contract_ladder(c);
             // Broca emits activity for status and tool-batch progress as well as
             // model output. Only explicit closing evidence can end a tool wait.
@@ -354,7 +364,7 @@ pub fn apply_event_to_candidacy(c: &mut SessionCandidacy, event: &CanonicalEvent
                 c.soft_gate_since = None;
                 c.held_gate = None;
                 c.soft_gate_reason = None;
-                c.stall_nudge_attempts = 0;
+                c.reset_stall_nudges();
                 clear_contract_ladder(c);
                 // Clear the gate-read-error anchor (see SessionActivity): an active-status resume is
                 // positive liveness, so a stale idle-time read anchor must not later kill it.
@@ -375,7 +385,7 @@ pub fn apply_event_to_candidacy(c: &mut SessionCandidacy, event: &CanonicalEvent
             c.soft_gate_since = None;
             c.held_gate = None;
             c.soft_gate_reason = None;
-            c.stall_nudge_attempts = 0;
+            c.reset_stall_nudges();
             clear_contract_ladder(c);
             c.awaiting_parent = false;
             // Compaction is active work → clear the gate-read-error anchor (see SessionActivity).
@@ -389,7 +399,7 @@ pub fn apply_event_to_candidacy(c: &mut SessionCandidacy, event: &CanonicalEvent
             c.soft_gate_since = None;
             c.held_gate = None;
             c.soft_gate_reason = None;
-            c.stall_nudge_attempts = 0;
+            c.reset_stall_nudges();
             // A fresh turn-end is the worker RESPONDING to a contract nudge (a re-emitted result
             // block): the nudge text is stale, but the ATTEMPT budget is intentionally NOT reset
             // here: TurnEnded is not evidence of progress on the contract itself (an unchanged
@@ -404,7 +414,7 @@ pub fn apply_event_to_candidacy(c: &mut SessionCandidacy, event: &CanonicalEvent
             c.soft_gate_since = None;
             c.held_gate = None;
             c.soft_gate_reason = None;
-            c.stall_nudge_attempts = 0;
+            c.reset_stall_nudges();
             c.contract_nudge_text = None;
         }
         // A tool call is activity, and it may be one more of the same call.
@@ -422,7 +432,7 @@ pub fn apply_event_to_candidacy(c: &mut SessionCandidacy, event: &CanonicalEvent
             c.soft_gate_since = None;
             c.held_gate = None;
             c.soft_gate_reason = None;
-            c.stall_nudge_attempts = 0;
+            c.reset_stall_nudges();
             clear_contract_ladder(c);
             // A tool call is unambiguous live work → clear the gate-read-error anchor (see
             // SessionActivity): an active task is never a completion candidate, so its transcript is
@@ -645,6 +655,7 @@ mod tests {
         c.soft_gate_since = Some(now);
         c.soft_gate_reason = Some("incomplete_todos".into());
         c.stall_nudge_attempts = 1;
+        c.stall_nudge_blocked_at = Some(now);
         assert!(
             !is_completion_candidate(&c, now),
             "soft-gated → not re-gated"
@@ -656,6 +667,7 @@ mod tests {
             c.stall_nudge_attempts, 0,
             "activity resets the stall ladder"
         );
+        assert_eq!(c.stall_nudge_blocked_at, None);
         // Now idle again → re-gateable.
         apply_event_to_candidacy(&mut c, &idle_status("s"), now + 200);
         assert!(is_completion_candidate(&c, now + 200));

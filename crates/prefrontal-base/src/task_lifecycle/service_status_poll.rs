@@ -1318,7 +1318,7 @@ impl WorkService {
                         if c.soft_gate_since.is_some() {
                             c.soft_gate_since = None;
                             c.soft_gate_reason = None;
-                            c.stall_nudge_attempts = 0;
+                            c.reset_stall_nudges();
                         }
                     }
                 }

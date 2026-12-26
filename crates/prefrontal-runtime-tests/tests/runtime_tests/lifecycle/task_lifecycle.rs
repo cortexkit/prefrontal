@@ -50315,6 +50315,52 @@ async fn a_delivered_parent_ask_does_not_expire_while_the_computer_sleeps() {
     assert!(canceled(expires).await);
 }
 
+#[tokio::test]
+async fn a_delivered_parent_ask_does_not_expire_while_core_is_switched_off() {
+    let rt = runtime();
+    let (id, head) = ("ask_expiry_off", "ses_expiry_off");
+    let delivered = now_ms();
+    rt.store
+        .register_inbox_test_head("head-expiry-off", "opencode", head)
+        .unwrap();
+    record_pi_head_child(&rt, "bg_expiry_off", head);
+    record_pi_head_ask(&rt, id, "bg_expiry_off", head, "Continue?", delivered);
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE ask_requests SET parent_delivered_at=?2 WHERE request_id=?1",
+            rusqlite::params![id, delivered],
+        )
+        .unwrap();
+    rt.work.awake.note_pass(&rt.store, delivered);
+
+    let started = Arc::new(ManagerRuntime::new_for_tests(
+        Arc::clone(&rt.store),
+        rt.core_ctx.project_root.join("conn.json"),
+        rt.core_ctx.sqlite_path.clone(),
+        rt.core_ctx.project_root.clone(),
+    ));
+    drop(rt);
+    let canceled = |at: i64| {
+        let rt = Arc::clone(&started);
+        async move {
+            rt.work
+                .run_parent_renudge(rt.work_context().ports, at)
+                .await;
+            let ask = AskStore::get(rt.store.as_ref(), id).unwrap().unwrap();
+            ask.canceled_at.is_some()
+        }
+    };
+    let start = delivered + 8 * 3_600_000;
+    assert!(!canceled(start).await);
+    let expires = start + MAX_PARENT_AWAIT_MS;
+    for at in (start..=expires).step_by(60_000) {
+        started.work.awake.note_pass(&started.store, at);
+    }
+    assert!(!canceled(expires - 1).await);
+    assert!(canceled(expires).await);
+}
+
 /// The reminder-attempt cap counts only reminders the parent was shown:
 /// a question that never reached its parent stays open however many times
 /// the inbox tried. Retry pacing for an unreachable head is the inbox

@@ -108,6 +108,68 @@ async fn an_alert_waits_only_for_submissions_of_its_own_family() {
     }
 }
 
+/// Ending an elapsed question takes its banner off the phones, and each of these alerts can hang.
+/// The computer is awake all that time.
+#[tokio::test]
+async fn a_hanging_alert_does_not_look_like_a_sleeping_computer() {
+    use prefrontal_core::manager::ManagerTaskStore;
+    // The person isn't at the computer, so an elapsed question may end.
+    std::env::set_var("ALFONSO_CORE_TEST_IDLE_SECONDS", "999");
+    let mut rig = rig("push-awake-clock", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let store = rig.manager.store.clone();
+    store.set_cadence_silence_loops_enabled(1).unwrap();
+    store
+        .register_inbox_test_head("head-a", "opencode", "ses_head")
+        .unwrap();
+    let binding = prefrontal_core_store::runner_head::RunnerHeadBinding {
+        agent_id: "head-a".into(),
+        runner_module: "thalamus-harness".into(),
+        harness: "opencode".into(),
+        native_session: "ses_head".into(),
+        project_root: rig._dir.path().to_string_lossy().into_owned(),
+        model: json!({"provider": "lab", "model": "lab"}),
+        plan: json!({"model": {"provider": "lab", "model": "lab"}}),
+        plan_identity: "plan".into(),
+        host_started_at_ms: None,
+        adopted_at_ms: None,
+    };
+    store.record_runner_head_plan(&binding, 1).unwrap();
+    let ask = record_ask_with_policy(
+        &rig,
+        "normal",
+        true,
+        json!({"mode": "veto_window", "waitUntil": 61_001, "effectiveAutonomy": 0.5}),
+    );
+    deliver(&rig, &ask, 1_000).await;
+    assert_eq!(statuses(&rig, "phone-a"), ["200"]);
+
+    let transport = Arc::new(HeldTransport::default());
+    rig.manager
+        .configure_push_sender_transport_for_test(rig.roster.clone(), transport.clone());
+    let manager = Arc::new(rig.manager);
+    let stalled = manager.run_user_veto_pass();
+    tokio::pin!(stalled);
+    tokio::select! {
+        () = &mut stalled => panic!("the pass didn't wait for its alert"),
+        () = transport.held.notified() => {}
+    }
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let clock = move || 1_000 + started.elapsed().as_millis() as i64;
+    let passes = tokio::time::timeout(
+        Duration::from_secs(4 * 60),
+        Arc::clone(&manager).serve_awake_clock(clock),
+    );
+    tokio::select! {
+        () = &mut stalled => panic!("the alert was released early"),
+        ended = passes => assert!(ended.is_err(), "the clock stopped"),
+    }
+    assert_eq!(clock(), 1_000 + 4 * 60_000);
+    assert!(manager.work.awake.sleeps(clock()).is_empty());
+}
+
 #[tokio::test]
 async fn a_notice_is_stored_while_another_one_is_submitted() {
     let (rig, transport) = held_rig("push-gate-local-write").await;

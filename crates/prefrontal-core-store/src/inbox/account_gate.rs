@@ -45,6 +45,7 @@ pub fn routing_model_pair(model: &Value) -> Option<(&str, &str)> {
 struct TerminalWait {
     run: String,
     due: i64,
+    resets: Option<i64>,
     recorded_pair: Option<(String, String)>,
     recorded_provider: Option<String>,
     recorded_model: Option<Value>,
@@ -104,6 +105,16 @@ impl AccountWaitSnapshot {
             .chain(self.retry)
             .max()
             .unwrap_or(i64::MIN)
+    }
+
+    /// The account's own reset while it lies after `now`. A head that changed its model waits for
+    /// no account, and a wait that isn't cut short by an early check has no such moment.
+    pub fn reset_ahead(&self, now: i64) -> Option<i64> {
+        self.terminal
+            .as_ref()
+            .filter(|_| !self.switched())
+            .and_then(|wait| wait.resets)
+            .filter(|at| *at > now)
     }
 
     pub fn refreshed_refusal_from(&self, old: &Self) -> bool {
@@ -276,6 +287,7 @@ pub(super) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<Accou
     let terminal = reserved.map(|wait| TerminalWait {
         run: wait.run_id.clone(),
         due: wait.due_at_ms,
+        resets: wait.account_resets_at_ms,
         recorded_provider: wait.provider.clone(),
         recorded_model: wait.model.clone(),
         recorded_pair: wait
