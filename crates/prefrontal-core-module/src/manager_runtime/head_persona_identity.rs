@@ -164,6 +164,8 @@ impl ManagerRuntime {
                 .store
                 .get_agent_row(&supervisor)
                 .map_err(store_error)?
+                // Nobody answers for a retired Fonso, so its reports don't name it.
+                .filter(|row| row.terminal.is_none())
                 .map(|row| row.name),
             None => None,
         };

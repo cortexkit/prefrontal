@@ -537,4 +537,13 @@ async fn hire_start_roles_render_head_demand_and_core_owned_identity() {
             assert_eq!(render, expected);
         }
     }
+
+    backend.store.with_board_write_for_test(|conn| conn.execute(
+        "UPDATE agent_identity_replica_agent SET terminal_reason='deleted',terminal_at_ms=5 WHERE agent_id=?1", [HEAD]
+    )).unwrap();
+    let scope = backend.store.session_scope_for_agent(HIREE).unwrap().unwrap();
+    let (render, _) = runtime
+        .head_persona_system_text(HIREE, &scope, &model, &[], None)
+        .unwrap();
+    assert_eq!(render, "hiree|-|Review APIs|-|100|90", "a retired head answers nobody");
 }
