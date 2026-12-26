@@ -41,11 +41,13 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn start() -> Option<Self> {
-        let prefrontal_bus_rig::ServerDiscovery::Available(server) =
-            prefrontal_bus_rig::ServerDiscovery::discover()
-        else {
-            return None;
+    async fn start() -> Self {
+        use prefrontal_bus_rig::ServerDiscovery;
+        let server = match ServerDiscovery::discover() {
+            ServerDiscovery::Available(server) => server,
+            ServerDiscovery::Skipped(skip) => {
+                panic!("revocation test needs nats-server: {}", skip.reason)
+            }
         };
         let directory = tempfile::Builder::new()
             .tempdir_in(prefrontal_test_support::scratch_root())
@@ -88,7 +90,7 @@ impl Fixture {
         };
         fixture.spawn().await;
         eprintln!("revocation resolver: full (nats-based), preloaded SYS and application account; config {:?}", fixture.config);
-        Some(fixture)
+        fixture
     }
 
     fn account_jwt(
@@ -266,10 +268,7 @@ async fn refused(url: &str, jwt: &str, seed: Arc<Mutex<Option<KeyPair>>>, label:
 
 #[tokio::test]
 async fn full_resolver_live_user_revocation_expiry_and_signer_loss() {
-    let Some(mut fixture) = Fixture::start().await else {
-        eprintln!("nats-server-absent: full resolver revocation arm skipped");
-        return;
-    };
+    let mut fixture = Fixture::start().await;
     let mut sys_claims = User::new_claims("rig-system".into(), fixture.system_user.public_key());
     sys_claims
         .nats

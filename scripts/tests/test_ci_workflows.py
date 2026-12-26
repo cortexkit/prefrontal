@@ -113,7 +113,7 @@ class CIWorkflows(unittest.TestCase):
             self.assertIn("--doc", command, "plain cargo test would run module tests in one shared process")
         self.assertIn('DEPLOY_CONFIG_CORE_BIN="$target_dir/debug/ck-prefrontal"', rust)
         self.assertNotIn('DEPLOY_CONFIG_ROUTING_BIN', rust)
-        self.assertIn('python3 -m unittest scripts/tests/test_deploy_config.py', rust)
+        self.assertIn('python3 scripts/python-tests.py native', rust)
 
     def test_rust_archive_is_built_once_and_every_partition_is_run(self):
         lanes = jobs(CI.read_text())
@@ -486,28 +486,21 @@ class CIWorkflows(unittest.TestCase):
         invariants = next(step for step in steps(ci) if "name: Repository invariants" in step)
         commands = [line.strip() for line in invariants.split("run: |\n", 1)[1].splitlines()]
         self.assertEqual(commands, [
-            "python3 -m unittest scripts/tests/test_ci_workflows.py scripts/tests/test_quick_gate.py scripts/tests/test_deploy_config.py",
-            "python3 -m unittest scripts/tests/release_assets.py scripts/tests/test_release_paths.py",
+            "python3 scripts/python-tests.py unit",
+            "python3 scripts/unreachable-modules.py",
             "RUST_TEST_GATE_TEST_MODE=cortexkit-layout bash scripts/rust-test-gate.sh",
             "python3 scripts/orientation-docs.py",
             "python3 scripts/test-scratch.py",
             "python3 scripts/test-binary-fold.py",
             "python3 scripts/subc-daemon-env.py",
-            "python3 -m unittest scripts/tests/test_rust_include_boundary.py",
             "python3 scripts/rust-include-boundary.py",
-            "python3 -m unittest scripts/tests/test_census_drift.py",
             "python3 scripts/census-drift.py",
             "python3 scripts/shell-exit-guard.py",
             "bash scripts/shell-exit-guard.test.sh",
-            "python3 -m unittest scripts/tests/test_test_package_features.py",
             "python3 scripts/test-package-features.py",
         ])
         boundary = next(step for step in steps(ci) if "name: Test self-exec boundary" in step)
-        commands = [line.strip() for line in boundary.split("run: |\n", 1)[1].splitlines()]
-        self.assertEqual(commands, [
-            "python3 -m unittest scripts/tests/test_test_self_exec.py",
-            "python3 scripts/test-self-exec.py",
-        ])
+        self.assertIn("run: python3 scripts/test-self-exec.py", boundary)
         self.assertLess(ci.index("      - run: bun install --frozen-lockfile"), ci.index("      - run: bun run typecheck"))
         self.assertIn("      - run: bun test\n", ci)
         self.assertNotRegex(CI.read_text(), r"bun run build|cd packages/|surface-parity|module-op-kinds")

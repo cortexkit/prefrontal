@@ -12,7 +12,6 @@ GUARD = runpy.run_path(str(ROOT / "scripts/test-self-exec.py"))
 class TestSelfExecTests(unittest.TestCase):
     def test_rust_gate_always_checks_working_tree_sources(self):
         gate = (ROOT / "scripts/rust-test-gate.sh").read_text()
-        self.assertIn('run_phase "test self-exec unit tests" python3 -m unittest scripts/tests/test_test_self_exec.py', gate)
         self.assertIn('run_always_phase "test self-exec boundary" python3 scripts/test-self-exec.py', gate)
 
     def scan(self, source, *, relative="crates/probe/src/lib.rs", allowed=None):

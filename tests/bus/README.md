@@ -10,7 +10,7 @@ cargo nextest run --locked -p prefrontal-bus-rig -E 'not test(/a1_supervised_nat
 
 `nats-server` 2.10 or newer, either on `PATH` or named by `CK_NATS_SERVER_BIN`. Each test starts its own server on a free local port with its own storage folder. `scripts/ci/install-nats-server.sh` installs the version CI uses.
 
-Without a suitable server, the tests in `live_events.rs` fail. The other tests that need one print why they skipped and pass.
+Without a suitable server, the tests that require NATS fail instead of skipping their live assertions.
 
 The command above leaves out one test, which builds and runs a real Subconscious daemon. It needs a checkout of [Subconscious](https://github.com/cortexkit/subconscious) in a folder named `subconscious` beside this repository. With that checkout, `bash tests/bus/run.sh` runs every test.
 

@@ -49,10 +49,9 @@ fn digest(value: &str) -> ContentDigest {
 #[tokio::test]
 async fn f_prov_precedes_a4_fanout_cursor_and_withheld_census_control() {
     let plan = FProvPlan::golden_fixture().unwrap();
-    let Some(server) = TestServer::start(&plan, true).await else {
-        eprintln!("nats-server-absent: A4 recorded skip");
-        return;
-    };
+    let server = TestServer::start(&plan, true)
+        .await
+        .expect("A4 needs nats-server");
     let bus_client = connect_user(&server.url, "ckbus").await;
     let mut provisioned = plan.stand_up(&bus_client).await.expect("F-PROV stands up");
     assert!(provisioned.evidence().validates());
@@ -174,10 +173,9 @@ async fn f_prov_precedes_a4_fanout_cursor_and_withheld_census_control() {
 #[tokio::test]
 async fn a8_distinguishes_healthy_denied_from_stopped_unavailable() {
     let plan = FProvPlan::golden_fixture().unwrap();
-    let Some(mut server) = TestServer::start(&plan, false).await else {
-        eprintln!("nats-server-absent: A8 recorded skip");
-        return;
-    };
+    let mut server = TestServer::start(&plan, false)
+        .await
+        .expect("A8 needs nats-server");
     let bus_client = connect_user(&server.url, "ckbus").await;
     plan.stand_up(&bus_client).await.expect("F-PROV stands up");
     let bus = connect_plane(&server.url, "ckbus").await;
@@ -240,10 +238,9 @@ async fn a9_golden_and_live_grants_agree_with_server_denials() {
     assert!(generate_permission_golden(invalid).is_err());
 
     let plan = FProvPlan::golden_fixture().unwrap();
-    let Some(server) = TestServer::start(&plan, true).await else {
-        eprintln!("nats-server-absent: A9 live half recorded skip; golden remains authoritative");
-        return;
-    };
+    let server = TestServer::start(&plan, true)
+        .await
+        .expect("A9 needs nats-server");
     let bus_client = connect_user(&server.url, "ckbus").await;
     let provisioned = plan.stand_up(&bus_client).await.expect("F-PROV stands up");
     assert!(provisioned.evidence().validates());

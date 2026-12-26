@@ -718,6 +718,7 @@ class E2eLaneSource(unittest.TestCase):
         body = source.split("run_repository_checks() {\n", 1)[1].split("\n}", 1)[0]
         for phase in (
             'run_phase "harness boundary" python3 scripts/harness-boundary.py --lane rust',
+            'run_always_phase "Python tests" python3 scripts/python-tests.py unit',
             'run_phase "unreachable modules" unreachable_modules',
             'run_phase "census-drift" census_drift',
             'run_phase "test-support boundary" python3 scripts/test-support-boundary.py',

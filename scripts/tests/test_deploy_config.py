@@ -64,27 +64,5 @@ class DeployConfig(unittest.TestCase):
             self.assertFalse(marker.exists(), "config rejection must precede the placement helper")
 
 
-@unittest.skipUnless(os.environ.get("DEPLOY_CONFIG_CORE_BIN"),
-                     "set native candidate paths to exercise the real CLI modes")
-class NativeConfigCLI(unittest.TestCase):
-    def invoke(self, kind, root):
-        return subprocess.run([os.environ[f"DEPLOY_CONFIG_{kind}_BIN"], "--check-config"], cwd=root,
-            env={**os.environ, "HOME": str(root), "XDG_CONFIG_HOME": str(root / "config"),
-                 "XDG_DATA_HOME": str(root / "data"), "SUBC_LAUNCH_NONCE_FD": "", "SUBC_LAUNCH_NONCE": ""},
-            capture_output=True, text=True, timeout=15)
-
-    def test_core_startup_budget_validation_has_no_writes(self):
-        for contents, ok in (("{}", True), ('{"workers":{"build_jobs":4}}', True),
-                             ('{"workers":{"build_jobs":"bad"}}', False), ("{", False)):
-            with self.subTest(contents=contents), tempfile.TemporaryDirectory() as temporary:
-                root = Path(temporary)
-                config = root / "config/cortexkit"
-                config.mkdir(parents=True)
-                (config / "prefrontal.jsonc").write_text(contents)
-                result = self.invoke("CORE", root)
-                self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
-                self.assertFalse((root / "data").exists())
-
-
 if __name__ == "__main__":
     unittest.main()

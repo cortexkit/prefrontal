@@ -279,33 +279,27 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: cargo fmt --all -- --check
-      - run: python3 -m unittest scripts/tests/test_unreachable_modules.py && python3 scripts/unreachable-modules.py
       - name: Validate native config-check startup modes
         run: |
           cargo build --locked -p prefrontal-core-module --bins
           target_dir="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
-          DEPLOY_CONFIG_CORE_BIN="$target_dir/debug/ck-prefrontal" python3 -m unittest scripts/tests/test_deploy_config.py
+          DEPLOY_CONFIG_CORE_BIN="$target_dir/debug/ck-prefrontal" python3 scripts/python-tests.py native
       - name: Repository invariants
         run: |
-          python3 -m unittest scripts/tests/test_ci_workflows.py scripts/tests/test_quick_gate.py scripts/tests/test_deploy_config.py
-          python3 -m unittest scripts/tests/release_assets.py scripts/tests/test_release_paths.py
+          python3 scripts/python-tests.py unit
+          python3 scripts/unreachable-modules.py
           RUST_TEST_GATE_TEST_MODE=cortexkit-layout bash scripts/rust-test-gate.sh
           python3 scripts/orientation-docs.py
           python3 scripts/test-scratch.py
           python3 scripts/test-binary-fold.py
           python3 scripts/subc-daemon-env.py
-          python3 -m unittest scripts/tests/test_rust_include_boundary.py
           python3 scripts/rust-include-boundary.py
-          python3 -m unittest scripts/tests/test_census_drift.py
           python3 scripts/census-drift.py
           python3 scripts/shell-exit-guard.py
           bash scripts/shell-exit-guard.test.sh
-          python3 -m unittest scripts/tests/test_test_package_features.py
           python3 scripts/test-package-features.py
       - name: Test self-exec boundary
-        run: |
-          python3 -m unittest scripts/tests/test_test_self_exec.py
-          python3 scripts/test-self-exec.py
+        run: python3 scripts/test-self-exec.py
       - run: python3 scripts/harness-boundary.py --lane rust
       - run: bun test
 

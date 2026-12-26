@@ -250,8 +250,8 @@ class CensusDrift(unittest.TestCase):
 
     def test_gate_runs_regressions_before_live_scan(self):
         source = (ROOT / "scripts/rust-test-gate.sh").read_text()
-        body = source.split("census_drift() {\n", 1)[1].split("\n}", 1)[0]
-        self.assertLess(body.index("python3 -m unittest scripts/tests/test_census_drift.py"), body.index("python3 scripts/census-drift.py"))
+        body = source.split("run_repository_checks() {\n", 1)[1].split("\n}", 1)[0]
+        self.assertLess(body.index("python3 scripts/python-tests.py unit"), body.index('run_phase "census-drift" census_drift'))
 
 
 if __name__ == "__main__":

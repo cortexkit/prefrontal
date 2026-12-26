@@ -649,7 +649,7 @@ async fn a1_supervised_nats_restart_records_sigterm_and_control_hits_drain_ceili
                 "A1 recorded skip: {}",
                 serde_json::to_string(&report).expect("encode A1 skip")
             );
-            return;
+            panic!("A1 requires a supported nats-server");
         }
     };
 
@@ -679,7 +679,7 @@ async fn a1_supervised_nats_restart_records_sigterm_and_control_hits_drain_ceili
                 "A1 recorded skip: {}",
                 serde_json::to_string(&report).expect("encode A1 protocol:none spawn skip")
             );
-            return;
+            panic!("A1 requires Subconscious to launch protocol:none modules without --subc");
         }
     };
     eprintln!(

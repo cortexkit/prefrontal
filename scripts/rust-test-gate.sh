@@ -2320,7 +2320,6 @@ run_ignored_e2e_tests() {
 }
 
 unreachable_modules() {
-  python3 -m unittest scripts/tests/test_unreachable_modules.py
   python3 scripts/unreachable-modules.py
 }
 
@@ -2328,7 +2327,6 @@ unreachable_modules() {
 # file ownership by migration stage, SQL identity policy, references, and
 # wire-shape fixtures. Moves and ordinary path tokens need no committed snapshot.
 census_drift() {
-  python3 -m unittest scripts/tests/test_census_drift.py
   python3 scripts/census-drift.py
 }
 
@@ -2928,12 +2926,11 @@ check_cortexkit_layout() {
 # Repository checks run on this machine and finish before local e2e tests.
 run_repository_checks() {
   run_phase "harness boundary" python3 scripts/harness-boundary.py --lane rust
+  run_always_phase "Python tests" python3 scripts/python-tests.py unit
   # This inspects the index and ignore rules, so it must not reuse a tree-keyed stamp.
   run_always_phase "cortexkit layout and ignored private files" check_cortexkit_layout
   # Include paths are checked from the working tree, including untracked Rust sources.
-  run_phase "Rust include boundary unit tests" python3 -m unittest scripts/tests/test_rust_include_boundary.py
   run_always_phase "Rust include boundary" python3 scripts/rust-include-boundary.py
-  run_phase "private-state boundary unit tests" python3 -m unittest scripts/tests/test_private_state_boundary.py
   # The gate's hermetic guard script covers lock, timeout, scope, memoization, and e2e inventory.
   run_always_phase "Rust gate guard fixtures" bash "$repo_root/scripts/rust-test-gate-guard.test.sh"
   run_always_phase "shell EXIT guards" python3 scripts/shell-exit-guard.py
@@ -2941,31 +2938,17 @@ run_repository_checks() {
   run_phase "orientation docs" python3 scripts/orientation-docs.py
   # This reachability census reads only committed source and module declarations,
   # so a matching tree_key is a complete done probe.
-  run_phase "test scratch storage unit tests" python3 -m unittest scripts/tests/test_test_scratch.py
   run_always_phase "test scratch storage" python3 scripts/test-scratch.py
   # Include untracked entry points when checking integration-suite consolidation.
   # A cached check of tracked source alone would miss a newly added executable.
-  run_phase "test binary fold unit tests" python3 -m unittest scripts/tests/test_test_binary_fold.py
   run_always_phase "test binary fold" python3 scripts/test-binary-fold.py
-  run_phase "test self-exec unit tests" python3 -m unittest scripts/tests/test_test_self_exec.py
   run_always_phase "test self-exec boundary" python3 scripts/test-self-exec.py
   run_always_phase "test executable fleet names" python3 scripts/test-dev-binaries.py
-  run_phase "test daemon parent death" python3 scripts/tests/test_daemon_watch.py
   # The sibling fence to the scratch root: a test that spawns ck-subc without
   # fenced_subc_daemon_env lets the daemon resolve run/logs under the operator's
-  # production data home. Reads the working tree (untracked suites included), so
-  # only the unit tests memoize.
-  run_phase "subc daemon env fence unit tests" python3 -m unittest scripts/tests/test_subc_daemon_env.py
+  # production data home. Reads the working tree (untracked suites included).
   run_always_phase "subc daemon env fence" python3 scripts/subc-daemon-env.py
-  run_phase "e2e store preparation unit tests" python3 -m unittest scripts/tests/test_e2e_store_preparation.py
   run_always_phase "e2e store preparation" python3 scripts/e2e-store-preparation.py
-  # The e2e pre-build runs cargo inside the sibling checkouts; without --locked it
-  # rewrites their tracked Cargo.lock.
-  run_phase "sibling builds locked unit tests" python3 -m unittest scripts/tests/test_sibling_builds_locked.py
-  # Which lanes run on the runner, which stay here, that the macOS warm-up
-  # builds and warms exactly the local lanes, and the order the gate's sides
-  # run in. Reads committed source and Cargo metadata.
-  run_phase "gate lane selection unit tests" python3 -m unittest scripts/tests/test_rust_test_gate_lanes.py scripts/tests/test_quick_gate.py scripts/tests/test_deploy_config.py scripts/tests/test_e2e_test_runner.py scripts/tests/test_e2e_report.py scripts/tests/test_e2e_runner_config.py scripts/tests/test_e2e_git_snapshots.py scripts/tests/test_e2e_sibling_dependencies.py
   run_phase "unreachable modules" unreachable_modules
   # The census is built from tracked source roots and committed classification
   # rules, schema, and fixtures, so it memoizes under the tree key.

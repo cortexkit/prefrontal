@@ -18,9 +18,10 @@ pub struct TestServer {
 }
 
 impl TestServer {
-    pub async fn start(plan: &FProvPlan, bus_can_publish_inbox: bool) -> Option<Self> {
-        let ServerDiscovery::Available(server) = ServerDiscovery::discover() else {
-            return None;
+    pub async fn start(plan: &FProvPlan, bus_can_publish_inbox: bool) -> Result<Self, String> {
+        let server = match ServerDiscovery::discover() {
+            ServerDiscovery::Available(server) => server,
+            ServerDiscovery::Skipped(skip) => return Err(skip.reason),
         };
         let listener = TcpListener::bind("127.0.0.1:0").expect("reserve NATS port");
         let port = listener.local_addr().expect("reserved address").port();
@@ -44,7 +45,7 @@ impl TestServer {
             assert!(Instant::now() < deadline, "nats-server did not listen");
             sleep(Duration::from_millis(20)).await;
         }
-        Some(Self {
+        Ok(Self {
             child: Some(child),
             _directory: directory,
             url,

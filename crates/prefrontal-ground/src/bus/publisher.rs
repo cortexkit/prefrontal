@@ -1107,8 +1107,7 @@ pub mod tests {
         let server = match ServerDiscovery::discover() {
             ServerDiscovery::Available(s) => s,
             ServerDiscovery::Skipped(s) => {
-                eprintln!("{}", s.reason);
-                return;
+                panic!("publish replay test needs nats-server: {}", s.reason)
             }
         };
         let root = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();

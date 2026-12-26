@@ -26,22 +26,24 @@ class BuildProvenance(unittest.TestCase):
                 '[package]\nname = "build-provenance-probe"\nversion = "0.1.0"\nedition = "2021"\n'
                 '[build-dependencies]\nsha2 = "0.10"\n')
             (package / "src/main.rs").write_text(
-                'fn main() { println!("{} {} {}", env!("PREFRONTAL_BUILD_GIT_SHA"), '
-                'env!("PREFRONTAL_BUILD_GIT_DIRTY"), env!("PREFRONTAL_BUILD_LOCK_DIGEST")); }\n')
+                'fn main() { println!("{} {} {} {}", env!("PREFRONTAL_BUILD_GIT_SHA"), '
+                'env!("PREFRONTAL_BUILD_GIT_DIRTY"), env!("PREFRONTAL_BUILD_LOCK_DIGEST"), '
+                'option_env!("PREFRONTAL_BUILD_SLOT_BINARY").is_some()); }\n')
             lock = root / "Cargo.lock"
             lock.write_bytes(b"workspace lock fixture\n")
             expected_digest = hashlib.sha256(lock.read_bytes()).hexdigest()
             env = {k: v for k, v in os.environ.items() if k not in
-                   ("CK_BUILD_GIT_SHA", "CK_BUILD_GIT_DIRTY", "CARGO_TARGET_DIR")}
+                   ("CK_BUILD_GIT_SHA", "CK_BUILD_GIT_DIRTY", "CARGO_TARGET_DIR", "PREFRONTAL_BUILD_SLOT_BINARY")}
             shutil.copy2(repo / "crates/prefrontal-core-module/build.rs", package / "build.rs")
-            # The build script compiles this helper crate and embeds it.
+            # Keep the helper source available so the probe can detect a redundant
+            # build by checking whether PREFRONTAL_BUILD_SLOT_BINARY was set.
             shutil.copytree(repo / "crates/prefrontal-build-slot", root / "crates/prefrontal-build-slot")
             for inputs, expected_sha, expected_dirty in cases:
                 with self.subTest(inputs=inputs):
                     result = subprocess.run(["cargo", "run", "--quiet", "--offline"], cwd=package,
                                             env={**env, **inputs}, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout.strip(), f"{expected_sha} {expected_dirty} {expected_digest}")
+                    self.assertEqual(result.stdout.strip(), f"{expected_sha} {expected_dirty} {expected_digest} false")
 
 
 if __name__ == "__main__":

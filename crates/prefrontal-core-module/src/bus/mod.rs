@@ -1335,11 +1335,7 @@ mod tests {
         let server = match prefrontal_bus_rig::ServerDiscovery::discover() {
             prefrontal_bus_rig::ServerDiscovery::Available(server) => server,
             prefrontal_bus_rig::ServerDiscovery::Skipped(skip) => {
-                eprintln!(
-                    "outbox_failures_do_not_stop_connected_serve_or_room_consumer: skipped: {}",
-                    skip.reason
-                );
-                return;
+                panic!("connected outbox test needs nats-server: {}", skip.reason);
             }
         };
         let root = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
@@ -1582,11 +1578,7 @@ mod tests {
         let server = match ServerDiscovery::discover() {
             ServerDiscovery::Available(server) => server,
             ServerDiscovery::Skipped(skip) => {
-                eprintln!(
-                    "bus_room_consumer_health_follows_the_durable_binding: skipped: {}",
-                    skip.reason
-                );
-                return;
+                panic!("consumer health test needs nats-server: {}", skip.reason);
             }
         };
         let root = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
