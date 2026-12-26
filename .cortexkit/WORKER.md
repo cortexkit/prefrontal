@@ -8,8 +8,8 @@ Run every command from the worktree root. On your own computer, run one cargo co
 
 Run only the tests for what you changed, plus format and typecheck. The head runs the full suites once over several merged deliveries.
 
-- Rust: filter by test name, for example `cargo nextest run -p prefrontal-core-module --lib --bins -E 'test(/inbox::/)'`. Never `cargo test`: its tests share one process and fail each other in ways that CI never sees.
-- **The runtime tests are a package of their own,** `prefrontal-runtime-tests`, with five programs: `runner`, `lifecycle`, `spec_campaign`, `consult_worktree` and `others`. Build only the one you need: `cargo nextest run -p prefrontal-runtime-tests --test lifecycle -E 'test(/task_lifecycle/)'`. The skill `prefrontal-rust-tests` says which test lives where.
+- Rust: filter by test name, for example `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --lib --bins -E 'test(/inbox::/)'`. That package needs the two features for `--bins`, `--all-targets`, `--test it` and `--test e2e`; without them its build stops and says so. Never `cargo test`: its tests share one process and fail each other in ways that CI never sees.
+- **The runtime tests are a package of their own,** `prefrontal-runtime-tests`, with six programs: `runner`, `lifecycle`, `spec_campaign`, `consult_worktree`, `others`, and `it` for the integration tests. Build only the one you need: `cargo nextest run -p prefrontal-runtime-tests --test lifecycle -E 'test(/task_lifecycle/)'`. The skill `prefrontal-rust-tests` says which test lives where.
 - TypeScript: `bun test <path of the test file you touched>`. The only TypeScript left is the operator scripts under `script/` and the test-vector drivers.
 - A bug fix needs one test that would fail without the fix. Don't run it against the unfixed code to prove that unless your brief asks; name in your report the assertion that fails without the fix, and why.
 - A failure that looks unrelated: rerun that one test by its full name on the base commit. Never rerun a whole suite to show it.
@@ -65,9 +65,9 @@ Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size 
 
 The head's batch gates. Run one only when your brief names it.
 
-- Rust unit tests: `cargo nextest run -p prefrontal-core-module --lib --bins`, `cargo nextest run -p prefrontal-runtime-tests` and `cargo nextest run -p prefrontal-core-store`. Ran when: the last line is `Summary [...] N tests run: N passed` with N > 0 and no `failed` or `timed out`.
-- Persona: `cargo nextest run -p prefrontal-core-module --test persona_material_contract --test it -E 'binary(=persona_material_contract) | test(/^role_migration_host_prompts::/)'`. Ran when: a `Summary` line with N > 0 passed and none failed.
-- Core E2E (slow): `cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all --no-fail-fast`. Tests run in parallel by default; `.config/nextest.toml` keeps the few timing- and process-sensitive files serial, so don't add `-j 1`. Ran when: a `Summary` line with N > 0 passed and no `failed` or `timed out`.
+- Rust unit tests: `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --lib --bins`, `cargo nextest run -p prefrontal-runtime-tests` and `cargo nextest run -p prefrontal-core-store`. Ran when: the last line is `Summary [...] N tests run: N passed` with N > 0 and no `failed` or `timed out`.
+- Persona: `cargo nextest run -p prefrontal-runtime-tests --test it -E 'test(/^(persona_material_contract|role_migration_host_prompts)::/)'`. Ran when: a `Summary` line with N > 0 passed and none failed.
+- Core E2E (slow): `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all --no-fail-fast`. Tests run in parallel by default; `.config/nextest.toml` keeps the few timing- and process-sensitive files serial, so don't add `-j 1`. Ran when: a `Summary` line with N > 0 passed and no `failed` or `timed out`.
 - Whole Rust gate: `bash scripts/rust-test-gate.sh` (holds a lock; one at a time). Ran when: it exits 0 and prints `gate summary: phases run=N memoized=M failed=0` with N + M > 0.
 - Format: `cargo fmt --all --check`. Ran when: exit 0 and no diff printed (this one is silent on success; confirm with `cargo fmt --version`).
 - TypeScript typecheck: `bun run typecheck` (checks `script/` against `script/tsconfig.json`). Ran when: exit 0 and no `error TS` in the output.

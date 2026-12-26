@@ -24,11 +24,12 @@ A name in the filter is a part of the test's path; `test(/^a::b::/)` anchors it.
 |---|---|
 | `prefrontal-core`, `-core-store`, `-ground`, `-runners`, `-base` or `-campaign` | `-p <that crate> --lib` |
 | `prefrontal-core-module`, code beside its test | `-p prefrontal-core-module --lib` |
-| the program (`main.rs` and what only it holds) | `-p prefrontal-core-module --bin ck-prefrontal` |
+| the program (`main.rs` and what only it holds) | `-p prefrontal-core-module --features fault-seams,test-support --bin ck-prefrontal` |
 | anything that a test drives through a whole `ManagerRuntime` | `-p prefrontal-runtime-tests --test <group>` |
-| an operation as another program calls it | `-p prefrontal-core-module --test it` |
+| an operation as another program calls it | `-p prefrontal-runtime-tests --test it` |
+| a test that starts `ck-prefrontal` itself | `-p prefrontal-core-module --features fault-seams,test-support --test it` |
 
-**The runtime tests are a package of their own,** `crates/prefrontal-runtime-tests`, with one program per group: `runner`, `lifecycle`, `spec_campaign`, `consult_worktree` and `others`. Name the group, and only that one is built:
+**The runtime tests are a package of their own,** `crates/prefrontal-runtime-tests`, with one program per group: `runner`, `lifecycle`, `spec_campaign`, `consult_worktree`, `others`, and `it` for the integration tests. Name the group, and only that one is built:
 
 ```
 cargo nextest run -p prefrontal-runtime-tests --test lifecycle -E 'test(/task_lifecycle/)'
@@ -36,12 +37,14 @@ cargo nextest run -p prefrontal-runtime-tests --test lifecycle -E 'test(/task_li
 
 In them `crate::` means the library's own module tree (`tests/library/mod.rs` explains it), so a test reads as if it stood inside `prefrontal-core-module`. A fixture that such a test shares belongs in the library's `test_runtime`. A new test goes there only if it needs the whole runtime; every other test stands beside its code.
 
-`tests/it` has a module per former test program: select it by its path, `--test it -E 'test(/^role_migration_host_prompts::/)'`. Suites that change `HOME` keep programs of their own.
+`tests/it` has a module per former test program: select it by its path, `--test it -E 'test(/^role_migration_host_prompts::/)'`.
+
+**The two features** `fault-seams,test-support` go with every command that builds the tests of `prefrontal-core-module` for `--bins`, `--test it` or `--test e2e`. Without them the build stops and says so. `--lib` alone and every other package need none.
 
 The end-to-end tests start a real service. Run one by name:
 
 ```
-cargo nextest run -p prefrontal-core-module --test e2e --run-ignored all -E 'test(<name>)'
+cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all -E 'test(<name>)'
 ```
 
 Before you declare the work done, also:
