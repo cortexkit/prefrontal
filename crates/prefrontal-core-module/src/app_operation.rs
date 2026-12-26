@@ -8,6 +8,8 @@ use crate::{
 
 #[path = "agent_configuration_app.rs"]
 pub(super) mod agent_configuration_app;
+#[path = "agent_person_wrote.rs"]
+mod agent_person_wrote;
 #[path = "agent_sleep.rs"]
 mod agent_sleep;
 #[path = "chat_switches.rs"]
@@ -30,7 +32,11 @@ pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::Mana
         .chain(project_removal::operations())
         .chain(quick_sessions::operations())
         .chain(std::iter::once(quick_session_folder::operation()))
-        .chain([chat_switches::operation(), agent_sleep::operation()])
+        .chain([
+            chat_switches::operation(),
+            agent_sleep::operation(),
+            agent_person_wrote::operation(),
+        ])
         .chain(session_describe::operations())
         .chain(worker_control_app::operations())
 }
@@ -43,6 +49,7 @@ pub(super) enum AppOperation {
     ProjectRemoval,
     QuickSession,
     QuickSessionFolder,
+    AgentPersonWrote,
     ChatSwitches,
     Sleep,
     WorkerControl,
@@ -70,6 +77,7 @@ impl AppOperation {
             })
             .or_else(|| (method == chat_switches::METHOD).then_some(Self::ChatSwitches))
             .or_else(|| (method == agent_sleep::METHOD).then_some(Self::Sleep))
+            .or_else(|| (method == agent_person_wrote::METHOD).then_some(Self::AgentPersonWrote))
             .or_else(|| project_removal::handles(method).then_some(Self::ProjectRemoval))
             .or_else(|| worker_control_app::handles(method).then_some(Self::WorkerControl))
             .or_else(|| harness_switch_app::handles(method).then_some(Self::HarnessSwitch))
@@ -111,6 +119,9 @@ impl AppOperation {
                 chat_switches::serve(&state, route.as_ref(), envelope.params).await
             }
             Self::Sleep => agent_sleep::serve(&state, route.as_ref(), envelope.params).await,
+            Self::AgentPersonWrote => {
+                agent_person_wrote::serve(&state, route.as_ref(), envelope.params).await
+            }
             Self::WorkerControl => {
                 if let Some(refusal) =
                     crate::breaker_method_gate(state.breaker.as_ref(), &envelope.method)

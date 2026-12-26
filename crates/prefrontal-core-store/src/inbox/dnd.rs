@@ -130,6 +130,15 @@ pub struct DndChange {
     pub held_by: Vec<MoveHoldClaim>,
 }
 
+/// What `inbox_person_wrote` changed for one Fonso. `woke` says this call ended
+/// the person's Sleep claim; `held` says a `move` or `restart` claim still holds
+/// the Fonso after the call.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PersonWroteReply {
+    pub woke: bool,
+    pub held: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DndRestore {
     ChangedSince,
@@ -897,6 +906,116 @@ impl AlfonsoCoreStore {
             tx.commit()?;
             Ok(change)
         })
+    }
+
+    /// Ends the person's Sleep on the Fonso whose current chat on this computer
+    /// is `(runner, harness, session)` when that Sleep was last set before
+    /// `written_at_ms`. Only the `person` claim of the `move_hold` layer ends; a
+    /// `move` or `restart` claim stays, and so does ordinary do-not-disturb.
+    ///
+    /// A future `written_at_ms` counts as `now`, and repeating a call changes
+    /// nothing because the Sleep claim is already gone. `woke` is true only
+    /// when this call deleted an unexpired `person` claim; `held` reports a
+    /// remaining unexpired `move` or `restart` claim.
+    pub fn inbox_person_wrote(
+        &self,
+        runner: &str,
+        harness: &str,
+        session: &str,
+        written_at_ms: i64,
+        now: i64,
+    ) -> Result<PersonWroteReply, CoreStoreError> {
+        self.with_conn(|c| {
+            let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+            // Overdue expiries commit first, as on every DND set and clear, so a
+            // Sleep whose deadline already passed never counts as woken here.
+            expire(&tx, now)?;
+            let reply = Self::inbox_person_wrote_tx(
+                &tx,
+                runner,
+                harness,
+                session,
+                written_at_ms.min(now),
+                now,
+            )?;
+            tx.commit()?;
+            Ok(reply)
+        })
+    }
+
+    fn inbox_person_wrote_tx(
+        tx: &Transaction<'_>,
+        runner: &str,
+        harness: &str,
+        session: &str,
+        written_at_ms: i64,
+        now: i64,
+    ) -> rusqlite::Result<PersonWroteReply> {
+        if session.is_empty() {
+            return Ok(PersonWroteReply::default());
+        }
+        // Apps find a Fonso's chat through its live residence. A runner binding
+        // (or head registration) names the runner module serving that same
+        // chat; broca is the only harness with one fixed runner module. Limit
+        // to two so two owners of one chat read as ambiguous, never a guess.
+        let candidates = tx
+            .prepare_cached(&format!(
+                "SELECT a.agent_id FROM agent a
+                  LEFT JOIN runner_head_binding b ON b.agent_id=a.agent_id
+                    AND b.harness=a.residence_harness
+                    AND b.native_session=json_extract(a.residence_address_json,'$.session')
+                  LEFT JOIN entorhinal_head_registration r ON r.agent_id=a.agent_id
+                    AND r.harness=a.residence_harness
+                    AND r.native_session=json_extract(a.residence_address_json,'$.session')
+                    AND r.may_have_registered=1 AND r.runner IS NOT NULL AND r.runner<>''
+                 WHERE a.terminal_reason IS NULL AND a.residence_state='live'
+                   AND a.role IN {}
+                   AND a.residence_harness=?2
+                   AND json_extract(a.residence_address_json,'$.session')=?3
+                   AND EXISTS(SELECT 1 FROM machine_binding m
+                        WHERE m.machine_id=a.residence_machine_id AND m.binding_kind='local')
+                   AND ?1=COALESCE(b.runner_module, r.runner, CASE WHEN ?2='broca' THEN 'broca' END)
+                 ORDER BY a.agent_id LIMIT 2",
+                crate::agent_registry::fonso_roles_sql!()
+            ))?
+            .query_map(params![runner, harness, session], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let [agent_id] = candidates.as_slice() else {
+            return Ok(PersonWroteReply::default());
+        };
+        if crate::entorhinal_residence::not_held_here(tx, agent_id)? {
+            return Ok(PersonWroteReply::default());
+        }
+
+        // Compare and delete in one statement inside one Immediate transaction:
+        // another writer cannot re-set the Sleep between them. While a move
+        // freeze stands, the claim's own fence trigger forbids deleting it.
+        let woke = tx.execute(
+            "DELETE FROM inbox_move_hold_claim
+              WHERE agent_id=?1 AND claim='person'
+                AND (until_ms IS NULL OR until_ms>?2)
+                AND COALESCE(set_at_ms,created_at_ms)<?3
+                AND NOT EXISTS(SELECT 1 FROM agent_move_freeze f
+                    WHERE f.agent_id=inbox_move_hold_claim.agent_id)",
+            params![agent_id, now, written_at_ms],
+        )? != 0;
+        let held_by = move_hold_claims(tx, agent_id)?;
+        if woke {
+            // Same post-clear bookkeeping as a person's Wake on move_hold
+            // (`inbox_dnd_clear_for_tx`): once no claims remain, the layer
+            // expires at `now` and the DND episode ends, which resumes paused
+            // item clocks and writes the release that sends what waited.
+            refresh_move_hold(tx, agent_id, &held_by, now, now)?;
+            expire(tx, now)?;
+            open_episodes(tx, now)?;
+        }
+        let held = held_by.iter().any(|claim| {
+            matches!(claim.claim, MoveHoldOwner::Restart | MoveHoldOwner::Move)
+                && claim.until_ms.is_none_or(|until| until > now)
+        });
+        Ok(PersonWroteReply { woke, held })
     }
 
     pub(crate) fn inbox_dnd_clear_tx(

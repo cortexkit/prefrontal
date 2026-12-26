@@ -559,3 +559,461 @@ fn person_wake_clears_a_legacy_move_hold_without_claims() {
     assert!(change.cleared);
     assert_eq!(change.ended[0].ended_at_ms, Some(110));
 }
+
+fn pw_store(name: &str) -> crate::AlfonsoCoreStore {
+    let dir = crate::ScratchDir::new(name);
+    crate::open_migrated_for_tests(&crate::dev_descriptor(
+        name,
+        dir.join("store.db").to_string_lossy(),
+    ))
+    .unwrap()
+    .with_test_scratch(dir)
+}
+
+fn pw_fonso(store: &crate::AlfonsoCoreStore, agent: &str, harness: &str, session: &str) {
+    store
+        .register_inbox_test_head(agent, harness, session)
+        .unwrap();
+}
+
+fn pw_sleep(store: &crate::AlfonsoCoreStore, agent: &str, until_ms: Option<i64>, at: i64) {
+    store
+        .inbox_dnd_set_for(
+            &DndLayerKey::MoveHold(agent.to_owned()),
+            until_ms,
+            at,
+            MoveHoldOwner::Person,
+        )
+        .unwrap()
+        .unwrap();
+}
+
+fn pw_claims(store: &crate::AlfonsoCoreStore, agent: &str) -> Vec<String> {
+    store
+        .with_read(|c| {
+            c.prepare(
+                "SELECT claim FROM inbox_move_hold_claim WHERE agent_id=?1
+                  ORDER BY CASE claim WHEN 'person' THEN 0 WHEN 'restart' THEN 1 ELSE 2 END",
+            )?
+            .query_map([agent], |row| row.get::<_, String>(0))?
+            .collect()
+        })
+        .unwrap()
+}
+
+#[test]
+fn person_wrote_ends_sleep_and_releases_what_waited_like_a_wake() {
+    let store = pw_store("person-wrote-wake");
+    pw_fonso(&store, "head", "broca", "ses_sleep");
+    let target = InboxTarget::Head("head".to_owned());
+
+    let mut expiring = Notice::new("ordinary", Content::text("waiting"), Attention::Wake);
+    expiring.expires_at_ms = Some(250);
+    let expiring_id = store
+        .inbox_insert(
+            &InboxContext::core("ordinary", Attention::Wake),
+            &target,
+            &expiring,
+            &[],
+            100,
+        )
+        .unwrap()
+        .unwrap()
+        .item_id
+        .unwrap();
+    pw_sleep(&store, "head", None, 120);
+    let held_item = insert(&store, &target, "ordinary", false);
+
+    let reply = store
+        .inbox_person_wrote("broca", "broca", "ses_sleep", 200, 200)
+        .unwrap();
+    assert_eq!(
+        reply,
+        PersonWroteReply {
+            woke: true,
+            held: false
+        }
+    );
+    assert!(store.inbox_dnd_layers_for("head").unwrap().is_empty());
+    let intervals = store.inbox_dnd_intervals("head").unwrap();
+    assert_eq!(intervals.len(), 1);
+    assert_eq!(intervals[0].ended_at_ms, Some(200));
+    // The time paused by the hold went back onto the item's expiry clock, and
+    // an open release record now carries the wake item, as after dnd.clear.
+    assert_eq!(
+        store
+            .inbox_get(&expiring_id)
+            .unwrap()
+            .unwrap()
+            .notice
+            .expires_at_ms,
+        Some(330)
+    );
+    let releases = store.inbox_open_releases().unwrap();
+    assert_eq!(releases.len(), 1);
+    assert!(releases[0].members.contains(&held_item));
+
+    let again = store
+        .inbox_person_wrote("broca", "broca", "ses_sleep", 200, 210)
+        .unwrap();
+    assert_eq!(
+        again,
+        PersonWroteReply {
+            woke: false,
+            held: false
+        }
+    );
+    assert_eq!(store.inbox_open_releases().unwrap().len(), 1);
+    assert!(pw_claims(&store, "head").is_empty());
+}
+
+#[test]
+fn person_wrote_uses_latest_person_set_time_not_layer_or_claim_start() {
+    let store = pw_store("person-wrote-latest-set");
+    pw_fonso(&store, "head", "broca", "ses_re_set");
+    pw_sleep(&store, "head", None, 100);
+    // Re-set the same Sleep at 300: `created_at_ms` stays 100.
+    pw_sleep(&store, "head", None, 300);
+
+    let after_message = store
+        .inbox_person_wrote("broca", "broca", "ses_re_set", 200, 400)
+        .unwrap();
+    assert_eq!(after_message, PersonWroteReply::default());
+    assert_eq!(pw_claims(&store, "head"), ["person"]);
+
+    // A restart claim set at 350 bumps `inbox_dnd_layer.updated_at_ms` to 350
+    // without touching the person claim's own setting time (300).
+    store
+        .inbox_dnd_set_for(
+            &DndLayerKey::MoveHold("head".to_owned()),
+            Some(1_000),
+            350,
+            MoveHoldOwner::Restart,
+        )
+        .unwrap()
+        .unwrap();
+    let message = store
+        .inbox_person_wrote("broca", "broca", "ses_re_set", 320, 400)
+        .unwrap();
+    assert_eq!(
+        message,
+        PersonWroteReply {
+            woke: true,
+            held: true
+        }
+    );
+    // Only the person claim ended; the person's Wake in dnd.clear would also
+    // have deleted this restart claim.
+    assert_eq!(pw_claims(&store, "head"), ["restart"]);
+}
+
+#[test]
+fn person_wrote_time_boundaries_future_and_null_set_at() {
+    let store = pw_store("person-wrote-time-bounds");
+    pw_fonso(&store, "exact", "broca", "ses_exact");
+    pw_sleep(&store, "exact", None, 100);
+    // A Sleep that began at the message's timestamp did not begin before it.
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_exact", 100, 500)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    // A timestamp in the future counts as now (500), so 100 < 500 wakes.
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_exact", 50_000, 500)
+            .unwrap(),
+        PersonWroteReply {
+            woke: true,
+            held: false
+        }
+    );
+
+    // A row without `set_at_ms` (for example imported from a computer before
+    // the column) falls back to `created_at_ms`.
+    pw_fonso(&store, "imported", "broca", "ses_imported");
+    pw_sleep(&store, "imported", None, 120);
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE inbox_move_hold_claim SET set_at_ms=NULL WHERE agent_id='imported'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_imported", 100, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_imported", 150, 300)
+            .unwrap(),
+        PersonWroteReply {
+            woke: true,
+            held: false
+        }
+    );
+}
+
+#[test]
+fn person_wrote_leaves_other_claims_ordinary_dnd_and_expired_sleep() {
+    let store = pw_store("person-wrote-other-claims");
+    let key = |agent: &str| DndLayerKey::MoveHold(agent.to_owned());
+
+    pw_fonso(&store, "m1", "broca", "ses_m1");
+    store
+        .inbox_dnd_set_for(&key("m1"), None, 110, MoveHoldOwner::Move)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_m1", 200, 200)
+            .unwrap(),
+        PersonWroteReply {
+            woke: false,
+            held: true
+        }
+    );
+    assert_eq!(pw_claims(&store, "m1"), ["move"]);
+
+    pw_fonso(&store, "m2", "broca", "ses_m2");
+    pw_sleep(&store, "m2", None, 100);
+    store
+        .inbox_dnd_set_for(&key("m2"), None, 110, MoveHoldOwner::Move)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_m2", 200, 200)
+            .unwrap(),
+        PersonWroteReply {
+            woke: true,
+            held: true
+        }
+    );
+    assert_eq!(pw_claims(&store, "m2"), ["move"]);
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_m2", 200, 210)
+            .unwrap(),
+        PersonWroteReply {
+            woke: false,
+            held: true
+        }
+    );
+
+    pw_fonso(&store, "d1", "broca", "ses_d1");
+    store
+        .inbox_dnd_set(&DndLayerKey::UserAgent("d1".to_owned()), 10_000, 100)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_d1", 200, 200)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+
+    pw_fonso(&store, "d2", "broca", "ses_d2");
+    store
+        .inbox_dnd_set(&DndLayerKey::UserAgent("d2".to_owned()), 10_000, 100)
+        .unwrap()
+        .unwrap();
+    pw_sleep(&store, "d2", None, 120);
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_d2", 200, 300)
+            .unwrap(),
+        PersonWroteReply {
+            woke: true,
+            held: false
+        }
+    );
+    let layers = store.inbox_dnd_layers_for("d2").unwrap();
+    assert_eq!(layers.len(), 1);
+    assert_eq!(layers[0].key, DndLayerKey::UserAgent("d2".to_owned()));
+    assert_eq!(layers[0].until_ms, Some(10_000));
+
+    pw_fonso(&store, "e1", "broca", "ses_e1");
+    pw_sleep(&store, "e1", Some(180), 100);
+    // The message was written while the Sleep was active, but the Sleep's
+    // deadline (180) passed before now (200): its expiry ends it, not us.
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_e1", 150, 200)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert_eq!(
+        store.inbox_dnd_intervals("e1").unwrap()[0].ended_at_ms,
+        Some(180)
+    );
+    assert!(pw_claims(&store, "e1").is_empty());
+}
+
+#[test]
+fn person_wrote_matches_only_a_local_fonsos_current_chat() {
+    let store = pw_store("person-wrote-chat-match");
+    pw_fonso(&store, "moved", "broca", "ses_old");
+    pw_sleep(&store, "moved", None, 100);
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE agent SET residence_address_json=json_object('session','ses_new')
+                  WHERE agent_id='moved'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    // Its previous chat no longer belongs to it; its current one does.
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_old", 200, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert_eq!(pw_claims(&store, "moved"), ["person"]);
+    assert!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_new", 200, 300)
+            .unwrap()
+            .woke
+    );
+
+    pw_fonso(&store, "bound", "broca", "ses_bound");
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,
+                    project_root,model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+                 VALUES('bound','other-runner','broca','ses_bound','/p','{}','{}','plan-1',1,1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    pw_sleep(&store, "bound", None, 100);
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_bound", 200, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert!(
+        store
+            .inbox_person_wrote("other-runner", "broca", "ses_bound", 200, 300)
+            .unwrap()
+            .woke
+    );
+
+    // A non-Fonso agent role with a residence chat and a Sleep claim is not a Fonso.
+    pw_fonso(&store, "asst", "broca", "ses_asst");
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE agent SET role='assistant' WHERE agent_id='asst'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    pw_sleep(&store, "asst", None, 100);
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_asst", 200, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert_eq!(pw_claims(&store, "asst"), ["person"]);
+
+    // A quick session's chat in quick_sessions and a worker's scoped session.
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "INSERT INTO quick_session_names(id,session) VALUES('qs_pw','qs_pw_session')",
+                [],
+            )?;
+            c.execute(
+                "INSERT INTO quick_sessions (
+                    id,session,project_id,folder,persona,persona_version,persona_incarnation,
+                    persona_revision_json,persona_templates_json,title,model_provider,model_id,model_variant,
+                    model_service_tier,runner,harness,scope,created_at_ms,open_request_key,opened,scope_live
+                ) VALUES (
+                    'qs_pw','qs_pw_session','proj','/folder','persona','1','inc','{}','{}','title',
+                    'example','model',NULL,NULL,'broca','broca','scope-pw',1,'open-pw',1,1
+                )",
+                [],
+            )?;
+            c.execute(
+                "INSERT INTO session_scope(scope_ref,kind,scope_epoch,harness,task_id,bound_session,created_at,updated_at)
+                 VALUES('00000000000000000000000000000001','worker',1,'broca','bg_pw_worker','ses_worker_pw',1,1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "qs_pw_session", 200, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_worker_pw", 200, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_unknown_pw", 200, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+
+    // A Fonso whose residence is on a non-local machine is not here.
+    pw_fonso(&store, "remote", "broca", "ses_remote");
+    store
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO machine_binding(machine_id,binding_kind,pairing_state)
+                 VALUES('other-machine','remote','paired')",
+                [],
+            )?;
+            c.execute(
+                "UPDATE agent SET residence_machine_id='other-machine' WHERE agent_id='remote'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    pw_sleep(&store, "remote", None, 100);
+    assert_eq!(
+        store
+            .inbox_person_wrote("broca", "broca", "ses_remote", 200, 300)
+            .unwrap(),
+        PersonWroteReply::default()
+    );
+    assert_eq!(pw_claims(&store, "remote"), ["person"]);
+}
+
+#[test]
+fn person_wrote_unreadable_store_is_an_error() {
+    let store = pw_store("person-wrote-store-error");
+    pw_fonso(&store, "head", "broca", "ses_err");
+    store
+        .with_conn(|c| {
+            c.execute_batch("DROP TABLE inbox_move_hold_claim")?;
+            Ok(())
+        })
+        .unwrap();
+    assert!(store
+        .inbox_person_wrote("broca", "broca", "ses_err", 200, 300)
+        .is_err());
+}

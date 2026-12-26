@@ -164,6 +164,7 @@ const OPERATION_TITLES: &[(&str, &str)] = &[
     ("quick_session.folder", "Read a quick session's folder"),
     ("agent.chat_switches", "Read a Fonso's changes of harness"),
     ("agent.sleep", "Ask whether a Fonso sleeps"),
+    ("agent.person_wrote", "Wake a Fonso the person wrote to"),
     ("session.list", "List quick sessions"),
     ("session.watch", "Watch quick sessions"),
     ("session.delete", "Delete a quick session"),
@@ -191,6 +192,7 @@ const OPERATION_GROUPS: &[(&str, &str, &str, &[&str])] = &[
             "agent.set_supervisor",
             "agent.chat_switches",
             "agent.sleep",
+            "agent.person_wrote",
             "agent.switch_harness",
             "agent.switch_harness_cancel",
             "agent.switch_status",
@@ -467,6 +469,7 @@ mod tests {
     const MODULE_ONLY_OPS: &[(&str, ManagementOperationKind)] = &[
         ("agent.chat_switches", ManagementOperationKind::Query),
         ("agent.sleep", ManagementOperationKind::Query),
+        ("agent.person_wrote", ManagementOperationKind::Mutate),
         (
             "project.removal_deleted_chats",
             ManagementOperationKind::Query,

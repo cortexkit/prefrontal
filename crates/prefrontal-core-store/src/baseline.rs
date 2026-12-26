@@ -305,6 +305,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/932_worker_control_actor.sql"),
         }],
     ),
+    (
+        "inbox_move_hold_set_at",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/934_inbox_move_hold_set_at.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

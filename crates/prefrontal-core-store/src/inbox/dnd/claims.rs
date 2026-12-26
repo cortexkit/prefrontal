@@ -67,11 +67,14 @@ pub(super) fn set(
         .flatten();
     // The person's claim may travel. Preserve the beginning of the continuous
     // hold, even if a local claim started pausing the carried items first.
+    // Each claim kind has its own row, so setting `set_at_ms` here records only
+    // this claim's latest setting and never moves another kind's timestamp.
     c.execute(
-        "INSERT INTO inbox_move_hold_claim(agent_id,claim,until_ms,created_at_ms)
+        "INSERT INTO inbox_move_hold_claim(agent_id,claim,until_ms,created_at_ms,set_at_ms)
          VALUES (?1,?2,?3,coalesce((SELECT created_at_ms FROM inbox_dnd_layer
-            WHERE layer='move_hold' AND agent_id=?1),?4))
-         ON CONFLICT(agent_id,claim) DO UPDATE SET until_ms=excluded.until_ms",
+            WHERE layer='move_hold' AND agent_id=?1),?4),?4)
+         ON CONFLICT(agent_id,claim) DO UPDATE SET until_ms=excluded.until_ms,
+            set_at_ms=excluded.set_at_ms",
         params![agent, claim, until_ms, now],
     )?;
     Ok(previous)

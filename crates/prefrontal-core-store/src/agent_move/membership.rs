@@ -41,7 +41,10 @@ const TABLES: &[Table] = &[
     Table::all("wake_policy", "policy_id"),
     Table::all("wake_schedule", "schedule_id"),
     Table::all("inbox_dnd_layer", "layer,agent_id"),
-    Table::all("inbox_move_hold_claim", "agent_id,claim"),
+    // `set_at_ms` stays local to this computer's clock. Naming the carried
+    // columns keeps `r.*` from sending it to receivers whose schema (and wire
+    // column check, which refuses unknown keys) has only these four.
+    Table { name: "inbox_move_hold_claim", key: "agent_id,claim", columns: "r.agent_id,r.claim,r.until_ms,r.created_at_ms", order: "agent_id,claim" },
     Table { name: "inbox_dnd_interval", key: "episode_id", columns: "agent_id,started_at_ms,ended_at_ms", order: "episode_id" },
     Table { name: "runner_head_binding", key: "agent_id", columns: "agent_id,runner_module,harness,native_session,model_json,probe,system_append,auth_json,threads", order: "agent_id" },
     Table::all("runner_head_observation", "agent_id"),

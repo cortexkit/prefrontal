@@ -111,7 +111,7 @@ pub(crate) use dnd::{establish_agent_move_hold, install_imported_move_hold};
 pub(crate) use dnd::{move_hold_claims, move_hold_started_at};
 pub use dnd::{
     DndChange, DndInterval, DndLayer, DndLayerKey, DndRefusal, DndRestore, DndSetReply,
-    MoveHoldClaim, MoveHoldOwner, AGENT_DND_MAX_MS,
+    MoveHoldClaim, MoveHoldOwner, PersonWroteReply, AGENT_DND_MAX_MS,
 };
 pub use fold::*;
 pub(crate) use follow_up::apply_target_terminal_tx;

@@ -1293,3 +1293,56 @@ fn only_the_test_open_installs_the_agent_view_triggers() {
     drop(AlfonsoCoreStore::open(&descriptor(&test)).unwrap());
     assert_eq!(triggers(&test), 6);
 }
+
+#[test]
+fn move_hold_set_at_migration_backfills_existing_claims() {
+    let scratch = ScratchDir::new("inbox-move-hold-set-at-migration");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
+    conn.execute(
+        "INSERT INTO machine_binding(machine_id,binding_kind,pairing_state) VALUES('m','local','local')",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO agent(agent_id,name,tag,role,project_id,residence_machine_id,
+            residence_harness,residence_address_json,residence_epoch,residence_state,
+            created_at_ms,updated_at_ms)
+         VALUES('h','h','h','head','p','m','broca','{\"session\":\"s\"}',1,'live',1,1)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO inbox_dnd_layer(layer,agent_id,until_ms,created_at_ms,updated_at_ms)
+         VALUES('move_hold','h',NULL,42,42)",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO inbox_move_hold_claim(agent_id,claim,until_ms,created_at_ms)
+         VALUES('h','person',NULL,42)",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+
+    production_open(&path);
+    production_open(&path);
+    let conn = Connection::open(&path).unwrap();
+    assert_eq!(
+        recorded_versions(&conn)
+            .unwrap()
+            .get("inbox_move_hold_set_at"),
+        Some(&1)
+    );
+    let set_at: Option<i64> = conn
+        .query_row(
+            "SELECT set_at_ms FROM inbox_move_hold_claim WHERE agent_id='h' AND claim='person'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(set_at, Some(42));
+}
