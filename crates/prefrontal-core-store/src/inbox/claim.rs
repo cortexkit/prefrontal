@@ -1497,6 +1497,7 @@ mod revive_tests {
         "worktree_include_copy_notice",
         "spec_caller_notice",
         crate::unshipped_work_notices::INBOX_FAMILY,
+        crate::store_set_back::INBOX_FAMILY,
     ];
 
     /// The families that may revive a terminal worker, each with the reason its

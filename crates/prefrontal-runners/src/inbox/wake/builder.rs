@@ -73,6 +73,7 @@ fn title(item: &InboxItem) -> String {
         voice_call::FAMILY => voice_call::LABEL,
         prefrontal_core_store::spend_limit_notices::INBOX_FAMILY => "Spend limit",
         prefrontal_core_store::unshipped_work_notices::INBOX_FAMILY => "Unreleased work",
+        prefrontal_core_store::store_set_back::INBOX_FAMILY => "A result may be missing",
         _ => {
             let prefix = item.source["key"]
                 .as_str()

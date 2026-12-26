@@ -223,6 +223,7 @@ pub const DND_PASSING_FAMILIES: &[&str] = &[
     "worker_scope_stop",
     "worker_completion",
     crate::worker_pause::operator_notice::FAMILY,
+    crate::store_set_back::INBOX_FAMILY,
     "worker_notice",
     "consult_completion",
     "campaign_notice",

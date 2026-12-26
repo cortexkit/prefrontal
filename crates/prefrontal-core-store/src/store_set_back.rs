@@ -13,7 +13,7 @@ use crate::{
     AlfonsoCoreStore, CoreStoreError,
 };
 
-pub(crate) const INBOX_FAMILY: &str = "records_set_back";
+pub const INBOX_FAMILY: &str = "records_set_back";
 const NAMES_SHOWN: usize = 3;
 
 /// File one message under `key`. A target that takes no messages any more doesn't wait for a
