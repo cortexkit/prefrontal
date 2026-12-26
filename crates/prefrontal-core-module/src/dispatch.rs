@@ -3077,8 +3077,7 @@ mod work_graph {
                         .list_pending_owner_loop_asks()
                         .map_err(|e| store_err(e.to_string()))?
                         .into_iter()
-                        .rev()
-                        .find(|ask| {
+                        .rfind(|ask| {
                             ask.asker_session_id == campaign_id
                                 || ask.task_id.as_deref() == Some(&campaign_id)
                         });
@@ -3117,6 +3116,7 @@ mod work_graph {
                         "specFindingCounts": rounds.iter().map(|round| json!({"round": round.round, "counts": serde_json::from_str::<Value>(&round.finding_counts_json).unwrap_or(Value::Null)})).collect::<Vec<_>>(),
                         "pendingAsk": pending_ask.map(|ask| to_value(ask)).transpose()?,
                     });
+                    campaign_waits_view::add_open_questions(&mut view, store, &campaign_id)?;
                 }
                 if let Some(artifacts) =
                     campaign_review_artifacts(store, &campaign_id, record.as_ref(), Some(consult))?
@@ -3272,7 +3272,7 @@ mod work_graph {
         if open_attempts != json!([]) {
             view["openAttempts"] = open_attempts;
         }
-        campaign_waits_view::add_fence_waits(&mut view, store, &campaign_id, items)?;
+        campaign_waits_view::add_waits(&mut view, store, &campaign_id, items)?;
         Ok(view)
     }
 

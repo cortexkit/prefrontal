@@ -1082,6 +1082,45 @@ mod campaign_owner_prompt {
         }
     }
 
+    /// Two seats can wait for their providers at once, before the campaign has a slice.
+    #[tokio::test]
+    async fn work_prompt_answers_one_of_two_campaign_questions_by_its_id() {
+        let store = fresh_store("campaign-two-provider-waits");
+        let [first, second] = ["a", "b"].map(|seat| format!("owner-loop-wall-{CAMPAIGN}-seat-{seat}"));
+        for (at, id) in [&first, &second].into_iter().enumerate() {
+            let mut input = owner_ask_input(&store, id, CAMPAIGN);
+            input.question = format!("SPEC! wait\nSeat {at} waits for its provider. Evidence: route x.");
+            input.options = Some(serde_json::from_value(json!([
+                {"label": "continue with the seats available"}, {"label": "refire with roster X"}
+            ])).unwrap());
+            input.asked_at = Some(AT + at as i64);
+            register_owner_head(&store);
+            store.record(&input).unwrap();
+        }
+        let answer = "continue with the seats available";
+        let unseen = prompt_text_through_work(&store, &first, OWNER, answer).await;
+        assert!(unseen.contains(&format!("Not taken as an answer: ask {first}")), "{unseen}");
+        assert!(unseen.contains(&format!("id=\"{CAMPAIGN}\"")), "the campaign is what the head can show: {unseen}");
+        for id in [&first, &second] {
+            record_seen_notice(&store, id);
+        }
+
+        let unnamed = prompt_text_through_work(&store, CAMPAIGN, OWNER, answer).await;
+        assert_eq!(unnamed, format!("Error: [campaign_answer_target_required] {CAMPAIGN} has 2 open questions. Answer one by its id:\n{second}: SPEC! wait Seat 1 waits for its provider.\n{first}: SPEC! wait Seat 0 waits for its provider."));
+        let stranger = prompt_text_through_work(&store, &first, "ses_other", answer).await;
+        assert!(stranger.contains("not caller session ses_other"), "{stranger}");
+        for id in [&first, &second] {
+            assert!(store.get(id).unwrap().unwrap().answer.is_none(), "{id}");
+        }
+
+        let reply = prompt_text_through_work(&store, &first, OWNER, answer).await;
+        assert!(reply.contains(&format!("Answered parked ask {first}:")), "{reply}");
+        assert_eq!(store.get(&first).unwrap().unwrap().answer.as_deref(), Some(answer));
+        assert!(store.get(&second).unwrap().unwrap().answer.is_none());
+        let again = prompt_text_through_work(&store, &first, OWNER, answer).await;
+        assert_eq!(again, format!("Error: [campaign_ask_resolved] Campaign {CAMPAIGN}'s pending ask was resolved before this prompt."));
+    }
+
     #[tokio::test]
     async fn work_prompt_slice_answers_only_its_hold_with_two_open() {
         for slice in ["wi:ct_owner_prompt:0:slice_a", "wi:ct_owner_prompt:0:slice_b"] {

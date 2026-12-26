@@ -479,7 +479,13 @@ impl CampaignService {
                 Err(error)
                     if params.evidence.is_none()
                         && params.evidence_reused_from.is_none()
-                        && error.to_string().contains("not a git repository") =>
+                        && match &error {
+                            // A pinned commit can't be read without Git.
+                            prefrontal_base::worktree::WorktreeError::GitUnavailable(_) => {
+                                params.inherited_evidence_pin.is_none()
+                            }
+                            error => error.to_string().contains("not a git repository"),
+                        } =>
                 {
                     return Ok(snapshot_without_repository(params));
                 }

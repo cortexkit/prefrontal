@@ -2521,6 +2521,12 @@ pub fn consult_uncovered_dirty_paths(
         {
             Ok(Vec::new())
         }
+        // A question without evidence needs nothing from Git.
+        Err(prefrontal_base::worktree::WorktreeError::GitUnavailable(_))
+            if included_paths.is_empty() =>
+        {
+            Ok(Vec::new())
+        }
         Err(error) => Err(format!(
             "cannot inspect repository before evidence-bearing consult fire: {error}"
         )),

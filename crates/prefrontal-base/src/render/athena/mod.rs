@@ -748,7 +748,16 @@ pub fn render_spec_detail(reply: &Value) -> String {
     let mut lines = Vec::new();
     render_spec_findings(value, &mut lines);
     render_evidence_includes(value, &mut lines);
-    if let Some(ask) = object(value.get("pendingAsk")) {
+    let open_questions = records(value.get("pendingAsks"));
+    let listed = |ask: &Map<String, Value>| {
+        open_questions
+            .iter()
+            .any(|question| question.get("requestID") == ask.get("requestID"))
+    };
+    if let Some(ask) = object(value.get("pendingAsk")).filter(|ask| !listed(ask)) {
+        render_pending_decision_section(&mut lines, ask, value);
+    }
+    for ask in &open_questions {
         render_pending_decision_section(&mut lines, ask, value);
     }
     if let Some(path) = map_string(value, "outputPath") {
@@ -1315,8 +1324,13 @@ fn render_pending_decision_section(
     if let Some(ref path) = report_path {
         lines.push(format!("report: {path}"));
     }
-    let consult_id = map_string(value, "consultId").or_else(|| map_string(value, "consult_id"));
-    if let Some(id) = consult_id {
+    // The campaign's id can't say which of several open questions an answer is for.
+    let answer_id = if records(value.get("pendingAsks")).len() > 1 {
+        Some(ask_id)
+    } else {
+        map_string(value, "consultId").or_else(|| map_string(value, "consult_id"))
+    };
+    if let Some(id) = answer_id {
         lines.push(format!(
             "how to answer: work(action=\"prompt\", id=\"{id}\", prompt=\"<option or rulings>\")"
         ));

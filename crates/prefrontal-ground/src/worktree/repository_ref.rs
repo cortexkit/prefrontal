@@ -1,7 +1,16 @@
 use super::{git, WorktreeError};
 
+/// The top of the checkout that holds this folder. A computer without a usable Git
+/// answers with an error of its own kind, because a caller that needs nothing from
+/// Git can go on without it, but not with a repository that Git couldn't read.
 pub fn repository_root(directory: &str) -> Result<String, WorktreeError> {
-    git(directory, &["rev-parse", "--show-toplevel"]).map_err(WorktreeError::Git)
+    git(directory, &["rev-parse", "--show-toplevel"]).map_err(|error| {
+        if prefrontal_process::Command::default_git_can_start() {
+            WorktreeError::Git(error)
+        } else {
+            WorktreeError::GitUnavailable(error)
+        }
+    })
 }
 
 /// The top of the checkout this folder is in, where workers' paths start and their

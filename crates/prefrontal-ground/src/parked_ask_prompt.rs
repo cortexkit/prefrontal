@@ -12,6 +12,19 @@ pub fn question_preview(question: &str) -> String {
     json!(clipped).to_string()
 }
 
+/// The first sentence of a question, for a list of several. A campaign's question
+/// starts with a tag line such as `SPEC! …`, so `!` doesn't end the sentence.
+pub fn first_sentence(question: &str) -> String {
+    let line = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    let end = line
+        .char_indices()
+        .find(|&(at, c)| {
+            matches!(c, '.' | '?') && matches!(line[at + 1..].chars().next(), None | Some(' '))
+        })
+        .map_or(line.len(), |(at, _)| at + 1);
+    line[..end].to_owned()
+}
+
 /// Whether text sent to a worker starts with one of the options its open
 /// question offers. It then answers that question, although answers normally go
 /// to the question's own id.
@@ -115,6 +128,23 @@ mod tests {
                     "{field}={at}",
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_first_sentence_keeps_the_tag_and_names_its_subject() {
+        for (question, first) in [
+            (
+                "SPEC! ab12 wall\nCampaign ct_a waits for v1.5 of a model. Evidence: route x.",
+                "SPEC! ab12 wall Campaign ct_a waits for v1.5 of a model.",
+            ),
+            ("Which plan?", "Which plan?"),
+            (
+                "Slice é is held\nbefore dispatch",
+                "Slice é is held before dispatch",
+            ),
+        ] {
+            assert_eq!(first_sentence(question), first);
         }
     }
 

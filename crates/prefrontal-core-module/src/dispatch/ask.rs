@@ -1650,7 +1650,15 @@ pub(super) fn dispatch_with_evidence_root(
     } = context.unwrap_or_default();
     match op {
         "prompt_campaign" => {
-            let target = string_param(&params, "taskID")?;
+            let answered = string_param(&params, "taskID")?;
+            // An answer can name one question of a campaign. The campaign's own checks
+            // and everything the head reads about it then need the campaign's id.
+            let target =
+                prefrontal_core_module::manager_runtime::work_delivery_items::campaign_of_question(
+                    store, &answered,
+                )
+                .map_err(|error| store_err(error.message))?
+                .unwrap_or_else(|| answered.clone());
             if let Some(successor) = store
                 .live_spec_refire_successor(&target)
                 .map_err(|error| store_err(error.to_string()))?
@@ -1714,7 +1722,7 @@ pub(super) fn dispatch_with_evidence_root(
             } else {
                 prefrontal_core_module::manager_runtime::work_delivery_items::campaign_prompt_with_addendum(
                         store,
-                        &target,
+                        &answered,
                         &caller,
                         if sent_param(&params, "answers").is_some() {
                             ""

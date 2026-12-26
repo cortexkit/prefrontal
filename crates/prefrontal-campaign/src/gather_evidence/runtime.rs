@@ -1794,6 +1794,12 @@ impl CampaignService {
             {
                 Ok(())
             }
+            // A question without evidence needs nothing from Git.
+            Err(prefrontal_base::worktree::WorktreeError::GitUnavailable(_))
+                if included_paths.is_empty() =>
+            {
+                Ok(())
+            }
             Err(error) => Err(ManagerOpError::invalid(format!(
                 "cannot inspect repository before evidence-bearing consult fire: {error}"
             ))),

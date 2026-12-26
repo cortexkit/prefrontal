@@ -3093,6 +3093,7 @@ impl CampaignService {
                     },
                     owner_addenda.len(),
                     owner_demand.as_ref(),
+                    campaign.integration_ref.as_deref(),
                 )
                 .map_err(ManagerOpError::store)?
                 .is_none()

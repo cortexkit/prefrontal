@@ -1129,6 +1129,8 @@ fn readiness(row: &Value) -> String {
             0 => format!("blocked on {shown}"),
             more => format!("blocked on {shown} and {more} more"),
         }
+    } else if let Some(question) = string(row.get("waitsForAnswer")) {
+        format!("waits for your answer to {question}")
     } else if row.get("campaignPaused").and_then(Value::as_bool) == Some(true) {
         "ready (campaign paused)".into()
     } else if let Some(first) = string(row.get("newProjectWait")) {

@@ -49,6 +49,14 @@ impl crate::Command {
         }
         Ok(())
     }
+
+    /// Whether this computer has a Git that a spawn can start: one is on PATH and,
+    /// on macOS, it isn't the placeholder that asks for the Command Line Tools.
+    /// This never starts Git, so it can't open that request.
+    pub fn default_git_can_start() -> bool {
+        std::env::var_os("PATH").is_some_and(|path| crate::git_on_path(&path).is_some())
+            && Self::check_default_git_availability().is_ok()
+    }
 }
 
 /// Whether the default Git is at least version `major.minor`. Debian 12 and older

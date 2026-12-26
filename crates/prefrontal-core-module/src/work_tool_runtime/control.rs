@@ -386,7 +386,9 @@ async fn prompt_parked_ask(
             )
         })));
     }
-    if target.starts_with("ct_") || prefrontal_core_module::work_run_state::is_work_item_id(target)
+    if target.starts_with("ct_")
+        || prefrontal_core_module::work_run_state::is_work_item_id(target)
+        || is_campaign_question(work.state, target)?
     {
         let mut params = defined(vec![
             ("taskID", json!(target)),
@@ -677,6 +679,16 @@ pub(super) fn worker_question_task(
         .filter(|task| task.starts_with("bg_")))
 }
 
+/// Whether `id` is a question that a campaign asked its owner.
+pub(super) fn is_campaign_question(state: &CoreState, id: &str) -> Result<bool, ErrorBody> {
+    prefrontal_core_module::manager_runtime::work_delivery_items::campaign_of_question(
+        &state.store,
+        id,
+    )
+    .map(|campaign| campaign.is_some())
+    .map_err(|error| ErrorBody::new(error.code, error.message))
+}
+
 pub(super) async fn prompt(work: &Work<'_>) -> Result<String, ErrorBody> {
     let id = work.id.clone().unwrap_or_default();
     let demand = defined(vec![
@@ -724,7 +736,13 @@ pub(super) async fn prompt(work: &Work<'_>) -> Result<String, ErrorBody> {
     if has_demand && (id.starts_with("bg_") || id.starts_with("ct_") || id.starts_with("acc_")) {
         return Ok("Error: demand overrides require an unstarted campaign slice id; after dispatch use work(action=\"run\", id=\"<slice id>\") for the existing retry path.".into());
     }
-    if id.starts_with("acc_") {
+    let campaign_question = is_campaign_question(work.state, &id)?;
+    if has_demand && campaign_question {
+        return Ok(format!(
+            "Error: demand overrides require an unstarted campaign slice; {id} was not amended."
+        ));
+    }
+    if id.starts_with("acc_") || campaign_question {
         return Ok(match prompt_parked_ask(work, &id, None, None).await? {
             Some(Parked::Text(text)) => text,
             _ => String::new(),

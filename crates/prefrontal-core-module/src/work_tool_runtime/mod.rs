@@ -758,7 +758,8 @@ async fn execute_action(
             && !(action == "prompt"
                 && (target.starts_with("acc_")
                     || target.starts_with(prefrontal_core_store::worker_escape::ID_PREFIX)
-                    || control::worker_question_task(state, target)?.is_some()))
+                    || control::worker_question_task(state, target)?.is_some()
+                    || control::is_campaign_question(state, target)?))
         {
             if target.starts_with("ct_") {
                 let exists = if action == "prompt" {

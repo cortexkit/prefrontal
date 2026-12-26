@@ -785,7 +785,7 @@ fn slice_owner_addenda_survive_reopen_and_fence_dispatch_claims() {
                 .to_string(),
     };
     assert!(store
-        .claim_dispatch_with_owner_addenda(&input, 1, None)
+        .claim_dispatch_with_owner_addenda(&input, 1, None, None)
         .unwrap()
         .is_none());
     assert!(store
@@ -793,7 +793,7 @@ fn slice_owner_addenda_survive_reopen_and_fence_dispatch_claims() {
         .unwrap()
         .is_empty());
     let claimed = store
-        .claim_dispatch_with_owner_addenda(&input, 2, None)
+        .claim_dispatch_with_owner_addenda(&input, 2, None, None)
         .unwrap()
         .unwrap();
     assert!(!store
@@ -801,7 +801,7 @@ fn slice_owner_addenda_survive_reopen_and_fence_dispatch_claims() {
         .unwrap());
     assert_eq!(
         store
-            .claim_dispatch_with_owner_addenda(&input, 2, None)
+            .claim_dispatch_with_owner_addenda(&input, 2, None, None)
             .unwrap(),
         Some(claimed)
     );
@@ -858,11 +858,11 @@ fn slice_owner_demand_merges_lowers_and_fences_dispatch_claims() {
         launch_payload_json: "{}".into(),
     };
     assert!(store
-        .claim_dispatch_with_owner_addenda(&input, 1, Some(&stale))
+        .claim_dispatch_with_owner_addenda(&input, 1, Some(&stale), None)
         .unwrap()
         .is_none());
     assert!(store
-        .claim_dispatch_with_owner_addenda(&input, 1, Some(&current))
+        .claim_dispatch_with_owner_addenda(&input, 1, Some(&current), None)
         .unwrap()
         .is_some());
     assert!(!store

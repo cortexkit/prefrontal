@@ -213,12 +213,15 @@ impl AlfonsoCoreStore {
         .map_err(|error| error.to_string())
     }
 
-    /// Retry composition when an amendment arrived while routing the worker.
+    /// Claim nothing when an amendment arrived while the launch was composed, or when
+    /// the campaign's branch is no longer the one that the launch's commit was read
+    /// from. The next pass composes the launch anew.
     pub fn claim_dispatch_with_owner_addenda(
         &self,
         input: &ClaimDispatchSuccessorInput,
         expected_addenda: usize,
         expected_demand: Option<&SliceOwnerDemand>,
+        expected_branch: Option<&str>,
     ) -> Result<Option<WorkDispatchIntent>, String> {
         self.with_conn(|connection| {
             let tx = crate::board_generations::transaction(connection)?;
@@ -227,7 +230,15 @@ impl AlfonsoCoreStore {
                 [&input.item_id],
                 |row| row.get(0),
             )?;
-            if count != expected_addenda as i64
+            let branch_changed: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM work_items item
+                    JOIN campaign ON campaign.campaign_id=item.campaign_id
+                    WHERE item.id=?1 AND campaign.integration_ref IS NOT ?2)",
+                rusqlite::params![input.item_id, expected_branch],
+                |row| row.get(0),
+            )?;
+            if branch_changed
+                || count != expected_addenda as i64
                 || slice_owner_demand_conn(&tx, &input.item_id)?.as_ref() != expected_demand
             {
                 return Ok(None);

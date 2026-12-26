@@ -257,3 +257,57 @@
         assert_eq!(claimed_slice_ids(&rt, &slices).len(), 1, "the slice starts once its branch is back");
         assert!(pending().is_empty(), "the question is withdrawn");
     }
+
+    /// Runs one action when a dispatch pass first asks for the registered projects.
+    struct ActingRegistry(std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>);
+
+    impl crate::projects_consumer::ProjectsConsumer for ActingRegistry {
+        fn is_connected(&self) -> bool { true }
+        fn resolve<'a>(&'a self, _: &'a str) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<crate::projects_consumer::ProjectsResolveResult>> + Send + 'a>> {
+            Box::pin(async { None })
+        }
+        fn enumerate<'a>(&'a self) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::projects_consumer::ProjectsEnumerateResult, crate::projects_consumer::UnavailableCause>> + Send + 'a>> {
+            let act = self.0.lock().unwrap().take();
+            Box::pin(async move {
+                if let Some(act) = act {
+                    act();
+                }
+                Err(crate::projects_consumer::UnavailableCause::TargetUnavailable)
+            })
+        }
+    }
+
+    /// `work integrate` can move a campaign to another branch while a dispatch pass is
+    /// still composing a launch from the old one.
+    #[tokio::test]
+    async fn a_slice_starts_from_the_branch_that_integrate_set_during_its_pass() {
+        let f = campaign_root_project();
+        let rt = campaign_branch_runtime(&f);
+        let second = Path::new(&f.second);
+        campaign_root_git(second, &["branch", "-M", "main"]);
+        campaign_root_git(second, &["branch", "work/old"]);
+        campaign_root_git(second, &["checkout", "-qb", "work/new"]);
+        campaign_root_git(second, &["commit", "-q", "--allow-empty", "-m", "new base"]);
+        let new_base = git_head_for_directory(second).unwrap();
+        let id = "ct_branch_moves";
+        let slices = seed_spec_dispatch_campaign(&rt, id, second, 1);
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute("UPDATE campaign SET integration_ref='work/old' WHERE campaign_id=?1", [id]).unwrap();
+        drop(conn);
+        let (owner, caller) = (rt.clone(), f.second.clone());
+        let integrate: Box<dyn FnOnce() + Send> = Box::new(move || {
+            let params = json!({"id": id, "integration_ref": "work/new", "callerDirectory": caller});
+            owner.campaign.work_integrate_op(owner.campaign_ports(), params).unwrap();
+        });
+        rt.core_ctx.projects_consumer.store(Arc::new(ActingRegistry(std::sync::Mutex::new(Some(integrate)))));
+
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        rt.campaign.spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot).await.unwrap();
+        assert_eq!(rt.store.get_campaign(id).unwrap().unwrap().integration_ref.as_deref(), Some("work/new"));
+        assert!(claimed_slice_ids(&rt, &slices).is_empty(), "the pass composed its launch from the old branch");
+        rt.campaign.spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot).await.unwrap();
+        let attempts = rt.store.list_dispatch_attempts(&slices[0], 1).unwrap();
+        assert_eq!(attempts.len(), 1);
+        let launch: Value = serde_json::from_str(&attempts[0].launch_payload_json).unwrap();
+        assert_eq!(launch["base"], new_base);
+    }

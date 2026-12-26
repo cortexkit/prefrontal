@@ -2,10 +2,52 @@
 
 use super::*;
 
+/// The waits of a campaign that has its slices.
+pub(super) fn add_waits(
+    view: &mut Value,
+    store: &SharedStore,
+    campaign_id: &str,
+    items: &[prefrontal_core::work_graph::types::CampaignWorkItem],
+) -> Result<(), OpError> {
+    add_open_questions(view, store, campaign_id)?;
+    add_fence_waits(view, store, campaign_id, items)
+}
+
+/// Every question the campaign's owner hasn't answered, newest first. Several can be
+/// open at once, and each is answered by its own id then. The row of a slice that a
+/// check before its dispatch holds back names the question, because nothing else in
+/// the graph says why the slice doesn't start.
+pub(super) fn add_open_questions(
+    view: &mut Value,
+    store: &SharedStore,
+    campaign_id: &str,
+) -> Result<(), OpError> {
+    let asks = store
+        .list_pending_consult_owner_asks(campaign_id)
+        .map_err(|e| store_err(e.to_string()))?;
+    if asks.is_empty() {
+        return Ok(());
+    }
+    for row in view["rows"].as_array_mut().into_iter().flatten() {
+        let hold = asks.iter().find(|ask| {
+            ask.task_id.as_deref() == row["id"].as_str()
+                && ask.request_id.starts_with("spec-dispatch-check-")
+        });
+        if let Some(ask) = hold {
+            row["waitsForAnswer"] = json!(ask.request_id);
+        }
+    }
+    if view["specDetail"].is_null() {
+        view["specDetail"] = json!({ "consultId": campaign_id });
+    }
+    view["specDetail"]["pendingAsks"] = to_value(asks)?;
+    Ok(())
+}
+
 /// Waits mint added because fences overlap are listed separately from the plan's own
 /// dependencies, in slice order, so the owner can tell them apart and drop them with
 /// work(action="unblock").
-pub(super) fn add_fence_waits(
+fn add_fence_waits(
     view: &mut Value,
     store: &SharedStore,
     campaign_id: &str,

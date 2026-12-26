@@ -6,6 +6,7 @@ use crate::delivery::failure_notice_worktree_line;
 use crate::llm_runner_consumer::service_items::route_identity_for_task;
 use crate::llm_runner_consumer::SESSION_SEND_FRAME_KEY;
 use crate::op_error::ManagerOpError;
+use crate::parked_ask_prompt::first_sentence;
 use crate::system_reminder::system_reminder;
 use crate::task_lifecycle::failure_reason::{notice_reason, NoticeReason};
 use crate::task_lifecycle::work_params::opt_str;
@@ -21,6 +22,8 @@ use crate::work_run_state::BROCA_CONTEXT_REVIVAL_KEY;
 #[cfg(any(test, feature = "test-support"))]
 use crate::worker_run_limits::INITIAL_PROMPT_UNDELIVERED;
 use crate::worktree::task_checkout::parse_worktree;
+use prefrontal_core::ask::types::AskPurpose;
+use prefrontal_core::ask::types::AskRecipientKind;
 use prefrontal_core::ask::types::AskRequest;
 use prefrontal_core::ask::types::SilencePolicyMode;
 use prefrontal_core::ask::AskStore;
@@ -987,7 +990,38 @@ pub fn campaign_prompt_refusal(
     store: &AlfonsoCoreStore,
     id: &str,
 ) -> Result<Value, ManagerOpError> {
-    campaign_prompt_refusal_for_slice(store, id, None)
+    campaign_prompt_state(store, id, CampaignAsks::All)
+}
+
+/// Which of a campaign's open questions a prompt can answer.
+#[derive(Clone, Copy)]
+enum CampaignAsks<'a> {
+    All,
+    Slice(&'a str),
+    Question(&'a str),
+}
+
+/// The campaign that asked its owner the question `id`, or `None` when `id` names
+/// something else. Answers to a permission ask or a worker's question go elsewhere.
+pub fn campaign_of_question(
+    store: &AlfonsoCoreStore,
+    id: &str,
+) -> Result<Option<String>, ManagerOpError> {
+    if ["bg_", "ct_", "acc_"]
+        .iter()
+        .any(|prefix| id.starts_with(prefix))
+        || crate::work_run_state::is_work_item_id(id)
+    {
+        return Ok(None);
+    }
+    let ask = store.get(id).map_err(ManagerOpError::store)?;
+    Ok(ask
+        .filter(|ask| {
+            ask.purpose == AskPurpose::General
+                && ask.recipient_kind == AskRecipientKind::ParentSession
+        })
+        .map(|ask| ask.asker_session_id)
+        .filter(|asker| asker.starts_with("ct_")))
 }
 
 /// Resolve a campaign or slice before the work tool falls back to worker steering.
@@ -999,6 +1033,9 @@ pub fn campaign_prompt_target(
     if target.starts_with("ct_") {
         return campaign_prompt_refusal(store, target).map(Some);
     }
+    if let Some(campaign) = campaign_of_question(store, target)? {
+        return campaign_prompt_state(store, &campaign, CampaignAsks::Question(target)).map(Some);
+    }
     if crate::work_run_state::is_work_item_id(target) {
         let asks = store
             .list_pending_parent_asks_for_task(target)
@@ -1007,8 +1044,12 @@ pub fn campaign_prompt_target(
             .iter()
             .find(|ask| ask.asker_session_id.starts_with("ct_"))
         {
-            return campaign_prompt_refusal_for_slice(store, &ask.asker_session_id, Some(target))
-                .map(Some);
+            return campaign_prompt_state(
+                store,
+                &ask.asker_session_id,
+                CampaignAsks::Slice(target),
+            )
+            .map(Some);
         }
         // A campaign item with no live worker has nothing to steer, so the
         // caller's prompt is an owner addendum for the next dispatch. Only a
@@ -1165,10 +1206,10 @@ pub fn unlaunched_campaign_item_refusal(
     )))
 }
 
-pub fn campaign_prompt_refusal_for_slice(
+fn campaign_prompt_state(
     store: &AlfonsoCoreStore,
     id: &str,
-    slice: Option<&str>,
+    target: CampaignAsks<'_>,
 ) -> Result<Value, ManagerOpError> {
     let Some(consult) = store.get_consult(id).map_err(ManagerOpError::store)? else {
         return Ok(prompt_err(
@@ -1198,8 +1239,37 @@ pub fn campaign_prompt_refusal_for_slice(
             .list_pending_consult_owner_asks(id)
             .map_err(|error| ManagerOpError::store(error.to_string()))?
             .into_iter()
-            .filter(|ask| slice.is_none_or(|slice| ask.task_id.as_deref() == Some(slice)))
+            .filter(|ask| match target {
+                CampaignAsks::All => true,
+                CampaignAsks::Slice(slice) => ask.task_id.as_deref() == Some(slice),
+                CampaignAsks::Question(question) => ask.request_id == question,
+            })
             .collect::<Vec<_>>();
+        if asks.is_empty() && matches!(target, CampaignAsks::Question(_)) {
+            return Ok(prompt_err(
+                "campaign_ask_resolved",
+                &format!("Campaign {id}'s pending ask was resolved before this prompt."),
+            ));
+        }
+        // A slice's id singles out its question only while no other question shares it.
+        let slices = asks
+            .iter()
+            .filter_map(|ask| ask.task_id.as_deref())
+            .filter(|task| crate::work_run_state::is_work_item_id(task))
+            .collect::<std::collections::BTreeSet<_>>();
+        if asks.len() > slices.len().max(1) {
+            let questions = asks
+                .iter()
+                .map(|ask| format!("\n{}: {}", ask.request_id, first_sentence(&ask.question)))
+                .collect::<String>();
+            return Ok(prompt_err(
+                "campaign_answer_target_required",
+                &format!(
+                    "{id} has {} open questions. Answer one by its id:{questions}",
+                    asks.len()
+                ),
+            ));
+        }
         if asks.len() > 1 {
             let holds = asks
                 .iter()
