@@ -324,7 +324,8 @@ pub(super) struct TreeFingerprint {
     lockfile_sha256: String,
     manifests_sha256: String,
     // Local package sources change independently of lockfiles. Their digest is
-    // scoped to file:/link: dependencies; missing digests are never reusable.
+    // scoped to file:/link: dependencies and Bun's patch files; missing digests are
+    // never reusable.
     #[serde(default)]
     local_dependencies_present: bool,
     local_dependencies_sha256: Option<String>,
@@ -885,6 +886,17 @@ fn append_local_dependencies(
     package_label: &str,
     package: &serde_json::Value,
 ) {
+    // Bun's lockfile names a patch file without its digest, so an edited patch leaves the
+    // lockfile as it is. The lockfiles of pnpm and Yarn hold a digest.
+    let patches = package["patchedDependencies"].as_object();
+    for (name, path) in patches.into_iter().flatten() {
+        if let Some(path) = path.as_str() {
+            pending.push((
+                format!("{package_label}:patchedDependencies:{name}={path}"),
+                package_root.join(path),
+            ));
+        }
+    }
     for section in [
         "dependencies",
         "devDependencies",
@@ -2797,6 +2809,7 @@ mod tests {
 
     include!("worktree_node_hydration/tests/input_walk_tests.rs");
     include!("worktree_node_hydration/tests/without_node_modules_tests.rs");
+    include!("worktree_node_hydration/tests/patched_packages_tests.rs");
 
     struct CloneOverride;
 
