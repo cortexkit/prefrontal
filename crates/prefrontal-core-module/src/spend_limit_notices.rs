@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::future::Future;
 
 mod subscription;
+mod words;
 pub use subscription::follow;
 
 const EVENTS: &str = "spend.limits.events";
@@ -131,6 +132,27 @@ impl Feed<'_> {
             .map_err(|error| error.to_string())
     }
 
+    /// The name of the Fonso or project a limit belongs to, if this computer knows it.
+    fn owner_name(&self, limit: &SpendLimit) -> Result<Option<String>, String> {
+        use cortexkit_role_budget::Scope;
+        let Some(id) = limit.id.as_deref() else {
+            return Ok(None);
+        };
+        match limit.scope {
+            Scope::Alfonso => self
+                .store
+                .get_agent_row(id)
+                .map(|agent| agent.map(|agent| agent.name))
+                .map_err(|error| error.to_string()),
+            Scope::Project => self
+                .store
+                .project_names()
+                .map(|mut names| names.remove(id))
+                .map_err(|error| error.to_string()),
+            _ => Ok(None),
+        }
+    }
+
     fn deliver(
         &self,
         after: Option<&str>,
@@ -142,31 +164,17 @@ impl Feed<'_> {
             return Ok(None);
         }
         let key = blake3::hash(json!([self.owner, row.cursor]).to_string().as_bytes()).to_hex();
-        let name = limit_name(&row.limit);
-        let limit = dollars(row.limit.limit_nanos);
-        let spent = dollars(row.limit.spent_nanos);
         let resets = i64::try_from(row.limit.resets_at_ms)
             .ok()
             .and_then(chrono::DateTime::from_timestamp_millis)
             .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
             .unwrap_or_else(|| "the end of the period".to_owned());
+        let owner_name = self.owner_name(&row.limit)?;
+        let words = words::words(&row.limit, owner_name.as_deref(), &resets);
         let head = match row.decision {
-            Decision::Refuse => format!(
-                "The {name} of {limit} is reached ({spent} spent). Paid model calls, searches and \
-                 media work that would cross it are refused until it resets at {resets}, or until \
-                 the person raises it. Work on subscription sign-ins goes on as before. Don't retry \
-                 refused paid work in a loop; tell the person if the work matters."
-            ),
-            Decision::Pending => format!(
-                "The {name} of {limit} is reached ({spent} spent). Paid work that would cross it is \
-                 paused while an approval card waits for the person. It continues on its own if \
-                 they allow it, or when the limit resets at {resets}."
-            ),
+            Decision::Refuse => words.refused,
+            Decision::Pending => words.pending,
         };
-        let person = format!(
-            "The {name} of {limit} is reached ({spent} spent). Paid work that would cross it is \
-             refused until it resets at {resets}. You can raise the limit in the spend limit settings."
-        );
         // One limit is its scope, id and period; its spend amounts change between crossings.
         let limit_key = json!([
             row.limit.scope.as_str(),
@@ -183,8 +191,8 @@ impl Feed<'_> {
                 agent_id: row.agent_id.as_deref(),
                 head_text: &head,
                 person: (row.decision == Decision::Refuse).then_some(SpendLimitPersonNotice {
-                    title: "Spend limit reached",
-                    body: &person,
+                    title: words.title,
+                    body: &words.person,
                     limit_key: &limit_key,
                     resets_at_ms: i64::try_from(row.limit.resets_at_ms).unwrap_or(i64::MAX),
                 }),
@@ -192,36 +200,6 @@ impl Feed<'_> {
             })
             .map_err(|error| error.to_string())
     }
-}
-
-/// Names a limit the way the person set it, e.g. "daily overall spend limit".
-fn limit_name(limit: &cortexkit_role_budget::SpendLimit) -> String {
-    use cortexkit_role_budget::{Period, Scope};
-    let period = match &limit.period {
-        Period::Day => "daily".to_owned(),
-        Period::Month => "monthly".to_owned(),
-        other => other.as_str().to_owned(),
-    };
-    let id = limit.id.as_deref().unwrap_or("unknown");
-    match &limit.scope {
-        Scope::Overall => format!("{period} overall spend limit"),
-        Scope::Alfonso => format!("{period} spend limit for Fonso {id}"),
-        Scope::Project => format!("{period} spend limit for project {id}"),
-        Scope::SignIn => format!("{period} spend limit for sign-in {id}"),
-        other => format!("{period} {} spend limit", other.as_str()),
-    }
-}
-
-fn dollars(nanos: u64) -> String {
-    let mut amount = format!("${}.{:09}", nanos / 1_000_000_000, nanos % 1_000_000_000);
-    while amount.ends_with('0')
-        && amount
-            .split_once('.')
-            .is_some_and(|(_, cents)| cents.len() > 2)
-    {
-        amount.pop();
-    }
-    amount
 }
 
 #[cfg(test)]

@@ -11,21 +11,6 @@ const WATCH: &[u8] = include_bytes!("../../fixtures/spend-limit-notice-v1/subscr
 const EVENTS: &[u8] = include_bytes!("../../fixtures/spend-limit-notice-v1/events.reply.json");
 
 #[test]
-fn alfonso_scope_keeps_wire_value_and_names_fonso_in_notice() {
-    let limit: cortexkit_role_budget::SpendLimit = serde_json::from_value(json!({
-        "scope": "alfonso",
-        "id": "agent-1",
-        "period": "day",
-        "limit_nanos": 10000000000_u64,
-        "spent_nanos": 9000000000_u64,
-        "resets_at_ms": 1767312000000_i64
-    }))
-    .unwrap();
-    assert_eq!(limit.scope.as_str(), "alfonso");
-    assert_eq!(limit_name(&limit), "daily spend limit for Fonso agent-1");
-}
-
-#[test]
 fn spend_limit_notice_catalog_selects_present_providers_by_capability() {
     use subc_client_rs::CatalogList;
     use subc_control::{CatalogEntry, CatalogState};
