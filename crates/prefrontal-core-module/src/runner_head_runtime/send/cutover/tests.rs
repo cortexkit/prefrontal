@@ -6,6 +6,7 @@ use crate::forwarding_provider::system_text::{
 use crate::persona::revision::{SourceLayerDigest, SourceLayerKind, SourceRevisionPayload};
 use crate::persona_selection_test_support::{default_persona_pin, publish_catalog};
 use prefrontal_base::persona::catalog::loader::DEFAULT_HEAD_PERSONA;
+use prefrontal_core_store::agent_configuration::PersonaOptionValues;
 use prefrontal_core_store::agent_identity_replica::{Placement, PlacementSnapshot};
 use prefrontal_core_store::{PersonaActivationInput, PersonaPointerWrite, PersonaRevisionWrite};
 use std::sync::Mutex;
@@ -161,6 +162,11 @@ impl Fixture {
     }
 
     fn render(&self) -> String {
+        self.fetch(None, None)
+    }
+
+    /// The text that a runner gets when its fetch echoes these two stamps.
+    fn fetch(&self, options: Option<PersonaOptionValues>, revision: Option<&str>) -> String {
         let row = self
             .runtime
             .store
@@ -178,7 +184,8 @@ impl Fixture {
                         variant: None,
                     },
                     selection: None,
-                    options: None,
+                    options,
+                    revision: revision.map(str::to_owned),
                 },
                 &[],
             )
@@ -265,4 +272,92 @@ async fn assert_pending_plan_serves_old_revision(stamp_options: bool) {
     assert_eq!(f.active(), f.revision);
     assert_eq!(f.render(), rendered);
     assert!(f.runtime.store.catalog_plan_is_pending(&f.agent).unwrap());
+}
+
+/// Accepts a refresh the way the runners do: it fetches the new plan's text first.
+struct FetchingRunner<'a> {
+    head: &'a Fixture,
+    options: PersonaOptionValues,
+    fetched: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl RunnerHeadPort for FetchingRunner<'_> {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
+        assert_eq!(method, "session.refresh");
+        let revision = option_delivery::stamped_revision(&params["plan"]).unwrap();
+        let options = Some(self.options.clone());
+        assert_eq!(self.head.active(), self.head.revision, "not accepted yet");
+        *self.fetched.lock().unwrap() = vec![
+            self.head.fetch(options.clone(), Some(revision)),
+            self.head.fetch(options.clone(), Some(&self.head.revision)),
+            self.head.fetch(options, Some(&"77".repeat(32))),
+            self.head.fetch(None, Some(revision)),
+        ];
+        Ok(
+            json!({"accepted_generation":params["generation"],"run_in_progress":false,
+            "pending":{"generation":params["generation"],"policy":params["policy"]},
+            "applies_from_next_run":true}),
+        )
+    }
+}
+
+#[tokio::test]
+async fn a_changed_persona_serves_its_own_text_to_the_runner_before_it_accepts() {
+    let f = Fixture::new(true);
+    let root = f.runtime.data_dir().unwrap();
+    publish_catalog(&f.runtime, root, &[default_persona_pin(root)]).await;
+    f.runtime
+        .agent_set_persona(json!({"agent_id":f.agent,"persona":null}), Some("operator"))
+        .await
+        .unwrap();
+    let (input, options) = f
+        .runtime
+        .capture_runner_head_persona(&f.agent, root, false)
+        .unwrap();
+    let guard = input.unwrap().guard;
+    let chosen = guard.persona.clone().unwrap().source_revision_hash;
+    assert_ne!(chosen, f.revision);
+    let model = crate::runner_head::binding_model(&f.binding()).unwrap();
+    let mut spec = PlanSpec {
+        system_text_items: vec![plan::head_persona_item(&model.plan_model())],
+        ..Default::default()
+    };
+    option_delivery::stamp(&mut spec, &options);
+    let mut plan = plan::build_plan(&spec).unwrap();
+    plan.catalog_guard = Some(guard);
+
+    let old = f.render();
+    let runner = FetchingRunner {
+        head: &f,
+        options: options.values.clone(),
+        fetched: Mutex::default(),
+    };
+    crate::runner_head_refresh::refresh_composed(
+        &f.runtime.store,
+        &f.binding(),
+        &runner,
+        &plan,
+        Some(crate::runner_head_refresh::Policy::Immediately),
+        false,
+        9,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        f.active(),
+        chosen,
+        "acceptance activates the chosen persona"
+    );
+    let new = f.fetch(Some(options.values.clone()), Some(&chosen));
+    assert_ne!(new, old);
+    let fetched = runner.fetched.into_inner().unwrap();
+    assert_eq!(
+        fetched[0], new,
+        "the new plan's own stamp gets the new text"
+    );
+    for other in &fetched[1..] {
+        assert_eq!(other, &old, "any other stamp gets the persona in effect");
+    }
 }

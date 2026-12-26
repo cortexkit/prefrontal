@@ -330,6 +330,7 @@ impl Fixture {
                     },
                     selection: None,
                     options: echo,
+                    revision: None,
                 },
                 &[],
             )

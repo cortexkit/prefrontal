@@ -177,6 +177,14 @@ fn uncertain_plan(
     store: &AlfonsoCoreStore,
     binding: &RunnerHeadBinding,
 ) -> Result<Option<Value>, ErrorBody> {
+    Ok(uncertain_change(store, binding)?.map(|(_, plan)| plan))
+}
+
+/// The generation and plan of the change whose answer is outstanding.
+fn uncertain_change(
+    store: &AlfonsoCoreStore,
+    binding: &RunnerHeadBinding,
+) -> Result<Option<(i64, Value)>, ErrorBody> {
     let Some(reservation) = store
         .typed_runner_head_for(binding)
         .map_err(option_store_error)?
@@ -188,7 +196,69 @@ fn uncertain_plan(
     Ok(store
         .typed_runner_head_reserved_refresh(binding, reservation.generation)
         .map_err(option_store_error)?
-        .map(|reserved| reserved.plan))
+        .map(|reserved| (reservation.generation, reserved.plan)))
+}
+
+/// The persona, with its options, of a plan change whose answer is outstanding.
+///
+/// A runner fetches a new plan's text before it accepts the plan, and only the
+/// acceptance makes the new persona the active one. Served from the active
+/// persona, that fetch would freeze the old instructions beside the new tools.
+/// The echoed revision only selects this journaled plan; the text comes from the
+/// revision that core stored with it.
+pub(crate) fn reserved_persona(
+    store: &AlfonsoCoreStore,
+    agent: &str,
+    row: &SessionScopeRow,
+    echoed_revision: Option<&str>,
+    echoed_options: Option<&PersonaOptionValues>,
+) -> Result<
+    Option<(
+        prefrontal_core_store::PersonaRevisionWrite,
+        Option<PersonaOptionValues>,
+    )>,
+    ErrorBody,
+> {
+    let Some(echoed) = echoed_revision else {
+        return Ok(None);
+    };
+    let active = store
+        .active_persona_revision(&format!("agent:{agent}"))
+        .map_err(option_store_error)?;
+    if active.as_deref() == Some(echoed) {
+        return Ok(None);
+    }
+    let Some(binding) = scoped_binding(store, agent, row)? else {
+        return Ok(None);
+    };
+    let Some((generation, plan)) = uncertain_change(store, &binding)? else {
+        return Ok(None);
+    };
+    let options = stamp_values(&plan);
+    if stamped_revision(&plan) != Some(echoed) || options.as_ref() != echoed_options {
+        return Ok(None);
+    }
+    Ok(store
+        .reserved_plan_persona(agent, generation)
+        .map_err(option_store_error)?
+        .filter(|persona| persona.source_revision_hash == echoed)
+        .map(|persona| (persona, options)))
+}
+
+/// The agent's binding, if `row` is the scope of the session it names.
+fn scoped_binding(
+    store: &AlfonsoCoreStore,
+    agent: &str,
+    row: &SessionScopeRow,
+) -> Result<Option<RunnerHeadBinding>, ErrorBody> {
+    Ok(store
+        .runner_head_binding(agent)
+        .map_err(option_store_error)?
+        .filter(|binding| {
+            binding.adopted_at_ms.is_some()
+                && row.native_session() == Some(binding.native_session.as_str())
+                && row.harness.as_str() == binding.harness
+        }))
 }
 
 fn option_stamps_differ(left: &Value, right: &Value) -> bool {
@@ -210,15 +280,7 @@ pub(crate) fn reserved_render_options(
     let Some(echoed) = echoed else {
         return Ok(None);
     };
-    let Some(binding) = store
-        .runner_head_binding(agent)
-        .map_err(option_store_error)?
-        .filter(|binding| {
-            binding.adopted_at_ms.is_some()
-                && row.native_session() == Some(binding.native_session.as_str())
-                && row.harness.as_str() == binding.harness
-        })
-    else {
+    let Some(binding) = scoped_binding(store, agent, row)? else {
         return Ok(None);
     };
     let Some(plan) = uncertain_plan(store, &binding)? else {

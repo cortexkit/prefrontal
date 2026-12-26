@@ -88,6 +88,8 @@ pub enum TextSubject {
         model: TextModel,
         selection: Option<HeadSelection>,
         options: Option<PersonaOptionValues>,
+        /// The persona revision that the plan's item names, as echoed by the runner.
+        revision: Option<String>,
     },
     /// A core-launched worker scope: `role`'s text for the worker's task.
     Worker {
@@ -428,6 +430,11 @@ pub fn authorize(fetch: &TextFetch<'_>, item: &SystemTextItem) -> Result<TextSub
                 model,
                 selection: HeadSelection::parse(item.params.get(HEAD_SELECTION_PARAM))?,
                 options,
+                revision: item
+                    .params
+                    .get(OPTIONS_REVISION_PARAM)
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_owned),
             }
         }
         SessionScopeKind::Worker => {

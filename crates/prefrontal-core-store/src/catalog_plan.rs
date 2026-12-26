@@ -106,6 +106,15 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The persona that a journaled plan change brings, while its answer is outstanding.
+    pub fn reserved_plan_persona(
+        &self,
+        agent: &str,
+        generation: i64,
+    ) -> Result<Option<crate::persona_ledger::PersonaRevisionWrite>, CoreStoreError> {
+        self.with_read(|c| Ok(reserved(c, agent, generation)?.and_then(|guard| guard.persona)))
+    }
+
     pub fn mark_catalog_plan_pending(
         &self,
         agent: &str,

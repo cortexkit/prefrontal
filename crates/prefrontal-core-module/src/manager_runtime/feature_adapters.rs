@@ -177,7 +177,33 @@ impl SystemTextSource for crate::manager_runtime::ManagerRuntime {
                 model,
                 selection,
                 options,
+                revision,
             } => {
+                let changing = crate::runner_head_runtime::option_delivery::reserved_persona(
+                    &self.store,
+                    agent_id,
+                    row,
+                    revision.as_deref(),
+                    options.as_ref(),
+                )?;
+                if let Some((persona, options)) = changing {
+                    return crate::runner_head_refresh::rendering_candidate_persona(
+                        agent_id,
+                        persona,
+                        || {
+                            self.head_persona_system_text_from_plan(
+                                agent_id,
+                                row,
+                                model,
+                                composed_tools,
+                                selection.as_ref(),
+                                options.as_ref(),
+                            )
+                        },
+                    )
+                    .map(|(text, source)| ResolvedText { text, source })
+                    .map_err(|error| ErrorBody::new(error.code, error.message));
+                }
                 let reserved =
                     crate::runner_head_runtime::option_delivery::reserved_render_options(
                         &self.store,

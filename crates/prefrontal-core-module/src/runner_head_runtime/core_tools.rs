@@ -227,6 +227,7 @@ impl crate::forwarding_provider::system_text::SystemTextSource for CorePlanText<
             model,
             selection,
             options,
+            ..
         } = subject
         {
             // These options come from core's plan, not from a runner's request.
@@ -467,6 +468,7 @@ mod persona_option_tests {
             },
             selection: None,
             options: Some(captured.values.clone()),
+            revision: None,
         };
         // Keep all other render inputs identical; only options should split the cache.
         let before = runtime.resolve(&subject, &[]).unwrap();

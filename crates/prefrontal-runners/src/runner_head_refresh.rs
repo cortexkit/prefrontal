@@ -1179,6 +1179,15 @@ pub fn candidate_persona(agent: &str) -> Option<prefrontal_core_store::PersonaRe
         .flatten()
 }
 
+/// Run `render` as if the agent's plan already had `revision`, without storing it.
+pub fn rendering_candidate_persona<T>(
+    agent: &str,
+    revision: prefrontal_core_store::PersonaRevisionWrite,
+    render: impl FnOnce() -> T,
+) -> T {
+    CANDIDATE_PERSONA.sync_scope((agent.to_owned(), revision), render)
+}
+
 async fn with_candidate_persona<T>(
     agent: &str,
     plan: Option<&crate::fetch_plan::plan::FetchPlan>,
