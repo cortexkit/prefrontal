@@ -6,11 +6,6 @@
     "crates/prefrontal-core-module/src/harness_controls.rs"
   ],
   "support_vocabulary": ["native", "emulated", "unsupported"],
-  "projects_overview_agent": {
-    "sessionId": "pi-session",
-    "harness": "pi",
-    "route": "pi_plugin"
-  },
   "routes": {
     "opencode_plugin": {
       "abort": { "kind": "native" },

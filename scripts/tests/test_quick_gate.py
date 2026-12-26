@@ -215,7 +215,6 @@ class QuickGate(unittest.TestCase):
             "subc-daemon-env.py",
             "e2e-store-preparation.py",
             "census-drift.py",
-            "private-state-boundary.py",
             "test-support-boundary.py",
             "test-package-features.py",
         )

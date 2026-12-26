@@ -1401,20 +1401,6 @@ pub fn build_proceed_snapshot_text(
     }
 }
 
-/// True when an unsettled execution never delivered anything: the task ended in a
-/// terminal failure and no result was ever snapshotted, so there is nothing to review.
-///
-/// The discriminator is the ABSENCE OF A SNAPSHOTTED RESULT. Two weaker guesses
-/// fail on real rows: the presence of an error is wrong because a worker that ran
-/// and then failed still produced work worth looking at, and the absence of a
-/// session id is wrong because a worker whose harness refuses at BOOT still binds
-/// a session first. One plugin fault produced 25 rows that were all terminal
-/// errors, all session-bound, and all resultless.
-pub fn is_failed_launch(execution: &prefrontal_core_store::UnsettledWorkExecution) -> bool {
-    !execution.has_result
-        && crate::task_lifecycle::state_token::is_unsuccessful_stored_state(&execution.task_state)
-}
-
 /// Names the environment fault in a worker's failure reason, or None when the
 /// failure is worker-specific and the redispatch ladder should run normally.
 ///

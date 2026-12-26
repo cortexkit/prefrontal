@@ -96,12 +96,6 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_System_Time",
 ] }
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = [
-    'cfg(compile_fail_probe_attachments)',
-    'cfg(compile_fail_probe_wake_external_events)',
-] }
-
 [dev-dependencies]
 cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }

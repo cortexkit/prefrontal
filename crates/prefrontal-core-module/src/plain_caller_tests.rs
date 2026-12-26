@@ -22,7 +22,6 @@ const OPEN: &[(&str, &[&str])] = &[
             "agent.resolve",
             "agent.resolve_name",
             "project.resolve",
-            "projects.overview",
         ],
     ),
     (

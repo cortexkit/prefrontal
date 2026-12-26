@@ -4922,7 +4922,6 @@ fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOpera
         op("athena.pause", ManagementOperationKind::Mutate),
         op("athena.resume", ManagementOperationKind::Mutate),
         op("observe.recent_runs", ManagementOperationKind::Query),
-        op("projects.overview", ManagementOperationKind::Query),
     ]
     .into_iter()
     // Keep persona advertisement and dispatch covered by the same registration test.

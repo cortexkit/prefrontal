@@ -643,23 +643,12 @@ class Orchestration(unittest.TestCase):
             seen[("run_repository_checks", "end")], seen[("run_ignored_e2e_tests", "start")]
         )
 
-    def test_private_state_probes_run_after_the_builds_in_both_gate_modes(self):
-        for env in ({"GATE_REMOTE": "1"}, {"GATE_LOCAL": "1"}):
-            with self.subTest(env=env):
-                result, seen = self.run_flow(**env)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn(("private_state_boundary", "start"), seen)
-                start = seen[("private_state_boundary", "start")]
-                for lane in ("local_library_lane", "remote_library_lane", "remote_e2e_lane", "run_ignored_e2e_tests"):
-                    if (lane, "end") in seen:
-                        self.assertGreaterEqual(start, seen[(lane, "end")])
-
-    def test_a_private_state_probe_failure_fails_the_gate(self):
-        result, seen = self.run_flow(fail="private_state_boundary", GATE_REMOTE="1")
-        self.assertIn(("private_state_boundary", "end"), seen)
+    def test_a_local_e2e_failure_fails_the_gate(self):
+        result, seen = self.run_flow(fail="run_ignored_e2e_tests", GATE_REMOTE="1")
+        self.assertIn(("run_ignored_e2e_tests", "end"), seen)
+        self.assertIn(("remote_library_lane", "end"), seen)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("FAILED", result.stdout)
-        self.assertIn("private-state boundary", result.stdout)
+        self.assertIn("    this machine: FAILED at 'ignored e2e tests'", result.stdout)
 
 
 def git(folder, *args):

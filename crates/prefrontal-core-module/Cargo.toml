@@ -138,15 +138,6 @@ tokio = { workspace = true }
 tracing = { workspace = true }
 toml = { version = "1.1.6", default-features = false, features = ["std", "parse", "serde"] }
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = [
-    'cfg(compile_fail_probe_attachments)',
-    'cfg(compile_fail_probe_campaign)',
-    'cfg(compile_fail_probe_consult)',
-    'cfg(compile_fail_probe_spec)',
-    'cfg(compile_fail_probe_wake_external_events)',
-] }
-
 [dev-dependencies]
 prefrontal-base = { path = "../prefrontal-base", features = ["test-support"] }
 prefrontal-campaign = { path = "../prefrontal-campaign", features = ["test-support"] }

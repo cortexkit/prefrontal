@@ -921,33 +921,6 @@ fn ending_a_consult_records_no_release_of_its_seat_sessions() {
     assert_eq!(store.list_runner_session_releases().unwrap(), vec![]);
 }
 
-#[test]
-fn live_consult_counts_group_by_directory_and_exclude_terminal_phases() {
-    let db = TestDb::new("live-counts");
-    let store = db.open();
-    create_in(&store, "c_a1", "/repo/a", 1);
-    create_in(&store, "c_a2", "/repo/a", 2);
-    create_in(&store, "c_b1", "/repo/b", 3);
-    // A terminal (done) consult drops out of the live count for its directory.
-    store
-        .with_conn(|conn| {
-            conn.execute(
-                "UPDATE consult SET phase='done' WHERE consult_id='c_a1'",
-                [],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    let counts: std::collections::BTreeMap<String, i64> = store
-        .live_consult_counts_by_directory()
-        .unwrap()
-        .into_iter()
-        .collect();
-    assert_eq!(counts.get("/repo/a").copied(), Some(1));
-    assert_eq!(counts.get("/repo/b").copied(), Some(1));
-    assert_eq!(counts.len(), 2);
-}
-
 pub(super) fn classify_for_partitioning(store: &AlfonsoCoreStore, consult_id: &str) {
     let requested = json!({
         "schema": 1,

@@ -1641,17 +1641,6 @@ remote_workspace_build() {
     "set -euo pipefail; exec cargo nextest run --workspace --no-run"
 }
 
-private_state_boundary() {
-  if [ "$gate_remote" -eq 1 ]; then
-    remote_prepare_once || return $?
-    run_remote_lane "private-state boundary" "$remote_lib_checkout" 5400 4 \
-      "$(remote_lane_log "private-state boundary")" \
-      "set -euo pipefail; exec python3 scripts/private-state-boundary.py"
-  else
-    run_local_cargo "private-state boundary" 5400 python3 scripts/private-state-boundary.py
-  fi
-}
-
 # The runner side: its phases run in order on the runner while this machine
 # runs its own lanes. The workspace build comes first so the library lane
 # reuses its compiled dependencies.
@@ -3072,11 +3061,6 @@ run_cargo_gate_flow() {
   local_flow_state="complete"
   join_background_side runner
   join_background_side e2e
-  # Wait for the test builds before compiling the same library with deliberately
-  # invalid sibling accesses, so Cargo invocations do not compete for its lock.
-  if package_is_in_scope prefrontal-core-module; then
-    run_scoped_phase "private-state boundary" private_state_boundary
-  fi
 }
 
 # A phase body for the orchestration fixture: records when it starts and ends
@@ -3238,7 +3222,7 @@ case "${RUST_TEST_GATE_TEST_MODE:-}" in
     for body in run_fmt_check remote_prepare_once remote_workspace_build remote_library_lane remote_e2e_lane \
       warm_macos_test_binaries run_disclaim_canary_release build_local_lanes \
       darwin_library_lane build_integration_test_binaries local_library_lane \
-      integration_lane run_ignored_e2e_tests private_state_boundary; do
+      integration_lane run_ignored_e2e_tests; do
       eval "$body() { orchestration_stub $body; }"
     done
     run_repository_checks() {

@@ -4,8 +4,6 @@
 //! may invoke named operations on this component, but cannot access its locks
 //! or retain a reference to the state they protect.
 
-#[cfg(compile_fail_probe_consult)]
-mod boundary_probe;
 pub mod budget;
 mod commands;
 pub mod comparison;

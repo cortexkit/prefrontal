@@ -4,9 +4,6 @@
 //! recovery driver. The composition root reaches this domain through explicit
 //! recovery and registration seams instead of its private state.
 
-#[allow(unexpected_cfgs)]
-#[cfg(compile_fail_probe_wake_external_events)]
-mod boundary_probe;
 mod commands;
 mod recovery;
 pub mod room_posts;

@@ -2410,29 +2410,6 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
-    /// Count non-terminal consults grouped by caller directory. A consult is live
-    /// until its lifecycle phase reaches `done`, `failed`, or `superseded`; the projects overview
-    /// uses these per-directory counts as its `liveConsults` attention signal.
-    pub fn live_consult_counts_by_directory(
-        &self,
-    ) -> Result<Vec<(String, i64)>, ConsultStoreError> {
-        self.with_conn(|conn| {
-            let mut stmt = conn.prepare(
-                "SELECT caller_directory, COUNT(*) AS live_count
-                   FROM consult
-                  WHERE phase NOT IN ('done', 'failed', 'superseded')
-                  GROUP BY caller_directory",
-            )?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
-        .map_err(err)
-    }
-
     pub fn consult_for_controller(
         &self,
         work_item_id: &str,

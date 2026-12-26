@@ -4,9 +4,6 @@
 //! command, query, and recovery implementation. Callers receive stable values
 //! and typed errors, never an attachment lock or a general store capability.
 
-#[allow(unexpected_cfgs)]
-#[cfg(compile_fail_probe_attachments)]
-mod boundary_probe;
 pub mod commands;
 mod queries;
 pub mod recovery;

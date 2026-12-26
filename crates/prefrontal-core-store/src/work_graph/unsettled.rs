@@ -395,8 +395,8 @@ fn owned_executions(
     Ok(owned)
 }
 
-/// The terminal-execution list behind the waiting list, `work show`, the
-/// projects overview and `work.unsettled`. Parameters are numbered in this
+/// The terminal-execution list behind the waiting list, `work show`, and
+/// `work.unsettled`. Parameters are numbered in this
 /// order: item and its optional selected execution, campaign, directory, owner.
 ///
 /// The SQL names `work_item_executions_reviewable_idx` for the executions: with

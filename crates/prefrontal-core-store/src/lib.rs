@@ -393,7 +393,7 @@ pub use observe::ObserveRunRecord;
 /// the filesystem to resolve it.
 pub use peer_messages::{
     retained_origin as canonical_peer_scope, PeerInboxRecipient, PeerResendRecipient,
-    RegistrySessionBinding, COUNT_INBOX_FOR_RECIPIENT_SQL, LIST_INBOX_FOR_RECIPIENT_SQL,
+    COUNT_INBOX_FOR_RECIPIENT_SQL, LIST_INBOX_FOR_RECIPIENT_SQL,
 };
 pub use persona_ledger::{
     ExpectedPersonaActive, PersonaActivationChange, PersonaActivationInput,

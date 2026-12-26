@@ -238,15 +238,6 @@ fn read_recipient_inbox_page(
         .collect()
 }
 
-/// A live registry agent's session residence and the directory hosting it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RegistrySessionBinding {
-    pub name: String,
-    pub harness: String,
-    pub session_id: String,
-    pub directory: String,
-}
-
 /// A registered inbox recipient. The name is only used for unstamped messages
 /// addressed to the recipient's session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -371,26 +362,6 @@ impl RegistrySchema {
 
 pub(crate) fn has_harness_instance_table(conn: &Connection) -> rusqlite::Result<bool> {
     Ok(RegistrySchema::HarnessInstance.object(conn)? == RegistryObject::Table)
-}
-
-fn registry_binding_directory_sql(conn: &Connection) -> rusqlite::Result<String> {
-    let host_leg = if RegistrySchema::HarnessInstance.exists(conn)? {
-        "(SELECT COALESCE(NULLIF(h.session_directory_ref, ''), NULLIF(h.work_directory, ''))
-            FROM harness_instance h WHERE h.session_id = bound.session_id
-             AND COALESCE(NULLIF(h.session_directory_ref, ''), NULLIF(h.work_directory, ''))
-                  IS NOT NULL
-           LIMIT 1)"
-    } else {
-        "NULL"
-    };
-    Ok(format!(
-        "COALESCE(
-           (SELECT n.directory FROM primary_session_evidence n
-             WHERE n.session_id = bound.session_id
-               AND n.directory IS NOT NULL AND n.directory != ''),
-            {host_leg}
-         )"
-    ))
 }
 
 fn first_non_empty_directory(
@@ -1501,57 +1472,6 @@ impl AlfonsoCoreStore {
         // Resolve committed routing facts without waiting for unrelated write transactions.
         self.with_read(|c| directory_for_external_session(c, session_id))
             .map_err(err)
-    }
-
-    /// Every live registry agent with a session residence, and the directory
-    /// that session is hosted in: the primary-session registry, then the host
-    /// session registry. Agents with no known directory are left out. Most
-    /// recently updated agents come first.
-    pub fn registry_session_bindings(
-        &self,
-    ) -> Result<Vec<RegistrySessionBinding>, PeerMessageStoreError> {
-        self.with_conn(|conn| {
-            if !RegistrySchema::Agent.exists(conn)? {
-                return Ok(Vec::new());
-            }
-            let directory = registry_binding_directory_sql(conn)?;
-            let sql = format!(
-                "SELECT name, harness, session_id, {directory} AS directory
-                 FROM (
-                   SELECT a.name, a.residence_harness AS harness, a.project_id,
-                          json_extract(a.residence_address_json, '$.session') AS session_id,
-                          a.updated_at_ms
-                   FROM agent a
-                   WHERE a.terminal_reason IS NULL
-                     AND a.residence_harness IS NOT NULL
-                     AND json_extract(a.residence_address_json, '$.session') IS NOT NULL
-                 ) AS bound
-                 ORDER BY bound.updated_at_ms DESC, bound.session_id"
-            );
-            let mut statement = conn.prepare(&sql)?;
-            let rows = statement
-                .query_map([], |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows
-                .into_iter()
-                .filter_map(|(name, harness, session_id, directory)| {
-                    Some(RegistrySessionBinding {
-                        name,
-                        harness,
-                        session_id,
-                        directory: directory.filter(|directory| !directory.is_empty())?,
-                    })
-                })
-                .collect())
-        })
-        .map_err(err)
     }
 }
 

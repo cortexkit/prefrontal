@@ -11,7 +11,6 @@ crates/prefrontal-core-module/src/main.rs resolve_storage_descriptor_with 1
 crates/prefrontal-core-module/src/startup.rs prepare_startup 1
 crates/prefrontal-core-module/src/startup.rs initialize 1
 crates/prefrontal-core-module/src/main.rs handle_gather_execute 1
-crates/prefrontal-core-module/src/manager_runtime.rs is_non_project_temp_dir 1
 crates/prefrontal-ground/src/worktree.rs verify_git_effect 1
 # Knowhow evaluation refuses to run against a live store, including one under the OS temp directory.
 crates/prefrontal-ground/src/knowhow/ranking/evaluation.rs managed_live_dirs 1

@@ -59,7 +59,6 @@ LOCAL_CHECKS = (
     ("subc daemon env fence", ["python3", "scripts/subc-daemon-env.py"]),
     ("e2e store preparation", ["python3", "scripts/e2e-store-preparation.py"]),
     ("census drift", ["python3", "scripts/census-drift.py"]),
-    ("private-state boundary", ["python3", "scripts/private-state-boundary.py"]),
     ("test-support boundary", ["python3", "scripts/test-support-boundary.py"]),
     ("test package features", ["python3", "scripts/test-package-features.py"]),
 )

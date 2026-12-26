@@ -4355,7 +4355,6 @@ mod tests {
         )
         .unwrap();
         s.list_rooms_for_user(None).unwrap();
-        s.registry_session_bindings().unwrap();
         s.peer_directory_for_session("reader-session").unwrap();
         s.latest_project_identity_for_origin("/fixture/project")
             .unwrap();

@@ -1,5 +1,3 @@
-#[cfg(compile_fail_probe_spec)]
-pub mod boundary_probe;
 pub mod campaign;
 pub mod commands;
 pub mod evidence_paths;

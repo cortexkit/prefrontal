@@ -15,8 +15,8 @@ use crate::manager_runtime::work_delivery_items::{
     build_provider_consent_notice_text, build_result_text, build_worker_prompt_payload,
     build_worker_steer_payload, campaign_prompt_with_addendum, context_ceiling_notice,
     finish_broca_fresh_session_first_send, format_notice_time, initial_prompt_payload,
-    is_failed_launch, is_veto_window_elapsed, parent_context_from_params, slot_prompt,
-    startup_steer_records, BindOutcome, HostStatusProbe, PromptGuard, QueuedTask,
+    is_veto_window_elapsed, parent_context_from_params, slot_prompt, startup_steer_records,
+    BindOutcome, HostStatusProbe, PromptGuard, QueuedTask,
 };
 use crate::manager_runtime::work_launch_items::{
     RunPromptLanding, ASK_OWNER_LEASE_TTL_MS, ASK_OWNER_REVIVAL_GRACE_MS,
@@ -46741,52 +46741,6 @@ async fn rehydrate_preserves_completing_without_resurrecting_to_running() {
     assert!(
         !rt.work.candidacy.lock().unwrap().contains_key("ses_child"),
         "no candidacy for a completing row"
-    );
-}
-
-#[test]
-fn a_launch_that_delivered_nothing_is_not_review_debt() {
-    // A worker that dies at boot must not count as delivered work awaiting
-    // review: an operator routing work by that number would be told "they have
-    // review debt" when the truth is "their launches died".
-    //
-    // A session binding doesn't tell the two apart, because a harness that
-    // refuses at boot binds its session first. Only the absence of a
-    // snapshotted result separates the classes.
-    let execution = |state: &str, has_result: bool| prefrontal_core_store::UnsettledWorkExecution {
-        work_item_id: "wi_1".to_string(),
-        background_task_id: "bg_1".to_string(),
-        task_state: state.to_string(),
-        session_id: Some("ses_1".to_string()),
-        completed_at: Some(1),
-        finalized_at: None,
-        terminal_at: 1,
-        work_item_created_at: 0,
-        terminal_reason: None,
-        worktree_json: None,
-        has_result,
-        latest_result_text: None,
-        declaration_count: i64::from(has_result),
-        settlement_generation: Some(1),
-        follow_up_failure: None,
-    };
-
-    assert!(
-        is_failed_launch(&execution("error", false)),
-        "a terminal failure that never snapshotted a result delivered nothing"
-    );
-    assert!(
-        !is_failed_launch(&execution("error", true)),
-        "a worker that produced a result and then failed is still review debt"
-    );
-    assert!(
-        !is_failed_launch(&execution("completed", false)),
-        "only terminal-FAILURE states can be failed launches: a completed row \
-             with no result is a different anomaly and must not be hidden here"
-    );
-    assert!(
-        !is_failed_launch(&execution("completed", true)),
-        "the ordinary delivered case stays review debt"
     );
 }
 

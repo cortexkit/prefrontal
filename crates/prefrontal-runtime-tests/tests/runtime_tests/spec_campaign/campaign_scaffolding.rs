@@ -49422,30 +49422,6 @@ mod athena_v2_driver_tests {
     }
 
     #[test]
-    fn worker_worktrees_are_not_projects() {
-        // A registered session inside a worker checkout does not make it a project.
-        for worktree in [
-            "/Users/example/data/cortexkit/alfonso/worktrees/project/pool-59",
-            "/Users/example/data/cortexkit/alfonso/worktrees/project/bg_000000a1",
-            "/Users/example/data/cortexkit/alfonso/worktrees/other/bg_dispatch_000000a1b2c3d4e5f6000001",
-        ] {
-            assert!(
-                ManagerRuntime::is_worker_worktree_dir(worktree),
-                "{worktree} is a checkout of a project, not a project"
-            );
-        }
-        for project in [
-            "/Users/example/projects/alfonso",
-            "/Users/example/projects/cerebellum",
-        ] {
-            assert!(
-                !ManagerRuntime::is_worker_worktree_dir(project),
-                "{project} is a real project root"
-            );
-        }
-    }
-
-    #[test]
     fn environment_faults_are_named_and_worker_failures_are_not() {
         // A Magic Context schema fence stops a worker before it reads a single
         // instruction.
