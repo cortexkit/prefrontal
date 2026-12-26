@@ -229,7 +229,13 @@ pub(super) struct ProgramReply {
 #[derive(Debug)]
 pub(super) enum AttachmentBody {
     Text,
-    Image { mime: String, bytes: Vec<u8> },
+    /// `tool-result/v1` refuses a picture without its size, and with it the whole reply.
+    Image {
+        mime: String,
+        bytes: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
 }
 
 impl ProgramReply {

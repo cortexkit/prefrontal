@@ -217,6 +217,10 @@ fn image_part(result: &Value) -> &Value {
     assert_eq!(result["content"].as_array().unwrap().len(), 2);
     assert_eq!(result["content"][1]["type"], "image");
     assert!(result["structuredContent"].is_null());
+    // The runner drops a reply that isn't valid, so the head would see nothing.
+    let reply: cortexkit_role_tool_provider::result::ToolResult =
+        serde_json::from_value(result.clone()).unwrap();
+    cortexkit_role_tool_provider::result::validate(&reply).unwrap();
     &result["content"][1]
 }
 
@@ -252,6 +256,7 @@ async fn attachment_png_is_a_content_block_and_large_pngs_are_shown_smaller() {
         );
         assert_eq!(image["mimeType"], "image/png");
         assert_eq!(image["data"], STANDARD.encode(&original));
+        assert_eq!(json!([image["width"], image["height"]]), json!([2200, 1]));
     }
     let mut pattern = 42u32;
     let rgb: Vec<_> = (0..1200 * 1100 * 3)

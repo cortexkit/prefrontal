@@ -66,6 +66,8 @@ fn render(record: &ArtifactRecord, args: &Value) -> Result<ProgramReply, ErrorBo
                 AttachmentBody::Image {
                     mime: encoded.mime,
                     bytes: encoded.bytes,
+                    width: encoded.width,
+                    height: encoded.height,
                 },
             )
         }
@@ -85,7 +87,21 @@ fn render(record: &ArtifactRecord, args: &Value) -> Result<ProgramReply, ErrorBo
             {
                 return Err(bad_picture());
             }
-            (header, AttachmentBody::Image { mime: media, bytes })
+            // A GIF's width and height follow its six-byte signature.
+            let side = |at: usize| {
+                let bytes = bytes.get(at..at + 2)?.try_into().ok()?;
+                Some(u32::from(u16::from_le_bytes(bytes))).filter(|side| *side > 0)
+            };
+            let (width, height) = side(6).zip(side(8)).ok_or_else(bad_picture)?;
+            (
+                header,
+                AttachmentBody::Image {
+                    mime: media,
+                    bytes,
+                    width,
+                    height,
+                },
+            )
         }
         _ if artifacts_v2::is_text_media_type(&media) => (
             text_page(record, size, format!("{header}\n"), args)?,

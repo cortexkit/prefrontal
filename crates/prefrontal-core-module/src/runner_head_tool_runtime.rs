@@ -585,11 +585,19 @@ fn reply(outcome: Result<ProgramReply, ErrorBody>) -> HandlerOutcome {
         Ok(reply) if reply.attachment.is_some() => {
             let mut result =
                 prefrontal_core_module::tool_result_pages::result(reply.text, None, None);
-            if let Some(AttachmentBody::Image { mime, bytes }) = reply.attachment {
+            if let Some(AttachmentBody::Image {
+                mime,
+                bytes,
+                width,
+                height,
+            }) = reply.attachment
+            {
                 result["content"].as_array_mut().unwrap().push(json!({
                     "type": "image",
                     "mimeType": mime,
                     "data": base64::engine::general_purpose::STANDARD.encode(bytes),
+                    "width": width,
+                    "height": height,
                 }));
             }
             program_result(json_response(result))
