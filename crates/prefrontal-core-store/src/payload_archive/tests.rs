@@ -703,7 +703,7 @@ fn archive_connections_enable_fullfsync_and_index_preparation_is_explicit() {
         .with_read(|c| {
             assert!(c.query_row("SELECT indexes_prepared_at_ms>0 AND index_preparation_duration_ms>=index_preparation_writer_hold_ms AND index_preparation_writer_hold_ms>=0 FROM payload_archive_state WHERE singleton=1", [], |r| r.get::<_,bool>(0))?);
             let archive = open_archive(c, true)?;
-            for pragma in ["fullfsync", "checkpoint_fullfsync"] {
+            for pragma in ["fullfsync", "checkpoint_fullfsync", "secure_delete"] {
                 assert!(archive.pragma_query_value(None, pragma, |r| r.get::<_, bool>(0))?);
             }
             Ok(())

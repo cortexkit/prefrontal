@@ -254,6 +254,7 @@ fn open_archive(live: &Connection, writable: bool) -> rusqlite::Result<Connectio
     archive.pragma_update(None, "checkpoint_fullfsync", true)?;
     if writable {
         archive.pragma_update(None, "journal_mode", "WAL")?;
+        crate::overwrite_deleted::enable(&archive)?;
         if !crate::test_stores_skip_flushes() {
             archive.pragma_update(None, "synchronous", "FULL")?;
         }

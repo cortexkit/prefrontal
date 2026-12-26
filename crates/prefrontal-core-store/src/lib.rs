@@ -130,6 +130,7 @@ mod manager;
 pub mod module_hook_permission;
 mod observe;
 pub mod open_obstacle;
+mod overwrite_deleted;
 mod ownership;
 mod root_approval;
 mod sql_int;
@@ -1569,6 +1570,9 @@ impl AlfonsoCoreStore {
             .map_err(|e| CoreStoreError::new(e.to_string()))?;
         let archive_keeper = store
             .with_conn(payload_archive::initialize)
+            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+        store
+            .with_conn(|conn| overwrite_deleted::enable(conn))
             .map_err(|e| CoreStoreError::new(e.to_string()))?;
         let mut core = Self::from_connection(CoreConnection::ReadWrite(store), identity_cut);
         core.with_conn(|conn| attribution::install_open_id(conn, core.change_feed.incarnation()))?;
