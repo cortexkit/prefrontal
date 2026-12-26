@@ -717,7 +717,7 @@ pub(super) fn authorized_attachment_artifact(
 
 /// An authenticated operator may read an associated file on an ask visible to them.
 /// Agents still pass the artifact caller and ownership gates.
-fn attachment_artifact_for_read(
+pub(super) fn attachment_artifact_for_read(
     id: &str,
     artifact_id: &str,
     operator_authenticated: bool,

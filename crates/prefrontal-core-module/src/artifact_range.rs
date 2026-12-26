@@ -141,6 +141,8 @@ fn resolve(
             message: "This caller reads artifacts by artifactId only; ask attachments by requestID aren't open to it.".into(),
             retry_after_ms: None, });
         }
+        // The person may read the files of a question that went to another Fonso, too. No app
+        // was ever told `null` here, so unlike `ask.get` this needs no `with_recipient`.
         let operator = operator_app_authority::operator_route(caller_route);
         if request.artifact_id.is_none() {
             let index = request
@@ -150,7 +152,7 @@ fn resolve(
                 .ask_attachment_content(id, index)
                 .map_err(|error| super::store_err(error.to_string()))?
             {
-                ask::authorize_inline_attachment(id, operator, false, Some(&route), store)?;
+                ask::authorize_inline_attachment(id, operator, true, Some(&route), store)?;
                 let bytes = base64::engine::general_purpose::STANDARD
                     .decode(&attachment.content_b64)
                     .map_err(|error| super::store_err(error.to_string()))?;
@@ -159,7 +161,7 @@ fn resolve(
         }
         let artifact_id =
             ask::attachment_artifact_id(id, request.artifact_id.as_deref(), request.index, store)?;
-        ask::authorized_attachment_artifact(id, &artifact_id, operator, Some(&route), store)?.0
+        ask::attachment_artifact_for_read(id, &artifact_id, operator, true, Some(&route), store)?.0
     } else {
         if request.index.is_some() {
             return Err(invalid("index requires requestID"));

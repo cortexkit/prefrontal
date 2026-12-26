@@ -175,10 +175,16 @@ pub fn posted(room: &str, message: &str) -> String {
     format!("Posted in {room} as {message}.")
 }
 
+/// A platform rate limit stopped this post.
+pub fn post_retry_at(when: &str) -> String {
+    format!("The platform is rate limiting posts, so nothing was posted. Post again after {when}.")
+}
+
 /// Chat Bots refused the operation.
 pub fn refused(code: &str, message: &str) -> String {
     match code {
         "not_owner" => "That room belongs to another Fonso's bot, so nothing was sent.".into(),
+        "rate_limited" => message.into(),
         "message_deleted" => "The message you replied to was deleted, so nothing was posted. Post without reply_to, or reply to another message.".into(),
         _ => format!("Chat Bots refused this ({code}): {message}"),
     }

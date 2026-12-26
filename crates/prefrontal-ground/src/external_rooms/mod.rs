@@ -184,6 +184,15 @@ pub fn decode_reply(request: &Value, bytes: &[u8]) -> Result<Value, CallFailure>
             code: error["code"].as_str().unwrap_or("refused").to_owned(),
             message: error["message"].as_str().unwrap_or_default().to_owned(),
         }),
+        None if request["kind"] == "chat.room.post" && reply["retry_at_ms"].is_i64() => {
+            // The platform's limit was reached before anything was posted.
+            Err(CallFailure::Refused {
+                code: "rate_limited".into(),
+                message: text::post_retry_at(&render::iso(
+                    reply["retry_at_ms"].as_i64().unwrap_or_default(),
+                )),
+            })
+        }
         None => {
             let valid = match request["kind"].as_str() {
                 Some("chat.room.post") => request["room"]
@@ -242,6 +251,20 @@ mod reply_tests {
             }
         }
         assert_eq!((posts, refusals), (4, 2));
+    }
+
+    #[test]
+    fn a_post_that_must_wait_says_when_and_that_nothing_went_out() {
+        let request = post_request("agent", "ext:wernicke:one", "test", None, "call-1");
+        let failure =
+            decode_reply(&request, br#"{"retry_at_ms":1797000030000}"#).expect_err("not posted");
+        assert_eq!(
+            render::failure(&failure),
+            format!(
+                "The platform is rate limiting posts, so nothing was posted. Post again after {}.",
+                render::iso(1_797_000_030_000)
+            )
+        );
     }
 
     #[test]

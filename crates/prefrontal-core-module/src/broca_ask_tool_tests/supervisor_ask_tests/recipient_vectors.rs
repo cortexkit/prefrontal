@@ -232,6 +232,13 @@ async fn assert_attachment_reads(rig: &Rig, module: &mut ModuleHarness, phone: R
     params["with_recipient"] = json!(true);
     let file = wire(module, phone, "ask.attachment_content", &params).await;
     assert_eq!(file["result"]["contentB64"], "b2s=", "{file}");
+    for named in [
+        json!({"requestID":ATTACHED,"index":0}),
+        json!({"requestID":ATTACHED,"artifactId":artifact}),
+    ] {
+        let stat = wire(module, phone, "artifact.stat", &named).await;
+        assert_eq!(stat["result"]["size"], 2, "{named}: {stat}");
+    }
     params["requestID"] = json!(ASK);
     let foreign = wire(module, phone, "ask.attachment_content", &params).await;
     assert_eq!(foreign["code"], "invalid_request", "{foreign}");
