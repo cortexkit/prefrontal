@@ -254,6 +254,32 @@ async fn quiet_hours_hold_reminders_about_overdue_questions_until_they_end() {
 
 #[tokio::test]
 async fn a_reminder_waits_until_the_settings_of_its_project_are_known() {
+    use crate::core_config::applied::fixtures;
+    reminder_waits_for_project_settings(|settings| {
+        settings.publish(fixtures::view(None, Some(("p", json!({})))));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_refused_settings_file_does_not_hold_the_reminders_of_its_project() {
+    use crate::core_config::applied::SettingsRefusal;
+    reminder_waits_for_project_settings(|settings| {
+        let refusal = SettingsRefusal {
+            code: "invalid".into(),
+            reason: "not JSON".into(),
+            at_ms: 1,
+        };
+        settings.note_project_unavailable("p", Some(refusal));
+    })
+    .await;
+}
+
+/// A question of project `p` is overdue while nothing is known of the project's
+/// settings. `answer_settings` is what the service then says about them.
+async fn reminder_waits_for_project_settings(
+    answer_settings: impl FnOnce(&crate::core_config::applied::AppliedSettings),
+) {
     use crate::core_config::applied::{fixtures, process_settings};
     use crate::projects_consumer::{
         ProjectResolveVia, ProjectStampOutcome, SharedProjectsConsumer,
@@ -337,7 +363,7 @@ async fn a_reminder_waits_until_the_settings_of_its_project_are_known() {
     assert_eq!(pass(182).await, 0, "the project's settings haven't arrived");
     assert!(rig.transport.take().is_empty());
 
-    settings.publish(fixtures::view(None, Some(("p", json!({})))));
+    answer_settings(settings);
     assert_eq!(pass(183).await, 1);
     assert_eq!(rig.transport.take().len(), 1);
     assert_eq!(pass(184).await, 0);
