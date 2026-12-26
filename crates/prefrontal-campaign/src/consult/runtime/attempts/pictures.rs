@@ -9,13 +9,12 @@ use prefrontal_core::evidence::types::ImageIncludeEvidence;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::consult::evidence_images::frozen_picture_mime;
+use crate::consult::evidence_images::{
+    can_be_shown, frozen_picture_mime, frozen_pictures, MAX_SHOWN_PICTURES,
+};
 
 use super::*;
 
-const MAX_PICTURES: usize = 8;
-// BROCA admits at most 32 MiB per image, even though its upload store accepts 64 MiB.
-const MAX_PICTURE_BYTES: u64 = 32 * 1024 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
 
 /// Kept on the attempt before opening a chat or creating any staging entries.
@@ -88,12 +87,10 @@ fn eligible_pictures(
     pictures
         .iter()
         .filter_map(|image| {
-            if image.bytes == 0 || image.bytes > MAX_PICTURE_BYTES {
-                return None;
-            }
-            Some((image, frozen_picture_mime(image)?))
+            let mime = frozen_picture_mime(image);
+            can_be_shown(image.bytes, mime).then_some((image, mime?))
         })
-        .take(MAX_PICTURES)
+        .take(MAX_SHOWN_PICTURES)
 }
 
 fn checked_bytes(image: &ImageIncludeEvidence) -> Result<Vec<u8>, LlmRunnerConsumerError> {
@@ -235,7 +232,9 @@ impl CampaignService {
         let unscoped_fallback = picture_seat && !repository_session::required(attempt);
         let can_adopt = consumer.adopt_open_advertised().await;
         if !can_adopt && !unscoped_fallback {
-            if recorded.is_some() || picture_seat {
+            // A retry can move a picture seat to a runner that takes no pictures. It has
+            // staged nothing there yet, so its text says that they aren't attached.
+            if recorded.is_some() {
                 return Err(picture_error(
                     "the adopted session's runner no longer declares adopt_open",
                 ));
@@ -248,20 +247,12 @@ impl CampaignService {
             }
         }
         let store = ports.store();
-        let pictures = store
-            .list_consult_evidence(&attempt.consult_id, Some(attempt.input_evidence_watermark))
-            .map_err(picture_error)?
-            .iter()
-            .filter(|record| record.kind == "image_include")
-            .map(evidence_record_to_unit)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(picture_error)?
-            .into_iter()
-            .filter_map(|unit| match unit.payload {
-                EvidencePayload::ImageInclude(image) => Some(image),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
+        let pictures = frozen_pictures(
+            store.as_ref(),
+            &attempt.consult_id,
+            attempt.input_evidence_watermark,
+        )
+        .map_err(|error| picture_error(error.message))?;
         if pictures.is_empty() {
             return Ok(None);
         }
@@ -545,7 +536,7 @@ mod tests {
         let gif = image("not-a-gif.png", b"GIF89a");
         let mut too_big = png.clone();
         too_big.path = "large.png".into();
-        too_big.bytes = MAX_PICTURE_BYTES + 1;
+        too_big.bytes = crate::consult::evidence_images::MAX_SHOWN_PICTURE_BYTES + 1;
         let images = [png, gif, too_big];
         assert_eq!(
             eligible_pictures(&images)

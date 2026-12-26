@@ -46,14 +46,17 @@ pub(super) fn checked_runner_error(
     daemon_refusal: bool,
     error: StageError,
 ) -> StageError {
-    if !daemon_refusal {
-        return error;
-    }
-    if consumer
-        .runner_outage()
-        .is_some_and(|outage| outage.is_gone())
+    // A lost connection carries no verdict of its own, but the daemon may already have
+    // said that this runner is gone. Waiting for it would then never end.
+    let away = daemon_refusal || (error.runner_interruption() && !error.run_lost());
+    if away
+        && consumer
+            .runner_outage()
+            .is_some_and(|outage| outage.is_gone())
     {
         runner_gone()
+    } else if !daemon_refusal {
+        error
     } else {
         runner_admission_unavailable("The runner is restarting or draining. Prefrontal keeps this reader waiting while the daemon says the runner will come back.")
     }

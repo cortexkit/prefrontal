@@ -67,7 +67,6 @@ pub async fn compose_session_until(
     }
     let workers_compaction = kind == SessionKind::Worker
         && role == "mason"
-        && catalog_role.is_none()
         && allow_compaction
         && worker_compaction(files, &root).map_err(|error| MasonPlanUnavailable::Failed {
             cause: format!("worker_compaction_config_unavailable: {error:?}"),
@@ -206,6 +205,22 @@ pub async fn compose_session_until(
                 "the tool lists for the catalog mason role didn't arrive before the launch deadline"
                     .into(),
         })??;
+        if workers_compaction {
+            let runner = consumer.runner_name();
+            spec = crate::heap_future::heap_future(|| {
+                crate::fetch_plan::catalog_compaction::add(
+                    &preflighter,
+                    &modules,
+                    &runner,
+                    cwd,
+                    refresh,
+                    deadline,
+                    &spec,
+                )
+            })
+            .await
+            .map_err(MasonPlanUnavailable::from)?;
+        }
         crate::heap_future::heap_future(|| {
             crate::fetch_plan::production::add_catalog_worker_hooks(
                 &preflighter,

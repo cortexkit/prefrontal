@@ -468,26 +468,110 @@ fn runner_unavailable(cause: &str) -> StageError {
     }
 }
 
-/// A route whose runner never comes back used to keep the task reopening the same
-/// session every 16 s, with no bound, so the request never answered. The slot now
-/// reopens for its 30-minute runner budget, each reopen a new attempt, then asks
-/// routing once for another route. Routing offers only another route on the same
-/// runner, which would fail the same way, so the task fails with
-/// `runner_unavailable` and that pick is settled unused.
+fn run_missing() -> StageError {
+    StageError {
+        detail: None,
+        code: "run_missing".into(),
+        message: "the runner has no record of the run".into(),
+        transient: None,
+    }
+}
+
+/// A slot asks its absent runner again for as long as the daemon doesn't call it
+/// gone. No clock ends the wait, and routing isn't asked for another route.
 #[tokio::test(start_paused = true)]
-async fn a_runner_that_never_comes_back_ends_the_task_after_its_budget() {
+async fn an_absent_runner_is_waited_for_until_the_daemon_says_it_is_gone() {
     let mut scripts = RouteScripts::new(vec![]);
-    Arc::get_mut(&mut scripts).unwrap().open_error = Some(runner_unavailable(
-        "the route's runner module is not connected",
-    ));
+    let backend = Arc::get_mut(&mut scripts).unwrap();
+    backend.open_errors = Mutex::new(VecDeque::from(vec![
+        runner_unavailable(
+            "the route's runner module is not connected"
+        );
+        300
+    ]));
+    backend.open_error = Some(StageError {
+        detail: None,
+        code: "runner_gone".into(),
+        message: "the daemon reports the runner as gone".into(),
+        transient: None,
+    });
+    let started = tokio::time::Instant::now();
+    let result = explore(&Handle(scripts.clone())).await;
+    assert!(
+        result.text.starts_with("Failed (runner_gone):"),
+        "{}",
+        result.text
+    );
+    assert!(started.elapsed() > 2 * crate::sidekick::lanes::retry::LOST_RUN_BUDGET);
+    assert_eq!(*scripts.selections.lock().unwrap(), [Vec::<String>::new()]);
+    assert_eq!(
+        *scripts.settled.lock().unwrap(),
+        [("a".into(), "not_reached")]
+    );
+    let attempts = scripts.attempt_ids.lock().unwrap().clone();
+    assert_eq!(attempts.len(), 301);
+    assert!(
+        attempts.windows(2).all(|pair| pair[1] == pair[0] + 1),
+        "each reopen is a new attempt"
+    );
+}
+
+/// The time the runner is away doesn't count against the runs it loses while it
+/// serves, so a second lost run after a long absence is still sent again.
+#[tokio::test(start_paused = true)]
+async fn an_absence_does_not_spend_the_lost_run_budget() {
+    let mut turns = vec![Err(run_missing())];
+    turns.extend(vec![
+        Err(runner_unavailable("Sample runner restarting"));
+        300
+    ]);
+    turns.extend([Err(run_missing()), submitted("answered after the absence")]);
+    let scripts = RouteScripts::new(vec![("a", turns)]);
+    let started = tokio::time::Instant::now();
+    let result = explore(&Handle(scripts.clone())).await;
+    assert!(result.answered, "{}", result.text);
+    assert_eq!(result.text, "answered after the absence");
+    assert!(started.elapsed() > 2 * crate::sidekick::lanes::retry::LOST_RUN_BUDGET);
+    assert_eq!(*scripts.selections.lock().unwrap(), [Vec::<String>::new()]);
+}
+
+/// When routing's failover pick runs on another runner, the slot continues there.
+#[tokio::test(start_paused = true)]
+async fn a_slot_fails_over_once_to_a_route_on_another_runner() {
+    let mut scripts = RouteScripts::new(vec![
+        ("a", vec![Err(run_missing()); 20_000]),
+        ("b", vec![submitted("answered elsewhere")]),
+    ]);
+    let backend = Arc::get_mut(&mut scripts).unwrap();
+    backend.runners = HashMap::from([("b".into(), "another-runner".into())]);
+    let started = tokio::time::Instant::now();
+    let result = explore(&Handle(scripts.clone())).await;
+    assert!(result.answered, "{}", result.text);
+    assert_eq!(result.text, "answered elsewhere");
+    assert_eq!(
+        started.elapsed(),
+        crate::sidekick::lanes::retry::LOST_RUN_BUDGET
+    );
+    assert_eq!(
+        *scripts.settled.lock().unwrap(),
+        [("a".into(), "not_reached"), ("b".into(), "answered")]
+    );
+}
+
+/// Sessions open but every send loses its run. Each send can cost a run, so the
+/// rounds stop at the budget. Routing's one failover pick is on the same runner and
+/// is settled unused. The report keeps only the first entries of its route uses and
+/// failures, counting the rest.
+#[tokio::test(start_paused = true)]
+async fn sends_that_always_lose_their_run_end_the_task_after_its_budget() {
+    let scripts = RouteScripts::new(vec![("a", vec![Err(run_missing()); 20_000])]);
     let started = tokio::time::Instant::now();
     let result = tokio::time::timeout(
         Duration::from_secs(24 * 3600),
         explore(&Handle(scripts.clone())),
     )
     .await
-    .expect("the task ends within its runner budget");
-    assert!(!result.answered);
+    .expect("the task ends within its lost-run budget");
     assert!(
         result.text.starts_with("Failed (runner_unavailable):"),
         "{}",
@@ -495,7 +579,7 @@ async fn a_runner_that_never_comes_back_ends_the_task_after_its_budget() {
     );
     assert_eq!(
         started.elapsed(),
-        crate::sidekick::lanes::retry::RUNNER_INTERRUPTION_BUDGET
+        crate::sidekick::lanes::retry::LOST_RUN_BUDGET
     );
     assert_eq!(
         scripts.selections.lock().unwrap().len(),
@@ -505,67 +589,6 @@ async fn a_runner_that_never_comes_back_ends_the_task_after_its_budget() {
     assert_eq!(
         *scripts.settled.lock().unwrap(),
         [("a".into(), "not_reached"), ("b".into(), "not_reached")]
-    );
-    let attempts = scripts.attempt_ids.lock().unwrap().clone();
-    assert!(attempts.len() > 100, "{} reopens", attempts.len());
-    assert!(
-        attempts.windows(2).all(|pair| pair[1] == pair[0] + 1),
-        "each reopen is a new attempt"
-    );
-}
-
-/// When routing's failover pick runs on another runner, the slot continues there.
-#[tokio::test(start_paused = true)]
-async fn a_slot_fails_over_once_to_a_route_on_another_runner() {
-    let mut scripts = RouteScripts::new(vec![("b", vec![submitted("answered elsewhere")])]);
-    let backend = Arc::get_mut(&mut scripts).unwrap();
-    backend.unreachable = vec!["a".into()];
-    backend.runners = HashMap::from([("b".into(), "another-runner".into())]);
-    let started = tokio::time::Instant::now();
-    let result = explore(&Handle(scripts.clone())).await;
-    assert!(result.answered, "{}", result.text);
-    assert_eq!(result.text, "answered elsewhere");
-    assert_eq!(
-        started.elapsed(),
-        crate::sidekick::lanes::retry::RUNNER_INTERRUPTION_BUDGET
-    );
-    assert_eq!(
-        *scripts.settled.lock().unwrap(),
-        [("a".into(), "not_reached"), ("b".into(), "answered")]
-    );
-}
-
-/// The same bound holds when sessions open but every send loses its run. Each
-/// round used to open a new session and send again forever. Now the rounds stop at
-/// the budget, and the report keeps only the first entries of its route uses and
-/// failures, counting the rest.
-#[tokio::test(start_paused = true)]
-async fn sends_that_always_lose_their_run_end_the_task_after_its_budget() {
-    let turns = vec![
-        Err(StageError {
-            detail: None,
-            code: "run_missing".into(),
-            message: "the runner has no record of the run".into(),
-            transient: None,
-        });
-        20_000
-    ];
-    let scripts = RouteScripts::new(vec![("a", turns)]);
-    let started = tokio::time::Instant::now();
-    let result = tokio::time::timeout(
-        Duration::from_secs(24 * 3600),
-        explore(&Handle(scripts.clone())),
-    )
-    .await
-    .expect("the task ends within its runner budget");
-    assert!(
-        result.text.starts_with("Failed (runner_unavailable):"),
-        "{}",
-        result.text
-    );
-    assert_eq!(
-        started.elapsed(),
-        crate::sidekick::lanes::retry::RUNNER_INTERRUPTION_BUDGET
     );
     assert!(scripts.opened().len() > 100);
     assert_eq!(result.report.routes.len(), REPORT_ENTRY_LIMIT);

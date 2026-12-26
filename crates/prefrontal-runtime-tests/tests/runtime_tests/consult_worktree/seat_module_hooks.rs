@@ -12,12 +12,13 @@ use prefrontal_core::consult::{
 use serde_json::{json, Value};
 use std::sync::Arc;
 
-type Broca = Arc<crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::ScriptedBroca>;
+pub(super) type Broca =
+    Arc<crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::ScriptedBroca>;
 
 const SYSTEM: &str = "The seat's role text\nwith unchanged bytes";
 
 /// One prepared attempt of a seat whose only tools are core's.
-fn seat(
+pub(super) fn seat(
     kind: ConsultKind,
     phase: ConsultPhase,
     subject: &str,
@@ -82,18 +83,21 @@ fn seat(
     (rt, attempt, broca)
 }
 
-fn reread(rt: &ManagerRuntime, attempt: &str) -> LlmAttemptRecord {
+pub(super) fn reread(rt: &ManagerRuntime, attempt: &str) -> LlmAttemptRecord {
     rt.store.get_llm_attempt(attempt).unwrap().unwrap()
 }
 
-async fn drive(rt: &Arc<ManagerRuntime>, attempt: &LlmAttemptRecord) -> LlmAttemptRecord {
+pub(super) async fn drive(
+    rt: &Arc<ManagerRuntime>,
+    attempt: &LlmAttemptRecord,
+) -> LlmAttemptRecord {
     rt.campaign
         .drive_due_consult_attempt(rt.owned_campaign_ports(), attempt, attempt.next_action_at)
         .await;
     reread(rt, &attempt.attempt_id)
 }
 
-fn sends(broca: &Broca) -> Vec<Value> {
+pub(super) fn sends(broca: &Broca) -> Vec<Value> {
     broca
         .calls
         .lock()

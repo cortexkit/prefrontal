@@ -1512,9 +1512,9 @@ fn check_allowed(spec: &PlanSpec, modules: &[Value], module: &str) -> Result<(),
     Err(ComposeError::RequiredCapabilityUnserved(unserved))
 }
 
-/// Add the hooks that a catalog role's worker inherits from its Fonso, and those
-/// of the modules that the person allowed. Its plan holds no other step
-/// transforms.
+/// Add the hooks that a catalog role's worker inherits from its Fonso, those of the
+/// modules that the person allowed, and those of the module that compacts its chat.
+/// Its plan holds no other step transforms.
 pub(crate) async fn add_catalog_worker_hooks<P: PreflightPort>(
     preflighter: &Preflighter<P>,
     modules: &[Value],
@@ -1529,17 +1529,29 @@ pub(crate) async fn add_catalog_worker_hooks<P: PreflightPort>(
         .foreign()
         .map(|(module, _)| module)
         .collect();
-    if tags.is_empty() && foreign.is_empty() {
+    let compactor = spec
+        .compaction_item
+        .as_ref()
+        .map(|item| item.provider.clone());
+    if tags.is_empty() && foreign.is_empty() && compactor.is_none() {
         return Ok(());
     }
+    // As in a built-in worker's plan, a new session waits for the hooks of the
+    // module that compacts it.
+    let awaited: std::collections::BTreeSet<_> = compactor
+        .iter()
+        .filter(|_| preflighter.require_complete_fetches)
+        .cloned()
+        .collect();
     let providers: Vec<_> = modules
         .iter()
         .filter(|entry| {
             let module = entry["module_id"].as_str();
-            module.is_some_and(|module| foreign.contains(module))
-                || tags.iter().any(|tag| {
-                    super::step_transform::offering(std::slice::from_ref(entry), tag).is_some()
-                })
+            module.is_some_and(|module| {
+                foreign.contains(module) || compactor.as_deref() == Some(module)
+            }) || tags.iter().any(|tag| {
+                super::step_transform::offering(std::slice::from_ref(entry), tag).is_some()
+            })
         })
         .cloned()
         .collect();
@@ -1560,7 +1572,7 @@ pub(crate) async fn add_catalog_worker_hooks<P: PreflightPort>(
             cwd,
             SessionKind::Worker,
             &mut spec,
-            Default::default(),
+            awaited.clone(),
             allowed,
             deadline,
             &left_out,
@@ -1572,7 +1584,13 @@ pub(crate) async fn add_catalog_worker_hooks<P: PreflightPort>(
         }
     })
     .await;
-    *spec = name_unanswered_capability(preflighter, modules, composed)?;
+    let mut composed = name_unanswered_capability(preflighter, modules, composed)?;
+    if let Some(compactor) = compactor {
+        composed
+            .step_transform_items
+            .sort_by_key(|item| item.item.provider != compactor);
+    }
+    *spec = composed;
     Ok(())
 }
 

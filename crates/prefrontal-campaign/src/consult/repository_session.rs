@@ -85,6 +85,19 @@ pub fn forget_module_hooks(context: &mut Value) {
     }
 }
 
+/// Let an attempt that opens a session of its own stage its pictures there. The plan
+/// and the uploads of the attempt it repeats belong to that one's session.
+fn forget_pictures(context: &mut Value) -> bool {
+    let picture_seat = context[KEY][PICTURE_SEAT] == true;
+    if picture_seat {
+        context[KEY] = json!({"version":1, (PICTURE_SEAT):true});
+    }
+    let staged = context
+        .as_object_mut()
+        .and_then(|context| context.remove("pictureDelivery"));
+    picture_seat || staged.is_some()
+}
+
 pub fn mark_new(
     kind: ConsultKind,
     phase: ConsultPhase,
@@ -93,11 +106,16 @@ pub fn mark_new(
     raw: Option<String>,
 ) -> Result<Option<String>, ManagerOpError> {
     let raw = raw.map(|raw| match serde_json::from_str::<Value>(&raw) {
-        Ok(mut context) if context[KEY][MODULE_HOOKS] == true => {
+        Ok(mut context) => {
+            let hooks = context[KEY][MODULE_HOOKS] == true;
             forget_module_hooks(&mut context);
-            context.to_string()
+            if forget_pictures(&mut context) || hooks {
+                context.to_string()
+            } else {
+                raw
+            }
         }
-        _ => raw,
+        Err(_) => raw,
     });
     let eligible =
         consult_attempt_is_gather_like(kind, phase, subject) || phase == ConsultPhase::Merge;

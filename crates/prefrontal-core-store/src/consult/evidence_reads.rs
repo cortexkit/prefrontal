@@ -102,6 +102,28 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
+    /// The frozen pictures visible at `watermark`, in evidence order. `list_package`
+    /// leaves them out, so whoever shows a seat its pictures has to read them here.
+    pub fn list_consult_picture_evidence(
+        &self,
+        consult_id: &str,
+        watermark: i64,
+    ) -> ConsultStoreResult<Vec<EvidenceRecord>> {
+        self.with_read(|conn| {
+            let mut stmt = conn.prepare(
+                "SELECT consult_id,unit_id,unit_seq,kind,unit_json,superseded_by,
+                        producer_key,source_fingerprint,created_at
+                 FROM consult_evidence
+                 WHERE consult_id=?1 AND unit_seq<=?2 AND kind='image_include' ORDER BY unit_seq",
+            )?;
+            let rows = stmt
+                .query_map(params![consult_id, watermark], evidence_row)?
+                .collect();
+            rows
+        })
+        .map_err(err)
+    }
+
     /// Replay uses the last recorded include for each path, even if a later
     /// unit superseded it in the package view. The recorded digest binds its bytes.
     pub fn list_consult_include_evidence(

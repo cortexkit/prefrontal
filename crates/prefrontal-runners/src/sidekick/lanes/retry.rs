@@ -15,10 +15,14 @@
 //! session, for as long as the request lives.
 //! A dated capacity refusal from route selection delays the next pick without
 //! excluding a model or spending an attempt.
-//! Runner interruptions keep the selected route while the runner is expected back;
-//! they do not spend the provider-failure retry allowance. The slot's
-//! interruptions share one wall-clock budget ([`RUNNER_INTERRUPTION_BUDGET`]).
-//! Once it is spent the slot asks routing once for a route on another runner, and
+//! Runner interruptions keep the selected route and do not spend the
+//! provider-failure retry allowance. While the runner itself is away the slot
+//! keeps asking it, a pause apart, for as long as it takes: only the daemon's
+//! word that the runner is gone (`runner_gone`), a stop, or the caller's end
+//! finishes that wait. A runner that answers but keeps losing its runs is not
+//! away, so those interruptions share one wall-clock budget
+//! ([`LOST_RUN_BUDGET`]). Once it is spent, or a runner's own start deadline
+//! has passed, the slot asks routing once for a route on another runner, and
 //! fails with `runner_unavailable` when there is none.
 
 use std::time::Duration;
@@ -165,10 +169,15 @@ pub const FAILURES_PER_ROUTE: usize = 2;
 /// A provider asking for a longer pause than this is treated as unavailable
 /// for this call: another route answers sooner than the wait would end.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
-/// How long one slot keeps reopening or resending on a route whose runner is
-/// unreachable or keeps losing its run: the routing-wait limit used elsewhere.
-pub const RUNNER_INTERRUPTION_BUDGET: Duration =
+/// How long one slot keeps sending on a route whose runner answers but keeps
+/// losing the run: the routing-wait limit used elsewhere. Every such send can
+/// start another paid run, so it needs an end. Time in which the runner was away
+/// does not count.
+pub const LOST_RUN_BUDGET: Duration =
     Duration::from_millis(crate::routing_wait::MAX_ROUTING_WAIT_MS as u64);
+
+/// The member of [`StageError::detail`] that says a serving runner lost the run.
+const RUN_LOST: &str = "run_lost";
 
 /// These typed codes describe an unusable account, not a bad request or a
 /// content refusal. Waiting cannot top up a balance, grant an entitlement or
@@ -245,6 +254,29 @@ impl StageError {
                 | "run_state_unknown"
                 | "send_not_delivered"
         )
+    }
+
+    /// Mark a runner interruption that a serving runner reported itself: it
+    /// answered, but the run or the session is lost.
+    pub fn with_run_lost(mut self) -> Self {
+        match &mut self.detail {
+            Some(Value::Object(detail)) => {
+                detail.insert(RUN_LOST.into(), true.into());
+            }
+            detail => *detail = Some(serde_json::json!({ RUN_LOST: true })),
+        }
+        self
+    }
+
+    /// Whether the runner answered this interruption, rather than being away.
+    pub fn run_lost(&self) -> bool {
+        matches!(
+            self.code.as_str(),
+            "run_missing" | "run_state_unknown" | "send_not_delivered"
+        ) || self
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail[RUN_LOST] == true)
     }
 
     pub(super) fn terminal_interruption(&self) -> bool {
@@ -466,19 +498,19 @@ fn clear_adequate_route_resets(refusal: &mut Refusal) {
     }
 }
 
-/// Where a slot stands on its one failover after its runner-interruption budget
-/// is spent.
+/// Where a slot stands on its one failover after its lost-run budget is spent
+/// or a send missed the runner's start deadline.
 enum RunnerFailover {
-    /// The budget isn't spent.
+    /// Neither has happened.
     NotNeeded,
-    /// The budget was spent on this runner; the next route is the failover pick.
+    /// This runner gave no run in time; the next route is the failover pick.
     Pending {
         placement: prefrontal_core::manager::substrate::WorkerPlacement,
         route: String,
         cause: String,
         start_deadline_expired: bool,
     },
-    /// The failover pick was made; the budget stays spent.
+    /// The failover pick was made; there is no second one.
     Used,
 }
 
@@ -492,8 +524,8 @@ fn runner_placement(route: &RouteChoice) -> prefrontal_core::manager::substrate:
         .unwrap_or_default()
 }
 
-/// The refusal a slot ends with when its runner stayed unreachable past the
-/// budget and routing had no route on another runner.
+/// The refusal a slot ends with when its runner gave it no run in time and
+/// routing had no route on another runner.
 fn runner_unavailable_refusal(
     route: &str,
     cause: &str,
@@ -547,11 +579,13 @@ pub(super) struct RoutePlan {
     selection_waits: usize,
     terminal_admission_budget: Duration,
     terminal_capacity_reset: Option<i64>,
-    /// When the slot's runner-interruption budget runs out, set by its first
-    /// runner interruption.
-    interruption_deadline: Option<tokio::time::Instant>,
+    /// What is left of [`LOST_RUN_BUDGET`].
+    lost_run_budget: Duration,
+    /// Since when time counts against `lost_run_budget`: the end of the last
+    /// pause, once the slot has lost a run.
+    lost_run_since: Option<tokio::time::Instant>,
     runner_failover: RunnerFailover,
-    /// Set when the slot has to stop because its runner stayed unreachable.
+    /// Set when the slot has to stop because its runner gave it no run in time.
     runner_refusal: Option<StageError>,
     /// The exclusion keys of the route the slot picked last.
     last_route_keys: Vec<String>,
@@ -590,7 +624,8 @@ impl RoutePlan {
                 crate::routing_wait::MAX_ROUTING_WAIT_MS as u64,
             ),
             terminal_capacity_reset: None,
-            interruption_deadline: None,
+            lost_run_budget: LOST_RUN_BUDGET,
+            lost_run_since: None,
             runner_failover: RunnerFailover::NotNeeded,
             runner_refusal: None,
             last_route_keys: Vec::new(),
@@ -792,9 +827,10 @@ impl RoutePlan {
         })
     }
 
-    /// The slot's one failover after its runner-interruption budget is spent: ask
-    /// routing once, without the routes tried so far. A route on the same runner
-    /// would fail the same way, so it ends the slot like no route at all.
+    /// The slot's one failover after its lost-run budget is spent or a send missed
+    /// the runner's start deadline: ask routing once, without the routes tried so
+    /// far. A route on the same runner would fail the same way, so it ends the slot
+    /// like no route at all.
     async fn failover_route<B: LaneBackend + ?Sized>(
         &mut self,
         backend: &B,
@@ -834,18 +870,22 @@ impl RoutePlan {
         self.attempts
     }
 
-    /// A runner interruption on `route`: its runner is unreachable or lost the run.
-    /// Within the slot's [`RUNNER_INTERRUPTION_BUDGET`], wait the next backoff pause
-    /// and answer true, so the same route can be asked again. Once the budget is
-    /// spent, answer false: the slot's next route is its one failover pick, and
-    /// after that the slot fails with `runner_unavailable`.
+    /// A runner interruption on `route`: its runner is away or lost the run. Wait
+    /// the next backoff pause and answer true, so the same route can be asked
+    /// again. An absent runner is asked for as long as the slot lives. Answer
+    /// false once a serving runner's lost runs have spent [`LOST_RUN_BUDGET`], or
+    /// a send missed the runner's own start deadline: the slot's next route is its
+    /// one failover pick, and after that the slot fails with `runner_unavailable`.
     pub(super) async fn runner_pause(&mut self, route: &RouteChoice, error: &StageError) -> bool {
-        let now = tokio::time::Instant::now();
         let start_deadline_expired = error.runner_start_deadline_expired();
-        let deadline = *self
-            .interruption_deadline
-            .get_or_insert(now + RUNNER_INTERRUPTION_BUDGET);
-        if start_deadline_expired || now >= deadline {
+        let run_lost = error.run_lost();
+        if run_lost {
+            let counted = self
+                .lost_run_since
+                .map_or(Duration::ZERO, |at| at.elapsed());
+            self.lost_run_budget = self.lost_run_budget.saturating_sub(counted);
+        }
+        if start_deadline_expired || (run_lost && self.lost_run_budget.is_zero()) {
             let cause = format!("{}: {}", error.code, short_line(&error.message, 350));
             match self.runner_failover {
                 RunnerFailover::NotNeeded => {
@@ -866,13 +906,21 @@ impl RoutePlan {
             }
             return false;
         }
-        let pause = BACKOFF[self.pauses.min(BACKOFF.len() - 1)].min(deadline - now);
+        let mut pause = BACKOFF[self.pauses.min(BACKOFF.len() - 1)];
+        if run_lost {
+            pause = pause.min(self.lost_run_budget);
+            self.lost_run_budget -= pause;
+        }
         self.pauses = (self.pauses + 1).min(BACKOFF.len() - 1);
         tokio::time::sleep(pause).await;
+        // Restarting the count after every pause leaves out the time the runner was away.
+        if run_lost || self.lost_run_since.is_some() {
+            self.lost_run_since = Some(tokio::time::Instant::now());
+        }
         true
     }
 
-    /// The refusal the slot ends with when its runner stayed unreachable.
+    /// The refusal the slot ends with when its runner gave it no run in time.
     pub(super) fn runner_refusal(&self) -> Option<&StageError> {
         self.runner_refusal.as_ref()
     }

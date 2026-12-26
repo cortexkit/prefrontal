@@ -2246,9 +2246,18 @@ impl CampaignService {
                     branch_notice = None;
                     integration_notice = None;
                 }
-                for notice in [branch_notice, integration_notice, evidence_notice]
-                    .into_iter()
-                    .flatten()
+                // A mint-only refire runs no review that could show pictures.
+                let picture_notice = (params.mode != SpecRefireMode::MintOnly)
+                    .then(|| left_out_pictures_notice(&evidence_snapshot.includes))
+                    .flatten();
+                for notice in [
+                    branch_notice,
+                    integration_notice,
+                    evidence_notice,
+                    picture_notice,
+                ]
+                .into_iter()
+                .flatten()
                 {
                     let previous = reply["notice"].as_str().unwrap_or_default();
                     reply["notice"] = json!(if previous.is_empty() {
@@ -3185,7 +3194,9 @@ enum LeaseMaintenance {
 }
 
 use crate::campaign::SLOW_SWEEP_MS;
-use crate::consult::evidence_images::{enforce_combined_image_budget, ImageBudget};
+use crate::consult::evidence_images::{
+    enforce_combined_image_budget, left_out_pictures_notice, ImageBudget,
+};
 use crate::consult::evidence_refire;
 use crate::consult::runtime::absolute_evidence_path;
 use crate::consult::runtime::adopted_prompt_consult_reply;

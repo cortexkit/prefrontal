@@ -87,6 +87,45 @@ fn include_count_reads_no_frozen_body_columns() {
 }
 
 #[test]
+fn pictures_have_a_read_of_their_own_up_to_the_watermark() {
+    let db = TestDb::new("picture-evidence");
+    let store = db.open();
+    super::super::tests::create(&store, "pictures", 1);
+    store
+        .with_conn(|conn| {
+            for (id, seq, kind) in [
+                ("text", 1, "include"),
+                ("second", 3, "image_include"),
+                ("first", 2, "image_include"),
+                ("later", 4, "image_include"),
+            ] {
+                conn.execute(
+                    "INSERT INTO consult_evidence
+                     (consult_id,unit_id,unit_seq,kind,unit_json,producer_key,source_fingerprint,created_at)
+                     VALUES ('pictures',?1,?2,?3,'{}','test',?1,1)",
+                    params![id, seq, kind],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let ids = |records: Vec<EvidenceRecord>| {
+        records
+            .into_iter()
+            .map(|record| record.unit_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        ids(store.list_consult_picture_evidence("pictures", 3).unwrap()),
+        ["first", "second"]
+    );
+    assert_eq!(
+        ids(list_package(&store, "pictures", None).unwrap()),
+        ["text"]
+    );
+}
+
+#[test]
 fn verdict_basis_projections_use_point_and_range_seeks_without_body_columns() {
     let db = TestDb::new("verdict-basis-plans");
     let store = db.open();

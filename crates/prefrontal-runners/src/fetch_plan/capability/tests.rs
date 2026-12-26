@@ -869,6 +869,146 @@ async fn catalog_mason_plan_admits_exact_grants_and_validates_joined_text_before
     assert_eq!(refused.details["tag"], "plugin:suite.status/v1");
 }
 
+/// A catalog role never asks for the context provider, so the compacting parts have to
+/// be added to its plan. A role whose tags pick a tool of that provider keeps exactly
+/// what it picked, and a runner without compaction gets the role's plan unchanged.
+#[tokio::test]
+async fn a_catalog_mason_gets_the_compaction_parts_unless_it_chose_the_providers_tools() {
+    use super::super::{catalog_compaction, catalog_mason, plan::*};
+    use crate::catalog_generation::{CatalogPin, PackageKind};
+    use crate::persona::role::launch::{
+        CatalogRoleLaunch, WorkerRoleChoice, WorkerRoleSelection, WorkerRoleSource,
+    };
+
+    let read = json!({"tools":[{"name":"read", "capabilities":["code.read/v1"]}]});
+    let context = json!({"tools":[
+        {"name":"ctx_reduce"},
+        {"name":"ctx_search", "capabilities":["plugin:notes.search/v1"]}
+    ]});
+    let mut provider = module_fixture("notes", &context);
+    provider["capabilities"]["provides"] = json!([
+        "tool-provider/v1",
+        cortexkit_role_compaction::COMPACTION_PROVIDES
+    ]);
+    let runner =
+        |provides: Value| json!({"module_id":"broca", "capabilities":{"provides":provides}});
+    let compacts = runner(json!([
+        cortexkit_role_compaction::COMPACTION_RUNNER_PROVIDES
+    ]));
+    let fake = Arc::new(Providers {
+        catalogs: [("reads".into(), read.clone()), ("notes".into(), context)].into(),
+        role_capabilities: Mutex::new(
+            [(
+                "notes".into(),
+                vec![COMPACTING_PREFLIGHT_CAPABILITY.to_owned()],
+            )]
+            .into(),
+        ),
+        role_tool_capabilities: Mutex::new(
+            [
+                ("reads".into(), vec!["code.read/v1".into()]),
+                ("notes".into(), vec!["plugin:notes.search/v1".into()]),
+            ]
+            .into(),
+        ),
+        honors_exclude: true,
+        ..Default::default()
+    });
+    let preflighter = Preflighter::new(
+        Arc::new(super::super::preflight::ManifestCache::new()),
+        fake,
+        "machine",
+    );
+    let pin = CatalogPin {
+        name: "@cortexkit/role-mason-test".into(),
+        incarnation: None,
+        version: "1.0.0".into(),
+        kind: PackageKind::Role,
+        manifest_sha256: "1".repeat(64),
+        archive_sha256: "2".repeat(64),
+        github: None,
+        publisher_fingerprint: "3".repeat(64),
+        publisher: None,
+        root: false,
+    };
+    let selection = WorkerRoleSelection {
+        choice: WorkerRoleChoice {
+            id: "@cortexkit/role-mason-test@1.0.0".into(),
+            digest: Some(pin.manifest_sha256.clone()),
+            source: WorkerRoleSource::Computer,
+            agent_id: None,
+        },
+        reselected: false,
+        contract: crate::mason_text::mason_contract(),
+        pin: Some(pin.clone()),
+    };
+    let own_search: &[&str] = &["code.read/v1", "plugin:notes.search/v1"];
+    for (tags, runner, compacted) in [
+        (&own_search[..1], compacts.clone(), true),
+        (own_search, compacts, false),
+        (&own_search[..1], runner(json!([])), false),
+    ] {
+        let modules = [module_fixture("reads", &read), provider.clone(), runner];
+        let role = CatalogRoleLaunch::new(
+            &selection,
+            pin.clone(),
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            "marker".into(),
+        );
+        let root = Path::new("/repo");
+        let capabilities = RunnerCapabilities {
+            declares_app_readers: true,
+            declares_delivery_order: true,
+            ..Default::default()
+        };
+        let chosen = catalog_mason::compose(
+            &preflighter,
+            &modules,
+            root,
+            &Map::new(),
+            capabilities,
+            &role,
+            false,
+        )
+        .await
+        .unwrap();
+        let spec = catalog_compaction::add(
+            &preflighter,
+            &modules,
+            "broca",
+            root,
+            false,
+            tokio::time::Instant::now() + std::time::Duration::from_secs(5),
+            &chosen,
+        )
+        .await
+        .unwrap();
+        if !compacted {
+            assert_eq!(spec, chosen, "{tags:?}");
+            continue;
+        }
+        let plan = build_plan(&spec).unwrap();
+        for tool in ["ctx_reduce", "ctx_search", "read"] {
+            assert!(plan.tool_names.contains(&tool.to_owned()), "{tool}");
+        }
+        let plan = plan.value;
+        assert_eq!(plan["compaction_item"]["provider"], "notes");
+        assert_eq!(plan["compaction_item"]["preset"], "worker");
+        for list in ["tool_items", "system_text_items"] {
+            let item = plan[list]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["provider"] == "notes")
+                .unwrap_or_else(|| panic!("{list}: {plan}"));
+            assert_eq!(item["params"], json!({"compacting": true}), "{list}");
+        }
+        assert_eq!(plan["system_text_items"][0]["params"]["role"], "mason");
+        assert_eq!(plan["senders"][0]["module"], "notes");
+        assert_eq!(plan["readers"], json!(["notes"]));
+    }
+}
+
 /// The apps read a catalog Mason's chat through the module declaring
 /// `app-server/v1`. A runner declaring `app_readers` admits only the readers a
 /// plan names, so the plan must name it, without making it a sender.

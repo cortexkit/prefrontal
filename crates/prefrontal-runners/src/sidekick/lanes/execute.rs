@@ -47,11 +47,11 @@ impl<B: LaneBackend + ?Sized> Drop for RouteInFlight<'_, B> {
     }
 }
 
-/// Reopen on the selected route while the runner is expected back, without
-/// asking routing for another route. Each reopen counts as a new attempt of the
-/// slot, and the reopens share the slot's runner-interruption budget: once it is
-/// spent this returns the last interruption, and the plan's next route is its
-/// failover pick.
+/// Reopen on the selected route until its runner is back, without asking
+/// routing for another route. Each reopen counts as a new attempt of the slot.
+/// The daemon's word that the runner is gone ends the wait with its error. So
+/// does an interruption the plan won't wait out (see
+/// [`RoutePlan::runner_pause`]); the plan's next route is then its failover pick.
 async fn open_when_runner_available<B: LaneBackend + ?Sized>(
     backend: &B,
     plan: &mut RoutePlan,
@@ -251,7 +251,7 @@ async fn run_session_with_plan<B: LaneBackend + ?Sized>(
                 }
             }
             Err(error) => {
-                // A runner interruption here means the slot's budget is spent; the
+                // A runner interruption here is one the slot doesn't wait out; the
                 // loop's next route is the failover pick, or the slot stops.
                 if plan.is_backstop_replacement()
                     || error.catalog_role_refusal().is_some()
@@ -1662,7 +1662,7 @@ async fn model_failed<B: LaneBackend + ?Sized>(
         in_flight.settle(RouteSettlement::ModelFailed(error.clone()));
         return Err(plan.final_failure(error));
     } else if error.runner_interruption() {
-        // The runner, not the model, failed: the slot's budget is spent.
+        // The runner, not the model, failed, and the slot doesn't wait it out.
         in_flight.settle(RouteSettlement::NotReached(error));
     } else {
         // A cut lands here: the plan never asks the cut route again, so another

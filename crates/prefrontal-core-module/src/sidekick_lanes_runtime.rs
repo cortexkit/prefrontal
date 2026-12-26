@@ -2496,17 +2496,21 @@ fn consumer_stage_error(
         crate::llm_runner_consumer::LlmRunnerConsumerError::Module { detail, .. } => detail.clone(),
         _ => None,
     };
-    StageError {
+    let session_gone = crate::llm_runner_consumer::session_read_gone(&error);
+    let stage = StageError {
         detail,
-        code: if crate::llm_runner_consumer::runner_read_unavailable(&error)
-            || crate::llm_runner_consumer::session_read_gone(&error)
-        {
+        code: if session_gone || crate::llm_runner_consumer::runner_read_unavailable(&error) {
             "runner_unavailable".into()
         } else {
             code.into()
         },
         message: error.to_string(),
         transient: None,
+    };
+    if session_gone {
+        stage.with_run_lost()
+    } else {
+        stage
     }
 }
 
@@ -3873,7 +3877,7 @@ impl BrocaSession {
                 }
                 if runner_interrupted || error.code == "interrupted" {
                     error.code = "runner_unavailable".into();
-                    return error;
+                    return error.with_run_lost();
                 }
                 if let Some(detail) = run_error.as_ref() {
                     if crate::routing_wait::terminal_account_limit(detail) {

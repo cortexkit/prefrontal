@@ -2,6 +2,7 @@
 
 use super::chair_credit::synthesizer_route_input;
 use super::*;
+use crate::consult::evidence_images::has_pictures_to_show;
 use crate::gather_evidence::runtime::SeatEvidenceDrift;
 use crate::spec::runtime::SpecMemberRoundInputs;
 use prefrontal_base::routing_cooldown::{terminal_select_request_refusal, PANEL_REPLACEMENT};
@@ -128,6 +129,7 @@ pub(crate) struct SeatPreparation<'a> {
 
 struct SeatPromptInputs {
     evidence: Vec<EvidenceUnit>,
+    has_pictures: bool,
     evidence_text: shared_evidence::SharedEvidence,
     evidence_drift: SeatEvidenceDrift,
     previous_watermark: usize,
@@ -184,6 +186,11 @@ impl<'a> SeatPreparation<'a> {
                     .map(evidence_record_to_unit)
                     .collect::<Result<Vec<_>, _>>()
                     .map_err(ManagerOpError::corrupt)?;
+                let has_pictures = has_pictures_to_show(
+                    ports.store().as_ref(),
+                    consult,
+                    panel_round.evidence_watermark,
+                )?;
                 let previous_watermark = self
                     .panel_rounds
                     .iter()
@@ -204,6 +211,7 @@ impl<'a> SeatPreparation<'a> {
                     .flatten();
                 empty.insert(SeatPromptInputs {
                     evidence,
+                    has_pictures,
                     evidence_text: Default::default(),
                     evidence_drift: SeatEvidenceDrift::default(),
                     previous_watermark,
@@ -1210,11 +1218,11 @@ impl CampaignService {
         let executed = executed_plan(snapshot)?;
         let (mut input, requested_panel_size) =
             self.round_zero_select_input(snapshot, &executed)?;
-        let (package_tokens, has_pictures) = self
-            .consult_seating_package(ports.as_ref(), snapshot)
-            .await?;
-        input.package_tokens = Some(package_tokens);
-        if has_pictures {
+        input.package_tokens = Some(
+            self.consult_seating_package_tokens(ports.as_ref(), snapshot)
+                .await?,
+        );
+        if has_pictures_to_show(ports.store().as_ref(), &snapshot.consult, i64::MAX)? {
             if let Ok(consumer) = self
                 .work
                 .llm_runner_consumer_for_substrate(input.substrate)
@@ -1715,23 +1723,13 @@ impl CampaignService {
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
     ) -> Result<usize, ManagerOpError> {
-        self.consult_seating_package(ports, snapshot)
-            .await
-            .map(|(tokens, _)| tokens)
-    }
-
-    async fn consult_seating_package(
-        &self,
-        ports: &dyn CampaignPorts,
-        snapshot: &ConsultSnapshot,
-    ) -> Result<(usize, bool), ManagerOpError> {
         let includes = recorded_include_token_estimate(&snapshot.consult)?;
         let records = ports
             .store()
             .list_consult_evidence(&snapshot.consult.consult_id, None)
             .map_err(ManagerOpError::store)?;
         if records.is_empty() {
-            return Ok((includes, false));
+            return Ok(includes);
         }
         let units = records
             .iter()
@@ -1739,21 +1737,13 @@ impl CampaignService {
             .collect::<Result<Vec<_>, _>>()
             .map_err(ManagerOpError::corrupt)?;
         let root = self.evidence_read_root(ports, &snapshot.consult).await?;
-        let has_pictures = snapshot.consult.kind == ConsultKind::Spec
-            && units.iter().any(|unit| match &unit.payload {
-                EvidencePayload::ImageInclude(image) => {
-                    crate::consult::evidence_images::frozen_picture_mime(image).is_some()
-                }
-                _ => false,
-            });
-        Ok((
+        Ok(
             includes.max(estimate_tokens(&render_consult_evidence_package(
                 &snapshot.consult,
                 &units,
                 &root,
             ))),
-            has_pictures,
-        ))
+        )
     }
 
     pub async fn package_seating_diagnostics(
@@ -2513,14 +2503,7 @@ impl CampaignService {
         let panel_rounds = preparation.panel_rounds;
         let view = preparation.prompt_inputs(ports.as_ref(), panel_round)?;
         let evidence = &view.evidence;
-        let picture_seat = snapshot.consult.kind == ConsultKind::Spec
-            && evidence.iter().any(|unit| match &unit.payload {
-                EvidencePayload::ImageInclude(image) => {
-                    crate::consult::evidence_images::frozen_picture_mime(image).is_some()
-                }
-                _ => false,
-            })
-            && self.panel_runner_supports_pictures(member).await;
+        let picture_seat = view.has_pictures && self.panel_runner_supports_pictures(member).await;
         let previous_watermark = view.previous_watermark;
         let current_watermark = usize::try_from(panel_round.evidence_watermark).unwrap_or(0);
         let repository_root = snapshot.consult.repository_root();

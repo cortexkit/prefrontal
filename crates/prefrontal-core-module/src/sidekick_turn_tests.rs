@@ -1257,6 +1257,26 @@ async fn worker_outage_sidekick_preparation_fails_at_once_when_daemon_says_gone(
     sidekick_preparation_during_drain(None, true).await;
 }
 
+/// A lost connection says nothing about the runner's return. The daemon's earlier word
+/// that the runner is gone has to end the reader, or it would wait for ever.
+#[tokio::test(start_paused = true)]
+async fn a_lost_connection_to_a_runner_the_daemon_called_gone_ends_the_wait() {
+    use crate::llm_runner_consumer::LlmRunnerConsumerError;
+    use crate::runtime_tests::worker_outage_tests::DrainingRunner;
+    let lost = |consumer: &crate::llm_runner_consumer::LlmRunnerConsumer| {
+        let error = LlmRunnerConsumerError::Unavailable("Sample connection lost".into());
+        checked_runner_error(
+            consumer,
+            error.is_daemon_refusal(),
+            consumer_stage_error("send_failed", error),
+        )
+    };
+    let consumer = DrainingRunner::gone(None).consumer();
+    assert_eq!(lost(&consumer).code, "runner_unavailable");
+    let _ = consumer.submit_tool_advertised().await;
+    assert_eq!(lost(&consumer).code, "runner_gone");
+}
+
 #[tokio::test(start_paused = true)]
 async fn unsealed_runs_and_cut_streams_retry_without_excluding_the_model() {
     for error in [
@@ -1296,7 +1316,12 @@ fn refused_or_lost_runner_routes_keep_the_runner_wait_classification() {
             detail: None,
         },
     ] {
-        assert!(consumer_stage_error("send_failed", error).runner_interruption());
+        // Only a runner that answered can have lost the session.
+        let session_gone = matches!(&error,
+            LlmRunnerConsumerError::Module { code, .. } if code == "unknown_session");
+        let stage = consumer_stage_error("send_failed", error);
+        assert!(stage.runner_interruption());
+        assert_eq!(stage.run_lost(), session_gone);
     }
     // A runner's `open_failed` is a final refusal of that route whatever its class says:
     // it is named by its code and never waits on the same route as runner downtime.

@@ -25,6 +25,7 @@
 pub mod admission;
 pub mod app_server;
 pub mod capability;
+pub(crate) mod catalog_compaction;
 pub mod catalog_mason;
 pub mod context_provider;
 pub mod head;

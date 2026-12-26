@@ -2,16 +2,26 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use prefrontal_base::op_error::ManagerOpError;
+use prefrontal_core::consult::evidence_record_to_unit;
+use prefrontal_core::consult::types::{ConsultKind, ConsultRecord};
 use prefrontal_core::evidence::types::{EvidencePayload, ImageIncludeEvidence};
+use prefrontal_core_store::AlfonsoCoreStore;
 use sha2::{Digest, Sha256};
 
-use super::evidence_intake_items::skipped_evidence_include;
+use super::evidence_intake_items::{parse_evidence_includes, skipped_evidence_include};
 use super::service_items::{EvidenceIncludeRecord, FrozenEvidenceInclude};
 
 pub(crate) const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const CAMPAIGN_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const IMAGE_TOO_LARGE: &str = "skipped (too large)";
 pub(crate) const IMAGE_BUDGET_EXHAUSTED: &str = "skipped (campaign image budget)";
+/// How many pictures one review seat gets as images. It gets the others by name.
+pub(crate) const MAX_SHOWN_PICTURES: usize = 8;
+// BROCA admits at most 32 MiB per image, even though its upload store accepts 64 MiB.
+pub(crate) const MAX_SHOWN_PICTURE_BYTES: u64 = 32 * 1024 * 1024;
+/// How many left-out pictures a launch reply names.
+const NAMED_PICTURES: usize = 20;
 
 pub(crate) fn has_image_signature(bytes: &[u8]) -> bool {
     picture_mime(bytes).is_some() || bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
@@ -38,6 +48,90 @@ pub(crate) fn frozen_picture_mime(image: &ImageIncludeEvidence) -> Option<&'stat
     let mut prefix = [0; 12];
     let length = STANDARD.decode_slice(encoded, &mut prefix).ok()?;
     picture_mime(&prefix[..length])
+}
+
+/// Whether a picture of this size and type can go to a seat as an image.
+pub(crate) fn can_be_shown(bytes: u64, mime: Option<&str>) -> bool {
+    mime.is_some() && (1..=MAX_SHOWN_PICTURE_BYTES).contains(&bytes)
+}
+
+/// What a campaign's launch reply says about pictures that no review seat gets as an
+/// image: how many each seat gets, and which it only gets by name. The seats take the
+/// frozen files in this order. `None` when none is left out.
+pub(crate) fn left_out_pictures_notice(includes: &[FrozenEvidenceInclude]) -> Option<String> {
+    let mut shown = 0;
+    let mut named = Vec::new();
+    for FrozenEvidenceInclude { record, bytes } in includes
+        .iter()
+        .filter(|include| include.record.image && include.record.is_frozen())
+    {
+        if shown < MAX_SHOWN_PICTURES && can_be_shown(record.bytes, picture_mime(bytes)) {
+            shown += 1;
+        } else {
+            named.push(
+                record
+                    .foreign
+                    .as_ref()
+                    .map_or(record.path.as_str(), |source| source.original_path.as_str()),
+            );
+        }
+    }
+    if named.is_empty() {
+        return None;
+    }
+    let mut names = named[..named.len().min(NAMED_PICTURES)].join(", ");
+    if named.len() > NAMED_PICTURES {
+        names.push_str(&format!(", and {} more", named.len() - NAMED_PICTURES));
+    }
+    let seen = match shown {
+        0 => "None of the pictures reaches the reviewers as an image.".to_owned(),
+        1 => "Each reviewer sees 1 of the pictures.".to_owned(),
+        shown => format!("Each reviewer sees {shown} of the pictures."),
+    };
+    Some(format!(
+        "{seen} They only get the names of: {names}. A reviewer sees at most {MAX_SHOWN_PICTURES} PNG, JPEG or WebP pictures of up to {} MB each, so say in words what matters in the others.",
+        MAX_SHOWN_PICTURE_BYTES / (1024 * 1024)
+    ))
+}
+
+/// The campaign's frozen pictures that a seat with this evidence watermark sees.
+pub(crate) fn frozen_pictures(
+    store: &AlfonsoCoreStore,
+    consult_id: &str,
+    watermark: i64,
+) -> Result<Vec<ImageIncludeEvidence>, ManagerOpError> {
+    store
+        .list_consult_picture_evidence(consult_id, watermark)
+        .map_err(ManagerOpError::store)?
+        .iter()
+        .filter_map(|record| match evidence_record_to_unit(record) {
+            Ok(unit) => match unit.payload {
+                EvidencePayload::ImageInclude(image) => Some(Ok(image)),
+                _ => None,
+            },
+            Err(error) => Some(Err(ManagerOpError::corrupt(error))),
+        })
+        .collect()
+}
+
+/// Whether the seats of this consult have a picture that a runner can show. Only
+/// spec campaigns deliver pictures. The recorded file list answers for the others
+/// without loading any picture.
+pub(crate) fn has_pictures_to_show(
+    store: &AlfonsoCoreStore,
+    consult: &ConsultRecord,
+    watermark: i64,
+) -> Result<bool, ManagerOpError> {
+    if consult.kind != ConsultKind::Spec
+        || !parse_evidence_includes(consult)?
+            .iter()
+            .any(|record| record.image && record.is_frozen())
+    {
+        return Ok(false);
+    }
+    Ok(frozen_pictures(store, &consult.consult_id, watermark)?
+        .iter()
+        .any(|image| frozen_picture_mime(image).is_some()))
 }
 
 pub(crate) fn legacy_picture_note(path: &str, bytes: u64) -> String {
@@ -153,6 +247,35 @@ mod tests {
             };
             assert_eq!(frozen_picture_mime(&image), expected, "{path}");
         }
+    }
+
+    #[test]
+    fn a_launch_names_the_pictures_past_the_limit_and_those_no_runner_shows() {
+        let include = |path: &str, bytes: &[u8]| FrozenEvidenceInclude {
+            record: serde_json::from_value(serde_json::json!({
+                "path": path, "sha256": "frozen", "bytes": bytes.len(), "image": true,
+            }))
+            .unwrap(),
+            bytes: bytes.to_vec(),
+        };
+        let png = b"\x89PNG\r\n\x1a\n";
+        let mut includes = vec![include("a.gif", b"GIF89a")];
+        includes.extend((0..8).map(|index| include(&format!("shot{index}.png"), png)));
+        let notice = left_out_pictures_notice(&includes).unwrap();
+        assert!(
+            notice.starts_with("Each reviewer sees 8 of the pictures. They only get the names of: a.gif. A reviewer sees at most 8 PNG, JPEG or WebP pictures of up to 32 MB each"),
+            "{notice}"
+        );
+        assert!(!notice.contains(".png"), "{notice}");
+
+        includes.push(include("shot8.png", png));
+        let notice = left_out_pictures_notice(&includes).unwrap();
+        assert!(
+            notice.contains("the names of: a.gif, shot8.png."),
+            "{notice}"
+        );
+
+        assert_eq!(left_out_pictures_notice(&includes[1..9]), None);
     }
 
     #[test]

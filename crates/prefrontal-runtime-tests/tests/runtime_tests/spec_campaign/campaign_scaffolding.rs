@@ -42694,6 +42694,43 @@ Read the following references.
         );
     }
 
+    /// Reviewers get at most eight pictures as images, so whoever launches the review
+    /// has to learn which ones they only get by name.
+    #[tokio::test]
+    async fn a_launch_reply_names_the_picture_that_reviewers_only_get_by_name() {
+        let f = campaign_root_project_with_reference();
+        let rt = campaign_root_runtime(&f);
+        let folder = Path::new(REFERENCE_README).parent().unwrap();
+        let mut entries = String::new();
+        for index in 1..=9 {
+            let shot = folder.join(format!("shot{index}.png"));
+            std::fs::write(
+                Path::new(&f.second).join(&shot),
+                [b"\x89PNG\r\n\x1a\n".as_slice(), &[index]].concat(),
+            )
+            .unwrap();
+            let shot = shot.to_string_lossy().replace('\\', "/");
+            entries.push_str(&format!("    - {shot}\n"));
+        }
+        let draft = campaign_root_draft(
+            &f,
+            "nine-pictures.md",
+            &format!("root: {}\nevidence:\n  include:\n{entries}", f.second),
+        );
+        let receipt = rt
+            .campaign
+            .start_athena_request(
+                rt.owned_campaign_ports(),
+                campaign_root_fire_params(&f.home, &draft),
+                "athena.consult",
+            )
+            .await
+            .unwrap();
+        let notice = receipt["notice"].as_str().unwrap_or_default();
+        assert!(notice.contains("shot9.png"), "{receipt}");
+        assert!(!notice.contains("shot8.png"), "{receipt}");
+    }
+
     /// A stop between a campaign and its frozen files must leave neither. The refused
     /// insert stands for that stop.
     #[tokio::test]

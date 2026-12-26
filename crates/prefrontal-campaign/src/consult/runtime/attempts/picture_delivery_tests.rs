@@ -335,3 +335,58 @@ async fn picture_delivery_rechecks_after_restart_and_keeps_paths_for_runner_refu
         }
     }
 }
+
+/// Routing prefers a model that sees pictures only when the evidence holds one that a
+/// runner can show, so this has to read the pictures that text packages leave out.
+#[test]
+fn a_campaign_has_pictures_to_show_once_a_stored_one_is_within_the_watermark() {
+    use crate::consult::evidence_images::has_pictures_to_show;
+    use crate::consult::service_items::{FrozenEvidenceInclude, PreparedEvidenceSnapshot};
+
+    let scratch = ScratchDir::new("campaign-has-pictures");
+    let store = open_migrated_for_tests(&dev_descriptor(
+        "pictures",
+        scratch.path().join("store.sqlite").to_string_lossy(),
+    ))
+    .unwrap();
+    let attempt = prepared_seat(&store, scratch.path());
+    let include = |path: &str, data: &[u8]| FrozenEvidenceInclude {
+        record: serde_json::from_value(json!({
+            "path": path, "sha256": image(path, data).sha256, "bytes": data.len(), "image": true,
+        }))
+        .unwrap(),
+        bytes: data.to_vec(),
+    };
+    let includes = vec![
+        include("a.gif", b"GIF89a"),
+        include("b.png", b"\x89PNG\r\n\x1a\n"),
+    ];
+    let mut consult = store.get_consult(&attempt.consult_id).unwrap().unwrap();
+    consult.kind = ConsultKind::Spec;
+    consult.evidence_includes_json = json!(includes
+        .iter()
+        .map(|include| &include.record)
+        .collect::<Vec<_>>())
+    .to_string();
+    crate::consult::runtime::seed_frozen_include_evidence(
+        &store,
+        &consult.consult_id,
+        &PreparedEvidenceSnapshot {
+            head_sha: String::new(),
+            revision: None,
+            includes,
+            named_paths: Vec::new(),
+            draft_evidence_paths: None,
+            comparison: None,
+            package_ceiling_estimates: BTreeMap::new(),
+        },
+    )
+    .unwrap();
+    assert!(
+        !has_pictures_to_show(&store, &consult, 1).unwrap(),
+        "no runner shows a GIF"
+    );
+    assert!(has_pictures_to_show(&store, &consult, 2).unwrap());
+    consult.kind = ConsultKind::Verdict;
+    assert!(!has_pictures_to_show(&store, &consult, 2).unwrap());
+}
