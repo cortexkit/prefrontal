@@ -16,9 +16,10 @@
 //! Zero-contention by design: one short std mutex hold per request begin/end; the ticker
 //! scans under the same lock. No awaits under the lock.
 //!
-//! Ages are measured on the monotonic clock. A wall-clock step (an NTP correction, a
-//! suspended laptop's clock catching up) must not age every in-flight request at once,
-//! or the gauge would report the module wedged for a clock change.
+//! Ages are measured on the monotonic clock. A wall-clock step (an NTP correction) must not
+//! age every in-flight request at once, or the gauge would report the module wedged for a
+//! clock change. On macOS and Linux that clock also stands still while the computer sleeps.
+//! On Windows it goes on, so there a sleep does count towards the ages.
 
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::HashMap;

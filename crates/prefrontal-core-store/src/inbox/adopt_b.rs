@@ -1644,7 +1644,14 @@ impl AlfonsoCoreStore {
             Ok(own.then_some(agent))
         })
     }
-    pub fn inbox_ask_clock(&self, id: &str, now: i64) -> Result<AskInboxClock, CoreStoreError> {
+    /// The clocks of an open question at `now`. `asleep` holds when the computer slept, from
+    /// start to end.
+    pub fn inbox_ask_clock(
+        &self,
+        id: &str,
+        now: i64,
+        asleep: &[(i64, i64)],
+    ) -> Result<AskInboxClock, CoreStoreError> {
         let load = |conn: &Connection| -> rusqlite::Result<_> {
             let ask =
                 crate::ask::get_ask_conn(conn, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
@@ -1659,7 +1666,7 @@ impl AlfonsoCoreStore {
             {
                 return Ok(None);
             }
-            ask_clock_after_expiry(conn, &ask, &state, recipient.as_ref(), now).map(Some)
+            ask_clock_after_expiry(conn, &ask, &state, recipient.as_ref(), now, asleep).map(Some)
         })? {
             return Ok(clock);
         }
@@ -1672,7 +1679,7 @@ impl AlfonsoCoreStore {
             if matches!(recipient, Some(InboxTarget::Head(_))) {
                 super::claim::expire_dnd(&tx, now)?;
             }
-            let clock = ask_clock_after_expiry(&tx, &ask, &state, recipient.as_ref(), now)?;
+            let clock = ask_clock_after_expiry(&tx, &ask, &state, recipient.as_ref(), now, asleep)?;
             tx.commit()?;
             Ok(clock)
         })
@@ -1770,7 +1777,7 @@ pub struct AskInboxClock {
     /// Effective age since the ask was filed (DND intervals excluded).
     pub age_ms: i64,
     /// Effective age since the parent first had the question presented, or
-    /// `None` while it never has.
+    /// `None` while it never has. The computer's sleep is excluded, too.
     pub delivered_age_ms: Option<i64>,
     pub due: bool,
     pub held: bool,
@@ -1782,6 +1789,7 @@ fn ask_clock_after_expiry(
     state: &crate::ask::AskReminderState,
     recipient: Option<&InboxTarget>,
     now: i64,
+    asleep: &[(i64, i64)],
 ) -> rusqlite::Result<AskInboxClock> {
     let age = |since| match recipient {
         Some(InboxTarget::Head(agent)) => {
@@ -1790,8 +1798,18 @@ fn ask_clock_after_expiry(
         _ => Ok(now.saturating_sub(since).max(0)),
     };
     let age_ms = age(ask.asked_at)?;
-    // The await deadline only runs after the parent has seen the question.
-    let delivered_age_ms = state.parent_delivered_at.map(age).transpose()?;
+    // The await deadline only runs after the parent has seen the question, and only while it
+    // could answer. A sleep often lies inside a DND episode, so the two are joined.
+    let delivered_age_ms = match state.parent_delivered_at {
+        None => None,
+        Some(since) => {
+            let mut away = asleep.to_vec();
+            if let Some(InboxTarget::Head(agent)) = recipient {
+                away.extend(super::dnd::dnd_spans(conn, agent, since, now)?);
+            }
+            Some(super::dnd::age_outside(away, since, now))
+        }
+    };
     let since_reminder = age(state.last_reminded_at.unwrap_or(ask.asked_at))?;
     // The count includes the original question. The first two reminder gaps
     // are 20 minutes, then they double up to four hours.

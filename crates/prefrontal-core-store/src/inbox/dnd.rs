@@ -664,29 +664,37 @@ pub(super) fn effective_age_after_expiry(
     since_ms: i64,
     now_ms: i64,
 ) -> rusqlite::Result<i64> {
-    if now_ms <= since_ms {
-        return Ok(0);
-    }
-    let spans = conn
-        .prepare(
-            "SELECT max(started_at_ms,?2), min(COALESCE(ended_at_ms,?3),?3) FROM inbox_dnd_interval
-             WHERE agent_id=?1 AND started_at_ms<?3 AND COALESCE(ended_at_ms,?3)>?2
-             ORDER BY started_at_ms",
-        )?
-        .query_map(params![agent_id, since_ms, now_ms], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut overlap = 0_i64;
+    let spans = dnd_spans(conn, agent_id, since_ms, now_ms)?;
+    Ok(age_outside(spans, since_ms, now_ms))
+}
+
+/// The DND episodes of a head that touch the time from `since_ms` to `now_ms`.
+pub(super) fn dnd_spans(
+    conn: &Connection,
+    agent_id: &str,
+    since_ms: i64,
+    now_ms: i64,
+) -> rusqlite::Result<Vec<(i64, i64)>> {
+    conn.prepare(
+        "SELECT started_at_ms, COALESCE(ended_at_ms,?3) FROM inbox_dnd_interval
+         WHERE agent_id=?1 AND started_at_ms<?3 AND COALESCE(ended_at_ms,?3)>?2",
+    )?
+    .query_map(params![agent_id, since_ms, now_ms], |r| {
+        Ok((r.get(0)?, r.get(1)?))
+    })?
+    .collect()
+}
+
+/// The time from `since_ms` to `now_ms` outside `spans`. Overlapping spans count once.
+pub(super) fn age_outside(mut spans: Vec<(i64, i64)>, since_ms: i64, now_ms: i64) -> i64 {
+    spans.sort_unstable();
+    let mut age = 0_i64;
     let mut covered_to = since_ms;
     for (start, end) in spans {
-        let start = start.max(covered_to);
-        if end > start {
-            overlap += end - start;
-            covered_to = end;
-        }
+        age += (start.min(now_ms) - covered_to).max(0);
+        covered_to = covered_to.max(end);
     }
-    Ok(now_ms - since_ms - overlap)
+    age + (now_ms - covered_to).max(0)
 }
 
 impl AlfonsoCoreStore {

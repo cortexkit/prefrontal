@@ -1146,7 +1146,8 @@ pub fn stored_message_order(value: &str) -> Option<MessageOrder> {
 
 /// The stall watchdog: a soft-gated task gets a continuation nudge
 /// after this long soft-gated, capped at MAX_STALL_NUDGE_ATTEMPTS, then is terminalized
-/// `stalled` after STALL_TERMINALIZE_AFTER_MS.
+/// `stalled` after STALL_TERMINALIZE_AFTER_MS, once the last nudge had
+/// STALL_NUDGE_INTERVAL_MS to work. The computer's sleep counts for none of these.
 pub const STALL_NUDGE_AFTER_MS: i64 = 5 * 60_000;
 
 /// When this cooldown expires, probe the durable running task again even if no new host event has
@@ -1168,7 +1169,7 @@ pub const MAX_STALL_NUDGE_ATTEMPTS: u32 = 2;
 /// Minimum spacing between successive stall-continuation nudges. Without it the ladder fired a nudge
 /// EVERY slow sweep (~30s), so MAX_STALL_NUDGE_ATTEMPTS was consumed within ~1 min and (when
 /// terminalize was gated on attempts) the task died at ~6 min instead of the 20-min ceiling. With
-/// terminalize gated SOLELY on the time ceiling, this interval spreads the bounded nudge budget
+/// terminalize waiting for the time ceiling, this interval spreads the bounded nudge budget
 /// across the [nudge-after, terminalize-after] window: nudge N fires at
 /// STALL_NUDGE_AFTER_MS + N*interval (5 min, then 10 min), and the task is terminalized only at
 /// STALL_TERMINALIZE_AFTER_MS (20 min) if still stalled.

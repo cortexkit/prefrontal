@@ -51,6 +51,7 @@ pub use prefrontal_ground::attachment_thumbnail;
 pub use prefrontal_ground::attachments;
 pub mod attestation;
 pub mod awaited_work;
+pub mod awake_time;
 pub use prefrontal_ground::background_owner;
 pub use prefrontal_ground::basal_core_client;
 pub use prefrontal_ground::board_render;

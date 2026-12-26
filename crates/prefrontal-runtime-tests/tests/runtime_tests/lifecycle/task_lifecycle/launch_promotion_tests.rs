@@ -354,3 +354,62 @@ async fn an_explicit_retry_waits_for_an_earlier_launch_only_while_it_stands_in_t
     assert_ne!(reply["state"], "queued", "{reply}");
     wait_project_cap_running(&rig.rt, READY).await;
 }
+
+/// A launch that waits for its campaign can't use a place. It must neither keep other work
+/// waiting nor lose its turn.
+#[tokio::test]
+async fn a_launch_of_a_paused_campaign_lets_later_ones_pass_and_keeps_its_time() {
+    use prefrontal_core_store::work_graph_fixtures as campaign;
+    let rig = Rig::new(Some(1)).await;
+    let store = &rig.rt.store;
+    campaign::seed_campaign(store).unwrap();
+    store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at,origin_directory)
+                 VALUES('x_held','wi:ct_wg_campaign:0:s1v',?1,1,'/fixture')",
+                [HELD],
+            )
+        })
+        .unwrap();
+    let pause = |id: &str| {
+        assert!(store
+            .record_consult_pause(campaign::CAMPAIGN, id, "parent", "hold", now_ms())
+            .unwrap());
+    };
+    let ready = store.get_task(READY).unwrap().unwrap();
+    let position = || rig.rt.work.queued_launch_status(&ready).unwrap()["position"].clone();
+    let queued = |id: &str| rig.rt.work.queued.lock().unwrap()[id].clone();
+    let admitted = || rig.rt.work.try_task_slot(READY, &queued(READY)).is_ok();
+    let held = queued(HELD);
+    assert_eq!(position(), 2);
+
+    pause("pause-1");
+    assert_eq!(position(), 1);
+    assert!(admitted());
+
+    // The campaign's pause ends only after its stopped workers have resumed, so a resume keeps
+    // its turn during the pause.
+    let resume = QueuedTask {
+        resume: true,
+        ..held.clone()
+    };
+    let queue = &rig.rt.work.queued;
+    queue.lock().unwrap().insert(HELD.into(), resume);
+    assert!(!admitted());
+    queue.lock().unwrap().insert(HELD.into(), held.clone());
+
+    assert!(store
+        .complete_consult_resume("pause-1", &[], now_ms())
+        .unwrap());
+    assert_eq!(position(), 2);
+    assert!(!admitted());
+    assert_eq!(rig.pass().await, 0, "the older launch has its turn back");
+    rig.until_asked().await;
+
+    pause("pause-2");
+    assert_eq!(rig.pass().await, 1, "only the launch behind it starts");
+    wait_project_cap_running(&rig.rt, READY).await;
+    assert_eq!(rig.state(HELD), "pending");
+    assert_eq!(queued(HELD), held, "it keeps its time in the queue");
+}

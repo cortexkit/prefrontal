@@ -836,8 +836,9 @@ impl WorkService {
         }
     }
 
-    /// Ask clocks advance only outside the target head's DND intervals. A held
-    /// reminder is a replaceable edition, not another delivered reminder attempt.
+    /// Ask clocks advance only outside the target head's DND intervals, and the
+    /// response deadline only while the computer is awake. A held reminder
+    /// can be replaced and doesn't count as another delivered attempt.
     pub async fn run_parent_renudge(&self, ports: &dyn WorkPorts, now: i64) {
         // The page leaves out paused workers and moves on over every other question that can't
         // move yet, so none of them keeps a later one from its reminder or deadline.
@@ -852,6 +853,7 @@ impl WorkService {
                 return;
             }
         };
+        let asleep = self.awake.sleeps(now);
         for ask in asks {
             if ask
                 .task_id
@@ -885,11 +887,15 @@ impl WorkService {
                     }
                 }
             }
-            let Ok(clock) = self.ctx.store.inbox_ask_clock(&ask.request_id, now) else {
+            let Ok(clock) = self
+                .ctx
+                .store
+                .inbox_ask_clock(&ask.request_id, now, &asleep)
+            else {
                 continue;
             };
             // The deadline and reminder-attempt caps run only after the parent was
-            // first shown the question, on the DND-excluded clock. Consult-owned
+            // first shown the question, on the clock without DND and sleep. Consult-owned
             // clarification asks have their own cap/assumption lifecycle in the
             // durable spec drive, so this sweep may remind their parent but never
             // cancels them.

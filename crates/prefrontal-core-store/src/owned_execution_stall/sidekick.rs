@@ -41,6 +41,7 @@ pub(super) fn task_facts(
     request: &mut OwnedExecution,
     legacy_session: Option<String>,
     created: i64,
+    reset_at: Option<i64>,
 ) -> rusqlite::Result<()> {
     let id = &request.execution_id;
     let raw: Option<String> = conn.query_row(
@@ -130,6 +131,9 @@ pub(super) fn task_facts(
             .filter(|m| movement_order(m) >= movement_order(&lane.movement))
         {
             lane.movement = observed;
+        }
+        if let Some(at) = reset_at {
+            lane.resume_at(at, "wait_ended");
         }
         if movement_order(&lane.movement) >= movement_order(&request.movement) {
             request.movement = lane.movement.clone();

@@ -26,6 +26,9 @@ impl ManagerRuntime {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tick.tick().await;
+            // This timer waits for no runner and no person's answer, so a long gap between its
+            // passes means that the computer slept.
+            self.work.awake.note_pass(&self.store, now_ms());
             // Expiry is local even while basal or the event bus is down;
             // piggyback notices must not depend on receiving its event.
             let expire = async { self.store.flow_template_expire(now_ms()) };

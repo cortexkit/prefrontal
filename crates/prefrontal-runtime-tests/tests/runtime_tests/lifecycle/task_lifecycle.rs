@@ -50275,6 +50275,46 @@ async fn undelivered_parent_ask_survives_six_hours_then_expires_six_hours_after_
         .is_some());
 }
 
+#[tokio::test]
+async fn a_delivered_parent_ask_does_not_expire_while_the_computer_sleeps() {
+    let rt = runtime();
+    let (id, head) = ("ask_expiry_sleep", "ses_expiry_sleep");
+    let delivered = now_ms();
+    rt.store
+        .register_inbox_test_head("head-expiry-sleep", "opencode", head)
+        .unwrap();
+    record_pi_head_child(&rt, "bg_expiry_sleep", head);
+    record_pi_head_ask(&rt, id, "bg_expiry_sleep", head, "Continue?", delivered);
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE ask_requests SET parent_delivered_at=?2 WHERE request_id=?1",
+            rusqlite::params![id, delivered],
+        )
+        .unwrap();
+    let canceled = |at: i64| {
+        let rt = Arc::clone(&rt);
+        async move {
+            rt.work
+                .run_parent_renudge(rt.work_context().ports, at)
+                .await;
+            let ask = AskStore::get(rt.store.as_ref(), id).unwrap().unwrap();
+            ask.canceled_at.is_some()
+        }
+    };
+    let awake = &rt.work.awake;
+    awake.note_pass(&rt.store, delivered + 60_000);
+    let woke = delivered + 60_000 + 8 * 3_600_000;
+    assert!(!canceled(woke).await);
+    // One minute of the six hours had passed before the sleep.
+    let expires = woke + MAX_PARENT_AWAIT_MS - 60_000;
+    for at in (woke..=expires).step_by(60_000) {
+        awake.note_pass(&rt.store, at);
+    }
+    assert!(!canceled(expires - 1).await);
+    assert!(canceled(expires).await);
+}
+
 /// The reminder-attempt cap counts only reminders the parent was shown:
 /// a question that never reached its parent stays open however many times
 /// the inbox tried. Retry pacing for an unreachable head is the inbox

@@ -116,6 +116,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod computer_sleep_tests;
+
 #[tokio::test]
 async fn internal_transcript_reader_keeps_newest_and_exact_message_fallback() {
     let rt = runtime();
@@ -19109,7 +19111,7 @@ async fn held_worker_ask_protects_liveness_until_ack_not_just_answer() {
     let after_deadline = now + MAX_PARENT_AWAIT_MS;
     assert!(
         rt.store
-            .inbox_ask_clock("ask_held", after_deadline)
+            .inbox_ask_clock("ask_held", after_deadline, &[])
             .unwrap()
             .delivered_age_ms
             .unwrap()

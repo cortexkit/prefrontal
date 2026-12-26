@@ -122,6 +122,27 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Which of these queued launches wait for the end of their campaign's pause.
+    pub fn launches_held_by_campaign(
+        &self,
+        task_ids: &[String],
+    ) -> Result<std::collections::HashSet<String>, CoreStoreError> {
+        let task_ids = serde_json::to_string(task_ids)
+            .map_err(|error| CoreStoreError::new(error.to_string()))?;
+        self.with_read(|conn| {
+            conn.prepare_cached(
+                "SELECT task.value FROM json_each(?1) task
+                 WHERE EXISTS(SELECT 1 FROM consult_pause p WHERE p.resumed_at IS NULL
+                   AND p.consult_id=(SELECT w.campaign_id FROM work_items w
+                     WHERE w.id=(SELECT x.work_item_id FROM work_item_executions x
+                       WHERE x.background_task_id=task.value AND x.adoption_state IS NULL
+                       ORDER BY x.created_at,x.id LIMIT 1)))",
+            )?
+            .query_map([task_ids], |row| row.get(0))?
+            .collect()
+        })
+    }
+
     pub fn open_consult_pauses(&self) -> Result<Vec<ConsultPause>, CoreStoreError> {
         self.with_read(|conn| conn.prepare(
             "SELECT p.pause_id,p.consult_id,p.paused_by,p.paused_at,p.reason,p.resume_requested_at,p.resumed_at,p.parent_pause_id

@@ -123,7 +123,8 @@ impl WorkService {
     /// (the gate returned Wait* and no activity has cleared it), once it has been soft-
     /// gated ≥ STALL_NUDGE_AFTER_MS, send up to MAX_STALL_NUDGE_ATTEMPTS continuation
     /// nudges (a `prompt_session` effect re-prompting the worker to finish); past
-    /// STALL_TERMINALIZE_AFTER_MS soft-gated, terminalize it `stalled` (resumeAllowed).
+    /// STALL_TERMINALIZE_AFTER_MS soft-gated, terminalize it `stalled` (resumeAllowed), but
+    /// not before a nudge reached it and had its time. The computer's sleep doesn't count.
     /// Activity clears the soft-gate (handled in the candidacy fold), resetting the ladder.
     pub async fn worker_liveness_run_stall_ladder(&self, ports: &dyn WorkPorts, now: i64) {
         // Snapshot the soft-gated sessions + their ladder state.
@@ -144,7 +145,7 @@ impl WorkService {
                     Some(Stalled {
                         session_id: sid.clone(),
                         provider_id: c.owner_provider_id.clone(),
-                        soft_gated_ms: now - since,
+                        soft_gated_ms: self.awake.awake_between(since, now),
                         reason: c.soft_gate_reason.clone().unwrap_or_default(),
                     })
                 })
@@ -373,16 +374,17 @@ impl WorkService {
             // NEW one at `now` (soft_gated_ms ≈ 0). Acting on the stale age would prematurely
             // nudge/terminalize a task that just became active again. stall_action_still_valid only
             // confirms "still soft-gated", not that the age is current. None → resumed/gone (skip).
-            let (cur_soft_gated_ms, cur_attempts) = {
+            let (cur_since, cur_attempts, nudged_at) = {
                 let map = crate::session_lock!(self.candidacy, Candidacy);
-                match map
-                    .get(&s.session_id)
-                    .and_then(|c| c.soft_gate_since.map(|g| (now - g, c.stall_nudge_attempts)))
-                {
+                match map.get(&s.session_id).and_then(|c| {
+                    c.soft_gate_since
+                        .map(|g| (g, c.stall_nudge_attempts, c.stall_nudged_at))
+                }) {
                     Some(v) => v,
                     None => continue, // no longer soft-gated → resumed/gone; skip the ladder.
                 }
             };
+            let cur_soft_gated_ms = self.awake.awake_between(cur_since, now);
             if cur_soft_gated_ms < STALL_NUDGE_AFTER_MS {
                 continue; // freshly reset by activity during the gate await → not stalled yet.
             }
@@ -390,15 +392,23 @@ impl WorkService {
             // ceiling. Terminalize must NOT be gated on `attempts >= MAX`: a nudge fires at most
             // once per STALL_NUDGE_INTERVAL_MS, but the slow sweep runs every ~30s, so an
             // attempts-OR-terminalize would have consumed the 2-nudge budget in ~1 min and killed a
-            // healthy-but-slow task at ~6 min, making the 20-min ceiling dead. The time ceiling is
-            // the sole terminalize trigger; attempts only caps how many NUDGES are sent.
-            if cur_soft_gated_ms >= STALL_TERMINALIZE_AFTER_MS {
+            // healthy-but-slow task at ~6 min, making the 20-min ceiling dead. The time ceiling
+            // triggers it, and attempts caps how many NUDGES are sent.
+            // The ceiling can pass without a nudge, for example while the runner refused to take
+            // one. Then the worker still gets one, and the time to answer it.
+            let since_nudge = nudged_at
+                .filter(|_| cur_attempts > 0)
+                .map(|at| self.awake.awake_between(at, now));
+            if cur_soft_gated_ms >= STALL_TERMINALIZE_AFTER_MS
+                && since_nudge.is_some_and(|age| age >= STALL_NUDGE_INTERVAL_MS)
+                && !self.prompt_intent_pending_or_unreadable(&s.session_id)
+            {
                 self.terminalize_stalled(ports, &s.session_id).await;
                 continue;
             }
             // NUDGE budget exhausted but not yet at the ceiling → wait out the rest of the window
-            // WITHOUT nudging (the task keeps its slot; the ceiling will terminalize it if it never
-            // resumes). Do not nudge again, do not terminalize early.
+            // WITHOUT nudging (the task keeps its slot; it is terminalized past the ceiling if it
+            // never resumes). Do not nudge again, do not terminalize early.
             if cur_attempts >= MAX_STALL_NUDGE_ATTEMPTS {
                 continue;
             }
@@ -407,6 +417,7 @@ impl WorkService {
             // the window (nudge #1 at 5 min, #2 at 10 min) instead of fired on consecutive sweeps.
             if cur_soft_gated_ms
                 < STALL_NUDGE_AFTER_MS + (cur_attempts as i64) * STALL_NUDGE_INTERVAL_MS
+                || since_nudge.is_some_and(|age| age < STALL_NUDGE_INTERVAL_MS)
             {
                 continue; // too soon for the next nudge in the ladder
             }
@@ -429,6 +440,7 @@ impl WorkService {
                     crate::session_lock!(self.candidacy, Candidacy).get_mut(&s.session_id)
                 {
                     c.stall_nudge_attempts += 1;
+                    c.stall_nudged_at = Some(now);
                 }
             }
         }
@@ -1557,12 +1569,39 @@ impl WorkService {
         }
     }
 
+    /// The due stalls at `now`. The time that the computer slept is no sign of one: whatever
+    /// is due because of it starts its wait again at the end of the sleep. A stall that the
+    /// owner already heard of stays as it is, because a new start would report its end.
+    fn prepare_owned_stalls_after_sleep(
+        &self,
+        now: i64,
+    ) -> Result<
+        prefrontal_core_store::owned_execution_stall::OwnedExecutionScan,
+        prefrontal_core_store::CoreStoreError,
+    > {
+        let store = &self.ctx.store;
+        let scan = store.prepare_owned_execution_stall_scan(now)?;
+        let Some((_, woke)) = self.awake.sleeps(now).pop() else {
+            return Ok(scan);
+        };
+        let woke = woke.min(now);
+        let slept = scan.first_notices_from_before(woke);
+        if slept.is_empty() {
+            return Ok(scan);
+        }
+        for (kind, id) in slept {
+            // Does nothing if an earlier pass has done it for this sleep.
+            store.reset_owned_execution_stall_clock(&kind, &id, woke)?;
+        }
+        store.prepare_owned_execution_stall_scan(now)
+    }
+
     pub async fn run_owned_execution_stalls(&self, ports: &dyn WorkPorts, now: i64) -> usize {
         let Some(_pass) = self.owned_stall_monitor.claim_pass(now) else {
             return 0;
         };
         self.owned_stall_monitor.retain_probes(now);
-        let mut scan = match self.ctx.store.prepare_owned_execution_stall_scan(now) {
+        let mut scan = match self.prepare_owned_stalls_after_sleep(now) {
             Ok(candidates) => candidates,
             Err(error) => {
                 tracing::error!(%error, "owner stall candidates could not be read");
@@ -1981,6 +2020,9 @@ impl WorkService {
         .filter(|tool| !tool.pending_empty_input);
         let tool_key = tool.as_ref().map(|tool| tool.key.clone());
         let run_started_at = task.started_at.unwrap_or(task.time_created);
+        // The rules compare a moment with now. Moved on by the computer's sleep since then, it
+        // is as old as the time that the worker had.
+        let without_sleep = |at: i64| now - self.awake.awake_between(at, now);
         // A call the harness gave no start time is timed from the watchdog's first sighting,
         // which is written down once the call is long enough to matter.
         let (tool_started_at, start_observed, sighting) = match tool.as_ref() {
@@ -2007,7 +2049,7 @@ impl WorkService {
             let since =
                 self.stall_watchdog
                     .unseen_call_since(&task_id, run_started_at, sighting, now);
-            !tripped_kinds(config, now, Some(since), None).is_empty()
+            !tripped_kinds(config, now, Some(without_sleep(since)), None).is_empty()
         };
         let durable_sighting = if broca && !transcript_known && sighting.is_none() {
             // Not knowing which call runs is no proof that the timed one ended.
@@ -2061,8 +2103,9 @@ impl WorkService {
         let activity_anchor = |progress: &ProgressProbe| {
             progress
                 .anchor(run_started_at)
-                .map(|anchor| anchor.max(last_worker_activity_at.unwrap_or(0)))
+                .map(|anchor| without_sleep(anchor.max(last_worker_activity_at.unwrap_or(0))))
         };
+        let call_since = tool_started_at.map(without_sleep);
         let mut progress = match parse_worktree(task) {
             None => ProgressProbe::default(),
             Some(worktree) => match self.stall_watchdog.cached_progress(&task_id, now) {
@@ -2197,7 +2240,7 @@ impl WorkService {
             outcome,
             &diagnostic,
         );
-        let mut kinds = tripped_kinds(config, now, tool_started_at, activity_anchor(&progress));
+        let mut kinds = tripped_kinds(config, now, call_since, activity_anchor(&progress));
         if reused && (unseen_call_overdue || !kinds.is_empty()) {
             if step_missed && !self.stall_watchdog.whole_read_due(&task_id, now) {
                 return false;
@@ -2282,7 +2325,7 @@ impl WorkService {
             };
             self.stall_watchdog
                 .store_progress(&task_id, now, progress.clone());
-            kinds = tripped_kinds(config, now, tool_started_at, activity_anchor(&progress));
+            kinds = tripped_kinds(config, now, call_since, activity_anchor(&progress));
             if kinds.is_empty() {
                 if state.verdict.is_some() {
                     self.persist_stall_watch(&task_id, |watch| watch.verdict = None, now);
@@ -2293,12 +2336,21 @@ impl WorkService {
         }
         // A rule tripped (or its notice is due again): gather the evidence once. Recent
         // stream activity or a commit already proves progress, without cwd/fd probes.
-        let cheaply_progressing = last_worker_activity_at
+        let newest_progress = last_worker_activity_at
             .into_iter()
             .chain(progress.last_commit.as_ref().map(|commit| commit.at))
-            .any(|at| {
-                now.saturating_sub(at) < crate::worker_liveness::stall_watchdog::OUTPUT_QUIET_MS
-            });
+            .max();
+        let quiet = |age: Option<i64>| {
+            age.is_none_or(|age| age >= crate::worker_liveness::stall_watchdog::OUTPUT_QUIET_MS)
+        };
+        let cheaply_progressing = !quiet(newest_progress.map(|at| now.saturating_sub(at)));
+        if !cheaply_progressing
+            && !quiet(newest_progress.map(|at| self.awake.awake_between(at, now)))
+        {
+            // The worker was active until the computer slept, and hasn't had the time since then
+            // to show that it goes on. A later pass can tell.
+            return false;
+        }
         let process_probe = match tool.clone().filter(|_| !cheaply_progressing) {
             Some(tool) => {
                 use crate::worker_liveness::stall_watchdog::{describe_bound, ProcessProbe};

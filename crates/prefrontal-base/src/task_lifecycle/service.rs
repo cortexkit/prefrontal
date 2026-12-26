@@ -164,6 +164,8 @@ pub struct WorkService {
     pub max_depth: Arc<std::sync::atomic::AtomicI64>,
     /// Mason quiet-worktree window before `no_edits_since_launch`. Default twenty minutes.
     pub no_edits_since_launch_after_ms: Arc<AtomicI64>,
+    /// Lets the limits on waiting leave out the time that the computer slept.
+    pub awake: Arc<crate::awake_time::AwakeTime>,
     /// The stall watchdog's pass clock, probe and per-task caches (see `worker_liveness::stall_watchdog`).
     pub stall_watchdog: Arc<crate::worker_liveness::StallWatchdogRuntime>,
     /// Last cadence registration of the event-independent completion sweep. The pass itself reads
@@ -374,6 +376,7 @@ impl WorkService {
             no_edits_since_launch_after_ms: Arc::new(AtomicI64::new(
                 crate::task_lifecycle::worker_visibility::NO_EDITS_SINCE_LAUNCH_AFTER_MS,
             )),
+            awake: Arc::new(crate::awake_time::AwakeTime::load(store)),
             stall_watchdog: Arc::new(crate::worker_liveness::StallWatchdogRuntime::default()),
             last_unconditional_completion_sweep_at: Arc::new(AtomicI64::new(0)),
             unconditional_completion_sweep_in_flight: Arc::new(AtomicBool::new(false)),
@@ -531,6 +534,7 @@ impl WorkService {
     /// A capped project's ready workers enter in durable arrival order. A
     /// launch that waits for a model account doesn't count until its next try,
     /// and a refused message never does, because it needs no place of its own.
+    /// Neither does a launch while its campaign is paused.
     pub fn try_task_slot(
         &self,
         task_id: &str,
@@ -541,7 +545,11 @@ impl WorkService {
         };
         let root = queued.project_root.as_deref().ok_or(())?;
         let limit = self.project_worker_limit(project, root).map_err(|_| ())?;
-        if limit.is_some() && !self.earlier_ready(task_id, queued).is_empty() {
+        // Look at the count first: the earlier tasks may need a read of the store.
+        if limit.is_some_and(|limit| {
+            self.project_slots.project_running(project) >= limit
+                || !self.earlier_ready(task_id, queued).is_empty()
+        }) {
             return Err(());
         }
         self.project_slots
@@ -552,19 +560,44 @@ impl WorkService {
 
     /// The project's queued tasks that take a place before this one.
     pub(super) fn earlier_ready(&self, task_id: &str, queued: &QueuedTask) -> Vec<String> {
-        self.queued
-            .lock()
-            .expect("queued poisoned")
-            .iter()
-            .filter(|(id, older)| {
-                id.as_str() != task_id
-                    && older.project == queued.project
-                    && !older.refused_send
-                    && older.account_retry_at.is_none_or(|at| now_ms() >= at)
-                    && (older.queued_at, id.as_str()) < (queued.queued_at, task_id)
-            })
-            .map(|(id, _)| id.clone())
-            .collect()
+        self.earlier_in_queue(task_id, queued, |older| {
+            !older.refused_send && older.account_retry_at.is_none_or(|at| now_ms() >= at)
+        })
+    }
+
+    /// The project's queued tasks that arrived before this one and that `counts` accepts. A
+    /// launch that its paused campaign holds back is left out: it keeps its time in the queue,
+    /// but it can't start, and the campaign may need the place to resume.
+    fn earlier_in_queue(
+        &self,
+        task_id: &str,
+        queued: &QueuedTask,
+        counts: impl Fn(&QueuedTask) -> bool,
+    ) -> Vec<String> {
+        let mut earlier = Vec::new();
+        let mut launches = Vec::new();
+        for (id, older) in self.queued.lock().expect("queued poisoned").iter() {
+            if id == task_id
+                || older.project != queued.project
+                || (older.queued_at, id.as_str()) >= (queued.queued_at, task_id)
+                || !counts(older)
+            {
+                continue;
+            }
+            earlier.push(id.clone());
+            // A campaign's pause ends only after its stopped workers have resumed, so a resume
+            // doesn't wait for that end.
+            if !older.prompt && !older.resume {
+                launches.push(id.clone());
+            }
+        }
+        if !launches.is_empty() {
+            // If the pauses can't be read, everybody keeps their turn.
+            if let Ok(held) = self.ctx.store.launches_held_by_campaign(&launches) {
+                earlier.retain(|id| !held.contains(id));
+            }
+        }
+        earlier
     }
 
     /// Whether a place is left for this task once the earlier ones have theirs. Takes none.
@@ -578,8 +611,9 @@ impl WorkService {
         match self.project_worker_limit(project, root) {
             Ok(None) => true,
             Ok(Some(limit)) => {
-                let taken = self.project_slots.project_running(project) as usize;
-                taken + self.earlier_ready(task_id, queued).len() < limit as usize
+                let taken = self.project_slots.project_running(project);
+                taken < limit
+                    && taken as usize + self.earlier_ready(task_id, queued).len() < limit as usize
             }
             Err(_) => false,
         }
@@ -606,20 +640,18 @@ impl WorkService {
         {
             return None;
         }
-        let queue = self.queued.lock().expect("queued poisoned");
-        let queued = queue.get(&task.background_task_id)?;
+        let task_id = task.background_task_id.as_str();
+        let queued = {
+            let queue = self.queued.lock().expect("queued poisoned");
+            queue.get(task_id).cloned()?
+        };
         if queued.prompt {
             return None;
         }
-        let position = 1 + queue
-            .iter()
-            .filter(|(id, other)| {
-                queued.project.is_some()
-                    && other.project == queued.project
-                    && (other.queued_at, id.as_str())
-                        < (queued.queued_at, task.background_task_id.as_str())
-            })
-            .count();
+        let position = match queued.project {
+            Some(_) => 1 + self.earlier_in_queue(task_id, &queued, |_| true).len(),
+            None => 1,
+        };
         Some(
             json!({"since": queued.queued_at, "model": queued.model_key, "position": position,
             "owner": self.queue_owner(task)}),

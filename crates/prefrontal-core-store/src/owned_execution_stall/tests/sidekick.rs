@@ -197,6 +197,39 @@ fn routed_tool_activity_in_any_sidekick_task_defers_the_request_stall() {
 }
 
 #[test]
+fn a_clock_reset_restarts_every_task_of_a_sidekick_request() {
+    let (_dir, store) = fixture();
+    readers(&store, json!([{"map":"first"}, {"explore":"second"}]));
+    let woke = CREATED + 1 + QUIET_MS;
+    let scan = store.prepare_owned_execution_stall_scan(woke).unwrap();
+    let due = [("sidekick".to_owned(), REQUEST.to_owned())];
+    assert_eq!(scan.first_notices_from_before(woke), due);
+    store
+        .reset_owned_execution_stall_clock("sidekick", REQUEST, woke)
+        .unwrap();
+    assert_eq!(
+        store
+            .scan_owned_execution_stalls(woke + QUIET_MS - 1)
+            .unwrap(),
+        0
+    );
+    let told = woke + QUIET_MS;
+    let scan = store.prepare_owned_execution_stall_scan(told).unwrap();
+    assert!(scan.first_notices_from_before(woke).is_empty());
+    assert_eq!(
+        store.finish_owned_execution_stall_scan(scan, told).unwrap(),
+        1
+    );
+    let scan = store
+        .prepare_owned_execution_stall_scan(told + REPEAT_MS)
+        .unwrap();
+    assert!(
+        scan.first_notices_from_before(told + REPEAT_MS).is_empty(),
+        "the owner already heard of it"
+    );
+}
+
+#[test]
 fn sidekick_stall_notice_names_each_stalled_task_and_the_answered_tasks() {
     let (_dir, store) = fixture();
     readers(

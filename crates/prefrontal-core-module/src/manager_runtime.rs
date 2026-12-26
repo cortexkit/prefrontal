@@ -7683,7 +7683,7 @@ impl ManagerRuntime {
     /// (the gate returned Wait* and no activity has cleared it), once it has been soft-
     /// gated ≥ STALL_NUDGE_AFTER_MS, send up to MAX_STALL_NUDGE_ATTEMPTS continuation
     /// nudges (a `prompt_session` effect re-prompting the worker to finish); past
-    /// STALL_TERMINALIZE_AFTER_MS soft-gated, terminalize it `stalled` (resumeAllowed).
+    /// STALL_TERMINALIZE_AFTER_MS and an unanswered nudge, terminalize it `stalled`.
     /// Activity clears the soft-gate (handled in the candidacy fold), resetting the ladder.
     pub async fn run_stall_ladder(self: &Arc<Self>, now: i64) {
         heap_future(|| {

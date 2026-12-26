@@ -434,7 +434,7 @@ fn auto_cancel_age_and_reminder_backoff_exclude_the_entire_dnd_interval() {
         .unwrap();
     let during = f
         .store
-        .inbox_ask_clock("question", NOW + 7 * 3_600_000)
+        .inbox_ask_clock("question", NOW + 7 * 3_600_000, &[])
         .unwrap();
     assert_eq!(during.age_ms, 10);
     assert!(during.held);
@@ -449,11 +449,23 @@ fn auto_cancel_age_and_reminder_backoff_exclude_the_entire_dnd_interval() {
     );
     let after = f
         .store
-        .inbox_ask_clock("question", NOW + 8 * 3_600_000 + 5)
+        .inbox_ask_clock("question", NOW + 8 * 3_600_000 + 5, &[])
         .unwrap();
     assert_eq!(after.age_ms, 15);
     assert!(!after.held);
     assert!(!after.due);
+
+    // The computer slept through the end of the DND time. What both cover counts once.
+    let asleep = [(NOW + 3_600_000, NOW + 9 * 3_600_000)];
+    let delivered_age = |asleep: &[(i64, i64)]| {
+        f.store
+            .inbox_ask_clock("question", NOW + 9 * 3_600_000 + 5, asleep)
+            .unwrap()
+            .delivered_age_ms
+            .unwrap()
+    };
+    assert_eq!(delivered_age(&asleep), delivered_age(&[]) - 3_600_000);
+    assert!(delivered_age(&asleep) < 20);
 }
 
 #[test]
@@ -484,12 +496,15 @@ fn parent_question_reminders_back_off_durably_and_reset_for_a_new_ask() {
         }
         let due = NOW + minute * 60_000;
         assert!(
-            !f.store.inbox_ask_clock("question", due - 1).unwrap().due,
+            !f.store
+                .inbox_ask_clock("question", due - 1, &[])
+                .unwrap()
+                .due,
             "reminder {} must not fire before minute {minute}",
             index + 1
         );
         assert!(
-            f.store.inbox_ask_clock("question", due).unwrap().due,
+            f.store.inbox_ask_clock("question", due, &[]).unwrap().due,
             "reminder {} must fire at minute {minute}",
             index + 1
         );
@@ -512,13 +527,13 @@ fn parent_question_reminders_back_off_durably_and_reset_for_a_new_ask() {
     assert_eq!(state.count, 1);
     assert!(
         !f.store
-            .inbox_ask_clock("next-question", fresh + 20 * 60_000 - 1)
+            .inbox_ask_clock("next-question", fresh + 20 * 60_000 - 1, &[])
             .unwrap()
             .due
     );
     assert!(
         f.store
-            .inbox_ask_clock("next-question", fresh + 20 * 60_000)
+            .inbox_ask_clock("next-question", fresh + 20 * 60_000, &[])
             .unwrap()
             .due
     );

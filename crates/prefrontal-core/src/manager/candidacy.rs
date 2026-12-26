@@ -76,6 +76,9 @@ pub struct SessionCandidacy {
     pub soft_gate_watermark_mid: Option<String>,
     /// Stall watchdog: continuation nudges sent so far (capped at MAX_STALL_NUDGE_ATTEMPTS).
     pub stall_nudge_attempts: u32,
+    /// When the newest of those nudges was sent. It says something only while
+    /// `stall_nudge_attempts` isn't zero.
+    pub stall_nudged_at: Option<i64>,
     /// Finalization-contract nudges sent so far (the mason commit+clean-worktree / athena-junior
     /// council-result enforcement). SEPARATE from the stall budget: the contract ladder
     /// terminalizes on attempt exhaustion (`output_contract_missing`), not the stall time
@@ -213,6 +216,7 @@ impl SessionCandidacy {
             soft_gate_watermark_seq: None,
             soft_gate_watermark_mid: None,
             stall_nudge_attempts: 0,
+            stall_nudged_at: None,
             contract_nudge_attempts: 0,
             contract_nudge_text: None,
             contract_refusal: None,

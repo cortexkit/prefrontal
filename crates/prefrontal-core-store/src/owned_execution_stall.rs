@@ -143,9 +143,22 @@ pub struct OwnedExecutionScan {
     open_wait_updates: std::collections::HashMap<String, OpenWait>,
     left_task_ids: std::collections::HashSet<String>,
     deferred_tasks: std::collections::HashMap<String, OwnedExecution>,
+    /// The due executions whose owner already heard of their stall.
+    announced: std::collections::HashSet<(String, String)>,
 }
 
 impl OwnedExecutionScan {
+    /// Kind and id of the executions that are due for a first notice and began to wait
+    /// before `at`.
+    pub fn first_notices_from_before(&self, at: i64) -> Vec<(String, String)> {
+        self.changes
+            .iter()
+            .filter(|execution| execution.has_clock_before(at))
+            .map(|execution| (execution.kind.clone(), execution.execution_id.clone()))
+            .filter(|key| !self.announced.contains(key))
+            .collect()
+    }
+
     /// Exclude a task from both the prepared candidates and the final recheck.
     /// The caller owns the reason for waiting; the store only clears stall state.
     pub fn skip_task(&mut self, id: &str) {
@@ -326,6 +339,20 @@ impl OwnedExecution {
         {
             *start = (*start).max(at);
         }
+    }
+
+    /// Whether [`Self::resume_at`] would move any of the clocks.
+    fn has_clock_before(&self, at: i64) -> bool {
+        self.movement.at_ms < at
+            || [
+                self.runner_ended_at_ms,
+                self.accepted_submission_ended_at,
+                self.queued_at_ms,
+                self.tool_in_flight_since_ms,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|start| start < at)
     }
 
     // A reported Broca episode owns notices until Broca removes brocaStall from
@@ -1254,8 +1281,15 @@ fn execution(
             };
         }
     }
+    let reset_at: Option<i64> = c
+        .query_row(
+            "SELECT moved_at_ms FROM owned_execution_movement WHERE kind=?1 AND execution_id=?2",
+            params![clock_reset_kind(kind), id],
+            |r| r.get(0),
+        )
+        .optional()?;
     if kind == "sidekick" {
-        sidekick::task_facts(c, &mut execution, session, created)?;
+        sidekick::task_facts(c, &mut execution, session, created, reset_at)?;
     } else {
         let has_session = session.is_some();
         let current_run = if kind == "consult" {
@@ -1313,13 +1347,6 @@ fn execution(
             };
         }
     }
-    let reset_at: Option<i64> = c
-        .query_row(
-            "SELECT moved_at_ms FROM owned_execution_movement WHERE kind=?1 AND execution_id=?2",
-            params![clock_reset_kind(kind), id],
-            |r| r.get(0),
-        )
-        .optional()?;
     if let Some(at) = reset_at {
         execution.resume_at(at, "wait_ended");
     }
@@ -1577,6 +1604,7 @@ impl AlfonsoCoreStore {
                 open_wait_updates: Default::default(),
                 left_task_ids: Default::default(),
                 deferred_tasks: Default::default(),
+                announced: Default::default(),
             };
             let mut deadlines = c
                 .prepare("SELECT kind,execution_id,due_at_ms FROM owned_execution_deadline")?
@@ -1626,6 +1654,10 @@ impl AlfonsoCoreStore {
                 // Runner waits and worktree probes can change the inputs after the read.
                 // Only a move to a later, not-yet-due deadline can skip that recheck.
                 if due {
+                    if previous.is_some() {
+                        scan.announced
+                            .insert((execution.kind.clone(), execution.execution_id.clone()));
+                    }
                     scan.changes.push(execution);
                 } else if stored_deadline != deadline {
                     if let Some(new) = deadline.filter(|&new| {

@@ -177,6 +177,34 @@ async fn mason_launch_routing_outage_fails_at_the_fifteen_minute_ceiling() {
 }
 
 #[tokio::test]
+async fn mason_launch_routing_outage_goes_on_after_the_computer_slept() {
+    let (rt, script, _) =
+        launch([Step::DescribeTimeout, Step::SelectDisconnected, Step::Selected]).await;
+    let held = task(&rt);
+    let deadline = wait(&held)["deadline"].as_i64().unwrap();
+    let asleep = deadline - 10 * 60_000;
+    rt.work.awake.note_pass(&rt.store, asleep);
+    let woke = asleep + 8 * 3_600_000;
+    assert!(rt
+        .work
+        .reprobe_account_launch(rt.work_context().ports, &held, woke)
+        .await
+        .is_none());
+    assert_eq!(script.steps.lock().unwrap().len(), 1, "routing is asked after the sleep");
+    let held = task(&rt);
+    assert!(held.finalized_at.is_none(), "{:?}", held.last_error);
+    let retry = wait(&held)["retry_at"].as_i64().unwrap();
+    assert!((woke + 1..woke + 120_000).contains(&retry));
+
+    rt.work.awake.note_pass(&rt.store, woke);
+    assert!(rt
+        .work
+        .reprobe_account_launch(rt.work_context().ports, &held, retry)
+        .await
+        .is_some());
+}
+
+#[tokio::test]
 async fn mason_launch_routing_outage_stops_on_a_real_refusal() {
     let (rt, script, reply) = launch([Step::DescribeTimeout, Step::SelectRefused]).await;
     let held = task(&rt);
