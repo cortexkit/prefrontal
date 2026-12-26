@@ -381,10 +381,7 @@ async fn authority_work_tool_cannot_stamp_a_foreign_item_or_move_a_foreign_campa
     .await;
     assert_eq!(result.unwrap_err().code, "not_work_owner");
     let after = state.store.get_item(&item).unwrap().unwrap();
-    assert_eq!(
-        (after.status, after.merged_ref),
-        (before.status, before.merged_ref)
-    );
+    assert_eq!(after, before);
 
     let result = work_tool_runtime::execute(
         &state,

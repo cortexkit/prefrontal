@@ -65,7 +65,7 @@ macro_rules! worktree_runtime_methods {
 
     /// Record that the worktree became ready. Only the first readiness counts: it is the
     /// moment from which a failure to deliver the first prompt is the prompt's fault.
-    fn note_worktree_preparation_ready(&self, task_id: &str, now: i64) {
+    pub fn note_worktree_preparation_ready(&self, task_id: &str, now: i64) {
         let mut preparations = self
             .worktree_preparations
             .lock()
