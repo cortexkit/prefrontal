@@ -249,21 +249,31 @@ fn unified_diff_contains_commits_and_file_totals() {
     git(&["commit", "-qam", "update"]);
     let head = git(&["rev-parse", "HEAD"]);
     assert_eq!(
-        diff::prepare(root, Some("missing-ref"), None).err(),
+        diff::prepare(root, "product", Some("missing-ref"), None, u64::MAX).err(),
         Some(SayError::UnknownCommit {
             commit: "missing-ref".into()
         })
     );
     assert_eq!(
-        diff::prepare(root, None, Some("missing-ref..HEAD")).err(),
+        diff::prepare(root, "product", None, Some("missing-ref..HEAD"), u64::MAX).err(),
         Some(SayError::UnknownRange {
             range: "missing-ref..HEAD".into()
         })
     );
     for (commit, range) in [(Some("HEAD"), None), (None, Some("HEAD~1..HEAD"))] {
-        let diff = diff::prepare(root, commit, range).unwrap();
-        let patch = String::from_utf8(diff.bytes).unwrap();
+        let diff = diff::prepare(root, "product", commit, range, u64::MAX).unwrap();
+        let mut patch = String::new();
+        std::io::Read::read_to_string(&mut diff.patch.reader().unwrap(), &mut patch).unwrap();
         assert!(patch.contains("-original\n+new\n+second\n"));
+        let size = diff.patch.byte_count();
+        assert!(diff::prepare(root, "product", commit, range, size).is_ok());
+        assert_eq!(
+            diff::prepare(root, "product", commit, range, size - 1).err(),
+            Some(SayError::DiffTooLarge {
+                repo: "product".into(),
+                limit: size - 1
+            })
+        );
         assert_eq!(
             serde_json::to_value(diff.repo).unwrap(),
             json!({"host":"example.invalid","owner":"team","name":"product"})

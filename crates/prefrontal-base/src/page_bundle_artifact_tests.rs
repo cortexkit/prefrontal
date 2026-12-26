@@ -1,6 +1,6 @@
 //! `page.bundle {artifact}`: a page opened from the person's artifact list.
 
-use crate::artifacts_v2::{store_prepared_agent_file, ArtifactCaller};
+use crate::artifacts_v2::{ArtifactCaller, PrivateCopy};
 use std::path::Path;
 
 use super::artifact_form::{SOURCE_CHANGED, SOURCE_MISSING, SOURCE_UNAVAILABLE};
@@ -21,18 +21,19 @@ const SOURCE: &str = if cfg!(windows) {
 };
 
 fn listed(rig: &Rig, owner: &str, source: Option<&str>) -> String {
-    let (record, _) = store_prepared_agent_file(
-        &rig.store,
-        &ArtifactCaller {
-            agent_id: owner.into(),
-            project_id: None,
-        },
-        "index.html",
-        "text/html",
-        PAGE,
-        source.map(Path::new),
-    )
-    .unwrap();
+    let (record, _) = PrivateCopy::of(PAGE, u64::MAX)
+        .unwrap()
+        .publish(
+            &rig.store,
+            &ArtifactCaller {
+                agent_id: owner.into(),
+                project_id: None,
+            },
+            "index.html",
+            "text/html",
+            source.map(Path::new),
+        )
+        .unwrap();
     record.artifact_id
 }
 

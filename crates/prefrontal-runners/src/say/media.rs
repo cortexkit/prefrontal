@@ -2,26 +2,28 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use cortexkit_role_tool_display::message::{MessageMedia, MessageRange};
-use prefrontal_core_store::artifact::ArtifactKind;
+use prefrontal_core_store::artifact::{ArtifactKind, ArtifactRecord};
 use prefrontal_core_store::AlfonsoCoreStore;
 
 use super::diff::{self, DiffRevision};
 use super::error::SayError;
 use super::input::Media;
-use crate::artifacts_v2::{self, ArtifactCaller};
+use crate::artifacts_v2::{self, ArtifactCaller, CopyFailure, PrivateCopy};
 use crate::projects_consumer::SharedProjectsConsumer;
 
 pub enum PreparedMedia {
     Existing(MessageMedia),
     Local {
         path: PathBuf,
-        bytes: Vec<u8>,
+        copy: PrivateCopy,
         name: String,
         format: Format,
     },
     Diff(diff::Diff),
 }
 
+/// Check every item and put the bytes of new files into private copies. Nothing is published before
+/// all items are good, so a refusal of the last one leaves nothing of the others.
 pub async fn prepare_all(
     store: &AlfonsoCoreStore,
     caller: &ArtifactCaller,
@@ -59,7 +61,17 @@ pub async fn prepare_all(
                 })
             }
             Media::Artifact { artifact_id } => {
-                PreparedMedia::Existing(existing(store, caller, &artifact_id)?)
+                let record = existing(store, caller, &artifact_id)?;
+                if record.kind == ArtifactKind::Link {
+                    PreparedMedia::Existing(existing_link(record)?)
+                } else {
+                    crate::call_keepalive::blocking::run_until_cancel(sender.clone(), move || {
+                        existing_file(record)
+                    })
+                    .await
+                    .map_err(|_| SayError::ArtifactReadFailed { id: artifact_id })?
+                    .map(PreparedMedia::Existing)?
+                }
             }
             Media::Path { path, name } => {
                 let folder = folder.map(Path::to_owned);
@@ -68,7 +80,7 @@ pub async fn prepare_all(
                     crate::call_keepalive::blocking::check()
                         .map_err(|_| SayError::PathReadFailed { path: path.clone() })?;
                     let resolved = resolve_path(folder.as_deref(), &path)?;
-                    let bytes = read_file(&resolved, &path, max)?;
+                    let copy = copy_file(&resolved, &path, max)?;
                     let filename = Path::new(&path)
                         .file_name()
                         .or_else(|| resolved.file_name())
@@ -77,10 +89,13 @@ pub async fn prepare_all(
                     let name = name
                         .filter(|name| !name.trim().is_empty())
                         .unwrap_or_else(|| filename.into_owned());
-                    let format = Format::detect(&resolved, &bytes, &path)?;
+                    let looked_at = copy
+                        .picture_bytes()
+                        .map_err(|_| SayError::MediaStoreFailed)?;
+                    let format = Format::detect(&resolved, &looked_at, &path)?;
                     Ok::<_, SayError>(PreparedMedia::Local {
                         path: resolved,
-                        bytes,
+                        copy,
                         name,
                         format,
                     })
@@ -110,13 +125,10 @@ pub async fn prepare_all(
                 .ok_or_else(unregistered)?;
                 let result =
                     crate::call_keepalive::blocking::run_until_cancel(sender.clone(), move || {
-                        diff::prepare(&root, commit.as_deref(), range.as_deref())
+                        diff::prepare(&root, &repo, commit.as_deref(), range.as_deref(), max)
                     })
                     .await
                     .map_err(|_| SayError::DiffFailed)??;
-                if result.bytes.len() as u64 > max {
-                    return Err(SayError::DiffTooLarge { repo, limit: max });
-                }
                 PreparedMedia::Diff(result)
             }
         });
@@ -167,61 +179,76 @@ fn path_error(input: &str, error: std::io::Error) -> SayError {
     }
 }
 
-fn read_file(path: &Path, input: &str, max: u64) -> Result<Vec<u8>, SayError> {
+fn copy_file(path: &Path, input: &str, max: u64) -> Result<PrivateCopy, SayError> {
     let metadata = path.metadata().map_err(|error| path_error(input, error))?;
     if !metadata.is_file() {
         return Err(SayError::PathNotRegularFile { path: input.into() });
     }
-    let too_large = || SayError::FileTooLarge {
-        path: input.into(),
-        limit: max,
-    };
-    if metadata.len() > max {
-        return Err(too_large());
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .map_err(|error| path_error(input, error))?
-        .take(max.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(|error| path_error(input, error))?;
-    if bytes.len() as u64 > max {
-        return Err(too_large());
-    }
-    Ok(bytes)
+    let file = std::fs::File::open(path).map_err(|error| path_error(input, error))?;
+    PrivateCopy::of_file(&file, max).map_err(|failure| match failure {
+        CopyFailure::Source(error) => path_error(input, error),
+        CopyFailure::TooLarge { .. } => SayError::FileTooLarge {
+            path: input.into(),
+            limit: max,
+        },
+        CopyFailure::Store(_) => SayError::MediaStoreFailed,
+    })
 }
 
 fn existing(
     store: &AlfonsoCoreStore,
     caller: &ArtifactCaller,
     id: &str,
-) -> Result<MessageMedia, SayError> {
-    let read_failed = || SayError::ArtifactReadFailed { id: id.into() };
+) -> Result<ArtifactRecord, SayError> {
     let record = artifacts_v2::authorized_reader_artifact(store, id, Some(caller), false, false)
         .map_err(|error| match error.code {
             "artifact_id_invalid"
             | "artifact_unknown"
             | "artifact_foreign_project"
             | "artifact_unauthorized" => SayError::UnknownArtifact { id: id.into() },
-            _ => read_failed(),
+            _ => SayError::ArtifactReadFailed { id: id.into() },
         })?;
     if !record.sealed {
         return Err(SayError::UnsealedArtifact { id: id.into() });
     }
-    if record.kind == ArtifactKind::Link {
-        return Ok(MessageMedia::Link {
-            url: record.url.ok_or_else(read_failed)?,
-            title: Some(record.title),
-            description: None,
-        });
+    Ok(record)
+}
+
+fn existing_link(record: ArtifactRecord) -> Result<MessageMedia, SayError> {
+    Ok(MessageMedia::Link {
+        url: record.url.ok_or(SayError::ArtifactReadFailed {
+            id: record.artifact_id,
+        })?,
+        title: Some(record.title),
+        description: None,
+    })
+}
+
+/// Read a stored file to its end once, so that a missing or damaged one is refused before the
+/// message goes out and not when somebody opens it. Only a picture has to be in memory for its size.
+fn existing_file(record: ArtifactRecord) -> Result<MessageMedia, SayError> {
+    let read_failed = || SayError::ArtifactReadFailed {
+        id: record.artifact_id.clone(),
+    };
+    let mut file = artifacts_v2::open_authorized_file(&record).map_err(|_| read_failed())?;
+    let is_image = record.mime.starts_with("image/");
+    let mut image = Vec::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        crate::call_keepalive::blocking::check().map_err(|_| read_failed())?;
+        let count = file.read(&mut buffer).map_err(|_| read_failed())?;
+        if count == 0 {
+            break;
+        }
+        if is_image {
+            image.extend_from_slice(&buffer[..count]);
+        }
     }
-    let format = if record.mime.starts_with("image/") {
-        let bytes = artifacts_v2::read_core_file(store, id).map_err(|_| read_failed())?;
-        Format::detect(Path::new(&record.title), &bytes, id)?
+    let format = if is_image {
+        Format::detect(Path::new(&record.title), &image, &record.artifact_id)?
     } else {
         Format::File(record.mime.clone())
     };
-    artifacts_v2::sealed_sha256(&record).map_err(|_| read_failed())?;
     let artifact = artifact(&record).ok_or_else(read_failed)?;
     Ok(format.resolve(artifact, record.title))
 }
@@ -232,7 +259,7 @@ struct Artifact {
     byte_count: u64,
 }
 
-fn artifact(record: &prefrontal_core_store::artifact::ArtifactRecord) -> Option<Artifact> {
+fn artifact(record: &ArtifactRecord) -> Option<Artifact> {
     Some(Artifact {
         artifact_id: record.artifact_id.clone(),
         mime: record.mime.clone(),
@@ -247,10 +274,10 @@ pub fn persist_all(
     caller: &ArtifactCaller,
     media: Vec<PreparedMedia>,
 ) -> Result<Vec<MessageMedia>, SayError> {
-    let save = |title: &str, mime: &str, bytes: &[u8], path: Option<&Path>| {
-        let (record, _) =
-            artifacts_v2::store_prepared_agent_file(store, caller, title, mime, bytes, path)
-                .map_err(|_| SayError::MediaStoreFailed)?;
+    let save = |title: &str, mime: &str, copy: PrivateCopy, path: Option<&Path>| {
+        let (record, _) = copy
+            .publish(store, caller, title, mime, path)
+            .map_err(|_| SayError::MediaStoreFailed)?;
         artifact(&record).ok_or(SayError::MediaStoreFailed)
     };
     media
@@ -260,11 +287,11 @@ pub fn persist_all(
                 PreparedMedia::Existing(item) => item,
                 PreparedMedia::Local {
                     path,
-                    bytes,
+                    copy,
                     name,
                     format,
                 } => {
-                    let artifact = save(&name, format.mime(), &bytes, Some(path.as_path()))?;
+                    let artifact = save(&name, format.mime(), copy, Some(path.as_path()))?;
                     format.resolve(artifact, name)
                 }
                 PreparedMedia::Diff(diff) => {
@@ -275,7 +302,7 @@ pub fn persist_all(
                         }
                     };
                     MessageMedia::Diff {
-                        artifact: save("diff.patch", "text/x-diff", &diff.bytes, None)?.artifact_id,
+                        artifact: save("diff.patch", "text/x-diff", diff.patch, None)?.artifact_id,
                         repo: diff.repo,
                         commit,
                         range,
@@ -413,13 +440,13 @@ mod tests {
         );
         let directory = resolve_path(Some(&root), "directory").unwrap();
         assert_eq!(
-            read_file(&directory, "directory", 4),
-            Err(SayError::PathNotRegularFile {
+            copy_file(&directory, "directory", 4).unwrap_err(),
+            SayError::PathNotRegularFile {
                 path: "directory".into()
-            })
+            }
         );
         let file = resolve_path(Some(&root), "large.txt").unwrap();
-        let error = read_file(&file, "large.txt", 4).unwrap_err();
+        let error = copy_file(&file, "large.txt", 4).unwrap_err();
         assert_eq!(
             error,
             SayError::FileTooLarge {
@@ -433,6 +460,56 @@ mod tests {
             result["structuredContent"],
             serde_json::json!({"path":"large.txt","limit":4})
         );
+    }
+
+    /// The stored file is a named pipe here: it gives its bytes to one reader, and a second one
+    /// would wait for ever.
+    #[test]
+    fn a_stored_picture_is_opened_and_read_once() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let scratch = prefrontal_core_store::ScratchDir::new("say-stored-once");
+        let store =
+            prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+                "say-stored-once",
+                scratch.join("store.db").to_string_lossy(),
+            ))
+            .unwrap();
+        let caller = ArtifactCaller {
+            agent_id: "media-head".into(),
+            project_id: None,
+        };
+        let mut picture = Vec::new();
+        image::DynamicImage::new_rgb8(3, 4)
+            .write_to(&mut Cursor::new(&mut picture), image::ImageFormat::Png)
+            .unwrap();
+        let (record, _) = PrivateCopy::of(picture.as_slice(), u64::MAX)
+            .unwrap()
+            .publish(&store, &caller, "picture.png", "image/png", None)
+            .unwrap();
+        let stored = artifacts_v2::cas_path(
+            &artifacts_v2::artifact_store_location(),
+            record.digest.as_deref().unwrap(),
+        );
+        std::fs::remove_file(&stored).unwrap();
+        let pipe = std::ffi::CString::new(stored.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+
+        let (done, read) = std::sync::mpsc::channel();
+        std::thread::spawn(move || done.send(existing_file(record)));
+        std::thread::spawn(move || std::fs::write(stored, picture).unwrap());
+        let media = read
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the file was opened a second time")
+            .unwrap();
+        assert!(matches!(
+            media,
+            MessageMedia::Image {
+                width: 3,
+                height: 4,
+                ..
+            }
+        ));
     }
 
     #[test]

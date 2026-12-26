@@ -1,9 +1,7 @@
-use std::{io::Read, path::PathBuf};
-
-use base64::Engine;
+use std::path::PathBuf;
 
 use super::*;
-use crate::artifacts_v2::{self, ArtifactCaller};
+use crate::artifacts_v2::{self, ArtifactCaller, CopyFailure, PrivateCopy};
 
 fn path(selector: &str, project: Option<&str>) -> Result<PathBuf, ErrorBody> {
     let home = || crate::user_home().ok_or_else(|| refusal("notice.attachment_unreadable"));
@@ -70,8 +68,9 @@ pub(super) fn seal(
         project_id: agent.project_id,
     };
     let max_bytes = artifacts_v2::load_max_bytes(store)
-        .map_err(|_| refusal("notice.attachment_seal_failed"))?;
-    // Read and check every source before publishing any artifact. A failed
+        .map_err(|_| refusal("notice.attachment_seal_failed"))?
+        .unsigned_abs();
+    // Copy and check every source before publishing any artifact. A failed
     // source must never leave a notice containing a machine-local path.
     let mut files = Vec::new();
     for (index, selector) in paths {
@@ -84,19 +83,16 @@ pub(super) fn seal(
         if !metadata.is_file() {
             return Err(refusal("notice.attachment_unreadable"));
         }
-        if metadata.len() > max_bytes as u64 {
-            return Err(refusal("notice.attachment_too_large"));
-        }
-        let mut bytes = Vec::new();
-        file.take(max_bytes as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| refusal("notice.attachment_unreadable"))?;
-        if bytes.len() as u64 > max_bytes as u64 {
-            return Err(refusal("notice.attachment_too_large"));
-        }
-        files.push((index, path, bytes));
+        let copy = PrivateCopy::of_file(&file, max_bytes).map_err(|failure| {
+            refusal(match failure {
+                CopyFailure::Source(_) => "notice.attachment_unreadable",
+                CopyFailure::TooLarge { .. } => "notice.attachment_too_large",
+                CopyFailure::Store(_) => "notice.attachment_seal_failed",
+            })
+        })?;
+        files.push((index, path, copy));
     }
-    for (index, path, bytes) in files {
+    for (index, path, copy) in files {
         let title = items[index]["title"]
             .as_str()
             .filter(|title| !title.trim().is_empty())
@@ -106,21 +102,10 @@ pub(super) fn seal(
             .as_str()
             .filter(|mime| !mime.trim().is_empty())
             .unwrap_or_else(|| artifacts_v2::mime_for_path(&path));
-        let artifact = artifacts_v2::create_from_read_path(
-            json!({"kind":"file", "title":title, "mime":mime, "size":bytes.len(),
-                "bytes_b64":base64::engine::general_purpose::STANDARD.encode(&bytes)}),
-            store,
-            &caller,
-            &path,
-        )
-        .map_err(|error| {
-            refusal(if error.code == "artifact_too_large" {
-                "notice.attachment_too_large"
-            } else {
-                "notice.attachment_seal_failed"
-            })
-        })?;
-        let mut pointer = json!({"artifact_id":artifact["artifact_id"]});
+        let (artifact, _) = copy
+            .publish(store, &caller, &title, mime, Some(&path))
+            .map_err(|_| refusal("notice.attachment_seal_failed"))?;
+        let mut pointer = json!({"artifact_id":artifact.artifact_id});
         if let Some(title) = items[index].get("title") {
             pointer["title"] = title.clone();
         }

@@ -172,15 +172,16 @@ async fn artifacts_list_vectors_match_real_serving_handler() {
         project_id: None,
     };
     let store_page = |title: &str, mime: &str, bytes: &[u8], source: Option<&str>| {
-        let (record, _) = prefrontal_core_module::artifacts_v2::store_prepared_agent_file(
-            &state.store,
-            &caller,
-            title,
-            mime,
-            bytes,
-            source.map(std::path::Path::new),
-        )
-        .unwrap();
+        let (record, _) = prefrontal_core_module::artifacts_v2::PrivateCopy::of(bytes, u64::MAX)
+            .unwrap()
+            .publish(
+                &state.store,
+                &caller,
+                title,
+                mime,
+                source.map(std::path::Path::new),
+            )
+            .unwrap();
         assert_eq!(record.source_path.as_deref(), source);
         record.artifact_id
     };

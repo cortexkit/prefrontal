@@ -357,6 +357,9 @@ impl CoreHandler {
                     super::startup::spawn_waiting_review_indexes(&state);
                     super::startup::spawn_room_unread_index(&state);
                     super::startup::spawn_sidekick_journal_retention_indexes(&state);
+                    tokio::task::spawn_blocking(
+                        prefrontal_core_module::artifacts_v2::remove_abandoned_copies,
+                    );
                 }
                 Ok::<_, ModuleError>(state)
             })

@@ -1669,6 +1669,32 @@ async fn a_large_attached_file_costs_a_handful_of_store_writes() {
     module.shutdown().await;
 }
 
+/// However large a file is, it must not go through the resumable upload, which
+/// writes the store for every 47 KB and leaves an unfinished upload behind when
+/// the ask ends early. The file here is a hole, so it takes no room on the disk.
+#[tokio::test]
+async fn a_very_large_attached_file_is_stored_in_one_piece() {
+    let f = Fixture::new(&["ask"]).await;
+    let film = f.head.route_origin_path.join("film.mov");
+    let size = 64 * 1024 * 1024 + 1;
+    let file = std::fs::File::create(&film).unwrap();
+    file.set_len(size).unwrap();
+    file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
+    let store = &f.state.store;
+    let before = store.change_feed().current_seq();
+    let ids = prepare_attachments(&f.state, &f.head, &[json!(film)], None, &Arc::default())
+        .await
+        .unwrap();
+    let writes = store.change_feed().current_seq() - before;
+    assert!(writes < 20, "{writes} store writes");
+    let record = store.artifact(&ids[0]).unwrap().unwrap();
+    assert!(record.sealed);
+    assert_eq!(record.byte_count, Some(size as i64));
+    let film = std::fs::canonicalize(film).unwrap();
+    assert_eq!(record.source_path.as_deref(), film.to_str());
+}
+
 #[tokio::test]
 async fn ask_create_refuses_before_recording_when_artifact_publication_stalls() {
     let f = Fixture::new(&["ask"]).await;

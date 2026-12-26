@@ -8,6 +8,7 @@
 use super::*;
 use crate::tool_call_dispatch::ask_pre_record;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use prefrontal_core_module::artifacts_v2::{CopyFailure, PrivateCopy};
 use prefrontal_core_module::call_keepalive::{Checkpoints, Keepalive};
 use prefrontal_core_module::runner_head_tools;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1243,12 +1244,6 @@ async fn ask_inner(
     }
 }
 
-/// Files up to this size are stored with one file write and one store write.
-/// The bytes stay in this process, so the wire's chunk size doesn't matter;
-/// `artifact.append` writes the store once for every 47 KB. Larger files still
-/// go that way, to keep only one copy of them in memory.
-const ARTIFACT_WHOLE_MAX_BYTES: usize = 64 * 1024 * 1024;
-
 /// The MIME type an attached file is stored with, by extension.
 fn mime_for_path(path: &std::path::Path) -> &'static str {
     prefrontal_core_module::artifacts_v2::mime_for_path(path)
@@ -1281,7 +1276,7 @@ async fn materialize_attachments(
 /// Turn an ask's `attachments` into artifact ids, the way the OpenCode head's
 /// tool does: an artifact id is kept, a URL becomes a link artifact, and a
 /// file (absolute, `~/`, or relative to the head's project directory) is
-/// read once and stored as a file artifact owned by the head's session.
+/// copied once and stored as a file artifact owned by the head's session.
 async fn prepare_attachments(
     state: &Arc<CoreState>,
     route: &RouteContext,
@@ -1323,38 +1318,37 @@ async fn prepare_attachments(
                 .filter(|segment| !segment.is_empty() && !segment.contains(':'))
                 .unwrap_or(&selector)
                 .to_owned();
-            artifact_op(
+            create_artifact(
                 state,
                 route,
-                prefrontal_core_module::artifacts_v2::OP_CREATE,
                 json!({"kind": "link", "title": title.unwrap_or(segment), "mime": mime.unwrap_or_else(|| "text/uri-list".into()), "url": selector}),
             )
             .await?
         } else {
-            let (path, bytes) = resolve_attachment_file(route, &selector, protected_read_pending)
-                .await
-                .map_err(|error| {
-                    if error.code == "invalid_argument" {
-                        refused(error.message)
-                    } else {
-                        error
-                    }
-                })?;
-            let (path, bytes, existing) = if let Some(ask) = updating_ask {
+            let (path, copy) =
+                resolve_attachment_file(&state.store, route, &selector, protected_read_pending)
+                    .await
+                    .map_err(|error| {
+                        if error.code == "invalid_argument" {
+                            refused(error.message)
+                        } else {
+                            error
+                        }
+                    })?;
+            if let Some(ask) = updating_ask {
                 let store = state.store.clone();
                 let route = route.clone();
                 let ask = ask.to_owned();
-                run_attachment_io(move || {
-                    let existing = matching_ask_file(&store, &route, &ask, &path, &bytes);
-                    (path, bytes, existing)
+                let path = path.clone();
+                let digest = copy.digest().to_owned();
+                let existing = run_attachment_io(move || {
+                    matching_ask_file(&store, &route, &ask, &path, &digest)
                 })
-                .await?
-            } else {
-                (path, bytes, None)
-            };
-            if let Some(id) = existing {
-                ids.push(id);
-                continue;
+                .await?;
+                if let Some(id) = existing {
+                    ids.push(id);
+                    continue;
+                }
             }
             let title = title.unwrap_or_else(|| {
                 path.file_name()
@@ -1362,7 +1356,7 @@ async fn prepare_attachments(
                     .unwrap_or_else(|| selector.clone())
             });
             let mime = mime.unwrap_or_else(|| mime_for_path(&path).to_owned());
-            store_file_artifact(state, route, &bytes, &title, &mime, Some(&path)).await?
+            store_file_artifact(state, route, copy, title, mime, path).await?
         };
         let id = created["artifact_id"]
             .as_str()
@@ -1380,7 +1374,7 @@ fn matching_ask_file(
     route: &RouteContext,
     ask: &str,
     path: &Path,
-    bytes: &[u8],
+    digest: &str,
 ) -> Option<String> {
     use prefrontal_core_module::artifacts_v2;
 
@@ -1394,9 +1388,7 @@ fn matching_ask_file(
         })?;
     let caller = path_artifact_caller(store, route).ok()?;
     let record = artifacts_v2::authorized_artifact(store, &pointer.artifact_id, &caller).ok()?;
-    // The artifact is addressed by the BLAKE3 digest of its sealed bytes.
-    let digest = blake3::hash(bytes).to_hex();
-    (record.digest.as_deref() == Some(digest.as_str())).then_some(record.artifact_id)
+    (record.digest.as_deref() == Some(digest)).then_some(record.artifact_id)
 }
 
 /// How long resolving an ask attachment waits for a local path that is not
@@ -1408,8 +1400,8 @@ const ATTACHMENT_MISSING_WAIT: std::time::Duration = std::time::Duration::from_m
 /// How often the wait above rechecks for the path, with an async sleep that
 /// never blocks a thread.
 const ATTACHMENT_MISSING_POLL: std::time::Duration = std::time::Duration::from_millis(100);
-/// A file that changed this shortly before it was read may still be being
-/// written, and the copy would hold only its beginning. It is read again.
+/// A file that changed this recently may still be being written, and a copy
+/// would hold only its beginning. It isn't read until it stands still.
 const ATTACHMENT_SETTLED_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// True only for a missing path; any other I/O failure refuses at once.
@@ -1439,13 +1431,53 @@ fn unresolved_attachment_path(route: &RouteContext, path: &str) -> Result<PathBu
 }
 
 enum AttachmentFile {
-    Read {
+    Copied {
         path: PathBuf,
-        bytes: Vec<u8>,
-        /// Whether the file changed within `ATTACHMENT_SETTLED_AFTER`.
+        copy: PrivateCopy,
+        /// The file as it was after the copy.
+        state: FileState,
+        /// Whether the file changed during the copy or shortly before it.
         just_changed: bool,
+        /// Whether the copy is a picture without its end.
+        cut_off: bool,
     },
+    /// The file may still be being written, so it wasn't read.
+    Changing,
     NotRegular,
+}
+
+/// What shows that a file is being written without reading it.
+#[derive(Clone, Copy, PartialEq)]
+struct FileState {
+    size: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileState {
+    fn of(file: &std::fs::File) -> std::io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self {
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+
+    /// A time that can't be read or lies ahead says nothing about a writer.
+    fn just_changed(self) -> bool {
+        self.modified
+            .and_then(|changed| changed.elapsed().ok())
+            .is_some_and(|age| age < ATTACHMENT_SETTLED_AFTER)
+    }
+}
+
+/// How `read_attachment_file` treats a file that may still be being written.
+#[derive(Clone, Copy)]
+enum AttachmentLook {
+    /// Leave it alone until it stands still. A picture that was cut off in this
+    /// state stays unread until it changes.
+    WhenSettled { cut_off: Option<FileState> },
+    /// Take it as it is.
+    Last,
 }
 
 fn privacy_protected_attachment_path(canonical: &Path, home: &Path) -> bool {
@@ -1486,9 +1518,11 @@ fn canonical_attachment_read_path(
 
 fn read_attachment_file(
     unresolved: &Path,
+    max_bytes: u64,
+    look: AttachmentLook,
     protected_home: Option<&Path>,
     protected_read_pending: &AtomicBool,
-) -> std::io::Result<AttachmentFile> {
+) -> Result<AttachmentFile, CopyFailure> {
     let canonical =
         canonical_attachment_read_path(unresolved, protected_home, protected_read_pending)?;
     if !std::fs::metadata(&canonical)?.is_file() {
@@ -1503,24 +1537,28 @@ fn read_attachment_file(
         // check and open. Do not block on a pipe or follow a new final symlink.
         options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
-    let mut file = options.open(&canonical)?;
+    let file = options.open(&canonical)?;
     if !file.metadata()?.is_file() {
         return Ok(AttachmentFile::NotRegular);
     }
-    let mut bytes = Vec::new();
-    std::io::Read::read_to_end(&mut file, &mut bytes)?;
-    // Asked after reading, so that a change during the read counts too. A time
-    // that can't be read or lies ahead says nothing about a writer.
-    let just_changed = file
-        .metadata()?
-        .modified()
-        .ok()
-        .and_then(|changed| changed.elapsed().ok())
-        .is_some_and(|age| age < ATTACHMENT_SETTLED_AFTER);
-    Ok(AttachmentFile::Read {
+    let before = FileState::of(&file)?;
+    if let AttachmentLook::WhenSettled { cut_off } = look {
+        // A file over the limit is refused at once: waiting won't make it fit.
+        if before.size <= max_bytes && (before.just_changed() || cut_off == Some(before)) {
+            return Ok(AttachmentFile::Changing);
+        }
+    }
+    let copy = PrivateCopy::of_file(&file, max_bytes)?;
+    // Asked again after reading, so that a change during the copy counts too.
+    let state = FileState::of(&file)?;
+    let cut_off =
+        prefrontal_core_module::attachment_thumbnail::image_is_cut_off(&copy.picture_bytes()?);
+    Ok(AttachmentFile::Copied {
         path: canonical,
-        bytes,
-        just_changed,
+        copy,
+        state,
+        just_changed: state != before || state.just_changed(),
+        cut_off,
     })
 }
 
@@ -1539,195 +1577,131 @@ async fn run_attachment_io<T: Send + 'static>(
 async fn wait_for_attachment_file(
     unresolved: &Path,
     selector: &str,
+    max_bytes: u64,
     protected_read_pending: &Arc<AtomicBool>,
-) -> Result<(PathBuf, Vec<u8>), ErrorBody> {
+) -> Result<(PathBuf, PrivateCopy), ErrorBody> {
     let deadline = tokio::time::Instant::now() + ATTACHMENT_MISSING_WAIT;
+    let mut known_cut_off = None;
     loop {
         let path = unresolved.to_owned();
         let reader_pending = protected_read_pending.clone();
+        let look = if tokio::time::Instant::now() >= deadline {
+            AttachmentLook::Last
+        } else {
+            AttachmentLook::WhenSettled {
+                cut_off: known_cut_off,
+            }
+        };
         // The worker doing the read holds no store connection or lock, and
-        // its bytes are discarded if the preparation times out first.
+        // its copy is removed if the preparation times out first.
         let attempt = run_attachment_io(move || {
             let home = if cfg!(target_os = "macos") {
                 std::env::home_dir()
             } else {
                 None
             };
-            read_attachment_file(&path, home.as_deref(), &reader_pending)
+            read_attachment_file(&path, max_bytes, look, home.as_deref(), &reader_pending)
         })
         .await;
         // A later stall publishing the artifact is not a stalled source read.
         protected_read_pending.store(false, Ordering::Relaxed);
         match attempt? {
-            Ok(AttachmentFile::Read {
+            Ok(AttachmentFile::Copied {
                 path,
-                bytes,
+                copy,
+                state,
                 just_changed,
+                cut_off,
             }) => {
                 let waited = tokio::time::Instant::now() >= deadline;
-                let cut_off =
-                    prefrontal_core_module::attachment_thumbnail::image_is_cut_off(&bytes);
                 if cut_off && waited {
                     return Err(ErrorBody::new(
                         "ask_attachment_cut_off",
                         format!(
                             "{selector:?} is only the beginning of a picture ({} bytes), so nobody could open it. Something may still be writing it. Attach it again once the file is complete.",
-                            bytes.len()
+                            copy.byte_count()
                         ),
                     ));
                 }
                 if waited || !(cut_off || just_changed) {
-                    return Ok((path, bytes));
+                    return Ok((path, copy));
                 }
+                known_cut_off = cut_off.then_some(state);
             }
+            Ok(AttachmentFile::Changing) => {}
             Ok(AttachmentFile::NotRegular) => {
                 return Err(ErrorBody::new(
                     "ask_attachment_not_regular",
                     "That attachment path isn't a regular file (it's a folder, pipe or device). Attach a file instead.",
                 ));
             }
-            Err(error) => {
+            Err(CopyFailure::Source(error)) => {
                 if !attachment_not_found(&error) || tokio::time::Instant::now() >= deadline {
                     return Err(invalid_argument(&format!(
                         "attachment path {selector:?} failed: {error}"
                     )));
                 }
             }
+            Err(failure) => {
+                let error = failure.into_op_error(max_bytes);
+                return Err(ErrorBody::new(error.code, error.message));
+            }
         }
         tokio::time::sleep(ATTACHMENT_MISSING_POLL).await;
     }
 }
 
-/// Resolve `selector` to a canonical path and read its bytes, waiting briefly
+/// Resolve `selector` to a canonical path and copy the file, waiting briefly
 /// when the path is missing or still being written, so a concurrent `write` in
 /// the same step can land first. Any other failure is returned without polling.
 async fn resolve_attachment_file(
+    store: &SharedStore,
     route: &RouteContext,
     selector: &str,
     protected_read_pending: &Arc<AtomicBool>,
-) -> Result<(PathBuf, Vec<u8>), ErrorBody> {
+) -> Result<(PathBuf, PrivateCopy), ErrorBody> {
     let unresolved = unresolved_attachment_path(route, selector)
         .map_err(|message| invalid_argument(&message))?;
-    wait_for_attachment_file(&unresolved, selector, protected_read_pending).await
+    let max_bytes = prefrontal_core_module::artifacts_v2::load_max_bytes(store)
+        .map_err(|error| ErrorBody::new(error.code, error.message))?;
+    wait_for_attachment_file(
+        &unresolved,
+        selector,
+        max_bytes.unsigned_abs(),
+        protected_read_pending,
+    )
+    .await
 }
 
+/// Store the copy of a local file with the path it came from, outside the
+/// public request fields, while preserving the head's ownership and lifecycle
+/// events. One file and one store write, whatever its size.
 async fn store_file_artifact(
     state: &Arc<CoreState>,
     route: &RouteContext,
-    bytes: &[u8],
-    title: &str,
-    mime: &str,
-    path: Option<&Path>,
+    copy: PrivateCopy,
+    title: String,
+    mime: String,
+    path: PathBuf,
 ) -> Result<Value, ErrorBody> {
-    use base64::Engine as _;
-    let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
-    if bytes.len() <= ARTIFACT_WHOLE_MAX_BYTES {
-        return create_attachment_artifact(
-            state,
-            route,
-            json!({"kind": "file", "title": title, "mime": mime, "size": bytes.len(), "bytes_b64": encode(bytes)}),
-            path,
-        )
-        .await;
-    }
-    let mut created = create_attachment_artifact(
-        state,
-        route,
-        json!({"kind": "file", "title": title, "mime": mime, "size": bytes.len()}),
-        path,
-    )
-    .await?;
-    let id = created["artifact_id"]
-        .as_str()
-        .unwrap_or_default()
-        .to_owned();
-    let max_bytes = created["max_bytes"].as_u64().unwrap_or(0);
-    if bytes.len() as u64 > max_bytes {
-        return Err(invalid_argument(&format!(
-            "attachment is {} bytes and exceeds the served max_bytes {max_bytes}",
-            bytes.len()
-        )));
-    }
-    let chunk = created["chunk_bytes"]
-        .as_u64()
-        .filter(|chunk| *chunk > 0)
-        .ok_or_else(|| invalid_argument("artifact.create returned an invalid chunk_bytes"))?
-        as usize;
-    for (index, part) in bytes.chunks(chunk).enumerate() {
-        artifact_op(
-            state,
-            route,
-            prefrontal_core_module::artifacts_v2::OP_APPEND,
-            json!({"artifact_id": id, "offset": index * chunk, "bytes_b64": encode(part)}),
-        )
-        .await?;
-    }
-    let sealed = artifact_op(
-        state,
-        route,
-        prefrontal_core_module::artifacts_v2::OP_SEAL,
-        json!({"artifact_id": id}),
-    )
-    .await?;
-    if sealed["sealed"] != true {
-        return Err(ErrorBody::new(
-            sealed["code"].as_str().unwrap_or("artifact_incomplete"),
-            "artifact.seal refused the stream",
-        ));
-    }
-    created["artifact_id"] = sealed["artifact_id"].clone();
-    if let Some(existing) = sealed.get("existing") {
-        created["existing"] = existing.clone();
-    }
-    Ok(created)
-}
-
-/// Create a file artifact with core's resolved read path, outside the public
-/// request fields, while preserving the head's ownership and lifecycle events.
-async fn create_path_artifact(
-    state: &Arc<CoreState>,
-    route: &RouteContext,
-    params: Value,
-    path: &Path,
-) -> Result<Value, ErrorBody> {
-    use prefrontal_core_module::artifacts_v2;
     let state = state.clone();
     let route = route.clone();
-    let path = path.to_owned();
     run_attachment_io(move || {
         let caller = path_artifact_caller(&state.store, &route)?;
-        let result = artifacts_v2::create_from_read_path(params, &state.store, &caller, &path)
+        let (record, _) = copy
+            .publish(&state.store, &caller, &title, &mime, Some(&path))
             .map_err(|error| ErrorBody::new(error.code, error.message))?;
+        let result = json!({"artifact_id": record.artifact_id});
         emit_artifact_lifecycle_from_result(
             &state,
             Some(&route.session),
-            artifacts_v2::OP_CREATE,
+            prefrontal_core_module::artifacts_v2::OP_CREATE,
             &result,
             false,
         );
         Ok(result)
     })
     .await?
-}
-
-async fn create_attachment_artifact(
-    state: &Arc<CoreState>,
-    route: &RouteContext,
-    params: Value,
-    path: Option<&Path>,
-) -> Result<Value, ErrorBody> {
-    match path {
-        Some(path) => create_path_artifact(state, route, params, path).await,
-        None => {
-            artifact_op(
-                state,
-                route,
-                prefrontal_core_module::artifacts_v2::OP_CREATE,
-                params,
-            )
-            .await
-        }
-    }
 }
 
 fn path_artifact_caller(
@@ -1744,22 +1718,17 @@ fn path_artifact_caller(
     .map_err(|error| ErrorBody::new(error.code, error.message))
 }
 
-/// Use the management dispatcher's route checks and lifecycle events. Artifact
-/// storage, including the lock taken on seal, must not block the deadline timer.
-async fn artifact_op(
+/// Create an artifact with the management dispatcher's route checks and
+/// lifecycle events. Artifact storage must not block the deadline timer.
+async fn create_artifact(
     state: &Arc<CoreState>,
     route: &RouteContext,
-    method: &'static str,
     params: Value,
 ) -> Result<Value, ErrorBody> {
     let state = state.clone();
     let route = route.clone();
     run_attachment_io(move || {
-        let seal_was_open = method == prefrontal_core_module::artifacts_v2::OP_SEAL
-            && params["artifact_id"]
-                .as_str()
-                .and_then(|id| state.store.artifact(id).ok().flatten())
-                .is_some_and(|record| !record.sealed);
+        let method = prefrontal_core_module::artifacts_v2::OP_CREATE;
         let result = dispatch::dispatch_with_attestation(
             method,
             params,
@@ -1773,13 +1742,7 @@ async fn artifact_op(
             None,
         )
         .map_err(|error| ErrorBody::new(error.code, error.message))?;
-        emit_artifact_lifecycle_from_result(
-            &state,
-            Some(&route.session),
-            method,
-            &result,
-            seal_was_open,
-        );
+        emit_artifact_lifecycle_from_result(&state, Some(&route.session), method, &result, false);
         Ok(result)
     })
     .await?
@@ -2041,6 +2004,8 @@ pub(crate) use tests::attestation::{hold_runner_wire_scope, in_runner_wire_child
 mod attachment_retry_tests {
     use super::*;
 
+    const NO_LIMIT: u64 = u64::MAX;
+
     /// A file created shortly after the call starts is attached instead of
     /// refused. Without the wait this fails at once with a not-found error.
     #[tokio::test]
@@ -2055,11 +2020,18 @@ mod attachment_retry_tests {
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
             std::fs::write(&writer_path, &writer_bytes).unwrap();
         });
-        let (canonical, bytes) = wait_for_attachment_file(&unresolved, &selector, &Arc::default())
-            .await
-            .expect("a file created 300 ms after the call starts is attached");
-        assert_eq!(bytes, expected);
+        let (canonical, copy) =
+            wait_for_attachment_file(&unresolved, &selector, NO_LIMIT, &Arc::default())
+                .await
+                .expect("a file created 300 ms after the call starts is attached");
+        assert_eq!(contents(&copy), expected);
         assert_eq!(canonical, std::fs::canonicalize(&unresolved).unwrap());
+    }
+
+    fn contents(copy: &PrivateCopy) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut copy.reader().unwrap(), &mut bytes).unwrap();
+        bytes
     }
 
     fn picture() -> Vec<u8> {
@@ -2088,10 +2060,10 @@ mod attachment_retry_tests {
                 let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
                 std::io::Write::write_all(&mut file, &rest).unwrap();
             });
-            let (_, bytes) = wait_for_attachment_file(&unresolved, name, &Arc::default())
+            let (_, copy) = wait_for_attachment_file(&unresolved, name, NO_LIMIT, &Arc::default())
                 .await
                 .unwrap();
-            assert_eq!(bytes, whole, "{name}");
+            assert_eq!(contents(&copy), whole, "{name}");
         }
     }
 
@@ -2110,7 +2082,7 @@ mod attachment_retry_tests {
         };
         let whole = picture();
         let cut_off = write("travel.png", &whole[..whole.len() - 4]);
-        let error = wait_for_attachment_file(&cut_off, "travel.png", &Arc::default())
+        let error = wait_for_attachment_file(&cut_off, "travel.png", NO_LIMIT, &Arc::default())
             .await
             .unwrap_err();
         assert_eq!(error.code, "ask_attachment_cut_off", "{error:?}");
@@ -2119,12 +2091,71 @@ mod attachment_retry_tests {
         for (name, bytes) in [("note.md", b"a note".to_vec()), ("whole.png", whole)] {
             let path = write(name, &bytes);
             let start = tokio::time::Instant::now();
-            let (_, read) = wait_for_attachment_file(&path, name, &Arc::default())
+            let (_, copy) = wait_for_attachment_file(&path, name, NO_LIMIT, &Arc::default())
                 .await
                 .unwrap();
-            assert_eq!(read, bytes, "{name}");
+            assert_eq!(contents(&copy), bytes, "{name}");
             assert!(start.elapsed() < ATTACHMENT_MISSING_POLL, "{name}");
         }
+    }
+
+    /// Every look at a large file that is still being written would copy all of
+    /// it, so its size and time have to stand still first. A picture that was cut
+    /// off isn't copied again either until something changes it.
+    #[test]
+    fn a_file_is_not_read_before_it_stands_still() {
+        let dir = prefrontal_core_store::ScratchDir::new("ask-attachment-settling");
+        let path = dir.join("travel.png");
+        let whole = picture();
+        std::fs::write(&path, &whole[..whole.len() - 4]).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let look = |look: AttachmentLook| {
+            read_attachment_file(&path, NO_LIMIT, look, None, &AtomicBool::new(false)).unwrap()
+        };
+        let first = AttachmentLook::WhenSettled { cut_off: None };
+
+        assert!(matches!(look(first), AttachmentFile::Changing));
+        assert!(matches!(
+            look(AttachmentLook::Last),
+            AttachmentFile::Copied { cut_off: true, .. }
+        ));
+
+        file.set_modified(long_ago).unwrap();
+        let AttachmentFile::Copied { cut_off, state, .. } = look(first) else {
+            panic!("a file that stands still is read");
+        };
+        assert!(cut_off);
+        let known = AttachmentLook::WhenSettled {
+            cut_off: Some(state),
+        };
+        assert!(matches!(look(known), AttachmentFile::Changing));
+
+        std::io::Write::write_all(&mut &file, &whole[whole.len() - 4..]).unwrap();
+        file.set_modified(long_ago).unwrap();
+        assert!(matches!(
+            look(known),
+            AttachmentFile::Copied { cut_off: false, .. }
+        ));
+    }
+
+    /// Waiting can't make a file fit, so it is refused at once and unread, even
+    /// while something writes it.
+    #[tokio::test(start_paused = true)]
+    async fn a_file_over_the_limit_is_refused_without_waiting() {
+        let dir = prefrontal_core_store::ScratchDir::new("ask-attachment-over-limit");
+        let path = dir.join("film.mov");
+        std::fs::write(&path, b"12345").unwrap();
+        let start = tokio::time::Instant::now();
+        let error = wait_for_attachment_file(&path, "film.mov", 4, &Arc::default())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "artifact_too_large", "{error:?}");
+        assert!(error.message.contains("5 bytes"), "{error:?}");
+        assert!(start.elapsed() < ATTACHMENT_MISSING_POLL);
     }
 
     /// A path that never appears keeps today's refusal, raised after the wait
@@ -2138,7 +2169,7 @@ mod attachment_retry_tests {
         let selector = unresolved.to_string_lossy().into_owned();
         let start = tokio::time::Instant::now();
         let waiting = tokio::spawn(async move {
-            wait_for_attachment_file(&unresolved, &selector, &Arc::default()).await
+            wait_for_attachment_file(&unresolved, &selector, NO_LIMIT, &Arc::default()).await
         });
         for _ in 0..25 {
             tokio::time::advance(std::time::Duration::from_millis(100)).await;
@@ -2173,7 +2204,8 @@ mod attachment_retry_tests {
             "denied"
         )));
         let start = std::time::Instant::now();
-        let result = wait_for_attachment_file(&unresolved, &selector, &Arc::default()).await;
+        let result =
+            wait_for_attachment_file(&unresolved, &selector, NO_LIMIT, &Arc::default()).await;
         let elapsed = start.elapsed();
         let error = result.expect_err("reading a directory refuses at once");
         assert_eq!(error.code, "ask_attachment_not_regular");
@@ -2198,20 +2230,29 @@ mod attachment_retry_tests {
             let link = dir.join(format!("{folder}.xyz"));
             std::os::unix::fs::symlink(home.join(folder).join("capture.ps1"), &link).unwrap();
             assert!(matches!(
-                read_attachment_file(&link, Some(&home), &protected_read_pending).unwrap(),
-                AttachmentFile::Read { path, bytes, .. }
+                read_attachment_file(
+                    &link,
+                    NO_LIMIT,
+                    AttachmentLook::Last,
+                    Some(&home),
+                    &protected_read_pending,
+                )
+                .unwrap(),
+                AttachmentFile::Copied { path, copy, .. }
                     if path == home.join(folder).join("capture.ps1").canonicalize().unwrap()
-                        && bytes == b"capture"
+                        && contents(&copy) == b"capture"
             ));
             assert!(protected_read_pending.load(Ordering::Relaxed));
         }
         assert!(matches!(
             read_attachment_file(
                 &home.join("Downloads-old/capture.ps1"),
+                NO_LIMIT,
+                AttachmentLook::Last,
                 Some(&home),
                 &protected_read_pending,
             ).unwrap(),
-            AttachmentFile::Read { bytes, .. } if bytes == b"capture"
+            AttachmentFile::Copied { copy, .. } if contents(&copy) == b"capture"
         ));
         assert!(!protected_read_pending.load(Ordering::Relaxed));
     }

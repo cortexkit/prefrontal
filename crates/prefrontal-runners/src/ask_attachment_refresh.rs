@@ -1,9 +1,9 @@
 //! Best-effort source-file refreshes for owner writes on open asks.
 
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use base64::Engine;
 use prefrontal_core::ask::store::AskStore;
 use prefrontal_core_store::{
     reviews::ReviewRecord, AlfonsoCoreStore, ArtifactKind, ArtifactRecord,
@@ -11,7 +11,7 @@ use prefrontal_core_store::{
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::artifacts_v2::{self, ArtifactCaller, ArtifactOpError};
+use crate::artifacts_v2::{self, ArtifactCaller, ArtifactOpError, CopyFailure, PrivateCopy};
 
 enum SourceReadError {
     Unavailable(String),
@@ -42,17 +42,11 @@ impl SourceReadError {
     }
 }
 
-fn read_source(path: &str, max_bytes: u64) -> Result<Vec<u8>, SourceReadError> {
-    let metadata = std::fs::metadata(path).map_err(read_error)?;
-    if !metadata.is_file() {
+fn open_source(path: &str) -> Result<File, SourceReadError> {
+    if !std::fs::metadata(path).map_err(read_error)?.is_file() {
         return Err(SourceReadError::Unavailable(
             "it is not a regular file".into(),
         ));
-    }
-    if metadata.len() > max_bytes {
-        return Err(SourceReadError::OverLimit {
-            known_length: Some(metadata.len()),
-        });
     }
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
@@ -67,14 +61,42 @@ fn read_source(path: &str, max_bytes: u64) -> Result<Vec<u8>, SourceReadError> {
             "it is not a regular file".into(),
         ));
     }
-    let mut bytes = Vec::new();
-    file.take(max_bytes + 1)
-        .read_to_end(&mut bytes)
-        .map_err(read_error)?;
-    if bytes.len() as u64 > max_bytes {
+    Ok(file)
+}
+
+/// The SHA-256 and the length of the source as it is now, without keeping its bytes.
+fn source_version(path: &str, max_bytes: u64) -> Result<(String, u64), SourceReadError> {
+    let file = open_source(path)?;
+    let length = file.metadata().map_err(read_error)?.len();
+    if length > max_bytes {
+        return Err(SourceReadError::OverLimit {
+            known_length: Some(length),
+        });
+    }
+    let mut source = file.take(max_bytes + 1);
+    let mut hash = Sha256::new();
+    let mut length = 0;
+    let mut buffer = [0_u8; 64 * 1024];
+    loop {
+        let count = source.read(&mut buffer).map_err(read_error)?;
+        if count == 0 {
+            break;
+        }
+        hash.update(&buffer[..count]);
+        length += count as u64;
+    }
+    if length > max_bytes {
         return Err(SourceReadError::OverLimit { known_length: None });
     }
-    Ok(bytes)
+    Ok((format!("{:x}", hash.finalize()), length))
+}
+
+fn copy_source(path: &str, max_bytes: u64) -> Result<PrivateCopy, SourceReadError> {
+    PrivateCopy::of_file(&open_source(path)?, max_bytes).map_err(|failure| match failure {
+        CopyFailure::Source(error) => read_error(error),
+        CopyFailure::TooLarge { known_length } => SourceReadError::OverLimit { known_length },
+        CopyFailure::Store(error) => SourceReadError::Unavailable(error.message),
+    })
 }
 
 fn read_error(error: std::io::Error) -> SourceReadError {
@@ -84,10 +106,6 @@ fn read_error(error: std::io::Error) -> SourceReadError {
         format!("core can't read it: {error}")
     };
     SourceReadError::Unavailable(reason)
-}
-
-fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 #[cfg(test)]
@@ -165,18 +183,19 @@ pub(crate) fn prepare_review_attachment(
     else {
         return (None, Vec::new());
     };
-    let outcome = (|| -> Result<Option<(PreparedReviewAttachment, usize)>, String> {
+    let outcome = (|| -> Result<Option<(PreparedReviewAttachment, u64)>, String> {
         artifacts_v2::authorized_artifact(store, &artifact, caller)
             .map_err(|error| format!("core can't read it: {}", error.message))?;
         let max_bytes = artifacts_v2::load_max_bytes(store).map_err(|error| error.message)? as u64;
-        let bytes = read_source(path, max_bytes).map_err(SourceReadError::into_reason)?;
-        if sha256(&bytes) != version
+        let source = copy_source(path, max_bytes).map_err(SourceReadError::into_reason)?;
+        if source.sha256() != version
             || artifacts_v2::sealed_sha256_cached(store, &record).map_err(|error| error.message)?
                 == version
         {
             return Ok(None);
         }
-        let (copy, fresh) = create_copy(store, caller, &record, &bytes)?;
+        let size = source.byte_count();
+        let (copy, fresh) = attach_copy(store, caller, &record, source)?;
         let prepared = PreparedReviewAttachment {
             previous: artifact,
             artifact: copy,
@@ -187,7 +206,7 @@ pub(crate) fn prepare_review_attachment(
             prepared.release(store);
             return Err(reason);
         }
-        Ok(Some((prepared, bytes.len())))
+        Ok(Some((prepared, size)))
     })();
     match outcome {
         Ok(Some((prepared, size))) => (
@@ -272,7 +291,7 @@ fn refresh_selected(
             continue;
         }
         let mut source_changed = false;
-        let outcome = (|| -> Result<Option<usize>, String> {
+        let outcome = (|| -> Result<Option<u64>, String> {
             let caller = caller
                 .as_ref()
                 .map_err(|error| format!("core can't read it: {}", error.message))?;
@@ -280,20 +299,24 @@ fn refresh_selected(
                 .map_err(|error| format!("core can't read it: {}", error.message))?;
             let max_bytes =
                 artifacts_v2::load_max_bytes(store).map_err(|error| error.message)? as u64;
-            let bytes = read_source(path, max_bytes).map_err(|error| {
+            let (version, length) = source_version(path, max_bytes).map_err(|error| {
                 source_changed = error.proves_change_from(record.byte_count, max_bytes);
                 error.into_reason()
             })?;
-            source_changed = record
-                .byte_count
-                .is_some_and(|size| size != bytes.len() as i64);
-            let version = sha256(&bytes);
+            source_changed = record.byte_count.is_some_and(|size| size != length as i64);
             let old_version = artifacts_v2::sealed_sha256_cached(store, &record)
                 .map_err(|error| error.message)?;
             if version == old_version {
                 return Ok(None);
             }
             source_changed = true;
+            // Copied only now: most writes on an ask find its files unchanged.
+            let source = copy_source(path, max_bytes).map_err(SourceReadError::into_reason)?;
+            let version = source.sha256().to_owned();
+            if version == old_version {
+                return Ok(None);
+            }
+            let size = source.byte_count();
             after_read();
             let subject_review = review
                 .as_ref()
@@ -304,12 +327,23 @@ fn refresh_selected(
                 if review.agent_id != caller.agent_id {
                     return Err("core can't read it: the review belongs to another agent".into());
                 }
+                // Only the review of a file keeps the bytes itself.
+                let bytes = if review.subject_kind == "file" {
+                    let mut bytes = Vec::new();
+                    source
+                        .reader()
+                        .and_then(|mut copy| copy.read_to_end(&mut bytes))
+                        .map_err(|error| error.to_string())?;
+                    Some(bytes)
+                } else {
+                    None
+                };
                 let (round, artifact) = crate::reviews::tool::prepare_round(
                     store,
                     review,
                     &version,
                     now,
-                    Some(&bytes),
+                    bytes.as_deref(),
                     caller,
                 )
                 .map_err(|error| error.message)?;
@@ -319,7 +353,7 @@ fn refresh_selected(
                     false,
                 )
             } else {
-                let (artifact, fresh) = create_copy(store, caller, &record, &bytes)?;
+                let (artifact, fresh) = attach_copy(store, caller, &record, source)?;
                 (None, artifact, fresh)
             };
             // A copy this call created and could not attach is unused; drop it.
@@ -369,7 +403,7 @@ fn refresh_selected(
                     "the attachment changed while core was refreshing it; write on the ask again to attach the file".into(),
                 );
             }
-            Ok(Some(bytes.len()))
+            Ok(Some(size))
         })();
         let outcome = match outcome {
             Ok(None) => continue,
@@ -389,7 +423,7 @@ fn refresh_selected(
     reports
 }
 
-fn refresh_report(record: &ArtifactRecord, path: &str, outcome: Result<usize, String>) -> Value {
+fn refresh_report(record: &ArtifactRecord, path: &str, outcome: Result<u64, String>) -> Value {
     let mut report = json!({"title": record.title, "path": path,
         "oldBytes": record.byte_count.unwrap_or(0), "refreshed": false});
     match outcome {
@@ -416,33 +450,26 @@ fn after_read() {
 }
 
 fn check_source(path: &str, max_bytes: u64, version: &str) -> Result<(), String> {
-    let bytes = read_source(path, max_bytes).map_err(SourceReadError::into_reason)?;
-    if sha256(&bytes) == version {
+    let (current, _) = source_version(path, max_bytes).map_err(SourceReadError::into_reason)?;
+    if current == version {
         Ok(())
     } else {
         Err("the file changed again while core was attaching it; write on the ask again to attach the file".into())
     }
 }
 
-fn create_copy(
+/// Store the new copy of `record`'s source. The flag says whether that made a new artifact.
+fn attach_copy(
     store: &AlfonsoCoreStore,
     caller: &ArtifactCaller,
     record: &ArtifactRecord,
-    bytes: &[u8],
+    copy: PrivateCopy,
 ) -> Result<(String, bool), String> {
-    let created = artifacts_v2::create_from_read_path(
-        json!({"kind": "file",
-        "title": record.title, "mime": record.mime, "size": bytes.len(),
-        "bytes_b64": base64::engine::general_purpose::STANDARD.encode(bytes)}),
-        store,
-        caller,
-        Path::new(record.source_path.as_deref().unwrap()),
-    )
-    .map_err(|error| error.message)?;
-    Ok((
-        created["artifact_id"].as_str().unwrap().to_string(),
-        created.get("existing") != Some(&json!(true)),
-    ))
+    let source = record.source_path.as_deref().map(Path::new);
+    let (created, existing) = copy
+        .publish(store, caller, &record.title, &record.mime, source)
+        .map_err(|error| error.message)?;
+    Ok((created.artifact_id, !existing))
 }
 
 pub fn add_to_reply(reply: &mut Value, reports: Vec<Value>) {
@@ -480,6 +507,11 @@ mod tests {
     use super::*;
     use crate::reviews::tests::Rig;
     use crate::reviews::tool::{self, ReviewToolRoute, ToolOutcome};
+    use base64::Engine;
+
+    fn sha256(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
 
     fn artifact_review_tool(
         rig: &Rig,

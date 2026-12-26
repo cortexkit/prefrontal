@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use base64::Engine as _;
 use prefrontal_base::agent_hire::{
     catalog, folder, parse_placement,
     persona::{self, Resolved, Selection},
@@ -254,7 +255,10 @@ pub(crate) async fn execute(
                     if matches!(persona, Selection::Compose(_)) {
                         params["persona"]["compose"]["extends"] = package.body["extends"].clone();
                         let title = format!("{}.md", package.name.trim_start_matches("local:"));
-                        let artifact = super::store_file_artifact(state, route, package.prompt.as_bytes(), &title, "text/markdown", None)
+                        let artifact = super::create_artifact(state, route, json!({
+                            "kind": "file", "title": title, "mime": "text/markdown",
+                            "bytes_b64": base64::engine::general_purpose::STANDARD.encode(&package.prompt),
+                        }))
                             .await.map_err(|error| {
                                 tracing::warn!(code = %error.code, "could not save the persona attachment");
                                 let mut refusal = refusal("hire_persona_attachment_mismatch");

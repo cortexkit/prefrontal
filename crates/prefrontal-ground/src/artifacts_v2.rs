@@ -23,6 +23,9 @@ use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 use crate::attachment_thumbnail::{image_dimensions, ImageHeader};
 use crate::attachments::ATTACHMENT_CHUNK_BYTES;
 
+mod private_copy;
+pub use private_copy::{remove_abandoned_copies, CopyFailure, PrivateCopy, PrivateCopyWriter};
+
 pub const OP_CREATE: &str = "artifact.create";
 pub const OP_APPEND: &str = "artifact.append";
 pub const OP_SEAL: &str = "artifact.seal";
@@ -720,47 +723,6 @@ pub fn create_from_read_path(
         Some(path),
         None,
     )
-}
-
-/// Store a file the caller has already read without encoding it onto the wire.
-pub fn store_prepared_agent_file(
-    store: &AlfonsoCoreStore,
-    caller: &ArtifactCaller,
-    title: &str,
-    mime: &str,
-    bytes: &[u8],
-    source_path: Option<&Path>,
-) -> Result<(ArtifactRecord, String), ArtifactOpError> {
-    let root = artifact_store_location();
-    let _blob_guard = blob_lifecycle_lock(&root)?;
-    let byte_count = i64::try_from(bytes.len()).map_err(ArtifactOpError::store)?;
-    enforce_max(byte_count, load_max_bytes(store)?)?;
-    let mime = refined_agent_file_mime(title, mime, bytes)?;
-    let (digest, sha256) = publish_inline_with_sha256(&root, bytes)?;
-    let now = now_ms();
-    let (record, _) = store
-        .create_artifact_deduplicated_with_sha256(
-            &CreateArtifact {
-                owner_agent_id: caller.agent_id.clone(),
-                project_id: caller.project_id.clone(),
-                title: title.into(),
-                mime,
-                kind: ArtifactKind::File,
-                sealed: true,
-                digest: Some(digest),
-                byte_count: Some(byte_count),
-                url: None,
-                staged_from: None,
-                source_path: source_path.map(|path| path.to_string_lossy().into_owned()),
-                declared_size: Some(byte_count),
-                created_at: now,
-                sealed_at: Some(now),
-            },
-            &sha256,
-            image_dimensions(bytes),
-        )
-        .map_err(ArtifactOpError::store)?;
-    Ok((record, sha256))
 }
 
 fn create_with_provenance(
@@ -2010,6 +1972,7 @@ fn publish_staging(
 /// unless `publish` renamed it into place. Every early return between creating
 /// the file and publishing it (a failed write, fsync, directory creation or
 /// rename) therefore removes the partial file instead of leaving it behind.
+#[derive(Debug)]
 struct TempFile {
     path: PathBuf,
     armed: bool,

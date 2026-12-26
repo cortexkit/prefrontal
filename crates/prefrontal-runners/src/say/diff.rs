@@ -6,6 +6,8 @@ use prefrontal_process::Command;
 use serde::Serialize;
 
 use super::error::SayError;
+use crate::artifacts_v2::{CopyFailure, PrivateCopy, PrivateCopyWriter};
+use crate::bounded_process::{run_streamed, StreamEnd};
 
 const MAX_DISPLAY_FILES: usize = 200;
 
@@ -27,14 +29,22 @@ pub struct Counts {
 }
 
 pub struct Diff {
-    pub bytes: Vec<u8>,
+    pub patch: PrivateCopy,
     pub repo: MessageRepo,
     pub revision: DiffRevision,
     pub files: Vec<MessageDiffFile>,
     pub totals: Counts,
 }
 
-pub fn prepare(root: &Path, commit: Option<&str>, range: Option<&str>) -> Result<Diff, SayError> {
+/// The change in the checkout at `root`, which the caller named `source`. Git is stopped as soon as
+/// the patch is larger than `max_bytes`.
+pub fn prepare(
+    root: &Path,
+    source: &str,
+    commit: Option<&str>,
+    range: Option<&str>,
+    max_bytes: u64,
+) -> Result<Diff, SayError> {
     let revision = match (commit, range) {
         (Some(commit), None) => {
             DiffRevision::Commit(resolve_commit(root, commit)?.ok_or_else(|| {
@@ -64,7 +74,7 @@ pub fn prepare(root: &Path, commit: Option<&str>, range: Option<&str>) -> Result
         }
         _ => return Err(SayError::InvalidArguments),
     };
-    let diff = |format| {
+    let arguments = |format| {
         let mut command = match &revision {
             DiffRevision::Commit(_) => {
                 vec!["show", "--format=", "--diff-merges=first-parent", "--root"]
@@ -90,10 +100,19 @@ pub fn prepare(root: &Path, commit: Option<&str>, range: Option<&str>) -> Result
             DiffRevision::Range { base, head } => command.extend([base.as_str(), head.as_str()]),
         }
         command.push("--");
-        git(root, &command)?.ok_or(SayError::DiffFailed)
+        command
     };
-    let bytes = diff("--patch")?;
-    let (files, totals) = parse_numstat(&diff("--numstat")?)?;
+    let patch =
+        copy_output(root, &arguments("--patch"), max_bytes).map_err(|failure| match failure {
+            CopyFailure::Source(_) => SayError::DiffFailed,
+            CopyFailure::TooLarge { .. } => SayError::DiffTooLarge {
+                repo: source.into(),
+                limit: max_bytes,
+            },
+            CopyFailure::Store(_) => SayError::MediaStoreFailed,
+        })?;
+    let numstat = git(root, &arguments("--numstat"))?.ok_or(SayError::DiffFailed)?;
+    let (files, totals) = parse_numstat(&numstat)?;
     let repo = match crate::repository::for_root(root) {
         Some(repo) => {
             let mut identity = MessageRepo::new(repo.name);
@@ -108,7 +127,7 @@ pub fn prepare(root: &Path, commit: Option<&str>, range: Option<&str>) -> Result
         ),
     };
     Ok(Diff {
-        bytes,
+        patch,
         repo,
         revision,
         files,
@@ -144,6 +163,30 @@ fn object_id(bytes: &[u8]) -> Option<String> {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, SayError> {
+    let output = crate::call_keepalive::blocking::output(git_command(root, args))
+        .map_err(|_| SayError::DiffFailed)?;
+    Ok(output.status.success().then_some(output.stdout))
+}
+
+/// What git prints, in a private copy. A failed run counts as an unreadable source.
+fn copy_output(root: &Path, args: &[&str], max_bytes: u64) -> Result<PrivateCopy, CopyFailure> {
+    let mut copy = PrivateCopyWriter::create(max_bytes)?;
+    let mut failure = None;
+    let run = run_streamed(git_command(root, args), None, None, 0, |bytes| {
+        failure = copy.append(bytes).err();
+        failure.is_none()
+    })
+    .map_err(std::io::Error::other)?;
+    if let Some(failure) = failure {
+        return Err(failure);
+    }
+    match run.end {
+        StreamEnd::Exited(status) if status.success() => Ok(copy.finish()),
+        _ => Err(std::io::Error::other("git made no diff").into()),
+    }
+}
+
+fn git_command(root: &Path, args: &[&str]) -> Command {
     // Read only what the checkout already holds: never run a diff program the
     // repository configures, and never fetch missing objects from a remote.
     let mut command = Command::git();
@@ -154,9 +197,7 @@ fn git(root: &Path, args: &[&str]) -> Result<Option<Vec<u8>>, SayError> {
         .env_remove("GIT_WORK_TREE")
         .env("GIT_NO_LAZY_FETCH", "1")
         .args(args);
-    let output =
-        crate::call_keepalive::blocking::output(command).map_err(|_| SayError::DiffFailed)?;
-    Ok(output.status.success().then_some(output.stdout))
+    command
 }
 
 fn parse_numstat(bytes: &[u8]) -> Result<(Vec<MessageDiffFile>, Counts), SayError> {
