@@ -1112,13 +1112,13 @@ pub(crate) mod tests {
         assert_eq!(effect_count(&rt, id), 1);
     }
 
-    /// A Broca that the first send never reaches. Core learns only what the error says.
-    struct FirstSendLost {
+    /// A Broca that the first sends never reach. Core learns only what the errors say.
+    struct FirstSendsLost {
         broca: Arc<crate::test_support::runner::ScriptedBroca>,
-        error: std::sync::Mutex<Option<subc_client_rs::CallError>>,
+        errors: std::sync::Mutex<std::collections::VecDeque<subc_client_rs::CallError>>,
     }
 
-    impl crate::llm_runner_consumer::RawCallTransport for FirstSendLost {
+    impl crate::llm_runner_consumer::RawCallTransport for FirstSendsLost {
         fn call<'a>(
             &'a self,
             target: subc_protocol::RouteTarget,
@@ -1134,7 +1134,7 @@ pub(crate) mod tests {
         > {
             let request: Value = serde_json::from_slice(&body).unwrap();
             if request["method"] == "session.send" {
-                if let Some(error) = self.error.lock().unwrap().take() {
+                if let Some(error) = self.errors.lock().unwrap().pop_front() {
                     return Box::pin(async move { Err(error) });
                 }
             }
@@ -1146,9 +1146,14 @@ pub(crate) mod tests {
     async fn a_persons_resume_that_did_not_get_out_goes_on_by_itself() {
         use prefrontal_base::worker_control::{Action, State};
         use subc_client_rs::CallError;
-        for (error, keeps_place) in [
-            (CallError::NotSent("no route".into()), false),
-            (CallError::OutcomeUnknown("lost reply".into()), true),
+        let not_sent = || CallError::NotSent("no route".into());
+        for (errors, keeps_place) in [
+            (vec![not_sent()], false),
+            // One try sends again at once after a lost reply, and gives up if that can't leave.
+            (
+                vec![CallError::OutcomeUnknown("lost reply".into()), not_sent()],
+                true,
+            ),
         ] {
             let rt = runtime();
             let id = "bg_pause_lost_resume";
@@ -1173,9 +1178,9 @@ pub(crate) mod tests {
                 "capabilities":["send_status", "step_boundary_cancel"]});
             rt.work.set_llm_runner_consumer_for_test(Arc::new(
                 prefrontal_base::test_support::runner::consumer_with_raw_call_transport(Arc::new(
-                    FirstSendLost {
+                    FirstSendsLost {
                         broca: broca.clone(),
-                        error: std::sync::Mutex::new(Some(error)),
+                        errors: std::sync::Mutex::new(errors.into()),
                     },
                 )),
             ));
