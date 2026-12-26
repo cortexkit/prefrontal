@@ -144,7 +144,7 @@ fn prompts_go_when_the_workers_instructions_are_deleted() {
 }
 
 #[test]
-fn answers_leave_out_permissions_and_open_or_withdrawn_questions() {
+fn answers_leave_out_permissions_and_unanswered_questions_but_not_unread_answers() {
     let (_scratch, store) = store();
     store
         .with_conn(|conn| {
@@ -153,7 +153,8 @@ fn answers_leave_out_permissions_and_open_or_withdrawn_questions() {
                  VALUES('b','parent_session','s','worker','Second?',5,30,NULL,'Two.','general'),
                        ('a','parent_session','s','worker','First?',1,20,NULL,'One.','general'),
                        ('c','parent_session','s','worker','May I?',1,25,NULL,'allow','tool_permission'),
-                       ('d','parent_session','s','worker','Withdrawn?',1,26,27,'x','general');
+                       ('d','parent_session','s','worker','Third?',1,26,27,'Three.','general'),
+                       ('f','parent_session','s','worker','Withdrawn?',1,NULL,27,NULL,'general');
                  INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,question,asked_at)
                  VALUES('e','parent_session','s','worker','Open?',40);",
             )
@@ -161,7 +162,12 @@ fn answers_leave_out_permissions_and_open_or_withdrawn_questions() {
         .unwrap();
     assert_eq!(
         store.worker_answers("worker").unwrap(),
-        [(20, "First?", "One."), (30, "Second?", "Two.")].map(|(at, question, answer)| {
+        [
+            (20, "First?", "One."),
+            (26, "Third?", "Three."),
+            (30, "Second?", "Two."),
+        ]
+        .map(|(at, question, answer)| {
             WorkerAnswer {
                 answered_at_ms: at,
                 question: question.into(),

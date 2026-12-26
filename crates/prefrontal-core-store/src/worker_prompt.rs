@@ -109,15 +109,15 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// The answers a worker got to its questions, oldest first. Permission
+    /// The answers to a worker's questions, oldest first, also those that came too late
+    /// for it: its end cancels a question whose answer it hasn't read yet. Permission
     /// decisions held for the asking worker only, so they are left out.
     pub fn worker_answers(&self, task_id: &str) -> Result<Vec<WorkerAnswer>, CoreStoreError> {
         self.with_read(|conn| {
             let asks = conn
                 .prepare(
                     "SELECT * FROM ask_requests
-                     WHERE task_id = ?1 AND answered_at IS NOT NULL AND canceled_at IS NULL
-                       AND purpose = 'general'
+                     WHERE task_id = ?1 AND answered_at IS NOT NULL AND purpose = 'general'
                      ORDER BY answered_at, request_id",
                 )?
                 .query_map([task_id], row_to_ask)?

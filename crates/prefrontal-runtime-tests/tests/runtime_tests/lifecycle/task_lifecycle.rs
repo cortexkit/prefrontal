@@ -62664,8 +62664,8 @@ async fn quota_model_move_standalone_preserves_tip_dirt_demand_and_restart_recei
     rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
         .unwrap()
         .execute(
-            "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,question,asked_at,answered_at,consumed_at,answer)
-             VALUES('ask_before_move','parent_session','worker','bg_failed_retry','Which flag?',?1,?1,?1,?2)",
+            "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,task_id,question,asked_at,answered_at,answer)
+             VALUES('ask_before_move','parent_session','worker','bg_failed_retry','Which flag?',?1,?1,?2)",
             rusqlite::params![now_ms() - 2_000, later[1]],
         )
         .unwrap();
