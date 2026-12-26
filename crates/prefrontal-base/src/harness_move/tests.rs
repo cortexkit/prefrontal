@@ -299,6 +299,20 @@ impl Fixture {
         assert!(reply.send(Ok(Answer::Accepted(()))).is_ok());
     }
 
+    /// Take the two notices about a switch that was given up before anything moved.
+    async fn given_up_notices(&mut self) {
+        let Call::PersonNotice(key, ack) = self.call().await else {
+            panic!("expected the person's notice")
+        };
+        assert_eq!(key, "switch:given_up:person");
+        assert!(ack.send(Ok(())).is_ok());
+        let Call::AlfonsoNotice(key, ack) = self.call().await else {
+            panic!("expected the Fonso's notice")
+        };
+        assert_eq!(key, "switch:given_up:alfonso");
+        assert!(ack.send(Ok(())).is_ok());
+    }
+
     async fn stop_at_move_memory(&mut self, task: JoinHandle<()>) {
         self.finish_code_history().await;
         let Call::Run(_, pending) = self.call().await else {
@@ -420,6 +434,7 @@ async fn landing_after_drain_is_vetoed_at_the_point_of_no_return() {
     assert!(f.row().source_received);
     assert!(check.send(Ok(MoveCheck::Ok)).is_ok());
     f.confirm_abort().await;
+    f.given_up_notices().await;
     done(task).await;
     assert_eq!(
         f.app().stopped.unwrap().code,
@@ -924,6 +939,7 @@ async fn a_newer_message_refusal_aborts_without_retrying_wrap_up() {
         .send(Ok(Answer::Refused(TranslateRefusal::NewerMessage)))
         .is_ok());
     f.confirm_abort().await;
+    f.given_up_notices().await;
     done(task).await;
     assert_eq!(
         f.app().stopped.unwrap().code,
@@ -945,6 +961,7 @@ async fn translate_not_frozen_stops_before_check() {
         .send(Ok(Answer::Refused(TranslateRefusal::NotFrozen)))
         .is_ok());
     f.confirm_abort().await;
+    f.given_up_notices().await;
     done(task).await;
     assert_eq!(
         f.app().stopped.unwrap().code,

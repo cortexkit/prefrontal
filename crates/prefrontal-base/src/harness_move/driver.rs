@@ -26,6 +26,9 @@ use owner::Owner;
 use sealed::is_sealed;
 
 const STOP_MESSAGE: &str = "The move to another harness stopped before it finished.";
+/// The last sentence of the stop message when a module ended a switch before
+/// anything moved.
+const GOES_ON: &str = "The Fonso goes on where it was.";
 
 #[derive(Clone, Copy)]
 enum Path {

@@ -640,7 +640,7 @@ impl PushTransport for SettlingTransport {
 }
 
 #[tokio::test]
-async fn a_delivery_accepted_after_its_ask_settled_is_retracted_at_once() {
+async fn a_delivery_accepted_after_its_ask_settled_is_resolved_at_once() {
     let mut rig = rig("push-settled-during-send", &[("phone-a", "iPhone")]).await;
     let transport = Arc::new(SettlingTransport {
         store: rig.manager.store.clone(),
@@ -659,14 +659,50 @@ async fn a_delivery_accepted_after_its_ask_settled_is_retracted_at_once() {
         .iter()
         .map(|submission| submission.kind)
         .collect();
-    assert_eq!(
-        kinds,
-        [
-            PushKind::Delivery,
-            PushKind::Retraction,
-            PushKind::AskResolved
-        ]
+    assert_eq!(kinds, [PushKind::Delivery, PushKind::AskResolved]);
+}
+
+#[tokio::test]
+async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
+    let rig = rig("push-default-taken", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    // The pass reads the quiet hours of the project in which the asking head works.
+    let store = &rig.manager.store;
+    store
+        .register_inbox_test_head("head-default", "opencode2", "ses_head")
+        .unwrap();
+    store
+        .record_runner_head_plan(
+            &prefrontal_core_store::runner_head::RunnerHeadBinding {
+                agent_id: "head-default".into(),
+                runner_module: "thalamus-harness".into(),
+                harness: "opencode2".into(),
+                native_session: "ses_head".into(),
+                project_root: rig._dir.join("project").to_string_lossy().into_owned(),
+                model: json!({"provider": "anthropic", "model": "test"}),
+                plan: json!({"items": []}),
+                plan_identity: "plan".into(),
+                host_started_at_ms: None,
+                adopted_at_ms: None,
+            },
+            1,
+        )
+        .unwrap();
+    let ask = record_ask_with_policy(
+        &rig,
+        "normal",
+        false,
+        json!({"mode": "veto_window", "waitUntil": 61_001, "effectiveAutonomy": 0.5}),
     );
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    deliver(&rig, &ask, 1_000).await;
+    assert_eq!(rig.transport.take().len(), 1);
+
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    let sent = rig.transport.take();
+    let kinds: Vec<_> = sent.iter().map(|submission| submission.kind).collect();
+    assert_eq!(kinds, [PushKind::AskResolved]);
+    assert_eq!(sent[0].collapse_id, ASK_ID);
 }
 
 #[tokio::test]

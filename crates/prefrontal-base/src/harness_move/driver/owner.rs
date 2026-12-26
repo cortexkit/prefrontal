@@ -27,7 +27,7 @@ fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String 
     };
     match path {
         Path::Forward => {
-            format!("{happened}, so nothing moved. The Fonso goes on where it was.")
+            format!("{happened}, so nothing moved. {GOES_ON}")
         }
         Path::Abort | Path::Postpoint => format!("{happened}, so the move couldn't finish."),
     }

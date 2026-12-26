@@ -225,8 +225,6 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
                 };
             let Some(snapshot) = claimed else { continue; };
             if has_visible_banner {
-                self.push_ask(&ask, crate::push_sender::PushKind::Retraction, now, now)
-                    .await;
                 self.push_ask(&ask, crate::push_sender::PushKind::AskResolved, now, now)
                     .await;
             }

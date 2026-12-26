@@ -39,6 +39,7 @@ pub(super) fn next_notice(row: &HarnessSwitch) -> Option<Notice> {
         app.stopped
             .as_ref()
             .and_then(SwitchStopped::stall)
+            .or_else(|| app.given_up_notice.then_some(AppSwitchStall::GivenUp))
             .map(Notice::Stalled)
     } else {
         None
@@ -226,6 +227,23 @@ impl Driver<'_> {
                 return Ok((
                     format!("{name} stays on {old}. Its turn was still running after 15 minutes, so the switch was given up, and {name} works on as before. Switch again when the turn has ended."),
                     format!("The switch to {new} was given up, because your turn was still running after 15 minutes. You're still on {old}, and nothing else has changed."),
+                ));
+            }
+            AppSwitchStall::GivenUp => {
+                let name = self.fonso_name(row)?;
+                let stopped = progress(row)
+                    .stopped
+                    .as_ref()
+                    .ok_or_else(|| inconsistent("stop reason"))?;
+                // "stays on" already says what the message's last sentence says.
+                let reason = stopped
+                    .message
+                    .strip_suffix(GOES_ON)
+                    .unwrap_or(&stopped.message)
+                    .trim_end();
+                return Ok((
+                    format!("{name} stays on {old}. {reason}"),
+                    format!("The person's switch of you to {new} was given up before anything moved. You're still on {old}, so carry on."),
                 ));
             }
         };

@@ -88,6 +88,7 @@ async fn prepoint_owner_refusals_stop_without_replaying_the_refused_call() {
             _ => unreachable!(),
         }
         f.confirm_abort().await;
+        f.given_up_notices().await;
         done(task).await;
         assert_eq!(f.row().state, SwitchState::Aborted, "{call:?}");
         assert!(!f.held(), "{call:?}");
@@ -134,6 +135,7 @@ async fn an_undo_goes_on_when_the_new_chat_cannot_be_deleted() {
         };
         assert!(reply.send(answer).is_ok());
         f.confirm_abort().await;
+        f.given_up_notices().await;
         done(task).await;
         assert_eq!(f.row().state, SwitchState::Aborted);
         assert!(!f.held());
@@ -229,6 +231,7 @@ async fn route_open_refusal_logs_each_minute_and_rolls_back_after_ten_minutes() 
     assert_eq!(f.row().state, SwitchState::Running);
     f.no_call();
     advance(1).await;
+    f.given_up_notices().await;
     done(task).await;
     f.no_call();
     assert_eq!(f.row().state, SwitchState::Aborted);
@@ -288,6 +291,7 @@ async fn later_route_refusals_do_not_erase_a_lost_freeze_reply() {
     );
     f.freeze(Ok(Freeze::Frozen)).await;
     f.confirm_abort().await;
+    f.given_up_notices().await;
     done(task).await;
     assert_eq!(f.row().state, SwitchState::Aborted);
     assert!(!f.held());

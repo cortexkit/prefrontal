@@ -498,6 +498,88 @@ fn refusal_reason_survives_cancel_and_an_unconfirmed_abort_chain() {
     assert!(store
         .mark_app_runner_head_switch_stuck_notice_sent("app", 1, 2 * HOUR + 2)
         .unwrap());
+    // The switch still owes the notices about its end.
+    assert_eq!(
+        store.app_runner_head_switches_needing_driver().unwrap(),
+        vec!["app"]
+    );
+    assert!(store
+        .mark_app_runner_head_switch_stalled_notices_sent("app", 2 * HOUR + 3)
+        .unwrap());
+    assert!(store
+        .app_runner_head_switches_needing_driver()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn only_a_switch_that_this_version_gave_up_owes_a_notice() {
+    let (_dir, store, source) = fixture();
+    let refuse = |code: SwitchStopCode| {
+        start_app(&store, &source, "claude-code");
+        if code == SwitchStopCode::Cancelled {
+            assert_eq!(
+                store
+                    .cancel_app_runner_head_switch("app", "cancelled", 12)
+                    .unwrap(),
+                AppSwitchCancel::Started
+            );
+        } else {
+            assert!(store
+                .begin_app_runner_head_switch_abort("app", SwitchStep::Hold, code, "refused", 12)
+                .unwrap());
+        }
+        assert!(store.abort_runner_head_switch("app", 13).unwrap());
+    };
+    let person = "app:given_up:person";
+    let tell = || {
+        store
+            .send_app_runner_head_switch_stalled_notice(
+                "app",
+                AppSwitchStall::GivenUp,
+                "text",
+                || 14,
+            )
+            .unwrap();
+        switch_notice(&store, person).is_some()
+    };
+    let change = |sql: &str| {
+        store
+            .with_board_write_for_test(|c| c.execute(sql, []))
+            .unwrap();
+    };
+
+    refuse(SwitchStopCode::Cancelled);
+    assert!(!app(&store).given_up_notice && !tell());
+    assert!(store
+        .app_runner_head_switches_needing_driver()
+        .unwrap()
+        .is_empty());
+    change("UPDATE runner_head_harness_switch SET switch_id='cancelled'");
+
+    refuse(SwitchStopCode::FreezeRefused);
+    let ended = app(&store);
+    assert!(ended.given_up_notice && !ended.done_notice_sent);
+    assert_eq!(ended.progress, None);
+    // An older version ended a switch the same way, but without the mark.
+    change("UPDATE runner_head_harness_switch SET progress_json=NULL WHERE switch_id='app'");
+    assert!(!app(&store).given_up_notice && !tell());
+    assert!(store
+        .app_runner_head_switches_needing_driver()
+        .unwrap()
+        .is_empty());
+    change("UPDATE runner_head_harness_switch SET switch_id='older' WHERE switch_id='app'");
+
+    refuse(SwitchStopCode::FreezeRefused);
+    assert_eq!(
+        store.app_runner_head_switches_needing_driver().unwrap(),
+        vec!["app"]
+    );
+    assert!(tell());
+    assert!(store
+        .mark_app_runner_head_switch_stalled_notices_sent("app", 15)
+        .unwrap());
+    assert!(app(&store).done_notice_sent);
     assert!(store
         .app_runner_head_switches_needing_driver()
         .unwrap()

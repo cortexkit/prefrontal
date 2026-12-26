@@ -737,36 +737,23 @@ where
     )
 }
 
-/// The retraction and resolution pushes that clear a settled ask's banner,
-/// stamped with the time it settled. An ask that has not settled has none.
-pub fn settlement_transitions(ask: AskRequest) -> Vec<PlannedAskPush> {
-    let Some(event_at_ms) = ask
+/// The push that clears a settled ask's banner, stamped with the time it
+/// settled. An ask that has not settled has none. Phones take the banner away
+/// on `ask_resolved` alone, so no retraction goes with it.
+pub fn settlement_transition(ask: AskRequest) -> Option<PlannedAskPush> {
+    let event_at_ms = ask
         .answered_at
         .or(ask.canceled_at)
-        .or(ask.auto_proceeded_at)
-    else {
-        return Vec::new();
-    };
-    vec![
-        PlannedAskPush {
-            ask: ask.clone(),
-            kind: PushKind::Retraction,
-            event_at_ms,
-            delivery_key: None,
-            form: None,
-            thread_update_text: None,
-            presence_target: None,
-        },
-        PlannedAskPush {
-            ask,
-            kind: PushKind::AskResolved,
-            event_at_ms,
-            delivery_key: None,
-            form: None,
-            thread_update_text: None,
-            presence_target: None,
-        },
-    ]
+        .or(ask.auto_proceeded_at)?;
+    Some(PlannedAskPush {
+        ask,
+        kind: PushKind::AskResolved,
+        event_at_ms,
+        delivery_key: None,
+        form: None,
+        thread_update_text: None,
+        presence_target: None,
+    })
 }
 
 fn plan_ask_push_transitions_with_log<GetAsk, HasAcceptedPush>(
@@ -923,7 +910,7 @@ where
     if !has_visible_banner {
         return Vec::new();
     }
-    settlement_transitions(ask)
+    settlement_transition(ask).into_iter().collect()
 }
 
 /// How one phone's push is sealed. Production uses the vault-backed Auth-mode

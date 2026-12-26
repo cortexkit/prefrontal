@@ -143,7 +143,7 @@ async fn ask_persist_answer_reply_precedes_pending_push_and_records_delivery() {
     release.send(()).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         loop {
-            if delivery_count() == 2 {
+            if delivery_count() == 1 {
                 break;
             }
             tokio::task::yield_now().await;

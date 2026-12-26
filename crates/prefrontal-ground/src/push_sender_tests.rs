@@ -398,7 +398,7 @@ fn append_plans(ask: &AskRequest, who: &str, at: i64) -> Vec<PlannedAskPush> {
 fn terminal_plans(method: &str, ask: &AskRequest, accepted: bool) -> Vec<PlannedAskPush> {
     let mut settled = ask.clone();
     let (params, result) = match method {
-        "ask.persist_answer" | "ask.resolve_user_ask" => {
+        "ask.persist_answer" | "ask.resolve_user_ask" | "ask.resolve_user_ask_checked" => {
             settled.answered_at = Some(2000);
             (Value::Null, json!({"ok":true,"request":settled}))
         }
@@ -2121,13 +2121,16 @@ fn repeated_append_that_wrote_nothing_plans_no_thread_update_push() {
     assert!(plans.is_empty());
 }
 #[test]
-fn all_terminal_transitions_retract_and_resolve_only_visible_banners() {
+fn every_end_of_a_question_resolves_a_visible_banner_with_one_push() {
     let ask = ask("ask_terminal", AskUrgency::High, false);
-    for method in ["ask.persist_answer", "ask.resolve_user_ask"] {
+    for method in [
+        "ask.persist_answer",
+        "ask.resolve_user_ask",
+        "ask.resolve_user_ask_checked",
+    ] {
         let plans = terminal_plans(method, &ask, true);
-        assert_eq!(plans.len(), 2, "{method}");
-        assert_eq!(plans[0].kind, PushKind::Retraction);
-        assert_eq!(plans[1].kind, PushKind::AskResolved);
+        assert_eq!(plans.len(), 1, "{method}");
+        assert_eq!(plans[0].kind, PushKind::AskResolved);
         assert_eq!(plans[0].event_at_ms, 2000);
         assert!(terminal_plans(method, &ask, false).is_empty());
     }
@@ -2142,8 +2145,21 @@ fn all_terminal_transitions_retract_and_resolve_only_visible_banners() {
             |_, kind| kind == PushKind::ThreadUpdate
         )
         .len(),
-        2
+        1
     );
+
+    assert!(settlement_transition(ask.clone()).is_none());
+    let ends: [fn(&mut AskRequest); 3] = [
+        |ask| ask.answered_at = Some(3000),
+        |ask| ask.canceled_at = Some(3000),
+        |ask| ask.auto_proceeded_at = Some(3000),
+    ];
+    for end in ends {
+        let mut settled = ask.clone();
+        end(&mut settled);
+        let push = settlement_transition(settled).unwrap();
+        assert_eq!((push.kind, push.event_at_ms), (PushKind::AskResolved, 3000));
+    }
 }
 #[test]
 fn settlement_without_a_timestamp_skips_pushes_when_no_banner_was_accepted() {

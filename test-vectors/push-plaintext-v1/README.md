@@ -8,9 +8,10 @@ exact JSON plaintext objects that core seals for push delivery.
 
 `eventAtMs` strictly increases per ask or elicitation across every push kind.
 When an event's own time does not exceed the last stamp core sealed for that
-record, core seals the last stamp plus 1 ms. Settlement sends the retraction
-and the resolution with one timestamp, so the resolution is 1 ms later
-(`ask-retraction` 3000, `ask-resolved` 3001). A resend of an event the phone
+record, core seals the last stamp plus 1 ms. A settled question gets the
+resolution alone. Older versions sent a retraction before it with the same
+timestamp, so the resolution here is 1 ms later (`ask-retraction` 3000,
+`ask-resolved` 3001). A resend of an event the phone
 may already hold also carries a later stamp. The phone treats a stamp that
 does not exceed the last one it saw for the record as a replay. `machineId` routes a tap to the sending computer and
 is omitted when the daemon has not supplied an id. The phone uses `agentName` to

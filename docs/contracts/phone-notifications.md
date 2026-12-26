@@ -32,7 +32,7 @@ The recorded samples are the exact output of the real sender:
 
 ### Which notification a text belongs to
 
-A later text with the same id replaces the earlier one, and a `retraction` takes that one away. This is also the collapse id the push service uses. A text that carries `notificationId` always uses that.
+A later text with the same id replaces the earlier one, and a `retraction` or an `ask_resolved` takes that one away. This is also the collapse id the push service uses. A text that carries `notificationId` always uses that.
 
 For a card, a notice and the summary, `notificationId` is the id without it, a full stop, and the first 16 lowercase hex digits of SHA-256 over `machineId`. Two computers number their notices alike, so without it the notice of one would replace the notice of the other. An app refuses a text whose `notificationId` doesn't match. It is missing when the computer has no `machineId` yet.
 
@@ -67,7 +67,7 @@ The agent answered in a question's thread.
 
 ### `ask_resolved`
 
-Silent. The question is settled: take its notification away.
+Silent. The question is settled: take its notification away. This is the only text about it; no `retraction` comes as well.
 
 - Always: `askId`.
 
@@ -133,7 +133,8 @@ Don't show it after `expires_at_ms`. It carries no approval action.
 
 Silent. Take the notification away.
 
-- Always one of: `askId`; `elicitationId`, with `notificationId` and `round` when the card's own notification had them; `agentMessageId` with `agentId`; `request_ref` with `computer` and `notificationId`.
+- Always one of: `elicitationId`, with `notificationId` and `round` when the card's own notification had them; `agentMessageId` with `agentId`; `request_ref` with `computer` and `notificationId`.
+- A computer with an older version also sends one with `askId` when a question is settled, together with `ask_resolved`.
 
 ## The sender's key
 

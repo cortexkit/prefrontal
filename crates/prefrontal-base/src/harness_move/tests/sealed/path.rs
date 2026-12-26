@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use prefrontal_core_store::agent_registry::validate_residence_address;
 use prefrontal_core_store::runner_head::switch_harness::{
     app::{
@@ -249,6 +251,8 @@ async fn a_cancel_at_any_call_leaves_one_working_chat() {
                 cancelled += 1;
                 rig.assert_stopped_at(FIRST, SwitchStopCode::Cancelled);
                 assert_eq!(rig.world.state().chats.len(), 1);
+                // The person did this, so nobody has to be told.
+                assert!(rig.world.state().notices.is_empty());
             } else {
                 assert_eq!(row.state, SwitchState::Done);
                 rig.assert_running_only(&row.destination.unwrap().native_session);
@@ -483,6 +487,53 @@ async fn a_refused_import_stops_before_the_commit_and_the_chat_works_on() {
         // The abort of the old chat drops the package with the freeze.
         assert!(rig.made("export") && !rig.made("release_package"));
         assert_eq!(rig.world.state().chats.len(), 1);
+    }
+}
+
+/// A driver that dies around a notice starts again and still tells each of them
+/// once. `World` refuses a second text under the same key.
+#[tokio::test(start_paused = true)]
+async fn the_person_and_the_fonso_hear_of_a_switch_that_a_module_ended() {
+    let refused = |stop| {
+        let rig = Rig::new();
+        rig.world.state().import_refusal = Some("sealed_part_unreadable");
+        rig.world.state().stop = stop;
+        rig
+    };
+    let rig = refused(None);
+    rig.switch(ID, "claude-code").await;
+    let calls = rig.world.state().calls.clone();
+    let first = calls.iter().position(|call| call == "notice").unwrap() + 1;
+    for stop in [
+        None,
+        Some((first, Stop::BeforeTheOwnerActed)),
+        Some((first, Stop::BeforeTheReplyArrived)),
+        Some((first + 1, Stop::BeforeTheOwnerActed)),
+        Some((first + 1, Stop::BeforeTheReplyArrived)),
+    ] {
+        let rig = refused(stop);
+        rig.switch(ID, "claude-code").await;
+        rig.assert_stopped_at(FIRST, SwitchStopCode::OwnerRefused);
+        assert!(rig.world.state().stop.is_none());
+        let name = rig.store.get_agent_row(HEAD).unwrap().unwrap().name;
+        let told = [
+            (
+                "switch:given_up:alfonso".to_owned(),
+                "The person's switch of you to Claude Code was given up before anything moved. You're still on OpenCode 2, so carry on.".to_owned(),
+            ),
+            (
+                "switch:given_up:person".to_owned(),
+                format!("{name} stays on OpenCode 2. Third-Party Harnesses refused a step of the move, so nothing moved."),
+            ),
+        ];
+        assert_eq!(rig.world.state().notices, BTreeMap::from(told), "{stop:?}");
+        // The app reads the row's progress, which doesn't show the driver's mark.
+        assert_eq!(rig.app().progress, None);
+
+        let made = rig.world.state().calls.len();
+        rig.registry.start_existing().unwrap();
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        assert_eq!(rig.world.state().calls.len(), made, "{stop:?}");
     }
 }
 

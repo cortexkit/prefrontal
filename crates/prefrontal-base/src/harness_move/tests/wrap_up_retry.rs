@@ -41,6 +41,7 @@ async fn wrap_up_retry_deadline_survives_restart_and_aborts_before_move() {
     f.no_call();
     advance(1).await;
     f.confirm_abort().await;
+    f.given_up_notices().await;
     done(task).await;
 
     assert_eq!(f.row().state, SwitchState::Aborted);

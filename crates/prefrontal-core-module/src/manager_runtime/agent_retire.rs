@@ -1,5 +1,5 @@
 use super::ManagerRuntime;
-use crate::{clock::now_ms, op_error::ManagerOpError};
+use crate::{clock::now_ms, op_error::ManagerOpError, push_sender::PushKind};
 use prefrontal_base::harness_move::{
     ports::{Answer, CallFailure},
     DriverRegistry,
@@ -187,7 +187,10 @@ impl ManagerRuntime {
                 .store
                 .resolve_user_ask_by(&id, &asker, false, Some(RETIRE_REASON), now_ms())
             {
-                Ok(ResolveUserAskResult::Ok(_)) => *counts.entry("user_asks").or_default() += 1,
+                Ok(ResolveUserAskResult::Ok(_)) => {
+                    *counts.entry("user_asks").or_default() += 1;
+                    self.take_ask_alert_away(id);
+                }
                 Ok(_) => {}
                 Err(error) => {
                     defer_owner_cancels = true;
@@ -234,6 +237,24 @@ impl ManagerRuntime {
                 tracing::warn!(%agent, %error, "could not check remaining retired agent work; will retry");
                 CleanupOutcome::Pending
             }
+        }
+    }
+
+    /// The store withdrew this question itself, so no operation reply plans the
+    /// push that takes its alert off the phones. The cleanup doesn't wait for it.
+    fn take_ask_alert_away(self: &Arc<Self>, id: String) {
+        // After a failed read, send it: a push too many is silent, but an alert
+        // for a question that is gone stays on the phone.
+        let shown = [PushKind::Delivery, PushKind::ThreadUpdate]
+            .into_iter()
+            .any(|kind| {
+                self.store
+                    .ask_has_accepted_push(&id, kind.as_str())
+                    .unwrap_or(true)
+            });
+        if shown {
+            let manager = Arc::clone(self);
+            tokio::spawn(async move { manager.retract_if_settled(&id, now_ms()).await });
         }
     }
 

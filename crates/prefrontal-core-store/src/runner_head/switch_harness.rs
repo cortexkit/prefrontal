@@ -737,8 +737,11 @@ impl AlfonsoCoreStore {
                 return Ok(false);
             }
             let agent = &switch.source.agent_id;
+            let given_up = app::owes_given_up_notice(&tx, &switch, self.is_agent_identity_cut())?;
             tx.execute("UPDATE runner_head_harness_switch SET phase='aborted',state='aborted',scope_staged=0,
-                ended_at_ms=CASE WHEN origin='app' THEN ?2 END WHERE switch_id=?1", params![id,now])?;
+                progress_json=CASE WHEN ?3 THEN json_set(coalesce(progress_json,'{}'),'$._given_up_notice',json('true'))
+                    ELSE progress_json END,
+                ended_at_ms=CASE WHEN origin='app' THEN ?2 END WHERE switch_id=?1", params![id,now,given_up])?;
             crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
             clear_hold(&tx, agent, now)?;
             resolve_stuck_notices(&tx, id, "The move was stopped.", now)?;

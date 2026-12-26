@@ -55,6 +55,10 @@ const HOLD_LIMIT_MS: i64 = 15 * 60 * 1000;
 const STALLED_STOP_SQL: &str = "(stopped_code IN ('wrap_up_stalled','seal_stalled') OR
     (stopped_code='check_failed' AND json_extract(abort_detail_json,'$.reason')='no_progress') OR
     (stopped_code='freeze_refused' AND json_extract(abort_detail_json,'$.reason') IN ('turn_paused','turn_too_long')))";
+/// A switch that was given up for any other reason carries this mark from the
+/// moment it ends. Versions that didn't tell anybody about such a switch left
+/// rows with `done_notice_sent=0` too, and those must stay quiet after an update.
+const GIVEN_UP_STOP_SQL: &str = "json_extract(progress_json,'$._given_up_notice') IS NOT NULL";
 
 macro_rules! switch_enum {
     ($name:ident { $($variant:ident => $text:literal),+ $(,)? }) => {
@@ -101,6 +105,8 @@ switch_enum!(SwitchStopCode {
 switch_enum!(AppSwitchStall {
     WrapUp => "wrap_up_stalled", Check => "check_stalled", Seal => "seal_stalled",
     TurnPaused => "turn_paused", TurnTooLong => "turn_too_long",
+    // Any other reason, such as a module that refused a step or didn't answer.
+    GivenUp => "given_up",
 });
 switch_enum!(SwitchCall {
     Freeze => "freeze", WrapUpStart => "wrap_up_start", SummarizerRead => "summarizer_read",
@@ -158,6 +164,9 @@ pub struct AppSwitchProgress {
     pub started_at_ms: i64,
     pub ended_at_ms: Option<i64>,
     pub done_notice_sent: bool,
+    /// The switch ended for a reason that `SwitchStopped::stall` doesn't name,
+    /// and the person and the Fonso have to be told about it.
+    pub given_up_notice: bool,
     pub stuck_episode: i64,
     pub stuck_notice_sent_through: i64,
 }
@@ -200,7 +209,9 @@ pub struct SwitchStopped {
 }
 
 impl SwitchStopped {
-    /// The stop that the person and the Fonso are both told about.
+    /// The stops with a notice text of their own. The other ones share
+    /// `AppSwitchStall::GivenUp`, which only an ended switch can say, see
+    /// `AppSwitchProgress::given_up_notice`.
     pub fn stall(&self) -> Option<AppSwitchStall> {
         let reason = self
             .detail
@@ -236,6 +247,26 @@ pub enum AppSwitchPostpoint {
     Aborting,
     SourceReceived,
     NotRunning,
+}
+
+/// Whether the person and the Fonso still have to hear that this switch is given
+/// up. The person knows about a cancel, and nobody reads for a retired Fonso.
+pub(super) fn owes_given_up_notice(
+    c: &Connection,
+    switch: &HarnessSwitch,
+    identity_cut: bool,
+) -> rusqlite::Result<bool> {
+    let stopped = switch.app.as_ref().and_then(|app| app.stopped.as_ref());
+    if stopped.is_none_or(|stopped| {
+        stopped.code == SwitchStopCode::Cancelled || stopped.stall().is_some()
+    }) {
+        return Ok(false);
+    }
+    Ok(!retire::agent_is_retired(
+        c,
+        &switch.source.agent_id,
+        identity_cut,
+    )?)
 }
 
 pub(super) fn column_enum<T: serde::de::DeserializeOwned>(
@@ -310,7 +341,12 @@ pub(super) fn load_progress(row: &Row<'_>) -> rusqlite::Result<AppSwitchProgress
             _ => None,
         })
         .unwrap_or_default();
-    if (freeze_blocker.is_some() || !retry_refusals.is_empty())
+    let given_up_notice = progress
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .and_then(|value| value.remove("_given_up_notice"))
+        .is_some();
+    if (freeze_blocker.is_some() || !retry_refusals.is_empty() || given_up_notice)
         && progress
             .as_ref()
             .and_then(Value::as_object)
@@ -347,8 +383,9 @@ pub(super) fn load_progress(row: &Row<'_>) -> rusqlite::Result<AppSwitchProgress
         stopped,
         started_at_ms: row.get("started_at_ms")?,
         ended_at_ms: row.get("ended_at_ms")?,
-        // On an aborted stall this acknowledges both stop notices.
+        // On an aborted switch this acknowledges both stop notices.
         done_notice_sent: row.get("done_notice_sent")?,
+        given_up_notice,
         stuck_episode: row.get("stuck_episode")?,
         stuck_notice_sent_through: row.get("stuck_notice_sent_through")?,
     })
@@ -550,7 +587,8 @@ impl AlfonsoCoreStore {
             let mut statement = c.prepare(&format!(
                 "SELECT switch_id FROM runner_head_harness_switch WHERE origin='app' AND
                  (phase='open' OR stuck_episode>stuck_notice_sent_through OR
-                  (done_notice_sent=0 AND (state='done' OR (state='aborted' AND {STALLED_STOP_SQL}))))",
+                  (done_notice_sent=0 AND (state='done' OR
+                    (state='aborted' AND ({STALLED_STOP_SQL} OR {GIVEN_UP_STOP_SQL})))))",
             ))?;
             let rows = statement.query_map([], |r| r.get(0))?;
             rows.collect()
@@ -1179,13 +1217,13 @@ impl AlfonsoCoreStore {
         id: &str,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        // On a stalled switch, done_notice_sent acknowledges both stop notices.
+        // On an aborted switch, done_notice_sent acknowledges both stop notices.
         self.write_app_switch(now, |tx| {
             Ok(tx.execute(
                 &format!(
                     "UPDATE runner_head_harness_switch SET done_notice_sent=1
-             WHERE switch_id=?1 AND origin='app' AND state='aborted' AND {STALLED_STOP_SQL}
-               AND done_notice_sent=0"
+             WHERE switch_id=?1 AND origin='app' AND state='aborted'
+               AND ({STALLED_STOP_SQL} OR {GIVEN_UP_STOP_SQL}) AND done_notice_sent=0"
                 ),
                 [id],
             )? == 1)
@@ -1199,26 +1237,25 @@ impl AlfonsoCoreStore {
         text: &str,
         now: impl FnOnce() -> i64,
     ) -> Result<(), CoreStoreError> {
+        let (stop_sql, code) = match stall {
+            AppSwitchStall::WrapUp => (STALLED_STOP_SQL, Some(SwitchStopCode::WrapUpStalled)),
+            AppSwitchStall::Seal => (STALLED_STOP_SQL, Some(SwitchStopCode::SealStalled)),
+            AppSwitchStall::Check => (STALLED_STOP_SQL, Some(SwitchStopCode::CheckFailed)),
+            AppSwitchStall::TurnPaused | AppSwitchStall::TurnTooLong => {
+                (STALLED_STOP_SQL, Some(SwitchStopCode::FreezeRefused))
+            }
+            AppSwitchStall::GivenUp => (GIVEN_UP_STOP_SQL, None),
+        };
         self.with_conn(|c| {
             let tx = rusqlite::Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
             let agent = tx
                 .query_row(
                     &format!(
                         "SELECT agent_id FROM runner_head_harness_switch WHERE switch_id=?1
-                 AND origin='app' AND state='aborted' AND {STALLED_STOP_SQL} AND done_notice_sent=0
-                 AND stopped_code=?2"
+                 AND origin='app' AND state='aborted' AND {stop_sql} AND done_notice_sent=0
+                 AND (?2 IS NULL OR stopped_code=?2)"
                     ),
-                    params![
-                        id,
-                        match stall {
-                            AppSwitchStall::WrapUp => SwitchStopCode::WrapUpStalled.as_str(),
-                            AppSwitchStall::Seal => SwitchStopCode::SealStalled.as_str(),
-                            AppSwitchStall::Check => SwitchStopCode::CheckFailed.as_str(),
-                            AppSwitchStall::TurnPaused | AppSwitchStall::TurnTooLong => {
-                                SwitchStopCode::FreezeRefused.as_str()
-                            }
-                        }
-                    ],
+                    params![id, code.map(SwitchStopCode::as_str)],
                     |row| row.get::<_, String>(0),
                 )
                 .optional()?;

@@ -1,5 +1,6 @@
 use crate::agent_identity_consumer::{IdentityBinding, IdentityPull, PullError};
 use crate::manager_runtime::{tests::runtime, ManagerRuntime};
+use crate::test_runtime::push_redispatch::{acknowledge, rig};
 use futures_util::FutureExt;
 use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::manager::ManagerTaskStore;
@@ -8,6 +9,7 @@ use prefrontal_core_store::agent_identity_replica::{
 };
 use prefrontal_core_store::agent_move::seed_open_work;
 use prefrontal_core_store::agent_registry::AgentRole;
+use prefrontal_core_store::AskPushDelivery;
 use serde_json::{json, Value};
 use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::Notify;
@@ -252,6 +254,56 @@ async fn retirement_completion_matches_only_the_receipt_it_cleaned() {
         "only the new completion needs a writer"
     );
     assert!(rt.store.retired_agents_for_cleanup().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn retirement_takes_the_phone_alerts_of_its_questions_away() {
+    let rig = rig("retired-ask-alerts", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let transport = rig.transport.clone();
+    let rt = Arc::new(rig.manager);
+    let store = &rt.store;
+    store.prepare_deferred_migration_indexes().unwrap();
+    store
+        .with_board_write_for_test(|conn| {
+            conn.execute_batch(
+                "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,head_agent_id,question,asked_at) VALUES
+                    ('ask_shown','user','earlier-head-session','agent_aaaaaaaa','Proceed?',20),
+                    ('ask_unseen','user','earlier-head-session','agent_aaaaaaaa','And this?',21);",
+            )
+        })
+        .unwrap();
+    store
+        .record_ask_push_delivery(&AskPushDelivery {
+            ask_id: "ask_shown".into(),
+            device: "phone-a".into(),
+            sent_at: 22,
+            kind: "delivery".into(),
+            apns_status: "200".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    let drivers = crate::harness_move_clients::registry(&rt);
+    apply_terminal(&rt, false).await;
+    assert!(rt.sweep_retired_agents(&drivers).await.unwrap().is_empty());
+    for id in ["ask_shown", "ask_unseen"] {
+        assert!(store.get(id).unwrap().unwrap().canceled_at.is_some());
+    }
+
+    let mut sent = Vec::new();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while sent.is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            sent = transport.take();
+        }
+    })
+    .await
+    .expect("the phone still shows a question that was withdrawn");
+    let sent: Vec<_> = sent
+        .iter()
+        .map(|push| (push.kind.as_str(), push.collapse_id.as_str()))
+        .collect();
+    assert_eq!(sent, [("ask_resolved", "ask_shown")]);
 }
 
 #[tokio::test]

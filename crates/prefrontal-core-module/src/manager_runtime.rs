@@ -3669,8 +3669,8 @@ impl ManagerRuntime {
             None
         };
         // Sealing can take seconds, and the ask can settle meanwhile. Its
-        // settlement pushes were planned when it settled, from the receipts
-        // that existed then, so a banner sent now would never be retracted.
+        // settlement push was planned when it settled, from the receipts
+        // that existed then, so a banner sent now would never be taken away.
         if banner {
             match self.store.get(&ask.request_id) {
                 Ok(Some(current)) if ask_settled(&current) => {
@@ -3711,8 +3711,8 @@ impl ManagerRuntime {
         Some(crate::push_redispatch::AskPushOutcome::Reached(reached))
     }
 
-    /// Send the retraction and resolution pushes for an ask that has settled.
-    /// Boxed because these pushes go back through [`Self::push_ask_to_devices`].
+    /// Send the push that takes the banner of a settled ask away.
+    /// Boxed because this push goes back through [`Self::push_ask_to_devices`].
     fn retract_if_settled<'a>(
         &'a self,
         request_id: &'a str,
@@ -3725,7 +3725,7 @@ impl ManagerRuntime {
             if !ask_settled(&ask) {
                 return;
             }
-            for transition in crate::push_sender::settlement_transitions(ask) {
+            if let Some(transition) = crate::push_sender::settlement_transition(ask) {
                 self.push_ask_transition(&transition, now).await;
             }
         })

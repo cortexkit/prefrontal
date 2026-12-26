@@ -57,6 +57,7 @@ impl Notices for ManagerRuntime {
             AppSwitchStall::Seal => "harness_move_seal_stalled",
             AppSwitchStall::TurnPaused => "harness_move_turn_paused",
             AppSwitchStall::TurnTooLong => "harness_move_turn_too_long",
+            AppSwitchStall::GivenUp => "harness_move_given_up",
         };
         self.alfonso_move_notice(agent_id, family, key, text)
     }
