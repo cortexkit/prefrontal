@@ -398,14 +398,12 @@ fn lists_keep_what_they_showed_whether_or_not_the_texts_had_moved() {
         assert_eq!(routing["decisionID"], routes.as_str());
         assert_eq!(routing["modelPin"], "pin");
         assert_eq!(routing.get("routeSwitches"), None);
-        assert_eq!(
-            store
-                .task_run_summary(id)
-                .unwrap()
-                .map(|run| matches!(run, crate::TaskRunSummary::Archived)),
-            Some(true),
-            "a summary of a deleted run reads the kept one"
-        );
+        let Some(crate::TaskRunSummary::Reduced(summary)) = store.task_run_summary(id).unwrap()
+        else {
+            panic!("a finished task's summary restores no archived run");
+        };
+        assert_eq!(summary.finalized_at, task.finalized_at);
+        assert_eq!(summary.substrate_run_json, None);
     }
     assert_eq!(after[0].description.as_deref(), Some("title"));
     // Everything a list reads of a moved task is what it was.

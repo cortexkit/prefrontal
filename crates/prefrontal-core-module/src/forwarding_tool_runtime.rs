@@ -13,7 +13,7 @@ pub(super) async fn retired_runner_head_relay_refusal(
     if !prefrontal_core_module::carrier_ops::is_retired_runner_head_relay(name) {
         return None;
     }
-    match route_runner_head_binding(state, route) {
+    match crate::runner_head_admission::route_runner_head_binding(state, route) {
         Ok(Some(binding)) => {
             // The refusal tells the model its tool list updates on its own.
             // While the head's plan still routes this tool through core, ask

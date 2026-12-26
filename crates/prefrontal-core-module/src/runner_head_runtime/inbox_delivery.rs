@@ -1,5 +1,5 @@
 use super::*;
-use prefrontal_core_store::runner_head::{RunnerHeadBinding, RunnerHeadSubscriptionBinding};
+use prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding;
 use prefrontal_core_store::AlfonsoCoreStore;
 
 impl RuntimeRunnerHeadSender {
@@ -68,7 +68,7 @@ impl ManagerRuntime {
     /// Read delivery evidence on the exact session that is calling the head tool.
     pub async fn runner_head_ask_read(
         &self,
-        binding: &RunnerHeadBinding,
+        binding: &RunnerHeadSubscriptionBinding,
         method: &str,
         request: Value,
     ) -> Result<Option<Value>, ErrorBody> {
@@ -78,7 +78,7 @@ impl ManagerRuntime {
         }
         crate::bus::broca_run_events::read_as(
             "head_delivery",
-            self.runner_head_queue_control(&binding.into(), method, request),
+            self.runner_head_queue_control(binding, method, request),
         )
         .await
     }

@@ -35,7 +35,7 @@ fn change_app_read(state: &CoreState, op: WatchOp, step: i64) {
     if op == WatchOp::WorkGraph {
         let graph = state
             .manager
-            .work_graph_read_op(app_watch_params(op))
+            .work_graph_op(app_watch_params(op), None)
             .unwrap();
         let attempt = graph["nodes"]
             .as_array()
@@ -185,7 +185,8 @@ async fn app_read_watches_coalesce_commits_and_never_emit_twice_per_second() {
 /// Commits to shared tables (task progress, heartbeats, intents) land several
 /// times a second across the fleet. For a commit that touches none of the
 /// watched graph's rows, the work graph watch reads its input token and skips
-/// the rebuild, which would re-read every node.
+/// the rebuild, which would re-read every node. When the graph did change, the
+/// rebuild starts from the rows that came with the token.
 #[tokio::test]
 async fn work_graph_watch_does_not_rebuild_for_commits_outside_its_graph() {
     let mut rig = Rig::new().await;
@@ -236,6 +237,37 @@ async fn work_graph_watch_does_not_rebuild_for_commits_outside_its_graph() {
         rebuild_reads < one_build,
         "10 commits to a task outside the graph cost {rebuild_reads} graph reads; one full build is {one_build}"
     );
+
+    let before = reads();
+    state
+        .store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "UPDATE manager_task SET task_state='completed',status_snapshot='completed'
+                 WHERE background_task_id='bg_wg_s2b'",
+                [],
+            )
+        })
+        .unwrap();
+    let changed = rig
+        .next_within(phone, corr, Duration::from_secs(9))
+        .await
+        .expect("a change to the graph's own task rebuilds it")
+        .notice();
+    let watch_reads = reads() - before;
+    let probe = "one_shot_graph";
+    let fresh = prefrontal_core::write_ledger::with_store_label(probe.to_owned(), || {
+        state
+            .manager
+            .work_graph_op(json!({"id": graph_fx::CAMPAIGN}), None)
+    })
+    .unwrap();
+    assert_snapshot(&changed, &fresh);
+    assert_eq!(
+        watch_reads,
+        state.store.store_timing_call_count_for_test(probe),
+        "the watch read the graph's rows once, with the token"
+    );
     rig.cancel(phone, corr).await;
     assert!(matches!(rig.next(phone, corr).await, Reply::End));
     rig.module.shutdown().await;
@@ -258,7 +290,7 @@ async fn work_graph_watch_retries_after_an_unrelated_task_wake() {
     let params = json!({"id": graph_fx::CAMPAIGN});
     let corr = rig.send(phone, method, params.clone()).await;
     let initial = rig.next(phone, corr).await.notice();
-    let token = state.store.work_graph_input_token(graph_fx::CAMPAIGN).unwrap().unwrap();
+    let token = state.store.work_graph_input(graph_fx::CAMPAIGN).unwrap().token.unwrap();
     let reads = || state.store.store_timing_call_count_for_test(method);
     let before = reads();
 
@@ -272,14 +304,15 @@ async fn work_graph_watch_retries_after_an_unrelated_task_wake() {
     )).unwrap();
     let probe = "r11_graph_failing_read";
     let failed = prefrontal_core::write_ledger::with_store_label(probe.to_owned(), || {
-        state.manager.work_graph_read_op(params.clone())
+        state.manager.work_graph_op(params.clone(), None)
     }).unwrap_err();
     assert_eq!(failed.code, "store_error", "{failed:?}");
     let failing_reads = state.store.store_timing_call_count_for_test(probe);
     assert!(failing_reads > 0);
     tokio::time::timeout(Duration::from_secs(8), async {
-        // Wait for the watch to finish its input token read and the failed build.
-        while reads() < before + 1 + failing_reads {
+        // Wait for the watch to finish its failed build, whose first read, the
+        // graph's rows, comes with the input token.
+        while reads() < before + failing_reads {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }).await.expect("the watch should attempt to rebuild from the demand change");
@@ -289,8 +322,8 @@ async fn work_graph_watch_retries_after_an_unrelated_task_wake() {
     state.store.with_board_write_for_test(|conn| conn.execute(
         "UPDATE manager_task SET time_updated=2 WHERE background_task_id='bg_elsewhere'", [],
     )).unwrap();
-    assert_eq!(state.store.work_graph_input_token(graph_fx::CAMPAIGN).unwrap(), Some(token));
-    let fresh = state.manager.work_graph_read_op(params).unwrap();
+    assert_eq!(state.store.work_graph_input(graph_fx::CAMPAIGN).unwrap().token, Some(token));
+    let fresh = state.manager.work_graph_op(params, None).unwrap();
     assert_ne!(initial["body"]["version"], fresh["version"]);
     let updated = rig.next_within(phone, corr, Duration::from_secs(9)).await
         .expect("an unrelated task wake must not cancel the retry of the changed graph").notice();

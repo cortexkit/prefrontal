@@ -42548,6 +42548,21 @@ async fn a_transient_broca_refusal_pauses_the_unreadable_deadline() {
     assert!(listed["entries"][0].get("executions").is_none());
 }
 
+/// Every worker is looked at in each sweep, and its task row holds its whole
+/// run, so a worker whose runner answers costs one read of it.
+#[tokio::test]
+async fn an_outage_sweep_reads_a_healthy_workers_task_once() {
+    let reads = prefrontal_core_store::task_run_heartbeat::run_parses_on_this_thread;
+    let (rt, _) = runner_outage_fixture();
+    let before = reads();
+    rt.work
+        .drain_runner_outages(rt.work_context().ports, now_ms())
+        .await;
+    assert_eq!(reads() - before, 1);
+    let task = rt.store.get_task("bg_runner_outage").unwrap().unwrap();
+    assert!(crate::task_lifecycle::runner_wait::for_task(&task).is_none());
+}
+
 #[tokio::test]
 async fn runner_outage_returns_with_session_and_continues() {
     let (rt, since) = runner_outage_fixture();

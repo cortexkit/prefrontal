@@ -234,6 +234,16 @@ const RUNNER_HEAD_ROUTE_SQL: &str = "
     WHERE agent_id=?1 AND NOT EXISTS(
       SELECT 1 FROM agent WHERE agent_id=?1 AND terminal_reason IS NOT NULL)";
 
+/// The heads whose history diagnostics reads (`diagnostics_runner_head_bindings`).
+pub(crate) const DIAGNOSTICS_RUNNER_HEADS_SQL: &str = "
+    SELECT b.agent_id, b.runner_module, b.harness, b.native_session,
+           b.project_root, b.plan_identity, b.adopted_at_ms
+    FROM runner_head_binding b INDEXED BY runner_head_binding_narrow
+    JOIN agent a ON a.agent_id=b.agent_id
+    WHERE a.terminal_reason IS NULL AND b.adopted_at_ms IS NOT NULL
+      AND b.runner_module IN ('thalamus-harness','thalamus-pi')
+    ORDER BY b.agent_id";
+
 /// Per agent, the plan identity and what [`carrier_policy`] keeps of its composition.
 pub(crate) type CompositionCache = std::sync::Mutex<HashMap<String, (String, Arc<Value>)>>;
 const COMPOSITION_CACHE_LIMIT: usize = 256;
@@ -937,19 +947,17 @@ impl AlfonsoCoreStore {
         Ok(true)
     }
 
-    /// Adopted Thalamus bindings for nonterminal heads, including temporarily offline heads.
+    /// Adopted Thalamus bindings for nonterminal heads, including temporarily
+    /// offline heads, without their models and plans.
     pub fn diagnostics_runner_head_bindings(
         &self,
-    ) -> Result<Vec<RunnerHeadBinding>, CoreStoreError> {
-        let ids = self.with_read(|conn| {
-            let mut statement = conn.prepare("SELECT b.agent_id FROM runner_head_binding b JOIN agent a ON a.agent_id=b.agent_id WHERE a.terminal_reason IS NULL AND b.adopted_at_ms IS NOT NULL AND b.runner_module IN ('thalamus-harness','thalamus-pi') ORDER BY b.agent_id")?;
-            let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
-            rows.collect::<Result<Vec<_>, _>>()
-        }).map_err(store_error)?;
-        ids.into_iter()
-            .map(|id| self.runner_head_binding(&id))
-            .collect::<Result<Vec<_>, _>>()
-            .map(|bindings| bindings.into_iter().flatten().collect())
+    ) -> Result<Vec<RunnerHeadSubscriptionBinding>, CoreStoreError> {
+        self.with_read(|conn| {
+            let mut statement = conn.prepare_cached(DIAGNOSTICS_RUNNER_HEADS_SQL)?;
+            let rows = statement.query_map([], RunnerHeadSubscriptionBinding::from_row)?;
+            rows.collect()
+        })
+        .map_err(store_error)
     }
 
     /// Adopted bindings whose nonretired agents still have the bound live residence.

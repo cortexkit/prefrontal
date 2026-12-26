@@ -169,13 +169,31 @@ pub fn build_at(
     params: Value,
     now: i64,
 ) -> Result<Value, ManagerOpError> {
+    build_from(store, params, None, now)
+}
+
+/// The rows of the requested graph when the caller just read them; `None` has
+/// the build read them.
+pub type GraphRead = Option<(GraphRoot, GraphRows)>;
+
+/// [`build_at`] from rows the caller already read for the same id.
+pub fn build_from(
+    store: &AlfonsoCoreStore,
+    params: Value,
+    read: GraphRead,
+    now: i64,
+) -> Result<Value, ManagerOpError> {
     let request: Request = serde_json::from_value(params)
         .map_err(|e| ManagerOpError::invalid(format!("invalid work.graph request: {e}")))?;
     let id = request.id.trim();
     if id.is_empty() {
         return Err(ManagerOpError::invalid("id must be non-empty"));
     }
-    let Some((root, rows)) = store.work_graph_rows(id).map_err(store_error)? else {
+    let found = match read {
+        Some(read) => Some(read),
+        None => store.work_graph_rows(id).map_err(store_error)?,
+    };
+    let Some((root, rows)) = found else {
         return Err(ManagerOpError {
             code: "work_not_found",
             message: "no consult or campaign has that id".into(),
@@ -1806,6 +1824,64 @@ mod tests {
             .iter()
             .filter(|node| node["kind"] != "execution")
             .all(|node| node.get("runState").is_none()));
+    }
+
+    /// A finished node shows only its pause total, so archiving its texts
+    /// changes nothing and building the graph restores none of them. A
+    /// reopened task needs its run again.
+    #[test]
+    fn work_graph_finalized_node_restores_no_archived_payload() {
+        use prefrontal_core::manager::ManagerTaskStore;
+        use prefrontal_core_store::payload_archive::{blob_reads_on_this_thread, move_batch};
+
+        let (dir, store) = store();
+        fx::seed_campaign(&store).unwrap();
+        store
+            .record_task_pause("bg_wg_s2b", "head-wg", "review", None, fx::T + 60_000)
+            .unwrap();
+        store.mark_finalized("bg_wg_s2b", fx::T + 70_000).unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("store.db")).unwrap();
+        let body = "payload".repeat(1024);
+        conn.execute(
+            "UPDATE manager_task SET task_state='completed',status_snapshot='completed',
+                 substrate_run_json=?1,routing_json=?2,initial_prompt_json=?3,time_updated=?4
+             WHERE background_task_id='bg_wg_s2b'",
+            rusqlite::params![
+                json!({"latest_run_id":"run-1","body":body}).to_string(),
+                json!({"route":body}).to_string(),
+                json!({"parts":[body]}).to_string(),
+                fx::T + 70_000,
+            ],
+        )
+        .unwrap();
+        // An old store can have left the pause open.
+        conn.execute(
+            "UPDATE manager_task_pause SET resumed_at=NULL WHERE background_task_id='bg_wg_s2b'",
+            [],
+        )
+        .unwrap();
+        let build = || build_at(&store, json!({"id":fx::CAMPAIGN}), fx::T + 100_000).unwrap();
+        let inline = build();
+        assert_eq!(node(&inline, "execution:x_wg_s2b")["pausedTotalMs"], 10_000);
+
+        move_batch(&conn, 64, 16 * 1024 * 1024).unwrap();
+        let before = blob_reads_on_this_thread();
+        store.get_task("bg_wg_s2b").unwrap().unwrap();
+        assert_eq!(blob_reads_on_this_thread() - before, 3);
+        let before = blob_reads_on_this_thread();
+        assert_eq!(build(), inline);
+        assert_eq!(blob_reads_on_this_thread(), before);
+
+        conn.execute(
+            "UPDATE manager_task SET finalized_at=NULL,task_state='running',status_snapshot='running'
+             WHERE background_task_id='bg_wg_s2b'",
+            [],
+        )
+        .unwrap();
+        let reopened = build();
+        let execution = node(&reopened, "execution:x_wg_s2b");
+        assert_eq!(execution["runState"]["state"], "paused");
+        assert!(blob_reads_on_this_thread() > before);
     }
 
     #[test]

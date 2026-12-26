@@ -72,7 +72,7 @@ async fn execute(
     route: &RouteContext,
     call: &ToolCallEnvelope,
 ) -> Result<Value, subc_protocol::ErrorBody> {
-    let binding = route_runner_head_binding(state, route)
+    let binding = route_runner_head(state, route)
         .map_err(|_| refusal("store_error"))?
         .ok_or_else(|| refusal("not_workspace_head"))?;
     let head_route =

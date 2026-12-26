@@ -633,9 +633,10 @@ fn narrow_runner_head_binding_reads_never_touch_the_row_and_its_plan() {
                 [],
                 |r| r.get(0),
             )?;
-            // The subscription read walks every binding, so the narrow index may
-            // be scanned; the point reads seek it by agent.
+            // The subscription and diagnostics reads walk every binding, so the
+            // narrow index may be scanned; the point reads seek it by agent.
             for (sql, seeks) in [
+                (crate::runner_head::DIAGNOSTICS_RUNNER_HEADS_SQL, false),
                 (crate::runner_head::LIVE_RUNNER_HEAD_SUBSCRIPTION_SQL, false),
                 (crate::runner_head::RUNNER_HEAD_PLAN_KEY_SQL, true),
                 (

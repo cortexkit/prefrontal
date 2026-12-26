@@ -266,14 +266,10 @@ impl WorkService {
                 "completing_recovery",
             ))
             .await;
-            let fresh = self
-                .ctx
-                .store
-                .get_task(&task.background_task_id)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| task.clone());
-            if let Some(done) = self.drain_one_runner_outage(ports, &fresh, now_ms()).await {
+            if let Some(done) = self
+                .drain_one_runner_outage(ports, &task.background_task_id, now_ms())
+                .await
+            {
                 return done;
             }
         }
@@ -325,15 +321,8 @@ impl WorkService {
             (None, true)
         };
         if self.runner_outage_for_task(task) {
-            let fresh = self
-                .ctx
-                .store
-                .get_task(&task.background_task_id)
-                .ok()
-                .flatten()
-                .unwrap_or_else(|| task.clone());
             return self
-                .drain_one_runner_outage(ports, &fresh, now_ms())
+                .drain_one_runner_outage(ports, &task.background_task_id, now_ms())
                 .await
                 .unwrap_or(false);
         }

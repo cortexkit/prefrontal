@@ -845,7 +845,7 @@ mod campaign_owner_prompt {
     async fn work_prompt_answers_campaign_ask_after_runner_confirms_wake() {
         use crate::work_tool_runtime::ask_wake::{DeliveryReader, Probe, ProbeCall};
         use cortexkit_role_llm_runner::ops::SESSION_SEND_STATUS;
-        use prefrontal_core_store::{inbox::AttemptPhase, runner_head::RunnerHeadBinding};
+        use prefrontal_core_store::{inbox::AttemptPhase, runner_head::RunnerHeadSubscriptionBinding};
 
         struct Delivered(String);
 
@@ -853,7 +853,7 @@ mod campaign_owner_prompt {
         impl DeliveryReader for Delivered {
             async fn read(
                 &self,
-                _: &RunnerHeadBinding,
+                _: &RunnerHeadSubscriptionBinding,
                 method: &str,
                 request: Value,
             ) -> Result<Option<Value>, subc_protocol::ErrorBody> {
@@ -872,7 +872,7 @@ mod campaign_owner_prompt {
         assert!(store.get(id).unwrap().unwrap().answer.is_none());
         assert_eq!(store.inbox_attempt(&attempt.attempt_id).unwrap().unwrap().phase, AttemptPhase::Sending);
 
-        let binding = store.runner_head_binding("owner-head").unwrap().unwrap();
+        let binding = store.runner_head_route("owner-head").unwrap().unwrap();
         assert_eq!(store.inbox_runner_head_ask_sends(&binding, id, 1, AT + 3).unwrap(), [attempt.send_id.clone()]);
         // The runner can deliver the wake and call work before the inbox settles its send.
         let result = prompt_text_with_probe(&store, CAMPAIGN, OWNER, "keep parked", None, Some(Probe {

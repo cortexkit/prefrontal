@@ -1,7 +1,12 @@
+pub(super) use prefrontal_core_module::forwarding_provider::tool_display::Capture as DisplayCapture;
+
 use super::{error_body_outcome, CoreState, HandlerOutcome, RouteContext};
 use cortexkit_role_tool_provider::call::{validate_call_key, CALL_KEY_FIELD};
 use prefrontal_core_module::{carrier_ops, tool_provider_errors};
-use prefrontal_core_store::{runner_head::RunnerHeadBinding, CoreStoreError};
+use prefrontal_core_store::{
+    runner_head::{RunnerHeadBinding, RunnerHeadSubscriptionBinding},
+    CoreStoreError,
+};
 use subc_protocol::{scope::ScopeKind, ErrorBody, Principal};
 
 fn head_runner_candidate(route: &RouteContext) -> Option<(&str, &str)> {
@@ -29,6 +34,32 @@ pub(super) fn check_call_key(key: Option<&str>) -> Result<(), HandlerOutcome> {
         })?;
     }
     Ok(())
+}
+
+/// The head driven by this carrier, without its model and plan. It selects the
+/// same row as [`route_runner_head_binding`]; reading a plan takes tens of
+/// kilobytes of JSON, so a call that only needs its head's session or project
+/// comes here. The answer routes a call and grants nothing: the plan can
+/// change while the call waits, so [`check_runner_head_grant`] reads it again.
+pub(super) fn route_runner_head(
+    state: &CoreState,
+    route: &RouteContext,
+) -> Result<Option<RunnerHeadSubscriptionBinding>, ErrorBody> {
+    let Some((agent_id, module_id)) = head_runner_candidate(route) else {
+        return Ok(None);
+    };
+    let stored = state
+        .store
+        .runner_head_route(agent_id)
+        .map_err(store_error)?
+        .filter(|head| head.runner_module == module_id);
+    if stored.is_some() {
+        return Ok(stored);
+    }
+    state
+        .store
+        .staged_app_runner_head_route(agent_id, module_id)
+        .map_err(store_error)
 }
 
 /// A tool that needs the full binding gets it only under the scope of the head

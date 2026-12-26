@@ -128,6 +128,46 @@ fn a_finalized_task_without_an_overlay_reads_no_run_keys() {
     assert_eq!(run, json!({}));
 }
 
+/// Moving a finished task's run to the archive leaves its summary readable
+/// without the archive. Once the task is open again, its run counts, so the
+/// caller has to restore it.
+#[test]
+fn only_an_open_tasks_archived_run_needs_a_full_read() {
+    let store = store();
+    seed(&store);
+    store.mark_finalized("bg_summary", 20).unwrap();
+    let archived = store
+        .with_conn(|c| {
+            crate::payload_archive::move_batch(c, 10, 8 * 1024 * 1024)?;
+            c.query_row(
+                "SELECT substrate_run_archive_sha256 IS NOT NULL FROM manager_task
+                 WHERE background_task_id='bg_summary'",
+                [],
+                |row| row.get::<_, bool>(0),
+            )
+        })
+        .unwrap();
+    assert!(archived);
+    let Some(TaskRunSummary::Reduced(task)) = store.task_run_summary("bg_summary").unwrap() else {
+        panic!("a finished task's summary needs no archived run");
+    };
+    assert_eq!(task.finalized_at, Some(20));
+    assert_eq!(task.substrate_run_json, None);
+
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE manager_task SET finalized_at=NULL WHERE background_task_id='bg_summary'",
+                [],
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        store.task_run_summary("bg_summary").unwrap(),
+        Some(TaskRunSummary::Archived)
+    );
+}
+
 #[test]
 fn a_run_that_is_not_an_object_reads_as_no_run_and_a_missing_task_as_none() {
     let store = store();

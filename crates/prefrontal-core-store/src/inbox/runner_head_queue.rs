@@ -441,7 +441,7 @@ impl AlfonsoCoreStore {
     /// A send ID only identifies something to probe; it does not prove delivery.
     pub fn inbox_runner_head_ask_sends(
         &self,
-        binding: &crate::runner_head::RunnerHeadBinding,
+        binding: &crate::runner_head::RunnerHeadSubscriptionBinding,
         ask_id: &str,
         revision: i64,
         call_at_ms: i64,

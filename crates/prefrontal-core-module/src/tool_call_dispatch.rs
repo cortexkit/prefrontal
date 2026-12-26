@@ -152,7 +152,7 @@ pub(super) async fn handle_tool_call(
     // A head hosted by an llm-runner: its runner calls core's head tools under
     // the head's scope, and core runs them as that head.
     if prefrontal_core_module::runner_head_tools::is_core_tool(&call.name) {
-        match route_runner_head_binding(&state, &route) {
+        match route_runner_head(&state, &route) {
             Ok(Some(binding)) => {
                 let work_root = (call.name == "work").then(|| PathBuf::from(&binding.project_root));
                 let outcome = prefrontal_base::heap_future::heap_future(|| {
@@ -352,7 +352,7 @@ pub(super) async fn handle_tool_call(
                         let outer_key = outer_call_key.as_deref().filter(|key| !key.is_empty());
                         let binding = outer_key.and_then(|_| {
                             let agent = route.scope.as_ref()?.attributes.agent_id.as_deref()?;
-                            state.store.runner_head_binding(agent).ok().flatten()
+                            state.store.runner_head_route(agent).ok().flatten()
                         });
                         let canceled = ctx.cancellation_token();
                         // Only the recorded program run can authorize a probe

@@ -8,7 +8,7 @@ use cortexkit_role_llm_runner::{
 };
 use prefrontal_base::inbox::runner_head::awaiting_delivery_receipt;
 use prefrontal_core::ask::store::AskStore;
-use prefrontal_core_store::runner_head::RunnerHeadBinding;
+use prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding;
 use tokio::time::Instant;
 
 use super::{json, ErrorBody, ManagerRuntime, Value, Work};
@@ -21,7 +21,7 @@ enum OrderingProof {
     ProviderOpenCall,
 }
 
-fn ordering_proof(binding: &RunnerHeadBinding) -> Option<OrderingProof> {
+fn ordering_proof(binding: &RunnerHeadSubscriptionBinding) -> Option<OrderingProof> {
     match (binding.runner_module.as_str(), binding.harness.as_str()) {
         ("broca", "broca") => Some(OrderingProof::BrocaOpenCall),
         ("thalamus-harness", "opencode2" | "pi" | "claude-code") => {
@@ -35,7 +35,7 @@ fn ordering_proof(binding: &RunnerHeadBinding) -> Option<OrderingProof> {
 pub(crate) trait DeliveryReader: Sync {
     async fn read(
         &self,
-        binding: &RunnerHeadBinding,
+        binding: &RunnerHeadSubscriptionBinding,
         method: &str,
         request: Value,
     ) -> Result<Option<Value>, ErrorBody>;
@@ -45,7 +45,7 @@ pub(crate) trait DeliveryReader: Sync {
 impl DeliveryReader for ManagerRuntime {
     async fn read(
         &self,
-        binding: &RunnerHeadBinding,
+        binding: &RunnerHeadSubscriptionBinding,
         method: &str,
         request: Value,
     ) -> Result<Option<Value>, ErrorBody> {
@@ -68,7 +68,7 @@ impl<'a> ProbeCall<'a> {
 }
 
 pub(crate) struct Probe<'a> {
-    pub binding: &'a RunnerHeadBinding,
+    pub binding: &'a RunnerHeadSubscriptionBinding,
     pub reader: &'a dyn DeliveryReader,
     pub call: ProbeCall<'a>,
     pub deadline: Instant,
@@ -282,7 +282,7 @@ mod tests {
     impl DeliveryReader for CapturedPage {
         async fn read(
             &self,
-            _: &RunnerHeadBinding,
+            _: &RunnerHeadSubscriptionBinding,
             method: &str,
             request: Value,
         ) -> Result<Option<Value>, ErrorBody> {
@@ -328,16 +328,13 @@ mod tests {
                 "{name}"
             );
 
-            let binding = RunnerHeadBinding {
+            let binding = RunnerHeadSubscriptionBinding {
                 agent_id: "head".into(),
                 runner_module: "thalamus-harness".into(),
                 harness: harness.into(),
                 native_session: "session".into(),
                 project_root: "/synthetic".into(),
-                model: json!({}),
-                plan: json!({}),
                 plan_identity: "test".into(),
-                host_started_at_ms: None,
                 adopted_at_ms: None,
             };
             let key = call.call_key.as_deref().unwrap();
@@ -359,16 +356,13 @@ mod tests {
     async fn broca_tool_routes_1128_calls_with_recorded_outcomes_are_not_open() {
         use cortexkit_role_llm_runner::wire::read_reply;
 
-        let binding = RunnerHeadBinding {
+        let binding = RunnerHeadSubscriptionBinding {
             agent_id: "head".into(),
             runner_module: "broca".into(),
             harness: "broca".into(),
             native_session: "session".into(),
             project_root: "/synthetic".into(),
-            model: json!({}),
-            plan: json!({}),
             plan_identity: "test".into(),
-            host_started_at_ms: None,
             adopted_at_ms: None,
         };
         for (bytes, run, call_id, expected_outcome, dispatched) in [
@@ -447,16 +441,13 @@ mod tests {
                 .count(),
             1
         );
-        let binding = RunnerHeadBinding {
+        let binding = RunnerHeadSubscriptionBinding {
             agent_id: "head".into(),
             runner_module: "thalamus-harness".into(),
             harness: "opencode2".into(),
             native_session: "session".into(),
             project_root: "/synthetic".into(),
-            model: json!({}),
-            plan: json!({}),
             plan_identity: "test".into(),
-            host_started_at_ms: None,
             adopted_at_ms: None,
         };
         let raw_calls = page.0["calls"].as_array().unwrap();

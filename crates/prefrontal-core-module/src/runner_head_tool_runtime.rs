@@ -22,7 +22,7 @@ pub(super) async fn handle_call(
     ctx: RequestCtx,
     state: Arc<CoreState>,
     route: RouteContext,
-    binding: prefrontal_core_store::runner_head::RunnerHeadBinding,
+    binding: prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding,
     mut call: ToolCallEnvelope,
     keepalive: Option<Arc<dyn Keepalive>>,
     connection_file: &Path,

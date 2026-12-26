@@ -459,7 +459,7 @@ async fn workspace_reads_open_data_by_placement_and_never_serve_ask_answers() {
     let binding = f
         .state
         .store
-        .runner_head_binding(&f.agent_id)
+        .runner_head_route(&f.agent_id)
         .unwrap()
         .unwrap();
     let caller = codemode_head_runtime::runner_head_route(

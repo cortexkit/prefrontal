@@ -97,7 +97,7 @@ pub(super) fn head_route(
 pub(super) fn runner_head_route(
     store: &SharedStore,
     route: &RouteContext,
-    binding: &prefrontal_core_store::runner_head::RunnerHeadBinding,
+    binding: &prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding,
     name: &str,
 ) -> Result<RouteContext, ErrorBody> {
     const NOT_LIVE: &str = "runner_head_not_live";

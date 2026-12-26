@@ -18,7 +18,7 @@ fn store_with_path() -> (AlfonsoCoreStore, std::path::PathBuf) {
 }
 
 fn token(store: &AlfonsoCoreStore) -> Option<[u8; 32]> {
-    store.work_graph_input_token(fx::CAMPAIGN).unwrap()
+    store.work_graph_input(fx::CAMPAIGN).unwrap().token
 }
 
 fn sql(store: &AlfonsoCoreStore, sql: &str) {
@@ -65,6 +65,61 @@ fn an_open_owner_pause_leaves_no_token() {
         .record_task_pause("bg_wg_s2b", "head-wg", "review", None, fx::T + 60_000)
         .unwrap());
     assert_eq!(token(&store), None);
+}
+
+/// The token reads all tasks with one statement and all attempt sessions with
+/// another, whatever the graph's size, and answers what reading them one at a
+/// time in id order would.
+#[test]
+fn the_token_reads_its_tasks_and_sessions_in_one_statement_each() {
+    use rusqlite::StatementStatus;
+
+    let store = store();
+    store
+        .with_read(|conn| {
+            let input = super::read_input(conn, fx::CAMPAIGN)?;
+            let (root, super::GraphRows::Consult(rows)) = input.rows.clone().unwrap();
+            assert_eq!(
+                Some((root.clone(), rows.clone())),
+                super::read_root(conn, fx::CAMPAIGN)?
+                    .zip(Some(super::read_consult_rows(conn, fx::CAMPAIGN)?)),
+            );
+            for query in [super::TASK_SQL, super::SESSION_SQL] {
+                let statement = conn.prepare_cached(query)?;
+                assert_eq!(statement.get_status(StatementStatus::Run), 1, "{query}");
+            }
+
+            let mut hasher = blake3::Hasher::new();
+            hasher.update(format!("{root:?}{rows:?}").as_bytes());
+            let tasks: std::collections::BTreeSet<&str> = rows
+                .executions
+                .iter()
+                .map(|execution| execution.background_task_id.as_str())
+                .collect();
+            assert!(tasks.len() > 1);
+            for task in tasks {
+                let mut values = super::rows_by_key(conn, super::TASK_SQL, &[task])?
+                    .remove(task)
+                    .unwrap_or_default();
+                values.pop();
+                hasher.update(format!("{task:?}{values:?}").as_bytes());
+            }
+            let sessions: std::collections::BTreeSet<&str> = rows
+                .attempts
+                .iter()
+                .map(|attempt| crate::attribution::unwrap_broca_session(&attempt.session_id))
+                .collect();
+            assert!(sessions.len() > 1);
+            for session in sessions {
+                let values = super::rows_by_key(conn, super::SESSION_SQL, &[session])?
+                    .remove(session)
+                    .unwrap();
+                hasher.update(format!("{session:?}{values:?}").as_bytes());
+            }
+            assert_eq!(input.token, Some(*hasher.finalize().as_bytes()));
+            Ok(())
+        })
+        .unwrap();
 }
 
 const PAUSE_TASK: &str = "bg_wg_s2b";
@@ -172,7 +227,7 @@ fn unsettled_effect_index_bounds_both_task_tokens_without_changing_inputs() {
     use crate::task_projection::GATE_HOLD_TOKEN_SQL;
     use rusqlite::{Connection, OpenFlags};
 
-    const TASK: &str = "bg_wg_s2b";
+    const TASKS: &str = r#"["bg_wg_s2b"]"#;
     const SESSION: &str = "session-bg_wg_s2b";
     let (store, path) = store_with_path();
     sql(&store,
@@ -199,7 +254,7 @@ fn unsettled_effect_index_bounds_both_task_tokens_without_changing_inputs() {
             "PRAGMA mmap_size=0; PRAGMA cache_size=512; SELECT count(*) FROM sqlite_schema;",
         )
         .unwrap();
-        [(GATE_HOLD_TOKEN_SQL, SESSION), (super::TASK_SQL, TASK)].map(|(query, key)| {
+        [(GATE_HOLD_TOKEN_SQL, SESSION), (super::TASK_SQL, TASKS)].map(|(query, key)| {
             let steps = conn
                 .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
                 .unwrap()

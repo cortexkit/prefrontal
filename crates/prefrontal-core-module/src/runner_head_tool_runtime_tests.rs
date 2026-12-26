@@ -2556,7 +2556,7 @@ async fn runner_head_reroute_does_not_grant_owner_authority() {
     let binding = f
         .state
         .store
-        .runner_head_binding(&f.agent_id)
+        .runner_head_route(&f.agent_id)
         .unwrap()
         .unwrap();
     let owner = f.head.scope.as_ref().unwrap().owner.clone();
@@ -4641,6 +4641,91 @@ mod display_records {
         }
         assert!(seqs[0] < seqs[1]);
         assert_eq!(seqs[0], seqs[2]);
+        module.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_tool_call_never_loads_its_heads_plan() {
+        use prefrontal_core_store::runner_head::binding_payload_reads_on_this_thread;
+
+        let f = Fixture::new(&["board", "work", "peer_list"]).await;
+        let mut binding = f
+            .state
+            .store
+            .runner_head_binding(&f.agent_id)
+            .unwrap()
+            .unwrap();
+        binding.plan["large_member"] = json!("x".repeat(80_000));
+        binding.plan_identity = "large-plan".into();
+        f.state.store.record_runner_head_plan(&binding, 2).unwrap();
+        f.state
+            .store
+            .mark_runner_head_adopted(&f.agent_id, "large-plan", 2)
+            .unwrap();
+        let mut rx = install(&f, None);
+        let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+        let route = f.bind(&mut module, RUNNER, 994).await;
+        let other_runner = f.bind(&mut module, "broca", 995).await;
+
+        let before = binding_payload_reads_on_this_thread();
+        let show = json!({"verb":"show"});
+        for (tool, args) in [
+            ("board", show.clone()),
+            ("peer_list", json!({})),
+            ("work", json!({"action":"list"})),
+        ] {
+            let (_, reply) = call(&mut module, route, tool, args).await;
+            assert_eq!(reply["isError"], false, "{tool}: {reply}");
+        }
+        let (_, reply) =
+            pinned_call(&mut module, route, "peer_list", json!({}), "no-display").await;
+        assert_eq!(reply["isError"], false, "{reply}");
+        let (_, reply) = pinned_call(
+            &mut module,
+            route,
+            "work",
+            json!({"action":"prompt","id":"wi_missing","prompt":"Continue"}),
+            "prompt",
+        )
+        .await;
+        assert_eq!(reply["isError"], true, "{reply}");
+        record(&mut rx, "work", "prompt", "error").await;
+
+        // Another module on the same head's scope doesn't host it, so its call
+        // is refused and leaves no record. `record` reads the next write, which
+        // belongs to the call after it.
+        let (ty, reply) = pinned_call(
+            &mut module,
+            other_runner,
+            "board",
+            show.clone(),
+            "other-runner",
+        )
+        .await;
+        assert!(
+            ty == FrameType::Error || reply["isError"] == true,
+            "{reply}"
+        );
+        let (_, reply) =
+            pinned_call(&mut module, route, "board", show.clone(), "with-display").await;
+        assert_eq!(reply["isError"], false, "{reply}");
+        record(&mut rx, "board", "with-display", "success").await;
+
+        // A changed plan refuses the tool from the next call on.
+        binding.plan["composition"]["providers"][1]["tools"] = json!([{"name":"work"}]);
+        binding.plan_identity = "plan-without-board".into();
+        f.state.store.record_runner_head_plan(&binding, 3).unwrap();
+        f.state
+            .store
+            .mark_runner_head_adopted(&f.agent_id, "plan-without-board", 3)
+            .unwrap();
+        let (_, reply) = pinned_call(&mut module, route, "board", show, "withdrawn").await;
+        assert_eq!(
+            reply["errorCode"],
+            prefrontal_core_module::carrier_ops::NOT_PERMITTED,
+            "{reply}"
+        );
+        assert_eq!(binding_payload_reads_on_this_thread(), before);
         module.shutdown().await;
     }
 

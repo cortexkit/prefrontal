@@ -470,20 +470,19 @@ async fn runner_head_attests(
             .unwrap()
             .clone();
         assert_eq!(
-            route_runner_head_binding(&f.state, &raw)
-                .unwrap()
-                .unwrap()
-                .agent_id,
+            route_runner_head(&f.state, &raw).unwrap().unwrap().agent_id,
             f.agent_id
         );
-        let normalized =
-            codemode_head_runtime::runner_head_route(&f.state.store, &raw, &binding, "peer_send")
-                .unwrap();
+        let normalized = codemode_head_runtime::runner_head_route(
+            &f.state.store,
+            &raw,
+            &(&binding).into(),
+            "peer_send",
+        )
+        .unwrap();
         assert_eq!(normalized.harness, harness);
         assert_eq!(normalized.session, "ses_caller");
-        assert!(route_runner_head_binding(&f.state, &normalized)
-            .unwrap()
-            .is_none());
+        assert!(route_runner_head(&f.state, &normalized).unwrap().is_none());
         for (case, (tag_reply, expected)) in cases.iter().enumerate() {
             let room_id = format!("runner-attestation-room-{index}-{case}");
             let mut input = CreateRoomInput::meeting("Attested words", vec![]);

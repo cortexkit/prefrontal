@@ -11,7 +11,7 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 mod tests;
 
 mod input_token;
-pub use input_token::ROW_SCOPED_INPUTS;
+pub use input_token::{GraphInput, ROW_SCOPED_INPUTS};
 
 /// The SQL text of each read, exposed so a timing run against a store copy
 /// executes exactly the statements the handler executes.

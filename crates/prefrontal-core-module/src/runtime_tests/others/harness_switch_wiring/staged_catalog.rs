@@ -150,6 +150,11 @@ async fn staged_broca_can_fetch_runner_head_catalog_and_system_text_before_cutov
     );
 
     let route = rig.state.dispatch_route(&handle).1.unwrap();
+    assert_eq!(
+        crate::runner_head_admission::route_runner_head(&rig.state, &route).unwrap(),
+        Some((&destination).into()),
+        "a different runner's staged destination is routed before the switch commits"
+    );
     let operation = plan["composition"]["providers"]
         .as_array()
         .unwrap()
@@ -233,7 +238,11 @@ async fn same_runner_keeps_its_stored_binding_and_plan_before_cutover() {
     let route = rig.state.dispatch_route(&handle).1.unwrap();
     assert_eq!(
         crate::runner_head_admission::route_runner_head_binding(&rig.state, &route).unwrap(),
-        Some(row.source),
+        Some(row.source.clone()),
+    );
+    assert_eq!(
+        crate::runner_head_admission::route_runner_head(&rig.state, &route).unwrap(),
+        Some((&row.source).into()),
     );
     assert!(matches!(
         crate::runner_head_admission::check_runner_head_grant(&rig.state, &route, operation),

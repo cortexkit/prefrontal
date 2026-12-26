@@ -165,7 +165,7 @@ impl Fixture {
         let binding = self
             .state
             .store
-            .runner_head_binding(&self.agent_id)
+            .runner_head_route(&self.agent_id)
             .unwrap()
             .unwrap();
         codemode_head_runtime::runner_head_route(&self.state.store, &runner, &binding, "athena")

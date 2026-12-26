@@ -203,39 +203,26 @@ impl WorkService {
                 })
         });
         for target in self.working_set.status_targets() {
-            let Ok(Some(task)) = self.ctx.store.get_task(&target.task_id) else {
-                continue;
-            };
             if unavailable {
-                if let Some(session) = task.session_id.as_deref() {
-                    self.note_runner_unavailable(session, now);
+                let placed = self.ctx.store.task_session_placement(&target.task_id);
+                if let Some(session) = placed.ok().flatten().and_then(|task| task.session_id) {
+                    self.note_runner_unavailable(&session, now);
                 }
             }
-            let task = self
-                .ctx
-                .store
-                .get_task(&target.task_id)
-                .ok()
-                .flatten()
-                .unwrap_or(task);
-            self.drain_one_runner_outage(ports, &task, now).await;
+            self.drain_one_runner_outage(ports, &target.task_id, now)
+                .await;
         }
     }
 
     pub async fn drain_one_runner_outage(
         &self,
         ports: &dyn WorkPorts,
-        task: &ManagerTaskRecord,
+        task_id: &str,
         now: i64,
     ) -> Option<bool> {
-        // Progress can clear the outage after the sweep collected its task snapshot.
-        let current = self
-            .ctx
-            .store
-            .get_task(&task.background_task_id)
-            .ok()
-            .flatten()?;
-        let task = &current;
+        // Take only the id, not a task the caller read: progress can have cleared
+        // the outage since then.
+        let task = &self.ctx.store.get_task(task_id).ok().flatten()?;
         if !runs_on_llm_runner(task)
             || !matches!(
                 task.task_state.as_deref(),
@@ -848,7 +835,7 @@ impl WorkService {
         };
         if self.runner_outage_for_session(session_id) {
             if let Ok(Some(task)) = self.ctx.store.get_task_by_session(session_id) {
-                self.drain_one_runner_outage(ports.as_ref(), &task, now)
+                self.drain_one_runner_outage(ports.as_ref(), &task.background_task_id, now)
                     .await;
             }
             return;

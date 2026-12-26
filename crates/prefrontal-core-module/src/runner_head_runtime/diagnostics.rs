@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use prefrontal_core_store::{runner_head::RunnerHeadBinding, AlfonsoCoreStore};
+use prefrontal_core_store::{runner_head::RunnerHeadSubscriptionBinding, AlfonsoCoreStore};
 use subc_protocol::ErrorBody;
 
 use crate::manager_runtime::ManagerRuntime;
@@ -43,10 +43,10 @@ impl ManagerRuntime {
 
 async fn scan_heads<P, F>(
     store: &AlfonsoCoreStore,
-    mut bindings: Vec<RunnerHeadBinding>,
+    mut bindings: Vec<RunnerHeadSubscriptionBinding>,
     next_start: &AtomicUsize,
     now: i64,
-    mut port_for: impl FnMut(RunnerHeadBinding) -> F,
+    mut port_for: impl FnMut(RunnerHeadSubscriptionBinding) -> F,
 ) where
     P: RunnerHeadPort,
     F: Future<Output = Result<P, ErrorBody>>,
@@ -117,19 +117,73 @@ mod tests {
         }
     }
 
-    fn binding(id: usize) -> RunnerHeadBinding {
-        RunnerHeadBinding {
+    fn binding(id: usize) -> RunnerHeadSubscriptionBinding {
+        RunnerHeadSubscriptionBinding {
             agent_id: format!("head-{id}"),
             runner_module: "thalamus-harness".into(),
             harness: "opencode".into(),
             native_session: format!("session-{id}"),
             project_root: String::new(),
-            model: Value::Null,
-            plan: Value::Null,
             plan_identity: String::new(),
-            host_started_at_ms: None,
             adopted_at_ms: Some(1),
         }
+    }
+
+    #[test]
+    fn diagnostics_lists_its_heads_without_loading_their_plans() {
+        use prefrontal_core_store::runner_head::{
+            binding_payload_reads_on_this_thread, RunnerHeadBinding,
+        };
+
+        let scratch = ScratchDir::new("runner-head-diagnostics-list");
+        let store =
+            prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+                "runner-head-diagnostics-list",
+                scratch.path().join("store.sqlite").to_string_lossy(),
+            ))
+            .unwrap();
+        // Recorded out of order: the answer is ordered by agent id. The third
+        // head was never adopted, and the last one's runner keeps no history here.
+        for (agent, runner, adopted) in [
+            ("head-b", "thalamus-pi", true),
+            ("head-a", "thalamus-harness", true),
+            ("head-c", "thalamus-harness", false),
+            ("head-d", "broca", true),
+        ] {
+            let session = format!("session-{agent}");
+            store
+                .register_inbox_test_head(agent, "opencode", &session)
+                .unwrap();
+            store
+                .record_runner_head_plan(
+                    &RunnerHeadBinding {
+                        agent_id: agent.into(),
+                        runner_module: runner.into(),
+                        harness: "opencode".into(),
+                        native_session: session,
+                        project_root: format!("/project/{agent}"),
+                        model: json!({"provider":"p","model":"m"}),
+                        plan: json!({"large_member":"x".repeat(80_000)}),
+                        plan_identity: format!("plan-{agent}"),
+                        host_started_at_ms: None,
+                        adopted_at_ms: None,
+                    },
+                    1,
+                )
+                .unwrap();
+            if adopted {
+                assert!(store
+                    .mark_runner_head_adopted(agent, &format!("plan-{agent}"), 2)
+                    .unwrap());
+            }
+        }
+
+        let before = binding_payload_reads_on_this_thread();
+        let heads = store.diagnostics_runner_head_bindings().unwrap();
+        assert_eq!(binding_payload_reads_on_this_thread(), before);
+        let expected = ["head-a", "head-b"]
+            .map(|agent| (&store.runner_head_binding(agent).unwrap().unwrap()).into());
+        assert_eq!(heads, expected);
     }
 
     #[tokio::test]
@@ -144,7 +198,7 @@ mod tests {
         let heads = (0..7).map(binding).collect::<Vec<_>>();
         let next_start = AtomicUsize::new(0);
         let mut attempted = Vec::new();
-        let mut port_for = |binding: RunnerHeadBinding| {
+        let mut port_for = |binding: RunnerHeadSubscriptionBinding| {
             let id = binding.agent_id;
             let result = match id.as_str() {
                 "head-0" | "head-1" | "head-2" => Err(ErrorBody::new("unreachable", "offline")),

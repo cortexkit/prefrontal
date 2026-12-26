@@ -75,7 +75,7 @@ mod runner_head_maintenance;
 use operator_app_authority::{manager_app_read_refusal, paired_app_caller, paired_phone_caller};
 #[cfg(test)]
 use prefrontal_core_module::room_hub_test_support;
-use runner_head_admission::route_runner_head_binding;
+use runner_head_admission::{route_runner_head, DisplayCapture};
 mod rooms_admission;
 mod route_principal;
 mod window_check_wire;
@@ -2652,16 +2652,16 @@ impl ModuleHandler for CoreHandler {
             .zip(call)
             .filter(|(_, call)| !call.fork_id_present)
             .and_then(|(route, call)| {
-                route_runner_head_binding(state.as_deref()?, route)
-                    .ok()
-                    .flatten()?;
-                prefrontal_core_module::forwarding_provider::tool_display::Capture::for_call(
+                // Only a call that can leave a display record costs a store read.
+                let capture = DisplayCapture::for_call(
                     route.carrier.as_ref()?,
                     &call.name,
                     &call.arguments,
                     call.call_key.as_deref()?,
                     call.schema_pin.as_str()?,
-                )
+                )?;
+                route_runner_head(state.as_deref()?, route).ok().flatten()?;
+                Some(capture)
             });
         let (channel, corr) = (ctx.route_handle().channel, ctx.corr().to_string());
         let session = route.as_ref().map(|route| route.session.clone());
@@ -3318,9 +3318,9 @@ fn serve_tool_catalog(
     // Only the adopted runner under the head's scope sees the runner-head preset.
     let requested = arguments.get("preset").and_then(Value::as_str);
     let offer_runner_head =
-        requested.is_none() && matches!(route_runner_head_binding(state, route), Ok(Some(_)));
+        requested.is_none() && matches!(route_runner_head(state, route), Ok(Some(_)));
     let runner_head = if requested == Some(prefrontal_core_module::runner_head_tools::PRESET) {
-        match route_runner_head_binding(state, route) {
+        match route_runner_head(state, route) {
             Ok(Some(binding)) => Some(binding),
             Ok(None) => {
                 return error_body_outcome(prefrontal_core_module::tool_provider_errors::invalid_request(

@@ -115,6 +115,7 @@ use crate::status_line::StatusLineHolder;
 use crate::subscription_hub;
 use crate::system_reminder::system_reminder;
 use crate::wake_external_events::produce_room_posts;
+use crate::work_graph_read::GraphRead;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::worktree::task_checkout::parse_worktree;
 use prefrontal_core::ask::store::AskStore;
@@ -2424,9 +2425,10 @@ impl ManagerRuntime {
         now_ms()
     }
 
-    /// Build the same graph as one-shot requests, using the manager's view clock.
-    pub fn work_graph_read_op(&self, params: Value) -> Result<Value, ManagerOpError> {
-        crate::work_graph_read::build_at(&self.store, params, self.work_view_now_ms())
+    /// Build a work graph by the manager's view clock. A watch passes on the
+    /// rows it has just read.
+    pub fn work_graph_op(&self, params: Value, read: GraphRead) -> Result<Value, ManagerOpError> {
+        crate::work_graph_read::build_from(&self.store, params, read, self.work_view_now_ms())
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -4556,9 +4558,7 @@ impl ManagerRuntime {
             crate::scope_owner::describe_agent::OP => {
                 crate::scope_owner::describe_agent::describe_agent(&self.store, params).await
             }
-            "work.graph" => {
-                crate::work_graph_read::build_at(&self.store, params, self.work_view_now_ms())
-            }
+            "work.graph" => self.work_graph_op(params, None),
             crate::work_score_report::OP => {
                 crate::work_score_report::build(Arc::clone(&self.store), params).await
             }

@@ -1,7 +1,10 @@
 use super::*;
 use cortexkit_role_agent_inbox::read::ItemState;
 use cortexkit_role_llm_runner::ops::{RUN_TOOL_CALLS, SESSION_SEND_STATUS};
-use prefrontal_core_store::{inbox::*, runner_head::RunnerHeadBinding};
+use prefrontal_core_store::{
+    inbox::*,
+    runner_head::{RunnerHeadBinding, RunnerHeadSubscriptionBinding},
+};
 
 use crate::work_tool_runtime::{
     ask_wake::{DeliveryReader, Probe, ProbeCall},
@@ -14,7 +17,7 @@ const RUN: &str = "active-head-run";
 const PROMPT: &str = "Use the safer route";
 
 struct Wake {
-    binding: RunnerHeadBinding,
+    binding: RunnerHeadSubscriptionBinding,
     notice: String,
     now: i64,
 }
@@ -81,7 +84,7 @@ impl Wake {
             .expect("the parked question has a wake queued for its head")
             .item_id;
         Self {
-            binding,
+            binding: (&binding).into(),
             notice,
             now,
         }
@@ -298,7 +301,7 @@ impl Script {
 impl DeliveryReader for Script {
     async fn read(
         &self,
-        _: &RunnerHeadBinding,
+        _: &RunnerHeadSubscriptionBinding,
         method: &str,
         request: Value,
     ) -> Result<Option<Value>, ErrorBody> {

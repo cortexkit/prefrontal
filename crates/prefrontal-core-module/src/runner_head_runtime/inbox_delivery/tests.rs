@@ -1,6 +1,6 @@
 use super::*;
 use crate::inbox::runner_head::RunnerHeadSender;
-use prefrontal_core_store::runner_head::binding_payload_reads_on_this_thread;
+use prefrontal_core_store::runner_head::{binding_payload_reads_on_this_thread, RunnerHeadBinding};
 use rusqlite::params;
 
 #[tokio::test]

@@ -214,6 +214,34 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// [`Self::staged_app_runner_head_binding`] without the model and plan.
+    pub fn staged_app_runner_head_route(
+        &self,
+        agent: &str,
+        runner_module: &str,
+    ) -> Result<Option<RunnerHeadSubscriptionBinding>, CoreStoreError> {
+        self.with_read(|c| {
+            c.prepare_cached(
+                "SELECT json_extract(destination_binding_json,'$.agent_id'),
+                        json_extract(destination_binding_json,'$.runner_module'),
+                        json_extract(destination_binding_json,'$.harness'),
+                        json_extract(destination_binding_json,'$.native_session'),
+                        json_extract(destination_binding_json,'$.project_root'),
+                        json_extract(destination_binding_json,'$.plan_identity'),
+                        json_extract(destination_binding_json,'$.adopted_at_ms')
+                 FROM runner_head_harness_switch
+                 WHERE agent_id=?1 AND phase='open' AND origin='app' AND scope_staged=1
+                   AND json_extract(destination_binding_json,'$.runner_module')=?2
+                   AND NOT EXISTS(SELECT 1 FROM agent WHERE agent_id=?1 AND terminal_reason IS NOT NULL)",
+            )?
+            .query_row(
+                params![agent, runner_module],
+                RunnerHeadSubscriptionBinding::from_row,
+            )
+            .optional()
+        })
+    }
+
     pub fn start_app_runner_head_switch(
         &self,
         id: &str,

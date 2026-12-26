@@ -109,7 +109,7 @@ pub fn for_task(
 /// worker's run document keeps every request it sent and reaches megabytes,
 /// while the state reads only three of its keys, so the task is read without
 /// it ([`AlfonsoCoreStore::task_run_summary`]). It is read in full only when
-/// its run is archived or an account wait reads the run's admission records
+/// it is open and its run is archived, or an account wait reads the run's admission records
 /// ([`crate::routing_wait::mason_wait_reads_run`]).
 pub fn for_task_id(
     store: &AlfonsoCoreStore,

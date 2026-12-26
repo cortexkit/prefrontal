@@ -467,20 +467,16 @@ async fn stop_session(
     let key = key.unwrap();
     // The current binding proves which runner owns the native session. A scope
     // owner or another runner cannot borrow that authority by naming its pair.
-    let binding = match route_runner_head_binding(state, route) {
+    match route_runner_head(state, route) {
         Ok(Some(binding))
-            if binding.native_session == key.session && binding.harness == key.harness =>
-        {
-            binding
-        }
+            if binding.native_session == key.session && binding.harness == key.harness => {}
         _ => {
             return error_outcome(
                 "stop_session_not_permitted",
                 "Only the runner hosting this session may stop its work.",
             )
         }
-    };
-    let _ = binding;
+    }
     let _serial = state.tool_control.stops.lock().await;
     match state.store.tool_stop_session_receipt(
         &key.principal,

@@ -365,7 +365,12 @@ struct Watch {
 struct Stopped;
 
 impl Watch {
-    async fn read_snapshot(&self) -> Result<Value, ReadFailure> {
+    /// The watched read's answer. `graph` holds the rows a work graph watch
+    /// already read; the other watches pass `None`.
+    async fn read_snapshot(
+        &self,
+        graph: prefrontal_core_module::work_graph_read::GraphRead,
+    ) -> Result<Value, ReadFailure> {
         let params = self.readmit().map_err(ReadFailure::Refusal)?;
         let state = Arc::clone(&self.state);
         let route = self.route.clone();
@@ -383,7 +388,7 @@ impl Watch {
                     },
                 )
             }
-            WatchOp::WorkGraph => state.manager.work_graph_read_op(params).map_err(|error| {
+            WatchOp::WorkGraph => state.manager.work_graph_op(params, graph).map_err(|error| {
                 op_failure(crate::op_error::OpError {
                     detail: None,
                     code: error.code,
@@ -1341,13 +1346,13 @@ async fn run_read_snapshot(w: Watch) -> HandlerOutcome {
         let now = Instant::now();
         last_evaluation = Some(now);
         let retry_due = retry_at.is_some_and(|retry| retry <= now);
-        let Some(token) = gate.check(&w, &tables, baseline.is_some(), retry_due).await else {
+        let Some(input) = gate.check(&w, &tables, baseline.is_some(), retry_due).await else {
             continue;
         };
-        let answer = match w.read_snapshot().await {
+        let answer = match w.read_snapshot(input.rows).await {
             Ok(answer) => {
                 retry_at = None;
-                gate.built(token, answer)
+                gate.built(input.token, answer)
             }
             Err(ReadFailure::Transient(outcome)) => {
                 if baseline.is_none() {

@@ -26,11 +26,14 @@ const SUMMARY_KEYS: [&str; 3] = ["active_run_id", "latest_run_id", "ended_run"];
 /// store writes every run as an object serialized by serde_json, so a stored
 /// run counts as one here. `typeof` reads only the column's type, not its
 /// megabytes. The run text itself is selected only for a live task without an
-/// overlay, and [`summary_run`] then checks that it is an object.
+/// overlay, and [`summary_run`] then checks that it is an object. Only an open
+/// task counts as archived: a finished task's work state never reads its run,
+/// so there is nothing to restore for it.
 const TASK_RUN_SUMMARY_SQL: &str = "SELECT t.background_task_id, t.session_id,
     t.parent_session_id, t.substrate, t.model_json, t.task_state, t.status_snapshot,
     t.finalized_at, t.started_at, t.time_created, t.progress_json,
-    t.substrate_run_archive_sha256 IS NOT NULL OR t.substrate_run_scan_json IS NOT NULL,
+    t.finalized_at IS NULL AND (t.substrate_run_archive_sha256 IS NOT NULL
+        OR t.substrate_run_scan_json IS NOT NULL),
     typeof(t.substrate_run_json) = 'text',
     CASE WHEN json_valid(h.run_observation_json) AND json_type(h.run_observation_json)='object'
         THEN h.run_observation_json END,
@@ -113,11 +116,12 @@ pub enum TaskRunSummary {
     /// The task with its lifecycle columns, placement, progress and a run
     /// document holding only `active_run_id`, `latest_run_id` and `ended_run`
     /// as a full read would hydrate them. Every other field is left empty. A
-    /// finalized task without an overlay gets an empty run document: its work
-    /// state no longer reads the run.
+    /// finalized task without an overlay gets an empty run document, and one
+    /// whose run was archived or deleted gets none: its work state no longer
+    /// reads the run.
     Reduced(ManagerTaskRecord),
-    /// The run lives in the payload archive, which only a full task read
-    /// restores.
+    /// An open or reopened task whose run lives in the payload archive, which
+    /// only a full task read restores.
     Archived,
 }
 
