@@ -135,7 +135,6 @@ impl AlfonsoCoreStore {
             fleet_board_waits,
             board_work_scope_query_calls: _,
             board_work_scope_rows_read: _,
-            fleet_board_status_read_calls: _,
             room_event_rows_read: _,
             room_wake_read_cache,
             retained_inbox_attachment_ids,

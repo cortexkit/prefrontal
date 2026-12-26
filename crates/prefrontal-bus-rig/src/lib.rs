@@ -5,16 +5,11 @@
 
 pub mod constants;
 pub mod golden;
-pub mod herd;
 pub mod provisioning;
 pub mod report;
 pub mod server;
 
-pub use golden::{check_permission_golden, require_recorded_a9_for_edit, GoldenCheck, GoldenError};
-pub use herd::{
-    max_admissions_in_window, run_queued_herd, Admission, AdmissionLimiter, BurstThenPacedLimiter,
-    HerdRun, NoLimiter, SlidingWindowLimiter,
-};
+pub use golden::{check_permission_golden, GoldenCheck, GoldenError};
 pub use provisioning::{
     CensusValue, CredentialKind, DurableConsumer, FProvPlan, MintedCredential, ProvisionError,
     ProvisionedFProv,

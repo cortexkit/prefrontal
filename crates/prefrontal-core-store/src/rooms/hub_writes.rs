@@ -573,9 +573,6 @@ pub(super) fn apply_state(
                 now,
                 operator.is_some(),
             )?;
-            if let Some(operator) = operator {
-                audit_operator_call(tx, room, "leave", operator, now)?;
-            }
         }
         HubRoomCommand::Invite {
             caller,
@@ -666,9 +663,8 @@ pub(super) fn apply_state(
         HubRoomCommand::Deadline { observed } => {
             super::hub_driver::apply_deadline(tx, room, observed, now)?
         }
-        HubRoomCommand::OperatorAdjourn { input, operator } => {
+        HubRoomCommand::OperatorAdjourn { input, .. } => {
             Store::adjourn_in_tx(tx, room, &operator_identity(), input, now, true)?;
-            audit_operator_call(tx, room, "adjourn", operator, now)?;
         }
         _ => unreachable!("lifecycle and existing commands are applied by hub_apply"),
     }

@@ -709,7 +709,6 @@ impl AlfonsoCoreStore {
         }
         if let Some(operator) = operator {
             body["operatorDevice"] = json!(operator.device);
-            audit_operator_call(tx, room_id, "signal", operator, now)?;
         }
         append_event(
             tx,

@@ -64,7 +64,6 @@ subc-transport = { workspace = true }
 subc-client-rs = { workspace = true }
 subc-config = { workspace = true }
 subc-control = { workspace = true }
-subc-os = { workspace = true }
 cortexkit-role-tool-provider = { workspace = true }
 cortexkit-role-tool-display = { workspace = true }
 cortexkit-role-llm-runner = { workspace = true }

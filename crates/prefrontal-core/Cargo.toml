@@ -7,7 +7,6 @@ publish = false
 description = "Pure, wire-agnostic core for the Alfonso-specific domains: domain types + store traits (work-graph first; hires/ask/initiation/peer to follow). Knows nothing about subc or SQLite."
 
 [dependencies]
-cortexkit-occipital-refs = { workspace = true }
 cortexkit-role-routing = { workspace = true }
 regex = "1"
 serde = { workspace = true }

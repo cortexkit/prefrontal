@@ -515,20 +515,6 @@ fn prepare_operator_member(
     Ok(())
 }
 
-fn audit_operator_call(
-    conn: &Connection,
-    room_id: &str,
-    operation: &str,
-    operator: &OperatorRoomCaller,
-    now: i64,
-) -> rusqlite::Result<()> {
-    conn.execute(
-        "INSERT INTO room_operator_audit (room_id, operation, device_harness, device_session_id, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![room_id, operation, operator.device.harness, operator.device.session_id, now],
-    )?;
-    Ok(())
-}
 const DRIVER_TRANSITION_CAP: usize = 8;
 
 // Refusals for an operator removal. Each is a `forbidden` room error; the text
@@ -6199,9 +6185,6 @@ impl AlfonsoCoreStore {
                 now,
             )?;
         }
-        if let Some(operator) = operator {
-            audit_operator_call(tx, room_id, "invite", operator, now)?;
-        }
         Ok(())
     }
 
@@ -6469,7 +6452,6 @@ impl AlfonsoCoreStore {
             "DELETE FROM room_members WHERE room_id = ?1 AND member_key = ?2",
             params![room_id, stored_seat_key(tx, &member)?],
         )?;
-        audit_operator_call(tx, room_id, "remove", operator, now)?;
         Ok(())
     }
 
@@ -6822,7 +6804,6 @@ impl AlfonsoCoreStore {
                         address_key(tx, room_id, &operator_identity())?
                     ],
                 )?;
-                audit_operator_call(tx, room_id, "ack", operator, now)?;
             }
             apply_ack_in_tx(tx, room_id, caller, input.ack_seq, input.watermark_seq, now)
         };
@@ -6941,8 +6922,6 @@ impl AlfonsoCoreStore {
         &self,
         owners: &[RoomIdentity],
     ) -> Result<Vec<FleetBoardStatus>, RoomStoreError> {
-        self.fleet_board_status_read_calls
-            .fetch_add(1, Ordering::Relaxed);
         self.with_read(|conn| fleet_board_statuses_in_connection(conn, owners))
             .map_err(err)
     }
@@ -6992,7 +6971,7 @@ impl AlfonsoCoreStore {
                 Ok(owners
                     .iter()
                     .map(|owner| {
-                        self.with_cached_board_state(conn, owner, false, None, true, false, version)
+                        self.with_cached_board_state(conn, owner, false, None, false, version)
                             .map_err(err)
                     })
                     .collect::<Vec<_>>())
@@ -7038,7 +7017,6 @@ impl AlfonsoCoreStore {
                     owner,
                     include_retired,
                     caller_is_primary,
-                    true,
                     build,
                     &read,
                 )
@@ -7066,102 +7044,6 @@ impl AlfonsoCoreStore {
             gates.remove(&key);
         }
         result
-    }
-
-    /// Render without using the cache, record physical SQLite input tables, and
-    /// check that each registered input has insert/update/delete triggers.
-    #[cfg(feature = "test-support")]
-    pub fn board_state_uncached_for_test(
-        &self,
-        owner: &RoomIdentity,
-        input: &BoardStateInput,
-    ) -> Result<BoardState, RoomStoreError> {
-        self.with_read(|conn| {
-            crate::board_generations::inventory(conn, || {
-                if load_room(conn, &board_room_id(owner))?.is_some() {
-                    require_board_room(conn, owner)?;
-                }
-                let mut state = self.build_board_state_conn(conn, owner, input, true)?;
-                state.version = crate::board_versions::version(&state)?;
-                age_board_state(&mut state, input.now.unwrap_or(0));
-                Ok(state)
-            })
-        })
-        .map_err(err)
-    }
-
-    /// Render `owner`'s board without the cache, as a primary, and return the
-    /// columns of `table` the render reads.
-    #[cfg(feature = "test-support")]
-    pub fn board_render_columns_read_for_test(
-        &self,
-        owner: &RoomIdentity,
-        table: &str,
-    ) -> Result<std::collections::BTreeSet<String>, RoomStoreError> {
-        self.with_read(|conn| {
-            crate::board_generations::column_reads(conn, table, || {
-                self.build_board_state_conn(conn, owner, &BoardStateInput::default(), true)
-            })
-            .map(|(_, columns)| columns)
-        })
-        .map_err(err)
-    }
-
-    /// Measure the same cache using source-row hashing instead of generations.
-    #[cfg(feature = "test-support")]
-    pub fn board_marker_baseline_for_test(
-        &self,
-        owner: &RoomIdentity,
-    ) -> Result<String, RoomStoreError> {
-        self.with_read(|conn| {
-            self.with_cached_board_state(conn, owner, false, Some(true), false, true, |entry| {
-                Ok(entry.version.clone())
-            })
-            .map(|version| version.expect("a building lookup always answers"))
-        })
-        .map_err(err)
-    }
-
-    /// Compare the cached serialized board with a fresh render in the same read
-    /// transaction, so a concurrent commit cannot make the comparison race.
-    #[cfg(feature = "test-support")]
-    pub fn board_cache_snapshot_for_test(
-        &self,
-        owner: &RoomIdentity,
-        include_retired: bool,
-    ) -> Result<String, RoomStoreError> {
-        self.with_read(|conn| {
-            self.with_cached_board_state(
-                conn,
-                owner,
-                include_retired,
-                Some(true),
-                true,
-                true,
-                |entry| {
-                    let input = BoardStateInput {
-                        include_retired,
-                        ..Default::default()
-                    };
-                    let mut fresh = self.build_board_state_conn(conn, owner, &input, true)?;
-                    fresh.version = crate::board_versions::version(&fresh)?;
-                    let metadata = fresh
-                        .blocks
-                        .iter()
-                        .map(|b| (b.last_seq, b.retired))
-                        .collect::<Vec<_>>();
-                    let bytes = serde_json::to_vec(&(&fresh, metadata)).map_err(json_err)?;
-                    assert!(
-                        entry.reply.as_ref() == bytes.as_slice(),
-                        "cached board bytes differ from the same-snapshot production render: {}",
-                        owner.session_id
-                    );
-                    Ok(fresh.version)
-                },
-            )
-            .map(|version| version.expect("a building lookup always answers"))
-        })
-        .map_err(err)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -7202,7 +7084,6 @@ impl AlfonsoCoreStore {
         owner: &RoomIdentity,
         include_retired: bool,
         caller_is_primary: Option<bool>,
-        use_generation: bool,
         build: bool,
         read: impl FnOnce(&CachedBoardState) -> rusqlite::Result<T>,
     ) -> rusqlite::Result<Option<T>> {
@@ -7231,7 +7112,7 @@ impl AlfonsoCoreStore {
         if load_room(conn, &room_id)?.is_some() || !caller_is_primary()? {
             require_board_room(conn, owner)?;
         }
-        let generation = if use_generation && !include_retired {
+        let generation = if !include_retired {
             crate::board_generations::validator(conn, owner)?
         } else {
             None
@@ -7307,23 +7188,6 @@ impl AlfonsoCoreStore {
             retain_board_state(&mut cache, key, entry);
         }
         Ok(Some(result))
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn build_board_state_conn(
-        &self,
-        conn: &Connection,
-        owner: &RoomIdentity,
-        input: &BoardStateInput,
-        caller_is_primary: bool,
-    ) -> rusqlite::Result<BoardState> {
-        self.build_board_state_with_delay_conn(
-            conn,
-            owner,
-            input,
-            caller_is_primary,
-            self.board_decision_wait_delay_ms(),
-        )
     }
 
     #[cfg(any(test, feature = "test-support"))]

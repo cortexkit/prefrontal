@@ -719,6 +719,71 @@ fn import_converting_migration_adds_a_nullable_column_without_rebuilding() {
     assert_eq!((last.3, last.4.clone(), last.5), (0, None, 0));
 }
 
+#[test]
+fn retiring_report_and_audit_schema_preserves_campaign_relations() {
+    let scratch = ScratchDir::new("retired-report-and-audit-schema");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    let campaign_row = |conn: &Connection| -> (i64, i64, i64, String) {
+        conn.query_row(
+            "SELECT s.rootpage, c.phase_epoch, r.round, p.plan_fingerprint
+             FROM campaign c JOIN campaign_round r USING (campaign_id)
+             JOIN campaign_fanout_plan p USING (campaign_id, round)
+             JOIN sqlite_schema s ON s.name='campaign' WHERE c.campaign_id='legacy'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        )
+        .unwrap()
+    };
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "PRAGMA foreign_keys=ON;
+         INSERT INTO consult(consult_id,consult_kind,caller_kind,caller_session,caller_directory,
+             prompt_json,resolved_scope_json,phase,created_at,updated_at,caller_origin_dir,
+             caller_project_id,caller_project_id_provisional)
+         VALUES ('legacy','spec','primary','ses','/fixture','{}','{}','gather',1,1,'/fixture','p',0);
+         INSERT INTO campaign(campaign_id,phase,phase_epoch,epoch_counter,cleanup_required,created_at,updated_at)
+         VALUES ('legacy','fanout',7,3,1,1,1);
+         INSERT INTO campaign_round(campaign_id,round) VALUES ('legacy',1);
+         INSERT INTO campaign_fanout_plan(campaign_id,round,plan_json,plan_fingerprint,created_at)
+         VALUES ('legacy',1,'{}','plan',1);
+         INSERT INTO campaign_report_publication(campaign_id,publication_status,updated_at)
+         VALUES ('legacy','published',1);
+         INSERT INTO room_operator_audit(room_id,operation,device_harness,device_session_id,created_at)
+         VALUES ('room','post','opencode','ses',1);",
+    )
+    .unwrap();
+    let before = campaign_row(&conn);
+    drop(conn);
+
+    let store = AlfonsoCoreStore::open_cut_release(&descriptor(&path)).unwrap();
+    store.check_foreign_keys().unwrap();
+    store
+        .with_read(|conn| {
+            assert_eq!(campaign_row(conn), before, "live rows and table root must survive");
+            assert_eq!(recorded_versions(conn).unwrap().get("dead_store_tables"), Some(&5));
+            let remaining: i64 = conn.query_row(
+                "SELECT count(*) FROM sqlite_schema WHERE name IN
+                 ('campaign_report_manifest','campaign_report_retained_index',
+                  'campaign_report_publication','room_operator_audit','campaign_cleanup_required_monotonic')",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(remaining, 0);
+            let remaining: i64 = conn.query_row(
+                "SELECT count(*) FROM pragma_table_info('campaign') WHERE name IN
+                 ('epoch_counter','provision_intent_armed','cleanup_required','provision_ready',
+                  'teardown_settled','teardown_proof_json','desired_terminal_reason','cancel_event_seq',
+                  'last_control_event_seq','channel_proven')",
+                [],
+                |row| row.get(0),
+            )?;
+            assert_eq!(remaining, 0);
+            Ok(())
+        })
+        .unwrap();
+}
+
 /// Most stores hold no finished switch; their consults must not be touched.
 /// The migration's recorded time is the moment core began to prompt heads after a
 /// restart, so a later open must not move it.
@@ -1049,6 +1114,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("consult", 107),
             ("dead_store_tables", 3),
             ("dead_store_tables", 4),
+            ("dead_store_tables", 5),
             ("flow_packages", 10),
             ("flows", 20),
             ("head_catalog_hold", 1),

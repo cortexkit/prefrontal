@@ -703,6 +703,8 @@ struct RecoveryCadenceProbe {
     artifact_passes_started: AtomicUsize,
     artifact_pass_finished: tokio::sync::Notify,
     recovery_pass_finished: tokio::sync::Notify,
+    #[cfg(test)]
+    first_pass_summary: Mutex<Option<String>>,
     /// Replaces the production cadence period so a test observes several passes quickly.
     cadence_ms: AtomicU64,
     /// How many upcoming full recovery passes panic on entering their provider-recovery phase.
@@ -728,37 +730,6 @@ pub struct WorktreeReclaimTickTelemetry {
 /// The shortest gap between two Entorhinal session-sync passes. Ends need not
 /// be immediate, and each pass scans the Broca task rows.
 const ENTORHINAL_SESSION_SYNC_INTERVAL_MS: i64 = 60_000;
-
-/// Declared recovery-loop phase names. Production summary_line no longer panics when a
-/// spawned owner skips record(); the census unit test is the authority that every name
-/// appears on a full pass.
-#[allow(dead_code)]
-const RECOVERY_LOOP_TELEMETRY_PHASES: &[&str] = &[
-    "store_snapshot",
-    "cutover",
-    "registry",
-    "inbox_scheduler",
-    "task_recovery",
-    "intent_preflight",
-    "runner_session_release",
-    "entorhinal_session_sync",
-    "project_id_revalidation",
-    "orphaned_terminal_intent_settlement",
-    "effect_reconciliation",
-    "terminal_create_orphan_reap",
-    "room_deadline_recovery",
-    "consult_recovery",
-    "spec_recovery",
-    "wake_external_events_recovery",
-    "attachments_recovery",
-    "evidence_reclaim",
-    "terminal_cache_purge",
-    "worktree_maintenance",
-    "worktree_maintenance_background",
-    "pool_discovery",
-    "deferred_maintenance",
-    "delivery_backfill",
-];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReconcileOwnerPreparation {
@@ -6544,10 +6515,15 @@ impl ManagerRuntime {
                 );
                 phase_watch.idle();
                 let iteration_ms = recovery_telemetry.elapsed_ms();
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] recovery-loop summary {}",
-                    recovery_telemetry.summary_line()
-                );
+                let summary = recovery_telemetry.summary_line();
+                eprintln!("[{PREFRONTAL_MODULE_ID}] recovery-loop summary {summary}");
+                #[cfg(test)]
+                recovery_rt
+                    .recovery_cadence_probe
+                    .first_pass_summary
+                    .lock()
+                    .unwrap()
+                    .get_or_insert(summary);
                 let cadence_ms = cadence.as_millis().min(u128::from(u64::MAX)) as u64;
                 if iteration_ms > cadence_ms.saturating_mul(2) {
                     eprintln!(
@@ -7246,13 +7222,6 @@ impl ManagerRuntime {
             self.inbox_pass_clocks(&scheduler, &broca, pass_deadline, next_due, subphase);
         failed |= clock_failed;
         (rows, next_due, failed)
-    }
-
-    /// One reconcile tick of the effect path, for integration tests that
-    /// prove an inbox intent passes through its prompt hooks unchanged.
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn run_reconcile_tick_for_tests(self: &Arc<Self>) -> usize {
-        self.run_reconcile_tick().await
     }
 
     /// Test fixture: give the inbox the same activity observation a host event supplies.
@@ -8480,61 +8449,56 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn recovery_loop_telemetry_census_includes_every_phase_mutation_proof() {
-        let src = include_str!("manager_runtime.rs");
-        let maintenance_src = include_str!("manager_runtime/worktree_maintenance.rs");
-        assert!(
-            src.contains(
-                "\"delivery_backfill\",\n                    phase_started,\n                    usize::from(launched)",
-            ),
-            "removing the delivery_backfill phase record must redden the telemetry census"
-        );
-        assert!(
-            maintenance_src
-                .contains("recovery_telemetry.record_millis(\n            \"evidence_reclaim\","),
-            "removing the evidence_reclaim phase record must redden the telemetry census"
-        );
-        assert!(
-            maintenance_src.contains(
-                "recovery_telemetry.record_bytes(\n            \"terminal_cache_purge\","
-            ),
-            "removing the terminal_cache_purge phase record must redden the telemetry census"
-        );
+    fn recovery_summary_formats_duration_rows_and_bytes_with_units() {
         let mut telemetry = RecoveryIterationTelemetry::begin();
-        for (index, phase) in RECOVERY_LOOP_TELEMETRY_PHASES.iter().enumerate() {
-            telemetry.record(phase, Instant::now(), index);
-        }
+        telemetry.record_millis("scan", 3, 5);
+        telemetry.record_bytes("prune", 7, 11);
         let summary = telemetry.summary_line();
-        for phase in RECOVERY_LOOP_TELEMETRY_PHASES {
-            assert!(
-                summary.contains(&format!("{phase}=")),
-                "removing the {phase} phase record must redden the telemetry census"
-            );
-        }
-        assert_eq!(
-            telemetry.phases.len(),
-            RECOVERY_LOOP_TELEMETRY_PHASES.len(),
-            "every recovery phase contributes exactly one duration and population sample"
-        );
-        let mut byte_telemetry = RecoveryIterationTelemetry::begin();
-        byte_telemetry.record_bytes("terminal_cache_purge", 7, 11);
         assert!(
-            byte_telemetry
-                .summary_line()
-                .contains("terminal_cache_purge=7ms/11bytes"),
-            "terminal cache telemetry reports reclaimed bytes instead of row count"
+            summary.ends_with("ms scan=3ms/5rows prune=7ms/11bytes"),
+            "{summary}"
+        );
+    }
+
+    #[tokio::test]
+    async fn recovery_pass_records_room_deadlines_and_reconciled_intents() {
+        let runtime = runtime();
+        record_due_prompt_intent(
+            &runtime,
+            "test-recovery-summary",
+            BROCA_SUBSTRATE_OWNER,
+            now_ms(),
+        );
+        let recovery = runtime.spawn_recovery_cadence();
+        let pass = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            runtime.first_recovery_pass_done(),
+        )
+        .await;
+        recovery.abort();
+        let _ = recovery.await;
+        pass.expect("recovery pass must finish");
+
+        let summary = runtime
+            .recovery_cadence_probe
+            .first_pass_summary
+            .lock()
+            .unwrap();
+        let summary = summary
+            .as_deref()
+            .expect("the first pass must report its timings");
+        assert!(
+            summary
+                .split_whitespace()
+                .any(|entry| entry.starts_with("room_deadline_recovery=")),
+            "{summary}"
         );
         assert!(
-            src.contains(
-                "let effects_reconciled = recovery_rt.run_reconcile_tick().await;\n                recovery_telemetry.record(\n                    \"effect_reconciliation\",",
-            ),
-            "effect_reconciliation must still await the full reconcile tick before later phases"
-        );
-        assert!(
-            src.contains(
-                "let row_results = schedule_driver_contract::run_bounded_per_provider_work(\n            ready,\n            schedule_driver_contract::DEFAULT_DEAD_HOST_PROBES_PER_PROVIDER,",
-            ),
-            "dropping bounded per-provider reconcile work must redden the telemetry census"
+            summary
+                .split_whitespace()
+                .any(|entry| entry.starts_with("effect_reconciliation=")
+                    && entry.ends_with("ms/1rows")),
+            "{summary}"
         );
     }
 

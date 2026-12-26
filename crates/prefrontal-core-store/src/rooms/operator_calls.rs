@@ -135,10 +135,13 @@ impl OperatorRoomMutationAction<'_> {
         let caller = operator_identity();
         let room_id = match self {
             Self::Create(input) => {
-                let out =
-                    AlfonsoCoreStore::create_room_in_tx(tx, &caller, input, now, Some(operator))?;
-                audit_operator_call(tx, &out.snapshot.room.room_id, "create", operator, now)?;
-                return Ok(out);
+                return AlfonsoCoreStore::create_room_in_tx(
+                    tx,
+                    &caller,
+                    input,
+                    now,
+                    Some(operator),
+                );
             }
             Self::Invite(id, _) | Self::Leave(id) | Self::Adjourn(id, _) => *id,
         };
@@ -196,9 +199,6 @@ impl OperatorRoomMutationAction<'_> {
                 RoomStoreErrorCode::DriverCapExceeded,
                 "The room has too many pending changes to apply now. Retry in a moment.",
             );
-        }
-        if !matches!(self, Self::Invite(..)) {
-            audit_operator_call(tx, room_id, self.operation(), operator, now)?;
         }
         let mut events = load_events_after_conn(tx, room_id, before)?;
         if let Self::Invite(_, input) = self {

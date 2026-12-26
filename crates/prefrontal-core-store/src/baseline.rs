@@ -267,6 +267,12 @@ pub const AFTER: &[(&str, &[Migration])] = &[
                 version: 4,
                 statements: include_str!("../migrations/922_finished_conversions.sql"),
             },
+            Migration {
+                version: 5,
+                statements: include_str!(
+                    "../migrations/928_retired_campaign_report_and_room_audit.sql"
+                ),
+            },
         ],
     ),
     (

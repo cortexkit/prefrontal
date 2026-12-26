@@ -847,8 +847,8 @@ fn seed_executable_campaign(rt: &ManagerRuntime) {
         "INSERT INTO campaign(campaign_id,phase,phase_epoch,spec_draft_path,spec_rounds_used,spec_round_cap,
             spec_document_json,clarifications_json,workspace_profile_json,gate_schema_json,
             objective_json,panel_policy_json,budget_json,frozen_base_sha,current_best_sha,
-            authority_revision,authority_plan_hash,authority_decision,round_cursor,epoch_counter,created_at,updated_at)
-         VALUES(?1,'dispatch',0,'/fixture/draft.md',0,1,'{}','[]','{}','{}','{}','{}','{}','','',1,'hash','operator_raw',0,0,?2,?2)",
+            authority_revision,authority_plan_hash,authority_decision,round_cursor,created_at,updated_at)
+         VALUES(?1,'dispatch',0,'/fixture/draft.md',0,1,'{}','[]','{}','{}','{}','{}','{}','','',1,'hash','operator_raw',0,?2,?2)",
         rusqlite::params![fx::CAMPAIGN,now_ms()]).unwrap();
 }
 

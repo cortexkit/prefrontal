@@ -116,7 +116,7 @@ fn retired_conversion_migration_preserves_ids_and_frozen_move() {
         let conn = Connection::open(&path).unwrap();
         assert_eq!(
             recorded_versions(&conn).unwrap().get("dead_store_tables"),
-            Some(&4)
+            Some(&5)
         );
         assert_eq!(conn.query_row("SELECT length(plan_json),refresh_generation FROM runner_head_binding WHERE agent_id='ordinary'", [], |r| Ok((r.get::<_, i64>(0)?,r.get::<_, i64>(1)?))).unwrap(), (65_547, 7));
         for name in RETIRED {

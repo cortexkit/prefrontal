@@ -65,10 +65,10 @@ fn seed_spec_consult(dir: &Path, consult_id: &str, round: i64, phase: &str, upda
          (campaign_id,phase,phase_epoch,spec_draft_path,spec_rounds_used,spec_round_cap,
           spec_document_json,clarifications_json,workspace_profile_json,gate_schema_json,
           objective_json,panel_policy_json,budget_json,frozen_base_sha,current_best_sha,
-          authority_revision,authority_plan_hash,authority_decision,round_cursor,epoch_counter,
+          authority_revision,authority_plan_hash,authority_decision,round_cursor,
           created_at,updated_at)
          VALUES (?1,'dispatch',0,'/tmp/draft.md',0,1,'{}','[]','{}','{}','{}','{}','{}','','',
-          1,'hash','operator_raw',?2,0,?3,?3)",
+          1,'hash','operator_raw',?2,?3,?3)",
         params![consult_id, round, updated_at],
     )
     .unwrap();

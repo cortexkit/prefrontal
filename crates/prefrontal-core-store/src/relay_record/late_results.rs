@@ -8,11 +8,6 @@ use cortexkit_role_tool_provider::result::{
 };
 use serde_json::json;
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static CEREBELLUM_ROUTE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 #[derive(Debug, PartialEq, Eq)]
 pub enum LateApply {
     Woken,
@@ -289,11 +284,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn cerebellum_route_reads_for_test() -> usize {
-        CEREBELLUM_ROUTE_READS.with(std::cell::Cell::get)
-    }
-
     /// Find a saved Cerebellum route that still names a live session, using
     /// the registry's epoch for the route, not the epoch of the original call.
     /// Prefrontal owns one cursor for the provider, so an older live route can
@@ -302,8 +292,6 @@ impl AlfonsoCoreStore {
         &self,
     ) -> Result<Option<(String, super::RelayContext)>, CoreStoreError> {
         use super::{CEREBELLUM, SAME_RELAY_HEAD_SCOPE};
-        #[cfg(any(test, feature = "test-support"))]
-        CEREBELLUM_ROUTE_READS.with(|count| count.set(count.get() + 1));
         self.with_read(|conn| {
             conn.query_row(
                 &format!("SELECT relay_record.id, relay_record.context_json, s.scope_epoch

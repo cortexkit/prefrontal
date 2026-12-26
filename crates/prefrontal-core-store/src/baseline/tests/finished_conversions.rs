@@ -64,7 +64,7 @@ fn finished_conversions_drop_on_fresh_open_and_upgrade_without_losing_live_rows(
         let conn = Connection::open(path).unwrap();
         assert_eq!(
             recorded_versions(&conn).unwrap().get("dead_store_tables"),
-            Some(&4)
+            Some(&5)
         );
         for name in REMOVED {
             let present: bool = conn

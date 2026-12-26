@@ -87,12 +87,10 @@ cortexkit-role-agent-orchestrator = { workspace = true, features = ["test-vector
 cortexkit-role-routing = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-tool-display = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-llm-runner = { workspace = true, features = ["test-vectors"] }
-cortexkit-role-agent-data = "=0.5.3"
 subc-client-rs = { workspace = true, features = ["test-support"] }
 prefrontal-test-support = { path = "../prefrontal-test-support" }
 prefrontal-core-store = { path = "../prefrontal-core-store", features = ["fault-seams", "test-support"] }
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
-ed25519-dalek = { workspace = true }
 rusqlite = { workspace = true }
 # The shared held-reply/v1 vector bytes pin core's held-reply recognition.
 cortexkit-role-tool-provider = { workspace = true, features = ["test-vectors"] }

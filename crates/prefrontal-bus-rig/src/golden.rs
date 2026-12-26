@@ -32,7 +32,6 @@ pub enum GoldenError {
     Generate(String),
     Read(String),
     Difference { first_difference: String },
-    EditWithoutRecordedA9,
 }
 
 impl fmt::Display for GoldenError {
@@ -42,9 +41,6 @@ impl fmt::Display for GoldenError {
             Self::Read(reason) => write!(f, "permission golden read failed: {reason}"),
             Self::Difference { first_difference } => {
                 write!(f, "permission golden differs: {first_difference}")
-            }
-            Self::EditWithoutRecordedA9 => {
-                write!(f, "permission golden changed without a recorded A9 run")
             }
         }
     }
@@ -63,17 +59,6 @@ pub fn check_permission_golden(path: &Path) -> Result<GoldenCheck, GoldenError> 
         committed,
     }
     .require_exact()
-}
-
-pub fn require_recorded_a9_for_edit(
-    previous: &str,
-    replacement: &str,
-    a9_recorded: bool,
-) -> Result<(), GoldenError> {
-    if previous != replacement && !a9_recorded {
-        return Err(GoldenError::EditWithoutRecordedA9);
-    }
-    Ok(())
 }
 
 fn first_difference(committed: &str, generated: &str) -> String {

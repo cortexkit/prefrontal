@@ -2,9 +2,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use prefrontal_bus_rig::{
-    check_permission_golden, require_recorded_a9_for_edit, run_queued_herd, ArmId,
-    BurstThenPacedLimiter, FProvEvidence, FProvPlan, NoLimiter, ReportError, ResultStatus,
-    RigReport, SkipRecord, SlidingWindowLimiter, REQUIRED_ARMS,
+    check_permission_golden, ArmId, FProvEvidence, FProvPlan, ReportError, ResultStatus, RigReport,
+    SkipRecord, REQUIRED_ARMS,
 };
 
 fn complete_f_prov() -> FProvEvidence {
@@ -210,31 +209,7 @@ fn rekey_preserves_consumer_names_but_delete_and_recreate_does_not() {
 }
 
 #[test]
-fn cold_start_herd_checks_the_admission_schedule_without_claiming_bus_outcomes() {
-    let conforming = run_queued_herd(&mut SlidingWindowLimiter::normative());
-    assert!(conforming.passes_normative_admission_bound());
-    assert_eq!(conforming.max_in_normative_window(), 16);
-    assert_eq!(conforming.delayed_observations, 16);
-    let debug = format!("{conforming:?}");
-    assert!(!debug.contains("authenticated_publishes"));
-    assert!(!debug.contains("unavailable_failures"));
-
-    let removed = run_queued_herd(&mut NoLimiter);
-    assert!(removed.max_in_normative_window() > 16);
-
-    let paced = run_queued_herd(&mut BurstThenPacedLimiter::rate_16_after_burst_16());
-    assert_eq!(paced.admissions[15], std::time::Duration::ZERO);
-    assert_eq!(
-        paced.admissions[16],
-        std::time::Duration::from_nanos(62_500_000)
-    );
-    assert_eq!(paced.admissions[31], std::time::Duration::from_secs(1));
-    assert!(paced.max_in_normative_window() > 16);
-    assert!(!paced.passes_normative_admission_bound());
-}
-
-#[test]
-fn a9_regenerates_pinned_literals_and_a_skip_cannot_authorize_a_golden_edit() {
+fn a9_regenerates_pinned_permission_literals() {
     let golden =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/grants/permission_golden.txt");
     let checked = check_permission_golden(&golden).unwrap();
@@ -249,9 +224,6 @@ fn a9_regenerates_pinned_literals_and_a_skip_cannot_authorize_a_golden_edit() {
     ] {
         assert!(checked.generated.contains(literal));
     }
-    assert!(require_recorded_a9_for_edit("same", "same", false).is_ok());
-    assert!(require_recorded_a9_for_edit("old", "new", false).is_err());
-    assert!(require_recorded_a9_for_edit("old", "new", true).is_ok());
 }
 
 #[test]

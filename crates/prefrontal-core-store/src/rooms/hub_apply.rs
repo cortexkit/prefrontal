@@ -1072,9 +1072,6 @@ fn apply_mutation(
                     },
                 );
                 AlfonsoCoreStore::create_room_in_tx(tx, chair, &input, now, operator.as_ref())?;
-                if let Some(operator) = operator {
-                    audit_operator_call(tx, room_id, "create", operator, now)?;
-                }
                 tx.execute(
                     "UPDATE rooms SET hub_mode='hub',hub_origin_box=?2 WHERE room_id=?1",
                     params![room_id, record.origin_box],

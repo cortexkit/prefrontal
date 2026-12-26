@@ -19,7 +19,6 @@ const EXPECTED_CATALOG: &str = r#"{
         "persona_assembly_record",
         "write_ledger_minutes",
         "write_ledger_process_minutes",
-        "room_operator_audit",
         "harness_instance_transition",
         "agent_placement",
         "agent_placement_state",

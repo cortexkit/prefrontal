@@ -12,11 +12,6 @@ use serde_json::Value;
 
 use crate::{mint_id, AlfonsoCoreStore};
 
-#[cfg(any(test, feature = "test-support"))]
-thread_local! {
-    static PERSONA_REVISION_BODY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 // Each ledger can shed 294,912 rows/day at the ten-minute maintenance cadence,
 // comfortably above the observed 19,000 inserts/day, while catching up in passes.
 const PERSONA_RETENTION_BATCH_SIZE: usize = 2_048;
@@ -576,8 +571,6 @@ impl AlfonsoCoreStore {
                        WHERE r.source_revision_hash = ?1",
                     params![source_revision_hash],
                     |row| {
-                        #[cfg(any(test, feature = "test-support"))]
-                        PERSONA_REVISION_BODY_READS.with(|count| count.set(count.get() + 1));
                         Ok(PersonaRevisionRecord {
                             source_revision_hash: row.get(0)?,
                             role: row.get(1)?,
@@ -590,11 +583,6 @@ impl AlfonsoCoreStore {
                 .optional()
         })
         .map_err(store_error)
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn persona_revision_body_reads_for_tests(&self) -> usize {
-        PERSONA_REVISION_BODY_READS.with(std::cell::Cell::get)
     }
 
     pub fn persona_render(

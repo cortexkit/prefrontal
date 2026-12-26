@@ -87,7 +87,6 @@ prefrontal-process = { path = "../prefrontal-process" }
 prefrontal-core-store = { path = "../prefrontal-core-store" }
 prefrontal-test-support = { path = "../prefrontal-test-support", optional = true }
 rusqlite = { workspace = true, optional = true }
-cortexkit-cow = { path = "../cortexkit-cow" }
 arc-swap = { workspace = true }
 libc = { workspace = true }
 glob = "0.3"

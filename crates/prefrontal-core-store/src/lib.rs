@@ -1404,7 +1404,6 @@ pub struct AlfonsoCoreStore {
     fleet_board_waits: rooms::fleet_waits::Cache,
     board_work_scope_query_calls: AtomicUsize,
     board_work_scope_rows_read: AtomicUsize,
-    fleet_board_status_read_calls: AtomicUsize,
     /// Room event rows decoded by `get_room` (when it refolds a room's history),
     /// `room_event`, `list_room_events`, `list_room_events_in_seq_range` and
     /// `room_wake_events`. Tests use it to bound the database reads and JSON
@@ -1819,7 +1818,6 @@ impl AlfonsoCoreStore {
             board_work_scope_rows_read: AtomicUsize::new(0),
             room_event_rows_read: AtomicUsize::new(0),
             room_wake_read_cache: Mutex::new(wake_delivery::RoomWakeReadCache::default()),
-            fleet_board_status_read_calls: AtomicUsize::new(0),
             retained_inbox_attachment_ids: Default::default(),
             attribution_walk: Mutex::default(),
         }
