@@ -716,6 +716,7 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
         }
         "rooms/hub_apply.rs" if sql.starts_with(", post_seqs") || sql.contains("FROM authors a CROSS JOIN") => vec![],
         "consult.rs" if sql.contains("llm_attempt_parent_cancel_idx") => one(format!("{} {sql}", crate::consult::SELECT_ATTEMPT_LEAN)),
+        "consult/parent_stop.rs" if sql.contains("INDEXED BY") => one(format!("{} {sql}", crate::consult::SELECT_ATTEMPT_LEAN)),
         "consult.rs" if sql == crate::consult::SELECT_SNAPSHOT_ATTEMPTS => [crate::consult::SNAPSHOT_ATTEMPTS_SUFFIX, crate::consult::DRIVE_SNAPSHOT_ATTEMPTS_SUFFIX].map(|suffix| format!("{sql} {suffix}")).to_vec(),
         "consult/late_verdict_sql.rs" => crate::consult::late_verdict_sql::forced_index_plans(),
         "consult/list.rs" => [false, true].map(crate::consult::list::page_sql).to_vec(),

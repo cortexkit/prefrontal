@@ -324,23 +324,25 @@ fn closed_ask_page_preserves_attribution_outcomes_and_tied_cursor() {
 }
 
 #[test]
-fn parent_terminal_cancel_page_seeks_clock_without_sorting_history() {
+fn parent_terminal_cancel_pages_seek_clock_without_sorting_history() {
     let (_scratch, store) = fixture();
     store
         .with_read(|c| {
-            let sql = format!(
-                "{} {}",
-                crate::consult::SELECT_ATTEMPT_LEAN,
-                crate::consult::PARENT_TERMINAL_CANCEL_SUFFIX
-            );
-            let details = plan(c, &sql, params![1000, 100])?;
-            assert!(
-                details.contains(
-                    "SEARCH llm_attempt USING INDEX llm_attempt_parent_cancel_idx (settled_at>?)"
+            for (suffix, search) in [
+                (
+                    crate::consult::PARENT_TERMINAL_CANCEL_SUFFIX,
+                    "SEARCH llm_attempt USING INDEX llm_attempt_parent_cancel_idx (settled_at>?)",
                 ),
-                "{details}"
-            );
-            assert!(!details.contains("TEMP B-TREE"), "{details}");
+                (
+                    crate::consult::parent_stop::UNACKNOWLEDGED_SUFFIX,
+                    "SEARCH llm_attempt USING INDEX llm_attempt_seat_failure_settled_idx (<expr>>?)",
+                ),
+            ] {
+                let sql = format!("{} {suffix}", crate::consult::SELECT_ATTEMPT_LEAN);
+                let details = plan(c, &sql, params![1000, 100])?;
+                assert!(details.contains(search), "{details}");
+                assert!(!details.contains("TEMP B-TREE"), "{details}");
+            }
             Ok(())
         })
         .unwrap();

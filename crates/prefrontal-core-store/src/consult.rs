@@ -40,7 +40,7 @@ pub(crate) mod list;
 pub(super) mod merge_reads;
 use evidence_staging::{staged_row, unit_matches_existing};
 mod package_budget;
-mod parent_stop;
+pub(crate) mod parent_stop;
 use package_budget::package_budget_omission_json;
 pub(crate) mod partial_member_verdict;
 pub(crate) mod partition_display;
@@ -353,12 +353,8 @@ pub(crate) fn overdue_canceling_attempts_sql() -> String {
 }
 pub(crate) const PARENT_TERMINAL_CANCEL_SUFFIX: &str = "INDEXED BY llm_attempt_parent_cancel_idx
     WHERE cancel_grace_at IS NULL AND settled_at>=?1
-      AND ((state='canceled'
-            AND CASE WHEN json_valid(error_json)
-                     THEN json_extract(error_json,'$.code') END IN ('parent_terminal','parent_parked')
-            AND (sent_at IS NOT NULL
-                 OR CASE WHEN json_valid(registry_context_json)
-                         THEN json_extract(registry_context_json,'$.brocaSend.sendId')=send_id END))
+      AND ((state='canceled' AND sent_at IS NOT NULL
+            AND json_extract(error_json,'$.code') IN ('parent_terminal','parent_parked'))
         OR (state='superseded' AND json_extract(error_json,'$.phase_advanced')=1))
     ORDER BY settled_at, attempt_id LIMIT ?2";
 
@@ -4425,19 +4421,8 @@ impl ConsultStore for AlfonsoCoreStore {
         settled_since: i64,
         limit: usize,
     ) -> ConsultStoreResult<Vec<LlmAttemptRecord>> {
-        self.with_read(|conn| {
-            let mut stmt = conn.prepare(&format!(
-                "{SELECT_ATTEMPT_LEAN} {PARENT_TERMINAL_CANCEL_SUFFIX}"
-            ))?;
-            let rows = stmt
-                .query_map(
-                    params![settled_since, i64::try_from(limit).unwrap_or(i64::MAX)],
-                    row_to_attempt_lean,
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
-        .map_err(err)
+        self.with_read(|conn| parent_stop::owed(conn, settled_since, limit))
+            .map_err(err)
     }
 
     fn mark_parent_terminal_run_cancel_sent(
