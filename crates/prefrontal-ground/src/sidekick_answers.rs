@@ -15,6 +15,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 pub const DIRECTORY: &str = ".cortexkit/sidekick-answers";
@@ -25,15 +26,23 @@ pub const NOTICE_FRAME_BYTES: usize = 2_048;
 pub const IGNORE_CONTENTS: &[u8] = b"*\n";
 const RETENTION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
+/// An answer is saved right after its request ends. A file that changed later than
+/// this after the end was changed by someone else.
+const SAVE_DELAY: Duration = Duration::from_secs(60);
+
+/// When the request with this id ended, if it is on record.
+pub type AnswerTimes = Arc<dyn Fn(&str) -> Option<SystemTime> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Checkout {
     pub path: std::path::PathBuf,
-    pub prune: bool,
+    /// Set to clear old answers from this checkout with each save.
+    pub prune: Option<AnswerTimes>,
 }
 
 impl Checkout {
     pub fn save_note(&self, request_id: &str, answer: &str) -> io::Result<String> {
-        save(&self.path, self.prune, request_id, answer)
+        save(&self.path, self.prune.as_ref(), request_id, answer)
             .map(|path| format!("Full answer saved at {path}"))
     }
 }
@@ -117,8 +126,8 @@ pub fn bounded_map_answer(
     full: &str,
     detached: bool,
 ) -> io::Result<String> {
-    let checkout_path =
-        checkout.and_then(|checkout| save(&checkout.path, checkout.prune, request_id, full).ok());
+    let checkout_path = checkout
+        .and_then(|checkout| save(&checkout.path, checkout.prune.as_ref(), request_id, full).ok());
     let path = match checkout_path {
         Some(path) => {
             if detached {
@@ -154,7 +163,8 @@ pub fn tool_answer(
     request_id: &str,
     answer: &str,
 ) -> Result<String, String> {
-    let saved = checkout.map(|checkout| save(&checkout.path, checkout.prune, request_id, answer));
+    let saved =
+        checkout.map(|checkout| save(&checkout.path, checkout.prune.as_ref(), request_id, answer));
     let inline = match &saved {
         Some(Ok(path)) => format!("{answer}\n\nFull answer saved at {path}"),
         Some(Err(_)) => format!("{answer}\n\nFull answer file couldn't be written."),
@@ -190,7 +200,12 @@ fn page_to_file(answer: &str, path: &str) -> Result<String, String> {
     .map(|page| crate::tool_result_pages::page_text(&page))
 }
 
-pub fn save(checkout: &Path, prune: bool, request_id: &str, answer: &str) -> io::Result<String> {
+pub fn save(
+    checkout: &Path,
+    prune: Option<&AnswerTimes>,
+    request_id: &str,
+    answer: &str,
+) -> io::Result<String> {
     if !valid_request_id(request_id) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -200,13 +215,12 @@ pub fn save(checkout: &Path, prune: bool, request_id: &str, answer: &str) -> io:
     let root = open_root(checkout)?;
     let cortexkit = directory(&root, ".cortexkit")?;
     let answers = directory(&cortexkit, "sidekick-answers")?;
-    // Ignore the answers and this ignore file even when the checkout has no .cortexkit rules.
-    atomic_write(&answers, ".gitignore", IGNORE_CONTENTS)?;
-    if prune {
-        prune_old(&answers, SystemTime::now());
+    write_ignore_file(&answers)?;
+    if let Some(times) = prune {
+        prune_old(&answers, SystemTime::now(), times);
     }
     let name = format!("{request_id}.md");
-    refuse_non_file(&answers, &name)?;
+    regular_file_exists(&answers, &name)?;
     atomic_write(&answers, &name, answer.as_bytes())?;
     credit(request_id, answer);
     Ok(checkout_answer_path(request_id))
@@ -223,8 +237,17 @@ pub fn ensure_ignored(worktree: &Path) -> io::Result<()> {
     let root = open_root(worktree)?;
     let cortexkit = directory(&root, ".cortexkit")?;
     let answers = directory(&cortexkit, "sidekick-answers")?;
-    atomic_write(&answers, ".gitignore", IGNORE_CONTENTS)?;
-    Ok(())
+    write_ignore_file(&answers)
+}
+
+/// Ignore the answers and the ignore file itself, even when the checkout has no
+/// .cortexkit rules. An ignore file that is there already may hold the person's
+/// own rules and stays as it is.
+fn write_ignore_file(answers: &File) -> io::Result<()> {
+    if regular_file_exists(answers, ".gitignore")? {
+        return Ok(());
+    }
+    atomic_write(answers, ".gitignore", IGNORE_CONTENTS)
 }
 
 pub fn save_for_work_show(directory: &Path, request_id: &str, answer: &str) -> io::Result<()> {
@@ -278,8 +301,9 @@ fn directory(parent: &File, name: &str) -> io::Result<File> {
     })
 }
 
+/// Whether `name` is there. Anything but a regular file at that name is refused.
 #[cfg(unix)]
-fn refuse_non_file(directory: &File, name: &str) -> io::Result<()> {
+fn regular_file_exists(directory: &File, name: &str) -> io::Result<bool> {
     let name = CString::new(name)?;
     let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
     if unsafe {
@@ -293,7 +317,7 @@ fn refuse_non_file(directory: &File, name: &str) -> io::Result<()> {
     {
         let error = io::Error::last_os_error();
         return if error.kind() == io::ErrorKind::NotFound {
-            Ok(())
+            Ok(false)
         } else {
             Err(error)
         };
@@ -304,18 +328,18 @@ fn refuse_non_file(directory: &File, name: &str) -> io::Result<()> {
             "answer destination is not a regular file",
         ));
     }
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(windows)]
-fn refuse_non_file(directory: &File, name: &str) -> io::Result<()> {
+fn regular_file_exists(directory: &File, name: &str) -> io::Result<bool> {
     match rooted::inspect_child(directory, OsStr::new(name)) {
-        Ok(file) if file.metadata()?.is_file() => Ok(()),
+        Ok(file) if file.metadata()?.is_file() => Ok(true),
         Ok(_) => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "answer destination is not a regular file",
         )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -342,7 +366,7 @@ fn atomic_write(directory: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
         file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         file.write_all(bytes)?;
         file.sync_all()?;
-        refuse_non_file(directory, name)?;
+        regular_file_exists(directory, name)?;
         let name = CString::new(name)?;
         // renameat publishes all bytes at once and never dereferences the destination.
         if unsafe {
@@ -402,14 +426,22 @@ fn atomic_write(directory: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
     result
 }
 
-fn prune_old(directory: &File, now: SystemTime) {
+/// Remove the old answers that nobody has changed. The folder lies in the person's
+/// checkout and may hold notes of theirs, or answers they have edited. So a file
+/// goes only if its name is a request's id and it is as old as that request's end.
+fn prune_old(directory: &File, now: SystemTime, times: &AnswerTimes) {
     let Ok(names) = crate::internal_docs::names(directory) else {
         return;
     };
     for name in names {
-        if Path::new(&name).extension() != Some(OsStr::new("md")) {
+        let Some(ended) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".md"))
+            .filter(|id| id.starts_with("sk_") && valid_request_id(id))
+            .and_then(|id| times(id))
+        else {
             continue;
-        }
+        };
         #[cfg(unix)]
         let opened =
             crate::internal_docs::open_at(directory, &name, libc::O_RDONLY | libc::O_NONBLOCK);
@@ -421,21 +453,57 @@ fn prune_old(directory: &File, now: SystemTime) {
         let Ok(metadata) = file.metadata() else {
             continue;
         };
-        let old = metadata.is_file()
-            && metadata
-                .modified()
-                .ok()
-                .and_then(|modified| now.duration_since(modified).ok())
-                .is_some_and(|age| age > RETENTION);
-        if old {
+        let old_and_ours = metadata.is_file()
+            && metadata.modified().is_ok_and(|modified| {
+                modified <= ended + SAVE_DELAY
+                    && now
+                        .duration_since(modified)
+                        .is_ok_and(|age| age > RETENTION)
+            });
+        if old_and_ours {
             #[cfg(unix)]
-            if let Ok(name) = CString::new(name.as_bytes()) {
-                unsafe { libc::unlinkat(directory.as_raw_fd(), name.as_ptr(), 0) };
-            }
+            let _ = remove_unchanged(directory, &name, &metadata);
             #[cfg(windows)]
             let _ = rooted::delete_open_windows_entry(&file);
         }
     }
+}
+
+/// Remove the file that was checked, and not one that an editor saved under its
+/// name since. Unix removes by name, so the file is moved aside and looked at first.
+#[cfg(unix)]
+fn remove_unchanged(directory: &File, name: &OsStr, checked: &std::fs::Metadata) -> io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+
+    let state = |file: &std::fs::Metadata| {
+        (
+            file.dev(),
+            file.ino(),
+            file.mtime(),
+            file.mtime_nsec(),
+            file.len(),
+        )
+    };
+    let aside = temporary_name();
+    let c_aside = CString::new(aside.as_str())?;
+    let c_name = CString::new(name.as_bytes())?;
+    let fd = directory.as_raw_fd();
+    if unsafe { libc::renameat(fd, c_name.as_ptr(), fd, c_aside.as_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let unchanged = crate::internal_docs::open_at(
+        directory,
+        OsStr::new(&aside),
+        libc::O_RDONLY | libc::O_NONBLOCK,
+    )
+    .and_then(|file| file.metadata())
+    .is_ok_and(|moved| state(&moved) == state(checked));
+    // A changed file gets its name back. If yet another one has taken the name,
+    // the link fails and both stay.
+    if unchanged || unsafe { libc::linkat(fd, c_aside.as_ptr(), fd, c_name.as_ptr(), 0) } == 0 {
+        unsafe { libc::unlinkat(fd, c_aside.as_ptr(), 0) };
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -492,13 +560,13 @@ mod tests {
     #[test]
     fn answer_destination_symlinks_are_refused_without_following() {
         let root = scratch();
-        let path = save(root.path(), false, "sk_test", "original").unwrap();
+        let path = save(root.path(), None, "sk_test", "original").unwrap();
         let outside = root.path().join("outside.md");
         fs::write(&outside, "untouched").unwrap();
         fs::remove_file(root.path().join(&path)).unwrap();
         std::os::unix::fs::symlink(&outside, root.path().join(&path)).unwrap();
 
-        assert!(save(root.path(), false, "sk_test", "replacement").is_err());
+        assert!(save(root.path(), None, "sk_test", "replacement").is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
         assert!(fs::symlink_metadata(root.path().join(path))
             .unwrap()
@@ -514,42 +582,82 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), root.path().join(".cortexkit")).unwrap();
         #[cfg(windows)]
         rooted::junction_for_test(outside.path(), &root.path().join(".cortexkit"));
-        assert!(save(root.path(), false, "sk_test", "answer").is_err());
+        assert!(save(root.path(), None, "sk_test", "answer").is_err());
         assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
-        assert!(save(outside.path(), false, "../escape", "answer").is_err());
+        assert!(save(outside.path(), None, "../escape", "answer").is_err());
+    }
+
+    fn set_age(path: &Path, age: Duration) {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(SystemTime::now() - age))
+            .unwrap();
     }
 
     #[test]
-    fn head_prunes_old_answers_but_worktree_retains_them() {
+    fn head_prunes_only_its_own_unchanged_old_answers() {
+        const DAY: Duration = Duration::from_secs(24 * 60 * 60);
         let root = scratch();
-        let old = root
-            .path()
-            .join(save(root.path(), false, "sk_old", "old").unwrap());
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&old)
-            .unwrap()
-            .set_times(
-                std::fs::FileTimes::new()
-                    .set_modified(SystemTime::now() - RETENTION - Duration::from_secs(60)),
-            )
-            .unwrap();
-        save(root.path(), false, "sk_recent", "recent").unwrap();
+        let folder = root.path().join(DIRECTORY);
+        for id in ["sk_old", "sk_edited", "sk_unrecorded", "sk_recent"] {
+            save(root.path(), None, id, "answer").unwrap();
+        }
+        fs::write(folder.join("notes.md"), "my notes").unwrap();
+        fs::write(folder.join(".gitignore"), "*\n!notes.md\n").unwrap();
+        for (name, days) in [
+            ("sk_old.md", 9),
+            ("sk_edited.md", 8),
+            ("sk_unrecorded.md", 9),
+            ("notes.md", 9),
+        ] {
+            set_age(&folder.join(name), DAY * days);
+        }
+        let times: AnswerTimes = Arc::new(|id: &str| {
+            assert_ne!(id, "notes");
+            let days = match id {
+                "sk_unrecorded" => return None,
+                "sk_recent" => 0,
+                _ => 9,
+            };
+            Some(SystemTime::now() - DAY * days)
+        });
+
+        save(root.path(), None, "sk_worker", "new").unwrap();
         assert!(
-            old.exists(),
+            folder.join("sk_old.md").exists(),
             "worktrees retain their answers until disposal"
         );
-        save(root.path(), true, "sk_new", "new").unwrap();
-        assert!(!old.exists());
-        assert!(root.path().join(DIRECTORY).join("sk_recent.md").exists());
-        assert!(root.path().join(DIRECTORY).join("sk_new.md").exists());
+        save(root.path(), Some(&times), "sk_new", "new").unwrap();
+        let mut left = fs::read_dir(&folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                ".gitignore",
+                "notes.md",
+                "sk_edited.md",
+                "sk_new.md",
+                "sk_recent.md",
+                "sk_unrecorded.md",
+                "sk_worker.md",
+            ]
+        );
+        assert_eq!(
+            fs::read_to_string(folder.join(".gitignore")).unwrap(),
+            "*\n!notes.md\n"
+        );
     }
 
     #[test]
     fn retry_atomically_replaces_the_answer_without_leaving_temporary_files() {
         let root = scratch();
-        let path = save(root.path(), false, "sk_test", "first").unwrap();
-        save(root.path(), false, "sk_test", "second\n完整答案\n").unwrap();
+        let path = save(root.path(), None, "sk_test", "first").unwrap();
+        save(root.path(), None, "sk_test", "second\n完整答案\n").unwrap();
         assert_eq!(
             fs::read(root.path().join(path)).unwrap(),
             "second\n完整答案\n".as_bytes()

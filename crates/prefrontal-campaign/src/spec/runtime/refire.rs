@@ -4,7 +4,7 @@ use super::refire_ledger::SpecRefireLedger;
 use super::refire_ruling_ids::*;
 use super::*;
 use crate::campaign::default_branch::is_unnamed_integration_ref;
-use crate::consult::runtime::{log_consult_output_error, StagedConsultOutput};
+use crate::consult::runtime::StagedConsultOutput;
 use prefrontal_core::work_graph::types::SliceWorkerDemand;
 use prefrontal_core_store::SpecRefireSuccessor;
 
@@ -1157,6 +1157,7 @@ impl CampaignService {
         // A notice that can't be built must not keep the campaign alive.
         let prepared = self
             .prepare_spec_failure(ports, snapshot, reason)
+            .await
             .map_err(|error| {
                 eprintln!(
                     "[{PREFRONTAL_MODULE_ID}] WARN: the failure notice of {} could not be prepared: {}",
@@ -1177,11 +1178,15 @@ impl CampaignService {
             .map_err(|error| ManagerOpError::store(error))?;
         if outcome == MutationOutcome::Applied {
             match prepared {
-                Some((staged, _)) => log_consult_output_error(
+                Some((staged, _)) => self.note_report_publication(
+                    ports,
                     &snapshot.consult.consult_id,
                     staged.and_then(StagedConsultOutput::publish),
                 ),
-                None => self.ensure_spec_failure_report(ports, snapshot, reason),
+                None => {
+                    self.ensure_spec_failure_report(ports, snapshot, reason)
+                        .await
+                }
             }
             self.reclaim_consult_evidence_worktree(&snapshot.consult)
                 .await;

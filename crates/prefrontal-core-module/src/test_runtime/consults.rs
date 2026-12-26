@@ -319,7 +319,7 @@ pub fn create_runtime_consult(
                     evidence_includes_json: "[]".into(),
                     spec_draft_snapshot: None,
                 }; runtime
-            .store.create_consult_with_project_identity(input, &prefrontal_core_store::ProjectIdentitySnapshot::new(input.caller_directory.clone(), "fixture-project", false, None).unwrap(), 1) }
+            .store.create_consult_with_project_identity(input, &prefrontal_core_store::ProjectIdentitySnapshot::new(input.caller_directory.clone(), "pj-single-fixture", false, None).unwrap(), 1) }
             .unwrap()
 }
 

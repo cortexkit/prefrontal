@@ -209,7 +209,7 @@ fn host_parts_0846_pass_sidekick_turn_answers_and_submissions_exclude_host_parts
             .prefix("host-parts-sidekick-")
             .tempdir_in(prefrontal_test_support::scratch_root())
             .unwrap();
-        let path = crate::sidekick_answers::save(directory.path(), false, "sk_host_parts", &answer)
+        let path = crate::sidekick_answers::save(directory.path(), None, "sk_host_parts", &answer)
             .unwrap();
         assert_eq!(
             std::fs::read_to_string(directory.path().join(path)).unwrap(),

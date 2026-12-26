@@ -6553,7 +6553,17 @@ Run one more review round to confirm the new import steps, the combined shopping
             report.contains(&format!("## Last round findings\n\n{line} spec document: ")),
             "{report}"
         );
-        let path = write_spec_mint_review_output(&consult, &campaign, &rounds, &[]).unwrap();
+        let path = write_spec_mint_review_output(
+            &prefrontal_campaign::consult::runtime::consult_output_directory(
+                &consult.caller_directory,
+                &consult.consult_id,
+            ),
+            &consult,
+            &campaign,
+            &rounds,
+            &[],
+        )
+        .unwrap();
         let review = std::fs::read_to_string(path).unwrap();
         assert!(
             review.contains(&format!("## Open findings\n\n{line} spec document: ")),

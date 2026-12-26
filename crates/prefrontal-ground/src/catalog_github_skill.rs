@@ -627,6 +627,21 @@ fn folder_changed(mut refusal: CatalogRefusal) -> CatalogRefusal {
     refusal
 }
 
+/// The folders that couldn't be given their place back, or were changed while the
+/// skill was being placed. The person finds their files there.
+fn folders_kept(mut refusal: CatalogRefusal, kept: &[PathBuf]) -> CatalogRefusal {
+    if !kept.is_empty() {
+        let paths: Vec<_> = kept.iter().map(|path| path.display().to_string()).collect();
+        refusal.message = format!(
+            "{} The changed files are kept in {}.",
+            refusal.message,
+            paths.join(", ")
+        );
+        refusal.detail["kept"] = json!(paths);
+    }
+    refusal
+}
+
 pub fn notice(error: &CatalogRefusal) {
     if error.code == REPLACED {
         tracing::info!(detail = %error.detail, "a skill package took the folder of a GitHub skill");

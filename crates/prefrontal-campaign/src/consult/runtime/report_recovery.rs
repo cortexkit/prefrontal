@@ -1,28 +1,35 @@
-//! Reports that a stopped program left out of place.
+//! Reports that are announced but not in place.
 //!
 //! A consult's ending and its caller's notice are one store transaction. The
-//! report file follows right after it, so a program that stops in between leaves
-//! a notice that points to nothing. The first recovery pass after a start puts
-//! such a report in place.
+//! report file follows right after it, so a program that stops in between, or a
+//! full disk, leaves a notice that points to nothing. The first recovery pass
+//! after a start looks for such reports, and those it can't put in place are
+//! tried again until they are or their consult is too old.
 //!
 //! A report that somebody deleted comes back at the next start as well: the file
 //! is theirs to delete, but for seven days a deleted file can't be told from one
-//! that was never put in place.
+//! that was never put in place. One that is shorter than it was when it was
+//! announced counts as missing, too, because an interrupted write leaves that.
 
 use super::*;
-use prefrontal_core_store::AnnouncedConsultReport;
+use prefrontal_core_store::{AnnouncedConsultReport, FailedSpecReport};
 
 /// How far back endings are checked. Older consults lose their model calls to
 /// retention, and a report can't be rebuilt without them.
 const REPORT_RECOVERY_WINDOW_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 impl CampaignService {
-    /// Put the missing reports of recently ended consults in place, once per
-    /// start. A pass whose list can't be read is tried again by the next one.
-    pub(super) fn recover_missing_consult_reports(&self, ports: &dyn CampaignPorts, now: i64) {
-        if self.consult.reports_recovered() {
+    /// Put the missing reports of recently ended consults in place: all of them
+    /// once per start, and later those that are still missing. A pass whose list
+    /// can't be read is tried again by the next one.
+    pub(super) async fn recover_missing_consult_reports(
+        &self,
+        ports: &dyn CampaignPorts,
+        now: i64,
+    ) {
+        let Some(due) = self.consult.due_reports(now) else {
             return;
-        }
+        };
         let since = now.saturating_sub(REPORT_RECOVERY_WINDOW_MS);
         let ended = match ports.store().ended_consult_reports_since(since) {
             Ok(ended) => ended,
@@ -31,46 +38,74 @@ impl CampaignService {
                 return;
             }
         };
-        self.consult.note_reports_recovered();
+        let mut missing = HashSet::new();
         for report in &ended.announced {
-            self.recover_announced_report(ports, report);
+            let id = &report.consult_id;
+            if due.covers(id) && !self.recover_announced_report(ports, report).await {
+                missing.insert(id.clone());
+            }
         }
-        for consult_id in &ended.failed_specs {
-            self.recover_spec_failure_report(ports, consult_id);
+        for report in &ended.failed_specs {
+            let id = &report.campaign_id;
+            if due.covers(id) && !self.recover_spec_failure_report(ports, report).await {
+                missing.insert(id.clone());
+            }
         }
+        self.consult.note_reports_checked(&due, missing, now);
     }
 
-    fn recover_announced_report(&self, ports: &dyn CampaignPorts, report: &AnnouncedConsultReport) {
+    /// Returns false if the report still has to be put in place.
+    async fn recover_announced_report(
+        &self,
+        ports: &dyn CampaignPorts,
+        report: &AnnouncedConsultReport,
+    ) -> bool {
         let path = prefrontal_core::stored_path::resolve_stored_path(&report.path);
         // A report that is there belongs to the ending that won. The folder existed
         // when the consult ended; if it is gone, its project was removed.
-        if path.is_file() || !path.parent().is_some_and(Path::is_dir) {
-            return;
+        if report_is_whole(&path, report.bytes) || !path.parent().is_some_and(Path::is_dir) {
+            return true;
         }
         let consult_id = &report.consult_id;
+        let snapshot = match ports.store().get_consult_snapshot(consult_id) {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => return true,
+            Err(error) => {
+                log_consult_output_error(consult_id, Err(error.to_string()));
+                return false;
+            }
+        };
+        // Another checkout may stand at the announced address by now. The report
+        // then goes to private storage, where readers of the consult look as well.
+        let folder = self
+            .announced_report_folder(ports, &snapshot.consult, &path)
+            .await;
+        let target = folder.path.join(format!("consult-{consult_id}.md"));
+        if report_is_whole(&target, report.bytes) {
+            return folder.answered;
+        }
         let staged = report
             .staged
             .as_deref()
-            .and_then(|folder| StagedConsultOutput::left_behind(&path, consult_id, folder));
+            .and_then(|folder| StagedConsultOutput::left_behind(&target, consult_id, folder))
+            .filter(|staged| report_is_whole(&staged.staged_path(), report.bytes));
         let written = match staged {
             Some(staged) => staged.publish(),
-            None => self.rebuild_consult_report(ports, consult_id, &path),
+            None => self.rebuild_consult_report(ports, &snapshot, &folder.path),
         };
+        let in_place = written.is_ok();
         log_consult_output_error(consult_id, written);
+        // Without an answer about the folder this copy is for the meantime.
+        in_place && folder.answered
     }
 
     /// Write the report of an ended consult again from its stored verdict.
     fn rebuild_consult_report(
         &self,
         ports: &dyn CampaignPorts,
-        consult_id: &str,
-        path: &Path,
+        snapshot: &ConsultSnapshot,
+        output_directory: &Path,
     ) -> Result<PathBuf, String> {
-        let snapshot = ports
-            .store()
-            .get_consult_snapshot(consult_id)
-            .map_err(|error| error.to_string())?
-            .ok_or("the consult is no longer stored")?;
         let phase = ConsultPhase::parse(snapshot.consult.phase.token())
             .filter(|phase| phase.is_terminal())
             .ok_or("the consult has not ended")?;
@@ -84,7 +119,7 @@ impl CampaignService {
         let result = self
             .terminal_consult_result(
                 ports,
-                &snapshot,
+                snapshot,
                 phase,
                 reason,
                 None,
@@ -93,26 +128,46 @@ impl CampaignService {
                 &refire_recovery,
             )
             .map_err(|error| error.message)?;
-        let directory = path.parent().ok_or("the report has no folder")?;
-        write_consult_output_in(directory, &snapshot.consult, &result, phase, reason)
+        stage_consult_output(output_directory, &snapshot.consult, &result, phase, reason)?.publish()
     }
 
-    fn recover_spec_failure_report(&self, ports: &dyn CampaignPorts, consult_id: &str) {
-        let snapshot = match ports.store().get_consult(consult_id) {
-            Ok(Some(consult))
-                if published_consult_output_path(&consult.caller_directory, consult_id)
-                    .is_file() =>
-            {
-                return;
+    /// Returns false if the report still has to be put in place.
+    async fn recover_spec_failure_report(
+        &self,
+        ports: &dyn CampaignPorts,
+        report: &FailedSpecReport,
+    ) -> bool {
+        let campaign_id = &report.campaign_id;
+        let snapshot = match ports.store().get_consult_snapshot(campaign_id) {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => return true,
+            Err(error) => {
+                log_consult_output_error(campaign_id, Err(error.to_string()));
+                return false;
             }
-            Ok(_) => ports.store().get_consult_snapshot(consult_id),
-            Err(error) => Err(error),
         };
-        let written = match snapshot {
-            Ok(Some(snapshot)) => self.restore_spec_failure_report(ports, &snapshot),
-            Ok(None) => return,
-            Err(error) => Err(error.to_string()),
-        };
-        log_consult_output_error(consult_id, written);
+        let consult = &snapshot.consult;
+        let path = report.path.as_deref().map_or_else(
+            || published_consult_output_path(&consult.caller_directory, campaign_id),
+            prefrontal_core::stored_path::resolve_stored_path,
+        );
+        if report_is_whole(&path, report.bytes) {
+            return true;
+        }
+        let folder = self.announced_report_folder(ports, consult, &path).await;
+        let target = folder.path.join(format!("consult-{campaign_id}.md"));
+        if report_is_whole(&target, report.bytes) {
+            return folder.answered;
+        }
+        let written = self.restore_spec_failure_report(ports, &snapshot, &folder.path);
+        let in_place = written.is_ok();
+        log_consult_output_error(campaign_id, written);
+        in_place && folder.answered
     }
+}
+
+/// Whether the report at `path` is there and no shorter than it was announced.
+fn report_is_whole(path: &Path, announced_bytes: Option<u64>) -> bool {
+    std::fs::metadata(path)
+        .is_ok_and(|file| file.is_file() && file.len() >= announced_bytes.unwrap_or(1))
 }

@@ -298,7 +298,8 @@ impl CampaignService {
                 tracing::warn!(%error, "ending the scopes of finished consults' evidence reads failed; the next recovery pass retries")
             }
         }
-        self.recover_missing_consult_reports(ports.as_ref(), now);
+        self.recover_missing_consult_reports(ports.as_ref(), now)
+            .await;
         self.run_consult_pause_recovery(ports.clone()).await;
         let cancel_grace_swept = self.run_cancel_grace_sweep(ports.clone(), now).await;
         // Zombie reap: a canceling attempt whose consult is ALREADY terminal probes forever
@@ -1257,17 +1258,18 @@ impl CampaignService {
                 Err(_) => LateVerdictRead::Unreadable("session read timed out".to_owned()),
             }
         };
-        self.settle_late_verdict(ports, attempt, &root, read, now)
+        self.settle_late_verdict(ports, &consult, attempt, read, now)
+            .await
     }
 
     /// Act on what a claimed late-verdict probe learned: write a recovered verdict,
     /// finish the probe with an observed outcome, or release it for a later pass.
     /// Returns true when the verdict was recovered.
-    pub fn settle_late_verdict(
+    pub async fn settle_late_verdict(
         &self,
         ports: &dyn CampaignPorts,
+        consult: &ConsultRecord,
         attempt: &LlmAttemptRecord,
-        root: &Path,
         read: LateVerdictRead,
         now: i64,
     ) -> bool {
@@ -1281,12 +1283,12 @@ impl CampaignService {
                         // No recorded path means the consult published to the default
                         // location; a failed read of the record says nothing about where
                         // the artifact is, so the verdict waits for a later pass.
-                        let output_path = match self.consult_output_path(ports, &attempt.consult_id)
-                        {
+                        let report = match self.consult_output_path(ports, &attempt.consult_id) {
                             Ok(Some(path)) => PathBuf::from(path),
-                            Ok(None) => root
-                                .join(".cortexkit/prefrontal/task-outputs")
-                                .join(format!("consult-{}.md", attempt.consult_id)),
+                            Ok(None) => published_consult_output_path(
+                                &consult.caller_directory,
+                                &attempt.consult_id,
+                            ),
                             Err(error) => {
                                 report_unknown_consult_read(
                                     "artifact path",
@@ -1297,11 +1299,14 @@ impl CampaignService {
                                 return false;
                             }
                         };
-                        match append_late_verdict(&output_path, attempt, &verdict) {
+                        match self
+                            .save_late_answer(ports, consult, attempt, &report, &verdict, now)
+                            .await
+                        {
                             Ok(()) => "recovered",
                             Err(error) => {
                                 eprintln!(
-                                    "[{PREFRONTAL_MODULE_ID}] WARN: late verdict artifact append failed for {}: {error}",
+                                    "[{PREFRONTAL_MODULE_ID}] WARN: a late verdict could not be saved for {}: {error}",
                                     attempt.attempt_id
                                 );
                                 self.retry_late_verdict(ports, attempt, "write_failed", now);

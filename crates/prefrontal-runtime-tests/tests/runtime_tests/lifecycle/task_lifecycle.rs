@@ -4209,7 +4209,7 @@ async fn work_attach_saved_sidekick_answer_launches_and_stays_clean() {
     // worktree never checks it out.
     let relative = crate::sidekick_answers::save(
         &rt.core_ctx.project_root,
-        false,
+        None,
         "sk_attach_sidekick_test",
         "saved research",
     )

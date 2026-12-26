@@ -49748,7 +49748,17 @@ mod athena_v2_driver_tests {
         let campaign = rt.store.get_campaign(campaign_id).unwrap().unwrap();
         let consult = rt.store.get_consult(campaign_id).unwrap().unwrap();
         let rounds = rt.store.list_spec_rounds(campaign_id).unwrap();
-        let path = write_spec_mint_review_output(&consult, &campaign, &rounds, &[]).unwrap();
+        let path = write_spec_mint_review_output(
+            &prefrontal_campaign::consult::runtime::consult_output_directory(
+                &consult.caller_directory,
+                &consult.consult_id,
+            ),
+            &consult,
+            &campaign,
+            &rounds,
+            &[],
+        )
+        .unwrap();
         assert_eq!(
             path,
             rt.core_ctx.project_root.join(format!(

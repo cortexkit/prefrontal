@@ -1,7 +1,7 @@
 //! Spec settlement.
 
 use super::*;
-use crate::consult::runtime::{log_consult_output_error, StagedConsultOutput};
+use crate::consult::runtime::StagedConsultOutput;
 use prefrontal_base::task_lifecycle::work_settlement_items::{
     settlement_off_runtime, with_document_rollback, SettlementPhase,
 };
@@ -599,16 +599,17 @@ impl CampaignService {
     /// notice when none is stored yet. The transaction that fails a campaign
     /// files the notice itself; this files it for a campaign that ended without
     /// one.
-    pub fn ensure_spec_failure_report(
+    pub async fn ensure_spec_failure_report(
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
         reason: &str,
     ) {
+        let folder = self.report_folder(ports, &snapshot.consult).await;
         let report = (|| -> Result<(), ManagerOpError> {
             let facts = self.spec_failure_facts(ports, snapshot)?;
             let output = self
-                .stage_spec_failure_report(ports, snapshot, reason, &facts)
+                .stage_spec_failure_report(ports, snapshot, reason, &facts, &folder.path)
                 .and_then(StagedConsultOutput::publish);
             let key =
                 prefrontal_core_store::inbox::spec_failure_notice_key(&snapshot.consult.consult_id);
@@ -617,7 +618,7 @@ impl CampaignService {
                 .inbox_group_f_notice_exists("spec_caller_notice", &key)
                 .map_err(ManagerOpError::store)?
             {
-                log_consult_output_error(&snapshot.consult.consult_id, output);
+                self.note_report_publication(ports, &snapshot.consult.consult_id, output);
                 return Ok(());
             }
             let notice = self.spec_failure_notice(ports, snapshot, reason, &facts, output)?;
@@ -648,6 +649,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        output_directory: &Path,
     ) -> Result<PathBuf, String> {
         let reason = snapshot
             .consult
@@ -657,7 +659,7 @@ impl CampaignService {
         let facts = self
             .spec_failure_facts(ports, snapshot)
             .map_err(|error| error.message)?;
-        self.stage_spec_failure_report(ports, snapshot, reason, &facts)?
+        self.stage_spec_failure_report(ports, snapshot, reason, &facts, output_directory)?
             .publish()
     }
 
@@ -665,19 +667,24 @@ impl CampaignService {
     /// be filed in the transaction that fails it. The report stays in a private
     /// folder until that transaction commits. If it can't be written, the notice
     /// names no path.
-    pub(super) fn prepare_spec_failure(
+    pub(super) async fn prepare_spec_failure(
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
         reason: &str,
     ) -> Result<(Result<StagedConsultOutput, String>, SpecFailureNotice), ManagerOpError> {
+        let folder = self.report_folder(ports, &snapshot.consult).await;
         let facts = self.spec_failure_facts(ports, snapshot)?;
-        let staged = self.stage_spec_failure_report(ports, snapshot, reason, &facts);
+        let staged = self.stage_spec_failure_report(ports, snapshot, reason, &facts, &folder.path);
         let output = staged
             .as_ref()
             .map(|staged| staged.output_path().to_path_buf())
             .map_err(Clone::clone);
-        let notice = self.spec_failure_notice(ports, snapshot, reason, &facts, output)?;
+        let mut notice = self.spec_failure_notice(ports, snapshot, reason, &facts, output)?;
+        notice.payload["report_bytes"] = json!(staged
+            .as_ref()
+            .ok()
+            .and_then(StagedConsultOutput::report_bytes));
         Ok((staged, notice))
     }
 
@@ -723,6 +730,7 @@ impl CampaignService {
         snapshot: &ConsultSnapshot,
         reason: &str,
         facts: &SpecFailureFacts,
+        output_directory: &Path,
     ) -> Result<StagedConsultOutput, String> {
         let evidence = ports
             .store()
@@ -748,6 +756,7 @@ impl CampaignService {
             .max_by_key(|(created_at, _)| *created_at)
             .map(|(_, text)| text);
         stage_spec_failure_output(
+            output_directory,
             &snapshot.consult,
             &facts.campaign,
             &facts.rounds,
@@ -1699,13 +1708,13 @@ pub fn spec_failure_recovery_guidance(reason: &str) -> String {
 }
 
 pub fn write_spec_mint_review_output(
+    directory: &Path,
     consult: &ConsultRecord,
     campaign: &CampaignRecord,
     rounds: &[SpecRoundRecord],
     lost_nonblocking_details: &[String],
 ) -> Result<PathBuf, String> {
-    let directory = consult_output_directory(&consult.caller_directory, &consult.consult_id);
-    std::fs::create_dir_all(&directory)
+    std::fs::create_dir_all(directory)
         .map_err(|error| format!("create spec review output directory: {error}"))?;
     let path = directory.join(format!("consult-{}.md", consult.consult_id));
     let (known_sections, unreadable_note) = spec_report_section_names(campaign);
@@ -1746,6 +1755,7 @@ pub fn render_spec_lost_detail_report(lost_nonblocking_details: &[String]) -> St
 }
 
 fn stage_spec_failure_output(
+    output_directory: &Path,
     consult: &ConsultRecord,
     campaign: &CampaignRecord,
     rounds: &[SpecRoundRecord],
@@ -1756,7 +1766,7 @@ fn stage_spec_failure_output(
     refire_recovery: &str,
     gather_facts: Option<&Value>,
 ) -> Result<StagedConsultOutput, String> {
-    let staged = StagedConsultOutput::create(consult)?;
+    let staged = StagedConsultOutput::create(output_directory, consult)?;
     let path = staged.staged_path();
     let mut body = render_spec_failure_report(
         consult,

@@ -53,9 +53,8 @@ use prefrontal_campaign::consult::query_items::attempt_error_code;
 #[cfg(not(windows))]
 use prefrontal_campaign::consult::runtime::requested_include_matches;
 use prefrontal_campaign::consult::runtime::{
-    append_late_verdict, blind_seats_from, cancel_consult_attempt_run,
-    cancel_grace_probe_disposition, cancel_grace_resolution,
-    capture_consult_scripted_sends_for_test, classify_drive_failure,
+    blind_seats_from, cancel_consult_attempt_run, cancel_grace_probe_disposition,
+    cancel_grace_resolution, capture_consult_scripted_sends_for_test, classify_drive_failure,
     classify_drive_failure_for_kind, comparison_unit_tokens, consult_attempt_id,
     consult_attempt_row, consult_class, consult_generation_config, consult_named_paths,
     consult_notify_digest, consult_output_directory, consult_send_purpose, continued_session_probe,
@@ -71,7 +70,7 @@ use prefrontal_campaign::consult::runtime::{
     seeded_envelope_from_plan_view, set_partition_planning_hook_for_test, sighted_verdicts,
     stored_package_ceiling_estimates, synthesizer_pin_from_config, synthesizer_pinned_route,
     take_consult_scripted_sends_for_test, take_unknown_consult_reads_for_test,
-    tracked_include_kind, validated_member_request_inputs, write_consult_output,
+    tracked_include_kind, validated_member_request_inputs, write_consult_output, write_late_answer,
     AdmittedSynthesizerPin, AthenaConsultParams, AthenaEvidenceParams, ClassifyHarvest,
     ContinuedSessionProbe, EffectiveAthenaConfig, EffectiveSynthesizerConfig, LateVerdictRead,
     SelectedSuccessorRoute, ATHENA_EVIDENCE_INCLUDE_LIMIT, CONSULT_CANCEL_GRACE_MS,
@@ -4710,20 +4709,20 @@ async fn four_partition_gather_selects_one_capacity_probe_and_four_real_panels()
     );
 }
 
+/// The published report may be open in somebody's editor. A late answer leaves it
+/// alone, and one that was saved already is found again instead of saved twice.
 #[test]
-fn late_verdict_append_uses_one_heading_and_attempt_marker() {
-    let path = prefrontal_test_support::scratch_root().join(format!(
-        "alfonso-late-verdict-{}-{}.md",
-        std::process::id(),
-        now_ms()
-    ));
-    std::fs::write(&path, "# Failed consult\n\n## Diagnostics\n").unwrap();
+fn a_late_answer_gets_one_file_of_its_own_beside_the_report() {
+    let scratch = prefrontal_test_support::ScratchDir::new("late-answer");
+    let report = scratch.path().join("consult-ct_late.md");
+    std::fs::write(&report, "# Failed consult\n\nMy own note.\n").unwrap();
     let mut attempt = usage_attempt(
         "late-attempt",
         None,
         json!({ "provider": "fable", "model": "weekly" }),
         None,
     );
+    attempt.consult_id = "ct_late".into();
     attempt.subject_key = "slot0:fable/weekly".into();
     attempt.round = 1;
     let verdict = json!({
@@ -4734,16 +4733,36 @@ fn late_verdict_append_uses_one_heading_and_attempt_marker() {
         "narrative": "recovered"
     });
 
-    append_late_verdict(&path, &attempt, &verdict).unwrap();
-    append_late_verdict(&path, &attempt, &verdict).unwrap();
-    let body = std::fs::read_to_string(&path).unwrap();
+    let first = write_late_answer(scratch.path(), &attempt, &verdict).unwrap();
     assert_eq!(
-        body.matches("## Late verdicts (arrived after the consult finished)")
-            .count(),
-        1
+        write_late_answer(scratch.path(), &attempt, &verdict).unwrap(),
+        first
     );
-    assert_eq!(body.matches("attempt: late-attempt").count(), 1);
-    let _ = std::fs::remove_file(path);
+    attempt.attempt_id = "later-attempt".into();
+    let second = write_late_answer(scratch.path(), &attempt, &verdict).unwrap();
+    assert_eq!(
+        [&first, &second],
+        [
+            &scratch
+                .path()
+                .join("consult-ct_late-late-slot0-fable-weekly.md"),
+            &scratch
+                .path()
+                .join("consult-ct_late-late-slot0-fable-weekly-2.md"),
+        ]
+    );
+    assert!(std::fs::read_to_string(first)
+        .unwrap()
+        .contains("attempt: late-attempt"));
+    assert_eq!(
+        std::fs::read_to_string(report).unwrap(),
+        "# Failed consult\n\nMy own note.\n"
+    );
+    assert_eq!(
+        std::fs::read_dir(scratch.path()).unwrap().count(),
+        3,
+        "no staged file stays behind"
+    );
 }
 
 #[test]
@@ -7544,22 +7563,20 @@ async fn late_verdict_recovery_retries_when_the_artifact_path_read_fails() {
     );
 }
 
-#[test]
-fn late_verdict_can_be_appended_after_artifact_returns() {
+/// A late answer whose folder can't be written waits for a later pass. Once
+/// saved, it leaves the published report alone and the caller hears where it is.
+#[tokio::test]
+async fn a_late_answer_waits_for_its_folder_and_is_announced() {
     let rt = runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
     let id = "ct_r18_late_verdict";
     let attempt_id = late_verdict_candidate(&rt, id);
     let attempt = rt.store.get_llm_attempt(&attempt_id).unwrap().unwrap();
-    let root = &rt.core_ctx.project_root;
-    let output = root
-        .join(".cortexkit/prefrontal/task-outputs")
-        .join(format!("consult-{id}.md"));
-    assert_eq!(
-        rt.campaign
-            .consult_output_path(rt.campaign_ports(), id)
-            .unwrap(),
-        None
-    );
+    let consult = rt.store.get_consult(id).unwrap().unwrap();
+    let folder = rt
+        .core_ctx
+        .project_root
+        .join(".cortexkit/prefrontal/task-outputs");
     let read = || {
         LateVerdictRead::Completed(Some(
             json!({
@@ -7577,13 +7594,18 @@ fn late_verdict_can_be_appended_after_artifact_returns() {
         .store
         .claim_late_verdict_recovery(&attempt_id, now)
         .unwrap());
-    assert!(!output.exists());
-    assert!(!rt
-        .campaign
-        .settle_late_verdict(rt.campaign_ports(), &attempt, root, read(), now));
+    std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+    std::fs::write(&folder, "not a directory").unwrap();
+    assert!(
+        !rt.campaign
+            .settle_late_verdict(rt.campaign_ports(), &consult, &attempt, read(), now)
+            .await
+    );
 
-    std::fs::create_dir_all(output.parent().unwrap()).unwrap();
-    std::fs::write(&output, "# Consult report\n").unwrap();
+    std::fs::remove_file(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    let report = folder.join(format!("consult-{id}.md"));
+    std::fs::write(&report, "# Consult report\n").unwrap();
     let retry_at = now + LATE_VERDICT_RETRY_STEP_MS;
     assert!(
         rt.store
@@ -7592,12 +7614,33 @@ fn late_verdict_can_be_appended_after_artifact_returns() {
         "temporary artifact unavailability must leave the verdict retryable; observed {:?}",
         late_recovery_state(&rt, &attempt_id)
     );
-    assert!(rt
-        .campaign
-        .settle_late_verdict(rt.campaign_ports(), &attempt, root, read(), retry_at));
-    assert!(std::fs::read_to_string(output)
+    assert!(
+        rt.campaign
+            .settle_late_verdict(rt.campaign_ports(), &consult, &attempt, read(), retry_at)
+            .await
+    );
+    assert_eq!(
+        std::fs::read_to_string(&report).unwrap(),
+        "# Consult report\n"
+    );
+    let late = folder.join(format!("consult-{id}-late-slot0-mock-member.md"));
+    assert!(std::fs::read_to_string(&late)
         .unwrap()
         .contains("late answer"));
+    let (_, payload) =
+        crate::inbox::family_a::notice_for_tests(&rt.store, "consult_completion", "consult_id", id)
+            .expect("the caller is told");
+    let told = format!(
+        "A late answer from slot0:mock/member is in {}.",
+        late.display()
+    );
+    assert!(
+        payload["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&told),
+        "{payload}"
+    );
 }
 
 /// Broca's `session.read` refusal for a session whose history it can no longer
@@ -7711,13 +7754,13 @@ async fn late_verdict_recovery_settles_broca_refusals_without_retrying() {
             .unwrap());
         let read = late_verdict_read_from_error(session_read_refusal(body));
 
-        assert!(!runtime.campaign.settle_late_verdict(
-            runtime.campaign_ports(),
-            &attempt,
-            &runtime.core_ctx.project_root,
-            read,
-            now_ms()
-        ));
+        let consult = runtime.store.get_consult(id).unwrap().unwrap();
+        assert!(
+            !runtime
+                .campaign
+                .settle_late_verdict(runtime.campaign_ports(), &consult, &attempt, read, now_ms())
+                .await
+        );
 
         assert_eq!(
             late_recovery_state(&runtime, &attempt_id),
@@ -10487,6 +10530,7 @@ async fn partition_child_terminalization_loser_preserves_winning_artifact() {
                 &json!({"parent_canceled": true}),
                 now_ms()
             )
+            .await
             .unwrap(),
         ConsultCasOutcome::Lost
     );

@@ -19,7 +19,7 @@ use prefrontal_core_store::awaited_work::sidekick::{
 use serde_json::{json, Value};
 
 use super::{now_ms, ManagerOpError, ManagerRuntime};
-use crate::sidekick_answers::Checkout;
+use crate::sidekick_answers::{AnswerTimes, Checkout};
 use prefrontal_core_store::awaited_work::DELIVERED_RETENTION_MS;
 
 use crate::sidekick::inflight::{DetachOutcome, InflightSidekick};
@@ -197,7 +197,7 @@ fn sidekick_completion(
             && crate::sidekick_answers::save_for_work_show(directory, key, &text).is_ok());
     let checkout_path = if is_answer && (target.worker || !already_saved) {
         target.checkout.as_ref().and_then(|checkout| {
-            crate::sidekick_answers::save(&checkout.path, checkout.prune, key, &text).ok()
+            crate::sidekick_answers::save(&checkout.path, checkout.prune.as_ref(), key, &text).ok()
         })
     } else {
         None
@@ -599,7 +599,15 @@ impl ManagerRuntime {
             .find(|path| path.is_absolute())
             .map(|path| Checkout {
                 path,
-                prune: !worker,
+                prune: (!worker).then(|| {
+                    let store = self.store.clone();
+                    let ended: AnswerTimes = Arc::new(move |request_id: &str| {
+                        let ended = store.sidekick_work_ended_at(request_id).ok()??;
+                        let ended = Duration::from_millis(u64::try_from(ended).ok()?);
+                        std::time::UNIX_EPOCH.checked_add(ended)
+                    });
+                    ended
+                }),
             });
         AnswerTarget { checkout, worker }
     }

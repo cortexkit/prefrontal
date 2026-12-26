@@ -562,10 +562,17 @@ pub mod runtime_behavior_tests {
             "the probe reads the seat's own run: {methods:?}"
         );
         let settled = rt.store.get_llm_attempt(&sent.attempt_id).unwrap().unwrap();
-        (
-            settled.late_recovery_status,
-            std::fs::read_to_string(output).unwrap(),
-        )
+        assert_eq!(
+            std::fs::read_to_string(&output).unwrap(),
+            "# Consult report\n"
+        );
+        let prefix = format!("consult-{}-late-", sent.consult_id);
+        let late = std::fs::read_dir(output.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .find(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+            .map(|entry| std::fs::read_to_string(entry.path()).unwrap());
+        (settled.late_recovery_status, late.unwrap_or_default())
     }
 
     #[tokio::test]
@@ -593,7 +600,7 @@ pub mod runtime_behavior_tests {
         )
         .await;
         assert_eq!(status.as_deref(), Some("no_verdict"));
-        assert_eq!(report, "# Consult report\n");
+        assert_eq!(report, "");
     }
 
     #[tokio::test]

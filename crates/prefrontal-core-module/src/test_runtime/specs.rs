@@ -105,7 +105,7 @@ pub fn create_test_campaign(
                 caller_harness: None,
                 caller_identity: Some(prefrontal_core_store::ProjectIdentitySnapshot {
                     origin_dir: runtime.core_ctx.project_root.to_string_lossy().into_owned(),
-                    project_id: "fixture-project".into(),
+                    project_id: "pj-single-fixture".into(),
                     provisional: false,
                     provisional_since: None,
                 }),

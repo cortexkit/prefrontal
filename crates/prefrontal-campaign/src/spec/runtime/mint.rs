@@ -1428,7 +1428,9 @@ impl CampaignService {
             .map_err(ManagerOpError::store)?;
         let blocking_findings = rounds.last().and_then(spec_round_blocking).unwrap_or(0);
         if blocking_findings > 0 || !missing.nonblocking.is_empty() {
+            let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
             write_spec_mint_review_output(
+                &folder.path,
                 &snapshot.consult,
                 &campaign,
                 &rounds,

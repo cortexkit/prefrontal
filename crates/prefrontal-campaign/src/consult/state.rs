@@ -3,7 +3,7 @@ use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::{
-    atomic::{AtomicBool, AtomicI64, Ordering},
+    atomic::{AtomicI64, Ordering},
     Arc, Mutex,
 };
 
@@ -70,21 +70,10 @@ pub struct Consult {
     partition_child_skip_cycles: Arc<Mutex<HashMap<String, u32>>>,
     consult_drive_failures: Arc<Mutex<HashMap<String, ConsultDriveFailureState>>>,
     last_consult_retention_at: Arc<AtomicI64>,
-    /// Whether this process has already looked for reports that an earlier one
-    /// left out of place.
-    reports_recovered: Arc<AtomicBool>,
     recovery: Arc<Mutex<RecoveryInputs>>,
 }
 
 impl Consult {
-    pub(super) fn reports_recovered(&self) -> bool {
-        self.reports_recovered.load(Ordering::Relaxed)
-    }
-
-    pub(super) fn note_reports_recovered(&self) {
-        self.reports_recovered.store(true, Ordering::Relaxed);
-    }
-
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
         report.collection("consult.drive_caps", &self.consult_drive_caps);
         report.collection("consult.drive_failures", &self.consult_drive_failures);
@@ -101,11 +90,13 @@ impl Consult {
                     + recovery.drive_retries.len()
                     + recovery.route_reports.len()
                     + recovery.parent_stops.len()
+                    + recovery.report_repair.owed.len()
                     + recovery.last_claim_skip.len(),
                 recovery.deadlines.held_bytes(meter)
                     + recovery.drive_retries.held_bytes(meter)
                     + recovery.route_reports.held_bytes(meter)
                     + recovery.parent_stops.held_bytes(meter)
+                    + recovery.report_repair.owed.held_bytes(meter)
                     + recovery.last_claim_skip.held_bytes(meter)
                     + recovery.blocked_claims.held_bytes(meter),
             )
@@ -130,6 +121,7 @@ struct RecoveryInputs {
     /// Set while a round of such stops runs. True once the consult owner has to look
     /// again when it ends.
     parent_stop_round: Option<bool>,
+    report_repair: ReportRepair,
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -144,6 +136,30 @@ struct RouteReportRetry {
     next_at: i64,
 }
 prefrontal_core::held_bytes!(none: RouteReportRetry);
+
+/// The search for reports of ended consults that aren't in place. Kept in memory
+/// only: every start checks all recent ones.
+#[derive(Default)]
+struct ReportRepair {
+    /// Whether this process has checked every recent ending once.
+    checked: bool,
+    /// The consults whose reports are still missing.
+    owed: HashSet<String>,
+    failures: i64,
+    next_at: i64,
+}
+
+/// The ended consults whose reports a recovery pass has to check.
+pub(super) struct DueReports {
+    all: bool,
+    owed: HashSet<String>,
+}
+
+impl DueReports {
+    pub(super) fn covers(&self, consult_id: &str) -> bool {
+        self.all || self.owed.contains(consult_id)
+    }
+}
 
 const PARENT_STOP_RETRY_MS: i64 = 30_000;
 const PARENT_STOP_RETRY_MAX_MS: i64 = 10 * 60 * 1000;
@@ -220,7 +236,6 @@ impl Default for Consult {
             partition_child_skip_cycles: Arc::new(Mutex::new(HashMap::new())),
             consult_drive_failures: Arc::new(Mutex::new(HashMap::new())),
             last_consult_retention_at: Arc::new(AtomicI64::new(0)),
-            reports_recovered: Arc::new(AtomicBool::new(false)),
             recovery: Arc::new(Mutex::new(RecoveryInputs::default())),
         }
     }
@@ -356,6 +371,7 @@ impl Consult {
             .chain(inputs.drive_retries.values().map(|retry| retry.until))
             .chain(inputs.route_reports.values().map(|retry| retry.next_at))
             .chain(inputs.parent_stops.values().map(|wait| wait.next_at))
+            .chain((!inputs.report_repair.owed.is_empty()).then_some(inputs.report_repair.next_at))
             .filter(|at| *at > now)
             .min();
         drop(inputs);
@@ -368,6 +384,70 @@ impl Consult {
             .filter(|at| *at > now)
             .min();
         holds.into_iter().chain(cooldown).min()
+    }
+
+    /// The reports to check now, or `None` if none is missing or the pause after
+    /// the last failure isn't over.
+    pub(super) fn due_reports(&self, now: i64) -> Option<DueReports> {
+        let inputs = self
+            .recovery
+            .lock()
+            .expect("consult recovery inputs poisoned");
+        let repair = &inputs.report_repair;
+        let due = !repair.checked || (!repair.owed.is_empty() && repair.next_at <= now);
+        due.then(|| DueReports {
+            all: !repair.checked,
+            owed: repair.owed.clone(),
+        })
+    }
+
+    /// Record which of the `due` reports are still missing. The next check follows
+    /// after 30 s, then after twice as long each time, up to 15 minutes.
+    pub(super) fn note_reports_checked(
+        &self,
+        due: &DueReports,
+        missing: HashSet<String>,
+        now: i64,
+    ) {
+        let mut inputs = self
+            .recovery
+            .lock()
+            .expect("consult recovery inputs poisoned");
+        let repair = &mut inputs.report_repair;
+        repair.checked = true;
+        let failed = !missing.is_empty();
+        // A consult can have ended without its report while this check ran.
+        repair.owed.retain(|id| !due.owed.contains(id));
+        repair.owed.extend(missing);
+        if failed {
+            repair.failures = repair.failures.saturating_add(1);
+            repair.next_at = now.saturating_add(prefrontal_core_store::push_retry_backoff_ms(
+                repair.failures,
+            ));
+        } else {
+            repair.failures = 0;
+        }
+    }
+
+    /// Have the recovery put a report in place that couldn't be published when
+    /// its consult ended.
+    pub(super) fn owe_report(&self, consult_id: &str, now: i64) {
+        let wake = {
+            let mut inputs = self
+                .recovery
+                .lock()
+                .expect("consult recovery inputs poisoned");
+            let repair = &mut inputs.report_repair;
+            if repair.owed.is_empty() {
+                repair.next_at =
+                    now.saturating_add(prefrontal_core_store::push_retry_backoff_ms(1));
+            }
+            repair.owed.insert(consult_id.to_owned());
+            inputs.wake.clone()
+        };
+        if let Some(wake) = wake {
+            wake();
+        }
     }
 
     /// Begin a round of stops. While another one runs there is none to begin, but its end

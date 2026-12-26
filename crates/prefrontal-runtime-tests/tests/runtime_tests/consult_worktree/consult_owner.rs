@@ -1391,3 +1391,173 @@ async fn a_start_puts_the_reports_in_place_that_ended_consults_promised() {
         .unwrap();
     assert_eq!(notices, 1, "the owner was told when the campaign ended");
 }
+
+/// Another project's checkout can stand at a consult's address by the time its
+/// report is written. The report then goes to private storage, at the end of the
+/// consult as well as after a restart, and the notice names it there.
+#[tokio::test]
+async fn a_report_stays_out_of_a_folder_that_belongs_to_another_project() {
+    use crate::task_lifecycle::launch_admission::tests::FixtureRootAuthority;
+    use prefrontal_campaign::consult::runtime::{
+        default_task_output_directory, published_consult_output_path,
+    };
+
+    let rt = runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let (before, after) = ("ct-report-before-move", "ct-report-after-move");
+    let campaign = "ct_report_before_move";
+    let project = rt.core_ctx.project_root.to_string_lossy().into_owned();
+    let repository = rt
+        .core_ctx
+        .project_root
+        .join(".cortexkit/prefrontal/task-outputs");
+    let private = |id: &str| default_task_output_directory().join(format!("consult-{id}.md"));
+    for id in [before, after] {
+        create_runtime_consult(&rt, id, &[]);
+    }
+    let cancel = |id: &'static str| {
+        rt.campaign
+            .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId": id}))
+    };
+    seed_merging_campaign(&rt, campaign);
+    let promised = |id: &str| repository.join(format!("consult-{id}.md"));
+    for id in [before, campaign] {
+        assert_eq!(cancel(id).await.unwrap()["state"], "canceled");
+        assert!(promised(id).is_file());
+    }
+
+    rt.core_ctx
+        .projects_consumer
+        .store(Arc::new(FixtureRootAuthority(
+            "another-project".into(),
+            Some(true),
+        )));
+    assert_eq!(cancel(after).await.unwrap()["state"], "canceled");
+    assert!(private(after).is_file());
+    assert!(!promised(after).exists());
+    let (_, payload) = crate::inbox::family_a::notice_for_tests(
+        &rt.store,
+        "consult_completion",
+        "consult_id",
+        after,
+    )
+    .unwrap();
+    let output = format!("Output: {}", private(after).display());
+    assert!(
+        payload["parts"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&output),
+        "{payload}"
+    );
+
+    for id in [before, campaign] {
+        std::fs::remove_file(promised(id)).unwrap();
+    }
+    let budget =
+        schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
+    rt.campaign
+        .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
+        .await;
+    for id in [before, campaign] {
+        assert!(!promised(id).exists());
+        assert!(private(id).is_file());
+        assert_eq!(published_consult_output_path(&project, id), private(id));
+    }
+}
+
+/// The notice about a consult's end is stored before its report is in place. If the
+/// last step fails, the owner keeps trying with growing pauses, without a restart.
+#[tokio::test(start_paused = true)]
+async fn a_report_that_could_not_be_published_is_tried_again_until_it_is() {
+    use prefrontal_campaign::consult::runtime::published_consult_output_path;
+
+    let rt = consult_owner_runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let id = "ct-report-unpublished";
+    create_runtime_consult(&rt, id, &[]);
+    let report = published_consult_output_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+    // A folder with the report's name fails the final rename.
+    std::fs::create_dir_all(&report).unwrap();
+    let reply = rt
+        .campaign
+        .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId": id}))
+        .await
+        .unwrap();
+    assert_eq!(reply["state"], "canceled");
+
+    let clock = &rt.shared_ctx.clock;
+    for pause in [30_000, 60_000] {
+        rt.campaign
+            .run_consult_recovery(rt.owned_campaign_ports())
+            .await;
+        assert!(report.is_dir());
+        let now = clock.now_ms();
+        let due = rt.campaign.consult.recovery_deadline(now).unwrap() - now;
+        assert!((pause - 1_000..=pause).contains(&due), "{due} of {pause}");
+        if pause == 30_000 {
+            tokio::time::advance(Duration::from_millis(30_000)).await;
+        }
+    }
+    std::fs::remove_dir(&report).unwrap();
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+    assert!(!report.exists(), "the pause isn't over");
+    tokio::time::advance(Duration::from_millis(60_000)).await;
+    rt.campaign
+        .run_consult_recovery(rt.owned_campaign_ports())
+        .await;
+    assert!(std::fs::read_to_string(&report).unwrap().contains(id));
+    assert_eq!(rt.campaign.consult.recovery_deadline(clock.now_ms()), None);
+}
+
+/// A start also completes a report that was cut short, and finds one whose notice
+/// has the path only in the payload it renders from, as older versions wrote it.
+#[tokio::test]
+async fn a_start_repairs_a_short_report_and_one_from_an_older_version() {
+    use prefrontal_campaign::consult::runtime::published_consult_output_path;
+
+    let rt = runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let (short, older) = ("ct-report-short", "ct-report-older");
+    let project = rt.core_ctx.project_root.to_string_lossy().into_owned();
+    let report = |id: &str| published_consult_output_path(&project, id);
+    for id in [short, older] {
+        create_runtime_consult(&rt, id, &[]);
+        let reply = rt
+            .campaign
+            .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId": id}))
+            .await
+            .unwrap();
+        assert_eq!(reply["state"], "canceled", "{id}: {reply}");
+    }
+    std::fs::write(report(short), "# Cons").unwrap();
+    std::fs::remove_file(report(older)).unwrap();
+    let rewritten = rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE inbox_item
+             SET source_json=json_remove(source_json,'$.path','$.staged','$.report_bytes')
+             WHERE family='consult_completion' AND json_extract(source_json,'$.consult_id')=?1",
+            [older],
+        )
+        .unwrap();
+    assert_eq!(rewritten, 1);
+
+    let budget =
+        schedule_driver_contract::RecoveryBudget::new(std::num::NonZeroUsize::new(8).unwrap());
+    rt.campaign
+        .run_consult_recovery_rows(rt.owned_campaign_ports(), budget)
+        .await;
+    for id in [short, older] {
+        let rebuilt = std::fs::read_to_string(report(id)).unwrap();
+        assert!(
+            rebuilt.contains(id) && rebuilt.contains("canceled"),
+            "{rebuilt}"
+        );
+    }
+}

@@ -206,7 +206,8 @@ impl CampaignService {
                                 .terminal_reason
                                 .as_deref()
                                 .unwrap_or("spec terminal failure");
-                            self.ensure_spec_failure_report(ports.as_ref(), &snapshot, reason);
+                            self.ensure_spec_failure_report(ports.as_ref(), &snapshot, reason)
+                                .await;
                         }
                         Ok(None) => {}
                         Err(error) => eprintln!(

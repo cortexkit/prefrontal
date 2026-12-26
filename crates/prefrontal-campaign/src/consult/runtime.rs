@@ -13,11 +13,13 @@ mod drive;
 mod evidence;
 #[path = "harvest.rs"]
 pub mod harvest;
+mod late_answer;
 mod panelist_send;
 mod parent_stops;
 mod partitions;
 mod provider_wall;
 mod recovery;
+mod report_folder;
 mod report_recovery;
 mod reporting;
 pub(crate) mod review_reseat;
@@ -34,6 +36,7 @@ pub(crate) use chair_credit::{
 };
 pub use drive::*;
 pub use evidence::*;
+pub use late_answer::write_late_answer;
 pub use partitions::*;
 pub use recovery::*;
 pub use reporting::*;

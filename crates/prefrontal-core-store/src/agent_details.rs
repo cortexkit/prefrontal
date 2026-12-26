@@ -2569,6 +2569,20 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// When a research request ended, or `None` while it runs or once it is no
+    /// longer on record.
+    pub fn sidekick_work_ended_at(&self, id: &str) -> Result<Option<i64>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT ended_at_ms FROM agent_sidekick_work WHERE request_id=?1",
+                [id],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })
+    }
+
     /// End the detail row of a resumed request, whose background item is settled
     /// already. If that item was cancelled, or its owner's session ended, before the
     /// answer came, the answer was dropped, and the detail row says so as well.

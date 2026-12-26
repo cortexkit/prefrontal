@@ -136,14 +136,16 @@ impl CampaignService {
 
         // Partition children never wake the original caller; only the parent notifies.
         if snapshot.consult.role == ConsultRole::PartitionChild {
-            let outcome = self.terminalize_partition_child(
-                ports.as_ref(),
-                snapshot,
-                terminal_phase,
-                reason,
-                &result,
-                now,
-            )?;
+            let outcome = self
+                .terminalize_partition_child(
+                    ports.as_ref(),
+                    snapshot,
+                    terminal_phase,
+                    reason,
+                    &result,
+                    now,
+                )
+                .await?;
             if matches!(outcome, ConsultCasOutcome::Applied { .. }) {
                 self.reclaim_consult_evidence_worktree(&snapshot.consult)
                     .await;
@@ -157,8 +159,14 @@ impl CampaignService {
         // The notify intent needs the path or write error before its transaction.
         // Stage the report and diagnostics privately so only the call whose phase
         // transition commits can replace the published files.
-        let staged_output =
-            stage_consult_output(&snapshot.consult, &result, terminal_phase, reason);
+        let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
+        let staged_output = stage_consult_output(
+            &folder.path,
+            &snapshot.consult,
+            &result,
+            terminal_phase,
+            reason,
+        );
         let (output_path, artifact_write_error) = match &staged_output {
             Ok(staged) => (Some(staged.output_path.clone()), None),
             Err(error) => (None, Some(error.clone())),
@@ -241,6 +249,7 @@ impl CampaignService {
             "resolve_prompt_context": true,
             "path": output_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
             "staged": staged_output.as_ref().ok().and_then(StagedConsultOutput::folder_name),
+            "report_bytes": staged_output.as_ref().ok().and_then(StagedConsultOutput::report_bytes),
             "artifact_write_error": artifact_write_error,
             "parts": [{ "type": "text", "text": wake_text }],
         });
@@ -276,12 +285,31 @@ impl CampaignService {
         if matches!(outcome, ConsultCasOutcome::Applied { .. }) {
             self.consult.evict_terminal(&snapshot.consult.consult_id);
             if let Ok(staged) = staged_output {
-                log_consult_output_error(&snapshot.consult.consult_id, staged.publish());
+                self.note_report_publication(
+                    ports.as_ref(),
+                    &snapshot.consult.consult_id,
+                    staged.publish(),
+                );
             }
             self.reclaim_consult_evidence_worktree(&snapshot.consult)
                 .await;
         }
         Ok(outcome)
+    }
+
+    /// Note the outcome of publishing a report whose notice is already stored. The
+    /// recovery puts one in place that couldn't be published.
+    pub(crate) fn note_report_publication(
+        &self,
+        ports: &dyn CampaignPorts,
+        consult_id: &str,
+        published: Result<PathBuf, String>,
+    ) {
+        if published.is_err() {
+            self.consult
+                .owe_report(consult_id, ports.recovery_clock().now_ms());
+        }
+        log_consult_output_error(consult_id, published);
     }
 
     /// The result an ended consult reports, from its stored rows. The report of a
@@ -1381,15 +1409,20 @@ pub fn render_unpublished_consult_result(result: &Value, write_error: Option<&st
 
 /// Where a consult's terminal report is published, without the warning
 /// `consult_output_directory` logs for a missing caller directory: readers ask
-/// often, and only the writer needs to report the fallback.
+/// often, and only the writer needs to report the fallback. A report is in
+/// private storage, too, if its folder couldn't be confirmed when it was written.
 pub fn published_consult_output_path(caller_directory: &str, consult_id: &str) -> PathBuf {
+    let name = format!("consult-{consult_id}.md");
     let caller = prefrontal_core::stored_path::resolve_stored_path(caller_directory);
-    let directory = if caller.is_dir() {
-        caller.join(".cortexkit/prefrontal/task-outputs")
+    let report = caller
+        .join(".cortexkit/prefrontal/task-outputs")
+        .join(&name);
+    let private = default_task_output_directory().join(name);
+    if !caller.is_dir() || (!report.is_file() && private.is_file()) {
+        private
     } else {
-        default_task_output_directory()
-    };
-    directory.join(format!("consult-{consult_id}.md"))
+        report
+    }
 }
 
 pub fn consult_output_directory(caller_directory: &str, consult_id: &str) -> PathBuf {
@@ -1543,14 +1576,13 @@ impl Drop for StagedConsultOutput {
 }
 
 impl StagedConsultOutput {
-    /// Create an empty private folder beside the consult's report.
-    pub(crate) fn create(consult: &ConsultRecord) -> Result<Self, String> {
+    /// Create an empty private folder in `output_directory`, beside the place of
+    /// the consult's report.
+    pub(crate) fn create(output_directory: &Path, consult: &ConsultRecord) -> Result<Self, String> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT_OUTPUT: AtomicU64 = AtomicU64::new(0);
 
-        let output_directory =
-            consult_output_directory(&consult.caller_directory, &consult.consult_id);
-        std::fs::create_dir_all(&output_directory)
+        std::fs::create_dir_all(output_directory)
             .map_err(|error| format!("create consult output directory: {error}"))?;
         let directory = loop {
             let nonce = NEXT_OUTPUT.fetch_add(1, Ordering::Relaxed);
@@ -1597,6 +1629,13 @@ impl StagedConsultOutput {
         })
     }
 
+    /// The length of the finished report.
+    pub(crate) fn report_bytes(&self) -> Option<u64> {
+        std::fs::metadata(self.staged_path())
+            .ok()
+            .map(|file| file.len())
+    }
+
     fn folder_name(&self) -> Option<String> {
         self.directory
             .file_name()
@@ -1630,12 +1669,13 @@ impl StagedConsultOutput {
 }
 
 pub fn stage_consult_output(
+    output_directory: &Path,
     consult: &ConsultRecord,
     result: &Value,
     terminal_phase: ConsultPhase,
     reason: &str,
 ) -> Result<StagedConsultOutput, String> {
-    let staged = StagedConsultOutput::create(consult)?;
+    let staged = StagedConsultOutput::create(output_directory, consult)?;
     write_consult_output_in(&staged.directory, consult, result, terminal_phase, reason)?;
     Ok(staged)
 }
@@ -1769,40 +1809,6 @@ pub fn write_consult_output_in(
     )
     .map_err(|error| format!("write consult output {}: {error}", path.display()))?;
     Ok(path)
-}
-
-pub fn append_late_verdict(
-    path: &Path,
-    attempt: &LlmAttemptRecord,
-    verdict: &Value,
-) -> Result<(), String> {
-    let translated = prefrontal_core::stored_path::resolve_stored_path(path);
-    let path = translated.as_path();
-    let mut body = std::fs::read_to_string(path)
-        .map_err(|error| format!("read consult output {}: {error}", path.display()))?;
-    if body.contains(&format!("attempt: {}", attempt.attempt_id)) {
-        return Ok(());
-    }
-    const LATE_VERDICTS_HEADING: &str = "## Late verdicts (arrived after the consult finished)";
-    if !body.contains(LATE_VERDICTS_HEADING)
-        && !body.contains("## Late verdicts (recovered after deadline)")
-    {
-        body.push_str(&format!("\n\n{LATE_VERDICTS_HEADING}\n"));
-    }
-    body.push_str(&format!(
-        "\n### {} (round {}, attempt: {})\n\n```json\n{}\n```\n",
-        attempt.subject_key,
-        attempt.round,
-        attempt.attempt_id,
-        serde_json::to_string_pretty(verdict).map_err(|error| error.to_string())?
-    ));
-    prefrontal_base::tracked_io::write(
-        prefrontal_core::write_ledger::Domain::Artifacts,
-        "",
-        path,
-        body,
-    )
-    .map_err(|error| format!("write consult output {}: {error}", path.display()))
 }
 
 pub fn render_consult_markdown(result: &Value) -> (String, Option<Value>) {

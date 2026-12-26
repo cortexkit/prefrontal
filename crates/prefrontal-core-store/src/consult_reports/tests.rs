@@ -2,18 +2,7 @@ use crate::work_graph_fixtures::spec_test::{SeedSpecCampaign, SpecCampaignFixtur
 use prefrontal_core::campaign::{CampaignPhase, CampaignStore, MutationOutcome, SpecFailureNotice};
 use serde_json::json;
 
-/// A campaign that fails and the notice that tells its owner are one change, so
-/// a program that stops right after it leaves nobody without the news.
-#[test]
-fn a_campaign_fails_together_with_its_owners_notice() {
-    let scratch = crate::ScratchDir::new("spec-failure-notice");
-    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
-        "spec-failure-notice",
-        scratch.join("store.db").to_string_lossy(),
-    ))
-    .unwrap();
-    store.register_inbox_test_heads_for_parents().unwrap();
-    let id = "ct_failed_with_notice";
+fn seed_campaign(store: &crate::AlfonsoCoreStore, id: &str) {
     store
         .seed_spec_campaign(
             &SpecCampaignFixture {
@@ -42,6 +31,21 @@ fn a_campaign_fails_together_with_its_owners_notice() {
             10,
         )
         .unwrap();
+}
+
+/// A campaign that fails and the notice that tells its owner are one change, so
+/// a program that stops right after it leaves nobody without the news.
+#[test]
+fn a_campaign_fails_together_with_its_owners_notice() {
+    let scratch = crate::ScratchDir::new("spec-failure-notice");
+    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+        "spec-failure-notice",
+        scratch.join("store.db").to_string_lossy(),
+    ))
+    .unwrap();
+    store.register_inbox_test_heads_for_parents().unwrap();
+    let id = "ct_failed_with_notice";
+    seed_campaign(&store, id);
     store
         .with_conn(|conn| {
             conn.execute(
@@ -60,6 +64,7 @@ fn a_campaign_fails_together_with_its_owners_notice() {
         payload: json!({
             "campaign_id": id,
             "path": report,
+            "report_bytes": 40,
             "parts": [{"type": "text", "text": "The campaign failed."}],
         }),
     };
@@ -88,10 +93,71 @@ fn a_campaign_fails_together_with_its_owners_notice() {
     assert_eq!(fail(3), MutationOutcome::Applied);
     assert_eq!(told(), [report]);
     let ended = store.ended_consult_reports_since(15).unwrap();
-    assert_eq!(ended.failed_specs, [id]);
+    assert_eq!(
+        ended.failed_specs,
+        [crate::FailedSpecReport {
+            campaign_id: id.into(),
+            path: Some(report.into()),
+            bytes: Some(40),
+        }]
+    );
     assert!(store
         .ended_consult_reports_since(21)
         .unwrap()
         .failed_specs
         .is_empty());
+}
+
+/// Notices written before `source_json` had the report's path carry it only in the
+/// payload they render from. An update can stop the program that wrote such a
+/// notice right before its report is in place.
+#[test]
+fn a_report_announced_by_an_older_version_is_found() {
+    use crate::inbox::{legacy_prompt_notice, CONSULT_COMPLETION, CONSULT_COMPLETION_TEMPLATE};
+
+    let scratch = crate::ScratchDir::new("older-report-notice");
+    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+        "older-report-notice",
+        scratch.join("store.db").to_string_lossy(),
+    ))
+    .unwrap();
+    store.register_inbox_test_heads_for_parents().unwrap();
+    let id = "ct_older_notice";
+    seed_campaign(&store, id);
+    let report = "/tmp/project/consult-ct_older_notice.md";
+    let post = |attempt: &str, payload: serde_json::Value| {
+        let notice = legacy_prompt_notice(
+            CONSULT_COMPLETION,
+            CONSULT_COMPLETION_TEMPLATE,
+            format!("{CONSULT_COMPLETION}:{id}:{attempt}"),
+            &payload.to_string(),
+            format!("the consult record {id}"),
+            json!({"consult_id": id, "attempt": attempt}),
+        );
+        let outcome = store
+            .inbox_insert_consult_notice(id, "parent", &notice, 20)
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            crate::inbox::CoreNoticeOutcome::Inserted { .. }
+        ));
+    };
+    post(
+        "waiting",
+        json!({"parts": [{"type": "text", "text": "The consult is waiting."}]}),
+    );
+    post(
+        "3",
+        json!({"path": report, "parts": [{"type": "text", "text": "The consult ended."}]}),
+    );
+
+    assert_eq!(
+        store.ended_consult_reports_since(15).unwrap().announced,
+        [crate::AnnouncedConsultReport {
+            consult_id: id.into(),
+            path: report.into(),
+            staged: None,
+            bytes: None,
+        }]
+    );
 }

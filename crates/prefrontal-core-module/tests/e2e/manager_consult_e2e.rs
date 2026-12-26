@@ -453,7 +453,7 @@ async fn athena_consult_op_wire_and_wake() {
 
 #[tokio::test]
 #[ignore = "real daemon e2e"]
-async fn late_member_verdict_recovery_appends_without_reopening_terminal_consult() {
+async fn late_member_verdict_recovery_saves_a_file_without_reopening_terminal_consult() {
     let (mut rig, llm) = start_consult_rig("late-verdict-recovery-e2e").await;
     let ack = rig.op("athena.consult", consult_params(&rig)).await;
     let consult_id = ack["consultId"].as_str().unwrap().to_string();
@@ -539,9 +539,20 @@ async fn late_member_verdict_recovery_appends_without_reopening_terminal_consult
         )
         .unwrap();
     assert_eq!(phase, "failed");
-    let output = std::fs::read_to_string(output_path).unwrap();
-    // Core now titles this section by when the verdicts arrived; files written under the
-    // older "recovered after deadline" heading are still recognised and not re-titled.
+    assert_eq!(
+        std::fs::read_to_string(&output_path).unwrap(),
+        "# Failed consult\n\n## Diagnostics\n"
+    );
+    let prefix = format!("consult-{consult_id}-late-");
+    let late = std::fs::read_dir(output_path.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(&prefix))
+        })
+        .expect("the late answer has a file of its own");
+    let output = std::fs::read_to_string(late).unwrap();
     assert!(output.contains("## Late verdicts (arrived after the consult finished)"));
     assert!(output.contains("The member completed after the deadline."));
 }

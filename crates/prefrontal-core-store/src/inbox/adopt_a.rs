@@ -809,6 +809,9 @@ fn consult_notice(consult_id: &str, attempt: &str, payload_json: &str) -> CoreNo
             source[field] = json!(value);
         }
     }
+    if let Some(bytes) = payload["report_bytes"].as_u64() {
+        source["report_bytes"] = json!(bytes);
+    }
     legacy_prompt_notice(
         CONSULT_COMPLETION,
         CONSULT_COMPLETION_TEMPLATE,

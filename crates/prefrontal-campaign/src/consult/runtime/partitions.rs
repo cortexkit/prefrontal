@@ -651,7 +651,7 @@ impl CampaignService {
         Ok(partition_review_shortfall(&parts))
     }
 
-    pub fn terminalize_partition_child(
+    pub async fn terminalize_partition_child(
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
@@ -675,10 +675,18 @@ impl CampaignService {
             .map_err(ManagerOpError::store)?;
         if matches!(outcome, ConsultCasOutcome::Applied { .. }) {
             self.consult.evict_terminal(&snapshot.consult.consult_id);
+            let folder = self.report_folder(ports, &snapshot.consult).await;
             // Children have no notify intent to carry an artifact failure to the caller.
             log_consult_output_error(
                 &snapshot.consult.consult_id,
-                write_consult_output(&snapshot.consult, result, terminal_phase, reason),
+                stage_consult_output(
+                    &folder.path,
+                    &snapshot.consult,
+                    result,
+                    terminal_phase,
+                    reason,
+                )
+                .and_then(StagedConsultOutput::publish),
             );
         }
         Ok(outcome)
@@ -704,18 +712,20 @@ impl CampaignService {
             };
             // Silent cancel: children never notify, and calling terminalize_consult here
             // would recurse through the parent-cancel cascade.
-            let _ = self.terminalize_partition_child(
-                ports,
-                &snapshot,
-                ConsultPhase::Failed,
-                "canceled",
-                &json!({
-                    "degraded": true,
-                    "terminal_reason": "canceled",
-                    "parent_canceled": true,
-                }),
-                now_ms(),
-            );
+            let _ = self
+                .terminalize_partition_child(
+                    ports,
+                    &snapshot,
+                    ConsultPhase::Failed,
+                    "canceled",
+                    &json!({
+                        "degraded": true,
+                        "terminal_reason": "canceled",
+                        "parent_canceled": true,
+                    }),
+                    now_ms(),
+                )
+                .await;
         }
     }
 }

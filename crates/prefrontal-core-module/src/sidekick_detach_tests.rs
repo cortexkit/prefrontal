@@ -935,7 +935,7 @@ fn checkout_writer_refuses_invalid_request_ids_and_symlinked_folders() {
     let dir = ScratchDir::new("sidekick-checkout-refusals");
     for bad in ["", "../escape", "has space", "a/b"] {
         assert!(
-            crate::sidekick_answers::save(dir.path(), false, bad, "answer").is_err(),
+            crate::sidekick_answers::save(dir.path(), None, bad, "answer").is_err(),
             "{bad}"
         );
     }
@@ -945,7 +945,7 @@ fn checkout_writer_refuses_invalid_request_ids_and_symlinked_folders() {
     {
         let outside = ScratchDir::new("sidekick-checkout-outside");
         std::os::unix::fs::symlink(outside.path(), dir.path().join(".cortexkit")).unwrap();
-        assert!(crate::sidekick_answers::save(dir.path(), false, "sk_test", "answer").is_err());
+        assert!(crate::sidekick_answers::save(dir.path(), None, "sk_test", "answer").is_err());
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 }
@@ -1299,7 +1299,7 @@ async fn an_oversized_answer_is_delivered_whole_if_the_checkout_write_fails() {
         &fixture.root.join("compatibility"),
         Some(&crate::sidekick_answers::Checkout {
             path: fixture.root.clone(),
-            prune: true,
+            prune: None,
         }),
     );
     assert_eq!(

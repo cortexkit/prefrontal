@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use super::placement::set_after_exchange_hook_for_test;
 use super::placement::{
     placeable, read_marker, reserved_on_windows, set_before_exchange_hook_for_test, STAGED_PREFIX,
 };
@@ -403,6 +405,64 @@ fn a_file_someone_adds_during_an_update_is_given_back() {
     assert!(own_file.is_file());
     assert!(computer.text().ends_with("Version 1.0.0\n"));
     assert!(computer.others().is_empty(), "no staged copy stays behind");
+}
+
+/// An edit can come right before the folders change places, and the installed name can be
+/// taken or gone before they change back. The person's files stay on the computer either way,
+/// and the refusal says where.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_changed_folder_that_cannot_be_given_back_is_kept_and_named() {
+    for moved_away in [true, false] {
+        let computer = Computer::new("skill-package-kept");
+        let old = computer.wanted(&computer.simple("1.0.0"));
+        let new = computer.wanted(&computer.simple("2.0.0"));
+        assert!(computer.pass(&[old]).is_empty());
+        let folder = computer.folder();
+        set_before_exchange_hook_for_test({
+            let first = folder.join("first.md");
+            move || fs::write(first, "first").unwrap()
+        });
+        set_after_exchange_hook_for_test({
+            let (folder, moved) = (folder.clone(), computer.scratch.join("moved"));
+            move || {
+                if moved_away {
+                    fs::rename(folder, moved).unwrap();
+                } else {
+                    fs::write(folder.join("second.md"), "second").unwrap();
+                }
+            }
+        });
+
+        let failures = computer.pass(std::slice::from_ref(&new));
+        assert_eq!(failures[PACKAGE].code, "skill_placement_conflict");
+        let others = computer.others();
+        assert_eq!(others.len(), 1, "{others:?}");
+        assert!(others[0].starts_with("kept-folder-check-"), "{others:?}");
+        let kept = computer.skills().join(&others[0]);
+        assert_eq!(
+            failures[PACKAGE].detail["kept"],
+            json!([kept.display().to_string()])
+        );
+        assert!(failures[PACKAGE]
+            .message
+            .contains(&kept.display().to_string()));
+        let changed = if moved_away {
+            kept.join("skill/first.md")
+        } else {
+            assert!(folder.join("first.md").is_file());
+            kept.join("skill/second.md")
+        };
+        assert!(changed.is_file());
+
+        // The clean-up of folders that a crash left behind passes over it.
+        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 60 * 60);
+        fs::File::open(&kept).unwrap().set_modified(old).unwrap();
+        computer.pass(&[new]);
+        assert!(changed.is_file());
+        let (skills, _) = crate::knowhow::scan_skill_directory(&computer.skills(), "shared");
+        assert!(skills.iter().all(|(skill, _)| skill.id == "folder-check"));
+    }
 }
 
 #[test]

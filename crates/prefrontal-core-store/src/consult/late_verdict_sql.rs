@@ -4,7 +4,7 @@ use rusqlite::Connection;
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
-// Match the partial index's attempt predicates. Recovery only validates and appends
+// Match the partial index's attempt predicates. Recovery only validates and saves
 // Athena verdicts, so require a terminal verdict consult within the recovery window.
 const ELIGIBLE: &str = "FROM llm_attempt a INDEXED BY idx_llm_attempt_late_verdict_eligible
     JOIN consult c ON c.consult_id=a.consult_id

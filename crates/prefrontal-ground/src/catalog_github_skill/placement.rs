@@ -1,7 +1,7 @@
 use super::package::{Marker, Wanted, PACKAGE_MARKER};
 use super::{
-    content_hash, digest, notice, Bundle, Entry, File, Sources, CONFLICT, FOLDER_UNUSABLE, MARKER,
-    REPLACED,
+    content_hash, digest, folders_kept, notice, Bundle, Entry, File, Sources, CONFLICT,
+    FOLDER_UNUSABLE, MARKER, REPLACED,
 };
 use crate::catalog_generation::CatalogRefusal;
 use serde::{Deserialize, Serialize};
@@ -386,14 +386,15 @@ impl Sources {
                 // A folder someone changed is theirs from now on, so only the
                 // record goes.
                 if self.still_placed(&target, &marker) {
-                    let _backup = move_owned(self, &target, aside(&skills)?, &marker)?;
+                    let previous = move_owned(self, &target, &marker)?;
+                    report_kept(previous.discard(self, &[&marker]));
                 }
-                fs::remove_file(&record)
+                fs::remove_file(&record).map_err(NotPlaced::from)
             })();
-            if result.is_err() {
+            if let Err(error) = result {
                 failures
                     .entry(marker.name().into())
-                    .or_insert_with(|| marker.refusal(CONFLICT));
+                    .or_insert_with(|| folders_kept(marker.refusal(CONFLICT), &error.kept));
             }
         }
         for error in failures.values() {
@@ -483,7 +484,7 @@ impl Sources {
             &bundle,
             &record,
         )
-        .map_err(|_| conflict())
+        .map_err(|error| folders_kept(conflict(), &error.kept))
     }
 }
 
@@ -498,10 +499,68 @@ fn staging(skills: &Path) -> io::Result<tempfile::TempDir> {
         .tempdir_in(skills)
 }
 
-fn aside(skills: &Path) -> io::Result<tempfile::TempDir> {
-    tempfile::Builder::new()
-        .prefix(".prefrontal-previous-")
-        .tempdir_in(skills)
+/// A folder beside the skills that no clean-up removes, not even after a crash.
+/// During an update it holds what is about to change places, because until that
+/// is checked it can be a folder someone has just edited. The skill lies one level
+/// down, so that discovery doesn't take it for another skill.
+struct Kept {
+    root: PathBuf,
+}
+
+const KEPT_PREFIX: &str = "kept-";
+
+impl Kept {
+    fn beside(target: &Path) -> io::Result<Self> {
+        let skills = target.parent().ok_or_else(invalid)?;
+        let folder = target.file_name().ok_or_else(invalid)?.to_string_lossy();
+        let root = tempfile::Builder::new()
+            .prefix(&format!("{KEPT_PREFIX}{folder}-"))
+            .tempdir_in(skills)?
+            .keep();
+        Ok(Self { root })
+    }
+
+    fn skill(&self) -> PathBuf {
+        self.root.join("skill")
+    }
+
+    /// Delete the folder if it is empty or holds an unchanged version of one of
+    /// `installed`. Anything else is someone's work: it stays, and its path is
+    /// returned.
+    fn discard(self, sources: &Sources, installed: &[&Marker]) -> Option<PathBuf> {
+        let skill = self.skill();
+        if fs::symlink_metadata(&skill).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        {
+            let _ = fs::remove_dir(&self.root);
+            return None;
+        }
+        if installed
+            .iter()
+            .any(|marker| sources.still_placed(&skill, marker))
+        {
+            let _ = fs::remove_dir_all(&self.root);
+            return None;
+        }
+        Some(self.root)
+    }
+}
+
+/// A skill didn't get its folder. `kept` are the folders that stay beside it.
+struct NotPlaced {
+    kept: Vec<PathBuf>,
+}
+
+impl From<io::Error> for NotPlaced {
+    fn from(_: io::Error) -> Self {
+        Self { kept: Vec::new() }
+    }
+}
+
+/// The skill has its new folder, and a late change to the old one was kept.
+fn report_kept(kept: Option<PathBuf>) {
+    if let Some(kept) = kept {
+        tracing::warn!(kept = %kept.display(), "a skill's old folder was changed during its update and is kept");
+    }
 }
 
 /// Remove what a process that ended while it placed a skill left behind.
@@ -535,36 +594,62 @@ fn install_bundle(
     existing: Option<&Marker>,
     bundle: &Bundle,
     record: &Path,
-) -> io::Result<()> {
+) -> Result<(), NotPlaced> {
     write_files(staged.path(), bundle)?;
-    let bytes = serde_json::to_vec(marker)?;
+    let bytes = serde_json::to_vec(marker).map_err(io::Error::from)?;
     fs::write(staged.path().join(marker.file_name()), &bytes)?;
     let mut receipt = tempfile::NamedTempFile::new_in(record.parent().ok_or_else(invalid)?)?;
     receipt.write_all(&bytes)?;
 
-    let swapped = match existing {
-        Some(old) => swap_owned(sources, staged.path(), target, old)?,
-        None => false,
-    };
-    if !swapped {
-        let skills = target.parent().ok_or_else(invalid)?;
-        let backup = existing
-            .map(|old| move_owned(sources, target, aside(skills)?, old))
-            .transpose()?;
-        if let Err(error) = rename_exclusive(staged.path(), target) {
-            if let Some(backup) = backup {
-                restore(target, backup);
-            }
-            return Err(error);
+    let new = Kept::beside(target)?;
+    let placed = fs::rename(staged.path(), new.skill())
+        .map_err(NotPlaced::from)
+        .and_then(|()| put_in_place(sources, &new, target, existing))
+        .and_then(|()| match receipt.persist(record) {
+            Ok(_) => Ok(()),
+            Err(error) => Err(error.error.into()),
+        });
+    let installed: Vec<_> = [marker].into_iter().chain(existing).collect();
+    let kept = new.discard(sources, &installed);
+    match placed {
+        Ok(()) => {
+            report_kept(kept);
+            Ok(())
+        }
+        Err(mut error) => {
+            error.kept.extend(kept);
+            Err(error)
         }
     }
-    receipt.persist(record)?;
+}
+
+/// Give the finished folder in `new` its name. Afterwards `new` holds the old
+/// folder if this system can exchange the two, and nothing otherwise.
+fn put_in_place(
+    sources: &Sources,
+    new: &Kept,
+    target: &Path,
+    existing: Option<&Marker>,
+) -> Result<(), NotPlaced> {
+    let Some(old) = existing else {
+        return Ok(rename_exclusive(&new.skill(), target)?);
+    };
+    if swap_owned(sources, &new.skill(), target, old)? {
+        return Ok(());
+    }
+    let previous = move_owned(sources, target, old)?;
+    if rename_exclusive(&new.skill(), target).is_err() {
+        return Err(restore(sources, target, previous, old));
+    }
+    report_kept(previous.discard(sources, &[old]));
     Ok(())
 }
 
 #[cfg(test)]
 thread_local! {
     static BEFORE_EXCHANGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    static AFTER_EXCHANGE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -582,6 +667,12 @@ fn run_before_exchange_hook_for_test() {
     }
 }
 
+/// The same right after the exchange, before the old folder is checked again.
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+pub(super) fn set_after_exchange_hook_for_test(hook: impl FnOnce() + 'static) {
+    AFTER_EXCHANGE.set(Some(Box::new(hook)));
+}
+
 /// Exchange the staged folder with the old one in a single step, so that a crash
 /// leaves one or the other. `false` when this system can't: the caller then moves
 /// the old folder aside first, and the next pass repairs a crash in between.
@@ -593,6 +684,10 @@ fn swap_owned(sources: &Sources, staged: &Path, target: &Path, old: &Marker) -> 
     run_before_exchange_hook_for_test();
     if exchange(staged, target).is_err() {
         return Ok(false);
+    }
+    #[cfg(test)]
+    if let Some(hook) = AFTER_EXCHANGE.take() {
+        hook();
     }
     if sources.still_placed(staged, old) {
         return Ok(true);
@@ -618,27 +713,27 @@ fn replace_damaged(content: &Path, staged: &Path, path: &Path) -> io::Result<()>
     }
 }
 
-fn move_owned(
-    sources: &Sources,
-    target: &Path,
-    backup: tempfile::TempDir,
-    marker: &Marker,
-) -> io::Result<tempfile::TempDir> {
+fn move_owned(sources: &Sources, target: &Path, marker: &Marker) -> Result<Kept, NotPlaced> {
     if read_marker(target).as_ref() != Some(marker) {
-        return Err(invalid());
+        return Err(invalid().into());
     }
-    fs::rename(target, backup.path().join("skill"))?;
-    if !sources.still_placed(&backup.path().join("skill"), marker) {
-        restore(target, backup);
-        return Err(invalid());
+    let previous = Kept::beside(target)?;
+    if let Err(error) = fs::rename(target, previous.skill()) {
+        previous.discard(sources, &[]);
+        return Err(error.into());
     }
-    Ok(backup)
+    if !sources.still_placed(&previous.skill(), marker) {
+        return Err(restore(sources, target, previous, marker));
+    }
+    Ok(previous)
 }
 
-fn restore(target: &Path, backup: tempfile::TempDir) {
-    if rename_exclusive(&backup.path().join("skill"), target).is_err() {
-        // A different folder appeared during the update. Preserve both copies.
-        let _ = backup.keep();
+/// Give the old folder its name back. If a different folder appeared there during
+/// the update, both stay.
+fn restore(sources: &Sources, target: &Path, previous: Kept, marker: &Marker) -> NotPlaced {
+    let _ = rename_exclusive(&previous.skill(), target);
+    NotPlaced {
+        kept: previous.discard(sources, &[marker]).into_iter().collect(),
     }
 }
 
