@@ -554,7 +554,7 @@
   {
     "path": "test-vectors/chat-deliver-v1/chat-deliver.json",
     "category": "account-id",
-    "sha256": "5138bf0fd24350d247fc8591fa3368404ef3fdb216d9dd9ad948b7f6c9f2f7c7",
+    "sha256": "e5e9d8402bd79db5c7c0b9bfb92233e8f46be9e64c74aa23f68cb2bd40cdf626",
     "reason": "chat.deliver samples: the sender's linked account id is the synthetic placeholder 01KYEXAMPLE."
   },
   {
