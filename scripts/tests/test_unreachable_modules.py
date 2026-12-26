@@ -189,6 +189,26 @@ class UnreachableModulesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("every declared module is reachable", result.stdout)
 
+    def test_a_test_only_field_hides_itself_but_not_the_fields_after_it(self) -> None:
+        feature = "prefrontal_core::feature::Feature"
+        for hidden, visible, reachable in [
+            ("std::collections::HashMap<u8, u8>", feature, True),
+            (f"std::collections::HashMap<u8, {feature}>", "u8", False),
+        ]:
+            with self.subTest(hidden=hidden):
+                result = self.run_gate(self.library_root_fixture(
+                    f"pub struct Store {{\n    #[cfg(test)]\n    pub hidden: {hidden},\n"
+                    f"    pub visible: {visible},\n}}\n"
+                    "pub fn run() {}\n"
+                ))
+                self.assertEqual(result.returncode == 0, reachable, result.stderr)
+        # The same in a struct value, where a `<` can be a comparison.
+        result = self.run_gate(self.library_root_fixture(
+            "pub fn run() {\n    let _ = Store {\n        #[cfg(test)]\n        hidden: a < b\n    };\n"
+            "    prefrontal_core::feature::run();\n}\n"
+        ))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_library_root_local_module_path_expressions_are_reachable(self) -> None:
         result = self.run_gate(
             {

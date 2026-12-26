@@ -87,6 +87,11 @@ TEST_SUPPORT_FEATURE_VALUE = re.compile(r'"(?:[A-Za-z0-9_-]+\??/)?test-support"'
 FILE_CFG_TEST_ATTRIBUTE = re.compile(
     rf"^\s*#!\s*\[\s*cfg\s*\(\s*{TEST_ONLY_CFG}\s*\)\s*\]", re.M
 )
+# A struct field or a field of a struct value, after its own attributes. Unlike an
+# item it ends at a comma, and other fields follow it.
+FIELD_START = re.compile(
+    r"\s*(?:#\s*\[[^]]*\]\s*)*(?:pub(?:\s*\([^)]*\))?\s+)?[a-z_][a-z0-9_]*\s*:(?!:)"
+)
 RAW_STRING_PREFIX = re.compile(r'(?:br|r)(?P<hashes>#{0,255})"')
 INCLUDE_CALL = re.compile(r"^\s*include!\s*\(")
 INCLUDE_PATH = re.compile(r'^\s*include!\s*\(\s*"([^"\\]+)"\s*\)\s*;')
@@ -238,15 +243,25 @@ def production_source(text: str) -> str:
         # and brackets too, so extra attributes and signatures stay attached.
         delimiters: list[str] = []
         end = match.end()
+        field = FIELD_START.match(code, end) is not None
         while end < len(code):
             char = code[end]
+            if field and char in ")]}":
+                # A `<` without its `>` was a comparison, not generic arguments.
+                while delimiters and delimiters[-1] == "<":
+                    delimiters.pop()
+            if field and not delimiters and char in ")]},":
+                break
             end += 1
-            if char in "([{":
+            if char in "([{" or (field and char == "<"):
                 delimiters.append(char)
+            elif char == ">" and delimiters and delimiters[-1] == "<":
+                if code[end - 2] != "-":
+                    delimiters.pop()
             elif char in ")]}":
                 if delimiters:
                     delimiters.pop()
-                if char == "}" and not delimiters:
+                if char == "}" and not delimiters and not field:
                     break
             elif char == ";" and not delimiters:
                 break
