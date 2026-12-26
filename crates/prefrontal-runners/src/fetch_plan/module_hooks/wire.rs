@@ -14,6 +14,9 @@ pub use cortexkit_role_step_transform_provider::grant::USER_GRANTS_FIELD as USER
 const HOOKS: &str = "hooks";
 /// The service says with it that it started the running program itself.
 const STARTED_BY_SERVICE: &str = "nonce_verified";
+/// The number of the service's own start that this program was matched to. It is also there
+/// for a module whose name the person's settings don't reserve, which has no other mark.
+const START: &str = "spawn";
 const FIRST_PARTY: &str = "first_party";
 
 /// Which of the groups that hooks can need a runner declares.
@@ -70,7 +73,11 @@ pub(in crate::fetch_plan) struct ServiceFacts {
 pub(in crate::fetch_plan) fn service_facts(entry: &Value) -> ServiceFacts {
     ServiceFacts {
         first_party: entry[FIRST_PARTY] == true,
-        started_by_service: entry[STARTED_BY_SERVICE].as_bool(),
+        started_by_service: if entry[START].is_u64() {
+            Some(true)
+        } else {
+            entry[STARTED_BY_SERVICE].as_bool()
+        },
     }
 }
 

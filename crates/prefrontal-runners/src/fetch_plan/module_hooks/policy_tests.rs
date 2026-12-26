@@ -95,6 +95,11 @@ async fn our_own_module_needs_the_service_s_mark_once_it_runs() {
     let own = |policy: &HookPolicy| matches!(policy.verdict("magic-context"), Verdict::Own);
     assert!(own(&with(None, memory("starting", false))));
     assert!(own(&with(None, memory("running", true))));
+    // Settings written by hand may not reserve its name. The service still says
+    // which of its own starts the program is.
+    let mut unreserved = memory("running", false);
+    unreserved["spawn"] = json!(3);
+    assert!(own(&with(None, unreserved)));
 
     let waiting = with(None, memory("running", false));
     assert!(matches!(
