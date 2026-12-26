@@ -2532,6 +2532,20 @@ macro_rules! session_notice_manager_tests {
                 assert!(rt.store.pending_tool_permission_notices().unwrap().is_empty());
             }
 
+            /// A card that a worker's program filed goes to the user directly, so a
+            /// late answer only tells the worker. A permission ask from such a run
+            /// belongs to the worker's head and stays refused.
+            #[tokio::test]
+            async fn a_late_answer_to_a_workers_program_reaches_the_worker() {
+                let (rt, _) = fixture();
+                run_scope(&rt, "worker-prog", prefrontal_core_store::run_scope::RunScopeOwner::Worker("bg_permission".into()), ("22222222222222222222222222222222", 3));
+                let mut notice = Notice::parse(late_answer("answered")).unwrap();
+                notice.asker = Some(crate::session_notice::SessionRef { scope_ref: "run:worker-prog".into(), scope_epoch: 1 });
+                rt.resolve_run_asker(&mut notice).unwrap();
+                let asker = notice.asker.unwrap();
+                assert_eq!((asker.scope_ref.as_str(), asker.scope_epoch), ("22222222222222222222222222222222", 3));
+            }
+
             /// Newer notices say in `asked` what the card asked, so that an agent with
             /// two open cards of one module can tell them apart.
             #[test]

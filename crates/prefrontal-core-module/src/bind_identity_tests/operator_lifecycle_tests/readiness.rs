@@ -41,7 +41,7 @@ async fn room_create_refuses_until_the_hub_is_ready_then_retries_the_same_reques
 }
 
 /// The refusal text the store gives every shared-room create while the hub is not serving.
-const HUB_NOT_READY: &str = "Rooms can't be created yet because this computer isn't connected to the shared rooms hub. Try again in a moment.";
+const HUB_NOT_READY: &str = "Rooms can't be created yet because this computer isn't connected to the shared rooms hub. Try again in a moment. If it stays like this, `ck hub status` shows what's missing.";
 
 /// App creates of a channel and of a meeting, sent before this computer's rooms hub is
 /// serving, recorded through the same admission and room dispatch as the other

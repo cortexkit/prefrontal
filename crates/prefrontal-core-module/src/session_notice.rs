@@ -444,11 +444,14 @@ impl ManagerRuntime {
             .ok_or_else(|| error("unknown_session", "core never held that run scope"))?;
         // A worker's program asks its parent head, and Cingulate routes run
         // scopes to the user, so a worker's run is refused rather than sent to
-        // the user in the head's place.
-        if !matches!(
-            run.owner(),
-            prefrontal_core_store::run_scope::RunScopeOwner::Head(_)
-        ) {
+        // the user in the head's place. A late answer to a card is different: it
+        // asks for nothing and only tells the worker how its own card ended.
+        if notice.purpose != "consent_answered"
+            && !matches!(
+                run.owner(),
+                prefrontal_core_store::run_scope::RunScopeOwner::Head(_)
+            )
+        {
             return Err(error(
                 "invalid_params",
                 "a worker's program run cannot ask the user; only a head's run can",

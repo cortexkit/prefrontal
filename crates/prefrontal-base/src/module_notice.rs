@@ -13,6 +13,7 @@ const SENDERS: &[(&str, &str)] = &[
     // Reports the operating system's own permission windows, which concern the
     // whole installation and not this module.
     ("reserved:cerebellum", "CortexKit"),
+    ("reserved:claustrum", "Credential Vault"),
     ("reserved:insula", "Usage Limits"),
 ];
 

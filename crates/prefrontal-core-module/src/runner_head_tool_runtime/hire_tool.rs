@@ -319,7 +319,11 @@ pub(crate) async fn execute(
             )
         }
         Input::Retire { agent_id, reason } => {
-            let context = format!("Agent id: {agent_id}.");
+            let context = format!(
+                "Retiring is permanent. The Fonso's chat is deleted, its work stops and its \
+                 questions close, so save what you still need from the chat first. Agent id: \
+                 {agent_id}."
+            );
             (
                 HireDecisionAction::Retire { agent_id },
                 reason,

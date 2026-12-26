@@ -4,7 +4,7 @@
     "detail": {
       "retry_after_ms": 1000
     },
-    "message": "Rooms can't be created yet because this computer isn't connected to the shared rooms hub. Try again in a moment. (retry_after_ms=1000)"
+    "message": "Rooms can't be created yet because this computer isn't connected to the shared rooms hub. Try again in a moment. If it stays like this, `ck hub status` shows what's missing. (retry_after_ms=1000)"
   },
   "request": {
     "method": "rooms.create",

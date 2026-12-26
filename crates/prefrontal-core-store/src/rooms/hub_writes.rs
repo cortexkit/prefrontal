@@ -98,7 +98,7 @@ impl AlfonsoCoreStore {
         if !self.room_hub_ready() {
             let mut error = room_error(
                 RoomStoreErrorCode::InvalidState,
-                "Rooms can't be created yet because this computer isn't connected to the shared rooms hub. Try again in a moment.",
+                "Rooms can't be created yet because this computer isn't connected to the shared rooms hub. Try again in a moment. If it stays like this, `ck hub status` shows what's missing.",
             );
             error.retry_after_ms = Some(1_000);
             return Err(sql_room_error(error));
