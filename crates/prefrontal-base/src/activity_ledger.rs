@@ -379,16 +379,6 @@ impl Activity {
         )
     }
 
-    pub fn package_approved(name: &str, version: &str) -> ActivityRecordRequest {
-        Self::new(
-            prefrontal_core::module_name!(".package_approved"),
-            format!("Package approved: {name} {version}"),
-            "package",
-            name,
-            json!({"version": version}),
-        )
-    }
-
     pub fn package_published(name: &str, version: i64) -> ActivityRecordRequest {
         Self::package_event("package_published", name, version, None)
     }
@@ -427,16 +417,6 @@ impl Activity {
             "package",
             name,
             details,
-        )
-    }
-
-    pub fn package_denied(name: &str, version: i64) -> ActivityRecordRequest {
-        Self::new(
-            prefrontal_core::module_name!(".package_denied"),
-            format!("Package denied: {name} {version}"),
-            "package",
-            name,
-            json!({"version": version}),
         )
     }
 
@@ -723,27 +703,6 @@ impl ActivityLedger {
                         }),
                     );
                 }
-                ApprovalActivity::PackageApproved {
-                    package,
-                    version,
-                    manifest_json,
-                } => {
-                    ledger.record(
-                        Activity::package_approved(&package, &version.to_string()),
-                        None,
-                    );
-                    for grant in package_grants(&package, version, &manifest_json) {
-                        ledger.record(
-                            Activity::grant_given(
-                                &flow_grant_id(&grant),
-                                "flow_package",
-                                &package,
-                                None,
-                            ),
-                            None,
-                        );
-                    }
-                }
                 ApprovalActivity::PackagePublished { package, version } => {
                     ledger.record(Activity::package_published(&package, version), None);
                 }
@@ -772,18 +731,6 @@ impl ActivityLedger {
                         Activity::package_installed(&package, version, Some(&agent_id)),
                         None,
                     );
-                }
-                ApprovalActivity::PackageDenied { package, version } => {
-                    ledger.record(Activity::package_denied(&package, version), None);
-                }
-                ApprovalActivity::PackageRevoked {
-                    package,
-                    version,
-                    manifest_json,
-                } => {
-                    for grant in package_grants(&package, version, &manifest_json) {
-                        ledger.record(Activity::grant_revoked(&flow_grant_id(&grant)), None);
-                    }
                 }
                 ApprovalActivity::GrantRevoked { id } => {
                     ledger.record(Activity::grant_revoked(&id), None)
@@ -859,34 +806,6 @@ impl ActivityLedger {
     pub fn dropped(&self) -> u64 {
         self.inner.dropped.load(Ordering::Relaxed)
     }
-}
-
-fn package_grants(
-    package: &str,
-    version: i64,
-    manifest_json: &str,
-) -> Vec<prefrontal_core_store::flow_install::FlowInstallGrant> {
-    use prefrontal_core_store::flow_install::FlowInstallCard;
-    let card = FlowInstallCard {
-        install_id: None,
-        flow_id: package.to_owned(),
-        version,
-        manifest_json: manifest_json.to_owned(),
-        code_hash: String::new(),
-        script: String::new(),
-        author: json!({"operator": true}),
-        placement: None,
-        warnings: Value::Null,
-        dry_run_summary: Value::Null,
-        token_usage: Value::Null,
-        dry_run_text: None,
-        flow_identity: None,
-        secrets: None,
-    };
-    serde_json::from_str(manifest_json)
-        .ok()
-        .and_then(|manifest| card.grants(&manifest).ok())
-        .unwrap_or_default()
 }
 
 fn drop_event(counter: &AtomicU64, reason: &str) {
@@ -1175,10 +1094,6 @@ mod tests {
                 r#"{"op":"activity.record","kind":"prefrontal-core.flow_removed","summary":"Flow removed: triage","subject":{"type":"flow","id":"triage"},"details":{"state":"removed","version":"1.2.0"}}"#,
             ),
             (
-                Activity::package_approved("triage", "1.2.0"),
-                r#"{"op":"activity.record","kind":"prefrontal-core.package_approved","summary":"Package approved: triage 1.2.0","subject":{"type":"package","id":"triage"},"details":{"version":"1.2.0"}}"#,
-            ),
-            (
                 Activity::package_published("triage", 1),
                 r#"{"op":"activity.record","kind":"prefrontal-core.package_published","summary":"Package published: triage 1","subject":{"type":"package","id":"triage"},"details":{"version":1}}"#,
             ),
@@ -1193,10 +1108,6 @@ mod tests {
             (
                 Activity::package_upgraded("triage", 2, 1, None),
                 r#"{"op":"activity.record","kind":"prefrontal-core.package_upgraded","summary":"Package upgraded: triage 2","subject":{"type":"package","id":"triage"},"details":{"previous_version":1,"version":2}}"#,
-            ),
-            (
-                Activity::package_denied("triage", 1),
-                r#"{"op":"activity.record","kind":"prefrontal-core.package_denied","summary":"Package denied: triage 1","subject":{"type":"package","id":"triage"},"details":{"version":1}}"#,
             ),
             (
                 Activity::grant_given("g1", "flow_install", "triage", None),
@@ -1526,8 +1437,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn package_authority_changes_record_approval_and_grants_once() {
-        use prefrontal_core_store::flow_package::PackageApprovalState;
+    async fn package_publication_is_recorded_once_per_inserted_version() {
         use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests};
         let scratch = prefrontal_test_support::ScratchDir::new("activity-package");
         let store = open_migrated_for_tests(&dev_descriptor(
@@ -1536,90 +1446,10 @@ mod tests {
         ))
         .unwrap();
         let ledger = ActivityLedger::default();
-        let sender = FakeSender::new(vec![Err(ActivityError::ConnectionClosed)]);
-        ledger.start(&[CAPABILITY.into()], sender.clone());
-        ledger.observe_store(&store);
-        let manifest =
-            json!({"id":"owner-triage","version":1,"purpose":"Triage","status":["$self"]})
-                .to_string();
-        store
-            .register_flow_package("owner-triage", 1, &"a".repeat(64), &manifest, 1)
-            .unwrap();
-        store
-            .register_flow_package("owner-triage", 1, &"a".repeat(64), &manifest, 1)
-            .unwrap();
-        tokio::task::yield_now().await;
-        assert_eq!(
-            sender.calls.lock().unwrap().len(),
-            1,
-            "one publication per inserted version"
-        );
-        store
-            .set_flow_package_approval("owner-triage", 1, PackageApprovalState::Approved, 2)
-            .unwrap();
-        store
-            .set_flow_package_approval("owner-triage", 1, PackageApprovalState::Approved, 3)
-            .unwrap();
-        assert_eq!(
-            store
-                .flow_package("owner-triage", 1)
-                .unwrap()
-                .unwrap()
-                .approval_state,
-            PackageApprovalState::Approved
-        );
-        tokio::task::yield_now().await;
-        assert_eq!(sender.calls.lock().unwrap().len(), 3);
-        let calls: Vec<Value> = sender
-            .calls
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|bytes| serde_json::from_slice(bytes).unwrap())
-            .collect();
-        assert_eq!(
-            calls[0]["kind"],
-            prefrontal_core::module_name!(".package_published")
-        );
-        assert_eq!(
-            calls[1]["kind"],
-            prefrontal_core::module_name!(".package_approved")
-        );
-        assert_eq!(
-            calls[2]["kind"],
-            prefrontal_core::module_name!(".grant_given")
-        );
-        assert_eq!(ledger.dropped(), 1);
-        store
-            .set_flow_package_approval("owner-triage", 1, PackageApprovalState::Revoked, 4)
-            .unwrap();
-        store
-            .set_flow_package_approval("owner-triage", 1, PackageApprovalState::Revoked, 5)
-            .unwrap();
-        tokio::task::yield_now().await;
-        assert_eq!(sender.calls.lock().unwrap().len(), 4);
-        let revoked: Value = serde_json::from_slice(&sender.calls.lock().unwrap()[3]).unwrap();
-        assert_eq!(
-            revoked["kind"],
-            prefrontal_core::module_name!(".grant_revoked")
-        );
-    }
-
-    #[tokio::test]
-    async fn package_publication_and_denial_are_recorded_after_distinct_commits() {
-        use prefrontal_core_store::flow_package::PackageApprovalState;
-        use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests};
-        let scratch = prefrontal_test_support::ScratchDir::new("activity-package-upgrade");
-        let store = open_migrated_for_tests(&dev_descriptor(
-            "activity-package-upgrade",
-            scratch.path().join("core.db").to_string_lossy(),
-        ))
-        .unwrap();
-        let ledger = ActivityLedger::default();
         let sender = FakeSender::new(vec![]);
         ledger.start(&[CAPABILITY.into()], sender.clone());
         ledger.observe_store(&store);
-        for version in [1, 2] {
+        for version in [1, 1, 2] {
             let manifest = json!({"id":"owner-triage","version":version,"purpose":"Triage","status":["$self"]}).to_string();
             store
                 .register_flow_package(
@@ -1631,12 +1461,6 @@ mod tests {
                 )
                 .unwrap();
         }
-        store
-            .set_flow_package_approval("owner-triage", 2, PackageApprovalState::Declined, 3)
-            .unwrap();
-        store
-            .set_flow_package_approval("owner-triage", 2, PackageApprovalState::Declined, 4)
-            .unwrap();
         tokio::task::yield_now().await;
         let calls: Vec<Value> = sender
             .calls
@@ -1645,18 +1469,13 @@ mod tests {
             .iter()
             .map(|bytes| serde_json::from_slice(bytes).unwrap())
             .collect();
-        assert_eq!(calls.len(), 3);
-        assert_eq!(
-            calls[0]["kind"],
-            prefrontal_core::module_name!(".package_published")
-        );
-        assert_eq!(
-            calls[1]["kind"],
-            prefrontal_core::module_name!(".package_published")
-        );
-        assert_eq!(
-            calls[2]["kind"],
-            prefrontal_core::module_name!(".package_denied")
-        );
+        assert_eq!(calls.len(), 2);
+        for (call, version) in calls.iter().zip([1, 2]) {
+            assert_eq!(
+                call["kind"],
+                prefrontal_core::module_name!(".package_published")
+            );
+            assert_eq!(call["details"]["version"], version);
+        }
     }
 }

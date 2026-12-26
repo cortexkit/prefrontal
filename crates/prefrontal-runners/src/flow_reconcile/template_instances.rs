@@ -47,7 +47,10 @@ impl FlowReconciler {
             match status.state.as_str() {
                 "pending" => {}
                 "active" | "held" => {
-                    check.settle(false, || approval_changed(self, &check.package, version))?;
+                    check.settle(false, || {
+                        self.note_changed_versions([(check.package.clone(), version)]);
+                        Ok::<_, ErrorBody>(())
+                    })?;
                 }
                 "declined" | "expired" | "revoked" | "unknown" => {
                     check.settle(true, || {

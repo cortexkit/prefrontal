@@ -123,12 +123,6 @@ impl ManagerRuntime {
 
     async fn override_catalog_flow(&self, change: CatalogFlowOverride) -> Result<Value, ErrorBody> {
         let checked = match change.value {
-            InstanceOverride::PinVersion(_) => {
-                return Err(ErrorBody::new(
-                    "pin_not_supported",
-                    "This automation comes from the Catalog, so it can't be pinned to a version for one Fonso. Nothing was changed.",
-                ));
-            }
             InstanceOverride::Disabled if change.mandatory => return Err(flow_mandatory()),
             InstanceOverride::Disabled => false,
             InstanceOverride::Clear => true,

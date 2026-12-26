@@ -127,9 +127,6 @@ fn persona_activation_removal_revokes_admitted_runs_before_reconciliation() {
         .commit_persona_activation(&persona_activation(AGENT, Some(2), 22))
         .unwrap();
     ensure(&store, &id, 2, false);
-    store
-        .set_flow_instance_override(&id, InstanceOverride::PinVersion(1), 23)
-        .unwrap();
     assert_authority(&store, &id, 1, Some(&hash1));
     assert_authority(&store, &id, 2, Some(&hash2));
     let before = store.flow_instance(&id).unwrap().unwrap();
@@ -331,8 +328,14 @@ fn only_approved_pins_replace_the_declared_effective_version() {
     let (id, hash1) = active(&store);
     let hash2 = register(&store, 2);
     approval(&store, 2, PackageApprovalState::Approved);
+    // Nothing sets a pin any more, but an older store can still hold one.
     store
-        .set_flow_instance_override(&id, InstanceOverride::PinVersion(2), 30)
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "UPDATE flow_instance SET pin_version=2 WHERE flow_id=?1",
+                [&id],
+            )
+        })
         .unwrap();
     assert_authority(&store, &id, 2, Some(&hash2));
     assert_authority(&store, &id, 1, Some(&hash1));

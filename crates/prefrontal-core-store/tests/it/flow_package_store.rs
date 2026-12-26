@@ -836,14 +836,6 @@ fn overrides_and_conflicts_cannot_ensure_or_keep_scope_authority() {
     let (_dir, store) = setup();
     register(&store, 1, &[]);
     let id = instance(&store);
-    assert!(store
-        .set_flow_instance_override(&id, InstanceOverride::PinVersion(9), 20)
-        .unwrap_err()
-        .to_string()
-        .contains("pin_version_not_approved"));
-    store
-        .set_flow_instance_override(&id, InstanceOverride::PinVersion(1), 20)
-        .unwrap();
     let g = ensure(&store, &id, 1);
     store
         .record_flow_instance_reply(&id, g, InstanceReply::Applied, 21)

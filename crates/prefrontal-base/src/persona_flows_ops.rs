@@ -111,23 +111,26 @@ pub fn flow_mandatory() -> ErrorBody {
     )
 }
 
+// TODO(ALF): the sentence below is a proposal.
+fn pin_not_supported() -> ErrorBody {
+    ErrorBody::new(
+        "pin_not_supported",
+        "An automation can't be pinned to a version for one Fonso. Nothing was changed.",
+    )
+}
+
 fn invalid(message: impl Into<String>) -> ErrorBody {
     ErrorBody::new("invalid_request", message)
 }
 
 fn store_error(error: CoreStoreError) -> ErrorBody {
-    // Store refusals originate inside the mutation transaction, including the
-    // approval recheck for a pin. Preserve those codes instead of turning a
-    // raced revocation into an infrastructure error.
+    // Store refusals originate inside the mutation transaction. Preserve their
+    // codes instead of turning them into an infrastructure error.
     let message = error.to_string();
-    let code = [
-        "pin_version_not_approved",
-        "flow_instance_unknown",
-        "package_unknown",
-    ]
-    .into_iter()
-    .find(|code| message.contains(code))
-    .unwrap_or("persona_flows_store_failed");
+    let code = ["flow_instance_unknown", "package_unknown"]
+        .into_iter()
+        .find(|code| message.contains(code))
+        .unwrap_or("persona_flows_store_failed");
     ErrorBody::new(code, message)
 }
 
@@ -232,7 +235,7 @@ impl OverrideRequest {
             ));
         }
         let value = match (request.pin_version, request.disabled, request.clear) {
-            (Some(version), None, None) if version > 0 => InstanceOverride::PinVersion(version),
+            (Some(version), None, None) if version > 0 => return Err(pin_not_supported()),
             (None, Some(true), None) => InstanceOverride::Disabled,
             (None, None, Some(true)) => InstanceOverride::Clear,
             _ => {
@@ -382,23 +385,20 @@ mod tests {
                 client,
                 Arc::new(crate::flow_reconcile::FixedFlowCatalog::basal_approvals()),
             );
-            for version in 1..=2 {
-                let root = scratch.join(format!(".cortexkit/flows/dark-wake/{version}"));
-                std::fs::create_dir_all(&root).unwrap();
-                std::fs::write(root.join("script.js"), "// package script bytes\n").unwrap();
-                let module = if version == 1 { "broca" } else { "cerebellum" };
-                std::fs::write(
-                    root.join("manifest.json"),
-                    json!({
-                        "format":1,"id":"dark-wake","version":version,
-                        "purpose":"Nudge this agent", "trigger":{"schedule":{"interval":"15m"}},
-                        "sinks":[{"agent":"$self","digest_max":"wake"}],"status":["$self"],
-                        "ops":[{"module":module,"op":"inspect"}]
-                    })
-                    .to_string(),
-                )
-                .unwrap();
-            }
+            let root = scratch.join(".cortexkit/flows/dark-wake/1");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("script.js"), "// package script bytes\n").unwrap();
+            std::fs::write(
+                root.join("manifest.json"),
+                json!({
+                    "format":1,"id":"dark-wake","version":1,
+                    "purpose":"Nudge this agent", "trigger":{"schedule":{"interval":"15m"}},
+                    "sinks":[{"agent":"$self","digest_max":"wake"}],"status":["$self"],
+                    "ops":[{"module":"broca","op":"inspect"}]
+                })
+                .to_string(),
+            )
+            .unwrap();
             Self {
                 store,
                 r,
@@ -568,23 +568,8 @@ mod tests {
             self.idle().await;
         }
 
-        fn approve(&self, version: i64) {
-            // Seed stored approval for the override's pin check.
-            self.store
-                .set_flow_package_approval(
-                    "dark-wake",
-                    version,
-                    PackageApprovalState::Approved,
-                    now(),
-                )
-                .unwrap();
-            flow_reconcile::approval_changed(&self.r, "dark-wake", version).unwrap();
-        }
-
         async fn installed(&self, agent: &str, version: i64) {
             self.flush(agent).await;
-            self.approve(version);
-            self.idle().await;
             assert_eq!(self.row(agent).confirmed_version, Some(version));
         }
 
@@ -876,16 +861,15 @@ mod tests {
                 now(),
             )
             .unwrap();
-        f.store
-            .set_flow_package_approval("bare-template", 1, PackageApprovalState::Approved, now())
-            .unwrap();
-        f.store
-            .set_flow_package_approval("dark-wake", 1, PackageApprovalState::Approved, now())
-            .unwrap();
         let dark_id = instance_flow_id("dark-wake", &a);
         let marker = f
             .store
-            .commit_flow_instance_marker(&dark_id, InstanceOp::Ensure { version: 1 }, now())
+            .commit_flow_instance_marker_with_owner(
+                &dark_id,
+                InstanceOp::Ensure { version: 1 },
+                now(),
+                true,
+            )
             .unwrap();
         f.store
             .record_flow_instance_reply(&dark_id, marker.generation, InstanceReply::Applied, now())
@@ -1008,55 +992,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn pin_requires_approval_and_disable_survives_flush_until_clear_reconciles_declared_version(
-    ) {
+    async fn a_pin_is_refused_and_disable_survives_flush_until_clear() {
         let f = Fixture::new();
         let a = f.agent("alpha", 1);
-        let b = f.agent("beta", 2);
         f.installed(&a, 1).await;
-        f.flush(&b).await;
-        for version in [2, 99] {
-            let before = f.row(&a);
-            assert_eq!(
-                f.override_as("alpha", &a, json!({"pin_version":version}))
-                    .unwrap_err()
-                    .code,
-                "pin_version_not_approved"
-            );
-            assert_eq!(f.row(&a), before);
-        }
-        f.approve(2);
-        f.idle().await;
-        let reply = f
-            .override_as("alpha", &a, json!({"pin_version":2}))
-            .unwrap();
-        assert_eq!(reply["flows"][0]["state"], "queued");
-        f.idle().await;
+        let before = f.row(&a);
         assert_eq!(
-            (
-                f.row(&a).declared_version,
-                f.row(&a).confirmed_version,
-                f.row(&a).pin_version
-            ),
-            (Some(1), Some(2), Some(2))
+            f.override_as("alpha", &a, json!({"pin_version":1}))
+                .unwrap_err()
+                .code,
+            "pin_not_supported"
         );
+        assert_eq!(f.row(&a), before);
         let list = || f.call(Some("alpha"), OP_LIST, json!({"agent":a})).unwrap();
-        assert_eq!(list()["flows"][0]["state"], "on");
-        assert_eq!(list()["flows"][0]["pinned_version"], 2);
-        assert_eq!(list()["flows"][0]["declared_version"], 1);
-        f.override_as("alpha", &a, json!({"clear":true})).unwrap();
-        f.idle().await;
-        assert_eq!(f.row(&a).confirmed_version, Some(1));
-        assert!(f.row(&a).pin_version.is_none());
-        f.override_as("alpha", &a, json!({"pin_version":2}))
-            .unwrap();
-        f.idle().await;
-        assert_eq!(f.row(&a).confirmed_version, Some(2));
         f.override_as("alpha", &a, json!({"disabled":true}))
             .unwrap();
         f.idle().await;
         assert!(f.row(&a).removed_at_ms.is_some());
-        assert!(f.row(&a).pin_version.is_none());
         assert_eq!(list()["flows"][0]["state"], "off");
         assert_eq!(list()["flows"][0]["off"], true);
         let calls = f.calls("flow.instance.ensure").len();
@@ -1065,25 +1017,10 @@ mod tests {
         f.override_as("alpha", &a, json!({"clear":true})).unwrap();
         f.idle().await;
         assert_eq!(f.row(&a).confirmed_version, Some(1));
-        assert!(f.row(&a).pin_version.is_none());
         assert!(!f.row(&a).disabled);
         assert_eq!(list()["flows"][0]["state"], "on");
         assert_eq!(list()["flows"][0]["off"], false);
         assert_eq!(f.calls("flow.instance.ensure").len(), calls + 1);
-        f.store
-            .set_flow_package_approval(
-                "dark-wake",
-                2,
-                prefrontal_core_store::flow_package::PackageApprovalState::Revoked,
-                now(),
-            )
-            .unwrap();
-        assert_eq!(
-            f.override_as("alpha", &a, json!({"pin_version":2}))
-                .unwrap_err()
-                .code,
-            "pin_version_not_approved"
-        );
     }
 
     #[tokio::test]

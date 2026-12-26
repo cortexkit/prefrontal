@@ -25,6 +25,7 @@ version and parameters match the declaration and the Fonso's current project.
 The array is empty if no such copy exists; template-only rows omit the member.
 The ids describe confirmed copies, not the current setup status, and never
 include copies the Fonso made separately.
+A `pin_version` override is refused with `pin_not_supported` for every flow.
 
 ## Catalog flows
 
@@ -38,8 +39,7 @@ come from the configured persona, also before its first plan is applied
   optional member `package_version` carries the version active on this computer
   as a string. It is missing while the package isn't installed here, and on
   every other row.
-- `pinned_version` is always null. A `pin_version` override is refused with
-  `pin_not_supported`.
+- `pinned_version` is always null.
 - `state` follows the person's choice and Automations' last answer. `off`: the
   flow isn't wanted, because the person turned it off or never turned on an
   optional one; `off` is true exactly then. `on`: the copy is confirmed.
@@ -80,7 +80,7 @@ with `flow_mandatory`. The reply's `flows` holds only the changed flow.
   of a Catalog flow. The list shows the copy's last confirmed state, so a flow
   turned on again shows `on` while its copy hasn't been removed yet.
 - `refused-catalog-mandatory-flow.json` and `refused-catalog-pin.json`: a
-  mandatory Catalog flow can't be turned off, and none can be pinned.
+  mandatory Catalog flow can't be turned off, and no flow can be pinned.
 - `refused-unknown-agent.json` and `refused-unknown-package.json`: the agent
   cannot be resolved, or the package has no per-agent instance to override
   (`flow_instance_unknown`).

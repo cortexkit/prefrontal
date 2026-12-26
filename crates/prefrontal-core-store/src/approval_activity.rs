@@ -45,11 +45,6 @@ pub enum ApprovalActivity {
         scope: (String, u64),
         spend: Vec<prefrontal_core::campaign::spend::SpendGroup>,
     },
-    PackageApproved {
-        package: String,
-        version: i64,
-        manifest_json: String,
-    },
     PackagePublished {
         package: String,
         version: i64,
@@ -64,15 +59,6 @@ pub enum ApprovalActivity {
         package: String,
         version: i64,
         agent_id: String,
-    },
-    PackageDenied {
-        package: String,
-        version: i64,
-    },
-    PackageRevoked {
-        package: String,
-        version: i64,
-        manifest_json: String,
     },
     GrantRevoked {
         id: String,

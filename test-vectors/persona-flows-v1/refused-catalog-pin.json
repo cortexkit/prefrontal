@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "pin_not_supported",
-    "message": "This automation comes from the Catalog, so it can't be pinned to a version for one Fonso. Nothing was changed."
+    "message": "An automation can't be pinned to a version for one Fonso. Nothing was changed."
   },
   "request": {
     "method": "persona.flows.override",

@@ -267,7 +267,10 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Changes scope authority immediately, without waiting for remote replies.
+    /// Automations approves packages, and nothing here records its answer. This
+    /// seeds the state that a store kept from before, which several reads still use.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn set_flow_package_approval(
         &self,
         package: &str,
@@ -275,67 +278,20 @@ impl AlfonsoCoreStore {
         state: PackageApprovalState,
         now: i64,
     ) -> Result<(), CoreStoreError> {
-        let previous = self.with_conn(|c| {
+        self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
-            let previous = lookup_in_connection(&tx, package, version)?;
-            set_approval_in_connection(&tx, package, version, state, now)?;
-            tx.commit_at(now)?;
-            Ok(previous)
-        })?;
-        if let Some(previous) = previous {
-            if previous.approval_state != state {
-                self.observe_package_authority(&previous, state);
+            if tx.execute("UPDATE flow_package SET approval_state=?3,approved_at_ms=CASE WHEN ?3='approved' THEN COALESCE(approved_at_ms,?4) ELSE approved_at_ms END WHERE package=?1 AND version=?2", params![package,version,state.as_str(),now])? != 1 { return Err(refusal("package_unknown")); }
+            let ids = {
+                let mut stmt = tx.prepare("SELECT DISTINCT flow_id FROM flow_instance_admitted_version WHERE package=?1 AND version=?2")?;
+                let ids = stmt
+                    .query_map(params![package, version], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                ids
+            };
+            for id in ids {
+                crate::flow_instance::refresh_scope_in_connection(&tx, &id, now)?;
             }
-        }
-        Ok(())
+            tx.commit_at(now)
+        })
     }
-
-    pub(crate) fn observe_package_authority(
-        &self,
-        previous: &FlowPackageRow,
-        state: PackageApprovalState,
-    ) {
-        use crate::approval_activity::ApprovalActivity;
-        if state == PackageApprovalState::Approved {
-            self.observe_approval(ApprovalActivity::PackageApproved {
-                package: previous.package.clone(),
-                version: previous.version,
-                manifest_json: previous.manifest_json.clone(),
-            });
-        } else if state == PackageApprovalState::Declined
-            && previous.approval_state == PackageApprovalState::Pending
-        {
-            self.observe_approval(ApprovalActivity::PackageDenied {
-                package: previous.package.clone(),
-                version: previous.version,
-            });
-        } else if previous.approval_state == PackageApprovalState::Approved {
-            self.observe_approval(ApprovalActivity::PackageRevoked {
-                package: previous.package.clone(),
-                version: previous.version,
-                manifest_json: previous.manifest_json.clone(),
-            });
-        }
-    }
-}
-
-pub fn set_approval_in_connection(
-    conn: &Connection,
-    package: &str,
-    version: i64,
-    state: PackageApprovalState,
-    now: i64,
-) -> rusqlite::Result<()> {
-    if conn.execute("UPDATE flow_package SET approval_state=?3,approved_at_ms=CASE WHEN ?3='approved' THEN COALESCE(approved_at_ms,?4) ELSE approved_at_ms END WHERE package=?1 AND version=?2", params![package,version,state.as_str(),now])? != 1 { return Err(refusal("package_unknown")); }
-    let ids = {
-        let mut stmt = conn.prepare("SELECT DISTINCT flow_id FROM flow_instance_admitted_version WHERE package=?1 AND version=?2")?;
-        let ids = stmt
-            .query_map(params![package, version], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        ids
-    };
-    for id in ids {
-        crate::flow_instance::refresh_scope_in_connection(conn, &id, now)?;
-    }
-    Ok(())
 }

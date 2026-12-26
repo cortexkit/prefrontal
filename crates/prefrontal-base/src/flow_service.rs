@@ -155,11 +155,7 @@ impl FlowService {
         }
         let changed = discover_approval_changes(&self.ctx.store, &self.flow_approval_states)
             .map_err(ManagerOpError::store)?;
-        for (package, version) in changed {
-            crate::flow_reconcile::approval_changed(reconciler, &package, version).map_err(
-                |error| ManagerOpError::store(format!("{}: {}", error.code, error.message)),
-            )?;
-        }
+        reconciler.note_changed_versions(changed);
         crate::flow_reconcile::sweep_after_approval_read(reconciler, now_ms(), revision)
             .await
             .map_err(store_error)

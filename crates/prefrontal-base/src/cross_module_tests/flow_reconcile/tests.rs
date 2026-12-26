@@ -1,7 +1,6 @@
 use crate::clock::now_ms;
 use crate::flow_reconcile::tests::{set_residence, sweep_templates_at, Fixture};
 use crate::flow_reconcile::*;
-use prefrontal_core_store::flow_instance::InstanceOverride;
 use prefrontal_core_store::flow_package::PackageApprovalState;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,12 +74,15 @@ async fn approval_trigger_reaches_declared_pinned_confirmed_and_admitted_agents(
         [&admitted_flow],
     )).unwrap();
     f.activate(&pinned, Some(2));
+    // Nothing sets a pin any more, but an older store can still hold one.
+    let pinned_flow = f.row(&pinned).flow_id;
     f.r.store
-        .set_flow_instance_override(
-            &f.row(&pinned).flow_id,
-            InstanceOverride::PinVersion(1),
-            now_ms(),
-        )
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE flow_instance SET pin_version=1 WHERE flow_id=?1",
+                [&pinned_flow],
+            )
+        })
         .unwrap();
     f.reconcile(&pinned).await;
     let confirmed = f.agent("confirmed", Some(1), true);

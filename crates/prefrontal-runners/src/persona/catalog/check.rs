@@ -554,7 +554,7 @@ mod tests {
     use prefrontal_core_store::agent_registry::{
         AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
     };
-    use prefrontal_core_store::flow_instance::{InstanceOp, InstanceOverride, InstanceReply};
+    use prefrontal_core_store::flow_instance::{InstanceOp, InstanceReply};
     use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
 
     struct Fixture {
@@ -636,7 +636,7 @@ mod tests {
                 )
                 .unwrap();
             if approved {
-                // These tests observe store state, not the separately tested card settlement.
+                // These tests observe the approval state that an older store kept.
                 self.store
                     .set_flow_package_approval(
                         "dark-wake",
@@ -857,9 +857,15 @@ mod tests {
         let other = fixture.agent("other");
         fixture.instance(&other, 4);
         let row = fixture.instance(&agent, 4);
+        // Nothing sets a pin any more, but an older store can still hold one.
         fixture
             .store
-            .set_flow_instance_override(&row.flow_id, InstanceOverride::PinVersion(5), 4)
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE flow_instance SET pin_version=5 WHERE flow_id=?1",
+                    [&row.flow_id],
+                )
+            })
             .unwrap();
         let marker = fixture
             .store

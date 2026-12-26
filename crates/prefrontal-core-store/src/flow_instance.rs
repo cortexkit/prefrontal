@@ -79,7 +79,6 @@ pub struct FlowInstanceRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceOverride {
     Clear,
-    PinVersion(i64),
     Disabled,
 }
 
@@ -579,6 +578,19 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// The flow id, agent and generation of every row that `generation_conflict`
+    /// parked, without the versions that `flow_instances` joins to each row.
+    pub fn parked_flow_instances(&self) -> Result<Vec<(String, String, i64)>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare_cached(
+                "SELECT flow_id,agent_id,generation FROM flow_instance
+                 WHERE last_error='generation_conflict' ORDER BY package,agent_id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect()
+        })
+    }
+
     pub fn set_flow_instance_override(
         &self,
         flow_id: &str,
@@ -591,18 +603,8 @@ impl AlfonsoCoreStore {
             if !can_apply_disable(row.as_ref()) {
                 return Err(refusal("flow_instance_unknown"));
             }
-            // Presence was just checked through the shared predicate.
-            let row = row.expect("can_apply_disable returned true, so a row is present");
-            let (pin,disabled) = match value {
-                InstanceOverride::Clear => (None,false),
-                InstanceOverride::Disabled => (None,true),
-                InstanceOverride::PinVersion(version) => {
-                    let approved: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM flow_package WHERE package=?1 AND version=?2 AND approval_state='approved')",params![row.package,version],|r| r.get(0))?;
-                    if !approved { return Err(refusal("pin_version_not_approved")); }
-                    (Some(version),false)
-                }
-            };
-            tx.execute("UPDATE flow_instance SET pin_version=?2,disabled=?3,updated_at_ms=?4 WHERE flow_id=?1",params![flow_id,pin,disabled,now])?;
+            let disabled = value == InstanceOverride::Disabled;
+            tx.execute("UPDATE flow_instance SET pin_version=NULL,disabled=?2,updated_at_ms=?3 WHERE flow_id=?1",params![flow_id,disabled,now])?;
             refresh_scope_in_connection(&tx,flow_id,now)?;
             tx.commit_at(now)
         })

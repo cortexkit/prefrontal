@@ -17,7 +17,7 @@ impl ManagerRuntime {
         }
     }
 
-    /// Stop the old connection's sender but keep counting committed approvals
+    /// Stop the old connection's sender but keep counting committed activities
     /// until the replacement connection starts its own sender.
     pub fn retire_activity_ledger_connection(&self) {
         self.core_ctx.activity.stop();
@@ -33,9 +33,7 @@ impl ManagerRuntime {
 mod tests {
     use super::*;
     use crate::activity_ledger::ActivityError;
-    use prefrontal_core_store::{
-        dev_descriptor, flow_package::PackageApprovalState, open_migrated_for_tests, ScratchDir,
-    };
+    use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
     use subc_client_rs::ActivityRecordRequest;
 
     struct UnexpectedSend;
@@ -43,27 +41,27 @@ mod tests {
     #[async_trait::async_trait]
     impl ActivitySender for UnexpectedSend {
         async fn send(&self, _: ActivityRecordRequest) -> Result<(), ActivityError> {
-            panic!("gap approvals must never reach the wire");
+            panic!("activities between connections must never reach the wire");
         }
     }
 
     #[tokio::test]
-    async fn an_approval_committed_between_connections_still_reaches_the_stopped_ledger() {
-        let scratch = ScratchDir::new("activity-ledger-approval-in-gap");
+    async fn a_package_published_between_connections_still_reaches_the_stopped_ledger() {
+        let scratch = ScratchDir::new("activity-ledger-package-in-gap");
         let path = scratch.path().join("store.db");
         let store = Arc::new(
             open_migrated_for_tests(&dev_descriptor(
-                "activity-ledger-approval",
+                "activity-ledger-package",
                 path.to_string_lossy(),
             ))
             .unwrap(),
         );
-        for version in [1, 2] {
+        let publish = |version: i64| {
             let manifest = format!(r#"{{"format":1,"id":"example--pack","version":{version}}}"#);
             store
                 .register_flow_package("example--pack", version, &"a".repeat(64), &manifest, 1)
                 .unwrap();
-        }
+        };
         let manager = ManagerRuntime::new_for_tests(
             Arc::clone(&store),
             scratch.path().join("conn.json"),
@@ -72,23 +70,11 @@ mod tests {
         );
         manager.start_activity_ledger(&[CAPABILITY.to_owned()], Arc::new(UnexpectedSend));
         manager.retire_activity_ledger_connection();
-        store
-            .set_flow_package_approval("example--pack", 1, PackageApprovalState::Approved, 2)
-            .unwrap();
-        assert_eq!(
-            store
-                .flow_package("example--pack", 1)
-                .unwrap()
-                .unwrap()
-                .approval_state,
-            PackageApprovalState::Approved
-        );
+        publish(1);
         assert_eq!(manager.core_ctx.activity.dropped(), 1);
 
         manager.stop_activity_ledger();
-        store
-            .set_flow_package_approval("example--pack", 2, PackageApprovalState::Approved, 3)
-            .unwrap();
+        publish(2);
         assert_eq!(
             manager.core_ctx.activity.dropped(),
             1,

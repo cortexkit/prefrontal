@@ -1221,8 +1221,14 @@ async fn version_bump_keeps_old_version_pending_and_disable_wins_over_approved_p
     assert_eq!(summary[0].reason.as_deref(), Some("pending"));
     f.approve(2);
     let id = f.row(&a).flow_id;
+    // Nothing sets a pin any more, but an older store can still hold one.
     f.r.store
-        .set_flow_instance_override(&id, InstanceOverride::PinVersion(1), now_ms())
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE flow_instance SET pin_version=1 WHERE flow_id=?1",
+                [&id],
+            )
+        })
         .unwrap();
     f.reconcile(&a).await;
     assert_eq!(f.calls("flow.instance.ensure").len(), 1);
@@ -1555,6 +1561,25 @@ async fn nonquiet_sweep_refreshes_the_health_projection_once() {
     assert_eq!(remaining[0].agent_id, late);
 }
 
+#[test]
+fn health_refreshes_that_wait_for_a_read_share_the_next_one() {
+    let f = Fixture::new();
+    let reads = || f.r.health_reads.load(Ordering::Relaxed);
+    let under_way = f.r.health_refresh.lock().unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..5 {
+            scope.spawn(|| f.r.refresh_health().unwrap());
+        }
+        while f.r.health_requests.load(Ordering::SeqCst) < 5 {
+            std::thread::yield_now();
+        }
+        drop(under_way);
+    });
+    assert_eq!(reads(), 1);
+    f.r.refresh_health().unwrap();
+    assert_eq!(reads(), 2, "a later change needs a read of its own");
+}
+
 #[tokio::test]
 async fn stale_generation_above_marker_drops_it_without_immediate_corrective_call() {
     let f = Fixture::new();
@@ -1791,6 +1816,52 @@ async fn steady_state_sweeps_do_not_write_and_second_is_skipped() {
             .load(std::sync::atomic::Ordering::SeqCst),
         1
     );
+}
+
+#[tokio::test]
+async fn a_sweep_goes_through_the_agents_once_for_all_changed_versions() {
+    let f = Fixture::new();
+    let mut agents = Vec::new();
+    for (name, version) in [("first", 1), ("second", 2), ("admitted", 3), ("other", 3)] {
+        let agent = f.agent(name, Some(version), true);
+        f.reconcile(&agent).await;
+        assert_eq!(f.row(&agent).confirmed_version, Some(version));
+        agents.push(agent);
+    }
+    // Only a run of the older version ties this agent to version 1.
+    let admitted_flow = f.row(&agents[2]).flow_id;
+    f.r.store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO flow_instance_admitted_version(flow_id,package,version)
+                 VALUES(?1,'dark-wake',1)",
+                [&admitted_flow],
+            )
+        })
+        .unwrap();
+    f.recover().await;
+    for agent in &agents {
+        f.r.agent_lock(agent).lock().await.retry_at = i64::MAX;
+    }
+    f.r.agent_passes.lock().unwrap().clear();
+    let previews = f.r.previews.load(Ordering::Relaxed);
+
+    f.r.note_changed_versions([("dark-wake".into(), 1), ("dark-wake".into(), 2)]);
+    f.recover().await;
+    let mut passes = f.r.agent_passes.lock().unwrap().clone();
+    passes.sort();
+    let mut expected = agents.clone();
+    expected.sort();
+    assert_eq!(passes, expected);
+    assert_eq!(f.r.previews.load(Ordering::Relaxed), previews);
+    // A pass that ran to its end clears the backoff; the changed versions do
+    // not reach the last agent, so its backoff still holds.
+    for (agent, retry_at) in agents.iter().zip([0, 0, 0, i64::MAX]) {
+        assert_eq!(f.r.agent_lock(agent).lock().await.retry_at, retry_at);
+    }
+
+    f.recover().await;
+    assert_eq!(f.r.agent_passes.lock().unwrap().len(), agents.len());
 }
 
 #[tokio::test]

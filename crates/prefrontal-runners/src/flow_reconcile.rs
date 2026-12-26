@@ -186,6 +186,9 @@ enum AgentPass {
     Direct,
     Recovery,
     Sweep,
+    /// Part of a sweep, for an agent whose package version changed. The change
+    /// can be what its last failure waited for, so it runs before its backoff ends.
+    ChangedVersion,
 }
 
 pub use crate::flow_approvals::FlowCatalogSource;
@@ -341,7 +344,9 @@ pub struct FlowReconciler {
     in_flight: Mutex<HashMap<(String, i64), bool>>,
     swe_head_removal_reply: tokio::sync::Notify,
     health: RwLock<Vec<ParkedInstance>>,
-    health_refresh: Mutex<()>,
+    health_requests: std::sync::atomic::AtomicU64,
+    /// How many of those requests the last read of the store covered.
+    health_refresh: Mutex<u64>,
     diagnostics: Mutex<FlowDiagnostics>,
     logged_quiet_recovery: AtomicBool,
     #[cfg(test)]
@@ -352,6 +357,13 @@ pub struct FlowReconciler {
         Mutex<Option<prefrontal_core_store::flow_instance::FlowRecoveryHighWaterMark>>,
     quiet_recovery_revision:
         Mutex<Option<prefrontal_core_store::flow_instance::FlowRecoveryRevision>>,
+    /// Package versions whose approval changed since the last sweep went through
+    /// the agents. They stay here until a sweep found the agents they reach.
+    changed_versions: Mutex<BTreeSet<(String, i64)>>,
+    #[cfg(test)]
+    previews: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    agent_passes: Mutex<Vec<String>>,
     pub recovery_scans_skipped: std::sync::atomic::AtomicU64,
     pub recovery_scans_run: std::sync::atomic::AtomicU64,
     /// Agents to reconcile again once their backoff ends, with the trigger to
@@ -462,6 +474,7 @@ impl FlowReconciler {
             in_flight: Mutex::new(HashMap::new()),
             swe_head_removal_reply: tokio::sync::Notify::new(),
             health: RwLock::new(Vec::new()),
+            health_requests: Default::default(),
             health_refresh: Mutex::default(),
             diagnostics: Mutex::default(),
             logged_quiet_recovery: AtomicBool::new(false),
@@ -471,6 +484,11 @@ impl FlowReconciler {
             health_reads: Default::default(),
             last_recovery_watermark: Mutex::new(None),
             quiet_recovery_revision: Mutex::new(None),
+            changed_versions: Mutex::default(),
+            #[cfg(test)]
+            previews: Default::default(),
+            #[cfg(test)]
+            agent_passes: Mutex::default(),
             recovery_scans_skipped: std::sync::atomic::AtomicU64::new(0),
             recovery_scans_run: std::sync::atomic::AtomicU64::new(0),
             retries: Mutex::new(HashMap::new()),
@@ -555,6 +573,12 @@ impl FlowReconciler {
         *self.quiet_recovery_revision.lock().unwrap() = None;
     }
 
+    /// Makes the next sweep reconcile every agent that one of these package
+    /// versions reaches, all of them in its one pass over the agents.
+    pub fn note_changed_versions(&self, versions: impl IntoIterator<Item = (String, i64)>) {
+        self.changed_versions.lock().unwrap().extend(versions);
+    }
+
     pub fn recovery_revision(
         &self,
     ) -> Result<Option<prefrontal_core_store::flow_instance::FlowRecoveryRevision>, ErrorBody> {
@@ -575,7 +599,10 @@ impl FlowReconciler {
     ) -> Result<bool, ErrorBody> {
         let unchanged =
             revision.is_some() && self.quiet_recovery_revision.lock().unwrap().as_ref() == revision;
-        Ok(unchanged && self.retries_due(now).is_empty() && !self.template_work_due(now)?)
+        Ok(unchanged
+            && self.changed_versions.lock().unwrap().is_empty()
+            && self.retries_due(now).is_empty()
+            && !self.template_work_due(now)?)
     }
 
     pub fn log_sweep_skip(&self) {
@@ -665,24 +692,30 @@ impl FlowReconciler {
     }
 
     fn refresh_health(&self) -> Result<(), ErrorBody> {
-        // A sweep and a reply can refresh concurrently. Serialize readers of
+        let request = self.health_requests.fetch_add(1, Ordering::SeqCst) + 1;
+        // A sweep and many replies can refresh concurrently. Serialize readers of
         // the store so an older projection cannot overwrite a newer snapshot.
-        let _refresh = self.health_refresh.lock().unwrap();
+        let mut covered = self.health_refresh.lock().unwrap();
+        if *covered >= request {
+            // While this caller waited, a read began that saw its change.
+            return Ok(());
+        }
+        let requests = self.health_requests.load(Ordering::SeqCst);
         #[cfg(test)]
         self.health_reads.fetch_add(1, Ordering::Relaxed);
         *self.health.write().unwrap() = self
             .store
-            .flow_instances(None)
+            .parked_flow_instances()
             .map_err(error)?
             .into_iter()
-            .filter(|r| r.last_error.as_deref() == Some("generation_conflict"))
-            .map(|r| ParkedInstance {
-                flow_id: r.flow_id,
-                agent_id: r.agent_id,
-                generation: r.generation,
+            .map(|(flow_id, agent_id, generation)| ParkedInstance {
+                flow_id,
+                agent_id,
+                generation,
                 reason: "generation_conflict".into(),
             })
             .collect();
+        *covered = requests;
         Ok(())
     }
 
@@ -799,6 +832,8 @@ impl FlowReconciler {
     /// No network or source reads here. The summary is a best-known projection
     /// of the committed revision; background resolution may refine its reason.
     fn queued_summary(&self, agent: &str) -> Result<Vec<QueuedFlow>, ErrorBody> {
+        #[cfg(test)]
+        self.previews.fetch_add(1, Ordering::Relaxed);
         let target = self.target(agent)?;
         let (mut references, embedded_base) = match &target {
             Some(t) => active_references_for_preview(&self.store, &t.target).map_err(error)?,
@@ -927,6 +962,8 @@ impl FlowReconciler {
         pass: AgentPass,
     ) -> BoxFuture<'a, Result<(), ErrorBody>> {
         Box::pin(async move {
+            #[cfg(test)]
+            self.agent_passes.lock().unwrap().push(agent.to_owned());
             if self.flow_provider_absent().await {
                 return Ok(());
             }
@@ -953,7 +990,7 @@ impl FlowReconciler {
                     return Err(error(e));
                 }
             }
-            if pass != AgentPass::Direct && now < work.retry_at {
+            if matches!(pass, AgentPass::Recovery | AgentPass::Sweep) && now < work.retry_at {
                 self.log_schedule(agent, "backoff", json!({"retry_at":work.retry_at}));
                 return Ok(());
             }
@@ -1000,7 +1037,7 @@ impl FlowReconciler {
                         // Outstanding instance calls set their own backoff after their replies arrive.
                         *work = AgentWork::default();
                     }
-                    if pass != AgentPass::Sweep {
+                    if matches!(pass, AgentPass::Direct | AgentPass::Recovery) {
                         let health = self.refresh_health();
                         self.log_error(
                             agent,
@@ -1509,8 +1546,14 @@ impl FlowReconciler {
         }
     }
 
-    fn recovery_agents(&self) -> Result<BTreeSet<String>, ErrorBody> {
+    /// The agents a sweep keeps track of, and the agents that one of the
+    /// `changed` package versions reaches.
+    fn recovery_agents(
+        &self,
+        changed: &BTreeSet<(String, i64)>,
+    ) -> Result<(BTreeSet<String>, BTreeSet<String>), ErrorBody> {
         let mut agents = BTreeSet::new();
+        let mut reached = BTreeSet::new();
         let mut unscheduled = Vec::new();
         for target in self
             .store
@@ -1525,9 +1568,16 @@ impl FlowReconciler {
                 "recovery_references",
                 references.as_ref().err(),
             );
-            if !references?.is_empty() {
+            let references = references?;
+            if !references.is_empty() {
                 if let Some(agent) = &target.agent_id {
                     agents.insert(agent.clone());
+                    if references
+                        .iter()
+                        .any(|r| changed.contains(&(r.package.clone(), r.version as i64)))
+                    {
+                        reached.insert(agent.clone());
+                    }
                 } else {
                     self.log_schedule(agent, "no_agent_target", json!({"target":target.target}));
                 }
@@ -1536,6 +1586,12 @@ impl FlowReconciler {
             }
         }
         for row in self.store.flow_instances(None).map_err(error)? {
+            if changed
+                .iter()
+                .any(|(package, version)| holds_version(&row, package, *version))
+            {
+                reached.insert(row.agent_id.clone());
+            }
             if row.removed_at_ms.is_none()
                 || row.confirmed_version.is_some()
                 || row.marker.is_some()
@@ -1553,8 +1609,18 @@ impl FlowReconciler {
                 );
             }
         }
-        Ok(agents)
+        Ok((agents, reached))
     }
+}
+
+/// Include declared, pinned, confirmed and admitted versions, not just today's
+/// persona references: revocation must reach an older still-running version.
+fn holds_version(row: &FlowInstanceRow, package: &str, version: i64) -> bool {
+    row.package == package
+        && (row.declared_version == Some(version)
+            || row.pin_version == Some(version)
+            || row.confirmed_version == Some(version)
+            || row.admitted_versions.contains(&version))
 }
 
 pub fn activation(
@@ -1593,8 +1659,8 @@ pub fn terminal_agent(
     reconciler.queue_agent(agent, PackageCardTrigger::Reconcile)
 }
 
-/// Include declared, pinned, confirmed and admitted versions, not just today's
-/// persona references: revocation must reach an older still-running version.
+/// Reconcile the agents of one package version right away, because Automations
+/// just reported its change. A sweep uses `note_changed_versions` instead.
 pub fn approval_changed(
     reconciler: &Arc<FlowReconciler>,
     package: &str,
@@ -1617,12 +1683,7 @@ pub fn approval_changed(
         }
     }
     for row in reconciler.store.flow_instances(None).map_err(error)? {
-        if row.package == package
-            && (row.declared_version == Some(version)
-                || row.pin_version == Some(version)
-                || row.confirmed_version == Some(version)
-                || row.admitted_versions.contains(&version))
-        {
+        if holds_version(&row, package, version) {
             agents.insert(row.agent_id);
         }
     }
@@ -1680,6 +1741,11 @@ async fn sweep_inner(
                 .recovery_scans_skipped
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             return Ok(());
+        }
+        let changed = reconciler.changed_versions.lock().unwrap().clone();
+        if !changed.is_empty() {
+            // Go through all agents, and again on the next sweep if one fails.
+            *reconciler.last_recovery_watermark.lock().unwrap() = None;
         }
         let retirement_failure = reconciler.reconcile_superseded_templates(now).await.err();
         step = "unconverged_count";
@@ -1746,13 +1812,23 @@ async fn sweep_inner(
             .store(false, Ordering::Relaxed);
         let mut failure = None;
         step = "recovery_agents";
-        let tracked = reconciler.recovery_agents()?;
-        for agent in &tracked {
+        let (tracked, reached) = reconciler.recovery_agents(&changed)?;
+        reconciler
+            .changed_versions
+            .lock()
+            .unwrap()
+            .retain(|version| !changed.contains(version));
+        for agent in tracked.union(&reached) {
             let trigger = reconciler
                 .retry_trigger(agent)
                 .unwrap_or(PackageCardTrigger::Reconcile);
+            let pass = if reached.contains(agent) {
+                AgentPass::ChangedVersion
+            } else {
+                AgentPass::Sweep
+            };
             let outcome = reconciler
-                .reconcile_agent_in_pass(agent, trigger, now, AgentPass::Sweep)
+                .reconcile_agent_in_pass(agent, trigger, now, pass)
                 .await;
             reconciler.log_error(
                 agent,
