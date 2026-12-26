@@ -33,9 +33,10 @@ pub(crate) async fn admissions(state: &CoreState, operations: &Value) -> Admissi
     }
     let mut links = Vec::new();
     for op in ops {
-        let items: &[Value] = match op["op"].as_str() {
+        let items: &[Value] = match prefrontal_core_store::board_op_name(op) {
             Some("lane") => op["lane"]["items"]
                 .as_array()
+                .or_else(|| op["items"].as_array())
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
             Some("add_item") => std::slice::from_ref(&op["item"]),

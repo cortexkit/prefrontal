@@ -622,7 +622,10 @@ pub(super) async fn execute_with_attestation(
             if let Some(ops) = request["ops"].as_array_mut() {
                 let mut used = std::collections::HashSet::new();
                 for (i, operation) in ops.iter_mut().enumerate() {
-                    if matches!(operation["op"].as_str(), Some("post" | "retire" | "item")) {
+                    if matches!(
+                        prefrontal_core_store::board_op_name(operation),
+                        Some("post" | "retire" | "item")
+                    ) {
                         let mut id = nonblank(&operation["sendId"])
                             .map(str::to_owned)
                             .unwrap_or_else(|| format!("{key}:board:{i}"));

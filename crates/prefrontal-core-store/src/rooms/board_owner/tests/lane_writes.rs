@@ -1840,21 +1840,42 @@ fn refusal_message(response: &Value) -> &str {
     response["refused"]["message"].as_str().unwrap()
 }
 
+/// An item's id is enough: it changes that item, whichever lane the op names, if any.
 #[test]
-fn item_op_naming_an_item_in_another_live_lane_names_that_lane() {
+fn item_op_with_an_items_id_finds_it_in_any_live_lane() {
     let store = boot();
     let (head, named, other, _) = three_lane_board(&store);
+    let id = item_id(&other, 0);
+    for (at, lane, state) in [
+        (2_000, Some(lane_id(&named)), "done"),
+        (2_100, Some("ln_0000000000000000"), "pending"),
+        (2_200, None, "active"),
+    ] {
+        let mut request = json!({"op":"item","item":id,"state":state,"reopen":true});
+        if let Some(lane) = lane {
+            request["lane"] = json!(lane);
+        }
+        applied(op(&store, &head, at, request));
+        let there = items(&store, "owner", lane_id(&other));
+        assert_eq!(json!(there[0].state), state);
+        let here = items(&store, "owner", lane_id(&named));
+        assert_eq!(
+            json!(here[0].state),
+            "active",
+            "the named lane stays as it is"
+        );
+    }
     let refused = op(
         &store,
         &head,
-        2_000,
-        json!({"op":"item","lane":lane_id(&named),"item":item_id(&other, 0),"state":"done"}),
+        2_300,
+        json!({"op":"item","item":"There","state":"done"}),
     );
     let message = refusal_message(&refused);
-    assert!(message.contains("has no item"), "{message}");
-    assert!(message.contains("\"Other\""), "{message}");
-    assert!(message.contains(lane_id(&other)), "{message}");
-    assert!(!message.contains("retired"), "{message}");
+    assert!(
+        message.contains("named by its text also needs its lane"),
+        "{message}"
+    );
 }
 
 #[test]

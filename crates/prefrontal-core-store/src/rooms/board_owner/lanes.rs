@@ -271,29 +271,7 @@ pub(super) fn patch(
             return Ok(outcome);
         }
     }
-    let lane = match lane_by_id(op, &patch.lane)? {
-        Some(lane) => lane,
-        None => match lane_by_title(op, &patch.lane)? {
-            Some(lane) => lane,
-            None => {
-                let refusal = no_lane_message(&patch.lane);
-                return Err(item_elsewhere(op, None, &patch.item, refusal)?);
-            }
-        },
-    };
-    let mut items = records::list_live_items(op.conn, op.agent, &lane.id)?;
-    let key = normalize_lane_item_text(&patch.item);
-    let Some(target) = items
-        .iter()
-        .position(|item| normalize_lane_item_text(&item.text) == key)
-        .or_else(|| items.iter().position(|item| item.id == patch.item))
-    else {
-        let refusal = format!(
-            "lane {:?} has no item {:?} (address an item by its id or exact text)",
-            lane.title, patch.item
-        );
-        return Err(item_elsewhere(op, Some(&lane), &patch.item, refusal)?);
-    };
+    let (lane, mut items, target) = find_item(op, &patch)?;
     let mut notes = BoardEtaNotes::default();
     let eta_note = board_eta_note_input(patch.eta_ms, &patch.eta);
     let eta = patch.eta.as_deref().map(str::to_owned);
@@ -324,47 +302,87 @@ pub(super) fn patch(
     }
 }
 
-/// Build the refusal for an item op whose lane doesn't hold the named item.
-/// The selector is looked up as an item id across the caller's whole board,
-/// retired lanes included, and the refusal says where that item is. Without
-/// this, a caller holding an id from an earlier reply had to try lane after
-/// lane, and nothing told it the item's lane had been retired. `lane` is the
-/// live lane the op named, or `None` when the op's lane matched no live lane;
-/// `refusal` is the message that would be sent without the lookup.
-fn item_elsewhere(
+/// The live item that an item op names, with its lane and the lane's items. An item's id
+/// names it on the whole board, so the lane counts only for an item named by its text: an
+/// agent that has the id often leaves the lane out, or names the one it looked at last.
+fn find_item(
     op: &WriteOp<'_>,
-    lane: Option<&Lane>,
+    patch: &LaneItemPatchInput,
+) -> rusqlite::Result<(Lane, Vec<Item>, usize)> {
+    let named = match &patch.lane {
+        Some(name) => lane_by_id(op, name)?
+            .map(|lane| Ok(Some(lane)))
+            .unwrap_or_else(|| lane_by_title(op, name))?,
+        None => None,
+    };
+    if let Some(lane) = &named {
+        let items = records::list_live_items(op.conn, op.agent, &lane.id)?;
+        let key = normalize_lane_item_text(&patch.item);
+        let target = items
+            .iter()
+            .position(|item| normalize_lane_item_text(&item.text) == key)
+            .or_else(|| items.iter().position(|item| item.id == patch.item));
+        if let Some(target) = target {
+            return Ok((lane.clone(), items, target));
+        }
+    }
+    let by_id = records::get_item(op.conn, op.agent, &patch.item)?;
+    if let Some(item) = &by_id {
+        if let Some(lane) = lane_by_id(op, &item.lane_id)? {
+            let items = records::list_live_items(op.conn, op.agent, &lane.id)?;
+            if let Some(target) = items.iter().position(|other| other.id == item.id) {
+                return Ok((lane, items, target));
+            }
+        }
+    }
+    let refusal = match (&patch.lane, &named) {
+        (_, Some(lane)) => format!(
+            "lane {:?} has no item {:?} (address an item by its id or exact text)",
+            lane.title, patch.item
+        ),
+        (Some(name), None) => no_lane_message(name),
+        (None, None) => format!(
+            "no item on your board has the id {:?}; an item named by its text also needs its lane (id or title)",
+            patch.item
+        ),
+    };
+    Err(item_gone(op, named.is_some(), &patch.item, by_id, refusal)?)
+}
+
+/// The refusal for an item op that names no live item. If the selector is the id of an
+/// item that was removed, or whose lane was retired, it says so: nothing else tells that
+/// to a caller with an id from an earlier reply. `refusal` is the message without that.
+fn item_gone(
+    op: &WriteOp<'_>,
+    lane_found: bool,
     selector: &str,
+    item: Option<Item>,
     refusal: String,
 ) -> rusqlite::Result<rusqlite::Error> {
     let refuse =
         |message: String| sql_room_error(room_error(RoomStoreErrorCode::UnknownBlock, message));
-    let found = records::get_item(op.conn, op.agent, selector)?;
-    let Some(item) = found else {
+    let Some(item) = item else {
         // An unknown lane stays the main fault when the item isn't found either.
-        return Ok(match lane {
-            Some(_) => refuse(format!(
+        return Ok(refuse(if lane_found {
+            format!(
                 "{refusal}; no lane on your board, retired lanes included, holds an item with id {selector:?}"
-            )),
-            None => refuse(refusal),
-        });
+            )
+        } else {
+            refusal
+        }));
     };
-    let home = records::get_lane(op.conn, op.agent, &item.lane_id)?;
-    let Some(home) = home else {
+    let Some(home) = records::get_lane(op.conn, op.agent, &item.lane_id)? else {
         return Ok(refuse(refusal));
     };
-    if home.retired_at.is_some() || item.retired_at.is_some() {
+    if home.retired_at.is_none() {
         return Ok(refuse(format!(
-            "{refusal}; item {:?} ({:?}) is in retired lane {:?} ({}), which can't be changed. To keep tracking it, add it to a live lane with an add_item op",
+            "{refusal}; item {:?} ({:?}) was removed from lane {:?} ({}). To track it again, add it with an add_item op",
             item.id, item.text, home.title, home.id
         )));
     }
-    if lane.is_some_and(|lane| lane.id == home.id) {
-        return Ok(refuse(refusal));
-    }
     Ok(refuse(format!(
-        "{refusal}; item {:?} ({:?}) is in lane {:?} ({}), so send the item op with lane {:?}",
-        item.id, item.text, home.title, home.id, home.id
+        "{refusal}; item {:?} ({:?}) is in retired lane {:?} ({}), which can't be changed. To keep tracking it, add it to a live lane with an add_item op",
+        item.id, item.text, home.title, home.id
     )))
 }
 

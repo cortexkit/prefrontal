@@ -323,7 +323,7 @@ impl AlfonsoCoreStore {
             let cap_note = board_eta_cap_note(now.saturating_add(BOARD_ITEM_ETA_MAX_AHEAD_MS));
             let mut cap_reported = false;
             for (index, raw) in input.ops.iter().enumerate() {
-                let name = raw.get("op").and_then(Value::as_str).unwrap_or("unknown");
+                let name = super::board_op_name(raw).unwrap_or("unknown");
                 let result = savepoint(&tx, || {
                     if name != "decline" && agent.is_none() {
                         refuse_released_head(&tx, owner)?;

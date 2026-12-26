@@ -291,9 +291,9 @@ pub use effects::{
     UNDELIVERED_WAKE_PREDICATE, WORKER_STALL_OBSOLETE_REASON,
 };
 pub use rooms::{
-    canonical_room_mention_name, check_board_update_counts, lane_item_id, normalize_lane_item_text,
-    FlowBoardOperation, FlowBoardWait, BOARD_ITEM_FOLLOW_UP_CAP, BOARD_LANE_CAP,
-    BOARD_LANE_ITEM_CAP, BOARD_LANE_ITEM_TEXT_CAP, BOARD_LANE_LIVE_BLOCKS_SQL,
+    board_op_name, canonical_room_mention_name, check_board_update_counts, lane_item_id,
+    normalize_lane_item_text, FlowBoardOperation, FlowBoardWait, BOARD_ITEM_FOLLOW_UP_CAP,
+    BOARD_LANE_CAP, BOARD_LANE_ITEM_CAP, BOARD_LANE_ITEM_TEXT_CAP, BOARD_LANE_LIVE_BLOCKS_SQL,
     BOARD_LANE_STATUS_CAP, BOARD_LANE_TITLE_CAP, BOARD_LIVE_BLOCKS_SQL,
     BOARD_STATUS_TEXT_MAX_CHARS, FLEET_BOARD_STATUSES_SQL, ROOM_HEAD_SEQ_SQL,
 };

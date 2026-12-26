@@ -54,7 +54,7 @@ mod flow_refusals;
 mod lane_ref;
 use board_receipts::stored_request_fingerprint;
 mod board_update_input;
-pub use board_update_input::check_board_update_counts;
+pub use board_update_input::{board_op_name, check_board_update_counts};
 use board_update_input::{
     decode_board_update_operation, strip_board_item_output_fields, validate_lane_input,
     LaneItemAddInput, LaneItemPatchInput, LaneReplaceInput,
@@ -3798,7 +3798,7 @@ const BOARD_RETIRE_LANE_OP_EXAMPLE: &str =
 /// wait ages. Item address is the module-minted id (from the text) or the exact
 /// text. A whole-lane replace was the only edit before this, and agents answered
 /// its cost by collapsing eight finished items into one line, losing the record.
-const BOARD_ITEM_OP_EXAMPLE: &str = r#"{"op":"item","lane":"Open threads","item":"Ship change","state":"done"} or {"op":"item","lane":"ln_0123abcd","item":"0123abcd","state":"blocked","wait":{"ref":"ask:ask_0123abcd"}}"#;
+const BOARD_ITEM_OP_EXAMPLE: &str = r#"{"op":"item","lane":"Open threads","item":"Ship change","state":"done"} or {"op":"item","item":"it_0123abcd","state":"blocked","wait":{"ref":"ask:ask_0123abcd"}}"#;
 
 fn board_human_identity(owner: &RoomIdentity) -> RoomIdentity {
     RoomIdentity::new(BOARD_HUMAN_HARNESS, owner.session_id.clone())

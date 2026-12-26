@@ -21,6 +21,18 @@ const BOARD_ITEM_OUTPUT_FIELDS: &[&str] = &[
     "eta_source",
     "eta_pushback_count",
 ];
+const BOARD_LANE_FIELDS: &[&str] = &["id", "title", "status", "items", "attach", "drop"];
+const BOARD_LANE_ITEM_FIELDS: &[&str] = &[
+    "id",
+    "text",
+    "state",
+    "reopen",
+    "wait",
+    "eta_ms",
+    "eta",
+    "follow_up",
+    "note_ref",
+];
 const BOARD_WAIT_OUTPUT_FIELDS: &[&str] = &[
     "on",
     "since_ms",
@@ -102,8 +114,9 @@ fn move_wait_eta_to_item(item: &mut Value) {
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct LaneItemPatchInput {
-    /// Lane id or exact title.
-    pub(super) lane: String,
+    /// Lane id or exact title. An item named by its id needs none.
+    #[serde(default)]
+    pub(super) lane: Option<String>,
     /// Item id or exact text.
     pub(super) item: String,
     #[serde(default, deserialize_with = "deserialize_present")]
@@ -294,6 +307,29 @@ pub(super) fn validate_lane_item_text(text: &str) -> rusqlite::Result<()> {
 /// for long. The per-lane item cap (25) is checked per op later, where an over-cap
 /// lane is refused on its own and the other ops still apply; this bound sits far
 /// above it so only oversized calls fail as a whole.
+/// The operation of a batch entry: the one it names, or, if it names none, the only one
+/// that its fields can mean. An operation that takes something away is never guessed.
+pub fn board_op_name(op: &Value) -> Option<&str> {
+    op["op"]
+        .as_str()
+        .filter(|name| !name.trim().is_empty())
+        .or_else(|| {
+            if op["lane"].is_object() {
+                Some("lane")
+            } else if op["item"].is_object() {
+                Some("add_item")
+            } else if op["item"].is_string() {
+                Some("item")
+            } else if op["blockId"].is_string() && op["props"].is_object() {
+                Some("post")
+            } else {
+                None
+            }
+        })
+}
+
+const BOARD_OPS: &str = r#"use "lane" to create or replace a lane, "add_item" to add an item, "item" to change one, "post" for your status, "retire_lane" to close a lane, "retire" to remove a status block, or "decline" to refuse a wait on you"#;
+
 pub fn check_board_update_counts(ops: &[Value]) -> Result<(), RoomStoreError> {
     const MAX_OPS: usize = 64;
     const MAX_LANE_ITEMS: usize = 200;
@@ -304,9 +340,10 @@ pub fn check_board_update_counts(ops: &[Value]) -> Result<(), RoomStoreError> {
         ));
     }
     if ops.iter().any(|op| {
-        op.get("op").and_then(Value::as_str) == Some("lane")
+        board_op_name(op) == Some("lane")
             && op
                 .pointer("/lane/items")
+                .or_else(|| op.get("items"))
                 .and_then(Value::as_array)
                 .is_some_and(|items| items.len() > MAX_LANE_ITEMS)
     }) {
@@ -318,39 +355,95 @@ pub fn check_board_update_counts(ops: &[Value]) -> Result<(), RoomStoreError> {
     Ok(())
 }
 
-fn lane_value(index: usize, object: &Map<String, Value>) -> rusqlite::Result<Value> {
-    if let Some(field) = object
-        .keys()
-        .find(|key| !matches!(key.as_str(), "op" | "lane"))
-    {
-        return sql_bail(RoomStoreErrorCode::InvalidRequest, format!("op {index} (lane) has unknown field {field:?}; expected shape: {BOARD_LANE_OP_EXAMPLE}"));
-    }
-    let lane_object = object.get("lane").and_then(Value::as_object);
-    let missing = if let Some(lane) = lane_object {
-        ["title", "status"]
-            .into_iter()
-            .filter(|field| !lane.contains_key(*field))
-            .collect::<Vec<_>>()
-    } else {
-        vec!["lane"]
-    };
-    if !missing.is_empty() {
+/// A lane op's lane, ready to decode. Fields that agents write beside `lane` instead of
+/// inside it are moved there, because they can mean nothing else. The refusal names every
+/// wrong or missing field at once, so that one more call is enough. `keeps_by_id` says
+/// whether an item sent with its id may leave out what stays as it is.
+fn lane_value(
+    index: usize,
+    object: &Map<String, Value>,
+    keeps_by_id: bool,
+) -> rusqlite::Result<Value> {
+    let mut lane = object.get("lane").cloned().unwrap_or_default();
+    if !lane.is_object() {
         return sql_bail(
             RoomStoreErrorCode::InvalidRequest,
-            format!(
-                "op {index} (lane) is missing field(s) {}; expected shape: {BOARD_LANE_OP_EXAMPLE}",
-                missing.join(", ")
-            ),
+            format!("op {index} (lane) needs lane as an object; expected shape: {BOARD_LANE_OP_EXAMPLE}"),
         );
     }
-    let mut lane = object["lane"].clone();
-    strip_board_output_fields(&mut lane, BOARD_LANE_OUTPUT_FIELDS);
+    let mut problems = Vec::new();
+    for (field, value) in object {
+        if matches!(field.as_str(), "op" | "lane") {
+            continue;
+        }
+        match lane.as_object_mut() {
+            Some(lane) if BOARD_LANE_FIELDS.contains(&field.as_str()) => {
+                lane.entry(field.as_str()).or_insert_with(|| value.clone());
+            }
+            _ => problems.push(format!("the op has unknown field {field:?}")),
+        }
+    }
     if let Some(items) = lane.get_mut("items").and_then(Value::as_array_mut) {
         for item in items {
             strip_board_item_decorations(item);
         }
     }
+    strip_board_output_fields(&mut lane, BOARD_LANE_OUTPUT_FIELDS);
+    fields_problems(
+        "lane",
+        &lane,
+        BOARD_LANE_FIELDS,
+        &["title", "status"],
+        &mut problems,
+    );
+    for (position, item) in lane["items"].as_array().into_iter().flatten().enumerate() {
+        let needed: &[&str] = if keeps_by_id && item["id"].is_string() {
+            &[]
+        } else {
+            &["text", "state"]
+        };
+        let name = format!("items[{position}]");
+        fields_problems(&name, item, BOARD_LANE_ITEM_FIELDS, needed, &mut problems);
+    }
+    if !problems.is_empty() {
+        return sql_bail(
+            RoomStoreErrorCode::InvalidRequest,
+            format!(
+                "op {index} (lane) can't be read: {}; an item's state is pending, active, blocked or done; expected shape: {BOARD_LANE_OP_EXAMPLE}",
+                problems.join("; ")
+            ),
+        );
+    }
     Ok(lane)
+}
+
+/// Note the fields that `value` has but shouldn't, and those that it lacks.
+fn fields_problems(
+    name: &str,
+    value: &Value,
+    known: &[&str],
+    needed: &[&str],
+    problems: &mut Vec<String>,
+) {
+    let Some(object) = value.as_object() else {
+        problems.push(format!("{name} must be an object"));
+        return;
+    };
+    let unknown: Vec<&str> = object
+        .keys()
+        .map(String::as_str)
+        .filter(|field| !known.contains(field))
+        .collect();
+    let missing: Vec<&str> = needed
+        .iter()
+        .copied()
+        .filter(|field| !object.contains_key(*field))
+        .collect();
+    for (what, fields) in [("has unknown", unknown), ("is missing", missing)] {
+        if !fields.is_empty() {
+            problems.push(format!("{name} {what} field(s) {}", fields.join(", ")));
+        }
+    }
 }
 
 fn decode_lane_value<I: serde::de::DeserializeOwned>(
@@ -373,7 +466,11 @@ pub(super) fn decode_tool_lane(
 ) -> rusqlite::Result<LaneReplaceInput<ToolLaneItemInput>> {
     decode_lane_value(
         index,
-        lane_value(index, raw.as_object().expect("op field is present"))?,
+        lane_value(
+            index,
+            raw.as_object().expect("a named op is an object"),
+            true,
+        )?,
     )
 }
 
@@ -387,16 +484,20 @@ pub(super) fn decode_board_update_operation(
             format!("op {index} must be an object"),
         ))
     })?;
-    let operation = object
-        .get("op")
-        .and_then(serde_json::Value::as_str)
-        .filter(|value| !value.trim().is_empty())
-        .ok_or_else(|| {
-            sql_room_error(room_error(
-                RoomStoreErrorCode::InvalidRequest,
-                format!("op {index} is missing field op; expected shape: {BOARD_POST_OP_EXAMPLE}"),
-            ))
-        })?;
+    let Some(operation) = board_op_name(raw) else {
+        let is_post = ["post", "props", "blockId"]
+            .iter()
+            .any(|field| object.contains_key(*field));
+        let example = if is_post {
+            BOARD_POST_OP_EXAMPLE
+        } else {
+            BOARD_LANE_OP_EXAMPLE
+        };
+        return sql_bail(
+            RoomStoreErrorCode::InvalidRequest,
+            format!("op {index} is missing field op: {BOARD_OPS}; expected shape: {example}"),
+        );
+    };
     let mut input_value = raw.clone();
     input_value
         .as_object_mut()
@@ -422,7 +523,7 @@ pub(super) fn decode_board_update_operation(
             Ok(BoardUpdateOperation::Decline(decline))
         }
         "lane" => {
-            let mut lane_value = lane_value(index, object)?;
+            let mut lane_value = lane_value(index, object, false)?;
             let echoed_ids = lane_value["items"]
                 .as_array()
                 .into_iter()
@@ -514,16 +615,11 @@ pub(super) fn decode_board_update_operation(
             Ok(BoardUpdateOperation::RetireLane(selector))
         }
         "item" => {
-            let missing: Vec<&str> = ["lane", "item"]
-                .into_iter()
-                .filter(|field| !object.contains_key(*field))
-                .collect();
-            if !missing.is_empty() {
+            if !object.contains_key("item") {
                 return sql_bail(
                     RoomStoreErrorCode::InvalidRequest,
                     format!(
-                        "op {index} (item) is missing field(s) {}; expected shape: {BOARD_ITEM_OP_EXAMPLE}",
-                        missing.join(", ")
+                        "op {index} (item) is missing field(s) item; expected shape: {BOARD_ITEM_OP_EXAMPLE}"
                     ),
                 );
             }
@@ -632,7 +728,7 @@ pub(super) fn decode_board_update_operation(
         ),
         other => sql_bail(
             RoomStoreErrorCode::InvalidRequest,
-            format!("op {index} has unknown operation {other}"),
+            format!("op {index} has unknown operation {other}; {BOARD_OPS}"),
         ),
     }
 }
@@ -662,7 +758,7 @@ mod count_tests {
 
 #[cfg(test)]
 mod wait_eta_tests {
-    use super::{decode_board_update_operation, decode_tool_lane};
+    use super::{board_op_name, decode_board_update_operation, decode_tool_lane};
     use crate::rooms::BoardUpdateOperation;
     use serde_json::{json, Value};
 
@@ -738,6 +834,79 @@ mod wait_eta_tests {
         let lane = decode_tool_lane(0, &lane).unwrap();
         let wait = lane.items.unwrap().remove(0).wait.flatten().unwrap();
         assert_eq!(wait.r#ref.as_deref(), Some("ask:ask_cec59389ca6c2814"));
+    }
+
+    /// An agent that forgets `op` gets its call done when the fields allow only one
+    /// reading, and never when the reading would take something away.
+    #[test]
+    fn an_op_without_its_name_runs_if_its_fields_mean_only_one() {
+        for (op, name) in [
+            (json!({"lane":{"title":"Docs"}}), Some("lane")),
+            (json!({"op":" ","lane":{"title":"Docs"}}), Some("lane")),
+            (
+                json!({"lane":"Docs","item":{"text":"Audit"}}),
+                Some("add_item"),
+            ),
+            (
+                json!({"lane":"Docs","item":"Audit","state":"done"}),
+                Some("item"),
+            ),
+            (
+                json!({"lane":"status","blockId":"status.main","props":{}}),
+                Some("post"),
+            ),
+            (json!({"op":"item","lane":{"title":"Docs"}}), Some("item")),
+            (json!({"id":"ln_0123abcd"}), None),
+            (json!({"title":"Docs"}), None),
+            (json!({"blockId":"artifact.report"}), None),
+            (json!({"ref":"item:agent_a/it_b","reason":"No"}), None),
+        ] {
+            assert_eq!(board_op_name(&op), name, "{op}");
+        }
+        assert!(matches!(
+            decode_board_update_operation(0, &json!({"lane":"Docs","item":"Audit","state":"done"})),
+            Ok(BoardUpdateOperation::Item { .. })
+        ));
+    }
+
+    /// An agent that got one fault for each call needed seven calls for a lane.
+    #[test]
+    fn one_refusal_names_every_fault_of_a_lane() {
+        let sent = json!({"lane":{"id":"docs","items":[
+            {"item":"Audit the README","state":"blocked"},
+            {"id":"it_0123abcd","note":"later"},
+            {"text":"Publish"}
+        ]}});
+        let error = decode_tool_lane(0, &sent).err().unwrap().to_string();
+        for part in [
+            "lane is missing field(s) title, status",
+            "items[0] has unknown field(s) item",
+            "items[0] is missing field(s) text",
+            "items[1] has unknown field(s) note",
+            "items[2] is missing field(s) state",
+            "pending, active, blocked or done",
+            "expected shape",
+        ] {
+            assert!(error.contains(part), "{part}: {error}");
+        }
+        // An item that the board knows by its id keeps what the op leaves out.
+        assert!(!error.contains("items[1] is missing"), "{error}");
+    }
+
+    #[test]
+    fn lane_fields_beside_the_lane_count_as_the_lanes() {
+        let sent = json!({"op":"lane","lane":{"title":"Docs","status":"Open"},
+            "drop":["it_0123abcd"],"status":"ignored","items":[{"text":"Audit","state":"active"}]});
+        let lane = decode_tool_lane(0, &sent).unwrap();
+        assert_eq!(lane.drop, ["it_0123abcd"]);
+        assert_eq!(lane.status, "Open", "the lane's own field wins");
+        assert_eq!(lane.items.unwrap().len(), 1);
+        let error = decode_tool_lane(0, &json!({"op":"lane","lane":{},"colour":"red"}));
+        assert!(error
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("unknown field \"colour\""));
     }
 
     #[test]
