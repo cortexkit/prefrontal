@@ -102,8 +102,6 @@ async fn peer_thread_admission_and_query_registration() {
     ] {
         let expected_message = if principal == subc_protocol::Principal::Direct {
             "peer.thread is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"
-        } else if harness.starts_with("fed-sim:") {
-            "A paired computer can't act as the person's app; only their phone or desktop app may call this operation."
         } else {
             "peer.thread requires an attested operator app route"
         };

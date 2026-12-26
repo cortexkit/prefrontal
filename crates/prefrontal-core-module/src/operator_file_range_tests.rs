@@ -634,15 +634,17 @@ async fn operator_file_read_range_vectors_match_phone_route_dispatch() {
             }),
         )
         .await;
-    // A phone's label without a device: other kinds never reach this operation.
-    let unnamed_phone = module
+    let sim = module
         .bind_route(
             RouteBindRequest::new(
                 RouteHandle::detached(8, 1),
                 RouteTarget::ManagementSurface {
                     module_id: prefrontal_core::MODULE_ID.into(),
                 },
-                BindIdentity::new("fed-phone:", "ckios-operator-file-fixture"),
+                BindIdentity::new(
+                    "fed-sim:operator-file-fixture",
+                    "ckios-operator-file-fixture",
+                ),
             )
             .with_principal(Principal::Reserved {
                 module_id: "callosum".into(),
@@ -653,8 +655,8 @@ async fn operator_file_read_range_vectors_match_phone_route_dispatch() {
         "harness": "fed-phone:operator-file-fixture", "operator": true,
         "principal": "reserved:callosum", "session": "ckios-operator-file-fixture",
     });
-    let unnamed_phone_info = json!({
-        "harness": "fed-phone:", "operator": true,
+    let sim_info = json!({
+        "harness": "fed-sim:operator-file-fixture", "operator": true,
         "principal": "reserved:callosum", "session": "ckios-operator-file-fixture",
     });
 
@@ -772,8 +774,8 @@ async fn operator_file_read_range_vectors_match_phone_route_dispatch() {
 
     let refused_caller = capture_range_vector(
         &mut module,
-        unnamed_phone,
-        unnamed_phone_info,
+        sim,
+        sim_info,
         scratch.path(),
         "range-refusal-caller-not-phone",
         json!({"path": "$FIXTURE_ROOT/paged.bin", "offset": 0, "length": 16, "sha256": paged_sha}),

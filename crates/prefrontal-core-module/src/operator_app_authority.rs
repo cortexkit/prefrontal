@@ -81,7 +81,7 @@ pub(crate) fn desktop_bind_request(
 }
 
 /// The scope a route is authorized under. Connected Devices forwards a paired
-/// phone's or app's call under a federated scope once prefrontal declares
+/// phone's, simulator's or app's call under a federated scope once prefrontal declares
 /// `scope-federated/v1`. That scope only names the peer: the same call arrived
 /// unscoped before, and its handlers authorize it from the route's paired-device
 /// identity, so such a route counts as unscoped. Every other peer keeps its
@@ -98,7 +98,7 @@ pub(crate) fn authorization_scope(
             && scope.attributes.federated.as_ref().is_none_or(|facts| {
                 matches!(
                     facts.peer_class,
-                    FederatedPeerClass::Phone | FederatedPeerClass::App
+                    FederatedPeerClass::Phone | FederatedPeerClass::App | FederatedPeerClass::Sim
                 )
             });
         !paired_device
@@ -148,12 +148,16 @@ pub(super) fn local_program(route: &RouteContext) -> bool {
         && (crate::runner_head_maintenance::terminal_route(route) || operator_desktop(route))
 }
 
-/// A paired computer, or a kind of paired device that isn't the person's phone or
-/// app. A new kind gets no more than a computer until core knows what it is.
+/// Paired devices that the person acts from. The phone app in a simulator is one of
+/// them, because the person pairs it with a code like a phone.
+const PERSON_DEVICES: [&str; 3] = ["phone:", "app:", "sim:"];
+
+/// A paired computer, or a kind of paired device that core doesn't know. A new kind
+/// gets no more than a computer until core knows what it is.
 fn paired_computer_route(route: &RouteContext) -> bool {
     route.harness.strip_prefix("fed-").is_some_and(|label| {
         label.starts_with("computer:")
-            || (route.fed_operator && !label.starts_with("phone:") && !label.starts_with("app:"))
+            || (route.fed_operator && !PERSON_DEVICES.iter().any(|kind| label.starts_with(kind)))
     })
 }
 
@@ -388,6 +392,7 @@ mod tests {
         for class in [
             Some(FederatedPeerClass::Phone),
             Some(FederatedPeerClass::App),
+            Some(FederatedPeerClass::Sim),
             None,
         ] {
             assert_eq!(
@@ -396,11 +401,7 @@ mod tests {
                 "{class:?}"
             );
         }
-        for class in [
-            FederatedPeerClass::Computer,
-            FederatedPeerClass::Sim,
-            FederatedPeerClass::Unknown,
-        ] {
+        for class in [FederatedPeerClass::Computer, FederatedPeerClass::Unknown] {
             let other = federated(Some(class));
             assert_eq!(
                 authorization_scope(Some(other.clone()), Some(&callosum)),
@@ -679,13 +680,18 @@ mod tests {
             assert!(refuse_paired_computer(Some(known)).is_none());
         }
         // A kind of paired device that core doesn't know is refused like a computer.
-        for harness in ["fed-computer:fp", "fed-desktop:fp", "fed-sim:fp", "fed-sim"] {
+        for harness in ["fed-computer:fp", "fed-desktop:fp", "fed-sim"] {
             let device = route(reserved("callosum"), harness, "ckmac");
             assert!(refuse_paired_computer(Some(&device)).is_some(), "{harness}");
             assert!(!operator_route(Some(&device)), "{harness}");
             assert!(!operator_app(Some(&device)), "{harness}");
             assert_eq!(answer_channel(Some(&device)), None, "{harness}");
         }
+        // A simulator passes the operator gates, but not those of the paired app.
+        let simulator = route(reserved("callosum"), "fed-sim:fp", "ckios");
+        assert!(refuse_paired_computer(Some(&simulator)).is_none());
+        assert!(operator_route(Some(&simulator)));
+        assert!(!operator_app(Some(&simulator)));
     }
 
     #[test]
