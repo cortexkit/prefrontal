@@ -473,8 +473,9 @@ impl AlfonsoCoreStore {
 
     /// Keep a due retry of a phone that couldn't be tried, and look again after a
     /// pause. The pause is the time since the last attempt, at least 30 seconds
-    /// and at most 15 minutes, so it doubles like that of other retries. As with [`Self::defer_push_redispatch`], this isn't an
-    /// attempt, so an expiry moves along.
+    /// and at most 15 minutes, so it doubles like that of other retries. As with
+    /// [`Self::defer_push_redispatch`], this isn't an attempt, so an expiry moves
+    /// along.
     pub fn pause_push_redispatch(
         &self,
         record_id: &str,

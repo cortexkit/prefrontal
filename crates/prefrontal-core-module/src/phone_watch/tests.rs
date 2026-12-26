@@ -145,8 +145,8 @@ impl Rig {
     async fn other_module(&mut self, channel: u16) -> RouteHandle {
         self.bind(
             channel,
-            "module",
-            "other",
+            "opencode",
+            "ses_unscoped",
             Principal::Reserved {
                 module_id: "basal".into(),
             },
