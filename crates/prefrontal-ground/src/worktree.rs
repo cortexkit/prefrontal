@@ -176,7 +176,7 @@ pub use leftovers_patch::{
 };
 mod reclaim_preservation;
 mod removal;
-pub use removal::remove_pool_worktree;
+pub use removal::{discard_pool_worktree, remove_pool_worktree};
 mod teardown;
 #[cfg(any(test, feature = "test-support"))]
 pub use teardown::set_teardown_marker_hook_for_test;

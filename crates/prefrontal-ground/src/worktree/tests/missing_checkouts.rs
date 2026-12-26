@@ -67,7 +67,7 @@ fn our_checkouts_come_and_go_without_touching_one_whose_disk_is_away() {
     let slot = fixture.root.join("worktrees").join("pool-0");
     let slot = slot.to_str().unwrap();
     materialize_pool_worktree(fixture.repo(), slot, "alfonso/pool/0", &fixture.sha).unwrap();
-    remove_pool_worktree(fixture.repo(), slot, "alfonso/pool/0").unwrap();
+    remove_slot(fixture.repo(), slot, "alfonso/pool/0").unwrap();
     with_materialized_evidence_worktree(
         &fixture.cfg,
         "consult_disk_away",
@@ -148,7 +148,7 @@ fn a_pool_slot_whose_folder_is_gone_is_removed_without_touching_another_missing_
     std::fs::remove_dir_all(own).unwrap();
     std::fs::remove_dir_all(slot).unwrap();
 
-    remove_pool_worktree(fixture.repo(), slot, "alfonso/pool/0").unwrap();
+    remove_slot(fixture.repo(), slot, "alfonso/pool/0").unwrap();
 
     assert!(branch_head_sha(fixture.repo(), "alfonso/pool/0").is_none());
     assert!(!is_registered_worktree_path(fixture.repo(), slot).unwrap());

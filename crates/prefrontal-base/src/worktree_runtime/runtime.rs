@@ -529,7 +529,7 @@ pub async fn acquire_pool_worktree(
                     tokio::task::spawn_blocking(move || {
                         let _slot_guard = slot_guard;
                         let _task_guard = task_guard;
-                        crate::worktree::remove_pool_worktree(&repo_root, &path, &branch).is_ok()
+                        crate::worktree::discard_pool_worktree(&repo_root, &path, &branch).is_ok()
                     })
                     .await
                     .unwrap_or(false)
@@ -3613,18 +3613,15 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
             let path = row.path.clone();
             let branch = row.branch.clone();
             let config = cfg.clone();
+            let store = Arc::clone(&self.store);
             let removed = tokio::task::spawn_blocking(move || {
                 let _slot_guard = slot_guard;
                 if missing_repo_root {
-                    crate::worktree::remove_missing_repo_pool_slot(
-                        &config,
-                        &repo_root,
-                        &path,
-                        &branch,
-                    )
-                    .is_ok()
+                    crate::worktree::remove_missing_repo_pool_slot(&config, &repo_root, &path, &branch)
+                        .is_ok()
                 } else {
-                    crate::worktree::remove_pool_worktree(&repo_root, &path, &branch).is_ok()
+                    crate::worktree::remove_pool_worktree(&store, &repo_root, &path, &branch, now)
+                        .is_ok()
                 }
             })
             .await
@@ -3887,6 +3884,9 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
                 }
             });
             if result.is_err() {
+                // The upkeep drops the row of a changed folder and leaves the folder. A preparation
+                // that keeps failing would leave one more each time, so clean up right here.
+                let _ = crate::worktree::discard_pool_worktree(&repo_for_fill, &slot.path, &slot.branch);
                 let _ = runtime.store.transition_worktree_pool(
                     slot.pool_id,
                     row_version,

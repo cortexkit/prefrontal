@@ -335,6 +335,34 @@ async fn an_explicitly_ended_running_worker_recovers_above_its_floor_without_cha
 }
 
 #[tokio::test]
+async fn a_store_behind_the_daemon_raises_the_epochs_of_its_head_and_worker() {
+    let fixture = Fixture::new("regressed-scopes");
+    fixture.add_head("agent_head", "opencode", "ses_head");
+    fixture.launch("bg_behind", "ses_head", None);
+    let port = Arc::new(FakePort::default());
+    let owner = fixture.owner(&port);
+    owner.sync_once(1_000).await;
+    let sent = port.calls().last().unwrap().1.clone();
+    assert_eq!(sent.iter().map(|record| record.kind).collect::<HashSet<_>>(), HashSet::from([ScopeKind::Head, ScopeKind::Worker]));
+    port.replies.lock().unwrap().push_back(Ok(AcceptedSync {
+        generation: 1_001,
+        results: sent.iter().map(|record| ScopeRecordResult { scope_ref: record.scope_ref.clone(), scope_epoch: record.scope_epoch,
+            outcome: ScopeRecordOutcome::Refused, code: Some("scope_epoch_regressed".into()), message: None, version: None, parent_state: None }).collect(),
+        ended: vec![],
+    }));
+    owner.state.lock().unwrap().last_accepted = None;
+    owner.sync_once(1_001).await;
+    assert!(matches!(owner.sync_once(1_002).await, SyncOutcome::Sent { refused, .. } if refused.is_empty()));
+    let again = port.calls().last().unwrap().1.clone();
+    assert_eq!(again.len(), sent.len());
+    for record in &again {
+        let before = sent.iter().find(|before| before.scope_ref == record.scope_ref).unwrap();
+        assert_eq!(record.scope_epoch, before.scope_epoch + 1_000);
+        wait_until_synced(owner.synced_view(), &record.scope_ref, record.scope_epoch, Duration::from_millis(10)).await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn busy_and_parent_refusals_never_advance_a_running_worker_epoch() {
     for code in ["scope_epoch_in_use", "scope_parent_not_permitted"] {
         let fixture = Fixture::new("non-ended-worker");

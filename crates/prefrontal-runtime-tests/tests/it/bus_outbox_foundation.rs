@@ -2006,7 +2006,7 @@ async fn attribution_facts_round_trip_wire_samples_and_read_recovers_a_dropped_e
     let facts = store.attribution_read(0, 500).unwrap().facts;
     assert_eq!(facts.len(), 3);
     let mut delivered = Vec::new();
-    for fact in &facts {
+    for (index, fact) in facts.iter().enumerate() {
         assert_eq!(
             fact.fact_id,
             format!("attr:{}:{}", store.change_feed().incarnation(), fact.seq)
@@ -2046,7 +2046,7 @@ async fn attribution_facts_round_trip_wire_samples_and_read_recovers_a_dropped_e
         );
         assert_eq!(serde_jcs::to_vec(fact).unwrap(), message.payload.as_ref());
         // Simulate a consumer losing one attribution event, not a publisher loss.
-        if fact.seq != 2 {
+        if index != 1 {
             delivered.push(serde_json::from_slice::<Fact>(&message.payload).unwrap());
         } else {
             js.publish(
@@ -2074,7 +2074,7 @@ async fn attribution_facts_round_trip_wire_samples_and_read_recovers_a_dropped_e
             },
             "body":sample_body
         });
-        let filename = format!("attribution_fact.{}.v1.json", fact.seq);
+        let filename = format!("attribution_fact.{}.v1.json", index + 1);
         if let Ok(output) = std::env::var("BUS_ROWS_SAMPLE_OUTPUT") {
             std::fs::create_dir_all(&output).unwrap();
             std::fs::write(
@@ -2107,11 +2107,11 @@ async fn attribution_facts_round_trip_wire_samples_and_read_recovers_a_dropped_e
             session: "alfonso:sample-one".into()
         })
     );
-    // Unrelated EVENT traffic does not advance attribution's contiguous cursor.
-    let last_contiguous = delivered[0].seq;
+    // Unrelated EVENT traffic does not advance attribution's cursor.
+    let last_read = delivered[0].seq;
     let received_after_drop = &delivered[1];
-    assert!(received_after_drop.seq > last_contiguous + 1);
-    let recovered = store.attribution_read(last_contiguous, 1).unwrap();
+    assert!(received_after_drop.seq > facts[1].seq);
+    let recovered = store.attribution_read(last_read, 1).unwrap();
     assert_eq!(recovered.facts, vec![facts[1].clone()]);
     let resumed = store
         .attribution_read(recovered.next.parse().unwrap(), 1)

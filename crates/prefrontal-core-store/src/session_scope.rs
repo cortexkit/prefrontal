@@ -1053,6 +1053,19 @@ fn refresh_task_scope_with_expiry_tx(
     Ok(())
 }
 
+fn raise_epoch(connection: &Connection, scope_ref: &str, next: u64) -> rusqlite::Result<()> {
+    let next = crate::sql_int::bind(next)?;
+    connection.execute(
+        "UPDATE session_scope SET epoch_floor=?2 WHERE scope_ref=?1",
+        params![scope_ref, next],
+    )?;
+    connection.execute(
+        "UPDATE session_scope SET scope_epoch=?2 WHERE scope_ref=?1",
+        params![scope_ref, next],
+    )?;
+    Ok(())
+}
+
 impl AlfonsoCoreStore {
     pub fn worker_scope_runners(
         &self,
@@ -1219,8 +1232,33 @@ impl AlfonsoCoreStore {
                 params![scope_ref, crate::sql_int::bind(expected_epoch)?], |row| crate::sql_int::get(row, 0),
             ).optional()?;
             if let Some(next) = next {
-                tx.execute("UPDATE session_scope SET epoch_floor=?2 WHERE scope_ref=?1", params![scope_ref, crate::sql_int::bind(next)?])?;
-                tx.execute("UPDATE session_scope SET scope_epoch=?2 WHERE scope_ref=?1", params![scope_ref, crate::sql_int::bind(next)?])?;
+                raise_epoch(&tx, scope_ref, next)?;
+            }
+            tx.commit()?;
+            Ok(next)
+        })
+    }
+
+    /// Raise a live scope whose epoch is below the one that the daemon holds, as happens when this
+    /// store was put back from a backup. The daemon names the epoch it holds only in the text of
+    /// its refusal, so the step is simply larger than the number of epochs a scope gets in a day.
+    pub fn raise_regressed_scope(
+        &self,
+        scope_ref: &str,
+        expected_epoch: u64,
+    ) -> Result<Option<u64>, CoreStoreError> {
+        self.with_conn(|connection| {
+            let tx = connection.unchecked_transaction()?;
+            let next: Option<u64> = tx
+                .query_row(
+                    "SELECT MAX(scope_epoch, epoch_floor) + 1000 FROM session_scope
+                     WHERE scope_ref=?1 AND scope_epoch=?2 AND removed_at IS NULL",
+                    params![scope_ref, crate::sql_int::bind(expected_epoch)?],
+                    |row| crate::sql_int::get(row, 0),
+                )
+                .optional()?;
+            if let Some(next) = next {
+                raise_epoch(&tx, scope_ref, next)?;
             }
             tx.commit()?;
             Ok(next)

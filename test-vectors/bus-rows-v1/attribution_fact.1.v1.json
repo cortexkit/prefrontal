@@ -1,9 +1,9 @@
 {
-  "body": "{\"alfonso\":\"ag_attribution_sample\",\"effective_from_ms\":10,\"fact_id\":\"attr:0123456789abcdef0123456789abcdef:1\",\"parent\":null,\"project_id\":null,\"recorded_at_ms\":10,\"seq\":1,\"subject\":{\"harness\":\"claude-code\",\"kind\":\"session\",\"runner\":\"thalamus-harness\",\"session\":\"ses_Example00000000000000000000003e8\"},\"supersedes\":null,\"workload\":\"head\"}",
+  "body": "{\"alfonso\":\"ag_attribution_sample\",\"effective_from_ms\":10,\"fact_id\":\"attr:0123456789abcdef0123456789abcdef:10\",\"parent\":null,\"project_id\":null,\"recorded_at_ms\":10,\"seq\":10,\"subject\":{\"harness\":\"claude-code\",\"kind\":\"session\",\"runner\":\"thalamus-harness\",\"session\":\"ses_Example00000000000000000000003e8\"},\"supersedes\":null,\"workload\":\"head\"}",
   "headers": {
-    "Ck-Content-Digest": "08f5a41af8a8db046f29f2911b9445f950ebaf31af25a58e5c192a5e3060ba77",
+    "Ck-Content-Digest": "ed71cc1277bf0d9f0466488a53db3131957a79c2b091649670e11e2f253b5d83",
     "Ck-Kind": "attribution_fact.v1",
-    "Nats-Msg-Id": "attr:0123456789abcdef0123456789abcdef:1"
+    "Nats-Msg-Id": "attr:0123456789abcdef0123456789abcdef:10"
   },
   "subject": "ck.box_test.event.prefrontal.attribution_fact.v1"
 }

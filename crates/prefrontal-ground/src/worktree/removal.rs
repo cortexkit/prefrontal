@@ -5,12 +5,18 @@ use super::{
     node_hydration, pool_cleanup_git, registered_worktree_for_path, KeptCheckout, WorktreeError,
 };
 use crate::git_policy::worker::CheckoutSealCleanup;
+use prefrontal_core_store::AlfonsoCoreStore;
 use std::path::Path;
 
+/// Remove the checkout of a pool slot whose row is about to go. After a backup is put back, the
+/// slot's row can name a folder that a worker has taken over since. So a folder that isn't
+/// provably the slot's own and unused stays, and the caller drops the row alone.
 pub fn remove_pool_worktree(
+    store: &AlfonsoCoreStore,
     repo_root: &str,
     path: &str,
     branch: &str,
+    now: i64,
 ) -> Result<(), WorktreeError> {
     #[cfg(any(test, feature = "test-support"))]
     super::increment_pool_counter(&super::REMOVE_POOL_WORKTREE_CALLS, repo_root);
@@ -26,10 +32,48 @@ pub fn remove_pool_worktree(
     }
     // Skip Git and the branch probe when the directory and the local ref are already
     // gone so a clean slot does not launch git.
+    let _unused = if Path::new(path).exists() {
+        match super::orphan_pool::claim_unused(store, repo_root, path, branch, 1, now) {
+            Ok(unused) => Some(unused),
+            Err(reason) => {
+                eprintln!(
+                    "[{}] the pool gives up its slot at {path} and leaves the folder in place: {reason}",
+                    prefrontal_core::MODULE_ID
+                );
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
+    remove_slot(repo_root, path, branch)
+}
+
+/// Remove a pool checkout that this process has just made or switched to `branch` itself, together
+/// with the changes that its unfinished preparation left there.
+pub fn discard_pool_worktree(
+    repo_root: &str,
+    path: &str,
+    branch: &str,
+) -> Result<(), WorktreeError> {
+    let _node_lease = if Path::new(path).exists() {
+        let registered =
+            registered_worktree_for_path(repo_root, path).map_err(WorktreeError::Git)?;
+        if registered.and_then(|checkout| checkout.branch).as_deref() != Some(branch) {
+            return Err(WorktreeError::InvalidExistingPath(format!(
+                "pool path {path} is not registered on {branch}"
+            )));
+        }
+        node_hydration::invalidate_for_removal(Path::new(path)).map_err(WorktreeError::Io)?
+    } else {
+        None
+    };
+    remove_slot(repo_root, path, branch)
+}
+
+fn remove_slot(repo_root: &str, path: &str, branch: &str) -> Result<(), WorktreeError> {
     if Path::new(path).exists() {
         let seal = CheckoutSealCleanup::capture(Path::new(path));
-        let _node_lease =
-            node_hydration::invalidate_for_removal(Path::new(path)).map_err(WorktreeError::Io)?;
         pool_cleanup_git(
             repo_root,
             &[

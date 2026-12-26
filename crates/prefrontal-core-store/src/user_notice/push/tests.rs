@@ -221,6 +221,26 @@ fn recovery_uses_the_receipt_for_the_reserved_notice_update_or_summary() {
 }
 
 #[test]
+fn an_urgent_alert_or_a_summary_without_a_receipt_rings_for_a_day_at_most() {
+    let (_dir, store) = store();
+    let urgent = send(&store, "a", "urgent", "urgent", 100);
+    send(&store, "a", "one", "attention", 100);
+    send(&store, "b", "two", "attention", 100);
+    let summary = store
+        .schedule_user_notice_attention(|| 100)
+        .unwrap()
+        .unwrap();
+    assert!(summary.summary);
+    let keys = |now| store.missing_user_notice_push_keys(now).unwrap();
+    let day = 86_400_000;
+    assert_eq!(
+        keys(100 + day),
+        [format!("notice-{urgent}:update:1"), summary.delivery_key]
+    );
+    assert!(keys(100 + day + 1).is_empty());
+}
+
+#[test]
 fn notice_retry_rebuilds_same_severity_and_settles_changes() {
     let (_dir, store) = store();
     let id = send(&store, "a", "one", "urgent", 0);

@@ -155,6 +155,72 @@ fn reclaim(store: &AlfonsoCoreStore, root: &Path, path: &Path, now: i64) {
     }
 }
 
+/// Claim a checkout for removal if it is only a pool slot that nobody has used: registered on the
+/// slot's own branch, without a change or a file that preparation didn't put there, and without a
+/// task, a process or more than `rows` pool rows that name it. The caller holds the returned
+/// claim until the folder is gone. The error says what holds the checkout.
+pub(super) fn claim_unused(
+    store: &AlfonsoCoreStore,
+    primary: &str,
+    path_text: &str,
+    branch: &str,
+    rows: usize,
+    now: i64,
+) -> Result<impl Sized, &'static str> {
+    let path = Path::new(path_text);
+    let Ok(Some(teardown)) = super::begin_worktree_teardown(path_text) else {
+        return Err("another removal holds it");
+    };
+    let Ok(lease) = super::node_hydration::invalidate_for_removal(path) else {
+        return Err("its installed packages are in use");
+    };
+    if !store
+        .worktree_reclaim_path_owners(path)
+        .is_ok_and(|owners| owners.is_empty())
+    {
+        return Err("a task may own it");
+    }
+    if !store.list_worktree_pool_slots(None).is_ok_and(|recorded| {
+        let naming = recorded.iter().filter(|row| {
+            Path::new(&row.path) == path
+                || Path::new(&row.path)
+                    .canonicalize()
+                    .is_ok_and(|recorded| recorded == path)
+        });
+        naming.count() <= rows
+    }) {
+        return Err("another pool slot may own it");
+    }
+    if crate::worktree::activity::skip_if_in_use(path, now)
+        || !matches!(super::probe_worktree_bridge_alive(path_text), Ok(false))
+        || !matches!(
+            crate::worktree::checkout_processes::live_cargo_in_checkout(path),
+            Ok(None)
+        )
+    {
+        return Err("it may be in use");
+    }
+    let Some(tip) = super::branch_head_sha(primary, branch) else {
+        return Err("the slot's own branch is gone");
+    };
+    let Ok(git) = super::pool_git_scope(primary, path_text, &tip) else {
+        return Err("Git doesn't have it registered for this repository");
+    };
+    if !super::registered_worktree_on_branch_at(primary, path_text, branch, &tip) {
+        return Err("it isn't on the slot's own branch");
+    }
+    if !super::read_worktree_dirty_status(path_text).is_some_and(|status| status.is_empty())
+        || !matches!(
+            super::classify_reclaim_dirty_status(path_text, primary),
+            Ok(super::WorktreeDirtyClassification::Clean
+                | super::WorktreeDirtyClassification::Droppings)
+        )
+    {
+        return Err("it may hold changes");
+    }
+    Ok((teardown, lease, git))
+}
+
 fn remove_unowned_checkout(
     store: &AlfonsoCoreStore,
     primary: &str,
@@ -163,48 +229,9 @@ fn remove_unowned_checkout(
     branch: &str,
     now: i64,
 ) -> Result<(), String> {
-    let Ok(Some(_teardown)) = super::begin_worktree_teardown(path_text) else {
+    let Ok(_unused) = claim_unused(store, primary, path_text, branch, 0, now) else {
         return Ok(());
     };
-    let Ok(_lease) = super::node_hydration::invalidate_for_removal(path) else {
-        return Ok(());
-    };
-    if !store
-        .worktree_reclaim_path_owners(path)
-        .is_ok_and(|owners| owners.is_empty())
-        || !store.list_worktree_pool_slots(None).is_ok_and(|rows| {
-            !rows.iter().any(|row| {
-                Path::new(&row.path) == path
-                    || Path::new(&row.path)
-                        .canonicalize()
-                        .is_ok_and(|recorded| recorded == path)
-            })
-        })
-        || crate::worktree::activity::skip_if_in_use(path, now)
-        || !matches!(super::probe_worktree_bridge_alive(path_text), Ok(false))
-        || !matches!(
-            crate::worktree::checkout_processes::live_cargo_in_checkout(path),
-            Ok(None)
-        )
-    {
-        return Ok(());
-    }
-    let Some(tip) = super::branch_head_sha(primary, branch) else {
-        return Ok(());
-    };
-    let Ok(_git) = super::pool_git_scope(primary, path_text, &tip) else {
-        return Ok(());
-    };
-    if !super::registered_worktree_on_branch_at(primary, path_text, branch, &tip)
-        || !super::read_worktree_dirty_status(path_text).is_some_and(|status| status.is_empty())
-        || !matches!(
-            super::classify_reclaim_dirty_status(path_text, primary),
-            Ok(super::WorktreeDirtyClassification::Clean
-                | super::WorktreeDirtyClassification::Droppings)
-        )
-    {
-        return Ok(());
-    }
     // Git's non-forced removal provides the final dirty/locked-worktree check.
     let seal = crate::git_policy::worker::CheckoutSealCleanup::capture(path);
     super::git(

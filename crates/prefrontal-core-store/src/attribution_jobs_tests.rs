@@ -225,7 +225,7 @@ fn attribution_replay_recovers_all_job_facts_skipped_by_legacy_cursor() {
             assert_eq!(after, page.through);
             break;
         }
-        assert_eq!(next, after + 1);
+        assert!(next > after);
         if page.facts.is_empty() {
             saw_hidden += 1;
         }

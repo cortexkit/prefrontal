@@ -2394,22 +2394,30 @@ impl ManagerTaskStore for AlfonsoCoreStore {
                 "INSERT OR IGNORE INTO manager_pool_repo (repo_root, updated_at) VALUES (?1, ?2)",
                 params![repo_root, now],
             )?;
-            let ordinal: i64 = tx.query_row(
+            let mut ordinal: i64 = tx.query_row(
                 "SELECT next_slot_ordinal FROM manager_pool_repo WHERE repo_root = ?1",
                 params![repo_root],
                 |row| row.get(0),
             )?;
+            // Verbatim Windows paths do not interpret a slash as a separator.
+            // Keep the existing spelling for all other stored ownership keys.
+            let slot_path = |ordinal: i64| {
+                if cfg!(windows) && path_prefix.starts_with(r"\\?\") {
+                    format!(r"{path_prefix}\pool-{ordinal}")
+                } else {
+                    format!("{path_prefix}/pool-{ordinal}")
+                }
+            };
+            // A store that was put back from a backup counts slots again whose folders a worker may
+            // use by now.
+            while std::fs::symlink_metadata(slot_path(ordinal)).is_ok() {
+                ordinal += 1;
+            }
             tx.execute(
                 "UPDATE manager_pool_repo SET next_slot_ordinal = ?2, updated_at = ?3 WHERE repo_root = ?1",
                 params![repo_root, ordinal + 1, now],
             )?;
-            // Verbatim Windows paths do not interpret a slash as a separator.
-            // Keep the existing spelling for all other stored ownership keys.
-            let path = if cfg!(windows) && path_prefix.starts_with(r"\\?\") {
-                format!(r"{path_prefix}\pool-{ordinal}")
-            } else {
-                format!("{path_prefix}/pool-{ordinal}")
-            };
+            let path = slot_path(ordinal);
             let branch = format!("{branch_prefix}{ordinal}");
             tx.execute(
                 "INSERT INTO worktree_pool

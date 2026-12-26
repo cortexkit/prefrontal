@@ -110,6 +110,8 @@ The open id is the store handle's random 32-hex change-feed incarnation, not a
 path or machine id. Each store open mints a fresh value, so a restored backup or
 copied store cannot reuse ids issued after its snapshot. Existing facts retain
 their published ids, including legacy `attr:<seq>` ids; paging still uses `seq`.
+`seq` rises and has gaps: a new one is at least the recording time in milliseconds,
+so that a restored store doesn't hand out numbers that a reader already has.
 The samples normalize the open id to `0123456789abcdef0123456789abcdef` and
 recompute the content digest after checking the real wire id, payload and digest.
 

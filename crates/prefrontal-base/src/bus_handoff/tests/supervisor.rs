@@ -333,7 +333,7 @@ async fn remote_supervisor_answers_a_form_on_the_holder() {
 }
 
 #[tokio::test]
-async fn remote_supervisor_accepted_question_has_no_delivery_timer_and_hire_can_retract_it() {
+async fn remote_supervisor_accepted_question_waits_and_hire_can_retract_it() {
     let (a, b) = stores();
     let bus = FakeBus::default();
     a.store.enable_supervisor_handoff_for_tests();
@@ -341,7 +341,7 @@ async fn remote_supervisor_accepted_question_has_no_delivery_timer_and_hire_can_
     let question = issue(&a, &bus, NOW + 1).await;
     assert_eq!(consume_at(&b, &question, NOW + 2).await, Settled::Ack);
     deliver_pending(&b, &a, &bus, NOW + 3).await;
-    let later = NOW + RETENTION_MS + 4;
+    let later = NOW + RETENTION_MS - 4;
     a.pass(later);
     assert!(pending(&a).is_empty());
     assert_eq!(wakes(&b, later).len(), 1);
@@ -356,6 +356,25 @@ async fn remote_supervisor_accepted_question_has_no_delivery_timer_and_hire_can_
         .answer_supervisor_ask(ASK, Some(AGENT), Some("late"), None, later + 1)
         .is_err());
     assert_eq!(a.store.get(ASK).unwrap().unwrap().canceled_at, Some(later));
+}
+
+/// The origin can have applied the answer and then gone back to an older copy of its store.
+/// The holder doesn't send that answer again.
+#[tokio::test]
+async fn remote_supervisor_accepted_question_without_an_answer_goes_to_the_person() {
+    let (a, b) = stores();
+    let bus = FakeBus::default();
+    a.store.enable_supervisor_handoff_for_tests();
+    assert_eq!(file(&a), AskRecipientKind::Supervisor);
+    let question = issue(&a, &bus, NOW + 1).await;
+    assert_eq!(consume_at(&b, &question, NOW + 2).await, Settled::Ack);
+    deliver_pending(&b, &a, &bus, NOW + 3).await;
+    a.pass(NOW + RETENTION_MS - 1);
+    assert!(pending(&a).is_empty());
+    a.pass(NOW + RETENTION_MS);
+    assert_eq!(pending(&a), [ASK]);
+    deliver_pending(&a, &b, &bus, NOW + RETENTION_MS).await;
+    assert!(wakes(&b, NOW + RETENTION_MS).is_empty());
 }
 
 #[tokio::test]

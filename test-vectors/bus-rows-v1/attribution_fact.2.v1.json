@@ -1,9 +1,9 @@
 {
-  "body": "{\"alfonso\":null,\"effective_from_ms\":20,\"fact_id\":\"attr:0123456789abcdef0123456789abcdef:2\",\"parent\":null,\"project_id\":null,\"recorded_at_ms\":20,\"seq\":2,\"subject\":{\"harness\":\"broca\",\"kind\":\"session\",\"runner\":\"broca\",\"session\":\"alfonso:sample-one\"},\"supersedes\":null,\"workload\":\"oneshot\"}",
+  "body": "{\"alfonso\":null,\"effective_from_ms\":20,\"fact_id\":\"attr:0123456789abcdef0123456789abcdef:20\",\"parent\":null,\"project_id\":null,\"recorded_at_ms\":20,\"seq\":20,\"subject\":{\"harness\":\"broca\",\"kind\":\"session\",\"runner\":\"broca\",\"session\":\"alfonso:sample-one\"},\"supersedes\":null,\"workload\":\"oneshot\"}",
   "headers": {
-    "Ck-Content-Digest": "b8f8be9cea8e46ca736fce9df2f47bb0af53fae3d637e8e4400fee90000ca716",
+    "Ck-Content-Digest": "26525455235abfd46083560d6b563bcf240cb2818edae3fe1068637cf1e0d2b5",
     "Ck-Kind": "attribution_fact.v1",
-    "Nats-Msg-Id": "attr:0123456789abcdef0123456789abcdef:2"
+    "Nats-Msg-Id": "attr:0123456789abcdef0123456789abcdef:20"
   },
   "subject": "ck.box_test.event.prefrontal.attribution_fact.v1"
 }

@@ -1942,8 +1942,8 @@ mod tests {
         assert_eq!(
             change_events(&s),
             [
-                json!({"agent_id":first.agent_id,"change":"created","seq":2}),
-                json!({"agent_id":survivor.agent_id,"change":"created","seq":2})
+                json!({"agent_id":first.agent_id,"change":"created","seq":31}),
+                json!({"agent_id":survivor.agent_id,"change":"created","seq":31})
             ]
         );
         let mut added = agent("agent_00000003", "Added");
@@ -1963,8 +1963,8 @@ mod tests {
         assert_eq!(
             &change_events(&s)[2..],
             [
-                json!({"agent_id":first.agent_id,"change":"retired","seq":3}),
-                json!({"agent_id":added.agent_id,"change":"created","seq":3})
+                json!({"agent_id":first.agent_id,"change":"retired","seq":81}),
+                json!({"agent_id":added.agent_id,"change":"created","seq":81})
             ]
         );
         s.apply_agent_identity_page(&page, epoch, 82).unwrap();
@@ -1979,8 +1979,8 @@ mod tests {
         assert_eq!(
             &change_events(&s)[4..],
             [
-                json!({"agent_id":survivor.agent_id,"change":"merged","seq":4}),
-                json!({"agent_id":added.agent_id,"change":"merged","seq":4})
+                json!({"agent_id":survivor.agent_id,"change":"merged","seq":91}),
+                json!({"agent_id":added.agent_id,"change":"merged","seq":91})
             ]
         );
         s.apply_agent_identity_page(&page, epoch, 92).unwrap();
@@ -1989,13 +1989,13 @@ mod tests {
         s.replace_agent_identity_snapshot(&snap, epoch, 93).unwrap();
         s.replace_agent_identity_snapshot(&snap, epoch, 94).unwrap();
         assert_eq!(change_events(&s).len(), 6);
-        assert_eq!(s.board_change_snapshot().unwrap().0, 4);
+        assert_eq!(s.board_change_snapshot().unwrap().0, 91);
         let fresh = agent("agent_00000004", "Fresh");
         snap.agents.push(fresh.clone());
         s.replace_agent_identity_snapshot(&snap, epoch, 95).unwrap();
         assert_eq!(
             change_events(&s).last().unwrap(),
-            &json!({"agent_id":fresh.agent_id,"change":"created","seq":5})
+            &json!({"agent_id":fresh.agent_id,"change":"created","seq":95})
         );
     }
 
@@ -2048,8 +2048,10 @@ mod tests {
         a.role = AgentRole::Head;
         a.project_id = Some("mixed-project".into());
         activate(&s, &snapshot(vec![a.clone()], vec![]));
+        // Under a stopped clock, each change takes the next number.
+        std::mem::forget(crate::InjectedClock::set(crate::now_ms()));
         let r = residence("mixed-session");
-        let bind_seq = s.board_change_snapshot().unwrap().0 + 1;
+        let bind_seq = 40;
         assert!(s
             .bind_agent_first_residence(&a.agent_id, &r, None, 40)
             .unwrap());

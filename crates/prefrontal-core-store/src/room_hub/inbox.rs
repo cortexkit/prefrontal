@@ -460,6 +460,7 @@ fn settle(
                 {
                     return Ok(outcome);
                 }
+                super::pending::count_past_own(tx, record)?;
                 return hub_apply::apply(tx, record, delivery.stream_seq, now, post);
             }
         }

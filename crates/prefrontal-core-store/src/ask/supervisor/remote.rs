@@ -106,15 +106,16 @@ fn read_route(r: &rusqlite::Row<'_>) -> rusqlite::Result<Route> {
 
 const ROUTE_COLUMNS: &str = "q.ask_id,q.hire_agent_id,q.supervisor_agent_id,q.holder_box,q.claim_epoch,q.account,q.sent_revision,q.filed_at_ms,q.custody";
 
-// A question that its holder has accepted normally waits for that computer. Once the
-// supervisor lives on another one, the first may be gone for good, and the supervisor
-// can't see the question where it is now.
+// A question that its holder has accepted normally waits for that computer until the cutoff: a
+// store that was put back from a backup can have lost an answer that never comes again. Once the
+// supervisor lives on another one, the first may be gone for good, and the supervisor can't see
+// the question where it is now.
 pub(crate) const ROUTES_DUE_SQL: &str = "FROM fed_supervisor_route q
     LEFT JOIN ask_requests a ON a.request_id=q.ask_id
     LEFT JOIN entorhinal_residence e ON e.agent_id=q.supervisor_agent_id
     WHERE a.request_id IS NULL OR a.recipient_kind<>'supervisor' OR a.answered_at IS NOT NULL
        OR a.canceled_at IS NOT NULL OR a.auto_proceeded_at IS NOT NULL OR a.consumed_at IS NOT NULL
-       OR (q.custody=0 AND (q.filed_at_ms<=:cutoff OR q.holder_box=:local_box OR
+       OR q.filed_at_ms<=:cutoff OR (q.custody=0 AND (q.holder_box=:local_box OR
            (e.epoch>q.claim_epoch AND e.status IN ('unclaimed','archived'))))
        OR (e.epoch>q.claim_epoch AND (e.status='held_here'
            OR (e.status='held_elsewhere' AND e.holder_box<>q.holder_box)))
@@ -130,7 +131,7 @@ pub(crate) fn reconcile(
     let rows = conn
         .prepare_cached(&format!(
             "SELECT {ROUTE_COLUMNS}, a.revision,
-          (q.custody=0 AND (q.filed_at_ms<=:cutoff OR q.holder_box=:local_box OR
+          q.filed_at_ms<=:cutoff OR (q.custody=0 AND (q.holder_box=:local_box OR
            COALESCE(e.epoch>q.claim_epoch AND e.status IN ('unclaimed','archived'),0)))
           OR COALESCE(e.epoch>q.claim_epoch AND (e.status='held_here'
               OR (e.status='held_elsewhere' AND e.holder_box<>q.holder_box)),0)

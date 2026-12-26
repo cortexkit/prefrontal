@@ -1220,9 +1220,9 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     assert_eq!(fact.get("alfonso"), Some(&Value::Null));
     assert!(fact.get("job").is_none());
     let fact_id = fact["fact_id"].as_str().unwrap();
-    assert!(fact_id.starts_with("attr:") && fact_id.ends_with(":1"));
+    assert!(fact_id.starts_with("attr:") && fact_id.ends_with(&format!(":{NOW}")));
     // The attribution store mints a different instance prefix on every open.
-    attribution["reply"]["result"]["facts"][0]["fact_id"] = json!("attr:fixture:1");
+    attribution["reply"]["result"]["facts"][0]["fact_id"] = json!(format!("attr:fixture:{NOW}"));
     samples.insert("attribution.json", attribution);
 
     // Record an open that names the project's second approved root

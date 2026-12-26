@@ -20,6 +20,8 @@ fn fixture() -> AlfonsoCoreStore {
 fn fixture_with(
     open: impl FnOnce(&crate::StorageDescriptor) -> Result<AlfonsoCoreStore, crate::CoreStoreError>,
 ) -> AlfonsoCoreStore {
+    // Under a stopped clock, each change takes the next number.
+    std::mem::forget(crate::InjectedClock::set(crate::now_ms()));
     let dir = ScratchDir::new("agent-board-generations");
     let store = open(&crate::dev_descriptor(
         "agent-board-generations",

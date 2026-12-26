@@ -518,7 +518,10 @@ async fn board_tidy_fixture_reads_retired_done_and_dropped_targets() {
         250,
     );
 
-    let board = read(BOARD_READ_OP, board_params).await.unwrap();
+    let mut board = read(BOARD_READ_OP, board_params).await.unwrap();
+    // The change number comes from the clock; the sample holds a fixed one.
+    assert!(board["seq"].is_i64());
+    board["seq"] = json!(11);
     assert_eq!(board["boards"][0]["agent_id"], "ag_test");
     let lanes = board["boards"][0]["board"]["laneBlocks"]
         .as_array()

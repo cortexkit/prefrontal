@@ -5519,6 +5519,32 @@ async fn existing_unverifiable_repository_keeps_its_pool_slot_quarantined() {
 }
 
 #[tokio::test]
+async fn an_expired_slot_whose_folder_a_worker_took_over_loses_only_its_row() {
+    let rt = runtime();
+    configure_pool_drain_without_refill(&rt, 1_000);
+    let (_repo, _repo_root, _base, slot) = reserve_ready_pool_slot(&rt, "taken-over", 1_000, true);
+    // A backup from before the takeover is back: the slot is ready again and no task names the
+    // folder, but the worker's branch and its unsaved work are in it.
+    let folder = Path::new(&slot.path);
+    preservation_git(folder, &["checkout", "-b", "alfonso/task/x"]);
+    std::fs::write(folder.join("unsaved.txt"), "work").unwrap();
+
+    authorize_single_root_pool_fixtures(&rt);
+    rt.maintain_worktree_pool_with_path_reader(10_000, || Ok(Vec::new()))
+        .await;
+
+    assert!(rt
+        .store
+        .get_worktree_pool_slot(slot.pool_id)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        std::fs::read_to_string(folder.join("unsaved.txt")).unwrap(),
+        "work"
+    );
+}
+
+#[tokio::test]
 async fn expired_ready_pool_row_quarantines_when_removal_fails() {
     let rt = runtime();
     configure_pool_drain_without_refill(&rt, 1_000);
@@ -5638,15 +5664,6 @@ async fn tearing_down_pool_row_is_finished_after_a_simulated_crash() {
     let base_sha = init_git_repo(&repo);
     let repo_root = repo.to_string_lossy().into_owned();
     let prefix = rt.core_ctx.project_root.join("tearing-down-crash-pool");
-    std::fs::create_dir_all(&prefix).unwrap();
-    let path = prefix.join("pool-0");
-    crate::worktree::materialize_pool_worktree(
-        &repo_root,
-        &path.to_string_lossy(),
-        "alfonso/pool/0",
-        &base_sha,
-    )
-    .unwrap();
     let slot = rt
         .store
         .reserve_worktree_pool_slot(
@@ -5656,6 +5673,9 @@ async fn tearing_down_pool_row_is_finished_after_a_simulated_crash() {
             "tearing-down-crash",
             1_000,
         )
+        .unwrap();
+    let path = Path::new(&slot.path);
+    crate::worktree::materialize_pool_worktree(&repo_root, &slot.path, &slot.branch, &base_sha)
         .unwrap();
     assert!(matches!(
         rt.store.transition_worktree_pool(

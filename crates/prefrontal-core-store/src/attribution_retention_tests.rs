@@ -59,21 +59,22 @@ fn attribution_retention_keeps_recent_descendants_and_unacknowledged_subjects() 
         ],
     );
     let before = store.attribution_read(0, 100).unwrap();
-    store.acknowledge_attribution_cursor(7).unwrap();
+    store.acknowledge_attribution_cursor(NOW + 1).unwrap();
     assert_eq!(
         store.prune_attribution_facts(NOW).unwrap(),
         0,
         "a position this store doesn't have says nothing about its facts"
     );
-    store.acknowledge_attribution_cursor(4).unwrap();
+    let run_seq = NOW - 2 * DAY;
+    store.acknowledge_attribution_cursor(run_seq).unwrap();
 
     assert_eq!(store.prune_attribution_facts(NOW).unwrap(), 1);
     let page = store.attribution_read(0, 100).unwrap();
     assert_eq!(
         page.facts.iter().map(|f| f.seq).collect::<Vec<_>>(),
-        [1, 2, 4, 5, 6]
+        [1, 2, run_seq, run_seq + 1, NOW]
     );
-    assert_eq!((page.next.as_str(), page.through), ("6", 6));
+    assert_eq!((page.next, page.through), (NOW.to_string(), NOW));
     assert_eq!(
         serde_json::to_vec(&page.facts[3]).unwrap(),
         serde_json::to_vec(&before.facts[4]).unwrap()
@@ -103,10 +104,17 @@ fn attribution_retention_uses_age_alone_without_acknowledgment_and_keeps_waterma
     let remaining = store.attribution_read(0, 100).unwrap();
     assert_eq!(
         remaining.facts.iter().map(|f| f.seq).collect::<Vec<_>>(),
-        [2, 3]
+        [NOW - 30 * DAY, NOW - 30 * DAY + 1]
     );
     write(&store, [session("new", None, NOW)]);
-    assert_eq!(store.attribution_read(3, 100).unwrap().facts[0].seq, 4);
+    assert_eq!(
+        store
+            .attribution_read(remaining.through, 100)
+            .unwrap()
+            .facts[0]
+            .seq,
+        NOW
+    );
     assert_eq!(store.prune_attribution_facts(NOW).unwrap(), 1);
 }
 
@@ -130,7 +138,7 @@ fn attribution_retention_deletes_whole_same_subject_supersession_chains() {
     assert_eq!(store.prune_attribution_facts(NOW).unwrap(), 0);
     store.acknowledge_attribution_cursor(2).unwrap();
     assert_eq!(store.prune_attribution_facts(NOW).unwrap(), 2);
-    assert_eq!(store.attribution_read(0, 100).unwrap().facts[0].seq, 3);
+    assert_eq!(store.attribution_read(0, 100).unwrap().facts[0].seq, NOW);
 }
 
 fn data_version(conn: &rusqlite::Connection) -> i64 {
@@ -225,10 +233,7 @@ fn attribution_retention_resumes_inside_a_page_of_expired_subjects() {
     }
     assert_eq!(deleted, [2_048, 452]);
     let left = store.attribution_read(0, 100).unwrap();
-    assert_eq!(
-        left.facts.iter().map(|f| f.seq).collect::<Vec<_>>(),
-        [2_501]
-    );
+    assert_eq!(left.facts.iter().map(|f| f.seq).collect::<Vec<_>>(), [NOW]);
 }
 
 /// Between the read of a page and the delete, a subject can become active again, here
@@ -260,7 +265,7 @@ fn attribution_retention_keeps_a_subject_that_became_active_after_the_read() {
     let left = store.attribution_read(0, 100).unwrap();
     assert_eq!(
         left.facts.iter().map(|f| f.seq).collect::<Vec<_>>(),
-        [1, 3, 4],
+        [1, NOW, NOW + 1],
         "the revived subject keeps its fact"
     );
 }

@@ -6,11 +6,11 @@
         {
           "alfonso": null,
           "effective_from_ms": 1800000000000,
-          "fact_id": "attr:fixture:1",
+          "fact_id": "attr:fixture:1800000000000",
           "parent": null,
           "project_id": "proj_example",
           "recorded_at_ms": 1800000000000,
-          "seq": 1,
+          "seq": 1800000000000,
           "subject": {
             "harness": "broca",
             "kind": "session",
@@ -22,8 +22,8 @@
           "workload": "session"
         }
       ],
-      "next": "1",
-      "through": 3
+      "next": "1800000000000",
+      "through": 1800000000002
     }
   },
   "request": {

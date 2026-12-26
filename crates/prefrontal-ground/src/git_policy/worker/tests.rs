@@ -236,7 +236,7 @@ fn discovery_refuses_a_removed_seal_without_relisting_at_equal_mtime() {
 #[test]
 fn worker_git_seal_pair_is_deleted_by_task_and_pool_removal() {
     use crate::worktree::{
-        create_task_worktree, remove_pool_worktree, remove_task_worktree, WorktreesConfig,
+        create_task_worktree, discard_pool_worktree, remove_task_worktree, WorktreesConfig,
     };
 
     let f = Fixture::legacy();
@@ -269,7 +269,7 @@ fn worker_git_seal_pair_is_deleted_by_task_and_pool_removal() {
             f.base
         );
         if pool_removal {
-            remove_pool_worktree(&wt.repo_root, &wt.path, &wt.branch).unwrap();
+            discard_pool_worktree(&wt.repo_root, &wt.path, &wt.branch).unwrap();
         } else {
             assert!(remove_task_worktree(&wt, true).removed);
         }

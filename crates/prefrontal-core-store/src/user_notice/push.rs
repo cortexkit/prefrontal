@@ -48,6 +48,10 @@ fn single_eligible(conn: &Connection, row: &UserNotice, now: i64) -> rusqlite::R
 /// an older reservation is stale news.
 pub const ATTENTION_RECOVERY_WINDOW_MS: i64 = 3_600_000;
 
+/// How long recovery still sends an urgent reservation or a summary without a receipt. A store
+/// that was put back from a backup can lack the receipts of alerts that rang long ago.
+const URGENT_RECOVERY_WINDOW_MS: i64 = 86_400_000;
+
 impl AlfonsoCoreStore {
     pub fn user_notice_push_has_receipt(
         &self,
@@ -135,12 +139,12 @@ impl AlfonsoCoreStore {
 
     /// A reservation with no receipt is an outbox entry left by a crashed sender,
     /// or by a send that could not be attempted. A single attention reservation
-    /// is recovered only while it is recent; urgent ones and summaries always are.
+    /// is recovered for an hour, urgent ones and summaries for a day.
     pub fn missing_user_notice_push_keys(&self, now: i64) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|conn| {
             let mut q = conn.prepare_cached("SELECT 'notice-'||id||':update:'||pushed_update_count AS key FROM user_notice n
                 WHERE pushed_update_count IS NOT NULL
-                AND (last_pushed_severity='urgent' OR (last_pushed_severity='attention' AND pushed_at>=?1
+                AND ((last_pushed_severity='urgent' AND pushed_at>=?2) OR (last_pushed_severity='attention' AND pushed_at>=?1
                     -- A summary member is recovered through its pass, not on its own.
                     AND NOT EXISTS(SELECT 1 FROM user_notice_summary_push s WHERE s.notice_id=n.id)
                     AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p
@@ -148,10 +152,16 @@ impl AlfonsoCoreStore {
                  AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p INDEXED BY ask_push_delivery_by_key
                      WHERE p.ask_id='notice-'||n.id AND p.delivery_key='notice-'||n.id||':update:'||n.pushed_update_count)
                  UNION SELECT 'notice-summary:'||pass_id FROM user_notice_summary_push s
-                 WHERE NOT EXISTS(SELECT 1 FROM ask_push_delivery p INDEXED BY ask_push_delivery_by_key
+                 WHERE s.created_at>=?2 AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p INDEXED BY ask_push_delivery_by_key
                      WHERE p.ask_id='notice-summary' AND p.delivery_key='notice-summary:'||s.pass_id)")?;
             let rows = q
-                .query_map([now.saturating_sub(ATTENTION_RECOVERY_WINDOW_MS)], |r| r.get(0))?
+                .query_map(
+                    [
+                        now.saturating_sub(ATTENTION_RECOVERY_WINDOW_MS),
+                        now.saturating_sub(URGENT_RECOVERY_WINDOW_MS),
+                    ],
+                    |r| r.get(0),
+                )?
                 .collect();
             rows
         })

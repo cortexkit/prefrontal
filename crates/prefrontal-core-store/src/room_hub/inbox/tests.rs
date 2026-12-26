@@ -100,6 +100,48 @@ fn post(author: RoomIdentity, reply_to_seq: Option<i64>) -> HubRoomPayload {
 }
 
 #[test]
+fn a_store_from_a_backup_never_gives_a_new_post_the_id_of_an_earlier_one() {
+    let (_dir, store, owner) = fixture("restored-post-counter", 1);
+    let room = room_id(0);
+    let id =
+        |counter: i64| crate::room_hub::hub_room_event_id(&room, BOX_ID, "l", &counter.to_string());
+    let reserve = |at| {
+        store
+            .with_conn(|conn| {
+                let tx = crate::board_generations::transaction(conn)?;
+                let payload = post(owner.clone(), None);
+                let id = crate::room_hub::pending::reserve(&tx, &room, BOX_ID, at, payload, false)?;
+                tx.commit()?;
+                Ok(id)
+            })
+            .unwrap()
+    };
+    // Whatever number the backup holds, the clock is past those given out since.
+    assert_eq!(reserve(1_000), id(1_000));
+    assert_eq!(reserve(1_000), id(1_001));
+
+    // A post from the lost hours comes back from the hub.
+    let (delivery, opened) = message(&room, 1, 0, post(owner.clone(), None));
+    let HubRoomOpen::Opened(_, mut record) = opened else {
+        unreachable!()
+    };
+    record.event_id = id(5_000);
+    let opened = HubRoomOpen::Opened(record.clear(1, 0), record);
+    store.hub_room_intake(&delivery, &opened, 2_000).unwrap();
+    assert_eq!(reserve(2_000), id(5_001));
+
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO room_hub_receipt(room_id,event_id,hub_seq,outcome) VALUES(?1,?2,2,'applied')",
+                params![room, id(5_002)],
+            )
+        })
+        .unwrap();
+    assert_eq!(reserve(2_000), id(5_003));
+}
+
+#[test]
 fn colliding_shared_create_leaves_a_reportable_rejection() {
     use crate::room_hub::HubWriteState;
     use crate::{operator_identity, OperatorRoomCaller, OperatorRoomMutationAction};

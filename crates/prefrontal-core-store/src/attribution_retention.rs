@@ -152,7 +152,7 @@ fn prunable_through(conn: &Connection) -> rusqlite::Result<i64> {
         [],
         |r| r.get(0),
     )?;
-    // Exclude the subject containing MAX(seq): the next insert uses MAX(seq)+1,
+    // Exclude the subject containing MAX(seq): the next insert counts on from it,
     // and a reader with a saved cursor would skip any reused sequence.
     Ok(acknowledged.unwrap_or(max_seq).min(max_seq - 1))
 }
@@ -225,8 +225,8 @@ fn trim_parent_links(conn: &Connection, subject: &str) -> rusqlite::Result<()> {
 
 impl AlfonsoCoreStore {
     /// Note how far the Spending Tracker has read. A position beyond the last
-    /// fact counts as nothing read: a store restored from a backup numbers its
-    /// new facts below what the tracker read before.
+    /// fact counts as nothing read: the store was restored from a backup, and the
+    /// tracker then reads its facts again from the first one.
     pub fn acknowledge_attribution_cursor(&self, after: i64) -> Result<(), CoreStoreError> {
         // Replays, snapshot restores and empty polls often repeat a previous
         // cursor. They don't need the writer. Recheck on the writer for races.

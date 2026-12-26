@@ -4129,6 +4129,22 @@ fn pool_reservation_allocates_monotonic_names_and_cas_states() {
 }
 
 #[test]
+fn a_new_pool_slot_skips_a_number_whose_folder_exists() {
+    let (_d, s) = fresh_store();
+    let folders = ScratchDir::new("pool-taken-number");
+    // A worker took over `pool-0` after the backup that this store came from.
+    std::fs::create_dir(folders.join("pool-0")).unwrap();
+    let prefix = folders.path().to_str().unwrap();
+    let reserve = |token| {
+        s.reserve_worktree_pool_slot("/repo", prefix, "alfonso/pool/", token, 1000)
+            .unwrap()
+            .branch
+    };
+    assert_eq!(reserve("fill-1"), "alfonso/pool/1");
+    assert_eq!(reserve("fill-2"), "alfonso/pool/2");
+}
+
+#[test]
 fn pool_reservation_persists_project_root_ownership_and_binding() {
     let (_d, s) = fresh_store();
     let binding = r#"{"projectId":"project","root":"/root-b","registrationEpoch":"epoch"}"#;

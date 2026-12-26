@@ -209,13 +209,20 @@ fn sidekick_lanes(store: &AlfonsoCoreStore) {
         .unwrap();
 }
 
-fn normalize(body: &mut Value) {
-    let facts = body["result"]["facts"].as_array_mut().unwrap();
-    for fact in facts {
-        let seq = fact["seq"].as_i64().unwrap();
+/// `log` holds the number of every stored fact. The samples number the facts 1, 2, 3 in that
+/// order, because the real numbers come from the writer's clock.
+fn normalize(body: &mut Value, log: &[i64]) {
+    let place = |seq: i64| 1 + log.iter().position(|known| *known == seq).unwrap() as i64;
+    let result = &mut body["result"];
+    result["next"] = json!(place(result["next"].as_str().unwrap().parse().unwrap()).to_string());
+    result["through"] = json!(place(result["through"].as_i64().unwrap()));
+    for fact in result["facts"].as_array_mut().unwrap() {
+        let seq = place(fact["seq"].as_i64().unwrap());
+        fact["seq"] = json!(seq);
         fact["fact_id"] = json!(format!("attr:fixture:{seq}"));
         if let Some(id) = fact["supersedes"].as_str() {
             let (_, seq) = id.rsplit_once(':').unwrap();
+            let seq = place(seq.parse().unwrap());
             fact["supersedes"] = json!(format!("attr:fixture:{seq}"));
         }
         // The fixture uses small clocks; only the writer's wall clock is replaced.
@@ -241,8 +248,8 @@ fn normalize(body: &mut Value) {
     }
 }
 
-fn sample(name: &str, body: &mut Value) {
-    normalize(body);
+fn sample(name: &str, body: &mut Value, log: &[i64]) {
+    normalize(body, log);
     let output = format!("{}\n", serde_json::to_string_pretty(body).unwrap());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     if let Some(dir) = std::env::var_os("ATTRIBUTION_FACT_VECTOR_OUTPUT") {
@@ -270,7 +277,15 @@ async fn attribution_job_read_vectors() {
         ("worker-retry.json", worker_retry, 4),
     ] {
         let (handler, _) = initialized_handler_at();
-        seed(&handler.state().unwrap().store);
+        let store = handler.state().unwrap().store.clone();
+        seed(&store);
+        let log: Vec<_> = store
+            .attribution_read_with_job_facts(0, 1000, true)
+            .unwrap()
+            .facts
+            .iter()
+            .map(|fact| fact.seq)
+            .collect();
         let mut module = ModuleHarness::start(|_| handler.clone(), []).await;
         let route = module
             .bind_route(full_request_route_bind(
@@ -318,12 +333,12 @@ async fn attribution_job_read_vectors() {
             );
             if file.is_empty() {
                 assert!(facts.is_empty());
-                assert_eq!(body["result"]["next"], "1");
+                assert_eq!(body["result"]["next"], log[0].to_string());
             } else {
                 for fact in facts.iter().filter(|fact| fact["subject"]["kind"] != "job") {
                     assert!(fact["job"]["id"].is_string(), "{file}: {fact}");
                 }
-                sample(file, &mut body);
+                sample(file, &mut body, &log);
             }
         }
         module.shutdown().await;

@@ -162,8 +162,9 @@ fn current_by_key(conn: &Connection, subject_key: &str) -> rusqlite::Result<Opti
         .transpose()
 }
 
-/// The caller holds the recording transaction. Allocate only from committed or
-/// transaction-local facts, so ignored repeats and rolled-back writes leave no gaps.
+/// The caller holds the recording transaction. The Spending Tracker asks for facts above the
+/// number it read last. A store that was put back from a backup doesn't know the numbers it gave
+/// out since, so the recording time is the least that a new one can be.
 pub(crate) fn insert(conn: &Connection, mut fact: Fact) -> rusqlite::Result<bool> {
     if fact.workload.is_empty()
         || fact.workload.len() > 64
@@ -176,8 +177,8 @@ pub(crate) fn insert(conn: &Connection, mut fact: Fact) -> rusqlite::Result<bool
         return Err(rusqlite::Error::InvalidQuery);
     }
     fact.seq = conn.query_row(
-        "SELECT COALESCE(MAX(seq),0)+1 FROM attribution_fact",
-        [],
+        "SELECT MAX(COALESCE(MAX(seq),0)+1,?1) FROM attribution_fact",
+        [fact.recorded_at_ms],
         |row| row.get(0),
     )?;
     let open_id: String = conn.query_row("SELECT attribution_open_id()", [], |row| row.get(0))?;
@@ -1503,7 +1504,7 @@ mod tests {
         assert_ne!(first.fact_id, other_first.fact_id);
         assert_eq!(
             first.fact_id,
-            format!("attr:{}:1", source.change_feed().incarnation())
+            format!("attr:{}:20", source.change_feed().incarnation())
         );
         assert!(first.fact_id.len() <= 128);
 
@@ -1517,10 +1518,10 @@ mod tests {
         source
             .with_conn(|conn| insert(conn, session("after-backup")))
             .unwrap();
-        let after_backup = source.attribution_read(1, 1).unwrap().facts.remove(0);
+        let after_backup = source.attribution_read(20, 1).unwrap().facts.remove(0);
         assert_eq!(
             after_backup.fact_id,
-            format!("attr:{}:2", source.change_feed().incarnation())
+            format!("attr:{}:21", source.change_feed().incarnation())
         );
         let descriptor = crate::dev_descriptor("attribution-id-source", path.to_string_lossy());
         let copied = crate::open_migrated_for_tests(&descriptor).unwrap();
@@ -1531,27 +1532,34 @@ mod tests {
         copied
             .with_conn(|conn| insert(conn, session("after-restore")))
             .unwrap();
-        let after_restore = copied.attribution_read(1, 1).unwrap().facts.remove(0);
+        // The clock stands still here, so only the ids tell these two apart.
+        let after_restore = copied.attribution_read(20, 1).unwrap().facts.remove(0);
         assert_eq!(after_restore.seq, after_backup.seq);
         assert_ne!(after_restore.fact_id, after_backup.fact_id);
         assert_eq!(
             after_restore.fact_id,
-            format!("attr:{}:2", copied.change_feed().incarnation())
+            format!("attr:{}:21", copied.change_feed().incarnation())
         );
         let open_id = copied.change_feed().incarnation().to_owned();
         drop(copied);
         let reopened = crate::open_migrated_for_tests(&descriptor).unwrap();
         assert_ne!(reopened.change_feed().incarnation(), open_id);
         assert_eq!(
-            reopened.attribution_read(1, 1).unwrap().facts,
+            reopened.attribution_read(20, 1).unwrap().facts,
             [after_restore]
         );
-        reopened
-            .with_conn(|conn| insert(conn, session("after-reopen")))
+        // The source gave out more numbers than the copy knows. A later fact is still found by a
+        // reader that has read all of them.
+        source
+            .with_conn(|conn| insert(conn, session("second-after-backup")))
             .unwrap();
+        let read_through = source.attribution_read(0, 100).unwrap().through;
+        let mut later = session("after-reopen");
+        later.recorded_at_ms = 100;
+        reopened.with_conn(|conn| insert(conn, later)).unwrap();
         assert_eq!(
-            reopened.attribution_read(2, 1).unwrap().facts[0].fact_id,
-            format!("attr:{}:3", reopened.change_feed().incarnation())
+            reopened.attribution_read(read_through, 1).unwrap().facts[0].fact_id,
+            format!("attr:{}:100", reopened.change_feed().incarnation())
         );
     }
 
@@ -1664,7 +1672,7 @@ mod tests {
     }
 
     #[test]
-    fn attribution_log_is_contiguous_on_insert_and_replays_do_not_allocate() {
+    fn attribution_log_counts_on_from_the_recording_time_and_replays_do_not_allocate() {
         let dir = crate::ScratchDir::new("attribution-outbox-atomic");
         let _store = crate::open_migrated_for_tests(&crate::dev_descriptor(
             "attribution-outbox-atomic",
@@ -1689,14 +1697,14 @@ mod tests {
             .unwrap()
             .collect::<Result<_, _>>()
             .unwrap();
-        assert_eq!(seqs, vec![1, 2, 3]);
+        assert_eq!(seqs, vec![20, 21, 22]);
         let rows: Vec<(String, String)> = conn.prepare("SELECT msg_id,payload_json FROM bus_outbox WHERE family='attribution' ORDER BY outbox_seq").unwrap()
             .query_map([], |r| Ok((r.get(0)?,r.get(1)?))).unwrap().collect::<Result<_,_>>().unwrap();
         assert_eq!(rows.len(), 3);
         for (index, (id, body)) in rows.iter().enumerate() {
             assert_eq!(
                 id,
-                &format!("attr:{}:{}", _store.change_feed().incarnation(), index + 1)
+                &format!("attr:{}:{}", _store.change_feed().incarnation(), index + 20)
             );
             let stored: String = conn
                 .query_row(
@@ -1715,7 +1723,10 @@ mod tests {
             .unwrap()
             .is_none());
         assert!(conn
-            .execute("UPDATE attribution_fact SET body_json='{}' WHERE seq=1", [])
+            .execute(
+                "UPDATE attribution_fact SET body_json='{}' WHERE seq=20",
+                []
+            )
             .is_err());
         let fact = current(
             &conn,
@@ -1780,7 +1791,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             correction.supersedes,
-            Some(format!("attr:{}:3", _store.change_feed().incarnation()))
+            Some(format!("attr:{}:31", _store.change_feed().incarnation()))
         );
         assert_eq!(correction.project_id.as_deref(), Some("project"));
         assert_eq!(correction.effective_from_ms, 10);
@@ -1831,9 +1842,10 @@ mod tests {
             })
             .unwrap();
         let first = store.attribution_read(0, 500).unwrap();
-        assert_eq!(first.through, 3000);
-        assert_eq!(first.next, "500");
-        assert_eq!(first.facts.last().unwrap().seq, 500);
+        // The first fact is numbered from its recording time, 20.
+        assert_eq!(first.through, 3019);
+        assert_eq!(first.next, "519");
+        assert_eq!(first.facts.last().unwrap().seq, 519);
         store
             .with_conn(|conn| {
                 let tx = conn.unchecked_transaction()?;
@@ -1842,10 +1854,10 @@ mod tests {
             })
             .unwrap();
         let mut seen: Vec<_> = first.facts.iter().map(|f| f.seq).collect();
-        let mut after = 500;
+        let mut after = 519;
         loop {
             let page = store.attribution_read(after, 500).unwrap();
-            assert_eq!(page.through, 3001);
+            assert_eq!(page.through, 3020);
             if page.facts.is_empty() {
                 assert_eq!(page.next, after.to_string());
                 break;
@@ -1853,7 +1865,7 @@ mod tests {
             seen.extend(page.facts.iter().map(|f| f.seq));
             after = page.next.parse().unwrap();
         }
-        assert_eq!(seen, (1..=3001).collect::<Vec<_>>());
+        assert_eq!(seen, (20..=3020).collect::<Vec<_>>());
         assert_eq!(store.attribution_read(0, 0).unwrap().facts.len(), 1);
         assert_eq!(
             store.attribution_read(0, usize::MAX).unwrap().facts.len(),

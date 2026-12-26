@@ -3,8 +3,9 @@
 These are `attribution.read` replies from the Prefrontal management handler on
 the unscoped Astrocyte route. The test scripts worker and seat receipts and
 sidekick bindings in scratch stores using synthetic names. It normalizes the
-random prefix in each fact ID and the few clocks assigned by the writer; cursors,
-sequence numbers and links are unchanged.
+random prefix in each fact ID and the few clocks assigned by the writer. Sequence
+numbers come from the clock, too, so the samples number the facts 1, 2, 3 in their
+order; cursors and links follow that numbering.
 
 | Sample | What it shows |
 | --- | --- |

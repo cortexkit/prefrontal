@@ -18,10 +18,13 @@ impl ChangeSeq {
 /// Call once per transaction that emits board, agent or flow-install events.
 /// Pass the returned value to every event helper in that transaction, including
 /// helpers for other families, so all of its rows carry the same sequence.
-pub fn allocate_change_seq(tx: &Transaction<'_>) -> rusqlite::Result<ChangeSeq> {
+///
+/// Other programs keep the highest sequence they have seen. A store that was put back from a
+/// backup doesn't know the ones it gave out since, so the clock is the least that a new one can be.
+pub fn allocate_change_seq(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<ChangeSeq> {
     tx.query_row(
-        "UPDATE change_seq SET seq=seq+1 WHERE singleton=1 RETURNING seq",
-        [],
+        "UPDATE change_seq SET seq=max(seq+1,?1) WHERE singleton=1 RETURNING seq",
+        [now],
         |row| row.get(0).map(ChangeSeq),
     )
 }
@@ -190,7 +193,7 @@ pub(crate) fn flush_board_changes(tx: &Transaction<'_>, now: i64) -> rusqlite::R
     if !pending {
         return Ok(());
     }
-    let seq = allocate_change_seq(tx)?;
+    let seq = allocate_change_seq(tx, now)?;
     write_pending_board_changes(tx, seq, now)
 }
 
@@ -276,6 +279,8 @@ mod tests {
     use serde_json::{json, Value};
 
     fn store() -> AlfonsoCoreStore {
+        // Under a stopped clock, each change takes the next number.
+        std::mem::forget(crate::InjectedClock::set(crate::now_ms()));
         let dir = crate::ScratchDir::new("board-change-seq");
         crate::open_migrated_for_tests(&crate::dev_descriptor(
             "board-change-seq",
@@ -493,7 +498,7 @@ mod tests {
         store
             .with_conn(|conn| {
                 let tx = conn.unchecked_transaction()?;
-                let seq = allocate_change_seq(&tx)?;
+                let seq = allocate_change_seq(&tx, 1)?;
                 write_board_changed(&tx, "ag_shared", seq, 10)?;
                 let other = OutboxRow {
                     outbox_seq: 0,
@@ -527,7 +532,7 @@ mod tests {
         store
             .with_conn(|conn| {
                 let tx = conn.unchecked_transaction()?;
-                let seq = allocate_change_seq(&tx)?;
+                let seq = allocate_change_seq(&tx, 1)?;
                 write_board_changed(&tx, "ag_shared", seq, 11)?;
                 tx.rollback()
             })
@@ -564,6 +569,31 @@ mod tests {
         assert_eq!(reopened.board_change_snapshot().unwrap(), after);
         assert_eq!(rows(&reopened).len(), events.len() + 1);
     }
+
+    #[test]
+    fn an_older_copy_of_the_store_never_repeats_a_change_number() {
+        let store = store();
+        let started = crate::now_ms();
+        let (id, owner) = agent(&store, "session");
+        let dir = crate::ScratchDir::new("board-change-older-copy");
+        let path = dir.join("copy.db");
+        store
+            .with_conn(|conn| conn.execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()]))
+            .unwrap();
+        for send in ["first", "second", "third"] {
+            store
+                .board_owner_post(&owner, &post(send, "block"))
+                .unwrap();
+        }
+        let given_out = store.board_change_snapshot().unwrap().1[&id];
+        let _clock = crate::InjectedClock::set(started + 100);
+        let descriptor = crate::dev_descriptor("board-change-seq", path.to_string_lossy());
+        let copy = crate::open_migrated_for_tests(&descriptor).unwrap();
+        copy.board_owner_post(&owner, &post("fourth", "block"))
+            .unwrap();
+        assert!(copy.board_change_snapshot().unwrap().1[&id] > given_out);
+    }
+
     #[test]
     fn board_post_wal_overhead_is_bounded() {
         let [without, with] = [false, true].map(|publish| {

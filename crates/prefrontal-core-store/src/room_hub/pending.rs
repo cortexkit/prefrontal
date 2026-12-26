@@ -516,8 +516,19 @@ pub(crate) fn reserve(
     payload: HubRoomPayload,
     seeding: bool,
 ) -> rusqlite::Result<String> {
-    let counter = next_live_counter(tx)?;
-    let event_id = hub_room_event_id(room, origin, "l", &counter.to_string());
+    let (counter, event_id) = loop {
+        let counter = next_live_counter(tx, created_at)?;
+        let event_id = hub_room_event_id(room, origin, "l", &counter.to_string());
+        // The publisher takes an id with a receipt for a message that the hub already has.
+        let taken: bool = tx
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM room_hub_receipt WHERE room_id=?1 AND event_id=?2)",
+            )?
+            .query_row([room, &event_id], |row| row.get(0))?;
+        if !taken {
+            break (counter, event_id);
+        }
+    };
     let record = HubRoomRecord {
         event_id: event_id.clone(),
         room_id: room.into(),
@@ -540,18 +551,47 @@ pub(crate) fn reserve_effect(tx: &Connection, record: &HubRoomRecord) -> rusqlit
         |r| r.get::<_, bool>(0),
     )?;
     if !exists {
-        reserve_at(tx, record, next_live_counter(tx)?, false)?;
+        reserve_at(tx, record, next_live_counter(tx, 0)?, false)?;
     }
     Ok(())
 }
 
-fn next_live_counter(tx: &Connection) -> rusqlite::Result<i64> {
+/// Post ids contain this number, and other computers ignore an id that they know. A store that was
+/// put back from a backup doesn't know the numbers it gave out since, so the clock is the least
+/// that a new one can be.
+fn next_live_counter(tx: &Connection, now: i64) -> rusqlite::Result<i64> {
     tx.query_row(
-        "UPDATE room_hub_store SET live_counter=live_counter+1
+        "UPDATE room_hub_store SET live_counter=max(live_counter+1,?1)
          WHERE live_counter<9223372036854775807 RETURNING live_counter",
-        [],
+        [now],
         |r| r.get(0),
     )
+}
+
+/// Count past a post that this computer wrote and now reads from the hub: a store that was put
+/// back from a backup may not have given out that number yet.
+pub(super) fn count_past_own(tx: &Connection, record: &HubRoomRecord) -> rusqlite::Result<()> {
+    let Some(counter) = record
+        .event_id
+        .rsplit_once(':')
+        .and_then(|(_, counter)| counter.parse::<i64>().ok())
+        .filter(|counter| {
+            record.event_id
+                == hub_room_event_id(
+                    &record.room_id,
+                    &record.origin_box,
+                    "l",
+                    &counter.to_string(),
+                )
+        })
+    else {
+        return Ok(());
+    };
+    tx.prepare_cached(
+        "UPDATE room_hub_store SET live_counter=?1 WHERE live_counter<?1 AND box_id=?2",
+    )?
+    .execute(params![counter, record.origin_box])?;
+    Ok(())
 }
 
 fn reserve_at(

@@ -1241,7 +1241,7 @@ fn pool_cleanup_deletes_reftable_branches() {
     fixture_commit(&repo, "README.md", "base\n");
     let branch = "alfonso/pool/reftable";
     fixture_git(&repo, &["branch", branch]);
-    remove_pool_worktree(
+    remove_slot(
         repo.to_str().unwrap(),
         scratch.path().join("absent-slot").to_str().unwrap(),
         branch,
@@ -9460,6 +9460,18 @@ fn evidence_reclaim_accepts_an_exact_detached_registration() {
     assert!(!path.exists());
 }
 
+/// The pool's removal as its upkeep runs it, with a store in which no task owns the folder.
+fn remove_slot(repo_root: &str, path: &str, branch: &str) -> Result<(), WorktreeError> {
+    let scratch = prefrontal_test_support::ScratchDir::new("pool-removal-store");
+    let store =
+        prefrontal_core_store::AlfonsoCoreStore::open(&prefrontal_core_store::dev_descriptor(
+            prefrontal_core::MODULE_ID,
+            scratch.join("store.db").display().to_string(),
+        ))
+        .unwrap();
+    remove_pool_worktree(&store, repo_root, path, branch, 0)
+}
+
 #[test]
 fn pool_materialization_checks_out_and_registers_the_pool_branch() {
     if !git_available() {
@@ -9481,7 +9493,7 @@ fn pool_materialization_checks_out_and_registers_the_pool_branch() {
         "alfonso/pool/0",
         &base_sha
     ));
-    remove_pool_worktree(&repo_root, &path, "alfonso/pool/0").unwrap();
+    remove_slot(&repo_root, &path, "alfonso/pool/0").unwrap();
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(pool_path.parent().unwrap());
 }
@@ -9497,11 +9509,12 @@ fn recycling_a_pool_slot_removes_its_hydration_sidecar() {
     let repo_root = repo.to_str().unwrap();
     let branch = "alfonso/pool/0";
     materialize_pool_worktree(repo_root, path, branch, &sha).unwrap();
+    std::fs::write(repo.join(".git/info/exclude"), "hydrated.txt\n").unwrap();
     std::fs::write(slot.join("hydrated.txt"), b"hydrated input").unwrap();
     record_hydrated_files(path, &["hydrated.txt".into()]).unwrap();
     let sidecar = hydration_manifest_path(path);
     assert!(sidecar.is_file());
-    remove_pool_worktree(repo_root, path, branch).unwrap();
+    remove_slot(repo_root, path, branch).unwrap();
     assert!(!slot.exists());
     assert!(
         !sidecar.exists(),
@@ -9517,7 +9530,7 @@ fn remove_pool_worktree_on_absent_path_and_branch_launches_no_git() {
     let missing_path = missing_root.join("pool-0");
     let sidecar = hydration_manifest_path(&missing_path.to_string_lossy());
     std::fs::write(&sidecar, b"leftover manifest").unwrap();
-    remove_pool_worktree(
+    remove_slot(
         &missing_root.to_string_lossy(),
         &missing_path.to_string_lossy(),
         "alfonso/pool/0",
@@ -9566,7 +9579,7 @@ fn pool_materialization_cleans_existing_registered_dirty_directory() {
     assert!(!pool_path.join("cancelled-partial.txt").exists());
     assert_eq!(read_worktree_dirty_status(&path).as_deref(), Some(""));
 
-    remove_pool_worktree(&repo_root, &path, branch).unwrap();
+    remove_slot(&repo_root, &path, branch).unwrap();
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(pool_path.parent().unwrap());
 }
@@ -9612,7 +9625,7 @@ fn pool_prepare_removes_ignored_residue_before_task_checkout() {
     );
     assert_eq!(read_worktree_dirty_status(&path).as_deref(), Some(""));
 
-    remove_pool_worktree(&repo_root, &path, pool_branch).unwrap();
+    remove_slot(&repo_root, &path, pool_branch).unwrap();
     let _ = git(&repo.to_string_lossy(), &["branch", "-D", target_branch]);
     let _ = std::fs::remove_dir_all(&repo);
     let _ = std::fs::remove_dir_all(pool_path.parent().unwrap());

@@ -1759,29 +1759,37 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
             Ok(rejected) => rejected,
             Err(error) => return self.defer(error),
         };
-        for record in set.iter().filter(|record| record.kind == ScopeKind::Worker) {
-            if accepted.results.iter().any(|result| {
-                result.scope_ref == record.scope_ref
+        for record in &set {
+            let code = accepted.results.iter().find_map(|result| {
+                (result.scope_ref == record.scope_ref
                     && result.scope_epoch == record.scope_epoch
-                    && result.outcome == ScopeRecordOutcome::Refused
-                    && result.code.as_deref() == Some("scope_epoch_ended")
-            }) {
-                match self
-                    .store
-                    .recover_ended_worker_scope(&record.scope_ref, record.scope_epoch)
-                {
-                    Ok(Some(next)) => {
-                        (self.log)(&format!(
-                            "scope.sync recovering ended worker {}: epoch {} -> {next}",
-                            record.scope_ref, record.scope_epoch
-                        ));
-                        scope_set_changed();
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        return self.defer(format!("recover ended worker scope: {error}"))
-                    }
+                    && result.outcome == ScopeRecordOutcome::Refused)
+                    .then_some(result.code.as_deref())
+                    .flatten()
+            });
+            let (state, recovered) = match code {
+                Some("scope_epoch_ended") if record.kind == ScopeKind::Worker => (
+                    "ended worker",
+                    self.store
+                        .recover_ended_worker_scope(&record.scope_ref, record.scope_epoch),
+                ),
+                Some("scope_epoch_regressed") => (
+                    "regressed scope",
+                    self.store
+                        .raise_regressed_scope(&record.scope_ref, record.scope_epoch),
+                ),
+                _ => continue,
+            };
+            match recovered {
+                Ok(Some(next)) => {
+                    (self.log)(&format!(
+                        "scope.sync recovering {state} {}: epoch {} -> {next}",
+                        record.scope_ref, record.scope_epoch
+                    ));
+                    scope_set_changed();
                 }
+                Ok(None) => {}
+                Err(error) => return self.defer(format!("recover {state}: {error}")),
             }
         }
         // A refused record keeps whatever the daemon held for it before; the
