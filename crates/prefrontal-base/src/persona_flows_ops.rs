@@ -111,7 +111,6 @@ pub fn flow_mandatory() -> ErrorBody {
     )
 }
 
-// TODO(ALF): the sentence below is a proposal.
 fn pin_not_supported() -> ErrorBody {
     ErrorBody::new(
         "pin_not_supported",
