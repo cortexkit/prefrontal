@@ -105,6 +105,7 @@ fn lifecycle_writes_and_lean_reads_do_not_walk_frozen_body_pages() {
         op();
         store.writer_wal_frames_for_test() - before
     };
+    let request_frames = |page_size: u32| (request.len() as u64).div_ceil(u64::from(page_size));
     // The journal must write the wire request once, but not also rewrite the frozen body.
     let journal_frames = frames(&|| {
         assert!(store
@@ -115,21 +116,20 @@ fn lifecycle_writes_and_lean_reads_do_not_walk_frozen_body_pages() {
         .with_read(|conn| conn.pragma_query_value(None, "page_size", |row| row.get(0)))
         .unwrap();
     assert!(
-        journal_frames < (request.len() as u64).div_ceil(u64::from(page_size)) + 20,
+        journal_frames < request_frames(page_size) + 20,
         "journal wrote {journal_frames} frames"
     );
     // Recording attribution in the same transaction can write four extra
     // frames: the activity and parent rows plus their index pages. Even with
     // those frames, the ceiling is well below a rewrite of the frozen body.
     const ATTRIBUTION_FRAMES: u64 = 4;
-    let cheap = |name, attribution_frames, op: &dyn Fn()| {
+    let cheap = |name, expected_frames, op: &dyn Fn()| {
         let added = frames(op);
-        assert!(
-            added < 20 + attribution_frames,
-            "{name} wrote {added} frames"
-        );
+        assert!(added < 20 + expected_frames, "{name} wrote {added} frames");
     };
-    cheap("receipt", ATTRIBUTION_FRAMES, &|| {
+    // The receipt drops the wire request, and what is deleted is overwritten with zeros once.
+    let receipt_frames = request_frames(page_size) + ATTRIBUTION_FRAMES;
+    cheap("receipt", receipt_frames, &|| {
         assert!(store
             .record_attempt_broca_receipt(
                 &input.attempt_id,
