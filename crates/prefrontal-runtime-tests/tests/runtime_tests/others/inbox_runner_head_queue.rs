@@ -1764,6 +1764,26 @@ async fn six_room_posts_five_seconds_apart_start_one_idle_runner_delivery() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_idle_head_hears_at_once_that_its_question_went_ahead() {
+    for (family, sent) in [("ask_auto_resolved", 1), ("worker_completion", 0)] {
+        let f = Fixture::new(true);
+        f.activity(false, 2);
+        let item = f.notice("sample");
+        f.conn
+            .execute(
+                "UPDATE inbox_item SET family=?2 WHERE item_id=?1",
+                [item.as_str(), family],
+            )
+            .unwrap();
+        assert_eq!(
+            f.scheduler().run_pass(1_000).unwrap().sent,
+            sent,
+            "{family}"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn idle_runner_question_takes_pending_room_posts_within_one_pass() {
     let f = Fixture::new(true);
     f.activity(false, 2);

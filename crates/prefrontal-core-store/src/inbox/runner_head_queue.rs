@@ -117,7 +117,12 @@ pub(super) fn idle_coalescing_deadline(
     let InboxTarget::Head(head) = target else {
         return Ok(None);
     };
-    if items.is_empty() || items.iter().any(|item| !ordinary_queue_item(item)) {
+    // A head whose question ended without an answer has nothing else to do than wait for this.
+    if items.is_empty()
+        || items
+            .iter()
+            .any(|item| !ordinary_queue_item(item) || item.family == "ask_auto_resolved")
+    {
         return Ok(None);
     }
     let reading: Option<String> = c
