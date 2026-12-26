@@ -1,7 +1,8 @@
 use crate::clock::now_ms;
 use crate::manager_runtime::tests::runtime;
 use crate::manager_runtime::work_recovery_items::{
-    broca_provider_error_message, model_side_refusal_code, BROCA_PROVIDER_RETRY_MAX,
+    broca_provider_error_message, model_side_refusal_code, BROCA_PROVIDER_OUTAGE_LIMIT_MS,
+    BROCA_PROVIDER_RETRY_MAX,
 };
 use crate::manager_runtime::work_session_items::broca_context_overflow_cause;
 use crate::manager_runtime::work_settlement_items::run_scoped_finalization_ids;
@@ -624,6 +625,7 @@ async fn open_transient_1113_queued_worker_retries_or_continues_with_a_bound() {
                 } else {
                     let mut retry = broca_provider_retry(&task);
                     retry.attempts = BROCA_PROVIDER_RETRY_MAX;
+                    retry.failing_since_ms = Some(now - BROCA_PROVIDER_OUTAGE_LIMIT_MS);
                     assert!(rt.work.persist_progress_key(
                         &task.background_task_id,
                         BROCA_PROVIDER_RETRY_KEY,

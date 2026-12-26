@@ -45,6 +45,7 @@ pub fn routing_model_pair(model: &Value) -> Option<(&str, &str)> {
 struct TerminalWait {
     run: String,
     due: i64,
+    supply_changed: Option<i64>,
     resets: Option<i64>,
     recorded_pair: Option<(String, String)>,
     recorded_provider: Option<String>,
@@ -99,7 +100,7 @@ impl AccountWaitSnapshot {
         self.terminal
             .as_ref()
             .filter(|_| !self.switched())
-            .map(|wait| wait.due)
+            .map(|wait| wait.supply_changed.map_or(wait.due, |at| at.min(wait.due)))
             .into_iter()
             .chain(self.refusal.as_ref().map(|refusal| refusal.retry))
             .chain(self.retry)
@@ -115,6 +116,13 @@ impl AccountWaitSnapshot {
             .filter(|_| !self.switched())
             .and_then(|wait| wait.resets)
             .filter(|at| *at > now)
+    }
+
+    /// Whether Routing said during this wait that the providers and accounts it can use changed.
+    pub fn supply_changed(&self) -> bool {
+        self.terminal
+            .as_ref()
+            .is_some_and(|wait| wait.supply_changed.is_some())
     }
 
     pub fn refreshed_refusal_from(&self, old: &Self) -> bool {
@@ -190,23 +198,29 @@ impl AccountHeadWait {
     }
 }
 
-/// The switch does not rewrite a delivery clock or affect any peer's due time.
+/// An early release does not rewrite a delivery clock or affect any peer's due time.
 pub fn delivery_due_at(item: &InboxItem, wait: Option<&AccountHeadWait>) -> u64 {
-    if switch_due(&item.item_id, wait) {
+    if early_due(&item.item_id, wait) {
         0
     } else {
         item.notice.deliver_after_ms.unwrap_or(0)
     }
 }
 
-pub(super) fn switch_due(item: &str, wait: Option<&AccountHeadWait>) -> bool {
-    wait.is_some_and(|wait| wait.pending.as_deref() == Some(item) && wait.snapshot.switched())
+/// Whether the continuation `item` may go out before its own delivery time, because the head
+/// changed its model or Routing said that its supply changed. The wait's checks still decide.
+pub(super) fn early_due(item: &str, wait: Option<&AccountHeadWait>) -> bool {
+    wait.is_some_and(|wait| {
+        wait.pending.as_deref() == Some(item)
+            && (wait.snapshot.switched() || wait.snapshot.supply_changed())
+    })
 }
 
 pub(super) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<AccountHeadWait>> {
     let evidence = AccountContinuations::load(c, agent)?;
     let reserved = evidence
         .reservation()
+        .filter(|wait| !wait.outage)
         .filter(|_| !evidence.reservation_receipt_exists() || evidence.matched_reservation());
     let refusal = c
         .prepare_cached(
@@ -290,7 +304,12 @@ pub(super) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<Accou
     let terminal = reserved.map(|wait| TerminalWait {
         run: wait.run_id.clone(),
         due: wait.due_at_ms,
-        resets: wait.account_resets_at_ms,
+        supply_changed: wait.supply_changed_at_ms,
+        // A check that Routing's notice brings forward comes before the time stored for this
+        // wait, which then counts as the account's reset.
+        resets: wait
+            .account_resets_at_ms
+            .or(wait.supply_changed_at_ms.map(|_| wait.due_at_ms)),
         recorded_provider: wait.provider.clone(),
         recorded_model: wait.model.clone(),
         recorded_pair: wait

@@ -12,6 +12,7 @@ use crate::task_lifecycle::broca_provider_retry::broca_provider_retry;
 use crate::task_lifecycle::broca_provider_retry::broca_provider_retry_wait;
 use crate::task_lifecycle::broca_provider_retry::BrocaModelRefusal;
 use crate::task_lifecycle::broca_provider_retry::BrocaProviderError;
+use crate::task_lifecycle::broca_provider_retry::BrocaProviderRetry;
 use crate::task_lifecycle::broca_provider_retry::BrocaProviderRetryTurn;
 use crate::task_lifecycle::broca_provider_retry::BrocaRetryCredentialId;
 use crate::task_lifecycle::broca_provider_retry::BrocaTerminalProviderOutcome;
@@ -51,6 +52,7 @@ use crate::task_lifecycle::work_recovery_items::worker_executed_tool_call;
 use crate::task_lifecycle::work_recovery_items::worker_tool_progress_since;
 use crate::task_lifecycle::work_recovery_items::ProgressEdit;
 use crate::task_lifecycle::work_recovery_items::RetryableSessionErrorClass;
+use crate::task_lifecycle::work_recovery_items::BROCA_PROVIDER_OUTAGE_LIMIT_MS;
 use crate::task_lifecycle::work_recovery_items::BROCA_PROVIDER_RETRY_MAX;
 use crate::task_lifecycle::work_recovery_items::MODEL_DEPRECATED;
 use crate::task_lifecycle::work_service::WorkService;
@@ -1074,6 +1076,15 @@ impl WorkService {
         true
     }
 
+    /// Whether a streak of transient failures has used up both its quick retries and the time
+    /// that a provider's outage may last.
+    fn provider_retries_spent(&self, retry: &BrocaProviderRetry, now: i64) -> bool {
+        retry.attempts >= BROCA_PROVIDER_RETRY_MAX
+            && retry.failing_since_ms.is_some_and(|since| {
+                self.awake.awake_between(since, now) >= BROCA_PROVIDER_OUTAGE_LIMIT_MS
+            })
+    }
+
     pub async fn handle_broca_provider_error(
         &self,
         ports: &dyn WorkPorts,
@@ -1123,7 +1134,7 @@ impl WorkService {
         if made_progress {
             retry.reset_after_progress(run);
         }
-        if !transient || retry.attempts >= BROCA_PROVIDER_RETRY_MAX {
+        if !transient || self.provider_retries_spent(&retry, now) {
             let runner_reports =
                 crate::llm_runner_consumer::run_reports_admissions(&run_state, Some(run));
             let mut evidence = false;
@@ -1253,12 +1264,13 @@ impl WorkService {
         if made_progress {
             retry.reset_after_progress(run);
         }
-        if retry.attempts >= BROCA_PROVIDER_RETRY_MAX {
+        if self.provider_retries_spent(&retry, now) {
             return true;
         }
         let retry_at =
             now.saturating_add(broca_provider_retry_delay_ms(&safe_error, retry.attempts));
         retry.attempts += 1;
+        retry.failing_since_ms.get_or_insert(now);
         retry.pending = Some(BrocaProviderRetryTurn {
             routing_probes: 0,
             run_id: run.into(),
@@ -1491,7 +1503,16 @@ impl WorkService {
                     if crate::routing_wait::concurrency_full_error_reset(&error).is_some() {
                         i64::MAX
                     } else {
-                        wait.routing_deadline
+                        // Routing also refuses the route of a provider that is out, so its
+                        // refusals must not end the worker before the outage may.
+                        let outage_end =
+                            broca_provider_retry(&task)
+                                .failing_since_ms
+                                .map_or(0, |since| {
+                                    now + BROCA_PROVIDER_OUTAGE_LIMIT_MS
+                                        - self.awake.awake_between(since, now)
+                                });
+                        wait.routing_deadline.max(outage_end)
                     };
                 if now < deadline {
                     if let Some(routing_wait) = crate::routing_wait::RoutingWait::select_after(

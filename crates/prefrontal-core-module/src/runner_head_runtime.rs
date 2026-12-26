@@ -3799,6 +3799,7 @@ mod inbox_delivery;
 pub(crate) use port_cache::{RunnerHeadConnection, RunnerHeadPortCache, RunnerHeadPortKey};
 use prefrontal_base::runner_head_runtime::port_cache;
 mod observation_port;
+mod provider_outage;
 mod residence_flip;
 mod restart_prompt;
 mod turn_failures;

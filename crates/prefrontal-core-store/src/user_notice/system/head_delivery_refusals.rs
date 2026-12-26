@@ -1,5 +1,5 @@
 use super::*;
-use crate::inbox::REFUSAL_RETRY_MS;
+use crate::inbox::{sign_in_refusal, REFUSAL_RETRY_MS};
 
 /// How long an agent's messages have to be refused before the person hears of
 /// it. A restarting runner refuses them for less, and most of the other causes
@@ -8,6 +8,12 @@ const REFUSAL_NOTICE_DELAY_MS: i64 = 5 * 60_000;
 
 fn notice_is_due(first_refused_at: i64, now: i64) -> bool {
     now.saturating_sub(first_refused_at) >= REFUSAL_NOTICE_DELAY_MS
+}
+
+/// Waiting ends neither a host's final refusal nor a missing sign-in, so the
+/// person hears of those at once.
+fn ends_by_itself(code: &str) -> bool {
+    code != "host_refused" && !sign_in_refusal(code)
 }
 
 /// The texts for the refusals that hold an agent's messages for longer than the
@@ -164,7 +170,7 @@ pub(crate) fn creating_refused(
     conn: &Connection,
     agent: &str,
     plan_identity: &str,
-    reason: &str,
+    (code, reason): (&str, &str),
     now: i64,
     content: &UserNoticeContent,
 ) -> rusqlite::Result<()> {
@@ -188,7 +194,7 @@ pub(crate) fn creating_refused(
         // Replace any short-backoff notice with the first creating-send alert.
         reconcile_conn(conn, &key, Some(agent), false, &content, now)?;
     }
-    if notice_is_due(first, now) {
+    if !ends_by_itself(code) || notice_is_due(first, now) {
         reconcile_conn(conn, &key, Some(agent), true, &content, now)?;
     }
     Ok(())
@@ -232,8 +238,7 @@ pub(crate) fn refused(
             params![agent, retry_at],
         )?;
     }
-    // Waiting doesn't end a terminal host refusal, so report it immediately.
-    if (creating && !owner_hold) || (code != "host_refused" && !notice_is_due(first, now)) {
+    if (creating && !owner_hold) || (ends_by_itself(code) && !notice_is_due(first, now)) {
         return Ok(retry_at);
     }
     let content = refusal_content(conn, agent, (code, message), (first, count), content)?;

@@ -142,6 +142,34 @@ fn streak(f: &Fixture, agent: &str) -> Option<(i64, i64)> {
     f.conn.query_row("SELECT consecutive_refusals,first_refused_at_ms FROM runner_head_delivery_refusals WHERE agent_id=?1", [agent], |r| Ok((r.get(0)?, r.get(1)?))).optional().unwrap()
 }
 
+/// Nobody is signed in at the provider of the head's model. The person reads what helps, and the
+/// messages are tried again as soon as routing says that its supply changed.
+#[tokio::test]
+async fn a_missing_sign_in_is_named_and_its_messages_go_out_right_after_routings_notice() {
+    let (f, sender, clock) = setup();
+    let refusal = ErrorBody::new("provider_not_signed_in", "no usable sign-in")
+        .with_detail(json!({"class":"permanent"}));
+    *sender.reply.lock().unwrap() = Err(refusal);
+    let item = f.sibling();
+    send_at(&f, &clock, "head", 10).await.unwrap();
+    let shown = notice(&f, "head").expect("waiting doesn't end it, so the person hears at once");
+    assert_eq!(shown.title, "Head needs a sign-in");
+    assert_eq!(
+        shown.body.unwrap(),
+        "Head works with test, and nobody is signed in there on this computer. Sign in under Settings, Sign-ins & keys, or give Head another model. Messages wait and arrive after that."
+    );
+
+    let early = retry_at(&f, &item) - 1;
+    assert!(send_at(&f, &clock, "head", early).await.is_none());
+    f.store.inbox_supply_changed(early).unwrap();
+    *sender.reply.lock().unwrap() = Ok(
+        json!({"state":"active", "run_id":"signed-in", "delivered":{"as":"turn", "ref":"signed-in"}}),
+    );
+    send_at(&f, &clock, "head", early).await.unwrap();
+    assert_eq!(f.item(&item).state, ItemState::Landed);
+    assert!(notice(&f, "head").unwrap().resolved_at.is_some());
+}
+
 #[tokio::test]
 async fn direct_runner_outcome_cannot_be_separated_from_its_return_stamp() {
     for (reply, expected, probes_for_legacy_runner) in [

@@ -872,8 +872,7 @@ fn mason_account_outage_reprobes_every_fifteen_minutes_without_replacing_the_sen
         rt.work.reconcile_mason_account_pause(rt.work_context().ports, &before, start).await;
         assert!(rt.work.worker_is_paused(id));
         let pause = rt.store.get_task_pause(id).unwrap().unwrap();
-        let retry = chrono::DateTime::from_timestamp_millis(reset).unwrap()
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let retry = prefrontal_core_store::local_time::local_time(reset, start);
         assert_eq!(pause.reason, format!("Paused automatically: no model account can take it (account_limit_exhausted). Prefrontal asks routing again every 15 minutes, and at {retry} at the latest, and resumes it in the same session as soon as an account is free."));
         let consumer = rt.work.llm_runner_consumer_for_substrate(worker_substrate(&before).unwrap()).await.unwrap();
         let clock = Arc::new(std::sync::atomic::AtomicI64::new(start));

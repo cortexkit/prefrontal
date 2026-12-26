@@ -10,6 +10,9 @@ pub const BROCA_PROVIDER_RETRY_KEY: &str = "brocaProviderRetry";
 pub struct BrocaProviderRetry {
     /// Retries already scheduled in the current streak, not across the whole task.
     pub attempts: u32,
+    /// When the current streak's first run failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing_since_ms: Option<i64>,
     pub pending: Option<BrocaProviderRetryTurn>,
     #[serde(default)]
     pub terminal_provider_outcome: Option<BrocaTerminalProviderOutcome>,
@@ -23,6 +26,7 @@ impl BrocaProviderRetry {
             return false;
         }
         self.attempts = 0;
+        self.failing_since_ms = None;
         self.pending = None;
         true
     }

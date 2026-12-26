@@ -53,6 +53,8 @@ struct History {
     previous_blocked: bool,
     /// The last answer after that block was `NoProof`.
     block_gone: bool,
+    /// Routing said that its supply changed, and has reported no block since.
+    supply_changed: bool,
     at: i64,
     returned_at: i64,
     attempt: Option<String>,
@@ -61,6 +63,7 @@ struct History {
 impl History {
     fn new(snapshot: AccountWaitSnapshot, returned_at: i64) -> Self {
         Self {
+            supply_changed: snapshot.supply_changed(),
             snapshot,
             unavailable: 0,
             previous_blocked: false,
@@ -84,6 +87,7 @@ impl History {
                 self.unavailable = 0;
                 self.previous_blocked = true;
                 self.block_gone = false;
+                self.supply_changed = false;
                 retry_after_secs.map_or(ACCOUNT_WAIT_RECHECK_MS, |secs| {
                     i64::try_from(secs.get().saturating_mul(1_000))
                         .unwrap_or(i64::MAX)
@@ -100,9 +104,10 @@ impl History {
 
     /// Whether `NoProof` leaves the head waiting before the account resets at `reset`. Routing also
     /// gives this answer for a login it doesn't manage and while it renews its readings, so it
-    /// means that the account is free only after a block that Routing had proof of.
+    /// means that the account is free only after a block that Routing had proof of. It has to say
+    /// so twice, unless it answers right after its own notice that the supply changed.
     fn hold_until_reset(&mut self, reset: i64, returned_at: i64) -> bool {
-        if self.block_gone {
+        if self.block_gone || (self.previous_blocked && self.supply_changed) {
             return false;
         }
         self.unavailable = 0;
@@ -362,6 +367,7 @@ impl AccountGate {
                     if &history.snapshot != fresh {
                         // The runner refused the account again, so the block isn't gone.
                         history.block_gone = false;
+                        history.supply_changed = false;
                     }
                     history.snapshot = fresh.clone();
                     history.at = history
@@ -440,6 +446,7 @@ impl AccountGate {
         // A claim that delivers nothing leaves the block as gone as it was.
         history.previous_blocked = previous.previous_blocked;
         history.block_gone = previous.block_gone;
+        history.supply_changed = previous.supply_changed;
         history.at = returned_at
             .saturating_add(REFUSAL_RETRY_MS)
             .max(history.snapshot.due_at());

@@ -155,6 +155,9 @@ const WAIT_CAP_REACHED: &str = ": routing wait cap reached";
 pub const CONCURRENCY_FULL: &str = "concurrency_full";
 pub const ROUTING_OUTAGE: &str = "routing_outage";
 pub const ROUTING_OUTAGE_LIMIT_MS: i64 = 15 * 60_000;
+/// The reason of a launch that only a pay-per-use key could run while the person hasn't said
+/// yet whether it may be used.
+pub const PAID_CHOICE: &str = "paid_choice";
 
 pub fn is_routing_outage(error: &str) -> bool {
     outage_since(error).is_some()
@@ -489,15 +492,40 @@ pub fn mason_selection_wait(error: &str, now: i64, failures: i64) -> Option<Rout
             ));
         }
         let code = if refusal.code.to_string() == "no_route" {
-            body["detail"]["reason"].as_str()?
+            body["detail"]["reason"].as_str()
         } else {
-            body["code"].as_str()?
+            body["code"].as_str()
         };
-        return mason_account_wait(code, body.get("detail"), now, failures);
+        return code
+            .and_then(|code| mason_account_wait(code, body.get("detail"), now, failures))
+            .or_else(|| paid_choice_wait(&refusal, now, failures));
     }
     rendered_refusal_codes(error)
         .into_iter()
         .find_map(|code| mason_account_wait(code, None, now, failures))
+}
+
+/// The person's yes or no reaches a held launch through routing's notice of a change. That
+/// notice isn't sent again to a core that was off, so the launch also asks from time to time.
+fn paid_choice_wait(
+    refusal: &cortexkit_role_routing::errors::Refusal,
+    now: i64,
+    failures: i64,
+) -> Option<RoutingWait> {
+    refusal.detail.get(PAID_CHOICE)?["plans"]
+        .as_array()
+        .filter(|plans| !plans.is_empty())?;
+    Some(RoutingWait {
+        reason: PAID_CHOICE.into(),
+        refused_probes: failures.saturating_add(1),
+        retry_at: now.saturating_add(ACCOUNT_WAIT_RECHECK_MS),
+        deadline: i64::MAX,
+        provider_gave_no_reset: false,
+        reading_resets_at_ms: None,
+        provider_resets_at_ms: None,
+        pinned_route: None,
+        review_hold: None,
+    })
 }
 
 pub fn mason_run_wait(

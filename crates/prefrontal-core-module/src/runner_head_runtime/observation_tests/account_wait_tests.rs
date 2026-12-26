@@ -237,13 +237,14 @@ async fn runner_length_refusal_synthetic_head_summary_never_continues_or_waits()
 }
 
 #[tokio::test]
-async fn run_provider_code_runner_head_never_adds_account_continuation() {
+async fn run_provider_code_runner_head_continues_only_a_transient_end_with_its_code() {
     use crate::broca_run_provider_code_samples::{Case, PAIRS};
 
     for pair in PAIRS {
         for via_head in [false, true] {
             let mut decisions = Vec::new();
-            for sample in [&pair.before, &pair.after] {
+            for (sample, has_code) in [(&pair.before, false), (&pair.after, true)] {
+                let goes_on = has_code && pair.case == Case::Transient;
                 let (scratch, store, binding) = fixture_on_runner("broca", "broca");
                 let rt = runtime(store.clone(), scratch.path());
                 let (port, _) = port();
@@ -266,8 +267,20 @@ async fn run_provider_code_runner_head_never_adds_account_continuation() {
                     }
                     subscription.observation.lock().unwrap().latest.clone()
                 };
-                assert!(pending(&store, &binding).is_empty(), "{}", pair.name);
-                assert_eq!(reading.account_wait_continuation, None, "{}", pair.name);
+                assert_eq!(
+                    pending(&store, &binding).len(),
+                    usize::from(goes_on),
+                    "{}",
+                    pair.name
+                );
+                assert_eq!(
+                    reading
+                        .account_wait_continuation
+                        .is_some_and(|wait| wait.outage),
+                    goes_on,
+                    "{}",
+                    pair.name
+                );
                 assert_eq!(reading.account_wait_ends, 0, "{}", pair.name);
                 assert_eq!(reading.busy, Some(pair.case == Case::Auth), "{}", pair.name);
                 decisions.push((

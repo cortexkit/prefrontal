@@ -56,11 +56,6 @@ impl WaitingOn {
             WaitingOn::Paused => "paused",
         }
     }
-
-    /// Whether a person has to act before the run can continue.
-    pub fn needs_person(self) -> bool {
-        matches!(self, WaitingOn::AuthRequired)
-    }
 }
 
 /// Why a session reached `Terminal`.
@@ -152,8 +147,6 @@ mod tests {
                 "a parked run resumes under the same run id"
             );
         }
-        assert!(!WaitingOn::TransformUnavailable.needs_person());
-        assert!(WaitingOn::AuthRequired.needs_person());
     }
 
     #[test]

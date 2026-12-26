@@ -536,6 +536,27 @@ fn refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
     }
 }
 
+/// The notice for a message that was refused because nobody is signed in at the provider of the
+/// model it names. `None` for every other refusal.
+fn sign_in_notice(
+    code: &str,
+    attempt: &InboxAttempt,
+) -> Option<prefrontal_core_store::user_notice::UserNoticeContent> {
+    if !prefrontal_core_store::inbox::sign_in_refusal(code) {
+        return None;
+    }
+    let (provider, _) = routing_model_pair(attempt.wire_request.as_ref()?.get("model")?)?;
+    let provider = crate::llm_runner_consumer::provider_display_name(provider);
+    let provider = provider.strip_prefix("Provider ").unwrap_or(&provider);
+    Some(prefrontal_core_store::user_notice::UserNoticeContent {
+        severity: "attention".into(),
+        key: None,
+        title: "{name} needs a sign-in".into(),
+        body: Some(format!("{{name}} works with {provider}, and nobody is signed in there on this computer. Sign in under Settings, Sign-ins & keys, or give {{name}} another model. Messages wait and arrive after that.")),
+        attachments: None,
+    })
+}
+
 fn host_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
     prefrontal_core_store::user_notice::UserNoticeContent {
         severity: "attention".into(),
@@ -2372,12 +2393,13 @@ impl RunnerHeadAdapter {
                         .as_ref()
                         .is_err_and(|body| !temporary_refusal(&body.code))
                 }) {
+                    let code = reply.as_ref().err().map_or("", |body| body.code.as_str());
                     self.store.inbox_runner_head_creating_refusal(
                         id,
                         &plan,
-                        &reason,
+                        (code, reason.as_str()),
                         now,
-                        &creating_refusal_notice(),
+                        &sign_in_notice(code, &attempt).unwrap_or_else(creating_refusal_notice),
                     )
                 } else if let Some(body) = final_refusal(&reply) {
                     self.store.inbox_runner_head_final_refusal(
@@ -2388,7 +2410,7 @@ impl RunnerHeadAdapter {
                             &body.code,
                         ),
                         now,
-                        &refusal_notice(),
+                        &sign_in_notice(&body.code, &attempt).unwrap_or_else(refusal_notice),
                     )
                 } else {
                     self.record_retry_refusal(id, &reply, Some(&reason), now)

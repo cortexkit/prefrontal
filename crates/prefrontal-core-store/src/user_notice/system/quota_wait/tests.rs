@@ -41,7 +41,14 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
     assert_eq!(first.delivered_severity, "attention");
     assert_eq!(
         first.body.as_deref(),
-        Some("1|1 worker|1970-01-01 00:00 UTC|1970-01-01 00:33 UTC")
+        Some(
+            format!(
+                "1|1 worker|{}|{}",
+                local_time(100, 900_100),
+                local_time(2_000_000, 900_100)
+            )
+            .as_str()
+        )
     );
     waits.push(wait("provider/other", "spec", "b", 100, 1_800_000));
     waits.push(wait("provider/model", "verdict", "c", 500, 1_000_000));
@@ -55,7 +62,14 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
     assert_eq!(updated.update_count, 2);
     assert_eq!(
         updated.body.as_deref(),
-        Some("2|1 worker, 1 Athena consult|1970-01-01 00:00 UTC|1970-01-01 00:16 UTC")
+        Some(
+            format!(
+                "2|1 worker, 1 Athena consult|{}|{}",
+                local_time(100, 900_101),
+                local_time(1_000_000, 900_101)
+            )
+            .as_str()
+        )
     );
     let other = store
         .get_user_notice_by_key("system", "system", &key("provider/other"))

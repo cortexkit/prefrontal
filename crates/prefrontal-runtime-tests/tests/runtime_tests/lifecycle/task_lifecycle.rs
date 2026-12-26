@@ -52,7 +52,7 @@ use crate::manager_runtime::work_session_items::{
     broca_recovery_history, substrate_wait_credential_label, substrate_wait_notice_effect_id,
     substrate_wait_notice_text, substrate_wait_state, write_progress_key,
     write_substrate_wait_state, BrocaDigest, BrocaStallObservation, SubstrateWaitState,
-    BROCA_DIGEST_KEY, BROCA_DIGEST_SEEN_CAP, BROCA_EPISODE_KEY, SUBSTRATE_NEEDS_PERSON_BOUND_MS,
+    BROCA_DIGEST_KEY, BROCA_DIGEST_SEEN_CAP, BROCA_EPISODE_KEY,
 };
 use crate::manager_runtime::work_settlement_items::{
     require_settlement_repository, run_scoped_finalization_ids, settlement_threads,
@@ -1802,6 +1802,66 @@ async fn held_mason_launch_survives_restart_and_is_reselected_at_its_retry_time(
             "{progress}"
         );
     }
+}
+
+/// Only a paid key could run the launch, and the person hasn't decided about it. The launch waits
+/// for the answer, and routing's notice of a change has it asked about at once.
+#[tokio::test]
+async fn a_launch_waits_for_the_persons_choice_about_a_paid_key_and_ends_on_a_no() {
+    use cortexkit_role_routing::errors::Refusal;
+    let undecided: Refusal = serde_json::from_str(include_str!(
+        "../../../../../test-vectors/route-paid-choice-v1/refused-job.json"
+    ))
+    .unwrap();
+    let (router, link) =
+        crate::routing_cooldown::concurrency_full_tests::recorder_refusing(Some(undecided.clone()));
+    let rt = runtime_with_cooldown_recorder(router);
+    let f = crate::task_lifecycle::launch_admission::tests::Fixture::new();
+    rt.core_ctx.projects_consumer.store(f.authority.clone());
+    rt.set_substrate_config_op(json!({"substrates":{"workloads":{"mason":"broca"}}}))
+        .unwrap();
+    let reply = rt
+        .launch(host_listed_mason_launch_params(&f.home))
+        .await
+        .unwrap();
+    assert_eq!(reply["state"], "waiting", "{reply}");
+    assert_eq!(reply["reason"], "paid_choice", "{reply}");
+    let task = || rt.store.get_task("bg_host_listed").unwrap().unwrap();
+    let hold = || {
+        let progress: Value = serde_json::from_str(task().progress_json.as_deref()?).ok()?;
+        Some(progress["masonAccountLaunchWait"].clone())
+    };
+    assert_eq!(hold().unwrap()["wait"]["deadline"], i64::MAX);
+
+    // Another setting changed: routing is asked, and the launch goes on waiting.
+    rt.routing_preferences_changed();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while hold().is_none_or(|hold| hold["failures"] != 1) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("routing's notice makes the held launch due");
+    assert!(task().finalized_at.is_none());
+
+    let mut declined = undecided;
+    declined.detail.remove("paid_choice");
+    *link.refusal.lock().unwrap() = Some(declined);
+    rt.routing_preferences_changed();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while task().finalized_at.is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a no ends the launch");
+    let task = task();
+    assert_eq!(
+        task.terminal_reason.as_deref(),
+        Some("routing_launch_refused")
+    );
+    let error = task.last_error.unwrap();
+    assert!(error.contains("no_available_model"), "{error}");
 }
 
 /// The head's model list lacks the only free adequate route Broca serves.
@@ -52642,7 +52702,7 @@ async fn broca_auth_pause_without_account_evidence_leads_with_backoff_not_defaul
     script_broca_status(&rt, json!({"state":"paused", "reason":"auth_required"}));
     poll_broca(&rt, session_id).await;
     let wait = recorded_wait(&rt, task_id).unwrap();
-    let text = substrate_wait_notice_text(task_id, &wait, SUBSTRATE_NEEDS_PERSON_BOUND_MS);
+    let text = substrate_wait_notice_text(task_id, &wait);
     assert!(
         text.contains("provider openai (account not recorded)"),
         "{text}"
@@ -52658,7 +52718,7 @@ async fn broca_auth_pause_without_account_evidence_leads_with_backoff_not_defaul
 }
 
 #[tokio::test]
-async fn broca_auth_pause_tells_the_parent_once_resumes_on_reauth_and_fails_past_the_long_bound() {
+async fn broca_auth_pause_tells_the_parent_once_and_resumes_on_reauth() {
     let rt = runtime();
     register_parent_heads(&rt);
     let (task_id, session_id) = ("bg_broca_auth", "ses_broca_auth");
@@ -52674,7 +52734,7 @@ async fn broca_auth_pause_tells_the_parent_once_resumes_on_reauth_and_fails_past
         result_json: "{}".into(),
     });
     let paused = json!({ "state": "paused", "reason": "auth_required", "auth": {"credential_id":"oauth:openai:robin-example", "account_ref":"robin-example", "path":"pinned"} });
-    script_broca_status(&rt, paused.clone());
+    script_broca_status(&rt, paused);
 
     poll_broca(&rt, session_id).await;
     poll_broca(&rt, session_id).await;
@@ -52728,7 +52788,7 @@ async fn broca_auth_pause_tells_the_parent_once_resumes_on_reauth_and_fails_past
         "the run is left resumable, not aborted on sighting"
     );
 
-    // Past the transform bound but inside the long one: a person still has time.
+    // Past the bound of a missing transform: a wait for a person has none.
     backdate_wait(&rt, task_id, now_ms() - 16 * 60_000);
     poll_broca(&rt, session_id).await;
     assert_eq!(
@@ -52745,31 +52805,6 @@ async fn broca_auth_pause_tells_the_parent_once_resumes_on_reauth_and_fails_past
     );
     assert_eq!(recorded_wait(&rt, task_id), None);
     assert!(parked_candidacy(&rt, session_id).last_activity_ms > PARKED_TASK_STARTED_AT);
-
-    // Paused again and never answered: inside the long bound it waits, past it it fails.
-    script_broca_status(&rt, paused);
-    poll_broca(&rt, session_id).await;
-    // Keep four hours literal so the test pins the promised wait instead of inheriting the
-    // implementation constant; changing that bound must require updating this test.
-    backdate_wait(&rt, task_id, now_ms() - 4 * 60 * 60_000 + 60_000);
-    poll_broca(&rt, session_id).await;
-    assert_eq!(
-        task_state_and_reason(&rt, task_id),
-        (Some("running".into()), None)
-    );
-    backdate_wait(&rt, task_id, now_ms() - 4 * 60 * 60_000 - 1_000);
-    poll_broca(&rt, session_id).await;
-    let task = rt.store.get_task(task_id).unwrap().unwrap();
-    assert_eq!(task.terminal_reason.as_deref(), Some("auth_required"));
-    let (_, notify_id) = run_scoped_finalization_ids(&task);
-    let failure = completion_notice(&rt, &notify_id)
-        .unwrap()
-        .expect("failure notice");
-    assert!(
-        failure.payload_json.contains("auth_required"),
-        "{}",
-        failure.payload_json
-    );
 }
 
 #[tokio::test]
@@ -53361,10 +53396,7 @@ async fn broca_auth_pause_backs_off_further_after_each_resend_and_across_a_repau
         wait.resend_attempts, 2,
         "the second pause keeps the backoff it had reached"
     );
-    assert_eq!(
-        wait.since, since,
-        "and the ceiling keeps counting from the first pause"
-    );
+    assert_eq!(wait.since, since, "and it is still the same wait");
 
     // Third re-send waits five minutes.
     edit_wait(&rt, task_id, |w| {
@@ -53388,49 +53420,65 @@ async fn broca_auth_pause_backs_off_further_after_each_resend_and_across_a_repau
 }
 
 #[tokio::test]
-async fn broca_auth_pause_resends_still_end_at_the_four_hour_ceiling() {
+async fn a_long_wait_for_a_sign_in_never_ends_the_worker_and_frees_its_slot_between_resends() {
     let rt = runtime();
-    let (task_id, session_id) = ("bg_broca_resend_ceiling", "ses_broca_resend_ceiling");
+    let (task_id, session_id) = ("bg_broca_long_auth", "ses_broca_long_auth");
     seed_auth_paused_task(&rt, task_id, session_id);
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE manager_task SET concurrency_group='pj-long-auth', parent_directory=?2
+             WHERE background_task_id=?1",
+            rusqlite::params![task_id, rt.core_ctx.project_root.to_string_lossy()],
+        )
+        .unwrap();
+    assert!(rt.work.acquire_slot_for_recovery(task_id));
+    let has_slot = || rt.work.slot_guards.lock().unwrap().contains_key(task_id);
+    let minutes_ago = |minutes: i64| now_ms() - minutes * 60_000;
 
     poll_broca(&rt, session_id).await;
-    // Counted from here: this test is about the ceiling, not the first backoff.
-    let before = resends(&rt).len();
     edit_wait(&rt, task_id, |w| {
-        w.since = now_ms() - 4 * 60 * 60_000 + 60_000;
-        w.resend_attempts = 2;
-        w.last_resend_at = Some(now_ms() - 20 * 60_000);
+        w.since = minutes_ago(3 * 24 * 60);
+        w.resend_attempts = 4;
+        w.last_resend_at = Some(minutes_ago(20));
     });
     poll_broca(&rt, session_id).await;
-    assert_eq!(
-        resends(&rt).len(),
-        before + 1,
-        "re-sends continue inside the ceiling until the retry budget is used"
-    );
     assert_eq!(
         task_state_and_reason(&rt, task_id),
-        (Some("running".into()), None)
+        (Some("running".into()), None),
+        "days of waiting don't end the worker"
     );
+    assert_eq!(resends(&rt).len(), 0, "the next slow re-send isn't due");
+    assert!(!has_slot(), "other work can start meanwhile");
 
-    edit_wait(&rt, task_id, |w| {
-        w.since = now_ms() - 4 * 60 * 60_000 - 1_000;
-        w.last_resend_at = Some(now_ms() - 20 * 60_000);
-    });
+    // Due, but the project's only place is taken: the re-send waits for a free one.
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    let another_worker = crate::manager_runtime::tests::hold_task_project_pool(&rt, &task);
+    edit_wait(&rt, task_id, |w| w.last_resend_at = Some(minutes_ago(31)));
     poll_broca(&rt, session_id).await;
-    assert_eq!(
-        task_state_and_reason(&rt, task_id).1.as_deref(),
-        Some("auth_required"),
-        "the ceiling still gives the task up by name"
-    );
-    assert_eq!(
-        resends(&rt).len(),
-        before + 1,
-        "no re-send on the poll that gives up"
-    );
+    assert_eq!(resends(&rt).len(), 0);
+    drop(another_worker);
+    poll_broca(&rt, session_id).await;
+    assert_eq!(resends(&rt).len(), 1, "a re-send after half an hour");
+    assert!(has_slot(), "the run may go on at once");
+
+    // The computer slept for 50 of the last 70 minutes.
+    rt.work.awake.note_pass(&rt.store, minutes_ago(60));
+    rt.work.awake.note_pass(&rt.store, minutes_ago(10));
+    edit_wait(&rt, task_id, |w| w.last_resend_at = Some(minutes_ago(70)));
+    poll_broca(&rt, session_id).await;
+    assert_eq!(resends(&rt).len(), 1, "sleep doesn't count");
+
+    edit_wait(&rt, task_id, |w| w.last_resend_at = Some(minutes_ago(2)));
+    rt.work.routing_preferences_changed(now_ms());
+    poll_broca(&rt, session_id).await;
+    assert_eq!(resends(&rt).len(), 2, "a new sign-in is tried at once");
+    poll_broca(&rt, session_id).await;
+    assert_eq!(resends(&rt).len(), 2, "and only once");
 }
 
 #[tokio::test]
-async fn broca_auth_pause_exhausts_four_resends_and_names_the_credential_once() {
+async fn broca_auth_pause_slows_down_after_four_resends_and_tells_the_parent_once() {
     let rt = runtime();
     let (task_id, session_id) = ("bg_auth_exhausted", "ses_auth_exhausted");
     seed_auth_paused_task(&rt, task_id, session_id);
@@ -53448,13 +53496,6 @@ async fn broca_auth_pause_exhausts_four_resends_and_names_the_credential_once() 
         assert_eq!(resends(&rt).len(), attempt);
     }
     poll_broca(&rt, session_id).await;
-    let wait = recorded_wait(&rt, task_id).unwrap();
-    assert!(wait.relogin_notified_at.is_some());
-    let notice = operational_notice(&rt, &substrate_wait_notice_effect_id(task_id, &wait))
-        .unwrap()
-        .unwrap();
-    assert!(notice.payload_json.contains("re-login"));
-    assert!(notice.payload_json.contains("chatgpt:openai:gmail"));
     for _ in 0..3 {
         edit_wait(&rt, task_id, |wait| {
             wait.last_resend_at = Some(now_ms() - 60_000 * 20)
@@ -53464,16 +53505,13 @@ async fn broca_auth_pause_exhausts_four_resends_and_names_the_credential_once() 
     assert_eq!(
         resends(&rt).len(),
         4,
-        "no automatic send past the retry budget"
+        "after the quick re-sends the next one takes half an hour"
     );
-    let repeated = operational_notice(&rt, &substrate_wait_notice_effect_id(task_id, &wait))
-        .unwrap()
-        .unwrap();
     assert_eq!(
-        repeated.item.item_id, notice.item.item_id,
-        "the relogin notice is not repeated"
+        substrate_wait_notice_count(&rt),
+        1,
+        "the parent hears of the wait once"
     );
-    assert_eq!(repeated.item.created_at_ms, notice.item.created_at_ms);
 }
 
 #[tokio::test]
@@ -65386,6 +65424,8 @@ fn broca_provider_retry_zero_hint_bypasses_floor_only_for_transient_routing_refu
         json!({"class":"transient", "provider_code":"routing_unavailable", "retry_after_secs":0});
     assert_eq!(broca_provider_retry_delay_ms(&refusal, 0), 0);
     assert_eq!(broca_provider_retry_delay_ms(&refusal, 1), 0);
+    // Repeated for hours, an immediate retry would be a busy loop.
+    assert_eq!(broca_provider_retry_delay_ms(&refusal, 4), 600_000);
     refusal.as_object_mut().unwrap().remove("retry_after_secs");
     assert_eq!(broca_provider_retry_delay_ms(&refusal, 0), 15_000);
 }
@@ -65979,13 +66019,24 @@ async fn broca_provider_retry_routing_refusal_never_resends_old_credential() {
 }
 
 #[tokio::test]
-async fn broca_provider_retry_uses_four_waits_then_stops_without_progress() {
+async fn broca_provider_retry_outlives_an_outage_and_stops_after_six_waking_hours() {
     let (rt, recorder, sends) = provider_retry_fixture("Transient", true);
     let mut error = provider_retry_error("Transient");
     error.as_object_mut().unwrap().remove("retry_after_secs");
     install_provider_retry_runner(&rt, sends.clone(), error, true, 0);
+    const MINUTE: i64 = 60_000;
     let mut now = now_ms();
-    for (attempt, delay) in [15_000, 60_000, 240_000, 600_000].into_iter().enumerate() {
+    let mut delays = vec![15_000, MINUTE, 4 * MINUTE, 10 * MINUTE];
+    delays.extend([10 * MINUTE, 20 * MINUTE]);
+    // The 18th failure comes 375 minutes after the first one, but the computer slept for 20 of
+    // them. So one more retry goes out.
+    delays.extend([30 * MINUTE; 12]);
+    let retries = delays.len();
+    for (attempt, delay) in delays.into_iter().enumerate() {
+        if attempt == retries - 1 {
+            rt.work.awake.note_pass(&rt.store, now - 20 * MINUTE);
+            rt.work.awake.note_pass(&rt.store, now);
+        }
         observe_provider_retry_fixture(&rt, now).await;
         let task = rt.store.get_task("bg_provider_retry").unwrap().unwrap();
         assert_eq!(task.task_state.as_deref(), Some("running"));
@@ -66006,6 +66057,11 @@ async fn broca_provider_retry_uses_four_waits_then_stops_without_progress() {
             .await;
         assert_eq!(sends.lock().unwrap().len(), attempt + 1);
     }
+    for minute in 0..=30 {
+        rt.work
+            .awake
+            .note_pass(&rt.store, now - (30 - minute) * MINUTE);
+    }
     observe_provider_retry_fixture(&rt, now).await;
     let task = rt.store.get_task("bg_provider_retry").unwrap().unwrap();
     assert_eq!(task.task_state.as_deref(), Some("error"));
@@ -66022,7 +66078,7 @@ async fn broca_provider_retry_uses_four_waits_then_stops_without_progress() {
     );
     let error = task.last_error.unwrap();
     assert!(
-        error.contains("it failed again after 4 retries in a row, so the worker stopped")
+        error.contains("it failed again after 18 retries in a row, so the worker stopped")
             && error.contains("rate_limited"),
         "{error}"
     );
@@ -66044,7 +66100,7 @@ async fn broca_provider_retry_uses_four_waits_then_stops_without_progress() {
     .expect("terminal outcome report carries typed provider evidence");
     assert_eq!(report.error_class.as_deref(), Some("transient"));
     assert_eq!(report.provider_code.as_deref(), Some("rate_limited"));
-    assert_eq!(sends.lock().unwrap().len(), 4);
+    assert_eq!(sends.lock().unwrap().len(), retries);
 }
 
 #[tokio::test]

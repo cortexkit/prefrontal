@@ -8,6 +8,7 @@ use crate::projects_consumer::SessionLivenessState;
 use crate::system_reminder::system_reminder;
 use crate::task_lifecycle::broca_resume::broca_interrupt_resume_state;
 use crate::task_lifecycle::work_delivery_items::parent_wake_provider_for_task;
+use crate::task_lifecycle::work_delivery_items::SUBSTRATE_TRANSFORM_UNAVAILABLE_BOUND_MS;
 use crate::task_lifecycle::work_launch_items::ABSENT_SWEEPS_BEFORE_CHECK;
 use crate::task_lifecycle::work_ports::WorkPorts;
 use crate::task_lifecycle::work_prompt_items::auth_recovery_replaced_run;
@@ -24,22 +25,22 @@ use crate::task_lifecycle::work_session_items::broca_stall_notice_text;
 use crate::task_lifecycle::work_session_items::broca_unresumed_resolution_text;
 use crate::task_lifecycle::work_session_items::sanitize_broca_text;
 use crate::task_lifecycle::work_session_items::substrate_auth_resend_due;
-use crate::task_lifecycle::work_session_items::substrate_wait_bound_ms;
-use crate::task_lifecycle::work_session_items::substrate_wait_failure_message;
 use crate::task_lifecycle::work_session_items::substrate_wait_for_run;
 use crate::task_lifecycle::work_session_items::substrate_wait_for_task;
 use crate::task_lifecycle::work_session_items::substrate_wait_resumed_state;
 use crate::task_lifecycle::work_session_items::substrate_wait_state;
 use crate::task_lifecycle::work_session_items::task_model_provider;
+use crate::task_lifecycle::work_session_items::transform_unavailable_failure_message;
 use crate::task_lifecycle::work_session_items::write_progress_key;
 use crate::task_lifecycle::work_session_items::BrocaEpisode;
 use crate::task_lifecycle::work_session_items::BrocaNoticeUrgency;
 use crate::task_lifecycle::work_session_items::BrocaStallObservation;
 use crate::task_lifecycle::work_session_items::SubstrateWaitState;
+use crate::task_lifecycle::work_session_items::AUTH_RESEND_MIN_GAP_MS;
 use crate::task_lifecycle::work_session_items::BROCA_DIGEST_KEY;
 use crate::task_lifecycle::work_session_items::BROCA_EPISODE_KEY;
 use crate::task_lifecycle::work_session_items::BROCA_EPISODE_SETTLE_MS;
-use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_MAX_RESENDS;
+use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_QUICK_RESENDS;
 use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_REPAUSE_WINDOW_MS;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::runs_on_llm_runner;
@@ -798,9 +799,7 @@ impl WorkService {
                     // re-send keeps the sweep cadence instead of waiting for the quiet probe.
                     let auth_resend_due =
                         substrate_wait_for_run(&task, &task.state).is_some_and(|wait| {
-                            wait.on == WaitingOn::AuthRequired
-                                && wait.resend_attempts < SUBSTRATE_AUTH_MAX_RESENDS
-                                && substrate_auth_resend_due(&wait, now)
+                            wait.on == WaitingOn::AuthRequired && self.auth_resend_due(&wait, now)
                         });
                     let quiet = run_state.held_sends.is_empty()
                         && !self.worker_is_paused(&task.background_task_id)
@@ -1426,6 +1425,10 @@ impl WorkService {
             .is_some_and(|run| run.as_deref() == self.worker_reads.run_state(task).current_run_id())
     }
 
+    fn auth_resend_due(&self, wait: &SubstrateWaitState, now: i64) -> bool {
+        substrate_auth_resend_due(wait, &self.awake, self.supply_changed_at(), now)
+    }
+
     /// Track the latest status of a parked run. Durable waits retain their clocks and notices
     /// across restarts; a held call or runner-owned wait only needs to be remembered in process.
     /// Returns true when this call terminalized the task.
@@ -1503,10 +1506,15 @@ impl WorkService {
         };
         let Some(on) = parked_on.filter(|_| !plain_pause) else {
             if let Some(recorded) = recorded {
+                // A long wait for a sign-in gave the worker's slot back. No limit is asked
+                // here, because the run is already working again.
+                if !status.is_terminal() {
+                    self.acquire_slot_for_recovery(&task.background_task_id);
+                }
                 // An auth wait that was being resumed by re-sends is remembered for a while: a
                 // re-send can let the run go active for a moment and then pause again on the
-                // same bad credential, and that pause must carry on with the same backoff and
-                // the same ceiling instead of starting both over.
+                // same bad credential, and that pause must carry on with the same backoff
+                // instead of starting over.
                 let same_run = recorded.run_id == run_id;
                 let remembered = (same_run
                     && recorded.on == WaitingOn::AuthRequired
@@ -1567,7 +1575,6 @@ impl WorkService {
                     parent_notified_at: None,
                     resend_attempts: 0,
                     last_resend_at: None,
-                    relogin_notified_at: None,
                 };
                 // The anchor is durable BEFORE any notice so the notice's effect id (derived from
                 // `since`) is stable across polls; a lost write retries on the next poll.
@@ -1588,9 +1595,10 @@ impl WorkService {
                 }
             }
         }
-        let bound = substrate_wait_bound_ms(on);
-        if !matches!(on, WaitingOn::Restart | WaitingOn::Paused)
-            && now.saturating_sub(state.since) >= bound
+        // A wait for a sign-in has no such end: a person may be away for days, and nothing is
+        // lost while the run is paused.
+        if on == WaitingOn::TransformUnavailable
+            && now.saturating_sub(state.since) >= SUBSTRATE_TRANSFORM_UNAVAILABLE_BOUND_MS
         {
             return self
                 .terminalize_session(
@@ -1598,7 +1606,7 @@ impl WorkService {
                     session_id,
                     TaskTransitionEvent::SessionError,
                     on.as_str(),
-                    Some(substrate_wait_failure_message(&state, bound)),
+                    Some(transform_unavailable_failure_message()),
                 )
                 .await;
         }
@@ -1606,18 +1614,15 @@ impl WorkService {
         // wait (a pause for another reason, a missing transform) is told to the parent by the
         // Broca stall episode, which quotes Broca's own reason and names the run.
         if on == WaitingOn::AuthRequired && state.parent_notified_at.is_none() {
-            if self
-                .send_substrate_wait_notice(ports, task, &state, bound)
-                .await
-            {
+            if self.send_substrate_wait_notice(ports, task, &state).await {
                 state.parent_notified_at = Some(now);
                 let _ = self.persist_substrate_wait(&task.background_task_id, Some(&state), now);
             }
         }
         // Broca never resumes a run it paused on auth by itself: the caller has to re-send the
         // paused run's own send. A revoked credential is often healthy again minutes later, so
-        // retry on a widening backoff up to the attempt budget, then ask for re-login.
-        // The time bound above still limits slot retention. Other pause reasons are left alone.
+        // retry on a widening backoff, and for as long as it takes. Other pause reasons are
+        // left alone.
         if on == WaitingOn::AuthRequired {
             let run_state = self.worker_reads.run_state(task);
             let root = task_project_root(&self.ctx.project_root, task);
@@ -1647,11 +1652,16 @@ impl WorkService {
                 return false;
             }
         }
-        let budget_was_exhausted = state.resend_attempts >= SUBSTRATE_AUTH_MAX_RESENDS;
-        if on == WaitingOn::AuthRequired
-            && !budget_was_exhausted
-            && substrate_auth_resend_due(&state, now)
-        {
+        if on != WaitingOn::AuthRequired {
+            return false;
+        }
+        let quick_resends_spent = state.resend_attempts >= SUBSTRATE_AUTH_QUICK_RESENDS;
+        if self.auth_resend_due(&state, now) {
+            // The re-send can start the run at once, so it needs the slot that a long wait
+            // gave back. While none is free, the next poll tries again.
+            if quick_resends_spent && !self.reserve_project_for_revival(task) {
+                return false;
+            }
             state.resend_attempts = state.resend_attempts.saturating_add(1);
             state.last_resend_at = Some(now);
             // The attempt is durable before the send, so a restart cannot re-send in a burst.
@@ -1676,18 +1686,14 @@ impl WorkService {
                     );
                 }
             }
-        }
-        if on == WaitingOn::AuthRequired
-            && budget_was_exhausted
-            && state.relogin_notified_at.is_none()
+        } else if quick_resends_spent
+            && state
+                .last_resend_at
+                .is_none_or(|at| now.saturating_sub(at) >= AUTH_RESEND_MIN_GAP_MS)
         {
-            if self
-                .send_substrate_wait_notice(ports, task, &state, bound)
-                .await
-            {
-                state.relogin_notified_at = Some(now);
-                let _ = self.persist_substrate_wait(&task.background_task_id, Some(&state), now);
-            }
+            // The last re-send had its minute to start the run. From here the wait can take
+            // days, and other work of the project must be able to start meanwhile.
+            self.release_slot(&task.background_task_id);
         }
         false
     }

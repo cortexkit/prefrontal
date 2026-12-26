@@ -242,9 +242,7 @@ impl WorkService {
         let Some(head) = task.parent_session_id.as_deref() else {
             return;
         };
-        let retry = chrono::DateTime::from_timestamp_millis(retry_at)
-            .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-            .unwrap_or_else(|| format!("{retry_at} ms since epoch"));
+        let retry = prefrontal_core_store::local_time::local_time(retry_at, now);
         let cause = reason.clone();
         let reason = format!(
             "Paused automatically: no model account can take it ({reason}). Prefrontal asks routing again every 15 minutes, and at {retry} at the latest, and resumes it in the same session as soon as an account is free."

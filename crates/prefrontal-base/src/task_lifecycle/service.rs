@@ -1605,6 +1605,12 @@ impl WorkService {
         self.routing_preferences.send_replace(hint_at);
     }
 
+    /// When routing last said that the providers and accounts it can use, or the person's
+    /// choices about them, have changed.
+    pub(super) fn supply_changed_at(&self) -> i64 {
+        *self.routing_preferences.borrow()
+    }
+
     /// Exclude, from a retry of `item`, the route that refused the item's
     /// previous execution with a permanent model-side request refusal (see
     /// `BrocaModelRefusal`). The previous execution is the one a continuation

@@ -55,9 +55,9 @@ use crate::task_lifecycle::work_session_items::substrate_wait_credential_label;
 use crate::task_lifecycle::work_session_items::substrate_wait_for_task;
 use crate::task_lifecycle::work_session_items::write_progress_key;
 use crate::task_lifecycle::work_session_items::BrocaContextRevival;
+use crate::task_lifecycle::work_session_items::AUTH_RESEND_MIN_GAP_MS;
 use crate::task_lifecycle::work_session_items::BROCA_OWNER_FRESH_SESSION_KIND;
-use crate::task_lifecycle::work_session_items::OWNER_AUTH_RESEND_MIN_GAP_MS;
-use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_MAX_RESENDS;
+use crate::task_lifecycle::work_session_items::SUBSTRATE_AUTH_QUICK_RESENDS;
 use crate::work_run_state::broca_context_overflow_stop;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::route_decision_id_for_task;
@@ -657,31 +657,33 @@ impl WorkService {
                         .await
                         .map_err(ManagerOpError::executor)?;
                 }
-                let resend = if wait.resend_attempts >= SUBSTRATE_AUTH_MAX_RESENDS {
-                    // Automatic resends stop at the budget, and Broca resumes the run only
-                    // when the send that started the paused run arrives again. An owner's prompt after the
-                    // budget is the signal that the credential may be fixed now, so resend
-                    // once here, at most once a minute so a looping prompt can't hammer the
-                    // provider.
+                let resend = if wait.resend_attempts >= SUBSTRATE_AUTH_QUICK_RESENDS {
+                    // After the quick resends the next one can be half an hour away, and Broca
+                    // resumes the run only when the send that started it arrives again. An
+                    // owner's prompt is the signal that the credential may be fixed now, so
+                    // resend once here, at most once a minute so a looping prompt can't hammer
+                    // the provider.
                     let now = now_ms();
                     let recent = wait
                         .last_resend_at
-                        .is_some_and(|at| now.saturating_sub(at) < OWNER_AUTH_RESEND_MIN_GAP_MS);
+                        .is_some_and(|at| now.saturating_sub(at) < AUTH_RESEND_MIN_GAP_MS);
                     if recent {
-                        "automatic resends are exhausted, and core re-sent the paused send less than a minute ago; re-login is needed if it stays paused".to_string()
+                        "core re-sent the paused send less than a minute ago; re-login is needed if it stays paused".to_string()
                     } else {
                         let mut resent = wait.clone();
                         resent.last_resend_at = Some(now);
                         // Recorded before the send, as the automatic resends are, so a
                         // restart can't turn one prompt into a burst.
                         if !self.persist_substrate_wait(&task_id, Some(&resent), now) {
-                            "automatic resends are exhausted, and core couldn't record a resend just now; re-login is needed if it stays paused".to_string()
+                            "core couldn't record a resend just now; re-login is needed if it stays paused".to_string()
                         } else {
+                            // The long wait gave the worker's slot back.
+                            self.acquire_slot_for_recovery(&task_id);
                             match self.resend_paused_substrate_send(ports.as_ref(), &task, &session_id).await {
-                                Ok(_) => "automatic resends are exhausted, so core re-sent the paused send now; the run resumes if the credential works again".to_string(),
+                                Ok(_) => "core re-sent the paused send now; the run resumes if the credential works again".to_string(),
                                 Err(error) => {
                                     eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: owner-prompted resend of the auth-paused Broca send for task {task_id} failed: {error}");
-                                    "automatic resends are exhausted, and core's resend just now failed; re-login is needed".to_string()
+                                    "core's resend just now failed; re-login is needed".to_string()
                                 }
                             }
                         }

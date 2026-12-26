@@ -27,6 +27,14 @@ fn fixture(label: &str) -> (ScratchDir, Arc<AlfonsoCoreStore>, Connection) {
     (dir, Arc::new(store), conn)
 }
 
+/// The part of the notice that names the next check.
+fn tried_again(next: i64, now: i64) -> String {
+    format!(
+        "It's tried again at {} and goes on by itself when there is room.",
+        prefrontal_core_store::local_time::local_time(next, now)
+    )
+}
+
 fn rows(store: &AlfonsoCoreStore, conn: &Connection) -> Vec<UserNotice> {
     let ids: Vec<i64> = conn
         .prepare("SELECT id FROM user_notice WHERE key GLOB 'quota-wait:*' ORDER BY id")
@@ -133,7 +141,7 @@ async fn quota_wait_scan_reads_durable_models_kinds_and_excludes_capacity_and_co
         .body
         .as_deref()
         .unwrap()
-        .contains("The next check is at 1970-01-01 00:30 UTC"));
+        .contains(&tried_again(1_800_000, 900_100)));
     assert!(found.iter().any(|n| n.title.contains("provider/other")));
     assert!(found
         .iter()
@@ -142,8 +150,8 @@ async fn quota_wait_scan_reads_durable_models_kinds_and_excludes_capacity_and_co
         .iter()
         .any(|n| n.title.contains("provider/unselected")));
     assert!(found.iter().all(|n| n.delivered_severity == "attention"
-        && n.title.starts_with("Work waits for quota on ")
-        && n.body.as_ref().unwrap().starts_with("Waiting since ")));
+        && n.title.starts_with("Work waits for room on ")
+        && n.body.as_ref().unwrap().contains(" wait since ")));
     scan(&store, 960_100).await.unwrap();
     assert_eq!(rows(&store, &conn), found);
 }
@@ -219,12 +227,16 @@ async fn quota_wait_retained_send_effect_and_pause_count_once_and_later_admissio
         .unwrap());
     scan(&store, 900_100).await.unwrap();
     let notice = rows(&store, &conn).pop().unwrap();
-    assert!(notice.body.as_ref().unwrap().contains("1 worker."));
     assert!(notice
         .body
         .as_ref()
         .unwrap()
-        .contains("The next check is at 1970-01-01 00:15 UTC"));
+        .contains("1 worker wait since "));
+    assert!(notice
+        .body
+        .as_ref()
+        .unwrap()
+        .contains(&tried_again(900_200, 900_100)));
     conn.execute(
         "UPDATE manager_task SET substrate_run_json=?1",
         [json!({"last_account_admission_at":300,"latest_run_id":"new-run"}).to_string()],
@@ -264,12 +276,12 @@ async fn quota_wait_prepared_attempt_and_head_continuation_join_same_model() {
         .body
         .as_ref()
         .unwrap()
-        .contains("1 agent, 1 Athena consult"));
+        .contains("1 Fonso, 1 Athena consult"));
     assert!(found[0]
         .body
         .as_ref()
         .unwrap()
-        .contains("The next check is at 1970-01-01 00:30 UTC"));
+        .contains(&tried_again(1_800_000, 900_100)));
     conn.execute("UPDATE llm_attempt SET state='sent'", [])
         .unwrap();
     conn.execute("UPDATE runner_head_observation SET observation_json=json_set(observation_json,'$.latest_started_run','new-run')", []).unwrap();
@@ -294,13 +306,13 @@ async fn quota_wait_of_a_head_names_a_next_check_that_is_still_to_come() {
     )
     .unwrap();
     for (now, next, updates) in [
-        (900_000, "00:30", 1),
-        (1_799_999, "00:30", 1),
-        (1_800_000, "00:45", 2),
+        (900_000, 1_800_000, 1),
+        (1_799_999, 1_800_000, 1),
+        (1_800_000, 2_700_000, 2),
     ] {
         scan(&store, now).await.unwrap();
         let notice = rows(&store, &conn).pop().unwrap();
-        let expected = format!("The next check is at 1970-01-01 {next} UTC");
+        let expected = tried_again(next, now);
         assert!(notice.body.unwrap().contains(&expected), "at {now}");
         assert_eq!(notice.update_count, updates, "at {now}");
     }
@@ -352,8 +364,12 @@ async fn quota_wait_head_scan_loads_models_only_for_current_quota_waits() {
     scan(&store, 900_100).await.unwrap();
     let found = rows(&store, &conn);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].title, "Work waits for quota on p/fallback");
-    assert!(found[0].body.as_deref().unwrap().contains("1 agent."));
+    assert_eq!(found[0].title, "Work waits for room on p/fallback");
+    assert!(found[0]
+        .body
+        .as_deref()
+        .unwrap()
+        .contains("1 Fonso wait since "));
     conn.execute("UPDATE runner_head_observation SET observation_json=json_set(observation_json,'$.latest_started_run','next') WHERE agent_id='waiting'", []).unwrap();
     scan(&store, 960_100).await.unwrap();
     assert_eq!(rows(&store, &conn)[0].resolved_at, Some(960_100));

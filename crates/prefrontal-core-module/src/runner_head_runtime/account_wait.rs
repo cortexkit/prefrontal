@@ -1,4 +1,4 @@
-use super::RunnerHeadSubscription;
+use super::{provider_outage, RunnerHeadSubscription};
 use crate::inbox::runner_head::{routing_model_pair, send_model, wire_sends_no_model};
 use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
 use prefrontal_core_store::{
@@ -10,10 +10,12 @@ use prefrontal_core_store::{
 };
 use serde_json::{json, Value};
 
-/// The message that continues a head turn an account wait cut short. The head reads it
-/// as its next turn, so it says what stopped and what to do, not the account's identity.
-fn continuation_text(provider_code: &str) -> String {
-    let why = if provider_code == "account_selection_refused" {
+/// The message that continues a head turn that an account wait or an outage cut short. The head
+/// reads it as its next turn, so it says what stopped and what to do, not the account's identity.
+fn continuation_text(provider_code: &str, outage: bool) -> String {
+    let why = if outage {
+        "the provider of the model it ran on was overloaded or could not be reached"
+    } else if provider_code == "account_selection_refused" {
         "no model account was free to run it"
     } else {
         "the model account it ran on reached its usage limit"
@@ -32,7 +34,8 @@ impl RunnerHeadSubscription {
     ) -> Result<(), String> {
         if let Some(wait) = &reading.account_wait_continuation {
             if wait.run_id != started_run {
-                self.store
+                let withdrawn = self
+                    .store
                     .inbox_withdraw_account_continuation(
                         &self.binding.agent_id,
                         &self.binding.native_session,
@@ -40,6 +43,11 @@ impl RunnerHeadSubscription {
                         crate::clock::now_ms(),
                     )
                     .map_err(|error| error.to_string())?;
+                // Something else than the continuation started this turn, for example a message
+                // by the person. If it fails too, it gets the whole series of tries again.
+                if withdrawn {
+                    reading.outage = None;
+                }
                 reading.account_wait_continuation = None;
             }
         }
@@ -67,13 +75,15 @@ impl RunnerHeadSubscription {
             return Ok(());
         }
         let code = error.and_then(|error| error["provider_code"].as_str());
-        if state != "error" || !code.is_some_and(cortexkit_role_llm_runner::errors::is_account_wait)
-        {
+        let account_wait = code.is_some_and(cortexkit_role_llm_runner::errors::is_account_wait);
+        let outage = provider_outage::ended_turn(error);
+        if state != "error" || !(account_wait || outage) {
             // Pauses are owned by the runner; only terminal ends reset the streak.
             if cortexkit_role_llm_runner::run::RunState::parse(state).is_terminal()
                 && (state != "error" || reading.last_account_wait_run.as_deref() != Some(run))
             {
                 reading.account_wait_ends = 0;
+                reading.outage = None;
             }
             return Ok(());
         }
@@ -90,8 +100,19 @@ impl RunnerHeadSubscription {
             let error = error.expect("account wait has an error");
             let delay = crate::routing_wait::runner_retry_after_ms(error);
             let mut account_resets_at_ms = None;
-            let due_at_ms = delay
-                .map(|delay| now.saturating_add(delay))
+            let next_try = if outage {
+                reading.account_wait_ends = 0;
+                let next_try = self.next_outage_try(reading, run, now)?;
+                if next_try.is_none() {
+                    return Ok(());
+                }
+                next_try
+            } else {
+                reading.outage = None;
+                None
+            };
+            let due_at_ms = next_try
+                .or_else(|| delay.map(|delay| now.saturating_add(delay)))
                 .or_else(|| {
                     let reset = error["resets_at_ms"].as_i64()?;
                     // Another account can free up long before this one's reset. Asking Routing
@@ -135,7 +156,9 @@ impl RunnerHeadSubscription {
                 }
                 _ => None,
             };
-            reading.account_wait_ends = reading.account_wait_ends.saturating_add(1);
+            if !outage {
+                reading.account_wait_ends = reading.account_wait_ends.saturating_add(1);
+            }
             reading.last_account_wait_run = Some(run.into());
             reading.account_wait_continuation = Some(RunnerHeadAccountWait {
                 run_id: run.into(),
@@ -151,6 +174,8 @@ impl RunnerHeadSubscription {
                 plan_identity: Some(self.binding.plan_identity.clone()),
                 residence_epoch,
                 routing_block_seen: false,
+                supply_changed_at_ms: None,
+                outage,
             });
             // A crash between reservation and post must not shift a relative delay
             // or increment the consecutive-end count when the run end is observed again.
@@ -176,7 +201,7 @@ impl RunnerHeadSubscription {
         );
         let mut notice = Notice::new(
             key,
-            Content::text(continuation_text(&wait.provider_code)),
+            Content::text(continuation_text(&wait.provider_code, wait.outage)),
             Attention::Wake,
         );
         notice.deliver_after_ms = Some(wait.due_at_ms.max(0) as u64);
@@ -207,11 +232,16 @@ mod tests {
 
     #[test]
     fn continuation_names_the_cause_and_never_the_account() {
-        let limit = super::continuation_text("account_limit_exhausted");
+        let limit = super::continuation_text("account_limit_exhausted", false);
         assert!(limit.contains("reached its usage limit"), "{limit}");
-        let refused = super::continuation_text("account_selection_refused");
+        let refused = super::continuation_text("account_selection_refused", false);
         assert!(refused.contains("no model account was free"), "{refused}");
-        for text in [limit, refused] {
+        let outage = super::continuation_text("provider_error", true);
+        assert!(
+            outage.contains("overloaded or could not be reached"),
+            "{outage}"
+        );
+        for text in [limit, refused, outage] {
             assert!(text.contains("pick up the work that turn was doing"));
             assert!(!text.contains("account_"), "{text}");
         }
@@ -462,7 +492,7 @@ mod tests {
         let error = json!({"provider_code":"account_limit_exhausted", "retry_after_secs":2});
         let mut notice = Notice::new(
             key(&binding.native_session, "interrupted"),
-            Content::text(continuation_text("account_limit_exhausted")),
+            Content::text(continuation_text("account_limit_exhausted", false)),
             Attention::Wake,
         );
         notice.deliver_after_ms = Some(2100);
@@ -547,5 +577,136 @@ mod tests {
         let inert = store.inbox_get(&id).unwrap().unwrap();
         assert_eq!(inert.state, ItemState::Pending);
         assert_eq!(inert.source["run_id"], "different");
+    }
+
+    fn overloaded() -> Value {
+        json!({"class":"transient", "provider_code":"provider_error", "status":529})
+    }
+
+    fn continuation_of(
+        store: &AlfonsoCoreStore,
+        subscription: &RunnerHeadSubscription,
+        run: &str,
+    ) -> Option<prefrontal_core_store::inbox::InboxItem> {
+        store
+            .inbox_core_item_by_key(FAMILY, &key(&subscription.binding.native_session, run))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn an_outage_is_tried_again_ever_slower_for_twelve_waking_hours() {
+        const MINUTE: i64 = 60_000;
+        let (scratch, store, runtime, subscription, _epoch) = fixture();
+        store.enable_inbox_account_gate();
+        let target = InboxTarget::Head(subscription.binding.agent_id.clone());
+        let database = rusqlite::Connection::open(scratch.path().join("core.sqlite")).unwrap();
+        let mut reading = store
+            .runner_head_observation(&subscription.binding.agent_id)
+            .unwrap();
+        let mut now = MINUTE;
+        let mut delays = Vec::new();
+        for turn in 0.. {
+            runtime.work.awake.note_pass(&store, now);
+            let run = format!("run-{turn}");
+            subscription
+                .retire_account_wait(&mut reading, &run)
+                .unwrap();
+            for _ in 0..2 {
+                subscription
+                    .account_wait_ended(&mut reading, &run, "error", Some(&overloaded()), now)
+                    .unwrap();
+            }
+            let Some(item) = continuation_of(&store, &subscription, &run) else {
+                break;
+            };
+            let due = item.notice.deliver_after_ms.unwrap() as i64;
+            delays.push((due - now) / MINUTE);
+            assert!(
+                store.inbox_account_wait(&target).unwrap().is_none(),
+                "an outage holds no other message back"
+            );
+            // The continuation starts the next turn.
+            database
+                .execute(
+                    "UPDATE inbox_item SET state='landed',terminal_at_ms=?1 WHERE state='pending'",
+                    [due],
+                )
+                .unwrap();
+            while now < due {
+                now += MINUTE;
+                runtime.work.awake.note_pass(&store, now);
+            }
+            if turn == 3 {
+                // A night with the lid closed doesn't count.
+                now += 9 * 60 * MINUTE;
+            }
+        }
+        let mut expected = vec![5, 15, 30];
+        expected.extend([60; 12]);
+        assert_eq!(delays, expected);
+    }
+
+    #[tokio::test]
+    async fn an_outage_series_ends_with_another_start_or_any_other_end() {
+        let (_scratch, store, _runtime, subscription, _epoch) = fixture();
+        let mut reading = store
+            .runner_head_observation(&subscription.binding.agent_id)
+            .unwrap();
+        let fail = |reading: &mut RunnerHeadObservation, run: &str| {
+            subscription
+                .account_wait_ended(reading, run, "error", Some(&overloaded()), 100)
+                .unwrap();
+            continuation_of(&store, &subscription, run)
+        };
+        let first = fail(&mut reading, "first").unwrap();
+        // The person writes while the try is still due.
+        subscription
+            .retire_account_wait(&mut reading, "theirs")
+            .unwrap();
+        assert_eq!(
+            store.inbox_get(&first.item_id).unwrap().unwrap().state,
+            cortexkit_role_agent_inbox::read::ItemState::Retired
+        );
+        let second = fail(&mut reading, "theirs").unwrap();
+        assert_eq!(second.notice.deliver_after_ms, Some(100 + 5 * 60_000));
+        for (state, error) in [
+            ("completed", None),
+            ("cancelled", None),
+            (
+                "error",
+                Some(json!({"class":"permanent", "provider_code":"provider_error"})),
+            ),
+        ] {
+            assert!(reading.outage.is_some());
+            subscription
+                .account_wait_ended(&mut reading, state, state, error.as_ref(), 200)
+                .unwrap();
+            assert_eq!(reading.outage, None, "{state}");
+            assert!(continuation_of(&store, &subscription, state).is_none());
+            fail(&mut reading, &format!("after-{state}")).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn an_outage_that_ended_a_turn_long_ago_wakes_nobody() {
+        let (_scratch, store, _runtime, subscription, _epoch) = fixture();
+        let mut reading = store
+            .runner_head_observation(&subscription.binding.agent_id)
+            .unwrap();
+        reading.turn_end = Some(prefrontal_core_store::runner_head::RunnerHeadTurnEnd {
+            run_id: "old".into(),
+            completed_from_head: false,
+            position: None,
+        });
+        reading.last_turn_end_ms = Some(100);
+        for (now, wakes) in [(100 + 11 * 60_000, false), (100 + 60_000, true)] {
+            subscription
+                .account_wait_ended(&mut reading, "old", "error", Some(&overloaded()), now)
+                .unwrap();
+            assert_eq!(
+                continuation_of(&store, &subscription, "old").is_some(),
+                wakes
+            );
+        }
     }
 }

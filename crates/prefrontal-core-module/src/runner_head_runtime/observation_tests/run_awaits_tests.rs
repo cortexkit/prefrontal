@@ -116,6 +116,9 @@ fn without_capture_metadata(
     // Compare the activity and terminal decisions, not where they were captured.
     reading.observed_at_ms = None;
     reading.last_turn_end_ms = None;
+    if let Some(outage) = &mut reading.outage {
+        outage.since_ms = 0;
+    }
     if let Some(turn_end) = &mut reading.turn_end {
         turn_end.position = None;
     }

@@ -510,6 +510,9 @@ pub struct RunnerHeadObservation {
     pub last_account_wait_run: Option<String>,
     /// Reserve the clock before posting, so a restart reuses the same inbox notice.
     pub account_wait_continuation: Option<RunnerHeadAccountWait>,
+    /// The outage of the model's provider that ended the latest turns.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outage: Option<RunnerHeadOutage>,
     /// Turns a restart cut off, saved before their prompt is posted so that core's
     /// own restart cannot post a second one.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -535,6 +538,7 @@ impl RunnerHeadObservation {
             account_wait_ends,
             last_account_wait_run,
             account_wait_continuation,
+            outage,
             restart_cuts,
         } = self;
         *busy == other.busy
@@ -550,22 +554,28 @@ impl RunnerHeadObservation {
             && *account_wait_ends == other.account_wait_ends
             && *last_account_wait_run == other.last_account_wait_run
             && *account_wait_continuation == other.account_wait_continuation
+            && *outage == other.outage
             && *restart_cuts == other.restart_cuts
     }
 
-    /// This reading with the stored mark that Routing has reported a block, or `None` when it
-    /// needs no change. The head's subscription saves its whole reading from memory, and only
-    /// the inbox writes the mark, so such a save would remove it.
-    fn keeping_block_seen(&self, stored: &Self) -> Option<Self> {
-        let seen = stored
+    /// This reading with the stored marks of what Routing said about its account wait, or `None`
+    /// when it needs no change. The head's subscription saves its whole reading from memory, and
+    /// only the inbox writes the marks, so such a save would remove them.
+    fn keeping_routing_marks(&self, stored: &Self) -> Option<Self> {
+        let stored = stored.account_wait_continuation.as_ref()?;
+        let own = self
             .account_wait_continuation
             .as_ref()
-            .filter(|wait| wait.routing_block_seen)?;
-        self.account_wait_continuation
-            .as_ref()
-            .filter(|wait| wait.run_id == seen.run_id && !wait.routing_block_seen)?;
+            .filter(|wait| wait.run_id == stored.run_id)?;
+        let block_seen = own.routing_block_seen || stored.routing_block_seen;
+        let supply_changed = own.supply_changed_at_ms.max(stored.supply_changed_at_ms);
+        if (block_seen, supply_changed) == (own.routing_block_seen, own.supply_changed_at_ms) {
+            return None;
+        }
         let mut kept = self.clone();
-        kept.account_wait_continuation.as_mut()?.routing_block_seen = true;
+        let wait = kept.account_wait_continuation.as_mut()?;
+        wait.routing_block_seen = block_seen;
+        wait.supply_changed_at_ms = supply_changed;
         Some(kept)
     }
 
@@ -655,6 +665,15 @@ pub struct RunnerHeadRestartCut {
     pub due_at_ms: i64,
 }
 
+/// Turns in a row that ended because the model's provider was overloaded or out of reach.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunnerHeadOutage {
+    /// When the first of these turns ended.
+    pub since_ms: i64,
+    /// How many continuations were posted for them.
+    pub tries: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RunnerHeadAccountWait {
     pub run_id: String,
@@ -684,6 +703,14 @@ pub struct RunnerHeadAccountWait {
     /// of such a block lets the head go on, so it has to outlast a restart and a new plan.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routing_block_seen: bool,
+    /// When Routing last said, during this wait, that the providers and accounts it can use have
+    /// changed. From then on the head is checked without waiting for `due_at_ms`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub supply_changed_at_ms: Option<i64>,
+    /// The turn ended on an outage of the model's provider, not for want of an account. Its
+    /// continuation goes out at `due_at_ms` without asking Routing, and holds nothing else back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outage: bool,
 }
 
 // An explicit null is the malformed value the send would carry, not an omitted model.
@@ -933,7 +960,7 @@ impl AlfonsoCoreStore {
                 let stored = serde_json::from_str::<RunnerHeadObservation>(&stored_json).ok();
                 let kept = stored
                     .as_ref()
-                    .and_then(|stored| observation.keeping_block_seen(stored));
+                    .and_then(|stored| observation.keeping_routing_marks(stored));
                 let observation = kept.as_ref().unwrap_or(observation);
                 let kept_json = kept
                     .as_ref()

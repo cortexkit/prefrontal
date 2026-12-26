@@ -177,7 +177,7 @@ impl AlfonsoCoreStore {
         &self,
         id: &str,
         sent_plan: &crate::runner_head::CreatingPlan,
-        reason: &str,
+        (code, reason): (&str, &str),
         now: i64,
         content: &UserNoticeContent,
     ) -> Result<ReceiptReport, CoreStoreError> {
@@ -203,11 +203,16 @@ impl AlfonsoCoreStore {
             )?;
             if plan_is_current {
                 attempt::record_attempt_refusal(&tx, id, reason, now)?;
+                if sign_in_refusal(code) {
+                    // The code marks this hold as one that a new sign-in ends early.
+                    tx.execute("UPDATE inbox_target_refusal SET code=?2 WHERE item_id IN
+                        (SELECT item_id FROM inbox_attempt_member WHERE attempt_id=?1 AND kept=1)", [id, code])?;
+                }
             }
             let report = attempt::receipt_tx(&tx, id, &ReceiptOutcome::Unsent(ReturnCause::Unblocked),
                 now, "runner_head_creating_refusal")?;
             if plan_is_current && report.changed_items > 0 {
-                head_delivery_refusals::creating_refused(&tx, agent, &sent_plan.identity, reason, now, content)?;
+                head_delivery_refusals::creating_refused(&tx, agent, &sent_plan.identity, (code, reason), now, content)?;
             }
             attempt::stamp_returned_with_outcome(&tx, id, now);
             tx.commit()?;

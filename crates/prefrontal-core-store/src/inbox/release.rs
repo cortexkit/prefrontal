@@ -281,7 +281,7 @@ pub(super) fn create_record(
     continuation.withdraw_proven(tx, now)?;
     let switched = if let Some(id) = continuation.pending_claimable() {
         super::account_gate::enabled_on_writer(tx)?
-            && super::account_gate::switch_due(id, super::account_gate::load(tx, head)?.as_ref())
+            && super::account_gate::early_due(id, super::account_gate::load(tx, head)?.as_ref())
     } else {
         false
     };

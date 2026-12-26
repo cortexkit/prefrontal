@@ -379,6 +379,8 @@ mod tests {
                             plan_identity: Some(binding.plan_identity.clone()),
                             residence_epoch: Some(epoch),
                             routing_block_seen: false,
+                            supply_changed_at_ms: None,
+                            outage: false,
                         }),
                         ..Default::default()
                     }
@@ -630,6 +632,51 @@ mod tests {
             now += delay;
         }
         f.advance(now);
+        f.answer(PoolCheck::NoProof).await;
+        f.send().await;
+        assert!(f.sends.try_recv().is_err());
+    }
+
+    /// A new sign-in can end a wait days before its time. Routing's notice has it checked at once,
+    /// and after a block that Routing had proof of, one clear answer starts the turn.
+    #[tokio::test]
+    async fn routings_notice_of_a_changed_supply_ends_a_wait_with_one_clear_answer() {
+        let mut f = Fixture::new(true);
+        let head = f.bind("head", "opencode2");
+        f.reserve(&head, RESET, "selected");
+        let continuation = f.continuation(&head, RESET);
+        f.pass().await;
+        assert!(f.reads.try_recv().is_err(), "not before its time");
+
+        // Routing never had proof of a block, so a clear answer says nothing yet.
+        let in_memory = f.store.runner_head_observation("head").unwrap();
+        let mut now = START + 10_000;
+        f.advance(now);
+        f.store.inbox_supply_changed(now).unwrap();
+        f.answer(PoolCheck::NoProof).await;
+        assert!(f.sends.try_recv().is_err());
+        f.assert_pending(&continuation);
+        // The head's subscription saves the reading it holds in memory, without the notice.
+        assert!(f
+            .store
+            .record_runner_head_observation(
+                &head,
+                &RunnerHeadObservation {
+                    cursor: Some(json!({"position": 1})),
+                    ..in_memory
+                },
+            )
+            .unwrap());
+
+        now += 900_000;
+        f.advance(now);
+        f.answer(PoolCheck::Blocked {
+            retry_after_secs: None,
+        })
+        .await;
+        now += 10_000;
+        f.advance(now);
+        f.store.inbox_supply_changed(now).unwrap();
         f.answer(PoolCheck::NoProof).await;
         f.send().await;
         assert!(f.sends.try_recv().is_err());

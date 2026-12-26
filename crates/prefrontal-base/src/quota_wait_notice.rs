@@ -339,8 +339,8 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         add(&mut waits, model, "head", &head.agent_id, head.since, next);
     }
     store.reconcile_quota_wait_notices(&waits, now, &UserNoticeContent {
-        title: "Work waits for quota on {model}".into(),
-        body: Some("Waiting since {oldest_wait_start}: {counts}. The next check is at {next_check_time}. This notice clears when the work runs.".into()),
+        title: "Work waits for room on {model}".into(),
+        body: Some("{counts} wait since {oldest_wait_start}. It's tried again at {next_check_time} and goes on by itself when there is room. This notice goes away then.".into()),
         severity: "attention".into(), key: None, attachments: None,
     })
 }

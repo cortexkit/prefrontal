@@ -1,4 +1,5 @@
 use super::*;
+use crate::local_time::local_time;
 use crate::runner_head::RunnerHeadObservation;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,18 +46,10 @@ fn kind_count(kind: &str, count: usize) -> String {
         "mason" => ("worker", "workers"),
         "verdict" => ("Athena consult", "Athena consults"),
         "spec" => ("spec campaign", "spec campaigns"),
-        "head" => ("agent", "agents"),
+        "head" => ("Fonso", "Fonsos"),
         other => (other, other),
     };
     format!("{count} {}", if count == 1 { one } else { many })
-}
-
-/// Minute precision keeps the notice text stable between rechecks, so an
-/// unchanged wait doesn't rewrite the row every pass.
-fn utc_minute(ms: i64) -> String {
-    chrono::DateTime::from_timestamp_millis(ms)
-        .map(|at| at.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_else(|| ms.to_string())
 }
 
 impl AlfonsoCoreStore {
@@ -136,14 +129,16 @@ impl AlfonsoCoreStore {
                     .join(", ");
                 let count = kinds.values().map(BTreeSet::len).sum::<usize>();
                 let next = group.iter().map(|w| w.next_check).min().unwrap();
+                // Minute precision keeps the notice text stable between rechecks, so an
+                // unchanged wait doesn't rewrite the row every pass.
                 let filled = fill(
                     content,
                     &[
                         ("model", &group[0].model),
                         ("counts", &counts),
                         ("count", &count.to_string()),
-                        ("oldest_wait_start", &utc_minute(since)),
-                        ("next_check_time", &utc_minute(next)),
+                        ("oldest_wait_start", &local_time(since, now)),
+                        ("next_check_time", &local_time(next, now)),
                     ],
                 );
                 if let Some(mut row) = previous.filter(|_| open) {

@@ -21,7 +21,14 @@ pub const CAPACITY_CLASS_PHRASES: &[&str] = &[
 ];
 
 const BROCA_PROVIDER_RETRY_DELAYS_MS: [i64; 4] = [15_000, 60_000, 240_000, 600_000];
+/// How many quick retries a short disturbance gets. After them the provider counts as out, and
+/// the worker goes on at the outage's slower pace.
 pub const BROCA_PROVIDER_RETRY_MAX: u32 = BROCA_PROVIDER_RETRY_DELAYS_MS.len() as u32;
+/// The waits during an outage. The last one repeats.
+const BROCA_PROVIDER_OUTAGE_DELAYS_MS: [i64; 3] = [10 * 60_000, 20 * 60_000, 30 * 60_000];
+/// How long a worker outlives an outage, counted from its first failed run and without the time
+/// that the computer slept.
+pub const BROCA_PROVIDER_OUTAGE_LIMIT_MS: i64 = 6 * 60 * 60_000;
 
 pub(super) const MODEL_DEPRECATED: &str = "ModelDeprecated";
 
@@ -66,16 +73,24 @@ pub fn model_refusal_route(task: &ManagerTaskRecord) -> Option<String> {
 
 pub fn broca_provider_retry_delay_ms(error: &Value, retries_already_scheduled: u32) -> i64 {
     let hinted_secs = error["retry_after_secs"].as_f64();
+    let outage_step = retries_already_scheduled.checked_sub(BROCA_PROVIDER_RETRY_MAX);
     // A transient routing refusal happens before any request reaches a provider.
-    // Honor Broca's explicit immediate retry without applying provider backoff.
-    if hinted_secs == Some(0.0)
+    // Honor Broca's explicit immediate retry without applying provider backoff, but only while
+    // the retries are few: repeated for hours, it would be a busy loop.
+    if outage_step.is_none()
+        && hinted_secs == Some(0.0)
         && error["provider_code"].as_str() == Some("routing_unavailable")
         && error["class"].as_str() == Some("transient")
     {
         return 0;
     }
-    let scheduled = BROCA_PROVIDER_RETRY_DELAYS_MS
-        [(retries_already_scheduled as usize).min(BROCA_PROVIDER_RETRY_DELAYS_MS.len() - 1)];
+    let scheduled = match outage_step {
+        None => BROCA_PROVIDER_RETRY_DELAYS_MS[retries_already_scheduled as usize],
+        Some(step) => {
+            BROCA_PROVIDER_OUTAGE_DELAYS_MS
+                [(step as usize).min(BROCA_PROVIDER_OUTAGE_DELAYS_MS.len() - 1)]
+        }
+    };
     let hinted = hinted_secs
         .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
         .map(|seconds| (seconds * 1_000.0).ceil() as i64)

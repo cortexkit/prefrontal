@@ -1,3 +1,4 @@
+use crate::awake_time::AwakeTime;
 use crate::clock::now_ms;
 use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 use crate::llm_runner_consumer::LlmRunnerRunState;
@@ -20,22 +21,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-/// How long a substrate run may stay paused on something only a person can fix (re-auth) before
-/// the task is failed by the pause's name. The parent is told at once, and the run resumes by
-/// itself after re-auth, so this bound only decides when a pause nobody answered stops holding a
-/// worker slot. Four hours leaves a person a working session to notice and re-authenticate.
-pub const SUBSTRATE_NEEDS_PERSON_BOUND_MS: i64 = 4 * 60 * 60_000;
-
-pub fn substrate_wait_bound_ms(on: WaitingOn) -> i64 {
-    if on == WaitingOn::Restart {
-        2 * 60_000
-    } else if on.needs_person() {
-        SUBSTRATE_NEEDS_PERSON_BOUND_MS
-    } else {
-        SUBSTRATE_TRANSFORM_UNAVAILABLE_BOUND_MS
-    }
-}
-
 /// A durable wait anchor under `substrateWait` in the task's progress_json. Keeps wait bounds
 /// across daemon restarts and lets inbox notices and idle checks read the current pause.
 /// Held calls and other ordinary runner waits are tracked in memory instead.
@@ -57,18 +42,18 @@ pub struct SubstrateWaitState {
     pub resend_attempts: u32,
     /// When the paused send was last re-sent; None before the first re-send.
     pub last_resend_at: Option<i64>,
-    pub relogin_notified_at: Option<i64>,
 }
 
-/// After four automatic retries, a persistently bad credential needs a person.
-pub const SUBSTRATE_AUTH_MAX_RESENDS: u32 = 4;
+/// How many quick re-sends an auth-paused run gets. After them the credential most likely needs
+/// a person: the worker gives its slot back, and the re-sends go on at a slow pace.
+pub const SUBSTRATE_AUTH_QUICK_RESENDS: u32 = 4;
 
-/// Past the retry budget, an owner's prompt resends the paused send, but not more
-/// often than this.
-pub const OWNER_AUTH_RESEND_MIN_GAP_MS: i64 = 60_000;
+/// An owner's prompt after the quick re-sends, or a change of the providers and accounts that
+/// routing can use, re-sends the paused send at once, but not more often than this.
+pub const AUTH_RESEND_MIN_GAP_MS: i64 = 60_000;
 
 /// How long to wait before re-sending an auth-paused run's send, given how many re-sends
-/// already went out: 1, 2, 5 and 10 minutes, then every 15 minutes. A revoked or expired
+/// already went out: 1, 2, 5 and 10 minutes, then every 30 minutes. A revoked or expired
 /// credential is usually refreshed within minutes, so the first tries come fast; after that
 /// the pace settles low enough not to hammer a provider that still refuses the credential.
 pub fn substrate_auth_resend_delay_ms(attempts: u32) -> i64 {
@@ -77,16 +62,32 @@ pub fn substrate_auth_resend_delay_ms(attempts: u32) -> i64 {
         1 => 2,
         2 => 5,
         3 => 10,
-        _ => 15,
+        _ => 30,
     };
     minutes * 60_000
 }
 
 /// Whether the next re-send of an auth-paused run is due: measured from the last re-send, or
-/// from when the pause was first seen.
-pub fn substrate_auth_resend_due(state: &SubstrateWaitState, now: i64) -> bool {
+/// from when the pause was first seen. The slow re-sends count only the time in which the
+/// computer was awake. `supply_changed_at` is when routing last reported a change of the
+/// providers and accounts it can use, for example a new sign-in.
+pub fn substrate_auth_resend_due(
+    state: &SubstrateWaitState,
+    awake: &AwakeTime,
+    supply_changed_at: i64,
+    now: i64,
+) -> bool {
     let anchor = state.last_resend_at.unwrap_or(state.since);
-    now.saturating_sub(anchor) >= substrate_auth_resend_delay_ms(state.resend_attempts)
+    let waited = now.saturating_sub(anchor);
+    if supply_changed_at > anchor && waited >= AUTH_RESEND_MIN_GAP_MS {
+        return true;
+    }
+    let waited = if state.resend_attempts < SUBSTRATE_AUTH_QUICK_RESENDS {
+        waited
+    } else {
+        awake.awake_between(anchor, now)
+    };
+    waited >= substrate_auth_resend_delay_ms(state.resend_attempts)
 }
 
 pub fn substrate_wait_state(progress_json: Option<&str>) -> Option<SubstrateWaitState> {
@@ -164,7 +165,6 @@ pub fn decode_substrate_wait_state(state: &Value) -> Option<SubstrateWaitState> 
             .map(|n| u32::try_from(n).unwrap_or(u32::MAX))
             .unwrap_or(0),
         last_resend_at: state.get("lastResendAt").and_then(Value::as_i64),
-        relogin_notified_at: state.get("reloginNotifiedAt").and_then(Value::as_i64),
     })
 }
 
@@ -195,9 +195,6 @@ pub fn encode_substrate_wait_state(state: &SubstrateWaitState) -> serde_json::Ma
     encoded.insert("on".into(), json!(state.on.as_str()));
     if let Some(run_id) = &state.run_id {
         encoded.insert("runId".into(), json!(run_id));
-    }
-    if let Some(at) = state.relogin_notified_at {
-        encoded.insert("reloginNotifiedAt".into(), json!(at));
     }
     encoded.insert("since".into(), json!(state.since));
     if let Some(provider) = state.provider.as_deref() {
@@ -256,55 +253,27 @@ pub fn substrate_wait_minutes(bound_ms: i64) -> i64 {
 }
 
 pub fn substrate_wait_notice_effect_id(task_id: &str, state: &SubstrateWaitState) -> String {
-    let suffix = if state.resend_attempts >= SUBSTRATE_AUTH_MAX_RESENDS {
-        "-relogin"
-    } else {
-        ""
-    };
     format!(
-        "substrate-wait-{task_id}-{}-{}{suffix}",
+        "substrate-wait-{task_id}-{}-{}",
         state.on.as_str(),
         state.since
     )
 }
 
-pub fn substrate_wait_notice_text(
-    task_id: &str,
-    state: &SubstrateWaitState,
-    bound_ms: i64,
-) -> String {
-    if state.on == WaitingOn::AuthRequired && state.resend_attempts >= SUBSTRATE_AUTH_MAX_RESENDS {
-        return format!("Background task {task_id} still needs a re-login for {} after {} automatic resends of its admitting send. Automatic retries have stopped; re-authenticate this credential, then resume the same task. Do not relaunch it.", substrate_wait_credential_label(state), state.resend_attempts);
-    }
-    let minutes = substrate_wait_minutes(bound_ms);
-    let reason = state.on.as_str();
-    match state.on {
-        WaitingOn::AuthRequired => format!(
-            "Background task {task_id} is paused ({reason}). Core resends on a backoff; this usually clears by itself within about a minute once the vault refresh lands; re-authenticate if it persists: {}. The same run resumes; do not relaunch it. If the pause persists for {minutes} minutes the task fails as {reason}.",
-            substrate_wait_credential_label(state)
-        ),
-        _ => format!(
-            "Background task {task_id} is paused and not working: the runner paused its run ({}) for a reason this build cannot name. The run resumes under the same run id once the runner unpauses it. If it is still paused after {minutes} minutes the task fails as {reason}.",
-            substrate_wait_credential_label(state)
-        ),
-    }
+/// Only a pause for a sign-in gets this notice.
+pub fn substrate_wait_notice_text(task_id: &str, state: &SubstrateWaitState) -> String {
+    format!(
+        "Background task {task_id} is paused ({}). Core resends on a backoff; this usually clears by itself within about a minute once the vault refresh lands; re-authenticate if it persists: {}. The same run resumes; do not relaunch it.",
+        state.on.as_str(),
+        substrate_wait_credential_label(state)
+    )
 }
 
-pub fn substrate_wait_failure_message(state: &SubstrateWaitState, bound_ms: i64) -> String {
-    let minutes = substrate_wait_minutes(bound_ms);
-    match state.on {
-        WaitingOn::TransformUnavailable => format!(
-            "transform_unavailable: the run's request transform stayed unavailable for {minutes} minutes, so the run generated nothing and the task was given up (the transform never came back)"
-        ),
-        WaitingOn::AuthRequired => format!(
-            "auth_required: the run stayed paused for {minutes} minutes waiting for {} to be re-authenticated; nobody re-authenticated, so the task was given up",
-            substrate_wait_credential_label(state)
-        ),
-        WaitingOn::Paused => format!(
-            "paused: the runner kept the run paused for {minutes} minutes for a reason this build cannot name, so the task was given up"
-        ),
-        WaitingOn::Restart => format!("restart: the runner has not resumed the same run after {minutes} minutes"),
-    }
+pub fn transform_unavailable_failure_message() -> String {
+    let minutes = substrate_wait_minutes(SUBSTRATE_TRANSFORM_UNAVAILABLE_BOUND_MS);
+    format!(
+        "transform_unavailable: the run's request transform stayed unavailable for {minutes} minutes, so the run generated nothing and the task was given up (the transform never came back)"
+    )
 }
 
 /// progress_json key of the open Broca stall episode (see `observe_broca_episode`).
@@ -469,17 +438,13 @@ impl BrocaStallObservation {
         let said = snapshot
             .and_then(|snapshot| snapshot.reason.as_deref())
             .filter(|reason| !reason.trim().is_empty());
-        let minutes = |on: WaitingOn| substrate_wait_minutes(substrate_wait_bound_ms(on));
         match status {
             CanonicalStatus::Waiting { on: WaitingOn::AuthRequired } => Some(Self {
                 kind: "paused_auth_required".into(),
                 event: "is paused because its provider credential needs re-authentication".into(),
                 reason: sanitize_broca_text(said.unwrap_or("auth_required")),
                 run_id,
-                core_action: format!(
-                    "re-sending the paused send on a backoff so the same run resumes once the credential works, and failing the task as auth_required after {} minutes",
-                    minutes(WaitingOn::AuthRequired)
-                ),
+                core_action: "re-sending the paused send on a backoff so the same run resumes once the credential works".into(),
                 parent_action: "Core resends on a backoff; this usually clears by itself; re-authenticate if it persists; do not relaunch the task.".into(),
                 adopts_auth_wait_notice: true,
             }),
@@ -514,7 +479,7 @@ impl BrocaStallObservation {
                 run_id,
                 core_action: format!(
                     "waiting for the transform to come back, and failing the task as transform_unavailable after {} minutes",
-                    minutes(WaitingOn::TransformUnavailable)
+                    substrate_wait_minutes(SUBSTRATE_TRANSFORM_UNAVAILABLE_BOUND_MS)
                 ),
                 parent_action: "Nothing is needed if the transform returns; if it stays down, check the transform service or cancel the task.".into(),
                 adopts_auth_wait_notice: false,

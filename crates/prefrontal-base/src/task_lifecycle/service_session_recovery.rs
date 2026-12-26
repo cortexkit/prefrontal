@@ -433,7 +433,6 @@ impl WorkService {
         ports: &dyn WorkPorts,
         task: &ManagerTaskRecord,
         state: &SubstrateWaitState,
-        bound_ms: i64,
     ) -> bool {
         let Some(parent_session_id) = task
             .parent_session_id
@@ -462,11 +461,7 @@ impl WorkService {
                     return false;
                 }
             };
-        let text = system_reminder(&substrate_wait_notice_text(
-            &task.background_task_id,
-            state,
-            bound_ms,
-        ));
+        let text = system_reminder(&substrate_wait_notice_text(&task.background_task_id, state));
         let mut payload = json!({
             "target_session_id": parent_session_id,
             "no_reply": false,

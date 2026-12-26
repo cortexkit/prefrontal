@@ -338,7 +338,7 @@ async fn send_terminal_0853_zero_step_handover_errors_still_count_as_failed_turn
 }
 
 #[tokio::test]
-async fn open_transient_1113_queued_head_fails_turn_without_continuation() {
+async fn open_transient_1113_queued_head_fails_turn_and_goes_on_later() {
     use crate::broca_open_transient_samples::{value, QUEUED};
     for pair in QUEUED {
         for bytes in [pair.before, pair.after] {
@@ -370,14 +370,9 @@ async fn open_transient_1113_queued_head_fails_turn_without_continuation() {
                     );
                     let reading = subscription.observation.lock().unwrap().latest.clone();
                     assert_eq!(reading.busy, Some(false));
-                    assert!(reading.account_wait_continuation.is_none());
                     assert_eq!(reading.account_wait_ends, 0);
-                    assert!(store
-                        .inbox_pending_signals(&prefrontal_core_store::inbox::InboxTarget::Head(
-                            binding.agent_id.clone()
-                        ))
-                        .unwrap()
-                        .is_empty());
+                    let next = reading.account_wait_continuation.unwrap();
+                    assert!(next.outage && next.run_id == run, "{next:?}");
                 }
                 let failed = notice(&store, &binding).expect("three failed turns notify the owner");
                 let body = failed.body.unwrap();

@@ -11,6 +11,7 @@ use crate::project_worker_slots::ProjectSlot;
 use crate::routing_wait::{RoutingWait, ROUTING_OUTAGE};
 use crate::task_lifecycle::work_delivery_items::QueuedTask;
 use crate::task_lifecycle::work_ports::WorkPorts;
+use crate::task_lifecycle::work_recovery_items::ProgressEdit;
 use crate::task_lifecycle::work_service::WorkService;
 use crate::work_run_state::worker_substrate;
 use futures_util::FutureExt;
@@ -408,6 +409,47 @@ impl WorkService {
             }
             drop(asking);
         }));
+    }
+
+    /// Make the held launches due that a change in what Routing can choose from may let start.
+    /// A wait for Routing itself keeps its own clock. Returns whether any launch became due.
+    pub fn recheck_held_launches(&self) -> bool {
+        let now = now_ms();
+        let held: Vec<String> = {
+            let queue = self.queued.lock().expect("queued poisoned");
+            queue
+                .iter()
+                .filter(|(_, queued)| queued.account_retry_at.is_some_and(|at| at > now))
+                .map(|(task_id, _)| task_id.clone())
+                .collect()
+        };
+        let mut any = false;
+        for task_id in held {
+            let due = self.update_progress_with_retry(&task_id, now, |task| {
+                let progress = task.progress_json.as_deref();
+                let progress = progress.and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+                let Some(mut progress) = progress else {
+                    return ProgressEdit::Done(false);
+                };
+                if crate::routing_wait::held_routing_readiness(task).is_some() {
+                    return ProgressEdit::Done(false);
+                }
+                let Some(at) = progress.pointer_mut("/masonAccountLaunchWait/wait/retry_at") else {
+                    return ProgressEdit::Done(false);
+                };
+                *at = json!(now);
+                ProgressEdit::progress(progress.to_string(), true)
+            });
+            if due != Some(true) {
+                continue;
+            }
+            let mut queue = self.queued.lock().expect("queued poisoned");
+            if let Some(queued) = queue.get_mut(&task_id) {
+                queued.account_retry_at = Some(now);
+                any = true;
+            }
+        }
+        any
     }
 
     /// Ask Routing about a held launch and use its answer at once.

@@ -125,6 +125,7 @@ pub mod knowhow_vectors;
 #[cfg(any(test, feature = "test-support"))]
 pub mod legacy_seed;
 pub mod local_persona;
+pub mod local_time;
 mod manager;
 pub mod module_hook_permission;
 mod observe;
