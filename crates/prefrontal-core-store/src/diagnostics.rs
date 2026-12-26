@@ -549,13 +549,76 @@ fn finish_reason(usage: Option<&Value>) -> Option<String> {
     .map(str::to_owned)
 }
 
+/// One page of [`AlfonsoCoreStore::diagnostics_settled_work`].
+fn settled_work_page(
+    conn: &Connection,
+    settled_since: i64,
+    settled_before: i64,
+    limit: usize,
+    after: Option<(i64, &str)>,
+) -> rusqlite::Result<Vec<SettledWorkRow>> {
+    let (cursor_time, cursor_id) = after
+        .filter(|(time, _)| *time < settled_before)
+        .unwrap_or((settled_before, ""));
+    let limit = limit.min(201);
+    // The common read keeps its smaller index of integrated settlements.
+    let mut rows: Vec<SettledWorkRow> = Vec::new();
+    for sql in [SETTLED_WORK_SQL, CORRECTED_SETTLED_WORK_SQL] {
+        // Corrected settlements older than a page that is already full can't be on it.
+        // Without this bound, finding few or none would walk the rest of the window.
+        let oldest = rows
+            .last()
+            .filter(|_| rows.len() == limit)
+            .map_or(settled_since, |row| row.settled_at);
+        let sql = crate::startup_indexes::CAMPAIGN_SETTLED_WORK.sql(conn, sql)?;
+        let sql = crate::startup_indexes::SETTLED_WORK_TIME.sql(conn, &sql)?;
+        let mut statement = conn.prepare_cached(&sql)?;
+        let branch = statement.query_map(
+            params![oldest, cursor_time, limit as i64, cursor_id],
+            |row| {
+                let campaign_id: Option<String> = row.get(7)?;
+                let campaign_phase: Option<String> = row.get(8)?;
+                let campaign_phase = campaign_phase.as_deref().and_then(CampaignPhase::parse);
+                let campaign_id = campaign_id.filter(|_| campaign_phase.is_some());
+                let campaign_closed_at = if campaign_id.is_some()
+                    && campaign_phase.is_some_and(|phase| phase.is_terminal())
+                {
+                    row.get(9)?
+                } else {
+                    None
+                };
+                Ok(SettledWorkRow {
+                    work_item_id: row.get(0)?,
+                    title: row.get(1)?,
+                    settled_at: row.get(2)?,
+                    merged_ref: row.get(3)?,
+                    repo_path: row.get(4)?,
+                    holding_ref: row.get(5)?,
+                    dispatch_base: row.get(6)?,
+                    campaign_id,
+                    campaign_closed_at,
+                })
+            },
+        )?;
+        rows.extend(branch.collect::<rusqlite::Result<Vec<_>>>()?);
+    }
+    rows.sort_by(|left, right| {
+        right
+            .settled_at
+            .cmp(&left.settled_at)
+            .then_with(|| right.work_item_id.cmp(&left.work_item_id))
+    });
+    rows.truncate(limit);
+    Ok(rows)
+}
+
 impl AlfonsoCoreStore {
     /// Done work items whose latest settlement or correction marks them as integrated,
     /// from `settled_since` inclusive to `settled_before` exclusive, newest first.
     /// Continue strictly after `(settled_at, work_item_id)` in that order when
     /// `after` is present; the time/item index also bounds each continuation.
-    /// Each branch walks its own time index, so a page's cost follows the page and
-    /// not the number of settlements or corrections ever recorded.
+    /// Each branch walks its own time index and stops where the page ends, so the cost
+    /// follows the page and not how many settlements or corrections there are.
     pub fn diagnostics_settled_work(
         &self,
         settled_since: i64,
@@ -563,57 +626,8 @@ impl AlfonsoCoreStore {
         limit: usize,
         after: Option<(i64, &str)>,
     ) -> Result<Vec<SettledWorkRow>, String> {
-        self.with_read(|conn| {
-            let (cursor_time, cursor_id) = after
-                .filter(|(time, _)| *time < settled_before)
-                .unwrap_or((settled_before, ""));
-            let limit = limit.min(201);
-            // The common read keeps its smaller index of integrated settlements.
-            let mut rows = Vec::new();
-            for sql in [SETTLED_WORK_SQL, CORRECTED_SETTLED_WORK_SQL] {
-                let sql = crate::startup_indexes::CAMPAIGN_SETTLED_WORK.sql(conn, sql)?;
-                let sql = crate::startup_indexes::SETTLED_WORK_TIME.sql(conn, &sql)?;
-                let mut statement = conn.prepare_cached(&sql)?;
-                let branch = statement.query_map(
-                    params![settled_since, cursor_time, limit as i64, cursor_id],
-                    |row| {
-                        let campaign_id: Option<String> = row.get(7)?;
-                        let campaign_phase: Option<String> = row.get(8)?;
-                        let campaign_phase =
-                            campaign_phase.as_deref().and_then(CampaignPhase::parse);
-                        let campaign_id = campaign_id.filter(|_| campaign_phase.is_some());
-                        let campaign_closed_at = if campaign_id.is_some()
-                            && campaign_phase.is_some_and(|phase| phase.is_terminal())
-                        {
-                            row.get(9)?
-                        } else {
-                            None
-                        };
-                        Ok(SettledWorkRow {
-                            work_item_id: row.get(0)?,
-                            title: row.get(1)?,
-                            settled_at: row.get(2)?,
-                            merged_ref: row.get(3)?,
-                            repo_path: row.get(4)?,
-                            holding_ref: row.get(5)?,
-                            dispatch_base: row.get(6)?,
-                            campaign_id,
-                            campaign_closed_at,
-                        })
-                    },
-                )?;
-                rows.extend(branch.collect::<rusqlite::Result<Vec<_>>>()?);
-            }
-            rows.sort_by(|left, right| {
-                right
-                    .settled_at
-                    .cmp(&left.settled_at)
-                    .then_with(|| right.work_item_id.cmp(&left.work_item_id))
-            });
-            rows.truncate(limit);
-            Ok(rows)
-        })
-        .map_err(err)
+        self.with_read(|conn| settled_work_page(conn, settled_since, settled_before, limit, after))
+            .map_err(err)
     }
 
     /// Failed or superseded consult/spec seat attempts settled inside the window.

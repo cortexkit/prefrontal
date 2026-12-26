@@ -51,6 +51,7 @@ use prefrontal_core::manager::is_substrate_owner;
 use prefrontal_core::manager::session_status::CanonicalStatus;
 use prefrontal_core::manager::session_status::TerminalKind;
 use prefrontal_core::manager::session_status::WaitingOn;
+use prefrontal_core::manager::substrate::WorkerPlacement;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::task_state::TaskTransitionEvent;
 use prefrontal_core::manager::ManagerTaskStore;
@@ -66,6 +67,19 @@ fn paused_with_auth_evidence(snapshot: &LlmRunnerStatusSnapshot, now: i64) -> bo
         && snapshot.auth.is_some()
         && !snapshot.is_account_limit_pause()
         && !snapshot.runner_wait_at(now)
+}
+
+/// Whether the daemon's module list shows `runner` as stopped, or doesn't have it at all.
+fn runner_is_down(modules: &[Value], runner: &str) -> bool {
+    modules
+        .iter()
+        .find(|module| module["module_id"] == runner)
+        .is_none_or(|module| {
+            module["live"] == false
+                || module["state"]
+                    .as_str()
+                    .is_some_and(|state| state != "running")
+        })
 }
 
 impl WorkService {
@@ -186,27 +200,28 @@ impl WorkService {
         });
     }
 
+    /// Note an outage for the workers whose own runner is down. Workers on other runners keep
+    /// their clocks.
     pub async fn drain_runner_outages(&self, ports: &dyn WorkPorts, now: i64) {
         let modules = crate::task_lifecycle::broca_resume::broca_supervisor_modules(
             &self.ctx.connection_file,
         )
         .await;
-        let unavailable = modules.as_ref().is_some_and(|modules| {
-            modules
-                .iter()
-                .find(|module| module["module_id"] == "broca")
-                .is_none_or(|module| {
-                    module["live"] == false
-                        || module["state"]
-                            .as_str()
-                            .is_some_and(|state| state != "running")
-                })
-        });
         for target in self.working_set.status_targets() {
-            if unavailable {
+            // An unreadable list says nothing about any runner.
+            if let Some(modules) = &modules {
                 let placed = self.ctx.store.task_session_placement(&target.task_id);
-                if let Some(session) = placed.ok().flatten().and_then(|task| task.session_id) {
-                    self.note_runner_unavailable(&session, now);
+                if let Some(task) = placed.ok().flatten() {
+                    let runner = WorkerPlacement::for_task(
+                        task.model_json.as_deref(),
+                        task.substrate.as_deref(),
+                    )
+                    .module;
+                    if let Some(session) =
+                        task.session_id.filter(|_| runner_is_down(modules, &runner))
+                    {
+                        self.note_runner_unavailable(&session, now);
+                    }
                 }
             }
             self.drain_one_runner_outage(ports, &target.task_id, now)

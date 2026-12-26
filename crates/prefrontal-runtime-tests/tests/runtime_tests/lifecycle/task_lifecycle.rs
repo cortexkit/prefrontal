@@ -42793,6 +42793,57 @@ async fn a_transient_broca_refusal_pauses_the_unreadable_deadline() {
     assert!(listed["entries"][0].get("executions").is_none());
 }
 
+/// The daemon's list can show one runner as down while another serves. Only the workers of the
+/// runner that is down wait for it; the others keep their own deadline.
+#[tokio::test]
+async fn one_runners_outage_stops_no_clock_of_another_runners_worker() {
+    let broca = ("broca", "bg_runner_outage", "ses_runner_outage");
+    let other = ("thalamus-harness", "bg_other_runner", "ses_other_runner");
+    // The runner that is down is listed as stopped, or not listed at all.
+    for (down, up, listed) in [(broca, other, true), (other, broca, false)] {
+        let (rt, since) = runner_outage_fixture();
+        seed_running_broca_task(&rt, other.1, other.2);
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+            .unwrap()
+            .execute(
+                "UPDATE manager_task SET model_json=json_set(model_json,'$.runner',
+                   json_object('module',?1,'harness','opencode')) WHERE background_task_id=?2",
+                [other.0, other.1],
+            )
+            .unwrap();
+        let clocks = rt.work.candidacy.lock().unwrap()[broca.2].clone();
+        rt.work
+            .insert_candidacy(rt.work_context().ports, other.2.into(), clocks);
+        let mut modules = vec![json!({"module_id": up.0, "state": "running"})];
+        if listed {
+            modules.push(json!({"module_id": down.0, "state": "stopped"}));
+        }
+        let server = supervisor_rows(&rt, vec![json!(modules)]).await;
+        rt.work
+            .drain_unreadable_providers(
+                rt.owned_work_ports(),
+                since + PROVIDER_UNREADABLE_DEADLINE_MS + 1,
+            )
+            .await;
+        server.await.unwrap();
+
+        let task = |id: &str| rt.store.get_task(id).unwrap().unwrap();
+        let wait = crate::task_lifecycle::runner_wait::for_task(&task(down.1));
+        assert_eq!(
+            wait.expect("a wait for the runner that is down").runner,
+            down.0
+        );
+        assert_eq!(task(down.1).task_state.as_deref(), Some("running"));
+        assert!(crate::task_lifecycle::runner_wait::for_task(&task(up.1)).is_none());
+        assert_eq!(
+            task_state_and_reason(&rt, up.1),
+            (Some("error".into()), Some("provider_unreadable".into())),
+            "{} answers, so its worker's deadline counts",
+            up.0
+        );
+    }
+}
+
 /// Every worker is looked at in each sweep, and its task row holds its whole
 /// run, so a worker whose runner answers costs one read of it.
 #[tokio::test]
@@ -58975,6 +59026,7 @@ async fn broca_output_ceiling_different_ending_resets_the_consecutive_fence() {
 }
 
 /// The daemon owns this table; recovery must not open a route to Broca to read it.
+/// Each connection gets the next entry: one module, or an array of all modules.
 async fn supervisor_rows(rt: &ManagerRuntime, rows: Vec<Value>) -> tokio::task::JoinHandle<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
@@ -59017,7 +59069,10 @@ async fn supervisor_rows(rt: &ManagerRuntime, rows: Vec<Value>) -> tokio::task::
                 0,
                 0,
                 request.header.corr,
-                serde_json::to_vec(&json!({"modules": [row]})).unwrap(),
+                serde_json::to_vec(&json!({
+                    "modules": if row.is_array() { row } else { json!([row]) }
+                }))
+                .unwrap(),
             )
             .unwrap();
             write_frame(&mut stream, &response).await.unwrap();

@@ -6,6 +6,11 @@
 //! in `diagnostics.rs`) and fail on a scan of a large table. Each check is its own
 //! test, so a regression names itself in the test list without reading a log.
 
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc,
+};
+
 use super::*;
 use crate::{dev_descriptor, open_migrated_for_tests, ScratchDir};
 
@@ -190,9 +195,10 @@ fn settled_work_corrected_branch_reads_its_time_window_index_without_sorting() {
     assert!(!text.contains("SCAN "), "no table may be walked: {text}");
 }
 
-/// Most recorded corrections lie outside the window that a page shows, on either side.
+/// Most recorded settlements and corrections aren't on the page that is read: they lie
+/// outside the window, on either side, or in the window behind a page that is full.
 #[test]
-fn settled_work_corrected_branch_costs_what_its_page_costs() {
+fn a_page_of_settled_work_costs_what_its_own_rows_cost() {
     let dir = ScratchDir::new("diagnostics-correction-steps");
     let store = open_migrated_for_tests(&dev_descriptor(
         "correction-steps",
@@ -201,7 +207,7 @@ fn settled_work_corrected_branch_costs_what_its_page_costs() {
     .unwrap()
     .with_test_scratch(dir);
     store.prepare_deferred_migration_indexes().unwrap();
-    let seed = |first: i64, last: i64, settled_at: i64| {
+    let seed = |first: i64, last: i64, settled_at: i64, corrected: bool| {
         store
             .with_conn(|conn| {
                 let tx = conn.unchecked_transaction()?;
@@ -221,37 +227,70 @@ fn settled_work_corrected_branch_costs_what_its_page_costs() {
                             ?2,?2,'{\"repoRoot\":\"/repository\"}',?3)",
                         params![id, settled_at, i % 2],
                     )?;
-                    tx.execute(
-                        "INSERT INTO work_stamp_correction(item_id,old_ref,new_ref,reason,restamped_at)
-                         VALUES (?1,'before','after','merged',900)",
-                        [&id],
-                    )?;
+                    if corrected {
+                        tx.execute(
+                            "INSERT INTO work_stamp_correction(item_id,old_ref,new_ref,reason,restamped_at)
+                             VALUES (?1,'before','after','merged',900)",
+                            [&id],
+                        )?;
+                    }
                 }
                 tx.commit()
             })
             .unwrap();
     };
-    let steps = || {
-        store
+    // The newest page of four, and the steps that both of its reads took.
+    let page = || {
+        let steps = Arc::new(AtomicUsize::new(0));
+        let rows = store
             .with_read(|conn| {
-                let mut statement = conn.prepare(CORRECTED_SETTLED_WORK_SQL)?;
-                let ids = statement
-                    .query_map(params![100, 300, 201, ""], |row| row.get::<_, String>(0))?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                assert_eq!(ids, ["wi_0002", "wi_0001"]);
-                Ok(statement.get_status(rusqlite::StatementStatus::VmStep))
+                let counted = Arc::clone(&steps);
+                conn.progress_handler(
+                    1,
+                    Some(move || {
+                        counted.fetch_add(1, Ordering::Relaxed);
+                        false
+                    }),
+                )?;
+                let rows = settled_work_page(conn, 100, 300, 4, None);
+                conn.progress_handler(0, None::<fn() -> bool>)?;
+                rows
             })
-            .unwrap()
+            .unwrap();
+        let ids: Vec<_> = rows.into_iter().map(|row| row.work_item_id).collect();
+        (ids, steps.load(Ordering::Relaxed))
     };
-    seed(1, 2, 200);
-    let alone = steps();
-    seed(3, 202, 50);
-    seed(203, 402, 400);
-    let with_history = steps();
+
+    seed(1, 2, 200, true);
+    let (ids, alone) = page();
+    assert_eq!(ids, ["wi_0002", "wi_0001"]);
+    seed(3, 202, 50, true);
+    seed(203, 402, 400, true);
+    let (ids, with_history) = page();
+    assert_eq!(ids, ["wi_0002", "wi_0001"]);
     assert!(
-        with_history <= alone + 50,
+        with_history <= alone + 100,
         "400 corrections outside the window grew the page from {alone} to {with_history} steps"
     );
+
+    // Four integrated settlements without a correction fill the page. The odd numbers
+    // are the integrated ones.
+    seed(403, 410, 250, false);
+    let full = ["wi_0409", "wi_0407", "wi_0405", "wi_0403"];
+    let (ids, alone) = page();
+    assert_eq!(ids, full);
+    seed(411, 810, 150, false);
+    let (ids, with_older) = page();
+    assert_eq!(ids, full);
+    assert!(
+        with_older <= alone + 100,
+        "400 older settlements behind a full page grew it from {alone} to {with_older} steps"
+    );
+
+    // A correction as old as the last row of a full page is still compared with it.
+    seed(811, 811, 250, true);
+    let (ids, _) = page();
+    assert_eq!(ids, ["wi_0811", "wi_0409", "wi_0407", "wi_0405"]);
 }
 
 #[test]

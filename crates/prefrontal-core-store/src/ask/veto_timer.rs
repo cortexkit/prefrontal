@@ -18,6 +18,8 @@ const DUE_USER_VETOES_SQL: &str = "
     ORDER BY asked_at, rowid";
 
 fn timer_suspended(conn: &Connection, request_id: &str) -> rusqlite::Result<bool> {
+    #[cfg(test)]
+    tests::THREAD_READS.set(tests::THREAD_READS.get() + 1);
     let thread = conn
         .prepare_cached("SELECT thread_json FROM ask_requests WHERE request_id = ?1")?
         .query_row([request_id], |row| row.get::<_, Option<String>>(0))
@@ -28,15 +30,24 @@ fn timer_suspended(conn: &Connection, request_id: &str) -> rusqlite::Result<bool
         .unwrap_or(false))
 }
 
+#[derive(Default)]
+struct VetoPage {
+    due: Vec<String>,
+    /// How many requests the page read, with those it left out.
+    looked_at: usize,
+    /// The last of them, unless the page reached the end.
+    next: Option<(i64, i64)>,
+}
+
 impl AlfonsoCoreStore {
     pub fn ask_timer_suspended(&self, request_id: &str) -> Result<bool, AskStoreError> {
         self.with_read(|conn| timer_suspended(conn, request_id))
             .map_err(err)
     }
 
-    /// Up to `limit` open vetoes with elapsed deadlines and no pending user clarification,
-    /// oldest first. Each call goes on after the last request of the call before and starts
-    /// again at the end, so requests the timer can't act on never hide the later ones.
+    /// Look at up to `limit` open vetoes with elapsed deadlines, oldest first, and return those
+    /// without a pending user clarification. Each call goes on after the last request looked at
+    /// and starts again at the end, so requests the timer can't act on never hide the later ones.
     pub fn due_user_veto_request_ids(
         &self,
         now: i64,
@@ -46,32 +57,34 @@ impl AlfonsoCoreStore {
             .user_veto_cursor
             .lock()
             .map_err(|_| AskStoreError("user veto cursor poisoned".into()))?;
-        let (mut due, mut next) = self.due_user_veto_page(now, *cursor, limit)?;
-        if due.is_empty() && cursor.is_some() {
-            (due, next) = self.due_user_veto_page(now, None, limit)?;
+        let mut page = self.due_user_veto_page(now, *cursor, limit)?;
+        if page.looked_at == 0 && cursor.is_some() {
+            page = self.due_user_veto_page(now, None, limit)?;
         }
-        *cursor = next;
-        Ok(due)
+        *cursor = page.next;
+        Ok(page.due)
     }
 
-    /// The due requests after `after`, and where the next page starts if this one is full.
+    /// The due requests among the next `limit` after `after`.
     fn due_user_veto_page(
         &self,
         now: i64,
         after: Option<(i64, i64)>,
         limit: usize,
-    ) -> Result<(Vec<String>, Option<(i64, i64)>), AskStoreError> {
+    ) -> Result<VetoPage, AskStoreError> {
         self.with_read(|conn| {
             let sql = USER_VETO_DEADLINE.sql(conn, DUE_USER_VETOES_SQL)?;
             let mut statement = conn.prepare_cached(&sql)?;
             let mut rows =
                 statement.query(params![now, after.map(|at| at.0), after.map(|at| at.1)])?;
-            let mut due = Vec::new();
-            let mut last = None;
-            while due.len() < limit {
+            let mut page = VetoPage::default();
+            while page.looked_at < limit {
                 let Some(row) = rows.next()? else {
-                    return Ok((due, None));
+                    page.next = None;
+                    break;
                 };
+                page.looked_at += 1;
+                page.next = Some((row.get(2)?, row.get(3)?));
                 // SQLite narrows the search by deadline; a policy still has to decode as
                 // the typed veto policy before it can enter the timer's batch.
                 if !parse_json::<AskSilencePolicy>(row.get(1)?).is_some_and(|policy| {
@@ -82,11 +95,10 @@ impl AlfonsoCoreStore {
                 }
                 let id: String = row.get(0)?;
                 if !timer_suspended(conn, &id).unwrap_or(true) {
-                    due.push(id);
-                    last = Some((row.get(2)?, row.get(3)?));
+                    page.due.push(id);
                 }
             }
-            Ok((due, last))
+            Ok(page)
         })
         .map_err(err)
     }
@@ -113,6 +125,10 @@ mod tests {
     use super::*;
     use crate::ask::tests::{fresh_store, refs_input};
     use prefrontal_core::ask::store::AskStore;
+
+    thread_local! {
+        pub(super) static THREAD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
 
     #[test]
     fn veto_timer_seeks_by_deadline_after_the_deferred_index_build() {
@@ -147,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn veto_timer_limits_only_eligible_requests_in_asked_order() {
+    fn veto_timer_pages_over_requests_it_cannot_act_on_in_asked_order() {
         let store = fresh_store("veto-timer-candidates");
         let now = 2_000;
         for (i, (id, deadline)) in [
@@ -194,18 +210,57 @@ mod tests {
             .unwrap();
 
         let assert_candidates = || {
-            let first = |limit| store.due_user_veto_page(now, None, limit).unwrap().0;
-            assert_eq!(first(1), ["at-deadline"]);
-            assert_eq!(first(2), ["at-deadline", "asked-later"]);
-            // The timer's own calls go on after the last request and start again at the end.
-            let next = || store.due_user_veto_request_ids(now, 1).unwrap();
-            assert_eq!(next(), ["at-deadline"]);
-            assert_eq!(next(), ["asked-later"]);
+            let all = store.due_user_veto_page(now, None, 10).unwrap().due;
+            assert_eq!(all, ["at-deadline", "asked-later"]);
+            // The timer goes on after the last request it looked at, also over those it can't
+            // act on: two suspended ones, then one whose policy doesn't decode.
+            let next = || store.due_user_veto_request_ids(now, 2).unwrap();
+            assert!(next().is_empty());
             assert_eq!(next(), ["at-deadline"]);
             assert_eq!(next(), ["asked-later"]);
         };
         assert_candidates();
         store.prepare_deferred_migration_indexes().unwrap();
         assert_candidates();
+    }
+
+    #[test]
+    fn a_page_of_suspended_vetoes_does_not_hide_a_later_one() {
+        const LIMIT: usize = 128;
+        let store = fresh_store("veto-timer-suspended");
+        for (id, asked_at) in [("suspended", 1), ("eligible", 2)] {
+            let mut input = refs_input(id);
+            input.asked_at = Some(asked_at);
+            input.silence_policy = Some(AskSilencePolicy {
+                mode: SilencePolicyMode::VetoWindow,
+                wait_until: Some(10),
+                effective_autonomy: 0.5,
+            });
+            store.record(&input).unwrap();
+        }
+        store
+            .request_ask_clarification("suspended", "Which one?", 5)
+            .unwrap();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?1)
+                     INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,
+                         asked_at,silence_policy_json,thread_json)
+                     SELECT 'suspended-'||i,recipient_kind,asker_session_id,question,asked_at,
+                         silence_policy_json,thread_json
+                     FROM n, ask_requests WHERE request_id='suspended'",
+                    [LIMIT as i64],
+                )
+            })
+            .unwrap();
+
+        let mut passes = Vec::new();
+        for _ in 0..3 {
+            THREAD_READS.set(0);
+            passes.push(store.due_user_veto_request_ids(20, LIMIT).unwrap());
+            assert!(THREAD_READS.get() <= LIMIT, "{}", THREAD_READS.get());
+        }
+        assert_eq!(passes, [vec![], vec!["eligible".to_owned()], vec![]]);
     }
 }
