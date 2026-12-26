@@ -13,6 +13,7 @@ use tokio::time::Instant;
 pub const READ_BOUND: Duration = Duration::from_secs(10);
 pub const RETRY_DELAY: Duration = Duration::from_secs(30);
 pub const FLOW_COPY_CHANGED: &str = "flow_copy_changed";
+pub const FLOW_OWNER_CARDS: &str = "flow_owner_cards";
 pub const PLUGIN_ACCESS_CHANGED: &str = "plugin_access_changed";
 pub const PLUGIN_SKILLS_CHANGED: &str = "plugin_skills_changed";
 const MAX_ATTEMPTS: u64 = 3;
@@ -83,6 +84,9 @@ pub trait EventReader: Send + Sync {
     async fn late_result_ready(&self, provider: &str) -> Result<(), ReadFailure>;
     async fn catalog_changed(&self) -> Result<(), ReadFailure>;
     async fn flow_owner_notice(&self, params: Value) -> Result<(), ReadFailure>;
+    async fn flow_owner_cards(&self, _params: Value) -> Result<(), ReadFailure> {
+        Err(ReadFailure::Permanent)
+    }
     async fn flow_version_changed(
         &self,
         _message: &Message,
@@ -201,6 +205,7 @@ pub async fn consume<C: EventCursor>(
         // refresh does that before it asks Fusiform for anything.
         ("fusiform", "catalog_changed" | "catalog_trust") => "catalog",
         ("basal", "flow_owner_notice") => "owner_notice",
+        ("basal", FLOW_OWNER_CARDS) if subject.reader.is_none() => FLOW_OWNER_CARDS,
         ("basal", crate::flow_approvals::VERSION_EVENT) => "flow_version_changed",
         ("basal", FLOW_COPY_CHANGED) if subject.reader.is_none() => FLOW_COPY_CHANGED,
         ("plexus", event @ (PLUGIN_ACCESS_CHANGED | PLUGIN_SKILLS_CHANGED))
@@ -224,6 +229,10 @@ pub async fn consume<C: EventCursor>(
             "owner_notice" => {
                 let params = inline_event_params(message, cursor.payload())?;
                 readers.handler.flow_owner_notice(params).await
+            }
+            FLOW_OWNER_CARDS => {
+                let params = inline_event_params(message, cursor.payload())?;
+                readers.handler.flow_owner_cards(params).await
             }
             "flow_version_changed" => {
                 readers

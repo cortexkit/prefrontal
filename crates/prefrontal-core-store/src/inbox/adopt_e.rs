@@ -326,7 +326,7 @@ pub(crate) fn insert_flow_digest_conn(
 /// File one flow owner notice (health, install receipt or policy notice).
 /// A refusal never fails the producer: it is logged and counted, and the
 /// producer commits without the item.
-fn insert_owner_notice_tx(
+pub(crate) fn insert_owner_notice_tx(
     tx: &Transaction,
     target: &InboxTarget,
     idempotency_key: String,

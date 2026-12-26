@@ -573,7 +573,7 @@ fn family_heading(family: &str) -> String {
         "room_lifecycle" => "Room lifecycle",
         "runner_head_refresh" => "Plan updates",
         "flow_digest" => "Flow digests",
-        "flow_owner_notice" => "Flow owner notices",
+        "flow_owner_notice" => "Automations",
         "module_notice" => "Module notices",
         "flow_template_expiry" => "Expired flow watches",
         "external_event" => "External events",

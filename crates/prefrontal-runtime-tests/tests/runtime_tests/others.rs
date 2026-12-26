@@ -12,6 +12,7 @@ mod fetch_plan;
 pub(crate) mod fetch_plan_compaction;
 mod fetch_plan_system_text_facts;
 mod flow_notice;
+mod flow_owner_cards;
 mod flow_owner_notice;
 pub(crate) mod forwarding_provider;
 mod forwarding_provider_system_text;

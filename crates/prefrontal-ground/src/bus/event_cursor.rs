@@ -31,6 +31,7 @@ pub fn core_event_filter(account: &AccountNames) -> Result<SubjectFilter, String
     // NatsEventCursor::bind does not change the broker's filter.
     for (module, event) in [
         ("basal", super::event_readers::FLOW_COPY_CHANGED),
+        ("basal", super::event_readers::FLOW_OWNER_CARDS),
         ("plexus", super::event_readers::PLUGIN_ACCESS_CHANGED),
         ("plexus", super::event_readers::PLUGIN_SKILLS_CHANGED),
         (

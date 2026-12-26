@@ -82,6 +82,7 @@ pub struct Request {
     run_id: String,
     at_ms: i64,
     owner: Option<NoticeOwner>,
+    repeats: Option<bool>,
 }
 
 fn refusal(code: &'static str) -> SinkError {
@@ -170,7 +171,12 @@ impl Request {
                 } else {
                     ""
                 };
-                format!("{flow} v{} {failed}: {error}{never_started}", self.version)
+                let repeats = match self.repeats {
+                    Some(true) => ". It runs again by itself.",
+                    Some(false) => ". It doesn't run again by itself, so what it was meant to do hasn't happened. Do that now, or set the automation up again.",
+                    None => "",
+                };
+                format!("{flow} v{} {failed}: {error}{never_started}{repeats}", self.version)
             }
             Kind::AutoDisabled => {
                 format!("{flow} was turned off after repeated failures ({error}).")

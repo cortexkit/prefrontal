@@ -104,6 +104,7 @@ pub mod entorhinal_session_sync;
 pub mod fed_handoff;
 pub mod flow_install;
 pub mod flow_instance;
+pub mod flow_owner_cards;
 pub mod flow_owner_notice;
 pub mod flow_package;
 pub mod flow_scope;

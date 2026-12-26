@@ -208,10 +208,11 @@ fn owner_notice_each_kind_uses_the_normal_owner_digest_path() {
         ),
     ] {
         let (_dir, store, conn) = fixture();
-        assert_eq!(
-            send(&store, vector(kind)).unwrap(),
-            json!({"accepted":true})
-        );
+        let mut request = vector(kind);
+        if kind != "failing" {
+            request["repeats"] = json!(true);
+        }
+        assert_eq!(send(&store, request).unwrap(), json!({"accepted":true}));
         let items = pending(&store);
         assert_eq!(items.len(), 1);
         assert_eq!(
