@@ -8029,7 +8029,6 @@ pub(crate) mod tests {
     }
 
     use super::*;
-    use crate::projects_consumer::ProjectsResolveResult;
 
     /// A CAS fence supplied as an integer string is that integer; a fence that
     /// is present but not an integer refuses by name instead of reading as
