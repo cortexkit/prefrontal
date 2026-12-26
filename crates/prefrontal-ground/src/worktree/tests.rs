@@ -3869,6 +3869,7 @@ fn preservation_hydration_fixture(
         None,
         false,
         ExistingDependencies::MayReplace,
+        &mut Default::default(),
     );
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(hydrated.len(), paths.len());
