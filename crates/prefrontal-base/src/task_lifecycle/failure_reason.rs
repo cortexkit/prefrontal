@@ -85,8 +85,8 @@ pub(super) fn notice_reason(
             routing_blockers: blockers.to_owned(),
         };
     }
-    // A Broca worker's quota failure has no host banner; its stored error names
-    // the reset time and how to resume.
+    // OpenCode reports a used-up quota in one fixed sentence, which is reworded
+    // here. Other runners' stored error already names the reset time.
     let quota = last_error
         .filter(|_| terminal_reason == PROVIDER_QUOTA_EXHAUSTED)
         .and_then(parse_host_rate_limit_text)
