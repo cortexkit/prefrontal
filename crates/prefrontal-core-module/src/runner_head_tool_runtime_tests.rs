@@ -4711,6 +4711,8 @@ mod display_records {
         assert_eq!(reply["isError"], false, "{reply}");
         record(&mut rx, "board", "with-display", "success").await;
 
+        assert_eq!(binding_payload_reads_on_this_thread(), before);
+
         // A changed plan refuses the tool from the next call on.
         binding.plan["composition"]["providers"][1]["tools"] = json!([{"name":"work"}]);
         binding.plan_identity = "plan-without-board".into();
@@ -4719,6 +4721,8 @@ mod display_records {
             .store
             .mark_runner_head_adopted(&f.agent_id, "plan-without-board", 3)
             .unwrap();
+        // Recording a plan reads the binding, so count from here again.
+        let before = binding_payload_reads_on_this_thread();
         let (_, reply) = pinned_call(&mut module, route, "board", show, "withdrawn").await;
         assert_eq!(
             reply["errorCode"],

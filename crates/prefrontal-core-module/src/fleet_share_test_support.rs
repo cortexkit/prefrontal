@@ -18,6 +18,8 @@ pub(crate) struct TestFleet {
     pub(crate) hang_board_items: AtomicBool,
     pub(crate) board_item_calls: AtomicUsize,
     pub(crate) board_item_started: tokio::sync::Notify,
+    /// Runs once, while the next query is under way.
+    pub(crate) during_query: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl TestFleet {
@@ -28,6 +30,7 @@ impl TestFleet {
             hang_board_items: AtomicBool::new(false),
             board_item_calls: AtomicUsize::new(0),
             board_item_started: tokio::sync::Notify::new(),
+            during_query: Default::default(),
         })
     }
 
@@ -67,6 +70,10 @@ impl Route for TestFleet {
         params: Value,
     ) -> BoxFuture<'a, Result<Value, Unavailable>> {
         Box::pin(async move {
+            let change = self.during_query.lock().unwrap().take();
+            if let Some(change) = change {
+                change();
+            }
             if self.offline.load(Ordering::Relaxed) || fingerprint == UNREACHABLE {
                 return Err(Unavailable::Offline);
             }

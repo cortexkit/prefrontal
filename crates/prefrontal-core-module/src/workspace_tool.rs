@@ -67,11 +67,13 @@ pub(super) async fn handle_call(
     }
 }
 
-async fn execute(
+/// Whether the workspace head behind `route` may make this call now, and which
+/// head that is. An answer from before an await no longer counts after it.
+fn admit(
     state: &CoreState,
     route: &RouteContext,
     call: &ToolCallEnvelope,
-) -> Result<Value, subc_protocol::ErrorBody> {
+) -> Result<String, subc_protocol::ErrorBody> {
     let binding = route_runner_head(state, route)
         .map_err(|_| refusal("store_error"))?
         .ok_or_else(|| refusal("not_workspace_head"))?;
@@ -100,13 +102,21 @@ async fn execute(
     if !call.schema_pin.is_null() {
         call.check_owned_tool(runner_head_tools::catalog_tool(WORKSPACE))?;
     }
+    Ok(binding.agent_id)
+}
 
+async fn execute(
+    state: &CoreState,
+    route: &RouteContext,
+    call: &ToolCallEnvelope,
+) -> Result<Value, subc_protocol::ErrorBody> {
+    let head = admit(state, route, call)?;
     let input: Input =
         serde_json::from_value(call.arguments.clone()).map_err(|_| refusal("invalid_params"))?;
     let read = || {
         state
             .store
-            .workspace_read(&binding.agent_id, input.read(), now_ms() as i64)
+            .workspace_read(&head, input.read(), now_ms() as i64)
             .map_err(storage)?
             .map_err(|error| match error {
                 WorkspaceReadRefusal::NotWorkspaceHead => refusal("not_workspace_head"),
@@ -128,6 +138,8 @@ async fn execute(
                 .fleet_share
                 .workspace(box_id, agent, view)
                 .await;
+            // The caller can have lost its seat, runner or tool during the wait.
+            admit(state, route, call)?;
             if let WorkspaceSnapshot::Local(rows) = read()? {
                 return Ok(rows);
             }

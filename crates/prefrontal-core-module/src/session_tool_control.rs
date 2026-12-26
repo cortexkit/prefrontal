@@ -465,6 +465,9 @@ async fn stop_session(
         }
     };
     let key = key.unwrap();
+    // Wait for another stop before checking who may stop this session: its agent
+    // can move to another runner during that wait.
+    let _serial = state.tool_control.stops.lock().await;
     // The current binding proves which runner owns the native session. A scope
     // owner or another runner cannot borrow that authority by naming its pair.
     match route_runner_head(state, route) {
@@ -477,7 +480,6 @@ async fn stop_session(
             )
         }
     }
-    let _serial = state.tool_control.stops.lock().await;
     match state.store.tool_stop_session_receipt(
         &key.principal,
         &key.harness,

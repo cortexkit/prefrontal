@@ -7,9 +7,12 @@ const PROJECT: &str = "project-workspace-peer";
 const WORKSPACE_ID: &str = "workspace-test";
 
 fn claim(f: &Fixture, agent_id: &str, status: &str, epoch: i64) {
-    f.state.store.set_entorhinal_residence_current(true);
-    f.state
-        .store
+    record_claim(&f.state.store, agent_id, status, epoch);
+}
+
+fn record_claim(store: &SharedStore, agent_id: &str, status: &str, epoch: i64) {
+    store.set_entorhinal_residence_current(true);
+    store
         .record_entorhinal_residence(
             &prefrontal_core_store::entorhinal_residence::EntorhinalResidence {
                 agent_id: agent_id.into(),
@@ -138,6 +141,91 @@ async fn fleet_share_workspace_reads_all_three_views_from_the_holder() {
     )
     .await;
     assert_eq!(reply["errorCode"], "target_outside_workspace", "{reply}");
+    module.shutdown().await;
+}
+
+/// The other computer can take seconds to answer. A caller that loses the tool
+/// or its session meanwhile gets no rows: neither that computer's, nor local
+/// ones when the target came home during the wait.
+#[tokio::test]
+async fn workspace_refuses_a_caller_that_lost_its_permission_while_the_holder_answered() {
+    let holder = Fixture::new(&[]).await;
+    assign_workspace_head(&holder);
+    seed_target(&holder);
+    claim(&holder, HEAD, "held_here", 1);
+    let fleet = TestFleet::new(Some(holder.state.store.clone()));
+    let origin = Fixture::with_manager(&["workspace"], |manager| {
+        manager.fleet_share = fleet.client()
+    })
+    .await;
+    assign_workspace_head(&origin);
+    seed_target(&origin);
+    let granted = origin
+        .state
+        .store
+        .runner_head_binding(&origin.agent_id)
+        .unwrap()
+        .unwrap();
+    let mut withdrawn = granted.clone();
+    withdrawn.plan["composition"]["providers"][1]["tools"] = json!([{"name":"work"}]);
+    withdrawn.plan_identity = "plan-without-workspace".into();
+    let mut module = ModuleHarness::start(|_| origin.handler.clone(), std::iter::empty()).await;
+    let handle = origin.bind(&mut module, RUNNER, 976).await;
+
+    let mut epoch = 0;
+    for (action, loses_runner, comes_home, code) in [
+        (
+            "work",
+            false,
+            false,
+            prefrontal_core_module::carrier_ops::NOT_PERMITTED,
+        ),
+        (
+            "work",
+            false,
+            true,
+            prefrontal_core_module::carrier_ops::NOT_PERMITTED,
+        ),
+        ("asks", true, false, "not_workspace_head"),
+    ] {
+        origin
+            .state
+            .store
+            .record_runner_head_plan(&granted, 3)
+            .unwrap();
+        epoch += 1;
+        claim(&origin, HEAD, "held_elsewhere", epoch);
+        let args = json!({"action":action,"agent_id":HEAD});
+        let (_, reply) = call(&mut module, handle, "workspace", args.clone()).await;
+        assert_eq!(reply["isError"], false, "{reply}");
+
+        epoch += 1;
+        let (store, agent) = (origin.state.store.clone(), origin.agent_id.clone());
+        let withdrawn = withdrawn.clone();
+        *fleet.during_query.lock().unwrap() = Some(Box::new(move || {
+            if loses_runner {
+                store
+                    .with_board_write_for_test(|conn| {
+                        conn.execute(
+                            "UPDATE runner_head_binding SET runner_module='broca' WHERE agent_id=?1",
+                            [&agent],
+                        )
+                    })
+                    .unwrap();
+            } else {
+                store.record_runner_head_plan(&withdrawn, 4).unwrap();
+            }
+            if comes_home {
+                record_claim(&store, HEAD, "held_here", epoch);
+            }
+        }));
+        let (_, reply) = call(&mut module, handle, "workspace", args).await;
+        assert!(fleet.during_query.lock().unwrap().is_none());
+        assert_eq!(reply["errorCode"], code, "{action} {comes_home}: {reply}");
+        for rows in ["items", "waiting", "asks"] {
+            assert!(reply["structuredContent"].get(rows).is_none(), "{reply}");
+        }
+    }
     module.shutdown().await;
 }
 

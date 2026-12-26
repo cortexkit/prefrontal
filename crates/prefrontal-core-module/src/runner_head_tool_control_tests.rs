@@ -670,6 +670,51 @@ async fn stop_session_refuses_every_principal_except_the_binding_runner() {
     module.shutdown().await;
 }
 
+/// A stop that waited for another one is judged by who hosts the session when
+/// its turn comes, not by who hosted it when it arrived.
+#[tokio::test]
+async fn stop_session_refuses_a_runner_that_lost_the_session_while_waiting_its_turn() {
+    let f = Fixture::new(&[]).await;
+    seed_sidekick_item(
+        &f.state.store,
+        "must-not-stop",
+        "ses_caller",
+        now_ms() as i64,
+    );
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let handle = bind(&f, &mut module, RUNNER, 990, true).await;
+    let route = route_context(&f, handle);
+    let call: ToolCallEnvelope = serde_json::from_value(
+        serde_json::to_value(StopSessionArguments::new("late-stop").into_request()).unwrap(),
+    )
+    .unwrap();
+
+    let other_stop = f.state.tool_control.stops.lock().await;
+    let stop = session_tool_control::serve(&f.state, &route, &call);
+    tokio::pin!(stop);
+    assert!(futures_util::poll!(&mut stop).is_pending());
+    f.state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE runner_head_binding SET runner_module='broca' WHERE agent_id=?1",
+                [&f.agent_id],
+            )
+        })
+        .unwrap();
+    drop(other_stop);
+
+    let HandlerOutcome::Error { code, .. } = stop.await else {
+        panic!("the former runner's stop must be refused");
+    };
+    assert_eq!(code, "stop_session_not_permitted");
+    assert_eq!(
+        owned_sidekick_item(&f.state.store, "must-not-stop", "ses_caller").state,
+        ItemState::Open
+    );
+    module.shutdown().await;
+}
+
 fn restarted(f: Fixture) -> Fixture {
     let root = f.head.route_origin_path.clone();
     let head = f.head.clone();

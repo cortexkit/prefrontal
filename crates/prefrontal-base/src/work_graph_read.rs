@@ -1904,7 +1904,11 @@ mod tests {
         let inline = build();
         assert_eq!(node(&inline, "execution:x_wg_s2b")["pausedTotalMs"], 10_000);
 
-        move_batch(&conn, 64, 16 * 1024 * 1024).unwrap();
+        {
+            // Only a task that has been quiet for ten minutes is archived.
+            let _clock = prefrontal_core_store::InjectedClock::set(fx::T + 700_000);
+            move_batch(&conn, 64, 16 * 1024 * 1024).unwrap();
+        }
         let before = blob_reads_on_this_thread();
         store.get_task("bg_wg_s2b").unwrap().unwrap();
         assert_eq!(blob_reads_on_this_thread() - before, 3);

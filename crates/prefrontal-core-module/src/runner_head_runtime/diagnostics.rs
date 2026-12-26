@@ -143,7 +143,7 @@ mod tests {
             ))
             .unwrap();
         // Recorded out of order: the answer is ordered by agent id. The third
-        // head was never adopted, and the last one's runner keeps no history here.
+        // head was never adopted, and diagnostics doesn't scan the last one's runner.
         for (agent, runner, adopted) in [
             ("head-b", "thalamus-pi", true),
             ("head-a", "thalamus-harness", true),

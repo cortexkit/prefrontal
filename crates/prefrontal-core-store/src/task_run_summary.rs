@@ -28,13 +28,15 @@ const SUMMARY_KEYS: [&str; 3] = ["active_run_id", "latest_run_id", "ended_run"];
 /// megabytes. The run text itself is selected only for a live task without an
 /// overlay, and [`summary_run`] then checks that it is an object. Only an open
 /// task counts as archived: a finished task's work state never reads its run,
-/// so there is nothing to restore for it.
+/// so there is nothing to restore for it. Archiving a run leaves a small
+/// projection in its column, which isn't the run and doesn't count as one.
 const TASK_RUN_SUMMARY_SQL: &str = "SELECT t.background_task_id, t.session_id,
     t.parent_session_id, t.substrate, t.model_json, t.task_state, t.status_snapshot,
     t.finalized_at, t.started_at, t.time_created, t.progress_json,
     t.finalized_at IS NULL AND (t.substrate_run_archive_sha256 IS NOT NULL
         OR t.substrate_run_scan_json IS NOT NULL),
-    typeof(t.substrate_run_json) = 'text',
+    typeof(t.substrate_run_json) = 'text' AND t.substrate_run_archive_sha256 IS NULL
+        AND t.substrate_run_scan_json IS NULL,
     CASE WHEN json_valid(h.run_observation_json) AND json_type(h.run_observation_json)='object'
         THEN h.run_observation_json END,
     CASE WHEN t.finalized_at IS NULL AND NOT COALESCE(json_valid(h.run_observation_json)
