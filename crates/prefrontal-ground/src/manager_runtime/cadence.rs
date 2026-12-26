@@ -183,7 +183,7 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
         if ready.is_empty() {
             return;
         }
-        if user_actively_present(PRESENCE_HOLD_SECONDS).await {
+        if self.person_is_at_a_computer(now).await {
             return;
         }
 

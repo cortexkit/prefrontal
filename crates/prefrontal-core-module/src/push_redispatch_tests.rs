@@ -698,6 +698,16 @@ async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
     deliver(&rig, &ask, 1_000).await;
     assert_eq!(rig.transport.take().len(), 1);
 
+    // Where the system doesn't say when the keyboard was used last, as on Linux and
+    // Windows, Alfonso's report of a person at a computer keeps the question open.
+    std::env::set_var("ALFONSO_CORE_TEST_IDLE_SECONDS", "unknown");
+    set_presence(&rig, cortexkit_presence::Where::Computer);
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    assert!(rig.transport.take().is_empty());
+    let waiting = prefrontal_core::ask::store::AskStore::get(store.as_ref(), ASK_ID);
+    assert_eq!(waiting.unwrap().unwrap().auto_proceeded_at, None);
+
+    set_presence(&rig, cortexkit_presence::Where::Away);
     rig.manager.proceed_elapsed_user_asks(61_002).await;
     let sent = rig.transport.take();
     let kinds: Vec<_> = sent.iter().map(|submission| submission.kind).collect();

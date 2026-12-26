@@ -3,6 +3,9 @@
 
 use super::ManagerRuntime;
 
+/// How long keyboard and mouse may rest before the person counts as away.
+const PRESENCE_HOLD_SECONDS: f64 = 90.0;
+
 impl ManagerRuntime {
     /// One-minute load in load-average units. An unknown reading counts as
     /// loaded, so the pool skips audits and refill on that tick.
@@ -16,6 +19,19 @@ impl ManagerRuntime {
             .unwrap_or(f64::INFINITY);
         #[cfg(unix)]
         unix_load_1m()
+    }
+
+    /// Whether the person is at a computer, so that a question whose time is up can still
+    /// get an answer. macOS says how long keyboard and mouse have rested. Elsewhere only
+    /// Alfonso knows, so there it counts while Alfonso reports somebody at a computer.
+    pub(crate) async fn person_is_at_a_computer(&self, now: i64) -> bool {
+        match read_local_idle_seconds().await {
+            Some(idle) => idle < PRESENCE_HOLD_SECONDS,
+            None => {
+                self.status_line_holder().presence.summary(now).location
+                    == cortexkit_presence::Where::Computer
+            }
+        }
     }
 }
 
@@ -42,7 +58,7 @@ fn unix_load_1m() -> f64 {
     f64::INFINITY
 }
 
-pub(super) async fn read_local_idle_seconds() -> Option<f64> {
+async fn read_local_idle_seconds() -> Option<f64> {
     #[cfg(any(test, feature = "test-support"))]
     if let Ok(raw) = std::env::var("ALFONSO_CORE_TEST_IDLE_SECONDS") {
         return raw.parse::<f64>().ok();

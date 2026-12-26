@@ -65,14 +65,14 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 
 - Copy-on-write clones are used on file systems that support them, such as Btrfs and XFS; elsewhere files are copied.
 - The shared compile limit and stall evidence work as on macOS.
-- There is no idle check, so an ask whose waiting time runs out goes ahead as its autonomy setting allows.
+- When an ask's waiting time runs out, the agent keeps waiting while Alfonso reports that you are at a computer. Prefrontal doesn't read the idle time itself, so with Alfonso closed the ask goes ahead as its autonomy setting allows.
 
 **Windows**
 
 - Untracked inputs are always copied in full; there are no copy-on-write clones.
 - The shared compile limit is kept by a native launcher. Its slot files need the `LOCALAPPDATA` variable.
 - Prefrontal can't read the details of worker processes, so stall notices carry less evidence.
-- There is no idle check, as on Linux.
+- Whether you are at the computer when an ask's waiting time runs out comes from Alfonso, as on Linux.
 
 **Shared rooms across computers.** Rooms can be shared by your agents on several computers, with each computer keeping its own copy in order. Sharing is switched off by default in this release, so each computer's rooms are its own. Boards are never shared: each agent's board stays on the computer the agent runs on and moves with it.
 

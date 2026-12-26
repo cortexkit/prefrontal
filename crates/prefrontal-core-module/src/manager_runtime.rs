@@ -461,9 +461,6 @@ const RECOVERY_OWNER_WAKE_FLOOR_MS: u64 = 250;
 /// Durable no-dark timestamps feed a 30-second sweep with minute-scale thresholds; persisting
 /// streaming deltas more often only amplifies writes on the shared SQLite connection.
 
-/// Hold a veto-window proceed while the local user has typed or moved the mouse recently.
-const PRESENCE_HOLD_SECONDS: f64 = 90.0;
-
 #[derive(Debug, Clone, Copy)]
 struct RecoveryPhaseTiming {
     name: &'static str,
@@ -7715,13 +7712,6 @@ fn build_board_lane_session_index(
 }
 
 use crate::core_config::global_config_path as global_prefrontal_config_path;
-
-async fn user_actively_present(threshold_seconds: f64) -> bool {
-    match host_probes::read_local_idle_seconds().await {
-        Some(idle) => idle < threshold_seconds,
-        None => false,
-    }
-}
 
 fn athena_consult_not_found(message: &str) -> bool {
     let message = message.to_ascii_lowercase();
