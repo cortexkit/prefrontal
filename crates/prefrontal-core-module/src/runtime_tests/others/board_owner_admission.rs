@@ -114,7 +114,7 @@ async fn marked_board_routes_bind_owner_authority_to_the_actual_head() {
     let phone = bind(
         &handler,
         13,
-        "fed-phone:baa6a4f7006ef70e",
+        "fed-phone:00f1e2d3c4b5a697",
         "ckios-install",
         Principal::Reserved {
             module_id: "callosum".into(),

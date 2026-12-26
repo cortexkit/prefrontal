@@ -2999,7 +2999,7 @@ async fn scoped_head_ask_reads_and_lists_are_limited_to_its_verified_session() {
                     RouteTarget::ManagementSurface {
                         module_id: prefrontal_core::MODULE_ID.into(),
                     },
-                    subc_protocol::BindIdentity::new("fed-phone:baa6a4f7006ef70e", "ckios-install"),
+                    subc_protocol::BindIdentity::new("fed-phone:00f1e2d3c4b5a697", "ckios-install"),
                 )
                 .with_principal(subc_protocol::Principal::Reserved {
                     module_id: "callosum".into(),

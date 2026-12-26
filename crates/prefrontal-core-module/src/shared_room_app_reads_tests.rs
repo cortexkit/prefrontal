@@ -469,7 +469,7 @@ pub(crate) async fn room_dismiss_rejected_samples(on_desktop: bool) -> Vec<(&'st
         (
             writer.phone(1).await,
             bind_desktop(&mut observer.module, 2, Principal::Direct).await,
-            json!({"principal":"reserved:callosum","harness":"fed-phone:baa6a4f7006ef70e","session":"ckios-install","scope":null}),
+            json!({"principal":"reserved:callosum","harness":"fed-phone:00f1e2d3c4b5a697","session":"ckios-install","scope":null}),
         )
     };
 

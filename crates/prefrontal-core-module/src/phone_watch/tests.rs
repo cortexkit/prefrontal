@@ -115,7 +115,7 @@ impl Rig {
     async fn phone(&mut self, channel: u16) -> RouteHandle {
         self.bind(
             channel,
-            "fed-phone:baa6a4f7006ef70e",
+            "fed-phone:00f1e2d3c4b5a697",
             "ckios-install",
             Principal::Reserved {
                 module_id: "callosum".into(),
@@ -133,7 +133,7 @@ impl Rig {
     async fn spoofed_phone(&mut self, channel: u16) -> RouteHandle {
         self.bind(
             channel,
-            "fed-phone:baa6a4f7006ef70e",
+            "fed-phone:00f1e2d3c4b5a697",
             "ckios-install",
             Principal::Direct,
             None,

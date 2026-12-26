@@ -1643,7 +1643,7 @@ async fn capture_route_refusals(samples: &mut Samples) {
     for (channel, identity, principal) in [
         (
             210,
-            BindIdentity::new("fed-phone:baa6a4f7006ef70e", "ckios-install"),
+            BindIdentity::new("fed-phone:00f1e2d3c4b5a697", "ckios-install"),
             Principal::Reserved {
                 module_id: "callosum".into(),
             },

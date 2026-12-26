@@ -124,7 +124,7 @@ impl Rig {
                     RouteTarget::ManagementSurface {
                         module_id: PREFRONTAL_MODULE_ID.into(),
                     },
-                    BindIdentity::new("fed-phone:baa6a4f7006ef70e", "ckios-install"),
+                    BindIdentity::new("fed-phone:00f1e2d3c4b5a697", "ckios-install"),
                 )
                 .with_principal(Principal::Reserved {
                     module_id: "callosum".into(),

@@ -340,7 +340,7 @@ async fn capture(change: Change, schedule: Schedule) -> (Value, Vec<Value>, Valu
                 RouteTarget::ManagementSurface {
                     module_id: prefrontal_core::MODULE_ID.into(),
                 },
-                BindIdentity::new("fed-phone:baa6a4f7006ef70e", "ckios-install"),
+                BindIdentity::new("fed-phone:00f1e2d3c4b5a697", "ckios-install"),
             )
             .with_principal(Principal::Reserved {
                 module_id: "callosum".into(),
