@@ -41,7 +41,7 @@ fn artifact_refusal(code: &str, artifact: &str, message: impl Into<String>) -> E
 
 /// The owner's live session as the path form would name it: its residence's
 /// harness and session, resolved back to the same agent.
-fn owner_session(
+pub(super) fn owner_session(
     store: &AlfonsoCoreStore,
     agent_id: &str,
 ) -> Result<Option<(String, String, Session)>, ErrorBody> {

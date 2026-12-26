@@ -43,6 +43,8 @@ Answered, dismissed and expired asks remain readable and bundleable.
 
 The publisher and network come from the asking session's records, using the
 same plan/network classification and sealed artifact storage as the path form.
+After a head's chat moves to another session, its own questions use the head's
+current session instead of the one that filed them.
 The phone can present Page first and Source second without treating the original
 attachment as a directory or granting it any new file or network authority.
 

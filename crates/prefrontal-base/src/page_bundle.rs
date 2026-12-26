@@ -1118,6 +1118,24 @@ fn ask_parts(store: &AlfonsoCoreStore, ask_id: &str) -> Result<Vec<AskPart>, Err
     Ok(parts)
 }
 
+/// The harness and session of the head whose own question this is, as they are
+/// now. A head keeps its questions when its chat moves to another harness or
+/// session, and the session that filed them then has no live agent. `None` for
+/// a worker's ask, for one whose agent is unclear, and for a head that has no
+/// live session; those are looked up through the asking session alone.
+fn ask_head_session(
+    store: &AlfonsoCoreStore,
+    ask_id: &str,
+) -> Result<Option<(String, String, Session)>, ErrorBody> {
+    match store
+        .head_of_user_ask(ask_id)
+        .map_err(|error| store_error(error.to_string()))?
+    {
+        Some(agent) => artifact_form::owner_session(store, &agent),
+        None => Ok(None),
+    }
+}
+
 /// The asking session as core's own records know it. The bundle belongs to the
 /// same agent the path form seals for: the head that owns the asker.
 fn ask_session(store: &AlfonsoCoreStore, asker_session: &str) -> Result<Session, ErrorBody> {
@@ -1401,7 +1419,10 @@ fn build_ask(
             ask.recipient_kind != prefrontal_core::ask::types::AskRecipientKind::Supervisor
         })
         .ok_or_else(|| ask_refusal("ask_not_found", ask_id, "core has no such ask"))?;
-    let session = ask_session(store, &ask.asker_session_id)?;
+    let (head_address, session) = match ask_head_session(store, ask_id)? {
+        Some((harness, address, session)) => (Some((harness, address)), session),
+        None => (None, ask_session(store, &ask.asker_session_id)?),
+    };
     let parts = ask_parts(store, ask_id)?;
     let entry = parts
         .iter()
@@ -1532,15 +1553,22 @@ fn build_ask(
             sibling,
         ));
     }
+    let (harness, page_session) = match head_address {
+        Some(address) => address,
+        None => (
+            ask_harness(store, &ask.asker_session_id)?
+                .unwrap_or("broca")
+                .to_string(),
+            ask.asker_session_id.clone(),
+        ),
+    };
     let page = Page {
         entry: entry_path,
         files,
         omitted,
         agent_id: session.agent_id,
-        harness: ask_harness(store, &ask.asker_session_id)?
-            .unwrap_or("broca")
-            .to_string(),
-        session: ask.asker_session_id.clone(),
+        harness,
+        session: page_session,
         plan: session.plan,
     };
     let key = EntryKey {

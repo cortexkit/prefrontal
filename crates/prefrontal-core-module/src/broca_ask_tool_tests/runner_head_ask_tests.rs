@@ -6,6 +6,7 @@ mod supervisor_ask_tests;
 #[tokio::test]
 async fn runner_head_keeps_own_ask_across_harness_switch() {
     use crate::runner_head_tool_runtime::execute;
+    use prefrontal_core_module::artifacts_v2::{self, ArtifactCaller};
     use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
     use subc_protocol::Principal;
 
@@ -45,12 +46,38 @@ async fn runner_head_keeps_own_ask_across_harness_switch() {
     };
     let old = route_for(HEAD, "opencode", OLD);
     let at = now_ms() as i64;
+    let drafts = prefrontal_core_store::ScratchDir::new("ask-file-after-switch");
     for id in ["ask-stored", "ask-legacy"] {
         let mut params = json!({"requestID":id, "recipientKind":"user", "askerSessionID":OLD, "question":"Which brand should we shortlist?", "askedAt":at});
         stamp_plain_ask_head(&mut params, Some(&old), &state).await;
         let filed = dispatch::dispatch("ask.record", params, &state.store, None).unwrap();
         assert_eq!(filed["request"]["askerAgentID"], HEAD, "{filed}");
         dispatch::dispatch("ask.request_clarification", json!({"requestID":id, "requestText":"Which market is this for?", "callerOperatorAuthenticated":true}), &state.store, None).unwrap();
+        let draft = drafts.join(format!("{id}.md"));
+        std::fs::write(&draft, b"First draft").unwrap();
+        let artifact = artifacts_v2::create_from_read_path(
+            json!({"kind":"file", "title":"Shortlist", "mime":"text/markdown", "bytes_b64":"Rmlyc3QgZHJhZnQ="}),
+            &state.store,
+            &ArtifactCaller {
+                agent_id: HEAD.into(),
+                project_id: Some("pj-test".into()),
+            },
+            &draft,
+        )
+        .unwrap();
+        state
+            .store
+            .append_ask_context_with_associations(
+                id,
+                "The shortlist is attached.",
+                &[],
+                &[prefrontal_core_store::ArtifactAssociation::Existing(
+                    artifact["artifact_id"].as_str().unwrap().into(),
+                )],
+                prefrontal_core_store::ASK_ATTACHMENTS_MAX_BYTES,
+                at,
+            )
+            .unwrap();
     }
     db.execute(
         "UPDATE ask_requests SET asker_agent_id=NULL WHERE request_id='ask-legacy'",
@@ -142,6 +169,13 @@ async fn runner_head_keeps_own_ask_across_harness_switch() {
     for id in ["ask-stored", "ask-legacy"] {
         let append = json!({"action":"append", "id":id, "text":"We only need names for Canada."});
         let read = json!({"action":"read", "id":id, "entries":"all"});
+        let draft = drafts.join(format!("{id}.md"));
+        let attached = || {
+            let pointers = state.store.ask_artifact_pointers(id).unwrap();
+            assert_eq!(pointers.len(), 1);
+            artifacts_v2::read_core_file(&state.store, &pointers[0].artifact_id).unwrap()
+        };
+        std::fs::write(&draft, b"Second draft").unwrap();
         assert_eq!(
             execute(&state, &foreign, "ask", &append, at)
                 .await
@@ -157,7 +191,13 @@ async fn runner_head_keeps_own_ask_across_harness_switch() {
             "not_found"
         );
 
+        assert_eq!(attached(), b"First draft");
         execute(&state, &new, "ask", &append, at).await.unwrap();
+        assert_eq!(
+            attached(),
+            b"Second draft",
+            "a write from the head's new session must attach the file's current version"
+        );
         let reply = execute(&state, &new, "ask", &read, at).await.unwrap();
         assert!(
             reply.text.contains("Which market is this for?"),
@@ -170,6 +210,7 @@ async fn runner_head_keeps_own_ask_across_harness_switch() {
             reply.text
         );
         let update = json!({"action":"update", "id":id, "question":"Which name should we shortlist for Canada?"});
+        std::fs::write(&draft, b"Third draft").unwrap();
         let foreign_update = execute(&state, &foreign, "ask", &update, at).await.unwrap();
         assert!(
             foreign_update.error_code().is_some(),
@@ -180,7 +221,18 @@ async fn runner_head_keeps_own_ask_across_harness_switch() {
             state.store.get(id).unwrap().unwrap().question,
             "Which brand should we shortlist?"
         );
+        assert_eq!(attached(), b"Second draft");
         execute(&state, &new, "ask", &update, at).await.unwrap();
+        assert_eq!(attached(), b"Third draft");
+        let shown = state
+            .store
+            .ask_wire_projection(&state.store.get(id).unwrap().unwrap())
+            .unwrap();
+        assert_eq!(
+            shown["attachments"][0]["earlier"].as_array().unwrap().len(),
+            2,
+            "the earlier versions stay in the history: {shown}"
+        );
         let dismiss = json!({"action":"dismiss", "id":id});
         let foreign_dismiss = execute(&state, &foreign, "ask", &dismiss, at)
             .await

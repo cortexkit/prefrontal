@@ -13,6 +13,7 @@ const PHONE_SESSION: &str = "ses_artifact_reader_phone";
 const PHONE_AGENT_ID: &str = "agent_0000000000000001";
 const PHONE_PROJECT_ID: &str = "phone-reader-project";
 const OTHER_PROJECT_ID: &str = "another-project";
+const OTHER_AGENT_ID: &str = "agent_0000000000000002";
 const PHONE_HARNESS: &str = "fed-phone:artifact-reader-fixture";
 const FIXED_CREATED_AT: i64 = 1_700_000_000_000;
 const PAGE_BYTES: usize = 32 * 1024;
@@ -266,7 +267,7 @@ fn create_foreign_project_artifact(store: &SharedStore, database: &Path) {
         }),
         store.as_ref(),
         &prefrontal_core_module::artifacts_v2::ArtifactCaller {
-            agent_id: PHONE_AGENT_ID.to_string(),
+            agent_id: OTHER_AGENT_ID.to_string(),
             project_id: Some(OTHER_PROJECT_ID.to_string()),
         },
     )

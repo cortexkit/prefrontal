@@ -15,6 +15,33 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| head_owns_user_ask_in(conn, id, caller_head_agent))
             .map_err(err)
     }
+
+    /// The head whose own user ask this is, by the rule of `head_owns_user_ask`.
+    /// `None` for a worker's ask, and when the records don't name one agent.
+    pub fn head_of_user_ask(&self, id: &str) -> Result<Option<String>, AskStoreError> {
+        self.with_read(|conn| head_of_user_ask_in(conn, id))
+            .map_err(err)
+    }
+}
+
+fn head_of_user_ask_in(conn: &Connection, id: &str) -> rusqlite::Result<Option<String>> {
+    let filed: Option<(String, Option<String>)> = conn
+        .prepare_cached(
+            "SELECT asker_session_id, asker_agent_id FROM ask_requests WHERE request_id=?1",
+        )?
+        .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()?;
+    let Some((session, stored)) = filed else {
+        return Ok(None);
+    };
+    let agent = match stored {
+        Some(agent) => Some(agent),
+        None => session_agent(conn, session_names(&session))?,
+    };
+    Ok(match agent {
+        Some(agent) if head_owns_user_ask_in(conn, id, Some(&agent))? => Some(agent),
+        _ => None,
+    })
 }
 
 pub(crate) fn head_owns_user_ask_in(
@@ -97,8 +124,7 @@ pub(super) fn head_owns_session_asks(
     if stored_agent.is_some_and(|stored| stored != agent) {
         return Ok(false);
     }
-    // Some rows store the session with an `alfonso:` prefix.
-    let names = [session, session.strip_prefix("alfonso:").unwrap_or(session)];
+    let names = session_names(session);
     if !conn
         .prepare_cached(HEAD_SESSION_SQL)?
         .query_row(names, |row| row.get::<_, bool>(0))?
@@ -108,11 +134,19 @@ pub(super) fn head_owns_session_asks(
     if stored_agent.is_some() {
         return Ok(true);
     }
+    Ok(session_agent(conn, names)?.as_deref() == Some(agent))
+}
+
+/// Some rows store the session with an `alfonso:` prefix.
+fn session_names(session: &str) -> [&str; 2] {
+    [session, session.strip_prefix("alfonso:").unwrap_or(session)]
+}
+
+/// The one agent that every record of the session names.
+fn session_agent(conn: &Connection, names: [&str; 2]) -> rusqlite::Result<Option<String>> {
     // The session is bound as a parameter, so SQLite looks it up in every part of
     // the view. Joined to another table's column, it would read the whole view.
-    let bound: Option<String> = conn
-        .prepare_cached(SESSION_AGENT_SQL)?
+    conn.prepare_cached(SESSION_AGENT_SQL)?
         .query_row(names, |row| row.get(0))
-        .optional()?;
-    Ok(bound.as_deref() == Some(agent))
+        .optional()
 }

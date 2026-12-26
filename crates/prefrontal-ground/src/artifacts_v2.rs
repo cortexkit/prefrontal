@@ -1034,7 +1034,7 @@ fn seal(
     validate_id(&request.artifact_id)?;
     let lock = artifact_lock(&request.artifact_id);
     let _guard = lock.lock().expect("artifact stream lock poisoned");
-    let record = authorized_artifact(store, &request.artifact_id, caller)?;
+    let record = authorize_record(stored_artifact(store, &request.artifact_id)?, caller)?;
     if record.kind != ArtifactKind::File {
         return Err(not_byte_backed(&record.artifact_id));
     }
@@ -1408,12 +1408,28 @@ pub fn cache_ask_attachment_sha256(
     Ok(())
 }
 
+/// The artifact, if `caller` may read it. An agent may always read what it
+/// made itself: its project gets a new id when this computer joins an account
+/// that already knows the project, and stored artifacts keep the old id. Any
+/// other reader, and anyone who writes, must have the project id stored with
+/// the artifact; `authorize_artifact_owner` checks that.
 pub fn authorized_artifact(
     store: &AlfonsoCoreStore,
     artifact_id: &str,
     caller: &ArtifactCaller,
 ) -> Result<ArtifactRecord, ArtifactOpError> {
-    let record = store
+    let record = stored_artifact(store, artifact_id)?;
+    if record.owner_agent_id == caller.agent_id {
+        return Ok(record);
+    }
+    authorize_record(record, caller)
+}
+
+fn stored_artifact(
+    store: &AlfonsoCoreStore,
+    artifact_id: &str,
+) -> Result<ArtifactRecord, ArtifactOpError> {
+    store
         .artifact(artifact_id)
         .map_err(ArtifactOpError::store)?
         .ok_or_else(|| {
@@ -1421,8 +1437,7 @@ pub fn authorized_artifact(
                 "artifact_unknown",
                 format!("artifact {artifact_id} failed the existence check"),
             )
-        })?;
-    authorize_record(record, caller)
+        })
 }
 
 fn authorized_artifact_write(
@@ -1430,7 +1445,8 @@ fn authorized_artifact_write(
     artifact_id: &str,
     caller: &ArtifactCaller,
 ) -> Result<ArtifactRecord, ArtifactOpError> {
-    let record = authorized_artifact(store, artifact_id, caller);
+    let record =
+        stored_artifact(store, artifact_id).and_then(|record| authorize_record(record, caller));
     let owned_removed_upload = record
         .as_ref()
         .is_err_and(|err| err.code == "artifact_unknown")
@@ -2768,6 +2784,48 @@ mod tests {
         assert_eq!(error.code, "artifact_foreign_project");
         assert!(error.message.contains("project-a"));
         assert!(error.message.contains("project-b"));
+    }
+
+    #[test]
+    fn an_agent_reads_its_own_artifact_after_its_project_id_changed_but_cannot_write_it() {
+        let (store, root) = rig("own-old-project");
+        let before = caller("agent-a", Some("project-old"));
+        let after = caller("agent-a", Some("project-new"));
+        let id = create_stream(&store, &root, &before, None);
+        append_bytes(&store, &root, &before, &id, 0, b"mine").unwrap();
+        let read = |reader: &ArtifactCaller| {
+            dispatch_at(
+                OP_READ,
+                json!({"artifact_id": id, "offset": 0}),
+                &store,
+                reader,
+                &root,
+                Some(200_000),
+            )
+        };
+        for reader in [&after, &caller("agent-a", None)] {
+            let reply = read(reader).unwrap();
+            assert_eq!(
+                reply["content_b64"],
+                base64::engine::general_purpose::STANDARD.encode(b"mine")
+            );
+        }
+        let another = read(&caller("agent-b", Some("project-new"))).unwrap_err();
+        assert_eq!(another.code, "artifact_foreign_project");
+
+        let appended =
+            append_bytes(&store, &root, &after, &id, ATTACHMENT_CHUNK_BYTES, b"more").unwrap_err();
+        assert_eq!(appended.code, "artifact_foreign_project");
+        let sealed = dispatch_at(
+            OP_SEAL,
+            json!({"artifact_id": id}),
+            &store,
+            &after,
+            &root,
+            Some(200_000),
+        )
+        .unwrap_err();
+        assert_eq!(sealed.code, "artifact_foreign_project");
     }
 
     #[test]

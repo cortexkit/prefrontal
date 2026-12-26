@@ -471,6 +471,42 @@ async fn successful_import_retry_retires_the_try_again_notice() {
 }
 
 #[tokio::test]
+async fn a_committed_retry_answers_with_its_row_even_when_the_run_cannot_be_read_afterwards() {
+    let f = Fixture::new();
+    let mut params = f.params();
+    params["projects"][0]["head"]["name"] = json!("Taken");
+    let id = text(&f.start(params).await.unwrap(), "importId");
+    f.driver(false).run(&id).await.unwrap();
+    let row_id = f.head_id(&id);
+    // The driver is woken right after the commit, so breaking the stored run
+    // here fails every read of it that follows the retry.
+    let kick = || {
+        f.store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE import_run SET frozen_projects_json='unreadable' WHERE import_id=?1",
+                    [&id],
+                )
+            })
+            .unwrap();
+    };
+    let ops = Ops {
+        kick: &kick,
+        ..f.ops()
+    };
+    let reply = ops
+        .retry(json!({"importId": id, "rowId": row_id, "name": "Ada"}))
+        .unwrap();
+    assert_eq!(reply["row"]["rowId"], row_id);
+    assert_eq!(reply["row"]["state"], "pending");
+    assert_eq!(reply["row"]["name"], "Ada");
+    assert_eq!(
+        ops.status(json!({"importId": id})).unwrap_err().0,
+        "store_unavailable"
+    );
+}
+
+#[tokio::test]
 async fn code_history_owner_refusal_stores_message_and_keeps_attempt() {
     let f = Fixture::new();
     let owner = Arc::new(RefuseOnce::new(OwnerCall::CodeHistory, "invalid_params"));

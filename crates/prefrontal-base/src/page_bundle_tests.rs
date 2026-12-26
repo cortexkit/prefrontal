@@ -638,8 +638,8 @@ fn ask_request(ask: &str, artifact: &str) -> Value {
 #[tokio::test]
 async fn an_ask_from_a_head_on_the_opencode2_runner_bundles() {
     let rig = Rig::new("page-bundle-ask-opencode2");
-    rig.head("head-moved", "opencode2", "ses-moved");
-    let ask = rig.ask("ses-moved", &[("styles.html", "text/html", REPORT)], &[]);
+    rig.head("head-moved", "opencode2", "ses_moved");
+    let ask = rig.ask("ses_moved", &[("styles.html", "text/html", REPORT)], &[]);
     let reply = rig
         .bundle(&page(), ask_request(&ask, "0"), NOW)
         .await
@@ -648,8 +648,59 @@ async fn an_ask_from_a_head_on_the_opencode2_runner_bundles() {
     assert_eq!(manifest["agent"], "head-moved");
     assert_eq!(
         manifest["session"],
-        json!({"harness": "opencode2", "session": "ses-moved"})
+        json!({"harness": "opencode2", "session": "ses_moved"})
     );
+}
+
+/// Moving a head's chat to another harness gives it a new session, and the session that filed
+/// its open ask then has no agent. The page is found through the agent the ask was filed for.
+#[tokio::test]
+async fn an_ask_bundles_after_its_head_moved_to_another_harness_and_session() {
+    let rig = Rig::new("page-bundle-ask-switched");
+    let report = rig.attachment("head-a", "report.html", "text/html", REPORT);
+    let logo = rig.attachment("head-a", "logo mark.png", "image/png", LOGO);
+    let ask = rig.ask("ses-head", &[], &[report.as_str(), logo.as_str()]);
+    rig.worker(&[]);
+    let worker_ask = rig.ask("ses-worker", &[("report.html", "text/html", REPORT)], &[]);
+    let fake = page();
+    for (harness, session) in [("claude-code", "chat-new"), ("opencode2", "ses_back")] {
+        rig.head("head-a", harness, session);
+        let reply = rig
+            .bundle(&fake, ask_request(&ask, &report), NOW)
+            .await
+            .unwrap();
+        assert_eq!(reply["files"], 2, "{reply}");
+        let manifest = rig.manifest(reply["bundle"].as_str().unwrap());
+        assert_eq!(manifest["files"]["logo mark.png"]["sha256"], sha(LOGO));
+        assert_eq!(manifest["agent"], "head-a");
+        assert_eq!(
+            manifest["session"],
+            json!({"harness": harness, "session": session})
+        );
+    }
+    let worker = rig
+        .bundle(&fake, ask_request(&worker_ask, "0"), NOW)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        worker.code, "session_unknown",
+        "a worker's ask is never taken for its head's own"
+    );
+    // Without a stored agent, and with no record that ties the filing session
+    // to one, nothing says whose page this is.
+    rig.store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE ask_requests SET asker_agent_id=NULL WHERE request_id=?1",
+                [&ask],
+            )
+        })
+        .unwrap();
+    let unclear = rig
+        .bundle(&fake, ask_request(&ask, &report), NOW)
+        .await
+        .unwrap_err();
+    assert_eq!(unclear.code, "session_unknown");
 }
 
 #[tokio::test]

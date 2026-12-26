@@ -300,6 +300,15 @@ impl Ops<'_> {
             name,
             tag,
         } = parse(params)?;
+        // The projects are fixed when an import starts. They are read before the
+        // retry, so that nothing after its commit can fail and make the app
+        // report a retry that went through as one that didn't.
+        let projects = self
+            .store
+            .import_run(&import_id)
+            .map_err(store_error)?
+            .ok_or_else(|| Refusal::new("import_not_found"))?
+            .projects;
         let row = store_reply(retry_row(
             self.store,
             &import_id,
@@ -309,12 +318,7 @@ impl Ops<'_> {
             self.sources.now_ms(),
         ))?;
         (self.kick)();
-        let run = self
-            .store
-            .import_run(&import_id)
-            .map_err(store_error)?
-            .ok_or_else(|| Refusal::new("import_not_found"))?;
-        Ok(json!({"row": row_view(&run.projects, &(&row).into(), false, &self.missing)}))
+        Ok(json!({"row": row_view(&projects, &(&row).into(), false, &self.missing)}))
     }
 
     fn watch(&self, params: Value) -> Reply<Watch> {

@@ -2241,11 +2241,11 @@ pub(super) fn dispatch_with_evidence_root(
             // own user ask can also be edited by a new session. Refuse missing
             // and foreign ids alike so a caller cannot discover another ask.
             let caller = opt_string(&params, "callerSession").unwrap_or_default();
-            let owned = AskStore::get(store.as_ref(), &id)
-                .map_err(|error| store_err(error.to_string()))?
-                .is_some_and(|ask| {
-                    prefrontal_core_module::broca_ask::session_is_asker(&ask, &caller)
-                });
+            let filed =
+                AskStore::get(store.as_ref(), &id).map_err(|error| store_err(error.to_string()))?;
+            let owned = filed.as_ref().is_some_and(|ask| {
+                prefrontal_core_module::broca_ask::session_is_asker(ask, &caller)
+            });
             if !owned
                 && !store
                     .head_owns_user_ask(&id, caller_head_agent)
@@ -2297,10 +2297,16 @@ pub(super) fn dispatch_with_evidence_root(
                 )
                 .map_err(ask_write_err)?;
             let thread = appended.thread;
+            // The refresh matches the session that filed the ask. A head keeps its
+            // asks when its chat moves to another session, so that can be an older
+            // session than the caller's; the caller's route still decides which
+            // files it may read.
             let refresh = prefrontal_core_module::ask_attachment_refresh::refresh(
                 store,
                 &id,
-                &caller,
+                filed
+                    .as_ref()
+                    .map_or(caller.as_str(), |ask| ask.asker_session_id.as_str()),
                 prefrontal_core_module::artifacts_v2::caller_from_route(
                     store,
                     artifact_route.as_ref().and_then(|route| route.principal),
@@ -2657,7 +2663,7 @@ pub(super) fn dispatch_with_evidence_root(
                         let refresh = refresh_with_failure_notes(
                             store,
                             &request_id,
-                            &asker_session_id,
+                            &existing.asker_session_id,
                             prefrontal_core_module::artifacts_v2::caller_from_route(
                                 store,
                                 artifact_route.as_ref().and_then(|route| route.principal),
@@ -2949,7 +2955,7 @@ pub(super) fn dispatch_with_evidence_root(
                 refresh_with_failure_notes(
                     store,
                     &request_id,
-                    &asker_session_id,
+                    &update.asker_session_id,
                     prefrontal_core_module::artifacts_v2::caller_from_route(
                         store,
                         artifact_route.as_ref().and_then(|route| route.principal),
