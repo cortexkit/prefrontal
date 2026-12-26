@@ -265,6 +265,14 @@ fn fixture_with_plans(
     harness: ResidenceHarness,
     edit_plan: impl Fn(usize, &mut Value),
 ) -> (ManagerRuntime, Backend, Vec<String>, ScratchDir) {
+    fixture_with_heads(3, harness, edit_plan)
+}
+
+fn fixture_with_heads(
+    count: usize,
+    harness: ResidenceHarness,
+    edit_plan: impl Fn(usize, &mut Value),
+) -> (ManagerRuntime, Backend, Vec<String>, ScratchDir) {
     let dir = ScratchDir::new("head-refresh-restart");
     let path = dir.path().join("core.sqlite");
     let store = Arc::new(
@@ -277,7 +285,7 @@ fn fixture_with_plans(
     let machine = store.ensure_local_machine_binding().unwrap();
     let now = crate::clock::now_ms();
     let mut heads = Vec::new();
-    for n in 0..3 {
+    for n in 0..count {
         let session = format!("ses_catalog_restart_{n}");
         let name = format!("catalog-restart-{n}");
         let agent = store
@@ -834,7 +842,40 @@ fn catalog_and_remote_batches_do_not_clone_unchanged_plans() {
     );
 }
 
-async fn restart_while_head_waits(blocked: usize, direct: bool) {
+#[tokio::test]
+async fn slow_heads_leave_room_for_the_others_and_at_most_four_refresh_at_once() {
+    let (manager, backend, heads, _dir) =
+        fixture_with_heads(6, ResidenceHarness::OpenCode2, |_, _| {});
+    let mut slow = Vec::new();
+    for agent in &heads[..4] {
+        slow.push(head_lock(agent).await);
+    }
+    let (_snapshots, updates) = watch::channel(None);
+    let mut cache = HeadPlans::default();
+    let mut compositions = Compositions::new(updates);
+    let batch = reactive::Batch {
+        heads: heads.iter().cloned().collect(),
+        ..Default::default()
+    };
+    let mut pass =
+        pin!(manager.refresh_runner_heads(batch, &mut cache, &mut compositions, &backend));
+    assert!(futures_util::poll!(&mut pass).is_pending());
+    assert!(backend.composed.lock().unwrap().is_empty());
+
+    // Three heads stay slow. The rest take turns in the one free place.
+    drop(slow.remove(0));
+    assert!(futures_util::poll!(&mut pass).is_pending());
+    assert_eq!(
+        *backend.composed.lock().unwrap(),
+        [heads[0].clone(), heads[4].clone(), heads[5].clone()]
+    );
+    drop(slow);
+    assert_eq!(pass.await.refreshed, heads.into_iter().collect());
+}
+
+/// The first `free` heads refresh at once and see only the module's down edge.
+/// The others wait for their lock until the module is up again.
+async fn restart_while_heads_wait(free: usize, direct: bool) {
     let (manager, backend, heads, _dir) = fixture();
     let (snapshots, updates) = watch::channel(None);
     let dirty = reactive::Dirty::default();
@@ -852,15 +893,18 @@ async fn restart_while_head_waits(blocked: usize, direct: bool) {
     assert!(down.catalog.is_some());
 
     {
-        let guard = head_lock(&heads[blocked]).await;
+        let mut guards = Vec::new();
+        for agent in &heads[free..] {
+            guards.push(head_lock(agent).await);
+        }
         let mut pass =
             pin!(manager.refresh_runner_heads(down, &mut cache, &mut compositions, &backend));
         assert!(futures_util::poll!(&mut pass).is_pending());
-        assert_eq!(*backend.composed.lock().unwrap(), heads[..blocked]);
+        assert_eq!(*backend.composed.lock().unwrap(), heads[..free]);
 
         catalog::publish(&snapshots, provider_catalog(12, Some(2)));
         assert!(futures_util::poll!(&mut collector).is_pending());
-        drop(guard);
+        drop(guards);
         assert_eq!(pass.await.refreshed, heads.iter().cloned().collect());
     }
     assert_eq!(*backend.composed.lock().unwrap(), heads);
@@ -868,7 +912,7 @@ async fn restart_while_head_waits(blocked: usize, direct: bool) {
     if direct {
         // Plugin access, scope return and the hourly backstop all enqueue a direct head wake.
         dirty.record(reactive::Batch {
-            heads: BTreeSet::from([heads[blocked].clone()]),
+            heads: BTreeSet::from([heads[free].clone()]),
             ..Default::default()
         });
     }
@@ -879,26 +923,26 @@ async fn restart_while_head_waits(blocked: usize, direct: bool) {
         .await;
 
     let mut expected = heads.clone();
-    expected.extend_from_slice(&heads[..blocked]);
+    expected.extend_from_slice(&heads[..free]);
     if direct {
-        expected.push(heads[blocked].clone());
+        expected.push(heads[free].clone());
     }
     assert_eq!(*backend.composed.lock().unwrap(), expected);
 }
 
 #[tokio::test]
 async fn provider_restart_recomposes_each_head_once_when_all_see_the_up_edge() {
-    restart_while_head_waits(0, false).await;
+    restart_while_heads_wait(0, false).await;
 }
 
 #[tokio::test]
 async fn provider_up_edge_recomposes_only_the_head_that_already_saw_the_down_edge() {
-    restart_while_head_waits(1, false).await;
+    restart_while_heads_wait(1, false).await;
 }
 
 #[tokio::test]
 async fn direct_head_trigger_still_recomposes_after_covering_the_catalog_change() {
-    restart_while_head_waits(0, true).await;
+    restart_while_heads_wait(0, true).await;
 }
 
 #[tokio::test]

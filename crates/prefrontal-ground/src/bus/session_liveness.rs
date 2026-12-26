@@ -8,12 +8,23 @@ use prefrontal_core_store::{
     entorhinal_residence::LivenessResidence, AlfonsoCoreStore,
 };
 use serde::Serialize;
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::{mpsc, Notify};
 use tokio::time::Instant;
 
 const RETRY: Duration = Duration::from_secs(60);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// How much newer an activity time must be to be written on its own. A running
+/// session reports every sign of life, and each write goes over the bus to every
+/// computer that follows the bucket. Readers decide by the state; they use the
+/// time only to show when a project was last active, where a minute is enough.
+const ACTIVITY_PRECISION_MS: i64 = 60_000;
+/// How many commands are applied before the worker looks at its retry, the
+/// placements and newer observations again.
 const COMMAND_BATCH: usize = 16;
 pub const BUCKET_NAME: &str = "session-liveness";
 /// Present only while every session key matches this process's view. Entorhinal
@@ -110,6 +121,47 @@ enum Command {
     },
     Observe(SessionLivenessEntry),
     Gone(String),
+}
+
+/// Waits for the first command, unless some still wait from before. Answers
+/// false once the queue is closed and nothing waits.
+async fn receive(
+    receiver: &mut mpsc::UnboundedReceiver<Command>,
+    waiting: &mut Vec<Command>,
+) -> bool {
+    if waiting.is_empty() && receiver.recv_many(waiting, usize::MAX).await == 0 {
+        return false;
+    }
+    take_all(receiver, waiting);
+    true
+}
+
+/// Takes everything that is in the queue and keeps only the newest observation
+/// of each session, so that a slow bus can't make the queue grow without end.
+///
+/// An ended session and a new connection are borders: an observation before one
+/// never replaces, or is replaced by, one after it. The newest observation takes
+/// the place of the first, so a session that reports often still gets its turn.
+fn take_all(receiver: &mut mpsc::UnboundedReceiver<Command>, waiting: &mut Vec<Command>) {
+    while let Ok(command) = receiver.try_recv() {
+        waiting.push(command);
+    }
+    let mut kept: Vec<Command> = Vec::with_capacity(waiting.len());
+    let mut places: HashMap<String, usize> = HashMap::new();
+    for command in waiting.drain(..) {
+        match &command {
+            Command::Observe(entry) if entry.state != SessionLivenessState::Gone => {
+                if let Some(&place) = places.get(&entry.session_id) {
+                    kept[place] = command;
+                    continue;
+                }
+                places.insert(entry.session_id.clone(), kept.len());
+            }
+            _ => places.clear(),
+        }
+        kept.push(command);
+    }
+    *waiting = kept;
 }
 
 #[derive(Clone)]
@@ -282,16 +334,16 @@ struct Worker {
     /// cap). While any is here the bucket is incomplete, so `_reconciled`
     /// stays down: a reader trusting it would read such a session as gone.
     skipped: std::sync::Mutex<std::collections::BTreeSet<String>>,
-    /// The value this writer last put for each session key. A put of the same
-    /// bytes again is skipped: the board liveness pass reports every live head
-    /// every 30 s whether or not anything changed. Kept only in memory and
-    /// cleared before a full reconcile, so a restart or a reconnect writes
-    /// every key again.
+    /// The activity time and the value this writer last put for each session key.
+    /// A put is skipped while only the time moved, by less than
+    /// [`ACTIVITY_PRECISION_MS`]. `live` still gets the newest time, so the next
+    /// put carries it. Kept only in memory and cleared before a full reconcile,
+    /// so a restart or a reconnect writes every key again.
     written: Arc<WrittenValues>,
 }
 
 #[derive(Default)]
-struct WrittenValues(std::sync::Mutex<BTreeMap<String, Vec<u8>>>);
+struct WrittenValues(std::sync::Mutex<BTreeMap<String, (i64, Vec<u8>)>>);
 
 impl prefrontal_core::held_memory::HoldsMemory for WrittenValues {
     fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
@@ -401,7 +453,17 @@ impl Worker {
         }
         let unchanged = {
             let mut written = self.written.0.lock().unwrap();
-            let unchanged = written.get(&key) == Some(&bytes);
+            let unchanged = match written.get(&key) {
+                Some((at_ms, old))
+                    if published.last_activity_ms < at_ms.saturating_add(ACTIVITY_PRECISION_MS) =>
+                {
+                    // With the written time filled in, the bytes differ only if
+                    // something else changed.
+                    published.last_activity_ms = *at_ms;
+                    value(&published, project)? == *old
+                }
+                _ => false,
+            };
             if !unchanged {
                 // Until this put succeeds, the key's value is unknown.
                 written.remove(&key);
@@ -412,7 +474,11 @@ impl Worker {
             tokio::time::timeout(IO_TIMEOUT, kv.put(&key, bytes.clone()))
                 .await
                 .map_err(|e| e.to_string())??;
-            self.written.0.lock().unwrap().insert(key, bytes);
+            self.written
+                .0
+                .lock()
+                .unwrap()
+                .insert(key, (entry.last_activity_ms, bytes));
         }
         self.skipped.lock().unwrap().remove(&entry.session_id);
         Ok(())
@@ -672,21 +738,55 @@ impl Worker {
         }
     }
 
+    /// Moves what waits into `live` without writing it, up to the next new
+    /// connection. The caller then runs a full pass, which writes all of `live`.
+    fn take_into_live(&mut self, waiting: &mut Vec<Command>) {
+        let end = waiting
+            .iter()
+            .position(|command| matches!(command, Command::Connect { .. }))
+            .unwrap_or(waiting.len());
+        for command in waiting.drain(..end) {
+            let (session, entry) = match command {
+                Command::Observe(entry) if entry.state != SessionLivenessState::Gone => {
+                    (entry.session_id.clone(), Some(entry))
+                }
+                Command::Observe(entry) => (entry.session_id, None),
+                Command::Gone(session) => (session, None),
+                Command::Connect { .. } => unreachable!("the range ends before a connection"),
+            };
+            self.projects.remove(&session);
+            self.publications.remove(&session);
+            if let Some(entry) = entry {
+                self.live.insert(session, entry);
+            } else {
+                self.live.remove(&session);
+                self.skipped.lock().unwrap().remove(&session);
+            }
+        }
+    }
+
     async fn run(mut self, mut receiver: mpsc::UnboundedReceiver<Command>, changed: Arc<Notify>) {
-        let mut commands = Vec::with_capacity(COMMAND_BATCH);
+        let mut waiting = Vec::new();
         loop {
             let deadline = self.retry_at.unwrap_or_else(|| Instant::now() + RETRY);
             let result = tokio::select! {
-                count = receiver.recv_many(&mut commands, COMMAND_BATCH) => {
-                    if count == 0 { return; }
-                    self.apply_commands(&mut commands).await;
-                    commands.clear();
-                    Ok(())
-                },
-                _ = changed.notified(), if self.kv.is_some() => self.refresh_projects(false).await,
+                // A due retry comes first: traffic must not postpone it.
+                biased;
                 _ = tokio::time::sleep_until(deadline), if self.retry_at.is_some() => {
                     self.retry_at = None;
+                    // The pass ends by putting the marker, which would be wrong
+                    // while a key is older than an observation that waits here.
+                    take_all(&mut receiver, &mut waiting);
+                    self.take_into_live(&mut waiting);
                     self.reconcile().await
+                },
+                _ = changed.notified(), if self.kv.is_some() => self.refresh_projects(false).await,
+                open = receive(&mut receiver, &mut waiting) => {
+                    if !open { return; }
+                    let count = waiting.len().min(COMMAND_BATCH);
+                    let mut commands: Vec<_> = waiting.drain(..count).collect();
+                    self.apply_commands(&mut commands).await;
+                    Ok(())
                 },
             };
             if let Err(error) = result {
@@ -893,7 +993,7 @@ mod tests {
         kv.put_started.notified().await;
         let (release, gate) = oneshot::channel();
         *kv.gate.lock().unwrap() = Some(gate);
-        held.last_activity_ms += 1;
+        held.last_activity_ms += ACTIVITY_PRECISION_MS;
         observe(held);
         observe(away.clone());
         tokio::time::timeout(Duration::from_secs(2), kv.put_started.notified())
@@ -1333,6 +1433,165 @@ mod tests {
         assert!(!kv.values.lock().unwrap().contains_key(&k("s")));
     }
 
+    /// An observation this many minutes in, far enough apart that every newer
+    /// one has to be written.
+    fn at(session: &str, minute: i64) -> SessionLivenessEntry {
+        SessionLivenessEntry {
+            last_activity_ms: minute * ACTIVITY_PRECISION_MS,
+            ..entry(session, "/repo")
+        }
+    }
+
+    fn written(kv: &MemoryKv, session: &str) -> serde_json::Value {
+        serde_json::from_slice(&kv.values.lock().unwrap()[&k(session)]).unwrap()
+    }
+
+    fn last_minute(kv: &MemoryKv, session: &str) -> i64 {
+        written(kv, session)["lastActivityMs"].as_i64().unwrap() / ACTIVITY_PRECISION_MS
+    }
+
+    #[tokio::test]
+    async fn what_waits_behind_a_slow_put_is_folded_between_gone_and_connect() {
+        let (_root, store) = store();
+        let kv = Arc::new(MemoryKv::default());
+        let (sender, receiver) = mpsc::unbounded_channel();
+        let task = tokio::spawn(Worker::new(store).run(receiver, Arc::new(Notify::new())));
+        let connect = |sessions| {
+            let kv = kv.clone();
+            sender.send(Command::Connect { kv, sessions }).unwrap();
+        };
+        let observe = |session, minute| {
+            sender.send(Command::Observe(at(session, minute))).unwrap();
+        };
+        connect(vec![]);
+        kv.wait_for(3).await;
+        // Forget the start of the marker's put.
+        kv.put_started.notified().await;
+        let (release, gate) = oneshot::channel();
+        *kv.gate.lock().unwrap() = Some(gate);
+        observe("slow", 1);
+        kv.put_started.notified().await;
+
+        for round in 100..120 {
+            for session in ["a", "b", "c"] {
+                observe(session, round);
+            }
+        }
+        sender.send(Command::Gone("b".into())).unwrap();
+        for round in 200..220 {
+            observe("c", round);
+            observe("a", round);
+        }
+        connect(vec![at("a", 300), at("c", 300)]);
+        for round in 400..420 {
+            observe("a", round);
+        }
+        release.send(()).unwrap();
+        drop(sender);
+        task.await.unwrap();
+
+        assert_eq!(
+            kv.ops()[3..],
+            [
+                "put:broca.slow",
+                "put:broca.a",
+                "put:broca.b",
+                "put:broca.c",
+                "delete:broca.b",
+                "put:broca.c",
+                "put:broca.a",
+                "delete:_reconciled",
+                "keys",
+                "delete:broca.slow",
+                "put:broca.a",
+                "put:broca.c",
+                "put:_reconciled",
+                "put:broca.a",
+            ]
+        );
+        assert_eq!(last_minute(&kv, "a"), 419);
+        assert_eq!(last_minute(&kv, "c"), 300);
+    }
+
+    #[tokio::test]
+    async fn a_newer_activity_time_alone_is_written_once_a_minute() {
+        let (_root, store) = store();
+        let kv = Arc::new(MemoryKv::default());
+        let mut worker = Worker::new(store);
+        worker.kv = Some(kv.clone());
+        let mut running = entry("s", "/repo");
+        for step in 0..100 {
+            running.last_activity_ms = 1_000 + step * 600;
+            worker.observe(running.clone()).await.unwrap();
+        }
+        assert_eq!(session_puts(&kv), 1);
+        assert_eq!(written(&kv, "s")["lastActivityMs"], 1_000);
+
+        // Any other change is written at once, with the newest time.
+        let mut idle = running.clone();
+        idle.state = SessionLivenessState::Idle;
+        idle.last_activity_ms += 1;
+        worker.observe(idle.clone()).await.unwrap();
+        assert_eq!(session_puts(&kv), 2);
+        assert_eq!(written(&kv, "s")["state"], "idle");
+        assert_eq!(written(&kv, "s")["lastActivityMs"], 60_401);
+
+        // A minute counts from the time that was written last.
+        for (later_ms, puts) in [(59_999, 2), (60_000, 3), (60_001, 3)] {
+            let mut later = idle.clone();
+            later.last_activity_ms += later_ms;
+            worker.observe(later).await.unwrap();
+            assert_eq!(session_puts(&kv), puts, "{later_ms}");
+        }
+        assert_eq!(written(&kv, "s")["lastActivityMs"], 120_401);
+
+        // A project change on a placement wake carries the newest time, too.
+        set_placements(&worker.store, vec![placement("project", &["/repo"])]);
+        worker.refresh_projects(false).await.unwrap();
+        assert_eq!(session_puts(&kv), 4);
+        assert_eq!(written(&kv, "s")["projectId"], "project");
+        assert_eq!(written(&kv, "s")["lastActivityMs"], 120_402);
+
+        // So does a full pass, as after a reconnect.
+        idle.last_activity_ms += 60_500;
+        worker.observe(idle).await.unwrap();
+        assert_eq!(session_puts(&kv), 4);
+        worker.reconcile().await.unwrap();
+        assert_eq!(session_puts(&kv), 5);
+        assert_eq!(written(&kv, "s")["lastActivityMs"], 120_901);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_due_retry_writes_what_waits_before_it_puts_the_marker_back() {
+        let (_root, store) = store();
+        let kv = Arc::new(MemoryKv::default());
+        let mut worker = Worker::new(store);
+        worker.kv = Some(kv.clone());
+        worker.observe(at("s", 1)).await.unwrap();
+        worker.observe(at("ended", 1)).await.unwrap();
+        worker.retry_at = Some(Instant::now());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let (sender, receiver) = mpsc::unbounded_channel();
+        for minute in 2..5 {
+            sender.send(Command::Observe(at("s", minute))).unwrap();
+        }
+        sender.send(Command::Gone("ended".into())).unwrap();
+        drop(sender);
+        worker.run(receiver, Arc::new(Notify::new())).await;
+        assert_eq!(
+            kv.ops()[2..],
+            [
+                "delete:_reconciled",
+                "keys",
+                "delete:broca.ended",
+                "put:broca.s",
+                "put:_reconciled"
+            ]
+        );
+        assert_eq!(last_minute(&kv, "s"), 4);
+        assert_eq!(marker(&kv).unwrap()["sessions"], 1);
+    }
+
     fn marker(kv: &MemoryKv) -> Option<serde_json::Value> {
         kv.values
             .lock()
@@ -1544,7 +1803,7 @@ mod tests {
 
         // A put that failed is tried again by the next identical report.
         let mut later = heads[1].clone();
-        later.last_activity_ms = 99;
+        later.last_activity_ms += ACTIVITY_PRECISION_MS;
         *kv.fail_next_put.lock().unwrap() = true;
         assert!(worker.observe(later.clone()).await.is_err());
         worker.observe(later).await.unwrap();

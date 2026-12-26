@@ -7,7 +7,9 @@ pub(in crate::runner_head_runtime) struct Compositions {
     observed: BTreeMap<String, Observation>,
 }
 
-struct Observation {
+/// The newest catalog that a head's composition has seen, and the session it was
+/// composed for.
+pub(in crate::runner_head_runtime) struct Observation {
     sequence: u64,
     runner_module: String,
     harness: String,
@@ -16,6 +18,16 @@ struct Observation {
 }
 
 impl Observation {
+    pub(in crate::runner_head_runtime) fn of(binding: &RunnerHeadBinding, sequence: u64) -> Self {
+        Self {
+            sequence,
+            runner_module: binding.runner_module.clone(),
+            harness: binding.harness.clone(),
+            native_session: binding.native_session.clone(),
+            adopted_at_ms: binding.adopted_at_ms,
+        }
+    }
+
     fn matches(&self, binding: &RunnerHeadBinding) -> bool {
         self.runner_module == binding.runner_module
             && self.harness == binding.harness
@@ -39,21 +51,8 @@ impl Compositions {
             .map(|snapshot| snapshot.sequence)
     }
 
-    pub(in crate::runner_head_runtime) fn record(
-        &mut self,
-        binding: &RunnerHeadBinding,
-        sequence: u64,
-    ) {
-        self.observed.insert(
-            binding.agent_id.clone(),
-            Observation {
-                sequence,
-                runner_module: binding.runner_module.clone(),
-                harness: binding.harness.clone(),
-                native_session: binding.native_session.clone(),
-                adopted_at_ms: binding.adopted_at_ms,
-            },
-        );
+    pub(super) fn record(&mut self, agent_id: String, observation: Observation) {
+        self.observed.insert(agent_id, observation);
     }
 
     pub(super) fn covers(&self, binding: &RunnerHeadBinding, sequence: u64) -> bool {

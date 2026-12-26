@@ -71,6 +71,9 @@ contains the session directory. When a session has no project, `projectId` is
 `null`, never omitted. The gone sample records the empty-value delete
 marker, not a value with a `gone` state. The bucket keeps history 1, with no TTL,
 and the writer enforces the naming table's per-value byte cap.
+`lastActivityMs` can be up to a minute behind while a session keeps its state and
+project: a newer time alone is written only once it is a minute later than the
+written one. Any other change is written at once, with the newest time.
 
 `session_liveness.reconciled.json` is the `_reconciled` marker put from the same
 test, and `session_liveness.reconciled.deleted.json` is the delete that starts a

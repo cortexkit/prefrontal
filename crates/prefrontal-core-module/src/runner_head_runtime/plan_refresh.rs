@@ -3,6 +3,7 @@ use super::{
 };
 use crate::fetch_plan::production::SubcPreflightPort;
 use crate::runner_head_refresh::{head_lock, watcher_pass_line, RefreshAction};
+use futures_util::{stream, StreamExt};
 use plans::{HeadPlans, PlanUse};
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use std::time::Duration;
@@ -23,8 +24,13 @@ pub(super) mod schedule;
 #[cfg(test)]
 mod tests;
 
-pub(super) use compositions::Compositions;
+pub(super) use compositions::{Compositions, Observation};
 pub(crate) use schedule::Returns;
+
+/// One head can wait long for its lock, its runner or a provider. The others in
+/// the batch go on meanwhile, but every refresh holds a decoded plan, which can
+/// be megabytes large.
+const HEADS_AT_ONCE: usize = 4;
 
 static REMOTE_PROVIDERS_CHANGED: Notify = Notify::const_new();
 
@@ -336,24 +342,38 @@ impl ManagerRuntime {
                 Err(error) => tracing::warn!(%error, "Cannot list runner-hosted heads for refresh"),
             }
         }
-        let mut passes = Passes::default();
-        for agent in batch.heads.union(&catalog_heads) {
+        let agents: Vec<String> = batch.heads.union(&catalog_heads).cloned().collect();
+        let known: &Compositions = compositions;
+        let finished = stream::iter(agents.into_iter().map(|agent| {
             // Direct triggers are independent of the catalog, even in a mixed batch.
             let change = batch
                 .catalog
                 .as_ref()
-                .filter(|_| !batch.heads.contains(agent));
-            match self
-                .refresh_watched_head(agent, change, compositions, backend)
-                .await
-            {
+                .filter(|_| !batch.heads.contains(&agent));
+            async move {
+                let mut observation = None;
+                let pass = self
+                    .refresh_watched_head(&agent, change, known, &mut observation, backend)
+                    .await;
+                (agent, pass, observation)
+            }
+        }))
+        .buffer_unordered(HEADS_AT_ONCE)
+        .collect::<Vec<_>>()
+        .await;
+        let mut passes = Passes::default();
+        for (agent, pass, observation) in finished {
+            if let Some(observation) = observation {
+                compositions.record(agent.clone(), observation);
+            }
+            match pass {
                 WatchedPass::Skipped => continue,
                 WatchedPass::Ran => {}
                 WatchedPass::Unreachable => {
                     passes.unreachable.insert(agent.clone());
                 }
             }
-            passes.refreshed.insert(agent.clone());
+            passes.refreshed.insert(agent);
         }
         passes
     }
@@ -378,7 +398,8 @@ impl ManagerRuntime {
         &self,
         agent: &str,
         change: Option<&catalog::Changes>,
-        compositions: &mut Compositions,
+        compositions: &Compositions,
+        observation: &mut Option<Observation>,
         backend: &dyn RunnerHeadStartBackend,
     ) -> WatchedPass {
         let _guard = head_lock(agent).await;
@@ -404,7 +425,10 @@ impl ManagerRuntime {
                 None,
                 false,
                 false,
-                RefreshMode::Watched(compositions),
+                RefreshMode::Watched {
+                    compositions,
+                    observation,
+                },
                 backend,
             )),
         )

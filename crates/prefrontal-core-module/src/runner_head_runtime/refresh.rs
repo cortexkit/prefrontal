@@ -6,7 +6,11 @@ pub(super) enum RefreshMode<'a> {
     FreePoints,
     ApplyNow,
     NextView,
-    Watched(&'a mut plan_refresh::Compositions),
+    Watched {
+        compositions: &'a plan_refresh::Compositions,
+        /// Set when the refresh succeeds, for the owner of `compositions` to record.
+        observation: &'a mut Option<plan_refresh::Observation>,
+    },
 }
 
 impl ManagerRuntime {
@@ -115,7 +119,7 @@ impl ManagerRuntime {
                     .map_err(|error| refuse("runner_head_store", error.to_string()))?;
                 // A catalog change arriving during composition still needs a follow-up pass.
                 let sequence = match &mode {
-                    RefreshMode::Watched(compositions) => compositions.current_sequence(),
+                    RefreshMode::Watched { compositions, .. } => compositions.current_sequence(),
                     _ => None,
                 };
                 let plan = match backend
@@ -173,8 +177,10 @@ impl ManagerRuntime {
                 )
                 .await
                 .inspect(|_| {
-                    if let (RefreshMode::Watched(compositions), Some(sequence)) = (mode, sequence) {
-                        compositions.record(&binding, sequence);
+                    if let (RefreshMode::Watched { observation, .. }, Some(sequence)) =
+                        (mode, sequence)
+                    {
+                        *observation = Some(plan_refresh::Observation::of(&binding, sequence));
                     }
                 })?;
                 if missing.is_none() && plan.module_hooks.policy.is_some() {
