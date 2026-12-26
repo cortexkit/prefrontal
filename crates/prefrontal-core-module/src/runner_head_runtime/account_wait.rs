@@ -65,6 +65,31 @@ impl RunnerHeadSubscription {
         if self.is_window_canary()? {
             return Ok(());
         }
+        if cortexkit_role_llm_runner::run::RunState::parse(state).is_terminal() {
+            let record = self
+                .store
+                .runner_head_move_wait(&self.binding.agent_id)
+                .map_err(|error| error.to_string())?;
+            if let Some(record) = record.filter(|record| {
+                record.native_session == self.binding.native_session && record.run_id == run
+            }) {
+                let moved = match record.finished {
+                    Some(moved) => moved,
+                    None => self
+                        .store
+                        .finish_runner_head_move_wait(
+                            &self.binding.agent_id,
+                            &record,
+                            state == "cancelled",
+                            now,
+                        )
+                        .map_err(|error| error.to_string())?,
+                };
+                if moved && state == "error" {
+                    return Ok(());
+                }
+            }
+        }
         // A delayed finish cannot wake a head that already started another turn,
         // or reset the newer turn's consecutive account-wait count.
         if reading

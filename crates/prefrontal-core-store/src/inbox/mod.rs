@@ -33,6 +33,7 @@ pub(crate) mod item;
 #[cfg(test)]
 mod listing_tests;
 pub(crate) mod mason_anchors;
+pub mod move_wait;
 mod read;
 pub mod read_cache;
 pub mod read_metrics;

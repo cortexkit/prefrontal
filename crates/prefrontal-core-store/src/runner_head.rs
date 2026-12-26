@@ -32,6 +32,7 @@ pub fn binding_payload_reads_on_this_thread() -> usize {
 
 mod canary;
 
+pub mod move_wait;
 #[cfg(test)]
 mod observation_attribution_tests;
 mod probe_sessions;

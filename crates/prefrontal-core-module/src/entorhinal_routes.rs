@@ -2,6 +2,9 @@
 
 use super::*;
 use prefrontal_core_module::agent_move::{self, EngramDoor};
+use subc_protocol::{ErrorBody, Principal};
+
+const END_ACCOUNT_WAIT: &str = "runner_head.end_account_wait";
 
 pub(super) fn with_internal_services(mut roles: Vec<ProviderRole>) -> Vec<ProviderRole> {
     roles.push(internal_service(
@@ -13,9 +16,25 @@ pub(super) fn with_internal_services(mut roles: Vec<ProviderRole>) -> Vec<Provid
     ));
     roles.push(internal_service(
         agent_move::SERVICE_ID,
-        cortexkit_role_agent_data::REQUIRED_OPS,
+        &agent_data_operations(),
     ));
     roles
+}
+
+fn agent_data_operations() -> Vec<&'static str> {
+    let mut ops = cortexkit_role_agent_data::REQUIRED_OPS.to_vec();
+    ops.push(END_ACCOUNT_WAIT);
+    ops
+}
+
+fn require_end_account_wait(scoped: bool, caller: Option<&Principal>) -> Result<(), ErrorBody> {
+    if !scoped && agent_move::caller_admitted(caller) {
+        return Ok(());
+    }
+    Err(ErrorBody::new(
+        "caller_forbidden",
+        "ending an account wait requires unscoped reserved:entorhinal",
+    ))
 }
 
 fn internal_service(service_id: &str, operations: &[&str]) -> ProviderRole {
@@ -71,6 +90,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn end_account_wait_rejects_all_but_unscoped_entorhinal() {
+        let sample: Value = serde_json::from_str(include_str!(
+            "../../../test-vectors/end-account-wait-v1/another-caller.json"
+        ))
+        .unwrap();
+        let entorhinal = Principal::Reserved {
+            module_id: "entorhinal".into(),
+        };
+        let other_module = Principal::Reserved {
+            module_id: "broca".into(),
+        };
+        assert!(require_end_account_wait(false, Some(&entorhinal)).is_ok());
+        for (scoped, caller) in [
+            (true, Some(&entorhinal)),
+            (false, Some(&other_module)),
+            (false, Some(&Principal::Direct)),
+            (false, Some(&Principal::Unverified)),
+            (false, None),
+        ] {
+            let error = require_end_account_wait(scoped, caller).unwrap_err();
+            assert_eq!(serde_json::to_value(error).unwrap(), sample["reply"]);
+        }
+    }
+
+    #[test]
     fn manifest_advertises_agent_data_on_the_private_bulk_service() {
         let manifest = manifest(DEFAULT_MODULE_ID, &ProjectsRegistryConfig::default());
         let manifest = serde_json::to_value(manifest).unwrap();
@@ -94,7 +138,7 @@ mod tests {
                 "service_id": "agent-data",
                 "transport": "bulk",
                 "agent_facing": false,
-                "operations": cortexkit_role_agent_data::REQUIRED_OPS,
+                "operations": agent_data_operations(),
             })]
         );
         for role in roles
@@ -116,6 +160,24 @@ pub(super) async fn agent_data(
     envelope: &MethodEnvelope,
     connection_file: &Path,
 ) -> Option<HandlerOutcome> {
+    if envelope.method == END_ACCOUNT_WAIT {
+        if let Err(error) = require_end_account_wait(
+            route.is_some_and(|route| route.scope.is_some()),
+            route.and_then(|route| route.carrier.as_ref()),
+        ) {
+            return Some(error_body_outcome(error));
+        }
+        return Some(
+            match state
+                .manager
+                .runner_head_end_account_wait(envelope.params.clone())
+                .await
+            {
+                Ok(reply) => result_outcome(reply),
+                Err(error) => error_body_outcome(error),
+            },
+        );
+    }
     let route = route.filter(|route| route.surface == RouteSurface::AgentData);
     if route.is_none() && !envelope.method.starts_with("agent_data.") {
         return None;

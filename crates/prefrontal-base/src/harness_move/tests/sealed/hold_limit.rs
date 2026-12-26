@@ -8,7 +8,7 @@ use prefrontal_core_store::{
 };
 use serde_json::json;
 
-use super::world::{model, Rig, FIRST, HEAD};
+use super::world::{claim_move_wait_at, model, Rig, FIRST, HEAD};
 use crate::harness_move::ports::SealedFreeze;
 
 const ID: &str = "switch";
@@ -76,14 +76,6 @@ async fn a_turn_that_waits_for_the_person_gives_the_switch_up_at_once() {
     );
     for (reason, (person, action, alfonso)) in [
         (
-            "account_limit",
-            (
-                "waits until its model account has quota again",
-                "Stop that turn, then switch again.",
-                "waits until your model account has quota again",
-            ),
-        ),
-        (
             "spend_limit",
             (
                 "waits for your answer about a spend limit",
@@ -107,11 +99,119 @@ async fn a_turn_that_waits_for_the_person_gives_the_switch_up_at_once() {
         let started = rig.registry.now();
         rig.drive(ID, |_| {}).await;
         assert!(rig.registry.now() - started < 5_000, "{reason}");
+        assert!(!rig
+            .world
+            .state()
+            .calls
+            .iter()
+            .any(|call| call == "end_account_wait"));
         rig.assert_given_up(
             json!({"reason": "turn_paused", "runner_reason": reason}),
             &format!("{} stays on OpenCode 2. Its turn {person}, and a switch can only start when that turn has ended. {action}", rig.fonso()),
             &format!("The switch to Claude Code was given up, because your turn {alfonso}. You're still on OpenCode 2, and nothing else has changed."),
         );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cancel_that_never_works_keeps_the_account_pause_stop_text() {
+    let rig = Rig::new();
+    rig.begin_hold(|_| None);
+    {
+        let mut world = rig.world.state();
+        world.account_pause = Some(SealedFreeze::Paused("account_limit".into()));
+        world.account_cancel_failure = true;
+    }
+    let started = rig.registry.now();
+    rig.drive(ID, |_| {}).await;
+    assert!(rig.registry.now() - started >= 15 * 60_000);
+    assert!(
+        rig.world
+            .state()
+            .calls
+            .iter()
+            .filter(|call| *call == "end_account_wait")
+            .count()
+            > 1
+    );
+    rig.assert_given_up(
+        json!({"reason":"turn_paused", "runner_reason":"account_limit"}),
+        &format!("{} stays on OpenCode 2. Its turn waits until its model account has quota again, and a switch can only start when that turn has ended. Stop that turn, then switch again.", rig.fonso()),
+        "The switch to Claude Code was given up, because your turn waits until your model account has quota again. You're still on OpenCode 2, and nothing else has changed.",
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_move_continuation_claims_only_in_the_chat_the_switch_leaves_running() {
+    use prefrontal_core_store::inbox::{move_wait, ClaimReply};
+    use prefrontal_core_store::runner_head::{RunnerHeadObservation, RunnerHeadPause};
+
+    for given_up in [false, true] {
+        let rig = Rig::new();
+        rig.begin_hold(|_| None);
+        {
+            let mut world = rig.world.state();
+            // Exercise both an explicit pause and a bare busy reply backed by a head reading.
+            world.account_pause = Some(if given_up {
+                world.import_refusal = Some("sealed_part_unreadable");
+                SealedFreeze::Busy(None)
+            } else {
+                SealedFreeze::Paused("account_limit".into())
+            });
+        }
+        if given_up {
+            rig.store
+                .record_runner_head_observation(
+                    &rig.binding(),
+                    &RunnerHeadObservation {
+                        paused_run: Some(RunnerHeadPause {
+                            run_id: "paused-run".into(),
+                            reason: "account_limit".into(),
+                            since_ms: 10,
+                            next_ms: None,
+                        }),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        rig.drive(ID, |_| {}).await;
+        assert_eq!(
+            rig.world
+                .state()
+                .calls
+                .iter()
+                .filter(|call| *call == "end_account_wait")
+                .count(),
+            1
+        );
+        let row = rig.store.runner_head_switch(ID).unwrap().unwrap();
+        assert_eq!(
+            row.state,
+            if given_up {
+                SwitchState::Aborted
+            } else {
+                SwitchState::Done
+            }
+        );
+        let residence = rig
+            .store
+            .inbox_target_residence(&InboxTarget::Head(HEAD.into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            residence.address["session"].as_str() == Some(FIRST),
+            given_up
+        );
+        assert!(matches!(
+            claim_move_wait_at(&rig.store, 120_099),
+            ClaimReply::NothingClaimable
+        ));
+        let ClaimReply::Claimed(claim) = claim_move_wait_at(&rig.store, 120_100) else {
+            panic!("the continuation must be claimable in the chat left running");
+        };
+        assert_eq!(claim.items.len(), 1);
+        assert_eq!(claim.items[0].family, move_wait::FAMILY);
     }
 }
 

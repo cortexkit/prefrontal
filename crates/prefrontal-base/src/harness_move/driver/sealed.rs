@@ -78,7 +78,7 @@ impl Driver<'_> {
         }
     }
 
-    fn source_runner(&self, row: &HarnessSwitch) -> &dyn SealedRunner {
+    pub(super) fn source_runner(&self, row: &HarnessSwitch) -> &dyn SealedRunner {
         self.shared.sealed_runner(&row.source.runner_module)
     }
 
@@ -197,6 +197,7 @@ impl Driver<'_> {
         let sealing = progress(row).step == SwitchStep::Seal;
         let mut backoff = Backoff::default();
         let (mut pace, mut seen) = (hold::busy_pace(), None);
+        let mut wait_checked = false;
         while self.prepare(Path::Forward, call)? {
             let result = self
                 .await_rpc(self.source_runner(row).freeze_sealed(&row.source, &request))
@@ -216,6 +217,22 @@ impl Driver<'_> {
             }
             let delay = match self.owner_answer(Path::Forward, call, accepted(result))? {
                 Owner::Answer(answer) => {
+                    if matches!(answer, SealedFreeze::Frozen { .. })
+                        && self.move_wait_pending(row)?
+                    {
+                        let Some(left) = self
+                            .account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)
+                            .await?
+                        else {
+                            return Ok(false);
+                        };
+                        if !wait_checked {
+                            if !self.owner_pause(call, pace.next().min(left)).await? {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                     if seen.as_ref() != Some(&answer) {
                         self.record_freeze(call, &answer)?;
                     }
@@ -223,9 +240,18 @@ impl Driver<'_> {
                         SealedFreeze::Frozen { .. } => {
                             return self.destination_reads(row, SwitchStep::Hold, &answer).await;
                         }
-                        SealedFreeze::Paused(reason) => {
+                        SealedFreeze::Paused(reason) if reason != hold::ACCOUNT_LIMIT => {
                             self.give_up_hold(AppSwitchStall::TurnPaused, Some(reason))?;
                             return Ok(false);
+                        }
+                        SealedFreeze::Paused(_) => {
+                            let Some(left) = self
+                                .account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)
+                                .await?
+                            else {
+                                return Ok(false);
+                            };
+                            pace.next().min(left)
                         }
                         SealedFreeze::Busy(_) if sealing => return Ok(false),
                         SealedFreeze::Busy(blocker) => {
@@ -233,7 +259,13 @@ impl Driver<'_> {
                                 self.hold_waiting()?;
                             }
                             let reason = blocker.as_ref().map(|blocker| blocker.code.as_str());
-                            match self.time_left_for_the_turn(reason)? {
+                            let left = if self.account_pause(row, reason)? {
+                                self.account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)
+                                    .await?
+                            } else {
+                                self.time_left_for_the_turn(reason)?
+                            };
+                            match left {
                                 Some(left) => pace.next().min(left),
                                 None => return Ok(false),
                             }
@@ -473,6 +505,7 @@ impl Driver<'_> {
         let request = self.repeated_freeze_request(row, call)?;
         let mut backoff = Backoff::default();
         let (mut pace, mut seen) = (hold::busy_pace(), None);
+        let mut wait_checked = false;
         while self.prepare(Path::Forward, call)? {
             let result = self
                 .await_rpc(self.source_runner(row).freeze_sealed(&row.source, &request))
@@ -495,6 +528,22 @@ impl Driver<'_> {
             let delay = match self.owner_answer(Path::Forward, call, answer)? {
                 Owner::Answer(None) => return self.save(call, &false),
                 Owner::Answer(Some(answer)) => {
+                    if matches!(answer, SealedFreeze::Frozen { .. })
+                        && self.move_wait_pending(row)?
+                    {
+                        let Some(left) = self
+                            .account_wait_hold(row, SwitchStep::Export, &mut wait_checked)
+                            .await?
+                        else {
+                            return Ok(());
+                        };
+                        if !wait_checked {
+                            if !self.owner_pause(call, pace.next().min(left)).await? {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                     if let SealedFreeze::Frozen {
                         history: Some(sealed),
                         ..
@@ -529,8 +578,17 @@ impl Driver<'_> {
                             );
                             return Ok(());
                         }
-                        SealedFreeze::Paused(reason) => {
+                        SealedFreeze::Paused(reason) if reason != hold::ACCOUNT_LIMIT => {
                             return self.give_up_hold(AppSwitchStall::TurnPaused, Some(reason));
+                        }
+                        SealedFreeze::Paused(_) => {
+                            let Some(left) = self
+                                .account_wait_hold(row, SwitchStep::Export, &mut wait_checked)
+                                .await?
+                            else {
+                                return Ok(());
+                            };
+                            pace.next().min(left)
                         }
                         SealedFreeze::Busy(blocker) => {
                             self.store().ensure_app_runner_head_switch_hold_deadline(
@@ -539,7 +597,13 @@ impl Driver<'_> {
                                 self.now(),
                             )?;
                             let reason = blocker.as_ref().map(|blocker| blocker.code.as_str());
-                            match self.time_left_for_the_turn(reason)? {
+                            let left = if self.account_pause(row, reason)? {
+                                self.account_wait_hold(row, SwitchStep::Export, &mut wait_checked)
+                                    .await?
+                            } else {
+                                self.time_left_for_the_turn(reason)?
+                            };
+                            match left {
                                 Some(left) => pace.next().min(left),
                                 None => return Ok(()),
                             }

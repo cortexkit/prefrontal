@@ -193,6 +193,9 @@ pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool
     if item.family == super::restart_cut::FAMILY {
         return super::restart_cut::current(c, item);
     }
+    if item.family == super::move_wait::FAMILY {
+        return super::move_wait::current(c, item);
+    }
     if super::worker_notice::source_finished(c, item)?
         || !super::owned_stall::current(c, item)?
         || !super::adopt_f::current(c, item)?

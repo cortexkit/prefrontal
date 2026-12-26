@@ -529,6 +529,11 @@ fn begin(
     if delegated_work::has_open_work(tx, agent)? {
         return Ok(Busy("delegated_work_open"));
     }
+    if crate::runner_head::move_wait::pending(tx, agent)?
+        || crate::runner_head::move_wait::account_pause(tx, agent)?.is_some()
+    {
+        return Ok(Busy("head_busy"));
+    }
     if tx.query_row("SELECT EXISTS(SELECT 1 FROM residence_flip WHERE agent_id=?1 AND phase NOT IN ('completed','quarantined','failed'))", [agent], |r| r.get(0))? {
         return Ok(Busy("residence_flip"));
     }
@@ -737,6 +742,38 @@ impl AlfonsoCoreStore {
                 .expect("move answers poisoned")
                 .contains_key(agent)
                 || busy(c, agent)?)
+        })
+    }
+
+    /// A pause that can be cancelled must not hide a different obstacle to prepare.
+    pub fn agent_move_pause_blocker(
+        &self,
+        agent: &str,
+    ) -> Result<Option<&'static str>, CoreStoreError> {
+        self.with_read(|c| {
+            let reason = if crate::runner_head::switch_harness::switch_is_open(c, agent)? {
+                Some("harness_switch")
+            } else if reserved(c, agent)? {
+                Some("incoming_move")
+            } else if crate::catalog_reconcile::hire_in_progress(c, agent)?
+                || proposals::decline_untold(c, agent)?
+            {
+                Some("hire_in_progress")
+            } else if active_cut(c, agent)?.is_some()
+                || crate::catalog_use::freezing_cut(c, agent)?.is_some()
+            {
+                Some("another_cut")
+            } else if c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM residence_flip WHERE agent_id=?1
+                 AND phase NOT IN ('completed','quarantined','failed'))",
+                [agent],
+                |r| r.get::<_, bool>(0),
+            )? {
+                Some("residence_flip")
+            } else {
+                None
+            };
+            Ok(reason)
         })
     }
 

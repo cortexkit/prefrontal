@@ -125,6 +125,12 @@ pub struct SealedMoveCall {
 /// The chat or binding passed in names the module that must serve the call.
 #[async_trait]
 pub trait SealedRunner: Send + Sync {
+    async fn end_account_wait(
+        &self,
+        switch_id: &str,
+        source: &RunnerHeadBinding,
+    ) -> CallResult<bool>;
+
     /// What the module `runner` declares for its harness `harness`, or `None`
     /// when it doesn't seal. One module can run several harnesses and declares
     /// for each what that one can do.

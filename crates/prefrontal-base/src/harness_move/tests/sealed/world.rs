@@ -102,6 +102,8 @@ pub struct State {
     pub chats: BTreeMap<String, ChatState>,
     /// The freeze answers before the source is frozen and idle.
     pub polls: Polls,
+    pub account_pause: Option<SealedFreeze>,
+    pub account_cancel_failure: bool,
     polled: u64,
     /// The answers to the freeze after the summary before the source acts on it.
     pub polls_again: PollsAgain,
@@ -278,6 +280,45 @@ impl World {
 
 #[async_trait]
 impl SealedRunner for World {
+    async fn end_account_wait(&self, id: &str, source: &RunnerHeadBinding) -> CallResult<bool> {
+        self.call("end_account_wait", |state| {
+            if state.account_cancel_failure {
+                return Err(CallFailure::transport(
+                    "offline",
+                    "the runner did not answer",
+                    false,
+                ));
+            }
+            if state.account_pause.take().is_none() {
+                return Ok(false);
+            }
+            let record = self
+                .store
+                .reserve_runner_head_move_wait(source, "paused-run", Some(id), 100)
+                .unwrap()
+                .unwrap();
+            assert!(self
+                .store
+                .mark_runner_head_move_wait_dispatching(HEAD, &record)
+                .unwrap());
+            self.store
+                .finish_runner_head_move_wait(HEAD, &record, true, 100)
+                .unwrap();
+            assert!(matches!(
+                claim_move_wait_at(&self.store, 120_100),
+                prefrontal_core_store::inbox::ClaimReply::NothingClaimable
+            ));
+            let mut observed = self.store.runner_head_observation(HEAD).unwrap();
+            observed.observe_pause(None, 100);
+            observed.busy = Some(false);
+            self.store
+                .record_runner_head_observation(source, &observed)
+                .unwrap();
+            Ok(true)
+        })
+        .await
+    }
+
     async fn sealed_stores(&self, runner: &str, _: &str) -> CallResult<Option<SealedStores>> {
         let state = self.state();
         let formats = state.readable.clone()?;
@@ -326,6 +367,10 @@ impl SealedRunner for World {
             }
             let answered = state.answers[&request.request_key].1.is_some();
             if !answered && !again {
+                if let Some(answer) = state.account_pause.clone() {
+                    state.chat(&source.native_session).frozen_by = Some(request.move_id.clone());
+                    return Ok(Answer::Accepted(answer));
+                }
                 let polled = state.polled;
                 state.polled += 1;
                 if let Some(answer) = (state.polls)(polled) {
@@ -500,6 +545,37 @@ impl SealedRunner for World {
             })
             .await)
     }
+}
+
+pub fn claim_move_wait_at(
+    store: &AlfonsoCoreStore,
+    now_ms: i64,
+) -> prefrontal_core_store::inbox::ClaimReply {
+    use prefrontal_core_store::inbox::{move_wait, ActivityObservation, ClaimTrigger, InboxClaim};
+    let target = InboxTarget::Head(HEAD.into());
+    let residence = store.inbox_target_residence(&target).unwrap().unwrap();
+    let entries = store.inbox_listing(HEAD, now_ms).unwrap().entries;
+    let item = &entries
+        .iter()
+        .find(|entry| entry.item.family == move_wait::FAMILY)
+        .unwrap()
+        .item;
+    store
+        .inbox_claim(&InboxClaim {
+            target,
+            candidate_ids: vec![item.item_id.clone()],
+            trigger: ClaimTrigger::Wake,
+            expected_residence_epoch: residence.epoch,
+            observation: ActivityObservation {
+                boot_id: "fixture".into(),
+                sequence: 1,
+                idle: true,
+                capabilities: json!({}),
+            },
+            ride_only_ids: vec![],
+            now_ms,
+        })
+        .unwrap()
 }
 
 /// The calls of a copy switch, for a sealed one that starts over as a copy.
@@ -940,6 +1016,8 @@ impl Rig {
                     _ => None,
                 }),
                 polled: 0,
+                account_pause: None,
+                account_cancel_failure: false,
                 polls_again: Box::new(|_| None),
                 polled_again: 0,
                 in_use: IN_USE,

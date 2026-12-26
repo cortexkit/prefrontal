@@ -8,6 +8,7 @@ use super::{
 
 /// The blocker a runner names while only a waiting send keeps it busy.
 const SEND_QUEUED: &str = "send_queued";
+pub(super) const ACCOUNT_LIMIT: &str = "account_limit";
 
 /// How often a frozen chat is asked whether its last turn ended.
 pub(super) fn busy_pace() -> Backoff {
@@ -107,6 +108,7 @@ impl Driver<'_> {
         }
         let mut backoff = Backoff::default();
         let (mut pace, mut seen) = (busy_pace(), None);
+        let mut wait_checked = false;
         let call = SwitchCall::Freeze;
         while self.prepare(Path::Forward, call)? {
             let result = self
@@ -114,6 +116,20 @@ impl Driver<'_> {
                 .await;
             let duration = match self.owner_answer(Path::Forward, call, result)? {
                 Owner::Answer(answer) => {
+                    if answer == Freeze::Frozen && self.move_wait_pending(row)? {
+                        let Some(left) = self
+                            .account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)
+                            .await?
+                        else {
+                            return Ok(false);
+                        };
+                        if !wait_checked {
+                            if !self.owner_pause(call, pace.next().min(left)).await? {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                     let blocker = match &answer {
                         Freeze::Busy(blocker) => blocker.as_ref(),
                         Freeze::Frozen => None,
@@ -133,7 +149,13 @@ impl Driver<'_> {
                         self.hold_waiting()?;
                     }
                     let reason = blocker.map(|blocker| blocker.code.as_str());
-                    let Some(left) = self.time_left_for_the_turn(reason)? else {
+                    let left = if self.account_pause(row, reason)? {
+                        self.account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)
+                            .await?
+                    } else {
+                        self.time_left_for_the_turn(reason)?
+                    };
+                    let Some(left) = left else {
                         return Ok(false);
                     };
                     if reason == Some(SEND_QUEUED) {
@@ -151,6 +173,53 @@ impl Driver<'_> {
             }
         }
         Ok(false)
+    }
+
+    pub(super) fn move_wait_pending(&self, row: &HarnessSwitch) -> Result<bool, CoreStoreError> {
+        Ok(self
+            .store()
+            .runner_head_move_wait(&row.source.agent_id)?
+            .is_some_and(|record| {
+                record.finished.is_none() && record.native_session == row.source.native_session
+            }))
+    }
+
+    pub(super) fn account_pause(
+        &self,
+        row: &HarnessSwitch,
+        reason: Option<&str>,
+    ) -> Result<bool, CoreStoreError> {
+        Ok(reason == Some(ACCOUNT_LIMIT)
+            || self.move_wait_pending(row)?
+            || self
+                .store()
+                .runner_head_observation(&row.source.agent_id)?
+                .paused_run
+                .is_some_and(|pause| pause.is_account_limit()))
+    }
+
+    pub(super) async fn account_wait_hold(
+        &self,
+        row: &HarnessSwitch,
+        step: SwitchStep,
+        checked: &mut bool,
+    ) -> Result<Option<Duration>, CoreStoreError> {
+        self.store()
+            .ensure_app_runner_head_switch_hold_deadline(self.id, step, self.now())?;
+        let Some(left) = self.time_left_for_the_turn(Some(ACCOUNT_LIMIT))? else {
+            return Ok(None);
+        };
+        if !*checked && self.active(Path::Forward)? {
+            let result = self
+                .await_rpc(tokio::time::timeout(
+                    left.min(Duration::from_secs(20)),
+                    self.source_runner(row)
+                        .end_account_wait(self.id, &row.source),
+                ))
+                .await;
+            *checked = matches!(result, Ok(Ok(_)));
+        }
+        Ok(Some(left))
     }
 
     /// Some runners count a send that waits in the frozen session as work, and
@@ -204,7 +273,12 @@ impl Driver<'_> {
             .map(|deadline| remaining(deadline, self.now()))
             .ok_or_else(|| inconsistent("hold deadline"))?;
         if left.is_zero() {
-            self.give_up_hold(AppSwitchStall::TurnTooLong, runner_reason)?;
+            let stall = if runner_reason == Some(ACCOUNT_LIMIT) {
+                AppSwitchStall::TurnPaused
+            } else {
+                AppSwitchStall::TurnTooLong
+            };
+            self.give_up_hold(stall, runner_reason)?;
             return Ok(None);
         }
         Ok(Some(left))

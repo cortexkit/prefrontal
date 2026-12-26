@@ -255,6 +255,30 @@ pub async fn handle_with_scope_sync(
                     BusyEntry::new(BusyState::Busy)
                         .with_reason_code("send_queued")
                         .with_reason("head work is in flight")
+                } else if let Some((session, kind)) = store
+                    .agent_move_account_pause(&reference.r#ref)
+                    .map_err(unavailable)?
+                {
+                    if let Some(reason) = store
+                        .agent_move_pause_blocker(&reference.r#ref)
+                        .map_err(unavailable)?
+                    {
+                        BusyEntry::new(BusyState::Busy)
+                            .with_reason_code(reason)
+                            .with_reason("head work is in flight")
+                    } else {
+                        let mut entry = BusyEntry::new(BusyState::Busy)
+                            .with_reason_code("account_limit_pause")
+                            .with_reason(
+                                "This Fonso's turn is waiting for its plan's usage limit to reset.",
+                            );
+                        let mut detail = json!({"ref": session});
+                        if let Some(kind) = kind {
+                            detail["ref_kind"] = json!(kind);
+                        }
+                        entry.detail = Some(detail);
+                        entry
+                    }
                 } else {
                     BusyEntry::new(BusyState::Idle)
                 });

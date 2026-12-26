@@ -143,6 +143,12 @@ impl AlfonsoCoreStore {
                     }
                 }
             } else {
+                tx.execute(
+                    "UPDATE runner_head_observation
+                     SET last_completed_turn_ms=max(coalesce(last_completed_turn_ms,0),?2)
+                     WHERE agent_id=?1",
+                    params![binding.agent_id, now],
+                )?;
                 super::head_delivery_refusals::account_recovered(&tx, &binding.agent_id, run, now)?;
                 resolve_system_notice(&tx, &key, &fill_text(resolution, &[("name", &name)]), now)?;
             }

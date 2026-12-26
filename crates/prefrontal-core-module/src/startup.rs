@@ -173,6 +173,7 @@ pub(super) fn spawn_sidekick_journal_retention_indexes(state: &CoreState) {
 
 pub(super) fn spawn_harness_switch_recovery(state: &CoreState) {
     let drivers = harness_switch_app::drivers(state).clone();
+    state.manager.resume_runner_head_move_waits();
     state
         .manager
         .spawn_startup_store_worker("harness_switch_recovery", move || {

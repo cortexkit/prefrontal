@@ -33,6 +33,56 @@ async fn queued_workers_are_reported_as_open_move_work() {
 }
 
 #[tokio::test]
+async fn delegated_work_takes_precedence_over_a_reported_account_pause() {
+    let rig = Rig::new();
+    rig.sql("INSERT OR IGNORE INTO runner_head_observation(agent_id) VALUES('head')");
+    let binding = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
+    rig.store
+        .record_runner_head_observation(
+            &binding,
+            &prefrontal_core_store::runner_head::RunnerHeadObservation {
+                paused_run: Some(prefrontal_core_store::runner_head::RunnerHeadPause {
+                    run_id: "paused-run".into(),
+                    reason: "account_limit".into(),
+                    since_ms: 10,
+                    next_ms: None,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    rig.sql("INSERT INTO entorhinal_head_registration
+        (agent_id,harness,native_session,project_root,residence_epoch,registered_at_ms,last_attempt_at_ms)
+        SELECT agent_id,'pi','session','/fixture',residence_epoch,10,10 FROM agent WHERE agent_id='head'");
+    let sample: Value = serde_json::from_str(include_str!(
+        "../../../../../test-vectors/end-account-wait-v1/agent-data-busy.json"
+    ))
+    .unwrap();
+    let reply = rig
+        .call(
+            &Door::default(),
+            "agent_data.busy",
+            &sample["request"]["params"],
+        )
+        .await
+        .unwrap();
+    assert_eq!(reply, sample["reply"]);
+    let error = rig
+        .call(&Door::default(), "agent_data.prepare", &request(CUT))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, RefusalCode::Busy);
+    rig.sql(
+        "INSERT INTO agent_sidekick_work(request_id,agent_id,title,status,started_at_ms)
+        VALUES('sk_started','head','New research','running',10);",
+    );
+    assert_eq!(
+        busy(&rig).await["refs"][0]["reason_code"],
+        "delegated_work_open"
+    );
+}
+
+#[tokio::test]
 async fn prepare_refuses_delegated_work_opened_since_busy_check() {
     let rig = Rig::new();
     let door = Door::default();

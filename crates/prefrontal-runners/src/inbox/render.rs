@@ -573,6 +573,7 @@ fn family_heading(family: &str) -> String {
         "room_post" => "Room posts",
         "room_lifecycle" => "Room lifecycle",
         "runner_head_refresh" => "Plan updates",
+        prefrontal_core_store::inbox::move_wait::FAMILY => "Your unfinished turn",
         "flow_digest" => "Flow digests",
         "flow_owner_notice" => "Automations",
         "module_notice" => "Module notices",

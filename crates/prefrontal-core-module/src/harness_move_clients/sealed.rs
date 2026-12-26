@@ -65,6 +65,20 @@ impl Clients {
 
 #[async_trait]
 impl SealedRunner for Clients {
+    async fn end_account_wait(
+        &self,
+        switch_id: &str,
+        source: &RunnerHeadBinding,
+    ) -> CallResult<bool> {
+        self.runtime
+            .end_account_wait(&source.agent_id, Some((switch_id, source)), false)
+            .await
+            .map_err(|error| CallFailure::OwnerRefused {
+                code: error.code,
+                message: error.message,
+            })
+    }
+
     async fn sealed_stores(&self, runner: &str, harness: &str) -> CallResult<Option<SealedStores>> {
         // The bind's harness selects the description, also without a session.
         let reply = self

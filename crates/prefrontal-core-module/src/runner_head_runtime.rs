@@ -47,6 +47,7 @@ mod fresh_session;
 mod history_port;
 #[path = "import_run/mod.rs"]
 mod import_run;
+mod move_wait;
 pub(crate) mod option_delivery;
 mod plan_control_binding;
 mod plan_refresh;

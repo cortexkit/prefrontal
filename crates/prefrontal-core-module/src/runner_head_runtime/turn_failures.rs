@@ -283,10 +283,10 @@ impl RunnerHeadSubscription {
         self.account_wait_ended(
             reading,
             run,
-            if state == "error" {
-                "error"
-            } else {
-                "completed"
+            match result.state {
+                RunState::Error => "error",
+                RunState::Cancelled => "cancelled",
+                _ => "completed",
             },
             result.error.as_ref(),
             now,

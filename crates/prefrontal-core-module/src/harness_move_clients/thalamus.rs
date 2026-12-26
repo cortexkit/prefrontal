@@ -93,9 +93,25 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Freeze> {
     // into a failed freeze.
     match result["busy"].as_bool() {
         Some(true) => {
-            Ok(Freeze::Busy(result.get("blocker").and_then(|blocker| {
-                serde_json::from_value(blocker.clone()).ok()
-            })))
+            let paused = &result["paused"];
+            let blocker =
+                if paused.as_str().or_else(|| paused["reason"].as_str()) == Some("account_limit") {
+                    Some(
+                        prefrontal_core_store::runner_head::switch_harness::app::FreezeBlocker {
+                            code: "account_limit".into(),
+                            text: "waits until its model account has quota again".into(),
+                            run_id: None,
+                            tool: None,
+                            call_id: None,
+                            since_ms: None,
+                        },
+                    )
+                } else {
+                    result
+                        .get("blocker")
+                        .and_then(|blocker| serde_json::from_value(blocker.clone()).ok())
+                };
+            Ok(Freeze::Busy(blocker))
         }
         Some(false) => Ok(Freeze::Frozen),
         None => Err(CallFailure::UnreadableReply),

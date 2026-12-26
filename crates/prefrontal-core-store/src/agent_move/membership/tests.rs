@@ -119,16 +119,17 @@ fn head_ask_guard_seeks_both_task_keys_and_the_built_sidekick_index() {
 /// These messages go on with a turn of the session that stays behind, so the
 /// new computer must not receive them.
 #[test]
-fn a_message_that_continues_the_last_turn_does_not_move_with_its_head() {
+fn only_the_agent_bound_continuation_moves_with_its_head() {
     let scratch = ScratchDir::new("head-catalog-move");
     let store = open_store(&scratch);
     store
         .register_inbox_test_head("head", "broca", "session")
         .unwrap();
-    let [notice, _, _] = [
+    let [notice, _, _, move_wait] = [
         "fixture_notice",
         HEAD_CATALOG_CONTINUATION,
         crate::inbox::restart_cut::FAMILY,
+        crate::inbox::move_wait::FAMILY,
     ]
     .map(|family| {
         store
@@ -177,7 +178,9 @@ fn a_message_that_continues_the_last_turn_does_not_move_with_its_head() {
         .filter(|(table, _)| *table == "inbox_item")
         .map(|(_, key)| key)
         .collect::<Vec<_>>();
-    assert_eq!(moved, [json!([notice]).to_string()]);
+    assert_eq!(moved.len(), 2);
+    assert!(moved.contains(&json!([notice]).to_string()));
+    assert!(moved.contains(&json!([move_wait]).to_string()));
 }
 
 /// The card of a call lies in the chat store of the computer that took the

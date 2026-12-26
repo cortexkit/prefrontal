@@ -126,6 +126,10 @@ impl Thalamus for Fake {
 /// These tests drive copy switches, which must never use a sealed call.
 #[async_trait]
 impl SealedRunner for Fake {
+    async fn end_account_wait(&self, _: &str, _: &RunnerHeadBinding) -> CallResult<bool> {
+        Ok(false)
+    }
+
     async fn sealed_stores(&self, _: &str, _: &str) -> CallResult<Option<SealedStores>> {
         panic!("a running copy switch asked what a runner declares")
     }
