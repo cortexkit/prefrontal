@@ -637,18 +637,21 @@ impl AlfonsoCoreStore {
         target
     }
 
+    /// `input` is the request as it was sent and identifies a repeat of it.
+    /// `target_seq` is the number that its target has on this computer.
     pub(super) fn signal_in_tx(
         tx: &Connection,
         room_id: &str,
         caller: &RoomIdentity,
         input: &RoomSignalInput,
+        target_seq: Option<i64>,
         now: i64,
         operator: Option<&OperatorRoomCaller>,
     ) -> rusqlite::Result<()> {
         if let Some(note) = &input.note {
             ensure_payload_bytes(note, SIGNAL_NOTE_MAX_BYTES, "note")?;
         }
-        Self::validate_signal_target(tx, room_id, caller, input.seq, operator.is_some())?;
+        Self::validate_signal_target(tx, room_id, caller, target_seq, operator.is_some())?;
         let fingerprint = signal_request_fingerprint(input);
         let room = require_room(tx, room_id)?;
         if let Some(operator) = operator {
@@ -704,7 +707,7 @@ impl AlfonsoCoreStore {
         }
         let beat_seq = latest_beat_anchor_seq(tx, room_id)?;
         let mut body = json!({"kind": input.kind.as_str(), "note": input.note.clone(), "beatSeq": beat_seq, "sendId": input.send_id, "requestFingerprint": fingerprint});
-        if let Some(seq) = input.seq {
+        if let Some(seq) = target_seq {
             body["targetSeq"] = json!(seq);
         }
         if let Some(operator) = operator {

@@ -317,7 +317,7 @@ fn room_wait_since_seq_serves_new_hub_echoes_and_reports_replica_head() {
             HubIntake::Applied
         )
     };
-    // Space the authored times so the channel's rate limit does not reject the echo.
+    // Each post comes back as one that was written some seconds ago.
     let echo_post = |age_ms| {
         assert_eq!(
             crate::room_hub_test_support::echo_at_with(&store, &path, now_ms(), |record| {
@@ -1076,7 +1076,10 @@ fn posts_withdrawn_by_a_room_gap_are_rejected_and_their_sender_told_once() {
         room_id: room.into(),
         origin_box: "00000000000000000000000000000002".into(),
         created_at: now_ms(),
-        payload: HubRoomPayload::Read { n: 1 },
+        payload: HubRoomPayload::Read {
+            n: 1,
+            event_id: None,
+        },
         reseed: None,
     };
     let delivery = HubRoomDelivery {
@@ -1206,7 +1209,10 @@ fn a_post_the_hub_stored_is_settled_as_sent_after_a_gap() {
         room_id: room.into(),
         origin_box: "00000000000000000000000000000002".into(),
         created_at: now_ms(),
-        payload: HubRoomPayload::Read { n: 1 },
+        payload: HubRoomPayload::Read {
+            n: 1,
+            event_id: None,
+        },
         reseed: None,
     };
     let delivery = HubRoomDelivery {

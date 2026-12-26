@@ -292,6 +292,7 @@ fn post(event_id: &str, reply_to_seq: Option<i64>) -> HubRoomRecord {
             lane: None,
             verified: vec![],
             via_flow: None,
+            reply_event_id: None,
         },
         reseed: None,
     }

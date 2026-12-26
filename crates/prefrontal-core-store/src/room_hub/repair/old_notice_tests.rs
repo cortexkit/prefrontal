@@ -103,6 +103,7 @@ fn post(seq: u64, days_ago: i64, text: &str) -> (HubRoomDelivery, HubRoomOpen) {
         lane: None,
         verified: Vec::new(),
         via_flow: None,
+        reply_event_id: None,
     };
     record(seq, days_ago, payload)
 }
@@ -339,7 +340,16 @@ fn a_rebuilt_meeting_tells_its_end_only_if_it_is_recent() {
             })
             .unwrap()
     };
-    let read = |seq, days_ago| record(seq, days_ago, HubRoomPayload::Read { n: 1 });
+    let read = |seq, days_ago| {
+        record(
+            seq,
+            days_ago,
+            HubRoomPayload::Read {
+                n: 1,
+                event_id: None,
+            },
+        )
+    };
 
     let (_dir, store) = fixture();
     let create = create_meeting(1, 60);

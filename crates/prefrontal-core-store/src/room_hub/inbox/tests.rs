@@ -95,6 +95,7 @@ fn post(author: RoomIdentity, reply_to_seq: Option<i64>) -> HubRoomPayload {
         lane: None,
         verified: Vec::new(),
         via_flow: None,
+        reply_event_id: None,
     }
 }
 
@@ -437,7 +438,10 @@ fn hub_backlog_commits_one_delivery_per_write_transaction() {
             &room,
             seq,
             seq.saturating_sub(ROOMS),
-            HubRoomPayload::Read { n: seq as i64 },
+            HubRoomPayload::Read {
+                n: seq as i64,
+                event_id: None,
+            },
         );
         assert_eq!(
             store.hub_room_intake(&delivery, &opened, 20_000).unwrap(),
@@ -465,7 +469,17 @@ fn hub_backlog_commits_one_delivery_per_write_transaction() {
 fn hub_ack_boundary_follows_each_applied_or_deduped_delivery() {
     let (_dir, store, _) = fixture("hub-intake-ack", 1);
     let room = room_id(0);
-    let make = |seq, prev| message(&room, seq, prev, HubRoomPayload::Read { n: seq as i64 });
+    let make = |seq, prev| {
+        message(
+            &room,
+            seq,
+            prev,
+            HubRoomPayload::Read {
+                n: seq as i64,
+                event_id: None,
+            },
+        )
+    };
     let (one, opened_one) = make(1, 0);
     let (two, opened_two) = make(2, 1);
     assert_eq!(

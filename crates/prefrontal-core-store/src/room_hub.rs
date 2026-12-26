@@ -3,7 +3,8 @@
 pub(crate) mod inbox;
 mod incidents;
 mod link;
-mod notices;
+pub(crate) mod notices;
+pub(crate) mod numbering;
 pub(crate) mod outbox;
 pub(crate) mod pending;
 pub(crate) mod repair;
@@ -25,6 +26,7 @@ use crate::{OperatorRoomCaller, RoomMemberTarget};
 pub use inbox::{HubIntake, HubQueuedDelivery, HubRoomDelivery, HubRoomOpen};
 pub(crate) use link::RoomHubLink;
 pub use link::ROOM_HUB_LINK_INPUT;
+pub use numbering::{NumberDifference, SharedRoomNumbering, UnnumberedEvents};
 pub use outbox::HubOutboxEntry;
 pub use pending::{
     AutoRsvpStep, HubWriteReply, HubWriteState, RoomPendingCreate, RoomPendingWrite,
@@ -46,16 +48,18 @@ pub enum RoomHubPass {
     WakeResolution,
     PushRecovery,
     BoardProposals,
+    PostFanout,
 }
 
 impl RoomHubPass {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Publisher,
         Self::InboxRetry,
         Self::Repair,
         Self::WakeResolution,
         Self::PushRecovery,
         Self::BoardProposals,
+        Self::PostFanout,
     ];
 
     pub fn input_tables(self) -> &'static [&'static str] {
@@ -80,6 +84,7 @@ impl RoomHubPass {
             ],
             Self::PushRecovery => &["room_hub_push_intent"],
             Self::BoardProposals => &["room_board_post_pending"],
+            Self::PostFanout => &["room_post_fanout"],
         }
     }
 }
@@ -166,12 +171,19 @@ pub enum HubRoomPayload {
         /// without this member reads the record as an ordinary post.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         via_flow: Option<HubFlowPost>,
+        /// The event that `input.reply_to_seq` names on the author's computer.
+        /// The number can belong to another event elsewhere.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_event_id: Option<String>,
     },
     State {
         command: Box<HubRoomCommand>,
     },
     Read {
         n: i64,
+        /// The event that has the number `n` on the author's computer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event_id: Option<String>,
     },
 }
 
@@ -250,6 +262,9 @@ pub enum HubRoomCommand {
         caller: RoomIdentity,
         input: RoomSignalInput,
         operator: Option<OperatorRoomCaller>,
+        /// The event that `input.seq` names on the author's computer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        event_id: Option<String>,
     },
     PollOpen {
         caller: RoomIdentity,
@@ -281,6 +296,22 @@ pub enum HubRoomCommand {
     Switched {
         snapshot: Box<HubRoomSnapshot>,
     },
+}
+
+impl HubRoomCommand {
+    /// A signal as its writer asks for it. Admission adds the target's event id.
+    pub fn signal(
+        caller: &RoomIdentity,
+        input: &RoomSignalInput,
+        operator: Option<&OperatorRoomCaller>,
+    ) -> Self {
+        Self::Signal {
+            caller: caller.clone(),
+            input: input.clone(),
+            operator: operator.cloned(),
+            event_id: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -359,7 +390,7 @@ impl HubRoomRecord {
                         && event.seq > 0
                         && event.created_at == self.created_at
                 }
-                HubRoomPayload::Read { n } => *n >= 0,
+                HubRoomPayload::Read { n, .. } => *n >= 0,
                 _ => true,
             }
     }

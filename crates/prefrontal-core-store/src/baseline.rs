@@ -199,10 +199,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "room_hub",
-        &[Migration {
-            version: 20,
-            statements: include_str!("../migrations/911_room_hub_told.sql"),
-        }],
+        &[
+            Migration {
+                version: 20,
+                statements: include_str!("../migrations/911_room_hub_told.sql"),
+            },
+            Migration {
+                version: 21,
+                statements: include_str!("../migrations/931_room_hub_numbers.sql"),
+            },
+        ],
     ),
     (
         crate::module_hook_permission::NAMESPACE,

@@ -141,6 +141,7 @@ pub(super) fn reserve(tx: &Connection, post: Admitted<'_>) -> rusqlite::Result<(
         lane: None,
         verified: Vec::new(),
         via_flow: Some(post.via_flow),
+        reply_event_id: None,
     };
     let event_id = pending::reserve(
         tx,

@@ -725,6 +725,60 @@ async fn room_hub_new_member_wakes_tenure_before_a_post() {
     }
 }
 
+/// The announcement of a shared post finds nobody to tell, because its
+/// recipients are approved only later. Approval itself must start their
+/// delivery, all of it, long before the 30-second backstop.
+#[tokio::test(start_paused = true)]
+async fn approved_recipients_reach_their_inbox_without_waiting_for_a_timer() {
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::time::sleep;
+
+    // One more post than `run_fanout` takes in a batch.
+    const POSTS: i64 = 65;
+    let dir = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+    let a_db = Database::new(&dir, "origin");
+    let b_db = Database::new(&dir, "recipient");
+    let a = a_db.open(BOX);
+    let b = Arc::new(b_db.open(REPLICA));
+    local_recipient(&b, &b_db);
+    setup_room(&a);
+    let fleet = Fleet::new();
+    start(&b, 0).await;
+    fleet.drain(&a).await;
+    fleet.receive_new(&a).await;
+    fleet.receive_new(&b).await;
+    observe(&b, held(REPLICA, 5), &fleet);
+
+    let service = WhereMany {
+        calls: Default::default(),
+        fail: false,
+        omit: false,
+    };
+    tokio::select! {
+        biased;
+        result = wakes::run(&b, &service, || async { Ok(head(&fleet)) }) => panic!("{result:?}"),
+        () = crate::bus::room_hub::run_fanout(Arc::clone(&b)) => panic!("the fanout owner stopped"),
+        () = async {
+            sleep(Duration::from_secs(2)).await;
+            posts(&fleet, &a, 0..POSTS).await;
+            fleet.receive_new(&b).await;
+            sleep(Duration::from_secs(5)).await;
+            assert_eq!(b_db.count("SELECT count(*) FROM room_hub_recipient WHERE status<>'approved'"), 0);
+            assert_eq!(b_db.count("SELECT count(*) FROM room_post_fanout"), 0);
+            assert_eq!(
+                b_db.count("SELECT count(*) FROM inbox_receipt WHERE delegated_source='room_post'"),
+                POSTS,
+                "each post is told once"
+            );
+            assert_eq!(
+                b_db.count("SELECT count(*) FROM inbox_item WHERE family='room_post' AND state='pending' AND attention='wake'"),
+                1
+            );
+        } => {}
+    }
+}
+
 struct HandoffDuringRecipientPage<'a> {
     store: &'a AlfonsoCoreStore,
     advanced: std::sync::atomic::AtomicBool,

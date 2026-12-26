@@ -101,6 +101,22 @@ unshipped slices on its integration branch move to `unshipped_settled_work` once
 the close-time grace elapses. Slices off that branch use the usual settlement-time
 grace, regardless of campaign state.
 
+## Core: shared rooms numbered differently
+
+`shared_room_numbers` reports one `warn` finding per shared room whose events
+have other numbers on the serving computer than on another one. The `key` ends
+with the room id. The sample carries `room_id` and what is known:
+
+- `difference`, `first_hub_seq`, `last_hub_seq`: a record from the hub named a
+  message by event id and by a number that isn't its number here. `difference`
+  is the number here minus the number in the record. The two hub numbers name
+  the first record that showed a difference and the one that showed the present
+  difference first.
+- `unnumbered_events`, `first_seq`: events without a hub number after the
+  room's switch to the hub, among its newest 5,000. They exist only here.
+
+`count` is the number of such events, or without any, the size of the difference.
+
 ## Core: slow store access
 
 `slow_store_access` is keyed per operation label and examines a fixed 15-minute

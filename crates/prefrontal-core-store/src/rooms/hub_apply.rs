@@ -5,8 +5,14 @@ use crate::room_hub::{
 };
 use crate::room_residence_identity::EventProjection;
 use std::cell::Cell;
+use target::Target;
 
 pub(crate) mod moved_head;
+#[cfg(test)]
+mod replay_vector_tests;
+pub(super) mod target;
+#[cfg(test)]
+mod target_tests;
 #[cfg(test)]
 mod tests;
 
@@ -41,34 +47,6 @@ pub(super) fn is_replaying() -> bool {
 /// notice was sent when it first arrived.
 pub(super) fn told_before() -> bool {
     REPLAYING.with(Cell::get) == Replay::ToldBefore
-}
-
-pub(super) fn channel_post_retry_after(
-    tx: &Connection,
-    room_id: &str,
-    author: &RoomIdentity,
-    created_at: i64,
-) -> rusqlite::Result<Option<i64>> {
-    // Hub order can differ from enqueue order. Check prior accepted posts on
-    // either side of the enqueue time carried in the sealed record.
-    let radius = CHANNEL_POST_RATE_LIMIT_MS - 1;
-    let distance: Option<i64> = tx.query_row(
-        "SELECT MIN(abs(created_at - ?4))
-         FROM room_events INDEXED BY room_events_author_signal_idx
-         WHERE room_id=?1 AND author_harness=?2 AND author_session_id=?3
-           AND kind='post' AND author_kind='member' AND hub_state IS NULL
-           AND created_at BETWEEN ?5 AND ?6",
-        params![
-            room_id,
-            author.harness,
-            author.session_id,
-            created_at,
-            created_at.saturating_sub(radius),
-            created_at.saturating_add(radius),
-        ],
-        |row| row.get(0),
-    )?;
-    Ok(distance.map(|distance| CHANNEL_POST_RATE_LIMIT_MS - distance))
 }
 
 /// Refuse to append an event here to a room whose order the hub decides. An event
@@ -466,7 +444,7 @@ impl PreparedHubPost {
             room,
             head,
             mode.as_deref(),
-            input.reply_to_seq,
+            target::resolve(conn, record)?.seq(),
             &mut |row| {
                 let event = row_to_event(row)?;
                 if row.get::<_, Option<String>>("author_agent_id")?.is_some() {
@@ -644,6 +622,8 @@ pub(crate) fn apply(
     }
 
     let replay = replay_of(tx, record, received_at)?;
+    let target = target::resolve(tx, record)?;
+    target::note_difference(tx, record, &target, hub_seq)?;
     tx.execute_batch("SAVEPOINT hub_room_mutation")?;
     let changes_before = tx.total_changes();
     let result = {
@@ -655,6 +635,7 @@ pub(crate) fn apply(
             before,
             hub_seq,
             received_at,
+            &target,
             post.as_deref_mut(),
         )
     };
@@ -687,7 +668,7 @@ pub(crate) fn apply(
                 }),
                 lane: *lane,
                 deliver: deliver.clone(),
-                body: json!({"text": input.text, "replyToSeq": input.reply_to_seq, "urgent": urgent}),
+                body: json!({"text": input.text, "replyToSeq": target.seq(), "urgent": urgent}),
                 created_at: record.created_at,
             };
             insert_verbatim(
@@ -699,6 +680,14 @@ pub(crate) fn apply(
                 true,
             )?;
             crate::room_hub::wakes::advance_below_floor(tx, room_id, event.seq, hub_seq)?;
+            crate::room_hub::notices::notice_refused_post(
+                tx,
+                room_id,
+                &record.event_id,
+                code,
+                &err(&error).message,
+                received_at,
+            )?;
         }
         save_receipt(tx, record, hub_seq, "rejected")?;
         pending::finish(tx, record, Some(code.as_str()), received_at)?;
@@ -957,12 +946,16 @@ fn apply_mutation(
     before: i64,
     hub_seq: u64,
     received_at: i64,
+    target: &Target,
     post: Option<&mut PreparedHubPost>,
 ) -> rusqlite::Result<()> {
     let room_id = record.room_id.as_str();
     let now = record.created_at;
     match &record.payload {
-        HubRoomPayload::Read { n } => write_read(tx, room_id, *n, now),
+        HubRoomPayload::Read { .. } => match target.seq() {
+            Some(n) => write_read(tx, room_id, n, now),
+            None => Ok(()),
+        },
         HubRoomPayload::Post {
             author,
             author_agent_id,
@@ -973,6 +966,7 @@ fn apply_mutation(
             lane,
             verified,
             via_flow,
+            ..
         } => {
             if crate::room_hub::reseed::apply_post(tx, record, before + 1, hub_seq)? {
                 return Ok(());
@@ -995,19 +989,25 @@ fn apply_mutation(
                     now,
                     &mut post.history,
                 )?,
-                None => AlfonsoCoreStore::post_in_tx(
-                    tx,
-                    room_id,
-                    &caller,
-                    input,
-                    *urgent,
-                    operator.as_ref(),
-                    verified,
-                    now,
-                    &post.fingerprint,
-                    &mut post.history,
-                    author_agent_id.as_deref(),
-                )?,
+                None => {
+                    // The fingerprint was taken from the input as it was sent,
+                    // so a repeated send is still recognised.
+                    let mut input = input.clone();
+                    input.reply_to_seq = target.seq();
+                    AlfonsoCoreStore::post_in_tx(
+                        tx,
+                        room_id,
+                        &caller,
+                        &input,
+                        *urgent,
+                        operator.as_ref(),
+                        verified,
+                        now,
+                        &post.fingerprint,
+                        &mut post.history,
+                        author_agent_id.as_deref(),
+                    )?
+                }
             };
             let changes = tx.execute(
                 "UPDATE room_events SET deliver=?3,lane=?4,author_agent_id=?5
@@ -1111,6 +1111,23 @@ fn apply_mutation(
             HubRoomCommand::Switched { snapshot } => {
                 apply_snapshot(tx, record, snapshot, before, true)
             }
+            HubRoomCommand::Signal {
+                caller,
+                input,
+                operator,
+                ..
+            } => match target {
+                Target::At(seq) => AlfonsoCoreStore::signal_in_tx(
+                    tx,
+                    room_id,
+                    caller,
+                    input,
+                    *seq,
+                    now,
+                    operator.as_ref(),
+                ),
+                Target::Unknown => Ok(()),
+            },
             command => super::hub_writes::apply_state(tx, room_id, now, &record.event_id, command),
         },
         HubRoomPayload::History { .. } => unreachable!("history is inserted without validation"),

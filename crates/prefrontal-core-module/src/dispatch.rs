@@ -2370,11 +2370,7 @@ mod rooms {
                     &room_id,
                     &caller,
                     last_route,
-                    HubRoomCommand::Signal {
-                        caller: caller.clone(),
-                        input: input.clone(),
-                        operator: operator.clone(),
-                    },
+                    HubRoomCommand::signal(&caller, &input, operator.as_ref()),
                     || store.signal_with_operator(&room_id, &caller, &input, operator.as_ref()),
                 )
             }

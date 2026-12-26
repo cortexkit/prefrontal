@@ -4,7 +4,8 @@ use crate::inbox::{
 };
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use cortexkit_role_agent_inbox::post::Attention;
-use rusqlite::{params, Connection};
+use prefrontal_core::rooms::store::RoomStoreErrorCode;
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::json;
 
 /// The family of the notices a shared-room post's sender gets about it.
@@ -55,6 +56,55 @@ pub(super) fn notice_withdrawn_post(
         ),
     );
     insert_core_notice_conn(conn, &InboxTarget::Head(sender.into()), &notice, now)?;
+    Ok(())
+}
+
+/// Tell the sender of a shared post that the room's checks refused it when it
+/// came back from the hub. Only the computer it was written on still holds it
+/// as a pending write, so only that computer tells, and only once.
+pub(crate) fn notice_refused_post(
+    conn: &Connection,
+    room: &str,
+    event: &str,
+    code: RoomStoreErrorCode,
+    message: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let sent: Option<(String, String, bool)> = conn
+        .query_row(
+            "SELECT p.delayed_post_sender,coalesce(r.title,p.room_id),coalesce(r.mode='meeting',0)
+             FROM room_hub_pending p LEFT JOIN rooms r ON r.room_id=p.room_id
+             WHERE p.room_id=?1 AND p.event_id=?2 AND p.rejected=0
+               AND p.delayed_post_sender IS NOT NULL",
+            params![room, event],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?;
+    let Some((sender, title, meeting)) = sent else {
+        return Ok(());
+    };
+    let reason = match code {
+        RoomStoreErrorCode::UnknownMember => "you weren't a member of the room when it arrived",
+        RoomStoreErrorCode::Forbidden if meeting => {
+            "you didn't hold the meeting's stage when it arrived"
+        }
+        RoomStoreErrorCode::Forbidden => "you had left the room or not entered it when it arrived",
+        RoomStoreErrorCode::StaleLease => "it was written for an earlier turn on the stage",
+        RoomStoreErrorCode::Terminal => "the room was closed when it arrived",
+        RoomStoreErrorCode::InvalidRequest => "the message it replies to isn't in the room",
+        // The other checks already say what is wrong in a sentence.
+        _ => message,
+    };
+    let notice = sender_notice(
+        format!("{FAMILY}:{event}:refused"),
+        room,
+        event,
+        format!(
+            "Your post in \"{}\" ({room}) wasn't accepted: {reason}. It stands there, but nobody was woken by it. Post it again if it still matters.",
+            quoted_title(&title)
+        ),
+    );
+    insert_core_notice_conn(conn, &InboxTarget::Head(sender), &notice, now)?;
     Ok(())
 }
 

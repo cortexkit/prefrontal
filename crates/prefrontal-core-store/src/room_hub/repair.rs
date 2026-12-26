@@ -129,7 +129,7 @@ impl AlfonsoCoreStore {
             let result = if let Some(origin) = foreign_origin {
                 let posts = copy_posts(&tx, room)?;
                 discard_copy(&tx, room)?;
-                tx.execute("UPDATE room_hub_subject SET received_through=0,history_seen=0 WHERE room_id=?1", [room])?;
+                tx.execute("UPDATE room_hub_subject SET received_through=0,history_seen=0,numbering_json=NULL WHERE room_id=?1", [room])?;
                 tx.execute(
                     "INSERT INTO room_hub_repair(room_id,title,origin_box,generation,active,live_through,original_fault,copy_posts) VALUES (?1,?2,?3,1,1,?4,?5,?6)
                      ON CONFLICT(room_id) DO UPDATE SET title=excluded.title,origin_box=excluded.origin_box,
@@ -399,7 +399,7 @@ pub(super) fn rebuild_reseed(tx: &Connection, room: &str, now: i64) -> rusqlite:
     discard_copy(tx, room)?;
     tx.execute("DELETE FROM room_hub_queue WHERE room_id=?1", [room])?;
     tx.execute(
-        "UPDATE room_hub_subject SET received_through=0,history_seen=0 WHERE room_id=?1",
+        "UPDATE room_hub_subject SET received_through=0,history_seen=0,numbering_json=NULL WHERE room_id=?1",
         [room],
     )?;
     tx.execute(

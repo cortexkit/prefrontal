@@ -1284,6 +1284,7 @@ async fn hub_room_mention_pushes_only_from_the_origin_after_restart() {
             lane: None,
             verified: vec![],
             via_flow: None,
+            reply_event_id: None,
         },
     );
     assert!(b.hub_room_push_intents(32).unwrap().is_empty());
@@ -1393,6 +1394,7 @@ async fn hub_room_mention_pushes_once_and_a_redelivery_does_not_push_again() {
         lane: None,
         verified: vec![],
         via_flow: None,
+        reply_event_id: None,
     };
     assert_eq!(deliver(2, B, post()), HubIntake::Applied);
     assert_eq!(

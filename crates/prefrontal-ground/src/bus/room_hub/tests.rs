@@ -199,6 +199,7 @@ fn post(room_id: &str) -> HubRoomRecord {
             deliver: Some("phone".into()),
             lane: Some(BoardLane::Status),
             via_flow: None,
+            reply_event_id: None,
             input: RoomPostInput {
                 text: "plaintext sentinel never enters the hub".into(),
                 reply_to_seq: None,
@@ -354,7 +355,10 @@ async fn stuck_room_drains_in_order_after_restart_without_rewinding_checkpoint()
 
     let read = |room, seq: u64| HubRoomRecord {
         event_id: hub_room_event_id(room, BOX, "l", &seq.to_string()),
-        payload: HubRoomPayload::Read { n: 1 },
+        payload: HubRoomPayload::Read {
+            n: 1,
+            event_id: None,
+        },
         ..post(room)
     };
     vault.epoch.store(2, Ordering::Relaxed);

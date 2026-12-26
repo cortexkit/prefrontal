@@ -110,7 +110,8 @@ at the time of the invite. Absent fields are omitted, not set to `null`.
   with `kind: "post"` and `state: "sending"`. It is not in `events` and does not
   advance `servedSeq`.
 - `rooms-read-rejected-post.json` shows a refused post with
-  `reason: "rate_limited"`. `rooms-posts-watch-pending.json` is the captured
+  `reason: "invalid_request"`: it replies to a message the room doesn't have.
+  `rooms-posts-watch-pending.json` is the captured
   phone change notice for that refusal, with the same `pending` item and no new
   events. Pending entries are snapshots, not deltas; in a change notice,
   omitted `pending` means empty. Reads do not clear a rejection. It drops out

@@ -349,11 +349,13 @@ pub(crate) mod hub_writes;
 mod lifecycle_wakes;
 mod operator_calls;
 mod post_mutation;
+mod post_rate;
 mod seat_lookup;
 mod state_mutations;
 use errors::*;
 use lifecycle_wakes::{insert_lifecycle_wake_intents, tells_room_chair};
 pub use operator_calls::OperatorRoomMutationAction;
+use seat_lookup::stage_holder_matches_member;
 use snapshot_assembly::{
     project_pending_seats, same_snapshot_identities, snapshot, snapshot_from_records,
     snapshot_from_records_with_presence, snapshot_with_stored_membership,
@@ -552,7 +554,6 @@ fn drop_member_room_wakes(
 }
 const SIGNAL_RATE_LIMIT_MS: i64 = 5_000;
 const POLL_VOTE_RATE_LIMIT_MS: i64 = 5_000;
-const CHANNEL_POST_RATE_LIMIT_MS: i64 = 2_000;
 
 /// Returns how many milliseconds the caller must still wait before repeating a
 /// rate-limited action last taken at `last_at`, or `None` when it may act now.
@@ -1246,25 +1247,6 @@ fn require_member(
     })
 }
 
-fn stage_holder_matches_member(
-    conn: &Connection,
-    room_id: &str,
-    holder: &RoomIdentity,
-    member: &RoomMemberRecord,
-) -> rusqlite::Result<bool> {
-    let Some(holder_member) = (match live_agent_id_for_residence(conn, holder)? {
-        Some(agent_id) => load_member_by_agent_id(conn, room_id, &agent_id)?,
-        None => load_member_by_residence(conn, room_id, holder, false)?,
-    }) else {
-        return Ok(false);
-    };
-    Ok(match (&holder_member.agent_id, &member.agent_id) {
-        (Some(holder_agent_id), Some(member_agent_id)) => holder_agent_id == member_agent_id,
-        (None, None) => holder_member.identity == member.identity,
-        _ => false,
-    })
-}
-
 fn member_key(member: &RoomMemberRecord) -> serde_json::Value {
     match &member.agent_id {
         Some(agent_id) => json!({ "agent_id": agent_id }),
@@ -1473,11 +1455,10 @@ fn load_read_snapshot_events(
     Ok(rows)
 }
 
-/// A channel root post needs only the last post per stored author for rate
-/// limits. Older events can name a member's former harness; decoding maps that
-/// identity to the current member. Keep each stored author separately so the
-/// latest post still wins after that mapping. Root posts have no parent or
-/// thread to notify. Retain all control events for the other folds.
+/// A channel root post needs no older post's body: it has no parent and no
+/// thread to notify. Keep the last post per stored author and all control
+/// events for the folds. Older events can name a member's former harness;
+/// decoding maps that identity to the current member.
 #[cfg(test)]
 fn load_channel_root_post_history(
     conn: &Connection,
@@ -6559,7 +6540,7 @@ impl AlfonsoCoreStore {
         }
         let now = input.now.unwrap_or_else(now_ms);
         self.run_room_mutation_with_events(room_id, now, false, |tx| {
-            Self::signal_in_tx(tx, room_id, caller, input, now, operator)
+            Self::signal_in_tx(tx, room_id, caller, input, input.seq, now, operator)
         })
     }
 
@@ -7772,17 +7753,6 @@ fn last_signal_at(
         .map(|(at, _)| at))
 }
 
-fn last_channel_post_at(events: &[RoomEventRecord], caller: &RoomIdentity) -> Option<i64> {
-    events
-        .iter()
-        .rev()
-        .find(|event| {
-            event.kind == RoomEventKind::Post
-                && event.author.as_member_key().as_ref() == Some(caller)
-        })
-        .map(|event| event.created_at)
-}
-
 fn resolve_mentions(
     text: &str,
     members: &[RoomMemberRecord],
@@ -8247,7 +8217,7 @@ impl RoomStore for AlfonsoCoreStore {
                 if was_warm {
                     // A warm snapshot lacks the hidden fold accumulator. Keep its
                     // existing control-event rebuild path free of checkpoint writes.
-                    let events = self.load_events_for_get_room(conn, room_id, None)?;
+                    let events = self.load_events_for_warm_rebuild(conn, room_id)?;
                     let snapshot = snapshot_from_records(conn, room, members, &events)?;
                     self.cache_room_snapshot(room_id, head_seq, &snapshot);
                     return Ok((Some(snapshot), None));
@@ -8875,10 +8845,6 @@ mod tests {
                     snapshot_from_records(conn, room, members, &lean)?
                 );
                 assert_eq!(
-                    last_channel_post_at(&full, &owner),
-                    last_channel_post_at(&lean, &owner)
-                );
-                assert_eq!(
                     identity_is_present(conn, "rm_channel_history", &full, &owner)?,
                     identity_is_present(conn, "rm_channel_history", &lean, &owner)?
                 );
@@ -8927,10 +8893,6 @@ mod tests {
                         .filter(|e| e.kind == RoomEventKind::Post)
                         .count(),
                     1
-                );
-                assert_eq!(
-                    last_channel_post_at(&full, &owner),
-                    last_channel_post_at(&lean, &owner)
                 );
                 let room = require_room(conn, room_id)?;
                 let members = load_members(conn, room_id)?;

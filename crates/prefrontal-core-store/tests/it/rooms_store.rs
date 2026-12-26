@@ -3064,7 +3064,7 @@ fn backward_clock_step_keeps_rate_limit_retry_within_its_window() {
         "poll vote just before window ends",
     );
 
-    // Channel post: limited to one post per 2_000 ms.
+    // Channel posts: one author may write eight within 10_000 ms.
     let creator = id("skew-post-creator");
     create_channel(
         &store,
@@ -3087,17 +3087,20 @@ fn backward_clock_step_keeps_rate_limit_retry_within_its_window() {
             },
         )
     };
-    post("first", 300_010).unwrap();
+    for n in 1..=8 {
+        post(&format!("post {n}"), 300_010).unwrap();
+    }
     assert_retry(
-        post("second", 300_010 - STEP_BACK_MS),
-        2_000,
+        post("ninth", 300_010 - STEP_BACK_MS),
+        10_000,
         "channel post after backward step",
     );
     assert_retry(
-        post("second", 300_010 + 1_999),
+        post("ninth", 300_010 + 9_999),
         1,
         "channel post just before window ends",
     );
+    post("ninth", 300_010 + 10_000).unwrap();
 
     drop(store);
     let _ = std::fs::remove_dir_all(&dir);
@@ -4506,23 +4509,26 @@ fn channel_posts_require_presence_rate_limit_and_resolve_mentions() {
         .find(|event| event.kind == RoomEventKind::Post)
         .unwrap();
     assert_eq!(post.body.get("mentions").unwrap(), &serde_json::json!([]));
-    assert_eq!(
-        store
-            .post(
-                "rm_post_channel",
-                &creator,
-                &RoomPostInput {
-                    text: "too soon".into(),
-                    reply_to_seq: None,
-                    lease_generation: None,
-                    send_id: Some("rate-limited-post".into()),
-                    now: Some(5_000),
-                },
-            )
-            .unwrap_err()
-            .code,
-        RoomStoreErrorCode::RateLimited
-    );
+    // Several answers written in one step all fit; the ninth post doesn't.
+    let another = |n: usize| {
+        store.post(
+            "rm_post_channel",
+            &creator,
+            &RoomPostInput {
+                text: format!("answer {n}"),
+                reply_to_seq: None,
+                lease_generation: None,
+                send_id: Some(format!("answer-{n}")),
+                now: Some(4_020),
+            },
+        )
+    };
+    for n in 2..=8 {
+        another(n).unwrap();
+    }
+    let limited = another(9).unwrap_err();
+    assert_eq!(limited.code, RoomStoreErrorCode::RateLimited);
+    assert_eq!(limited.retry_after_ms, Some(10_000));
     store
         .post(
             "rm_post_channel",
@@ -4532,7 +4538,7 @@ fn channel_posts_require_presence_rate_limit_and_resolve_mentions() {
                 reply_to_seq: None,
                 lease_generation: None,
                 send_id: Some("later-post".into()),
-                now: Some(6_020),
+                now: Some(14_020),
             },
         )
         .unwrap();
@@ -4540,7 +4546,7 @@ fn channel_posts_require_presence_rate_limit_and_resolve_mentions() {
         .leave(
             "rm_post_channel",
             &alex_smith,
-            &LeaveRoomInput { now: Some(6_021) },
+            &LeaveRoomInput { now: Some(14_021) },
         )
         .unwrap();
     let after_leave = store
@@ -4552,7 +4558,7 @@ fn channel_posts_require_presence_rate_limit_and_resolve_mentions() {
                 reply_to_seq: None,
                 lease_generation: None,
                 send_id: Some("left-mention".into()),
-                now: Some(8_020),
+                now: Some(14_022),
             },
         )
         .unwrap();

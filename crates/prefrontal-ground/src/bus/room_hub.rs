@@ -20,9 +20,11 @@ use prefrontal_core_store::{
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
+mod fanout;
 mod nats;
 mod schedule;
 mod wakes;
+pub use fanout::run_fanout;
 pub use nats::{run_consumer, run_publisher, run_publisher_reporting, NatsRoomHub};
 pub use schedule::RoomHubChanges;
 

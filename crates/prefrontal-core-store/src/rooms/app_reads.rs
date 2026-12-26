@@ -683,7 +683,10 @@ impl AlfonsoCoreStore {
                         room_id,
                         &origin,
                         now,
-                        HubRoomPayload::Read { n: target },
+                        HubRoomPayload::Read {
+                            n: target,
+                            event_id: hub_apply::target::event_id(&tx, room_id, Some(target))?,
+                        },
                         false,
                     )?;
                 }

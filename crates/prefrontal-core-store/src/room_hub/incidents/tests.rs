@@ -134,7 +134,10 @@ fn a_foreign_outbox_origin_opens_only_one_alert_until_the_head_is_removed() {
         event_id: "foreign-event".into(),
         origin_box: OTHER.into(),
         created_at: 10,
-        payload: HubRoomPayload::Read { n: 1 },
+        payload: HubRoomPayload::Read {
+            n: 1,
+            event_id: None,
+        },
         reseed: None,
     };
     // The public enqueue path already rejects mismatched origins; model an older row.

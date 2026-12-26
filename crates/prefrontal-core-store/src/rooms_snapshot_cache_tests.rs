@@ -70,8 +70,18 @@ fn snapshot_bytes(snapshot: &RoomSnapshot) -> Vec<u8> {
 }
 
 fn assert_full_equivalence(store: &AlfonsoCoreStore, actual: &RoomSnapshot) {
+    // `snapshot` reads the sparse events that a rebuild reads too. Fold every
+    // stored event here, so that the comparison can find a missing one.
     let full = store
-        .with_read(|conn| snapshot(conn, "rm_snapshot_suffix"))
+        .with_read(|conn| {
+            let room_id = "rm_snapshot_suffix";
+            snapshot_from_records(
+                conn,
+                require_room(conn, room_id)?,
+                load_members(conn, room_id)?,
+                &load_events(conn, room_id)?,
+            )
+        })
         .unwrap();
     assert_eq!(actual, &full);
     assert_eq!(snapshot_bytes(actual), snapshot_bytes(&full));
@@ -192,7 +202,7 @@ fn get_room_incremental_snapshot_matches_full_fold_for_every_event_kind() {
         ];
         store.get_room("rm_snapshot_suffix").unwrap().unwrap();
         for (kind, body, neutral) in cases {
-            let seq = append(&store, kind, &chair, body);
+            append(&store, kind, &chair, body);
             if kind == RoomEventKind::Adjourn {
                 store
                     .with_conn(|conn| {
@@ -206,10 +216,8 @@ fn get_room_incremental_snapshot_matches_full_fold_for_every_event_kind() {
             if neutral {
                 assert_eq!(store.room_event_rows_read(), 1, "{mode:?} {kind:?}");
             } else {
-                assert!(
-                    store.room_event_rows_read() >= seq as usize,
-                    "{mode:?} {kind:?}"
-                );
+                // The tail check reads the new event and the rebuild reads it again.
+                assert!(store.room_event_rows_read() > 1, "{mode:?} {kind:?}");
             }
             assert_full_equivalence(&store, &actual);
         }
@@ -323,6 +331,43 @@ fn get_room_incremental_reads_only_appended_rows_and_caches_the_new_head() {
         .unwrap();
     assert_eq!(actual, full_visible);
     assert_eq!(snapshot_bytes(&actual), snapshot_bytes(&full_visible));
+    drop(store);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn get_room_rebuild_after_a_reaction_decodes_no_post_body() {
+    let (store, path, chair) = fixture(RoomKind::Channel);
+    for i in 0..40 {
+        append(
+            &store,
+            RoomEventKind::Post,
+            &chair,
+            json!({"text":format!("history {i}")}),
+        );
+    }
+    store.get_room("rm_snapshot_suffix").unwrap().unwrap();
+    append(
+        &store,
+        RoomEventKind::Signal,
+        &chair,
+        json!({"kind":"ACK_AGREE"}),
+    );
+    store.reset_room_event_rows_read();
+    store
+        .room_get_room_body_json_parses
+        .store(0, Ordering::Relaxed);
+    let reacted = store.get_room("rm_snapshot_suffix").unwrap().unwrap();
+    assert_eq!(
+        store.room_get_room_body_json_parses.load(Ordering::Relaxed),
+        0,
+        "a reaction must not decode the bodies of the posts before it"
+    );
+    assert!(
+        store.room_event_rows_read() < 40,
+        "the rebuild must read the controls and the posts they refer to, not the history"
+    );
+    assert_full_equivalence(&store, &reacted);
     drop(store);
     std::fs::remove_file(path).unwrap();
 }

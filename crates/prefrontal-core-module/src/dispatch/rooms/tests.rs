@@ -928,11 +928,6 @@ fn composite_channel_posts_preserve_urgent_and_default_to_folded_broadcasts() {
     assert!(sent.contains("rm_channel is being created"), "{sent}");
     crate::room_hub_test_support::make_local_fixture(&store, &path, "rm_channel");
     for (call_id, urgent) in [("plain", None), ("urgent", Some(true))] {
-        if urgent.is_some() {
-            // Channel posts are rate limited per author on the wall clock, and this
-            // path has no injectable post clock, so wait out the window between posts.
-            std::thread::sleep(std::time::Duration::from_millis(2_100));
-        }
         let mut input = json!({"action": "post", "room_id": "rm_channel", "text": "@all act now"});
         if let Some(value) = urgent {
             input["urgent"] = json!(value);

@@ -150,6 +150,56 @@ fn a_clean_core_reports_no_findings() {
 }
 
 #[test]
+fn a_shared_room_numbered_differently_is_a_finding_of_its_own() {
+    use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind};
+
+    let store = fresh_store("findings-room-numbers");
+    for room in ["rm_drifted", "rm_even", "rm_told"] {
+        let mut input = CreateRoomInput::meeting(room, Vec::new());
+        input.room_id = Some(room.into());
+        input.mode = RoomKind::Channel;
+        input.now = Some(1_000);
+        store
+            .create_room_with_events(&RoomIdentity::new("opencode", "ses_chair"), &input)
+            .unwrap();
+    }
+    store
+        .with_board_write_for_test(|conn| {
+            conn.execute_batch(
+                "UPDATE rooms SET hub_mode='hub';
+                 UPDATE room_events SET hub_seq=seq WHERE room_id<>'rm_drifted';
+                 INSERT INTO room_hub_subject(room_id,subject,numbering_json)
+                 VALUES('rm_told','told','{\"first\":4,\"last\":9,\"difference\":-20}');",
+            )
+        })
+        .unwrap();
+    let reply = run(&store, &healthy(), json!({}));
+    let findings = reply["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert!(findings
+        .iter()
+        .all(|finding| finding["check"] == "shared_room_numbers"));
+    let finding = |room: &str| {
+        let key = format!("shared_room_numbers/{room}");
+        findings
+            .iter()
+            .find(|finding| finding["key"] == key)
+            .unwrap()
+    };
+    let drifted = finding("rm_drifted");
+    assert_eq!(drifted["count"], 1);
+    assert_eq!(drifted["first_seen_ms"], 1_000);
+    assert_eq!(drifted["samples"][0]["first_seq"], 1);
+    let told = finding("rm_told");
+    assert_eq!(told["count"], 20);
+    assert_eq!(
+        told["samples"][0],
+        json!({"room_id":"rm_told","difference":-20,"first_hub_seq":4,"last_hub_seq":9})
+    );
+    assert!(told["summary"].as_str().unwrap().contains("20 lower"));
+}
+
+#[test]
 fn runner_head_pending_restart_failure_remains_a_finding_until_cleared() {
     let store = fresh_store("runner-head-refresh-finding");
     store

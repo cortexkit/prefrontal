@@ -71,6 +71,7 @@ pub(super) fn stage(
                 lane: event.lane,
                 verified: Vec::new(),
                 via_flow: None,
+                reply_event_id: None,
             },
             reseed: Some(HubRoomReseed::CarriedPost {
                 previous_hub_id: previous_hub.into(),
@@ -100,6 +101,7 @@ pub(super) fn stage(
                 lane: None,
                 verified: Vec::new(),
                 via_flow: None,
+                reply_event_id: None,
             },
             reseed: Some(HubRoomReseed::OmittedState {
                 count: differences.len(),

@@ -183,6 +183,7 @@ fn chair_post(
             lane: None,
             verified: Vec::new(),
             via_flow: None,
+            reply_event_id: None,
         },
         reseed: None,
     };

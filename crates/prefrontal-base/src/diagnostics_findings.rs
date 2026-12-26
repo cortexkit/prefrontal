@@ -1207,6 +1207,55 @@ fn agents_not_imported(store: &AlfonsoCoreStore, now: i64) -> Result<Option<Valu
     })))
 }
 
+/// Shared rooms whose events have other numbers here than on another computer.
+fn shared_room_numbers(store: &AlfonsoCoreStore, now: i64) -> Result<Vec<Value>, String> {
+    let rooms = store
+        .shared_rooms_numbered_differently()
+        .map_err(|error| error.to_string())?;
+    Ok(rooms
+        .into_iter()
+        .map(|room| {
+            let title = prefrontal_core::wakes::render::sanitize_wake_value(&room.title);
+            let mut summary = format!("The shared room \"{title}\" ({})", room.room_id);
+            let mut sample = json!({"room_id": room.room_id});
+            let (mut count, mut first_seen, mut last_seen) = (0, now, now);
+            if let Some(difference) = &room.difference {
+                count = difference.difference.abs();
+                let side = if difference.difference > 0 { "higher" } else { "lower" };
+                summary.push_str(&format!(
+                    " numbers its events differently on this computer: a message has a number {count} {side} here than on the computer that referred to it."
+                ));
+                sample["difference"] = json!(difference.difference);
+                sample["first_hub_seq"] = json!(difference.first_hub_seq);
+                sample["last_hub_seq"] = json!(difference.last_hub_seq);
+            }
+            if let Some(events) = &room.unnumbered {
+                if room.difference.is_some() {
+                    summary.push_str(" It also");
+                }
+                summary.push_str(&format!(
+                    " holds {} event(s) that exist only on this computer, the first with the number {}.",
+                    events.count, events.first_seq
+                ));
+                (count, first_seen, last_seen) = (events.count, events.first_at_ms, events.last_at_ms);
+                sample["unnumbered_events"] = json!(events.count);
+                sample["first_seq"] = json!(events.first_seq);
+            }
+            json!({
+                "check": "shared_room_numbers",
+                "key": format!("shared_room_numbers/{}", room.room_id),
+                "severity": "warn",
+                "count": count,
+                "first_seen_ms": first_seen,
+                "last_seen_ms": last_seen,
+                "summary": summary,
+                "hint": "Replies, reactions and read marks still find their message, because they name it by its event id. Only a computer with an older version uses the numbers. Look for an event that one computer has and the other doesn't, before the first difference: something wrote it without the hub, or two versions treat the same record differently. Only the room's newest 5,000 events are checked for events without a hub number.",
+                "samples": [sample],
+            })
+        })
+        .collect())
+}
+
 fn slow_store_access(store: &AlfonsoCoreStore) -> impl Iterator<Item = Value> {
     store.slow_store_access().into_iter().map(|access| {
         let first = access.samples.iter().map(|s| s.at_ms).min().unwrap_or(0);
@@ -1333,6 +1382,7 @@ pub fn reply(inputs: Inputs<'_>, params: Value) -> Result<Value, FatalError> {
         )
         .chain(store_foreign_key_failure(store))
         .chain(agents_not_imported(store, now).map_err(store_error)?)
+        .chain(shared_room_numbers(store, now).map_err(store_error)?)
         .chain(slow_store_access(store))
         .chain(tool_result_json_dumps(store, since).map_err(store_error)?)
         .chain(unshipped_settled_work.iter().cloned())

@@ -1,8 +1,8 @@
 use super::*;
 use prefrontal_core::rooms::store::RoomStore;
 use prefrontal_core::rooms::{
-    AdjournRoomInput, EnterRoomInput, RoomEventKind, RoomRsvp, RoomSignalInput, RsvpRoomInput,
-    SignalKind, StartPolicy,
+    AdjournRoomInput, EnterRoomInput, GrantStageInput, ReleaseStageInput, RoomEventKind, RoomRsvp,
+    RoomSignalInput, RsvpRoomInput, SignalKind, StartPolicy,
 };
 use prefrontal_core_store::entorhinal_residence::EntorhinalResidence;
 
@@ -99,6 +99,7 @@ async fn hub_meeting_lifecycle_and_hand_obligations_reach_only_the_holder() {
         HubRoomCommand::Signal {
             caller: member.clone(),
             operator: None,
+            event_id: None,
             input: RoomSignalInput {
                 kind: SignalKind::RequestStage,
                 seq: None,
@@ -144,6 +145,129 @@ async fn hub_meeting_lifecycle_and_hand_obligations_reach_only_the_holder() {
         (std::array::from_fn(|_| [vec![CHAIR.to_owned()], vec![AGENT.to_owned()]]), [1, 0]),
         "every lifecycle notice belongs on its member's holder, and the hand only on the chair's holder",
     );
+}
+
+/// Who holds the stage follows from the room's records alone. A computer whose
+/// registry has another agent in the holder's session must still take the
+/// holder's post and release, or its numbers fall behind the others'.
+#[tokio::test]
+async fn a_stage_holder_is_the_same_on_computers_whose_registries_differ() {
+    let dir = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
+    let a_db = Database::new(&dir, "chair");
+    let b_db = Database::new(&dir, "member");
+    let a = a_db.open(BOX);
+    let b = b_db.open(REPLICA);
+    let fleet = Fleet::new();
+    let chair = chair();
+    let member = RoomIdentity::new("opencode", "member");
+    for (store, agent, seat) in [
+        (&a, CHAIR, &chair),
+        (&a, "agent_dddddddd", &member),
+        (&b, AGENT, &member),
+    ] {
+        store
+            .register_inbox_test_head(agent, &seat.harness, &seat.session_id)
+            .unwrap();
+    }
+    let room = "rm_stage_by_records";
+    let mut invitee = RoomInviteeInput::member(&member.harness, &member.session_id);
+    invitee.agent_id = Some(AGENT.into());
+    a.admit_room_create(
+        &chair,
+        &CreateRoomInput {
+            room_id: Some(room.into()),
+            chair_agent_id: Some(CHAIR.into()),
+            min_quorum: Some(2),
+            start_policy: Some(StartPolicy::StartWithout),
+            now: Some(1000),
+            ..CreateRoomInput::meeting(room, vec![invitee])
+        },
+    )
+    .unwrap();
+    sync(&fleet, &a, &b).await;
+    stage(
+        &b,
+        room,
+        HubRoomCommand::Rsvp {
+            caller: member.clone(),
+            input: RsvpRoomInput {
+                rsvp: RoomRsvp::Accepted,
+                now: Some(1010),
+            },
+        },
+        1010,
+    );
+    sync(&fleet, &b, &a).await;
+    for now in [1011, 1012] {
+        assert_eq!(a.hub_room_stage_deadlines(now).unwrap(), 1);
+        sync(&fleet, &a, &b).await;
+    }
+    for (store, other, caller, now) in [(&a, &b, &chair, 1020), (&b, &a, &member, 1030)] {
+        stage(
+            store,
+            room,
+            HubRoomCommand::Enter {
+                caller: caller.clone(),
+                input: EnterRoomInput {
+                    now: Some(now),
+                    last_route: None,
+                    send_id: None,
+                },
+            },
+            now,
+        );
+        sync(&fleet, store, other).await;
+    }
+    stage(
+        &a,
+        room,
+        HubRoomCommand::GrantStage {
+            caller: chair.clone(),
+            input: GrantStageInput {
+                target: member.clone(),
+                send_id: None,
+                expected_lease_generation: None,
+                ack_seq: None,
+                watermark_seq: None,
+                now: Some(1040),
+            },
+        },
+        1040,
+    );
+    sync(&fleet, &a, &b).await;
+
+    // `sync` requires both computers to take the record.
+    let mut from_the_stage = post_input("From the stage", 1050);
+    from_the_stage.lease_generation = Some(1);
+    pending_id(
+        b.admit_room_post(room, &member, &from_the_stage, false, None, &[])
+            .unwrap(),
+    );
+    sync(&fleet, &b, &a).await;
+    stage(
+        &b,
+        room,
+        HubRoomCommand::ReleaseStage {
+            caller: member.clone(),
+            input: ReleaseStageInput {
+                expected_generation: Some(1),
+                reason: "done".into(),
+                now: Some(1060),
+            },
+        },
+        1060,
+    );
+    sync(&fleet, &b, &a).await;
+
+    let events = transcript(&a, room);
+    assert_eq!(events, transcript(&b, room));
+    let kinds: Vec<_> = events
+        .iter()
+        .rev()
+        .take(2)
+        .map(|event| event.kind)
+        .collect();
+    assert_eq!(kinds, [RoomEventKind::StageRelease, RoomEventKind::Post]);
 }
 
 fn stage(store: &AlfonsoCoreStore, room: &str, command: HubRoomCommand, now: i64) {

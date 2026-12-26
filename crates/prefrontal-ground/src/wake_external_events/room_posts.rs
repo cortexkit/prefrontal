@@ -3257,7 +3257,7 @@ mod tests {
         land_claim(&test, &claim, at(10, 1));
     }
 
-    /// One author may post to a channel once per two seconds.
+    /// Slow enough for the limit on one author's posts to a channel.
     const CHANNEL_POST_SPACING_MS: i64 = 2_000;
 
     /// A room with `history` chair posts, `members` other members whose folds

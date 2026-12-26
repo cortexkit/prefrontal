@@ -186,7 +186,7 @@ fn begin(tx: &Connection, previous_hub_id: &str, hub_id: &str, now: i64) -> rusq
          DELETE FROM room_hub_residence;
          DELETE FROM room_hub_told;
          DELETE FROM room_hub_takeover;
-         UPDATE room_hub_subject SET received_through=0,history_seen=0,
+         UPDATE room_hub_subject SET received_through=0,history_seen=0,numbering_json=NULL,
             repair_from_current_hub=(fault IS NOT NULL);
          UPDATE room_events SET hub_seq=NULL WHERE hub_seq IS NOT NULL;
          UPDATE room_hub_repair SET live_through=0,replay_through=0;",

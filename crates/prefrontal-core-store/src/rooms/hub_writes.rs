@@ -282,7 +282,7 @@ impl AlfonsoCoreStore {
         tx: &Connection,
         room: &str,
         now: i64,
-        command: HubRoomCommand,
+        mut command: HubRoomCommand,
         send_id: Option<&str>,
     ) -> rusqlite::Result<Option<HubWriteReply>> {
         use HubRoomCommand::*;
@@ -318,6 +318,7 @@ impl AlfonsoCoreStore {
                 caller,
                 input,
                 operator,
+                ..
             } = &command
             {
                 Self::validate_local_signal_target(tx, room, caller, input, operator.is_some())?;
@@ -362,6 +363,7 @@ impl AlfonsoCoreStore {
             caller,
             input,
             operator,
+            ..
         } = &command
         {
             if mode.is_some() {
@@ -430,6 +432,14 @@ impl AlfonsoCoreStore {
                     .map_err(sql_room_error)?;
             }
             _ => {}
+        }
+        // After the request's fingerprint, so that a repeated request is still
+        // recognised when it is made against a rebuilt copy of the room.
+        if let Signal {
+            input, event_id, ..
+        } = &mut command
+        {
+            *event_id = hub_apply::target::event_id(tx, room, input.seq)?;
         }
         let event_id = self.reserve_hub_command(tx, room, &mode, now, command)?;
         if let Some((key, target)) = key.as_deref().zip(target.as_deref()) {
@@ -616,11 +626,6 @@ pub(super) fn apply_state(
             operator.as_ref(),
         )?,
         HubRoomCommand::Rsvp { caller, input } => Store::rsvp_in_tx(tx, room, caller, input, now)?,
-        HubRoomCommand::Signal {
-            caller,
-            input,
-            operator,
-        } => Store::signal_in_tx(tx, room, caller, input, now, operator.as_ref())?,
         HubRoomCommand::PollOpen { caller, input } => {
             let mut input = input.clone();
             if input
