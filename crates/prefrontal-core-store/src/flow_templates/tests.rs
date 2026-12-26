@@ -759,6 +759,47 @@ fn template_expiry_files_one_ride_notice_and_never_for_ended() {
 }
 
 #[test]
+fn an_expiry_tells_a_lost_reminder_from_a_watch_that_has_delivered() {
+    let (_dir, store, conn) = fixture();
+    for (flow, fire_is_due) in [("lost", true), ("news", false), ("quiet", false)] {
+        let mut instance = record(flow, 1);
+        instance.fire_is_due = fire_is_due;
+        store
+            .flow_template_apply_event(InstanceEvent::Created, &instance, 10)
+            .unwrap();
+    }
+    conn.execute(
+        "INSERT INTO flow_delivery_evidence(agent, flow) VALUES ('ag_test', 'news')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(store.flow_template_expire(1000).unwrap(), 3);
+    for (flow, attention, start) in [
+        (
+            "lost",
+            "wake",
+            "Your reminder (watch) was never delivered: ",
+        ),
+        ("news", "ride", "Your watch watch has reached its end. "),
+        ("quiet", "ride", "Your watch watch expired without firing: "),
+    ] {
+        let (filed, notice): (String, String) = conn
+            .query_row(
+                "SELECT attention, notice_json FROM inbox_item WHERE idempotency_key=?1",
+                [format!("flow_template_expiry:{flow}:1")],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(filed, attention, "{flow}");
+        let notice: Value = serde_json::from_str(&notice).unwrap();
+        let text = notice["content"]["template"]["slots"]["text"]
+            .as_str()
+            .unwrap();
+        assert!(text.starts_with(start), "{flow}: {text}");
+    }
+}
+
+#[test]
 fn template_clock_and_snapshot_expiry_file_once_before_the_expiry_event() {
     let (_dir, store, conn) = fixture();
     store

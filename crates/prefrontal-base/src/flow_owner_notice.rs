@@ -179,7 +179,9 @@ impl Request {
                 format!("{flow} v{} {failed}: {error}{never_started}{repeats}", self.version)
             }
             Kind::AutoDisabled => {
-                format!("{flow} was turned off after repeated failures ({error}).")
+                // Automations pauses a flow by itself for this reason only, so the last
+                // run's error says nothing about it.
+                format!("{flow} was paused, because it ran far too often. Look for a loop before it's turned on again.")
             }
             Kind::Recovered => format!("{flow} is running again."),
             Kind::Undecided => format!(

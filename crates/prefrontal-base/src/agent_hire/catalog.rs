@@ -447,6 +447,8 @@ pub(crate) fn retryable_upstream(code: &str) -> bool {
             | "operator_presence_unavailable"
             | "consumer_unavailable"
             | "review_applying"
+            // Another install's choices wait to be applied; this one goes after it.
+            | "install_review_pending"
             | "catalog_timeout"
             | "entropy_unavailable"
             | "scope_unmapped"

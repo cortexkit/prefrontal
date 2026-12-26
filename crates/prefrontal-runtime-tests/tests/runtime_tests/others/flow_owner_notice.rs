@@ -121,7 +121,7 @@ fn owner_notice_basal_vectors_are_accepted_and_rendered() {
         let expected_body = match name {
             "failing-preamble" => "flow-example v2 has failed 3 runs in a row since 1970-01-01T00:00:01.000Z: event_not_visible; its script never started",
             "failing-script" => "flow-example v2 has failed 3 runs in a row since 1970-01-01T00:00:01.000Z: script",
-            "auto-disabled" => "flow-example was turned off after repeated failures (script).",
+            "auto-disabled" => "flow-example was paused, because it ran far too often. Look for a loop before it's turned on again.",
             "recovered" => "flow-example is running again.",
             // Without an owner in the notice, the flow's own owner hears of it.
             "undecided" | "undecided-without-owner" => "A step of flow-example was cut off, and nobody answered in time whether it took effect. That run has ended, and the automation goes on with its next run. Check whether the step happened.",
@@ -199,7 +199,7 @@ fn owner_notice_each_kind_uses_the_normal_owner_digest_path() {
         ),
         (
             "auto_disabled",
-            "flow-x was turned off after repeated failures (runner.timeout).",
+            "flow-x was paused, because it ran far too often. Look for a loop before it's turned on again.",
         ),
         ("recovered", "flow-x is running again."),
         (

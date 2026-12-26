@@ -2,6 +2,7 @@
 
 use super::{read_row, AlfonsoCoreStore, CoreStoreError, InstanceRecord, Value, RECONCILE_CHUNK};
 use crate::rooms::flow_wait;
+use cortexkit_role_agent_inbox::post::Attention;
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 
 struct Notice {
@@ -9,10 +10,13 @@ struct Notice {
     agent: String,
     version: i64,
     text: String,
+    attention: Attention,
 }
 
 impl Notice {
-    fn new(record: InstanceRecord) -> Self {
+    /// `fired`: something from this flow has reached the agent before.
+    fn new(record: InstanceRecord, fired: bool) -> Self {
+        let lost_reminder = record.fire_is_due && !fired;
         let template: String = record
             .template
             .chars()
@@ -29,12 +33,31 @@ impl Notice {
             .filter(|c| !c.is_control())
             .take(240)
             .collect();
-        let text = format!("Your {template} watch expired without firing: {summary}");
+        let text = if lost_reminder {
+            format!(
+                "Your reminder ({template}) was never delivered: {summary}. Its time and its end \
+                 both passed while this computer was asleep or off. If what it was for still \
+                 matters, do it now or tell the user."
+            )
+        } else if fired {
+            format!(
+                "Your {template} watch has reached its end. Start it again if it's still wanted: \
+                 {summary}"
+            )
+        } else {
+            format!("Your {template} watch expired without firing: {summary}")
+        };
         Self {
             template,
             agent: record.agent_id,
             version: record.version,
             text,
+            // Nobody else notices that a reminder is missing.
+            attention: if lost_reminder {
+                Attention::Wake
+            } else {
+                Attention::Ride
+            },
         }
     }
 
@@ -57,6 +80,7 @@ impl Notice {
                 self.version,
                 seq,
                 self.text,
+                self.attention,
                 now,
             )?;
         }
@@ -81,7 +105,8 @@ struct Repair {
 macro_rules! candidates {
     ($index:literal, $filter:literal) => {
         concat!("SELECT flow_id,template,version,agent_id,expires_at,seq,state,expiry_notified,
-       params_json,next_fire_at_ms,fire_is_due,due,ended,marked,notice
+       params_json,next_fire_at_ms,fire_is_due,due,ended,marked,notice,
+       EXISTS(SELECT 1 FROM flow_delivery_evidence e WHERE e.agent=agent_id AND e.flow=flow_id)
     FROM (
       SELECT t.*, t.rowid AS retained_order, t.state='live' AND t.expires_at<=?1 AS due,
        t.state IN ('ended','expired') AS ended,
@@ -113,7 +138,7 @@ impl Repair {
                 _ => EndMarker::Unchanged,
             },
             notice: if row.get(14)? {
-                Some(Notice::new(read_row(row)?.record))
+                Some(Notice::new(read_row(row)?.record, row.get(15)?))
             } else {
                 None
             },
@@ -211,6 +236,7 @@ mod perf_tests {
             "flow_template_instance_version",
             "flow_template_grant",
             "flow_wait_end",
+            "flow_delivery_evidence",
             "flow_template_expiry_candidates",
             "flow_template_end_marker_on_template_insert",
             "flow_template_end_marker_on_template_rename",

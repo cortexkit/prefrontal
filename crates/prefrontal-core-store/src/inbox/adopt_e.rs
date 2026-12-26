@@ -392,8 +392,9 @@ pub(crate) fn insert_flow_owner_health_conn(
 }
 
 /// File one flow-template expiry notice, in the expiry transaction that
-/// flips the instance and sets `expiry_notified`. The notice rides the
-/// owner's next wake instead of opening one, matching the legacy piggyback.
+/// flips the instance and sets `expiry_notified`. An ordinary end rides the
+/// owner's next wake instead of opening one.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn insert_flow_template_expiry_conn(
     tx: &Transaction,
     agent_id: &str,
@@ -402,6 +403,7 @@ pub(crate) fn insert_flow_template_expiry_conn(
     version: i64,
     seq: i64,
     text: String,
+    attention: Attention,
     now: i64,
 ) -> rusqlite::Result<Option<String>> {
     let read_more = format!("the {template} watch");
@@ -426,7 +428,7 @@ pub(crate) fn insert_flow_template_expiry_conn(
             template: Some("flow_template_expiry.expired.v1"),
             slots,
             replace_key: None,
-            attention: Attention::Ride,
+            attention,
         },
         now,
     )? {
