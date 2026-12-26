@@ -161,10 +161,13 @@ fn a_message_that_continues_the_last_turn_does_not_move_with_its_head() {
         entorhinal_epoch: 1,
         inbox_cutoff: i64::MAX,
         inbox_hold_started_at_ms: None,
+        frozen_at_ms: None,
         counts: BTreeMap::new(),
         rooms_told: None,
         head_scope: None,
         chat_switches: vec![],
+        accepted_handoffs: BTreeMap::new(),
+        peer_messages: vec![],
     };
     let moved = store
         .with_conn(|c| select(c, &header))

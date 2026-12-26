@@ -14,9 +14,11 @@ use super::{
 use crate::agent_configuration::{replay::StoredConfigurationReceipt, valid_tool_names};
 use crate::local_persona::{self, LocalPersonaBytes};
 
+mod attachments;
 mod known_here;
 #[cfg(test)]
 mod tests;
+pub(super) mod waiting_default;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct MoveCollision {
@@ -44,6 +46,7 @@ pub struct MoveContent {
     origin_machine_id: String,
     cut_id: String,
     inbox_hold_started_at_ms: Option<i64>,
+    frozen_at_ms: Option<i64>,
     chat_switches: Vec<ChatSwitch>,
 }
 
@@ -420,6 +423,7 @@ impl MoveContent {
             origin_machine_id: header.origin_machine_id.clone(),
             cut_id: header.cut_id.clone(),
             inbox_hold_started_at_ms: header.inbox_hold_started_at_ms,
+            frozen_at_ms: header.frozen_at_ms,
             chat_switches: header.chat_switches.clone(),
         })
     }
@@ -584,7 +588,7 @@ impl MoveContent {
         // all other records, in particular inbox items and review events with fresh sequences.
         for row in self.rows.iter().filter(|r| r.table.name == "artifact") {
             if row.apply_artifact(tx, now)? {
-                row.insert(tx, &row.values)?;
+                row.insert(tx, &attachments::without_source(row))?;
             }
         }
         let person = self
@@ -604,6 +608,7 @@ impl MoveContent {
             Some(row) => row.values["until_ms"].as_i64(),
             None => self.inbox_hold_started_at_ms,
         };
+        let copies = attachments::settle_copies(&self.rows);
         for row in self.rows.iter().filter(|r| r.table.name != "artifact") {
             if row.table.name == "agent_local_persona" {
                 local_persona::import_pin(
@@ -668,6 +673,18 @@ impl MoveContent {
                         ("retired_reason".into(), Value::from("replaced")),
                         ("terminal_at_ms".into(), Value::from(now)),
                     ]);
+                }
+                row.insert(tx, &values)?;
+            } else if row.table.name == "ask_requests" {
+                let mut values = row.values.clone();
+                if let Some(frozen_at) = self.frozen_at_ms {
+                    waiting_default::keep_time_left(&mut values, frozen_at, now);
+                }
+                row.insert(tx, &values)?;
+            } else if row.table.name == "ask_artifact" {
+                let mut values = row.values.clone();
+                if let Some((column, value)) = copies.get(row.key.as_str()) {
+                    values.insert((*column).into(), value.clone());
                 }
                 row.insert(tx, &values)?;
             } else {

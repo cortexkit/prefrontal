@@ -19,20 +19,20 @@ mod release_files;
 mod retired;
 
 const HEAD: &str = "head";
-const FIRST_CUT: &str = "cut-there";
-const SECOND_CUT: &str = "cut-back";
+pub(in crate::agent_move) const FIRST_CUT: &str = "cut-there";
+pub(in crate::agent_move) const SECOND_CUT: &str = "cut-back";
 const THIRD_CUT: &str = "cut-there-again";
 
 const SES_A: (&str, &str, &str) = ("thalamus-harness", "opencode2", "ses_a");
 const SES_B: (&str, &str, &str) = ("thalamus-harness", "claude-code", "ses_b");
 const SES_C: (&str, &str, &str) = ("broca", "broca", "ses_c");
 
-struct Computer {
-    store: AlfonsoCoreStore,
+pub(in crate::agent_move) struct Computer {
+    pub(in crate::agent_move) store: AlfonsoCoreStore,
     _dir: ScratchDir,
 }
 
-fn computer(name: &str) -> Computer {
+pub(in crate::agent_move) fn computer(name: &str) -> Computer {
     crate::enable_test_ambient_root();
     let dir = ScratchDir::new(&format!("chat-switches-{name}"));
     let store = open_cut_migrated_for_tests(&dev_descriptor(
@@ -51,7 +51,7 @@ fn computer(name: &str) -> Computer {
 }
 
 /// Computer A, where the Fonso lives in `ses_a`.
-fn first_computer() -> Computer {
+pub(in crate::agent_move) fn first_computer() -> Computer {
     let a = computer("a");
     a.sql(
         "INSERT INTO agent_residence(agent_id,residence_machine_id,residence_harness,residence_address_json,residence_epoch,residence_state,updated_at_ms)
@@ -89,19 +89,19 @@ fn name(chat: (&str, &str, &str)) -> ChatName {
 
 /// How a move ends at the computer it left.
 #[derive(Clone, Copy)]
-enum End {
+pub(in crate::agent_move) enum End {
     Moved,
     Archived,
 }
 
 impl Computer {
-    fn sql(&self, sql: &str) {
+    pub(in crate::agent_move) fn sql(&self, sql: &str) {
         self.store
             .with_board_write_for_test(|c| c.execute_batch(sql))
             .unwrap_or_else(|error| panic!("{error}: {sql}"));
     }
 
-    fn list(&self, sql: &str) -> Vec<String> {
+    pub(in crate::agent_move) fn list(&self, sql: &str) -> Vec<String> {
         self.store
             .with_read(|c| {
                 c.prepare(sql)?
@@ -168,7 +168,7 @@ impl Computer {
     }
 
     /// Freeze and export the Fonso. The answer is what the other computer reads.
-    fn export(&self, cut: &str) -> (MoveHeader, Vec<Vec<u8>>) {
+    pub(in crate::agent_move) fn export(&self, cut: &str) -> (MoveHeader, Vec<Vec<u8>>) {
         let request = json!({ "cut": cut });
         let PrepareSource::Frozen(header) = self
             .store
@@ -215,7 +215,7 @@ impl Computer {
         )
     }
 
-    fn release(&self, cut: &str, end: End, now: i64) -> MoveRelease {
+    pub(in crate::agent_move) fn release(&self, cut: &str, end: End, now: i64) -> MoveRelease {
         if let Some(stamp) = self.store.unconfirmed_move_scope_removal(cut).unwrap() {
             self.store.confirm_move_scope_removal(cut, &stamp).unwrap();
         }
@@ -286,7 +286,7 @@ impl Computer {
             .unwrap();
     }
 
-    fn receive(&self, package: &(MoveHeader, Vec<Vec<u8>>), root: &str) {
+    pub(in crate::agent_move) fn receive(&self, package: &(MoveHeader, Vec<Vec<u8>>), root: &str) {
         let content = self.stage(package, root);
         self.activate(&package.0, &content);
     }

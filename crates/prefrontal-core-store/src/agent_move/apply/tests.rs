@@ -25,10 +25,13 @@ pub(super) fn header() -> MoveHeader {
         entorhinal_epoch: 1,
         inbox_cutoff: 0,
         inbox_hold_started_at_ms: None,
+        frozen_at_ms: None,
         counts: BTreeMap::from([("runner_head_binding".into(), 1)]),
         rooms_told: None,
         head_scope: None,
         chat_switches: vec![],
+        accepted_handoffs: BTreeMap::new(),
+        peer_messages: vec![],
     }
 }
 

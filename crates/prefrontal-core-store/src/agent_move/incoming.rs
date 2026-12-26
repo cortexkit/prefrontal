@@ -377,6 +377,7 @@ impl AlfonsoCoreStore {
             tx.execute("INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,header_json,encoded_bytes,stream_digest,last_request_at_ms)
                 VALUES(?1,?2,?3,'none',?4,?5,?6,?7)",
                 params![cut,header.agent_id,refs.to_string(),serde_json::to_string(header).map_err(json_error)?,crate::sql_int::bind(incoming.len)?,incoming.digest,now])?;
+            super::waiting_messages::forget(&tx, cut)?;
             tx.execute("INSERT INTO agent_move_incoming(cut_id,agent_id,phase,plan_json,plan_identity,project_root,staged_name)
                 VALUES(?1,?2,'staged',?3,?4,?5,?6)", params![cut,header.agent_id,stage.plan.plan.to_string(),stage.plan.identity,stage.plan.project_root,stage.staged_name])?;
             super::missing_tools::record(&tx, cut, &header.agent_id, &stage.plan.missing_tool_providers, now)?;
@@ -442,6 +443,8 @@ impl AlfonsoCoreStore {
             if let Err(collision) = content.apply_import(&tx, &MoveBindingPlan {
                 project_root: &stage.plan.project_root, plan_json: &plan, plan_identity: &stage.plan.identity,
             }, now, archive.as_deref())? { return Ok(Err(IncomingRefusal::Collision(collision))); }
+            super::purpose::clear_left_out(&tx, header)?;
+            super::accepted_handoffs::arrive(&tx, header, now)?;
             let rooms_told = rooms::remember_told(&tx, header, cut)?;
             if rooms_told == RoomsToldUse::Archive && archive.is_none() {
                 rooms::retire_meeting_notices(&tx, agent, now)?;
@@ -455,6 +458,8 @@ impl AlfonsoCoreStore {
                 residence_address_json=excluded.residence_address_json,residence_epoch=excluded.residence_epoch,
                 residence_state=excluded.residence_state,updated_at_ms=excluded.updated_at_ms",
                 params![agent,machine,header.harness,address,epoch,now])?;
+            // They are addressed to the session that the row above names.
+            super::waiting_messages::arrive(&tx, header)?;
             if let Some(departed) = departed {
                 // The head may have changed session while it lived elsewhere.
                 crate::consult::head_session::follow_head_residence(&tx, agent, &departed, &header.harness, &address)?;

@@ -22,7 +22,7 @@ use crate::runner_head::RunnerHeadBinding;
 use crate::runner_history_release::{self, HistoryPart, MovedAway};
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// Names the switches in a collision, which has no carried table to name.
 pub(super) const SUBJECT: &str = "harness_switch";

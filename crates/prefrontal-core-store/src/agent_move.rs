@@ -1,6 +1,7 @@
 //! Freezes source membership and applies or removes carried agent data inside store transactions.
 
 mod abandon;
+mod accepted_handoffs;
 mod apply;
 mod board;
 mod chat_switches;
@@ -10,11 +11,13 @@ mod leftover;
 mod membership;
 mod missing_tools;
 mod prepare;
+mod purpose;
 mod release;
 mod remove;
 mod rooms;
 mod sealed;
 mod source_scope;
+mod waiting_messages;
 mod writers;
 
 pub use source_scope::{MoveScopeRestore, MoveScopeStamp};
@@ -113,6 +116,11 @@ pub struct MoveHeader {
     pub inbox_cutoff: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inbox_hold_started_at_ms: Option<i64>,
+    /// What the source's clock showed when the agent's data was frozen. Left out
+    /// when no question waits with a deadline, and by older sources; the deadlines
+    /// then stay as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub frozen_at_ms: Option<i64>,
     pub counts: std::collections::BTreeMap<String, usize>,
     /// What the head has been told of its shared rooms. Older sources omit it;
     /// the head then hears only what is posted after it arrives.
@@ -127,6 +135,15 @@ pub struct MoveHeader {
     /// current chat.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chat_switches: Vec<ChatSwitch>,
+    /// By id, the hand-offs from other computers that the agent accepted and that
+    /// their senders may still repeat, with the last time each was open. Older
+    /// sources omit it; a repeated one then wakes the agent again.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub accepted_handoffs: std::collections::BTreeMap<String, i64>,
+    /// The peer messages that the carried inbox items tell the agent about. Older
+    /// sources omit them; the agent then can't read or answer them by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peer_messages: Vec<crate::fed_handoff::PortablePeerMessage>,
 }
 
 /// A runner keeps a chat under the scope that opened it, follows only later
@@ -535,10 +552,13 @@ fn begin(
         entorhinal_epoch,
         inbox_cutoff,
         inbox_hold_started_at_ms: None,
+        frozen_at_ms: None,
         counts: Default::default(),
         rooms_told: None,
         head_scope: None,
         chat_switches: Vec::new(),
+        accepted_handoffs: Default::default(),
+        peer_messages: Vec::new(),
     };
     if header.carries_configuration() {
         let current = ChatName {
@@ -552,6 +572,8 @@ fn begin(
         };
         header.rooms_told = Some(rooms::told(tx, agent)?);
         header.head_scope = crate::session_scope::live_head_scope(tx, agent)?;
+        header.frozen_at_ms = apply::waiting_default::waits(tx, agent)?.then_some(now);
+        header.accepted_handoffs = accepted_handoffs::export(tx, agent, now)?;
     }
     let members = match membership::select(tx, &header)? {
         Ok(members) => members,
@@ -559,6 +581,9 @@ fn begin(
     };
     for (table, _) in &members {
         *header.counts.entry((*table).into()).or_default() += 1;
+    }
+    if header.carries_configuration() {
+        header.peer_messages = waiting_messages::export(tx, agent, &members)?;
     }
     if header.counts.contains_key("inbox_item")
         && tx.query_row(
@@ -893,6 +918,7 @@ fn clear_source_staging(
         [cut],
     )?;
     c.execute("DELETE FROM agent_move_member WHERE cut_id=?1", [cut])?;
+    waiting_messages::forget(c, cut)?;
     if c.execute("DELETE FROM agent_move_freeze WHERE cut_id=?1", [cut])? != 0 {
         clear_move_claim(c, agent, now)?;
     }

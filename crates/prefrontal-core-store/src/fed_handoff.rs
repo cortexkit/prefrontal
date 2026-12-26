@@ -840,6 +840,46 @@ fn settle_carried(tx: &Connection, column: &str, id: &str, now: i64) -> rusqlite
     returned.map_or(Ok(()), |returned| accept_returned(tx, &returned, now))
 }
 
+/// A message for `agent` that this computer holds, as another one can store it,
+/// with the body its registry accepted.
+pub(crate) fn portable_peer_message(
+    conn: &Connection,
+    agent: &str,
+    pmid: &str,
+) -> rusqlite::Result<Option<(PortablePeerMessage, Option<Vec<u8>>)>> {
+    let row = conn
+        .prepare_cached(
+            "SELECT p.from_name,p.body,p.sender_agent_id,p.reply_to_pmid,p.one_way,p.urgency,p.created_at,
+                    d.canonical_body_bytes
+             FROM peer_messages p LEFT JOIN agent_delivery d
+               ON d.agent_id=p.recipient_agent_id AND d.delivery_id=p.id
+             WHERE p.id=?1 AND p.recipient_agent_id=?2 AND p.discarded_at IS NULL",
+        )?
+        .query_row(params![pmid, agent], |r| {
+            let urgency: String = r.get(5)?;
+            Ok((
+                PortablePeerMessage {
+                    pmid: pmid.into(),
+                    sender_name: r.get(0)?,
+                    body: r.get(1)?,
+                    sender_agent_id: r.get(2)?,
+                    reply_to_pmid: r.get(3)?,
+                    one_way: r.get(4)?,
+                    urgency: PeerMessageUrgency::normalize(Some(&urgency)),
+                    created_at_ms: r.get(6)?,
+                    verified_words: Vec::new(),
+                },
+                r.get::<_, Option<Vec<u8>>>(7)?,
+            ))
+        })
+        .optional()?;
+    let Some((mut message, canonical)) = row else {
+        return Ok(None);
+    };
+    message.verified_words = crate::peer_messages::peer_verified_words_conn(conn, pmid)?;
+    Ok(Some((message, canonical)))
+}
+
 fn project_peer_messages(
     conn: &Connection,
     agent: &str,
@@ -853,49 +893,50 @@ fn project_peer_messages(
         return Ok(None);
     };
     let mut messages = Vec::with_capacity(ids.len());
-    let mut query = conn.prepare_cached(
-        "SELECT p.from_name,p.body,p.sender_agent_id,p.reply_to_pmid,p.one_way,p.urgency,p.created_at,
-                d.canonical_body_bytes
-         FROM peer_messages p LEFT JOIN agent_delivery d
-           ON d.agent_id=p.recipient_agent_id AND d.delivery_id=p.id
-         WHERE p.id=?1 AND p.recipient_agent_id=?2 AND p.discarded_at IS NULL",
-    )?;
     for id in ids {
         let Some(pmid) = id.as_str() else {
             return Ok(None);
         };
-        let row = query
-            .query_row(params![pmid, agent], |r| {
-                let urgency: String = r.get(5)?;
-                Ok((
-                    PortablePeerMessage {
-                        pmid: pmid.into(),
-                        sender_name: r.get(0)?,
-                        body: r.get(1)?,
-                        sender_agent_id: r.get(2)?,
-                        reply_to_pmid: r.get(3)?,
-                        one_way: r.get(4)?,
-                        urgency: PeerMessageUrgency::normalize(Some(&urgency)),
-                        created_at_ms: r.get(6)?,
-                        verified_words: Vec::new(),
-                    },
-                    r.get::<_, Option<Vec<u8>>>(7)?,
-                ))
-            })
-            .optional()?;
         // Some registry notices use the peer template without a peer row. Only
         // real peer messages can be sent in a version 2 frame.
-        let Some((mut message, canonical)) = row else {
+        let Some((message, canonical)) = portable_peer_message(conn, agent, pmid)? else {
             return Ok(None);
         };
         if let Some(raw) = canonical {
             let body = serde_json::from_slice(&raw).map_err(|_| rusqlite::Error::InvalidQuery)?;
             *has_files |= has_file_parts(&body);
         }
-        message.verified_words = crate::peer_messages::peer_verified_words_conn(conn, pmid)?;
         messages.push(message);
     }
     Ok(Some(messages))
+}
+
+/// Store a message for `agent` with the words verified in it. `false` when its id is
+/// already here, or the agent isn't.
+pub(crate) fn insert_peer_message(
+    tx: &Connection,
+    agent: &str,
+    message: &PortablePeerMessage,
+) -> rusqlite::Result<bool> {
+    let inserted = tx.execute(
+        "INSERT INTO peer_messages(id,from_name,to_name,to_session_id,to_harness,body,urgency,
+           created_at,sender_agent_id,recipient_agent_id,reply_to_pmid,one_way)
+         SELECT ?1,?2,a.name,COALESCE(json_extract(a.residence_address_json,'$.session'),
+           json_extract(a.residence_address_json,'$.lineage')),a.residence_harness,?3,?4,?5,?6,a.agent_id,?8,?9
+         FROM agent a WHERE a.agent_id=?7 AND a.terminal_reason IS NULL
+         ON CONFLICT(id) DO NOTHING",
+        params![message.pmid, message.sender_name, message.body, message.urgency.as_str(),
+            message.created_at_ms, message.sender_agent_id, agent, message.reply_to_pmid,
+            message.one_way],
+    )?;
+    if inserted != 0 {
+        crate::peer_messages::persist_verified_words_conn(
+            tx,
+            &message.pmid,
+            &message.verified_words,
+        )?;
+    }
+    Ok(inserted != 0)
 }
 
 fn land_peer_messages(
@@ -917,18 +958,7 @@ fn land_peer_messages(
         })
         .unwrap_or("external-peer");
     for message in messages {
-        let inserted = tx.execute(
-            "INSERT INTO peer_messages(id,from_name,to_name,to_session_id,to_harness,body,urgency,
-               created_at,sender_agent_id,recipient_agent_id,reply_to_pmid,one_way)
-             SELECT ?1,?2,a.name,COALESCE(json_extract(a.residence_address_json,'$.session'),
-               json_extract(a.residence_address_json,'$.lineage')),a.residence_harness,?3,?4,?5,?6,a.agent_id,?8,?9
-             FROM agent a WHERE a.agent_id=?7 AND a.terminal_reason IS NULL
-             ON CONFLICT(id) DO NOTHING",
-            params![message.pmid, message.sender_name, message.body, message.urgency.as_str(),
-                message.created_at_ms, message.sender_agent_id, frame.agent_id, message.reply_to_pmid,
-                message.one_way],
-        )?;
-        if inserted == 0 {
+        if !insert_peer_message(tx, &frame.agent_id, message)? {
             // A move or another custody transfer may already have copied this
             // pmid. Check the immutable message without replacing local receipts.
             let same: bool = tx.query_row(
@@ -950,11 +980,6 @@ fn land_peer_messages(
             )?;
             continue;
         }
-        crate::peer_messages::persist_verified_words_conn(
-            tx,
-            &message.pmid,
-            &message.verified_words,
-        )?;
         slots.push(
             json!({"pmid":message.pmid,"sender":message.sender_name,"body":message.body,
             "urgency":message.urgency,"one_way":message.one_way}),
