@@ -806,11 +806,13 @@ impl ManagerRuntime {
             return None;
         }
         // A closing notice can arrive before escalation. Never post a banner
-        // for an ask whose decision or withdrawal is already recorded.
+        // for an ask whose decision or withdrawal is already recorded, or for
+        // an earlier round of a card that opened again.
         if kind == PushKind::Delivery
             && self
-                .elicitation_closing_notice(id, notice.round)
-                .map_or(true, |closing| closing.is_some())
+                .store
+                .tool_permission_round_is_over(id, notice.round)
+                .unwrap_or(true)
         {
             return None;
         }
@@ -932,13 +934,14 @@ impl ManagerRuntime {
         let guard = self.ask_push_delivery_lock.lock().await;
         // Sealing can take seconds, and the card can close meanwhile. Its closing
         // notice found no delivery receipt then and skipped the retraction, so a
-        // banner sent now would never be retracted.
+        // banner sent now would never be retracted. It can also open again, and
+        // then only its newer round rings.
         if kind == PushKind::Delivery {
-            match self.elicitation_closing_notice(id, notice.round) {
-                Ok(None) => {}
-                Ok(Some(_)) => return Some(std::collections::HashSet::new()),
+            match self.store.tool_permission_round_is_over(id, notice.round) {
+                Ok(false) => {}
+                Ok(true) => return Some(std::collections::HashSet::new()),
                 Err(error) => {
-                    eprintln!("[tool-permission-push] delivery of {id} skipped: reading whether the card closed failed, so a later retry sends it: {error}");
+                    eprintln!("[tool-permission-push] delivery of {id} skipped: reading whether the card still waits failed, so a later retry sends it: {error}");
                     return None;
                 }
             }

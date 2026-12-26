@@ -100,16 +100,20 @@ pub enum ToolPermissionNoticeReceipt {
     SessionNotLive,
 }
 
-/// Whether the card that `opened` opens still waits. A card that opened again
-/// counts by its newest round.
-macro_rules! still_open_sql {
+/// How many cards one search gives. The next one goes on after them.
+const CARD_PAGE: usize = 64;
+
+/// The end of both card searches: only cards that still wait, one page of them.
+/// A card that opened again counts by its newest round.
+macro_rules! still_open_page_sql {
     () => {
         "NOT EXISTS (SELECT 1 FROM tool_permission_notice AS later
          WHERE later.elicitation_id=opened.elicitation_id
            AND later.purpose IN ('escalated','user_ask','settled','withdrawn')
            AND (later.round>opened.round
              OR later.round=opened.round AND later.purpose IN ('settled','withdrawn')))
-     ORDER BY opened.created_at LIMIT 64"
+       AND (:after_at IS NULL OR (opened.created_at,opened.rowid)>(:after_at,:after_row))
+     ORDER BY opened.created_at,opened.rowid LIMIT :page"
     };
 }
 
@@ -121,35 +125,68 @@ macro_rules! still_open_sql {
 /// current round, whatever the attempt's outcome was. The key is spelled as
 /// `elicitation_push_key_in_round` in the core module spells it.
 const OPEN_CARDS_OWED_A_PUSH_SQL: &str = concat!(
-    "SELECT opened.body_json
+    "SELECT opened.body_json,opened.created_at,opened.rowid
      FROM push_presence_delivery AS decision
      CROSS JOIN tool_permission_notice AS opened
        ON opened.elicitation_id=decision.item_id AND opened.purpose IN ('escalated','user_ask')
      WHERE decision.kind='card'
        AND CASE WHEN decision.deliver!='phone'
-         THEN opened.created_at>?1 AND decision.decided_at_ms<=?2
-         ELSE opened.created_at>?3 AND opened.created_at<=?4 AND decision.decided_at_ms<=?4
+         THEN opened.created_at>:off_phone_since AND decision.decided_at_ms<=:off_phone_before
+         ELSE opened.created_at>:owed_since AND opened.created_at<=:owed_before
+           AND decision.decided_at_ms<=:owed_before
            AND NOT EXISTS (SELECT 1 FROM ask_push_delivery AS receipt
              WHERE receipt.ask_id=opened.elicitation_id
                AND receipt.delivery_key=opened.elicitation_id || ':elicitation:delivery' ||
                  CASE opened.round WHEN 0 THEN '' ELSE ':round:' || opened.round END) END
        AND ",
-    still_open_sql!()
+    still_open_page_sql!()
 );
 
 /// Cards whose place was never decided, because Prefrontal stopped between
 /// storing the notice and deciding. An opening notice is stored as delivered, so
 /// the index on `(delivered, created_at)` finds those of the window.
 const OPEN_CARDS_WITHOUT_A_DECISION_SQL: &str = concat!(
-    "SELECT opened.body_json
+    "SELECT opened.body_json,opened.created_at,opened.rowid
      FROM tool_permission_notice AS opened
-     WHERE opened.delivered=1 AND opened.created_at>?1 AND opened.created_at<=?2
+     WHERE opened.delivered=1 AND opened.created_at>:owed_since AND opened.created_at<=:owed_before
        AND opened.purpose IN ('escalated','user_ask')
        AND NOT EXISTS (SELECT 1 FROM push_presence_delivery AS decision
          WHERE decision.kind='card' AND decision.item_id=opened.elicitation_id)
        AND ",
-    still_open_sql!()
+    still_open_page_sql!()
 );
+
+/// The page of cards after `cursor`, or the first one if none follows.
+fn next_card_page(
+    conn: &rusqlite::Connection,
+    sql: &str,
+    bounds: &[(&str, &dyn rusqlite::ToSql)],
+    cursor: &mut Option<(i64, i64)>,
+) -> rusqlite::Result<Vec<String>> {
+    let mut statement = conn.prepare_cached(sql)?;
+    let size = CARD_PAGE as i64;
+    let mut page = |after: Option<(i64, i64)>| {
+        let (at, row) = (after.map(|after| after.0), after.map(|after| after.1));
+        let mut values = bounds.to_vec();
+        values.push((":after_at", &at));
+        values.push((":after_row", &row));
+        values.push((":page", &size));
+        statement
+            .query_map(values.as_slice(), |row| {
+                Ok((row.get(0)?, (row.get(1)?, row.get(2)?)))
+            })?
+            .collect::<rusqlite::Result<Vec<(String, (i64, i64))>>>()
+    };
+    let mut cards = page(*cursor)?;
+    if cards.is_empty() && cursor.is_some() {
+        cards = page(None)?;
+    }
+    *cursor = cards
+        .last()
+        .filter(|_| cards.len() == CARD_PAGE)
+        .map(|(_, position)| *position);
+    Ok(cards.into_iter().map(|(body, _)| body).collect())
+}
 
 impl AlfonsoCoreStore {
     /// Repair old receipts in indexed pages once, then inspect only tracked open
@@ -412,13 +449,34 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Whether the card's `round` no longer waits for the person: it was closed,
+    /// or the card opened again in a higher round.
+    pub fn tool_permission_round_is_over(
+        &self,
+        id: &str,
+        round: u32,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM tool_permission_notice WHERE elicitation_id=?1
+                   AND (round>?2 OR round=?2 AND purpose IN ('settled','withdrawn')))",
+                params![id, round],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// The opening notices of the cards that still wait for the person and that
     /// the phones should be tried for:
     /// - those kept off the phones, last before `off_phone_before`, and opened
     ///   after `off_phone_since`;
     /// - those whose first alert is owed, because they were meant for the phones
     ///   before `owed_before` without any attempt since, or were stored before it
-    ///   and no place was decided yet, and opened after `owed_since`.
+    ///   and no destination was decided yet, and opened after `owed_since`.
+    ///
+    /// Each call goes on after the last cards of the call before and starts again
+    /// at the end, so cards that stay due, like those for a phone that is gone,
+    /// never hide the later ones.
     pub fn open_cards_owed_a_push(
         &self,
         off_phone_since: i64,
@@ -426,20 +484,29 @@ impl AlfonsoCoreStore {
         owed_since: i64,
         owed_before: i64,
     ) -> Result<Vec<String>, CoreStoreError> {
+        let mut cursors = self
+            .card_push_cursors
+            .lock()
+            .expect("card push cursors poisoned");
+        let [decided, undecided] = &mut *cursors;
         self.with_read(|conn| {
-            let mut cards = conn
-                .prepare_cached(OPEN_CARDS_OWED_A_PUSH_SQL)?
-                .query_map(
-                    params![off_phone_since, off_phone_before, owed_since, owed_before],
-                    |row| row.get(0),
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            for body in conn
-                .prepare_cached(OPEN_CARDS_WITHOUT_A_DECISION_SQL)?
-                .query_map(params![owed_since, owed_before], |row| row.get(0))?
-            {
-                cards.push(body?);
-            }
+            let mut cards = next_card_page(
+                conn,
+                OPEN_CARDS_OWED_A_PUSH_SQL,
+                &[
+                    (":off_phone_since", &off_phone_since),
+                    (":off_phone_before", &off_phone_before),
+                    (":owed_since", &owed_since),
+                    (":owed_before", &owed_before),
+                ],
+                decided,
+            )?;
+            cards.extend(next_card_page(
+                conn,
+                OPEN_CARDS_WITHOUT_A_DECISION_SQL,
+                &[(":owed_since", &owed_since), (":owed_before", &owed_before)],
+                undecided,
+            )?);
             Ok(cards)
         })
     }

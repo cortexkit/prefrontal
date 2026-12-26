@@ -544,7 +544,7 @@ fn undecided_cards_are_found_within_their_window_by_the_notice_index() {
             conn.prepare(&format!(
                 "EXPLAIN QUERY PLAN {OPEN_CARDS_WITHOUT_A_DECISION_SQL}"
             ))?
-            .query_map([0, 1], |row| row.get::<_, String>(3))?
+            .query_map([0, 1, 0, 0, 64], |row| row.get::<_, String>(3))?
             .collect::<rusqlite::Result<Vec<_>>>()
         })
         .unwrap();

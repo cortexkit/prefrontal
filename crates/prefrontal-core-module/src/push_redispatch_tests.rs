@@ -1133,6 +1133,119 @@ async fn a_card_whose_first_push_tried_no_phone_is_pushed_once_while_it_is_open(
     }
 }
 
+#[tokio::test]
+async fn a_retry_of_a_card_that_opens_again_meanwhile_sends_only_the_newer_round() {
+    for has_receipt in [false, true] {
+        let mut rig = rig("push-card-newer-round", &[("phone-a", "iPhone")]).await;
+        let roster = flaky_roster(&mut rig);
+        acknowledge(&rig, "phone-a").await;
+        let first = record_card(&rig, "escalated", 0, crate::clock::now_ms());
+        // A seal that fails leaves a receipt to retry, an unread roster leaves none.
+        let outage = if has_receipt {
+            &rig.vault.down
+        } else {
+            &roster.down
+        };
+        outage.store(true, Ordering::SeqCst);
+        rig.manager
+            .push_tool_permission_notice_to(&first, None)
+            .await;
+        outage.store(false, Ordering::SeqCst);
+
+        let retry = crate::clock::now_ms() + 30_000;
+        assert_eq!(due_at(&rig, retry), usize::from(has_receipt));
+        let sealed = rig.vault.seals.load(Ordering::SeqCst);
+        let gate = rig.manager.ask_push_delivery_lock.lock().await;
+        let reopen = async {
+            // The retry has its push sealed and waits for the lock.
+            while rig.vault.seals.load(Ordering::SeqCst) == sealed {
+                tokio::task::yield_now().await;
+            }
+            record_card(&rig, "escalated", 1, crate::clock::now_ms());
+            drop(gate);
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            tokio::join!(rig.manager.redispatch_due_pushes(retry), reopen)
+        })
+        .await
+        .unwrap();
+        assert!(rig.transport.take().is_empty(), "receipt: {has_receipt}");
+        assert_eq!(due_at(&rig, i64::MAX), 0);
+
+        let retry = crate::clock::now_ms() + 30_000;
+        assert_eq!(rig.manager.redispatch_due_pushes(retry).await, 1);
+        assert_eq!(rig.transport.take().len(), 1);
+        let key = crate::session_notice::elicitation_push_key_in_round(
+            "el_first_send",
+            PushKind::Delivery,
+            1,
+        );
+        assert_eq!(
+            rig.manager
+                .store
+                .ask_accepted_push_devices_for_key("el_first_send", &key)
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_full_page_of_cards_for_a_phone_that_is_gone_does_not_hide_a_later_card() {
+    let rig = rig("push-card-page", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let opened_at = crate::clock::now_ms() - 1_000;
+    let mut conn = rusqlite::Connection::open(&rig.manager.core_ctx.sqlite_path).unwrap();
+    let tx = conn.transaction().unwrap();
+    for index in 0..64 {
+        let id = format!("el_gone_{index}");
+        let body = json!({
+            "elicitation_id":id, "purpose":"escalated",
+            "fields":{"card_kind":"rich_ui","subject":"Sales by region","phone_only":true,
+                "device":"fed-phone:phone-gone"}
+        });
+        tx.execute(
+            "INSERT INTO tool_permission_notice
+             (elicitation_id,purpose,body_json,delivered,created_at) VALUES (?1,'escalated',?2,1,?3)",
+            rusqlite::params![id, body.to_string(), opened_at],
+        )
+        .unwrap();
+        tx.execute(
+            "INSERT INTO push_presence_delivery(kind,item_id,agent_id,deliver,decided_at_ms)
+             VALUES ('card',?1,'','phone',?2)",
+            rusqlite::params![id, opened_at],
+        )
+        .unwrap();
+    }
+    tx.commit().unwrap();
+    drop(conn);
+    record_card(&rig, "escalated", 0, crate::clock::now_ms());
+    rig.manager
+        .store
+        .record_presence_delivery(
+            "card",
+            "el_first_send",
+            "",
+            "phone",
+            crate::clock::now_ms(),
+            None,
+        )
+        .unwrap();
+
+    for sent in [0, 1, 0] {
+        let retry = crate::clock::now_ms() + 30_000;
+        assert_eq!(rig.manager.redispatch_due_pushes(retry).await, sent);
+        assert_eq!(rig.transport.take().len(), sent);
+    }
+    assert!(rig
+        .manager
+        .store
+        .ask_push_receipts("el_gone_0")
+        .unwrap()
+        .is_empty());
+}
+
 const HOUR_MS: i64 = 3_600_000;
 
 #[tokio::test]

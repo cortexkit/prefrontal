@@ -375,16 +375,10 @@ impl ManagerRuntime {
         round: u32,
         fingerprints: &HashSet<String>,
     ) -> Redispatch {
-        let closed = ["settled", "withdrawn"].iter().map(|purpose| {
-            self.store
-                .tool_permission_notice_in_round(record_id, purpose, round)
-        });
-        for row in closed {
-            match row {
-                Ok(Some(_)) => return Redispatch::Settled,
-                Ok(None) => {}
-                Err(_) => return Redispatch::Deferred,
-            }
+        match self.store.tool_permission_round_is_over(record_id, round) {
+            Ok(false) => {}
+            Ok(true) => return Redispatch::Settled,
+            Err(_) => return Redispatch::Deferred,
         }
         let opened = ["escalated", "user_ask"].iter().map(|purpose| {
             self.store

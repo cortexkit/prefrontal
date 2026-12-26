@@ -1351,6 +1351,9 @@ pub struct AlfonsoCoreStore {
     ask_reminder_cursor: Mutex<Option<(i64, String)>>,
     /// Where the next page of elapsed user vetoes starts, by asking time and row.
     user_veto_cursor: Mutex<Option<(i64, i64)>>,
+    /// Where the next pages of cards that await the phones start, by opening time and row:
+    /// those with a decision about their destination, then those without one.
+    card_push_cursors: Mutex<[Option<(i64, i64)>; 2]>,
     stranded_repair_cursor: Mutex<Option<String>>,
     /// The last consult id the raw-attempt prune examined. The next pass starts
     /// after it, so consults that stay ineligible (an invalid usage summary)
@@ -1780,6 +1783,7 @@ impl AlfonsoCoreStore {
             ask_revival_cursor: Mutex::new(None),
             ask_reminder_cursor: Mutex::new(None),
             user_veto_cursor: Mutex::new(None),
+            card_push_cursors: Mutex::new([None; 2]),
             stranded_repair_cursor: Mutex::new(None),
             raw_attempt_prune_cursor: Mutex::new(None),
             raw_attempt_diagnostics_at: Mutex::new(None),
