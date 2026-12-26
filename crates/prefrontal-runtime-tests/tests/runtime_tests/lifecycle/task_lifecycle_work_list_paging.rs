@@ -786,7 +786,7 @@ async fn waiting_list_gives_later_branches_their_own_probe_budget() {
 printf '%s\n' "$*" >> "$TMPDIR/git.log"
 read -r slow < "$TMPDIR/slow-tip"
 case "$*" in
-  *"rev-list --count "*"..$slow") exec /bin/sleep 15 ;;
+  *"rev-list --count "*"..$slow") /bin/sleep 3 ;;
 esac
 exec /usr/bin/git "$@"
 "#;
@@ -896,15 +896,14 @@ exec /usr/bin/git "$@"
         assert!(entry["deliveryDetail"]
             .as_str()
             .unwrap()
-            .starts_with("the branch check timed out"));
+            .starts_with("the branch check takes longer"));
     }
+    // Each slow branch is tried once. The first may be in work again, in the background.
     let calls = std::fs::read_to_string(log).unwrap();
-    assert_eq!(
-        calls
-            .matches(&format!("rev-list --count {base}..{slow}"))
-            .count(),
-        SLOW
-    );
+    let tried = calls
+        .matches(&format!("rev-list --count {base}..{slow}"))
+        .count();
+    assert!((SLOW..=SLOW + 1).contains(&tried), "{tried}");
     println!(
         "waiting list: elapsed_ms={} git_calls={} rev_list_counts={} repeated_unmerged_range={}",
         elapsed.as_millis(),
@@ -914,4 +913,17 @@ exec /usr/bin/git "$@"
             .matches(&format!("rev-list --count {integrated}..{unmerged}"))
             .count(),
     );
+
+    // What takes longer than a listing gives it is worked out afterwards, so a later one
+    // has it, although Git is as slow as before.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    loop {
+        let page = list(&runtime, &json!({"waiting":true}), None).await;
+        let entries = page["entries"].as_array().unwrap();
+        if entries[0]["delivery"] == "merged" {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{page}");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
 }

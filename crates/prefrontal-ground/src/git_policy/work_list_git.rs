@@ -1,10 +1,10 @@
 //! Delivery facts cached by immutable commit identities, with bounded cold probes.
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use crate::worktree::{worktree_delivery_facts_at_tips, TaskWorktree, WorktreeDeliveryFacts};
@@ -186,7 +186,7 @@ fn valid_sha(text: &str) -> bool {
     matches!(text.len(), 40 | 64) && text.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 struct Key {
     repo: String,
     branch: String,
@@ -204,19 +204,81 @@ prefrontal_core::held_bytes!(Key {
     integration_tip
 });
 
+/// The facts of a branch hold for good once they are known, because the key names all
+/// commits that they were worked out from.
+static KNOWN: OnceLock<Mutex<HashMap<Key, WorktreeDeliveryFacts>>> = OnceLock::new();
+
+fn known() -> &'static Mutex<HashMap<Key, WorktreeDeliveryFacts>> {
+    prefrontal_core::held_memory::once("git.worktree_deliveries", &KNOWN)
+}
+
+fn keep(key: Key, facts: &WorktreeDeliveryFacts) {
+    let mut known = known().lock().unwrap();
+    // Bound process-lifetime memory even when many projects move their tips.
+    if known.len() >= 4096 {
+        known.clear();
+    }
+    known.insert(key, facts.clone());
+}
+
+/// Branches whose facts didn't fit into a listing's budget, the one in work first.
+static UNFINISHED: Mutex<VecDeque<(TaskWorktree, Key)>> = Mutex::new(VecDeque::new());
+
+/// Work out the facts after the listing has answered, so that the next one has them. A
+/// branch that is hundreds of commits away from the checked-out one takes Git some
+/// seconds each time, so without this every listing would call it unknown. One branch at
+/// a time: a page can bring a hundred of them.
+fn finish_later(worktree: &TaskWorktree, key: Key) {
+    const BUDGET: Duration = Duration::from_secs(60);
+    const MOST: usize = 256;
+    let mut unfinished = UNFINISHED.lock().unwrap();
+    if unfinished.len() >= MOST || unfinished.iter().any(|(_, waiting)| *waiting == key) {
+        return;
+    }
+    unfinished.push_back((worktree.clone(), key));
+    if unfinished.len() > 1 {
+        return;
+    }
+    let started = std::thread::Builder::new()
+        .name("delivery-facts".into())
+        .spawn(|| {
+            let mut next = UNFINISHED.lock().unwrap().front().cloned();
+            while let Some((worktree, key)) = next {
+                let (facts, timed_out) = with_deadline(Instant::now() + BUDGET, || {
+                    worktree_delivery_facts_at_tips(
+                        &worktree,
+                        &key.integration_ref,
+                        &key.tip,
+                        &key.integration_tip,
+                    )
+                });
+                if let (Some(facts), false) = (facts, timed_out) {
+                    keep(key, &facts);
+                }
+                let mut unfinished = UNFINISHED.lock().unwrap();
+                unfinished.pop_front();
+                next = unfinished.front().cloned();
+            }
+        });
+    if started.is_err() {
+        unfinished.clear();
+    }
+}
+
 #[derive(Default)]
 pub struct DeliveryProbe {
     refs: Mutex<HashMap<String, Arc<OnceLock<Option<Refs>>>>>,
 }
 
 impl DeliveryProbe {
+    /// The branch's facts, `None` if it can't be read, or an error if the time ran out.
+    /// In that case they are worked out afterwards, for the next listing.
     pub fn facts(
         &self,
         worktree: &TaskWorktree,
         task: &str,
         deadline: Instant,
     ) -> Result<Option<WorktreeDeliveryFacts>, ()> {
-        static CACHE: OnceLock<Mutex<HashMap<Key, WorktreeDeliveryFacts>>> = OnceLock::new();
         // Share the packed-ref snapshot within a page without holding a lock
         // across filesystem reads for probes of other repositories.
         let repo_refs = self
@@ -232,14 +294,19 @@ impl DeliveryProbe {
             return Ok(None);
         };
         let _git = if Path::new(&worktree.path).is_dir() {
-            Some(crate::git_policy::worker::task_scope(worktree, task).map_err(|_| ())?)
+            match crate::git_policy::worker::task_scope(worktree, task) {
+                Ok(scope) => Some(scope),
+                Err(_) => return Ok(None),
+            }
         } else {
             None
         };
         let tip = if let Some(worker) =
             crate::git_policy::worker::current(Path::new(&worktree.path))
         {
-            worker.validate().map_err(|_| ())?;
+            if worker.validate().is_err() {
+                return Ok(None);
+            }
             Refs::from_dirs(worker.admin().to_owned(), worker.common().to_owned())
                 .resolve("HEAD", 0)
         } else if crate::test_mode::active() && Path::new(&worktree.path).join(".git").exists() {
@@ -261,8 +328,7 @@ impl DeliveryProbe {
             integration_ref,
             integration_tip,
         };
-        let cache = prefrontal_core::held_memory::once("git.worktree_deliveries", &CACHE);
-        if let Some(facts) = cache.lock().unwrap().get(&key).cloned() {
+        if let Some(facts) = known().lock().unwrap().get(&key).cloned() {
             return Ok(Some(facts));
         }
         let (facts, timed_out) = with_deadline(deadline, || {
@@ -276,15 +342,11 @@ impl DeliveryProbe {
         // Integration helpers traditionally return false on Git failure. A timed
         // out helper must not poison a stable-tip cache with an unmerged verdict.
         if timed_out {
+            finish_later(worktree, key);
             return Err(());
         }
         if let Some(facts) = &facts {
-            let mut cache = cache.lock().unwrap();
-            // Bound process-lifetime memory even when many projects move their tips.
-            if cache.len() >= 4096 {
-                cache.clear();
-            }
-            cache.insert(key, facts.clone());
+            keep(key, facts);
         }
         Ok(facts)
     }

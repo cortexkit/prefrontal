@@ -115,7 +115,7 @@ fn apply_delivery_facts(
     entry.commits_ahead = facts.as_ref().map(|facts| facts.commits_ahead);
     entry.delivery_detail = (delivery == "unknown").then(|| {
         if timed_out {
-            "the branch check timed out; read the delivery with work show before settling"
+            "the branch check takes longer and goes on in the background; list again in a minute, or read the delivery with work show"
         } else {
             "the branch couldn't be read; read the delivery with work show before settling"
         }
