@@ -5731,7 +5731,7 @@ pub fn worker_send_request(
                 detail: None,
             }
         })?;
-        state.record_sent_plan(plan, send_id, now_ms());
+        state.record_sent_plan(&plan, send_id, now_ms());
         state.plan_provider_fingerprints = plan
             .get("provider_fingerprints")
             .cloned()
