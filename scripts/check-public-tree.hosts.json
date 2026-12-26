@@ -56,7 +56,7 @@
   "cortexkit_repositories": [
     "prefrontal", "subconscious", "commons", "broca", "thalamus", "entorhinal", "striatum",
     "basal", "callosum", "insula", "synapse", "aft", "magic-context", "occipital", "fusiform", "plexus",
-    "cerebellum", "claustrum", "skills",
+    "cerebellum", "claustrum", "skills", "alfonso-desktop",
     "antigravity-auth",
     "anthropic-auth"
   ],
