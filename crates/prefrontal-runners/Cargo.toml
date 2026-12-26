@@ -82,6 +82,7 @@ windows-sys = { version = "0.61.2", features = [
 ] }
 
 [dev-dependencies]
+cortexkit-occipital-registry = { workspace = true }
 tempfile = { workspace = true }
 cortexkit-agent-identity = { workspace = true }
 cortexkit-bus-naming = { workspace = true }
