@@ -2,6 +2,8 @@ mod checkout_locks;
 mod missing_checkouts;
 mod retry_carry;
 mod retry_ignored;
+#[cfg(unix)] // Windows has no per-file execute bit.
+mod script_mode;
 mod settlement_ref;
 mod virtual_merge;
 use super::delivery_diff::{normalized_digest, LinesDigest};
@@ -3367,6 +3369,18 @@ fn commit_author(repo: &str, tip: &str) -> String {
     git(repo, &["show", "-s", "--format=%an <%ae>%n%cn <%ce>", tip]).unwrap()
 }
 
+/// What the worker runs itself, without any help from the caller's environment.
+fn commit_by_hand(worktree: &TaskWorktree) {
+    let mut command = Command::new("git");
+    clear_git_identity_environment(&mut command);
+    let output = command
+        .current_dir(&worktree.path)
+        .args(["commit", "-q", "--allow-empty", "-m", "by hand"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 #[test]
 fn a_worker_commits_where_git_has_no_identity() {
     if !isolated_git_identity_process("worktree::tests::a_worker_commits_where_git_has_no_identity")
@@ -3375,19 +3389,8 @@ fn a_worker_commits_where_git_has_no_identity() {
     }
     let (_scratch, worktree) = identity_free_worktree_fixture();
     let shared = Path::new(&worktree.repo_root).join(".git/config");
-    let commit = |worktree: &TaskWorktree| {
-        // What the worker runs itself, without any help from the caller's environment.
-        let mut command = Command::new("git");
-        clear_git_identity_environment(&mut command);
-        let output = command
-            .current_dir(&worktree.path)
-            .args(["commit", "-q", "--allow-empty", "-m", "by hand"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        commit_author(&worktree.path, "HEAD")
-    };
-    assert_eq!(commit(&worktree), FALLBACK_AUTHOR);
+    commit_by_hand(&worktree);
+    assert_eq!(commit_author(&worktree.path, "HEAD"), FALLBACK_AUTHOR);
     assert!(!std::fs::read_to_string(&shared)
         .unwrap()
         .contains("Alfonso"));
@@ -3402,12 +3405,38 @@ fn a_worker_commits_where_git_has_no_identity() {
     let named = create_task_worktree(&config, "bg_named", "named", &worktree.repo_root)
         .unwrap()
         .unwrap();
-    commit(&named);
+    commit_by_hand(&named);
     assert_repository_commit_identity(&named.path, "HEAD");
     // An older checkout takes the name over when it is prepared again.
     ensure_registered_push_protection(&worktree.repo_root, &worktree.path, None).unwrap();
-    commit(&worktree);
+    commit_by_hand(&worktree);
     assert_repository_commit_identity(&worktree.path, "HEAD");
+}
+
+#[test]
+fn a_worker_takes_the_whole_name_that_git_has_only_in_the_projects_folder() {
+    if !isolated_git_identity_process(
+        "worktree::tests::a_worker_takes_the_whole_name_that_git_has_only_in_the_projects_folder",
+    ) {
+        return;
+    }
+    let (_scratch, worktree) = worktree_fixture(|repo| {
+        configure_fixture_owner(repo);
+        // The condition names the project's Git folder, not the ones of its checkouts.
+        // Those are left with a name without an address.
+        let gitdir = platform::fixture_git_config_path(&repo.join(".git").canonicalize().unwrap());
+        std::fs::write(
+            PathBuf::from(std::env::var_os("HOME").unwrap()).join(".gitconfig"),
+            format!(
+                "[user]\nname = Somebody Else\n[includeIf \"gitdir:{gitdir}\"]\npath = owner.conf\n"
+            ),
+        )
+        .unwrap();
+    });
+    commit_by_hand(&worktree);
+    assert_repository_commit_identity(&worktree.path, "HEAD");
+    let shared = Path::new(&worktree.repo_root).join(".git/config");
+    assert!(!std::fs::read_to_string(shared).unwrap().contains("Owner"));
 }
 
 #[test]

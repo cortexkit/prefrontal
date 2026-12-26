@@ -446,7 +446,7 @@ fn rooms_dismiss_rejected_manifest_advertises_one_mutation() {
 
 pub(crate) async fn room_dismiss_rejected_samples(on_desktop: bool) -> Vec<(&'static str, Value)> {
     use crate::room_hub_test_support::{
-        attach, date_waiting_post, duplicate_create_chair, echo_at_with,
+        attach, duplicate_create_chair, echo_at_with, reply_to_missing_message,
     };
 
     const DISMISS: &str = "rooms.dismiss_rejected";
@@ -511,8 +511,10 @@ pub(crate) async fn room_dismiss_rejected_samples(on_desktop: bool) -> Vec<(&'st
             .unwrap(),
         json!({"dismissed": false})
     );
-    date_waiting_post(&db, AT);
-    assert_eq!(echo_at_with(store, &db, AT, |_| {}), HubIntake::Rejected);
+    assert_eq!(
+        echo_at_with(store, &db, AT, reply_to_missing_message),
+        HubIntake::Rejected
+    );
 
     let create = json!({"title": "Refused create", "sendId": CREATE});
     let creating = writer
@@ -939,7 +941,7 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
     let read_a = a.read(a_desk, "rooms.list", json!({})).await.unwrap();
     assert_eq!(read_a[0]["unreadCount"], 0);
     let queued = a_store.hub_room_outbox_head(AT).unwrap().unwrap();
-    assert!(matches!(queued.record.payload, HubRoomPayload::Read { n } if n == a_head));
+    assert!(matches!(queued.record.payload, HubRoomPayload::Read { n, .. } if n == a_head));
     for through in [head + 1, a_head] {
         let stale = a
             .read(
@@ -974,9 +976,8 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
     );
     vector(WatchOp::RoomList, "shared-room-after-mark-read", &after);
 
-    // A second operator post at the same time as the first, as an older version
-    // wrote it, is refused at apply. Its rejection is local to the sending store,
-    // not to one device.
+    // The room's checks refuse a post on arrival. The rejection is local to the
+    // sending store, not to one device.
     let cursor = json!({"roomId": ROOM, "sinceSeq": a_head + 1});
     let posts_watch = b.send(phone, "rooms.posts_watch", cursor.clone()).await;
     let rejected = b_store
@@ -984,7 +985,7 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
             ROOM,
             &operator_identity(),
             &RoomPostInput {
-                text: "Rate-limited operator post".into(),
+                text: "Refused operator post".into(),
                 reply_to_seq: None,
                 lease_generation: None,
                 send_id: Some("refused-post".into()),
@@ -1004,9 +1005,12 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
     let sending_notice = b.next(phone, posts_watch).await.notice();
     assert_eq!(sending_notice["pending"][0]["state"], "sending");
     assert_eq!(sending_notice["events"], json!([]));
-    crate::room_hub_test_support::date_waiting_post(
-        &b.root.join("store.sqlite"),
-        a_events[1]["createdAt"].as_i64().unwrap(),
+    // Admission checks the message a post replies to, so name a missing one in
+    // the record that is already on its way.
+    raw_sql(
+        &b,
+        "UPDATE bus_outbox SET payload_json=json_set(payload_json,'$.payload.input.replyToSeq',999)
+         WHERE family='hub_room' AND published_at IS NULL",
     );
     hub.send(b_store).await;
     assert_eq!(hub.catch_up(a_store).await, [HubIntake::Rejected]);
@@ -1015,7 +1019,7 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
         .await
         .unwrap();
     let rejected_notice = b.next(phone, posts_watch).await.notice();
-    assert_eq!(rejected_notice["pending"][0]["reason"], "rate_limited");
+    assert_eq!(rejected_notice["pending"][0]["reason"], "invalid_request");
     let other_store = a
         .read(a_desk, "rooms.read_for_user", cursor.clone())
         .await
@@ -1027,17 +1031,17 @@ pub(crate) async fn shared_room_app_vectors() -> Vec<(&'static str, Value)> {
         .unwrap();
     assert_eq!(author["pending"][0]["state"], "rejected");
     assert_eq!(author["pending"][0]["kind"], "post");
-    assert_eq!(author["pending"][0]["reason"], "rate_limited");
+    assert_eq!(author["pending"][0]["reason"], "invalid_request");
     assert_eq!(author["pending"][0]["eventId"], event_id);
     assert_eq!(author["pending"][0]["sendId"], "refused-post");
     assert_eq!(author["events"], json!([]));
     let after_read = exchange(&mut b.module, b_desk, &route, "rooms.read_for_user", cursor.clone()).await;
     assert_eq!(result(&after_read)["pending"], author["pending"]);
     assert_eq!(rejected_notice["pending"], author["pending"]);
-    let retry = json!({"roomId":ROOM,"sendId":"refused-post","text":"Rate-limited operator post"});
+    let retry = json!({"roomId":ROOM,"sendId":"refused-post","text":"Refused operator post"});
     let same_key = b.read(phone, "rooms.post", retry.clone()).await.unwrap();
     assert_eq!(same_key["state"], "rejected");
-    assert_eq!(same_key["reason"], "rate_limited");
+    assert_eq!(same_key["reason"], "invalid_request");
     assert_eq!(same_key["eventId"], event_id);
     let mut fresh = retry;
     fresh["sendId"] = json!("fresh-post");

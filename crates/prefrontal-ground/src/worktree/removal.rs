@@ -46,6 +46,9 @@ pub fn remove_pool_worktree(
         super::remove_hydration_manifest(path);
     }
     if local_branch_ref_exists(repo_root, branch) {
+        // Git refuses to delete a branch while a checkout of it is registered, even if somebody
+        // deleted the checkout's folder.
+        forget_missing_checkout(repo_root, path).map_err(WorktreeError::Git)?;
         pool_cleanup_git(repo_root, &["branch", "-D", branch]).map_err(WorktreeError::Git)?;
     }
     Ok(())

@@ -392,6 +392,7 @@ impl ManagerRuntime {
                 log_delivery_error(&binding.agent_id, &error);
                 return Ok(binding);
             }
+            self.recompose_if_refresh_given_up(&binding.agent_id);
             let Some(current) = desired(self, &binding)? else {
                 return Ok(binding);
             };
@@ -479,6 +480,10 @@ impl RunnerHeadPort for InPlacePort<'_> {
 
     fn declared_capabilities(&self) -> Option<Vec<String>> {
         self.0.declared_capabilities()
+    }
+
+    fn declared_service_tiers(&self, provider: &str) -> Option<Value> {
+        self.0.declared_service_tiers(provider)
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {

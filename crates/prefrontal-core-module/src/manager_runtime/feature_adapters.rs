@@ -348,12 +348,8 @@ use crate::bus::event_readers::{EventReader, ReadFailure};
 #[async_trait]
 impl EventReader for crate::manager_runtime::ManagerRuntime {
     async fn late_result_ready(&self, provider: &str) -> Result<(), ReadFailure> {
-        let result = self.core_ctx.head_tools.drain_late_results(provider).await;
-        match result {
-            Ok(None) => Ok(()),
-            Ok(Some(reason)) => Err(ReadFailure::Skipped(reason)),
-            Err(reason) => Err(ReadFailure::Retry(reason)),
-        }
+        self.event_cadence.late_results.note(provider);
+        Ok(())
     }
 
     async fn catalog_changed(&self) -> Result<(), ReadFailure> {
@@ -399,10 +395,24 @@ impl EventReader for crate::manager_runtime::ManagerRuntime {
         })
     }
 
+    async fn flow_owner_cards(&self, params: Value) -> Result<(), ReadFailure> {
+        let store = Arc::clone(&self.store);
+        // The bus grants publishing on the Basal event subject only to Basal.
+        tokio::task::spawn_blocking(move || {
+            crate::flow_owner_cards::dispatch(
+                &store,
+                Some(crate::flow_relay::BASAL_PRINCIPAL),
+                params,
+                crate::clock::now_ms(),
+            )
+        })
+        .await
+        .map_err(|error| ReadFailure::Retry(error.to_string()))?
+    }
+
     async fn card_settled(&self) -> Result<(), ReadFailure> {
-        self.read_consent_event(crate::clock::now_ms())
-            .await
-            .map_err(|error| ReadFailure::Retry(error.message))
+        self.event_cadence.settled_cards.note("consent");
+        Ok(())
     }
 
     async fn flow_version_changed(

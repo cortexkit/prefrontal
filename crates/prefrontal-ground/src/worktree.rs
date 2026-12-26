@@ -158,7 +158,7 @@ pub use git_commands::{
 use git_commands::{git_probe_merge, git_raw_until};
 pub use virtual_merge::{DeliveryConflict, VirtualMerge};
 pub(crate) mod checkout_lock;
-pub use checkout_lock::is_operator_lock_refusal;
+pub use checkout_lock::{hold_checkout, is_operator_lock_refusal, CheckoutHold};
 mod linked_registration;
 pub use linked_registration::is_linked_worktree_of;
 pub mod git_discovery;
@@ -734,6 +734,7 @@ impl std::fmt::Display for WorktreeStateRefusal {
 pub enum WorktreeError {
     ProjectRoot(crate::project_root_guard::ProjectRootRefusal),
     Git(String),
+    GitUnavailable(String), // This computer has no Git that can be started.
     Io(String),
     InvalidExistingPath(String),
     #[cfg(windows)]
@@ -747,7 +748,7 @@ impl std::fmt::Display for WorktreeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             WorktreeError::ProjectRoot(error) => write!(f, "{error}"),
-            WorktreeError::Git(m) => write!(f, "git: {m}"),
+            WorktreeError::Git(m) | WorktreeError::GitUnavailable(m) => write!(f, "git: {m}"),
             WorktreeError::Io(m) => write!(f, "io: {m}"),
             WorktreeError::InvalidExistingPath(m) => {
                 write!(f, "invalid existing worktree path: {m}")
@@ -6151,8 +6152,7 @@ fn repository_dirty_entries_except(
     directory: &str,
     allowed_evidence_paths: &[String],
 ) -> Result<Vec<PorcelainEntry>, WorktreeError> {
-    let repo_root =
-        git(directory, &["rev-parse", "--show-toplevel"]).map_err(WorktreeError::Git)?;
+    let repo_root = repository_root(directory)?;
     let root = Path::new(&repo_root);
     let allowed = normalized_evidence_paths(root, allowed_evidence_paths);
     // NUL-delimited porcelain read RAW: the shared `git` helper trims stdout, which eats the
@@ -8323,7 +8323,7 @@ fn hydration_content_digest_bounded(root: &Path, path: &Path, limit: u64) -> Opt
     hydration_fs::digest(&hydration_fs::Root::open(root).ok()?, path, limit)
 }
 
-pub use launch_hydration::ensure_hydration_excludes;
+pub use launch_hydration::{ensure_hydration_excludes, hydrated_inputs, HydratedInputs};
 
 /// Total bytes under `path`, with the largest individual files named.
 ///

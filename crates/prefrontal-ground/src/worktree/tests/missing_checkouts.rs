@@ -125,3 +125,32 @@ fn a_checkout_of_ours_whose_folder_is_gone_starts_again_at_its_path() {
     materialize_pool_worktree(fixture.repo(), slot_path, "alfonso/pool/0", &fixture.sha).unwrap();
     assert!(slot.join("README.md").is_file());
 }
+
+#[test]
+fn a_pool_slot_whose_folder_is_gone_is_removed_without_touching_another_missing_checkout() {
+    let fixture = Fixture::new("pool-folder-gone");
+    let own = fixture.root.join("own");
+    let own = own.to_str().unwrap();
+    git(
+        fixture.repo(),
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            &prefrontal_process::git_path_str(own),
+            &fixture.sha,
+        ],
+    )
+    .unwrap();
+    let slot = fixture.root.join("worktrees").join("pool-0");
+    let slot = slot.to_str().unwrap();
+    materialize_pool_worktree(fixture.repo(), slot, "alfonso/pool/0", &fixture.sha).unwrap();
+    std::fs::remove_dir_all(own).unwrap();
+    std::fs::remove_dir_all(slot).unwrap();
+
+    remove_pool_worktree(fixture.repo(), slot, "alfonso/pool/0").unwrap();
+
+    assert!(branch_head_sha(fixture.repo(), "alfonso/pool/0").is_none());
+    assert!(!is_registered_worktree_path(fixture.repo(), slot).unwrap());
+    assert!(is_registered_worktree_path(fixture.repo(), own).unwrap());
+}

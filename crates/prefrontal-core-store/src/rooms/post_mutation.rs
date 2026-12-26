@@ -2,8 +2,6 @@ use super::*;
 use crate::room_hub::{pending, HubRoomPayload, HubWriteReply, HubWriteState, RoomPostAdmission};
 use prefrontal_core::attestation::VerifiedWords;
 
-mod shared_time;
-
 pub(super) struct PostCommitSnapshot {
     pub(super) snapshot: RoomSnapshot,
     pub(super) departed: BTreeSet<String>,
@@ -137,7 +135,7 @@ impl AlfonsoCoreStore {
                 crate::runner_head::check_probe_room_post(tx, room_id).map_err(sql_room_error)?;
                 let author = load_member(tx, room_id, caller)?
                     .map_or_else(|| caller.clone(), |member| member.identity);
-                let at = shared_time::shared_post_time(tx, room_id, &author, now)?;
+                let at = post_rate::shared_post_time(tx, room_id, &author, now)?;
                 // Some room seats name a session instead of an agent ID.
                 // Keep that identity in the event and save the locally
                 // resolved agent ID only for a later notice.
@@ -156,6 +154,7 @@ impl AlfonsoCoreStore {
                     lane: None,
                     verified: verified.to_vec(),
                     via_flow: None,
+                    reply_event_id: hub_apply::target::event_id(tx, room_id, input.reply_to_seq)?,
                 };
                 let event_id =
                     pending::reserve(tx, room_id, origin, at, payload, mode == "seeding")?;
@@ -407,18 +406,12 @@ impl AlfonsoCoreStore {
             }
         }
         if room.mode == RoomKind::Channel {
-            let retry_after = if hub_apply::is_replaying() {
+            if !hub_apply::is_replaying() {
+                post_rate::check_local(tx, room_id, caller, now)?;
+            } else if let Some(retry_after) =
                 hub_apply::channel_post_retry_after(tx, room_id, caller, now)?
-            } else {
-                last_channel_post_at(&events, caller).and_then(|last_at| {
-                    rate_limit_retry_after(CHANNEL_POST_RATE_LIMIT_MS, last_at, now)
-                })
-            };
-            if let Some(retry_after) = retry_after {
-                return Err(sql_room_error(RoomStoreError::rate_limited(
-                    "channel posts are rate limited",
-                    retry_after,
-                )));
+            {
+                return Err(post_rate::limited(retry_after));
             }
         } else if !member.role.can_post_without_stage() {
             let Some(holder) = mutation_snapshot.stage.as_ref() else {
@@ -463,7 +456,6 @@ impl AlfonsoCoreStore {
         }
         if let Some(operator) = operator {
             body["operatorDevice"] = json!(operator.device);
-            audit_operator_call(tx, room_id, "post", operator, now)?;
         }
         let event = append_event(
             tx,

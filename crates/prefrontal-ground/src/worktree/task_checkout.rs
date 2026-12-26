@@ -7,6 +7,9 @@ use super::{
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use std::path::{Path, PathBuf};
 
+mod cancel_loss;
+pub use cancel_loss::{cancel_loss, CancelLoss};
+
 /// A dangling replacement symlink is still an entry at the recorded checkout path.
 pub fn task_checkout_is_missing(path: &str) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)

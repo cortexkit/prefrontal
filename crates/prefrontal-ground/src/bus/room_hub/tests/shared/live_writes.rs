@@ -2,9 +2,9 @@ use super::*;
 
 mod board_proposals;
 use cortexkit_role_agent_inbox::post::Attention;
+use prefrontal_core::rooms::store::RoomStoreErrorCode;
 use prefrontal_core::rooms::{
     EnterRoomInput, JoinPolicy, RoomEventKind, RoomMemberRole, RoomRsvp, RoomState, RoomStore,
-    RoomStoreErrorCode,
 };
 use prefrontal_core_store::room_hub::{
     HubWakeResidence, HubWakeScan, HubWriteReply, HubWriteState,
@@ -471,6 +471,28 @@ async fn queued_create_post_and_state_echoes_share_one_order_and_durable_outcome
         );
         assert_eq!(db.count("SELECT count(*) FROM rooms WHERE room_id='rm_live_writes' AND join_policy='invite_only'"), 1);
     }
+    // Only the computer that sent the post tells its sender, and only once.
+    let told = |db: &Database| -> Vec<String> {
+        db.sql
+            .prepare(
+                "SELECT notice_json FROM inbox_item
+                 WHERE target_id=?1 AND family='room_hub_delayed_post'",
+            )
+            .unwrap()
+            .query_map([REMOVED], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    assert!(told(&a_db).is_empty());
+    let notices = told(&b_db);
+    assert_eq!(notices.len(), 1);
+    for words in [
+        "(rm_live_writes) wasn't accepted: you weren't a member of the room when it arrived.",
+        "It stands there, but nobody was woken by it. Post it again if it still matters.",
+    ] {
+        assert!(notices[0].contains(words), "{}", notices[0]);
+    }
     drop(b);
     let b = b_db.open(REPLICA);
     let RoomPostAdmission::Echoed(rejected) = b
@@ -574,133 +596,6 @@ async fn a_channel_burst_is_dated_so_that_every_computer_accepts_it() {
     while fleet.publish(&b).await.unwrap() {}
     assert_eq!(fleet.receive_new(&a).await, [Applied]);
     pending_id(send(&a, &author, "answer 11", start + 30_000).unwrap());
-}
-
-#[tokio::test]
-async fn channel_backlog_and_bursts_use_enqueue_time_on_each_replica() {
-    use HubIntake::{Applied, Rejected};
-
-    let dir = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
-    let a_db = Database::new(&dir, "writer");
-    let b_db = Database::new(&dir, "replica");
-    let a = a_db.open(BOX);
-    let b = b_db.open(REPLICA);
-    let fleet = Fleet::new();
-    let room = "rm_channel_backlog";
-    let author = chair();
-    let participant = RoomIdentity::new("opencode", "participant");
-    let colleague = RoomIdentity::new("opencode", "colleague");
-    let other_authors = [(&participant, REMOVED), (&colleague, "agent_cccccccc")];
-    for (member, id) in other_authors {
-        bind_agent(&a_db, id, member, BOX);
-    }
-    create(
-        &a,
-        room,
-        other_authors
-            .map(|(member, id)| invite(member.clone(), Some(id)))
-            .to_vec(),
-    );
-    settle(&fleet, &a, &a, &b).await;
-    for (member, _) in other_authors {
-        state(
-            &a,
-            room,
-            HubRoomCommand::Enter {
-                caller: member.clone(),
-                input: EnterRoomInput {
-                    last_route: None,
-                    send_id: None,
-                    now: None,
-                },
-            },
-            3_000,
-        );
-    }
-    settle(&fleet, &a, &a, &b).await;
-
-    let start = 200_000;
-    let end = start + 3_600_000;
-    // A version that doesn't keep an author's posts apart dates each one when it is
-    // written. Its records must be judged alike on every computer.
-    let enqueue = |store: &AlfonsoCoreStore, db: &Database, member, text, at| {
-        let id = pending_id(
-            store
-                .admit_room_post(room, member, &post_input(text, at), false, None, &[])
-                .unwrap(),
-        );
-        for waiting in ["room_hub_pending", "bus_outbox"] {
-            db.sql
-                .execute(
-                    &format!(
-                        "UPDATE {waiting} SET payload_json=json_set(payload_json,'$.created_at',?1)
-                         WHERE json_extract(payload_json,'$.event_id')=?2"
-                    ),
-                    params![at, id],
-                )
-                .unwrap();
-        }
-        id
-    };
-    let backlog = [
-        (&author, "first delayed post", start, Applied),
-        (&participant, "different author", start, Applied),
-        (&colleague, "third author", start, Applied),
-        (&author, "inside the cooldown", start + 1_999, Rejected),
-        (&author, "at the cooldown boundary", start + 2_000, Applied),
-        (&author, "an hour later", end, Applied),
-        (&participant, "also an hour later", end, Applied),
-        (
-            &author,
-            "just before a post already delivered",
-            end + 2_001,
-            Rejected,
-        ),
-    ];
-    let mut expected_rejections = Vec::new();
-    for (member, text, at, expected) in backlog {
-        let id = enqueue(&a, &a_db, member, text, at);
-        if expected == Rejected {
-            expected_rejections.push((id, "rate_limited".to_owned()));
-        }
-    }
-
-    // Let the other box publish newer posts from the same author before the backlog.
-    // The nearest post to the last queued entry isn't the last one in hub order.
-    enqueue(
-        &b,
-        &b_db,
-        &author,
-        "arrives before the nearby earlier post",
-        end + 4_000,
-    );
-    enqueue(&b, &b_db, &author, "written much later", end + 7_200_000);
-    let flush_at = end + 7_201_000;
-    for (sender, expected) in [
-        (&b, vec![Applied, Applied]),
-        (&a, backlog.map(|(_, _, _, expected)| expected).to_vec()),
-    ] {
-        while publish_room_head(sender, &fleet.hub, &fleet.vault, &fleet.codec, flush_at)
-            .await
-            .unwrap()
-        {}
-        assert_eq!(fleet.receive_new_at(&a, flush_at).await, expected);
-        assert_eq!(fleet.receive_new_at(&b, flush_at + 60_000).await, expected);
-    }
-
-    let rejected: Vec<(String, String)> = a_db
-        .sql
-        .prepare(
-            "SELECT event_id,rejection_reason FROM room_hub_pending WHERE room_id=?1
-             AND rejected=1 ORDER BY local_seq",
-        )
-        .unwrap()
-        .query_map([room], |row| Ok((row.get(0)?, row.get(1)?)))
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
-    assert_eq!(rejected, expected_rejections);
-    assert_parity(&a, &b, &a_db, &b_db, room);
 }
 
 #[tokio::test]

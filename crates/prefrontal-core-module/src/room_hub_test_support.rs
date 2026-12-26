@@ -70,19 +70,13 @@ pub fn echo_at_with(
     store.hub_room_intake(&delivery, &opened, now).unwrap()
 }
 
-/// Date the post that still waits for the hub as a version did that didn't keep an
-/// author's posts apart, so that the room's checks refuse it on arrival.
-pub fn date_waiting_post(path: &Path, at: i64) {
-    let conn = rusqlite::Connection::open(path).unwrap();
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .unwrap();
-    for waiting in [
-        "room_hub_pending SET payload_json=json_set(payload_json,'$.created_at',?1) WHERE rejected=0",
-        "bus_outbox SET payload_json=json_set(payload_json,'$.created_at',?1)
-         WHERE family='hub_room' AND published_at IS NULL",
-    ] {
-        assert_eq!(conn.execute(&format!("UPDATE {waiting}"), [at]).unwrap(), 1);
-    }
+/// Make the room's checks refuse a post on arrival: it replies to a message
+/// that the room doesn't have.
+pub fn reply_to_missing_message(record: &mut HubRoomRecord) {
+    let HubRoomPayload::Post { input, .. } = &mut record.payload else {
+        panic!("expected a post")
+    };
+    input.reply_to_seq = Some(999);
 }
 
 pub fn duplicate_create_chair(record: &mut HubRoomRecord) {

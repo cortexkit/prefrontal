@@ -50,11 +50,14 @@ pub mod schema_change;
 pub mod scope_parking;
 #[path = "runner_tool_refetch.rs"]
 pub mod tool_refetch;
+#[path = "runner_head_unsendable.rs"]
+mod unsendable;
 use pass::{head_for, stale_binding, FinishedPass, Pass, ReplyMode};
 #[path = "runner_head_refresh_status.rs"]
 mod typed_status;
 use subc_protocol::ErrorBody;
 pub use typed_status::{status, NOT_ADOPTED};
+use unsendable::Unaccepted;
 
 use crate::runner_head::RunnerHeadPort;
 
@@ -327,6 +330,55 @@ fn error_record(error: &ErrorBody) -> Value {
         record["detail"] = detail.clone();
     }
     record
+}
+
+/// Whether the runner may hold the change of a refresh that just failed. This
+/// reads the outcome that the refresh saved. `newest_before` is the head's newest
+/// generation before that refresh; `None` if it couldn't be read.
+pub fn change_may_have_arrived(
+    store: &AlfonsoCoreStore,
+    agent_id: &str,
+    newest_before: Option<i64>,
+) -> bool {
+    let Ok(Some(head)) = store.typed_runner_head(agent_id) else {
+        return true;
+    };
+    let Some(reservation) = head.state.reservation else {
+        return false;
+    };
+    let from_this_refresh = newest_before.is_none_or(|newest| reservation.generation > newest);
+    match reservation.outcome {
+        Outcome::Unknown => true,
+        Outcome::Refused => false,
+        Outcome::Accepted => from_this_refresh,
+        // Core also gives up a plan that the runner had just accepted, if the head's
+        // configuration changed in the meantime. Only then is a reply saved with it.
+        Outcome::Superseded => {
+            from_this_refresh
+                && store
+                    .typed_runner_head_journal(agent_id, reservation.generation)
+                    .map_or(true, |row| {
+                        row.is_some_and(|row| row.effects.reply.is_some())
+                    })
+        }
+    }
+}
+
+/// What the runner declared when it refused `plan`, as far as it can explain the
+/// refusal. The same plan isn't sent again while this stays the same.
+///
+/// A runner can start to offer a service tier without a new capability group, so
+/// a refused tier also depends on the tiers declared for the model's provider.
+fn refusal_grounds(port: &dyn RunnerHeadPort, plan: &Value, refusal: &Value) -> Value {
+    let capabilities = json!(port.declared_capabilities());
+    if refusal["detail"]["field"] != "plan.model.service_tier" {
+        return capabilities;
+    }
+    let provider = plan["model"]["provider"].as_str().unwrap_or_default();
+    json!({
+        "capabilities": capabilities,
+        "service_tiers": port.declared_service_tiers(provider),
+    })
 }
 
 /// The generation a recorded `generation_stale` refusal says the runner had
@@ -1479,33 +1531,52 @@ async fn refresh_attempt(
                 std::cmp::Ordering::Less => {
                     pass.observe_wait_clock()?;
                     pass.save(None, now)?;
-                    let repeated = send_refresh(
-                        pass,
+                    let settled = unsendable::settle_unaccepted(
+                        &mut pass,
                         port,
                         reservation.generation,
-                        now,
-                        RefreshAttempt::Replay {
-                            force_immediate: pending_only,
-                            end_wait: matches!(wait, PlanWait::EndNow),
-                        },
+                        composition.is_some(),
+                        pending_only,
+                        wait,
                         reply_mode,
+                        now,
                     )
                     .await?;
-                    if (!pending_only && refetch.is_none() && !matches!(wait, PlanWait::EndNow))
-                        || repeated.generation != Some(reservation.generation)
-                        || repeated.action != RefreshAction::Sent
-                    {
-                        return Ok(repeated);
-                    }
-                    let binding = store
-                        .runner_head_binding(&binding.agent_id)
-                        .map_err(error)?
-                        .filter(|current| same_incarnation(binding, current))
-                        .ok_or_else(stale_binding)?;
-                    pass = Pass::load(store, &binding)?;
-                    if matches!(wait, PlanWait::EndNow) {
-                        record_baseline(&mut pass, baseline(port).await?)?;
-                        pass.observe_wait_clock()?;
+                    match settled {
+                        Unaccepted::Replaced(finished) => return Ok(finished),
+                        Unaccepted::GivenUp => {}
+                        Unaccepted::Repeat => {
+                            let repeated = send_refresh(
+                                pass,
+                                port,
+                                reservation.generation,
+                                now,
+                                RefreshAttempt::Replay {
+                                    force_immediate: pending_only,
+                                    end_wait: matches!(wait, PlanWait::EndNow),
+                                },
+                                reply_mode,
+                            )
+                            .await?;
+                            if (!pending_only
+                                && refetch.is_none()
+                                && !matches!(wait, PlanWait::EndNow))
+                                || repeated.generation != Some(reservation.generation)
+                                || repeated.action != RefreshAction::Sent
+                            {
+                                return Ok(repeated);
+                            }
+                            let binding = store
+                                .runner_head_binding(&binding.agent_id)
+                                .map_err(error)?
+                                .filter(|current| same_incarnation(binding, current))
+                                .ok_or_else(stale_binding)?;
+                            pass = Pass::load(store, &binding)?;
+                            if matches!(wait, PlanWait::EndNow) {
+                                record_baseline(&mut pass, baseline(port).await?)?;
+                                pass.observe_wait_clock()?;
+                            }
+                        }
                     }
                 }
                 std::cmp::Ordering::Greater => {
@@ -1697,7 +1768,7 @@ async fn refresh_attempt(
                             .refused_runner_capabilities
                             .as_ref()
                             .unwrap_or(&Value::Null)
-                            == &json!(port.declared_capabilities()))
+                            == &refusal_grounds(port, new_plan, reply))
                 {
                     let mut refusal = ErrorBody::new(
                         reply["code"].as_str().unwrap_or_default(),
@@ -2156,27 +2227,15 @@ async fn send_refresh(
         policy = Policy::Immediately;
         request.policy = policy.as_str().to_owned();
     }
+    if let Some(refusal) = unsendable::undeclared_use(&row, port) {
+        return Err(refusal);
+    }
     let saved = row
         .request
         .as_ref()
         .ok_or_else(|| error("missing refresh request"))?;
     if let Some(providers) = &saved.refetch {
-        if !declares_tool_versions(port) {
-            return Err(error("the runner no longer declares tool_versions, so it can't fetch a provider's tools again on request; the refresh is not sent"));
-        }
         request = request.with_refetch(providers.clone());
-    }
-    if policy == Policy::NotesUntilRebuild && !port.declares_plan_notes() {
-        return Err(ErrorBody::new(
-            "runner_head_plan_notes_unadvertised",
-            "The runner does not declare support for plan notes; the change was not sent.",
-        ));
-    }
-    if saved.required.is_some() && !port.declares_refresh_relaunch() {
-        return Err(ErrorBody::new(
-            "runner_head_refresh_relaunch_unadvertised",
-            "cannot repeat a relaunch refresh after the runner stopped declaring refresh_relaunch",
-        ));
     }
     let params = refresh_params(&request, saved);
     let internal_only_fallback = saved.internal_only_fallback;
@@ -2277,7 +2336,7 @@ async fn send_refresh(
     };
     let reply = result.as_ref().cloned().unwrap_or_else(error_record);
     let refused_capabilities =
-        (outcome == Outcome::Refused).then(|| json!(port.declared_capabilities()));
+        (outcome == Outcome::Refused).then(|| refusal_grounds(port, &plan, &reply));
     pass.row.as_mut().expect("active row").outcome = Some(outcome);
     if outcome == Outcome::Accepted
         && row
