@@ -3,13 +3,8 @@
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 
-// TODO(ALF): this line also follows `delivered pmid=…`, the reply to a repeated
-// send whose first copy the other computer has already accepted. There the
-// message was handed over, but not yet delivered, and is no longer kept here.
-// Proposal for that reply: `handed over pmid=…`, then "The recipient lives on
-// another computer now, and that computer has your message. If it can't deliver
-// it, you get a failure notice."
-pub const WAITING: &str = "The recipient lives on another computer now. Your message is kept here and delivered when messages can reach that computer, or when the recipient comes back.";
+/// Also follows the reply to a repeated send whose first copy that computer already has.
+pub const WAITING: &str = "The recipient lives on another computer now. Your message goes there as soon as that computer can be reached, and you're told if it can't be delivered.";
 
 pub fn held_elsewhere(store: &AlfonsoCoreStore, agent: &str) -> bool {
     store.entorhinal_held_elsewhere(agent).unwrap_or(false)
