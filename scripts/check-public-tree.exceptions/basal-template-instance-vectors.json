@@ -1,0 +1,20 @@
+[
+  {
+    "path": "test-vectors/basal-template-instance-fire-time-v1/created-event-body.json",
+    "category": "execution-id",
+    "sha256": "adeaeaefb08c7d9a9eb2ee5aedc1810d6196ce0059e10977da3a3737e10dcdda",
+    "reason": "Automations' recording from its own tests; the agent id is invented there, not a live one."
+  },
+  {
+    "path": "test-vectors/basal-template-instance-fire-time-v1/instantiate-reply.json",
+    "category": "execution-id",
+    "sha256": "737234bad41ed7a7823ddb5488a611071a42090e34571bd9ca86bf63c9f33503",
+    "reason": "Automations' recording from its own tests; the agent id is invented there, not a live one."
+  },
+  {
+    "path": "test-vectors/basal-template-instance-fire-time-v1/rescheduled-event-body.json",
+    "category": "execution-id",
+    "sha256": "a8588a146e530ad9af3d462461f80a73319f6d5312d4d99893698c16f614beff",
+    "reason": "Automations' recording from its own tests; the agent id is invented there, not a live one."
+  }
+]
