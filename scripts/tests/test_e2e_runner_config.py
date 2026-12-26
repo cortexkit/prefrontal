@@ -69,7 +69,8 @@ fn target_runner_applies_private_home() {
     assert!(std::env::var_os("SUBC_MODULE_ID").is_none());
 }
 ''')
-        env = dict(os.environ, CARGO_TARGET_DIR=str(self.root / "target"), SUBC_MODULE_ID="poison")
+        env = dict(os.environ, CARGO_TARGET_DIR=str(self.root / "target"), CARGO_TERM_COLOR="never",
+                   SUBC_MODULE_ID="poison")
         for name in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0",
                      "CARGO_TARGET_" + target.upper().replace("-", "_") + "_RUNNER"]:
             env.pop(name, None)
