@@ -1264,15 +1264,25 @@ impl CoreHandler {
         {
             return error_outcome(refusal.token(), refusal.message());
         }
-        let dispatched = if envelope.method == prefrontal_base::attachments::commands::APPEND {
-            use prefrontal_base::attachments::commands::{dispatch_append, APPEND};
+        let dispatched = if prefrontal_base::attachments::commands::handles(&envelope.method) {
+            use prefrontal_base::attachments::commands::{self, APPEND};
 
             let store = Arc::clone(&state.store);
-            // Keep the entire mutation on the blocking pool: its upload lock spans
-            // both the durable spool write and the landed-offset update.
+            let method = envelope.method.clone();
+            // Each of these waits for its upload's lock, and a commit holds that lock while it
+            // reads the whole file back. Keep the entire operation on the blocking pool: the
+            // lock spans both the spool file and the row that describes it.
             match tokio::task::spawn_blocking(move || {
-                prefrontal_core::write_ledger::with_store_label(APPEND, || {
-                    dispatch_append(envelope.params, envelope.payload.as_deref(), &store)
+                prefrontal_core::write_ledger::with_store_label(method.clone(), || {
+                    if method == APPEND {
+                        commands::dispatch_append(
+                            envelope.params,
+                            envelope.payload.as_deref(),
+                            &store,
+                        )
+                    } else {
+                        commands::dispatch(&method, envelope.params, &store)
+                    }
                 })
             })
             .await
@@ -1283,10 +1293,18 @@ impl CoreHandler {
                     message: error.message,
                     retry_after_ms: None,
                 }),
-                Err(error) => return error_outcome(
-                    "executor_error",
-                    format!("attachment.append did not finish: {error}. Check attachment.status before retrying."),
-                ),
+                // TODO(ALF): a caller of attachment.begin has no id yet to ask the status of.
+                // Proposal for it: "attachment.begin did not finish: {error}. Send it again; it
+                // goes on with the upload it may have started."
+                Err(error) => {
+                    return error_outcome(
+                        "executor_error",
+                        format!(
+                            "{} did not finish: {error}. Check attachment.status before retrying.",
+                            envelope.method
+                        ),
+                    )
+                }
             }
         } else if let Some(session) = head_ask_session {
             dispatch::list_head_asks(

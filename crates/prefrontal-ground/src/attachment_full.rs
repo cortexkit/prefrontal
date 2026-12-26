@@ -2,7 +2,8 @@ use std::io::{BufRead, Cursor, Seek};
 use std::path::{Path, PathBuf};
 
 use image::{
-    codecs::jpeg::JpegEncoder, imageops::FilterType, DynamicImage, ImageFormat, ImageReader,
+    codecs::jpeg::JpegEncoder, imageops::FilterType, metadata::Orientation, DynamicImage,
+    ImageDecoder, ImageFormat, ImageReader, ImageResult, Limits,
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
@@ -129,6 +130,20 @@ pub fn encode_with_byte_budget(
     encode(input, size, None, None, max_bytes, true)
 }
 
+/// Decode a picture and turn it the way it is meant to be seen. A phone stores the pixels as its
+/// sensor lay and the rotation beside them; the smaller copy carries no such note, so it has to be
+/// turned before it is measured and encoded again.
+fn decode_upright(reader: ImageReader<impl BufRead + Seek>) -> ImageResult<DynamicImage> {
+    let mut decoder = reader.into_decoder()?;
+    // `ImageReader::decode` makes this check itself; a decoder taken from the reader does not.
+    Limits::default().reserve(decoder.total_bytes())?;
+    // An unreadable note is no reason to refuse a picture whose pixels are fine.
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut decoded = DynamicImage::from_decoder(decoder)?;
+    decoded.apply_orientation(orientation);
+    Ok(decoded)
+}
+
 fn encode(
     mut input: impl BufRead + Seek,
     size: usize,
@@ -142,10 +157,9 @@ fn encode(
         .with_guessed_format()
         .map_err(|error| format!("unsupported image format {hint}: {error}"))?;
     let detected_format = reader.format();
-    let decoded = reader
-        .decode()
+    let decoded = decode_upright(reader)
         .map_err(|error| format!("unsupported image format {hint}: {error}"))?;
-    // `decode` refuses bytes whose format was not recognised, so a successful decode always
+    // `decode_upright` refuses bytes whose format was not recognised, so a successful decode always
     // carries a detected format; the error arm only keeps that guarantee out of a panic.
     let detected_format =
         detected_format.ok_or_else(|| format!("unsupported image format {hint}"))?;
@@ -432,6 +446,43 @@ mod tests {
             .encode_image(&image)
             .unwrap();
         bytes
+    }
+
+    /// A photo taken upright: the stored pixels lie on their side, and a note beside them says
+    /// to turn them clockwise. The pixels' left edge is the top of the picture.
+    #[test]
+    fn a_photo_is_turned_upright_before_it_is_shrunk() {
+        use image::ImageEncoder as _;
+        let stored = ImageBuffer::from_fn(600, 400, |x, _| {
+            if x < 300 {
+                Rgb([230_u8, 20, 20])
+            } else {
+                Rgb([20, 20, 230])
+            }
+        });
+        let mut photo = Vec::new();
+        let mut encoder = JpegEncoder::new_with_quality(&mut photo, 90);
+        // One TIFF entry: the orientation tag (0x0112), a single short, with the value 6.
+        encoder
+            .set_exif_metadata(
+                b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec(),
+            )
+            .unwrap();
+        encoder.encode_image(&stored).unwrap();
+        let cap = 4 * 1024;
+        assert!(photo.len() > cap, "the photo exceeds the cap");
+
+        let (encoded, source_dims) =
+            encode_with_byte_budget(Cursor::new(&photo), photo.len(), cap).unwrap();
+        assert!(encoded.bounded);
+        assert_eq!(source_dims, (400, 600));
+        let shown = image::load_from_memory(&encoded.bytes).unwrap().to_rgb8();
+        assert_eq!(shown.dimensions(), (encoded.width, encoded.height));
+        assert!(encoded.width < encoded.height);
+        let top = shown.get_pixel(encoded.width / 2, 0).0;
+        let bottom = shown.get_pixel(encoded.width / 2, encoded.height - 1).0;
+        assert!(top[0] > 150 && top[2] < 100, "top {top:?}");
+        assert!(bottom[2] > 150 && bottom[0] < 100, "bottom {bottom:?}");
     }
 
     /// A model provider rejects an image whose declared media type disagrees with its bytes, so a

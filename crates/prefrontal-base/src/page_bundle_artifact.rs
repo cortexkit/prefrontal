@@ -109,9 +109,7 @@ pub(super) async fn build_artifact(
             format!("artifact {id} is {}, not text/html", record.mime),
         ));
     }
-    let bytes = crate::artifacts_v2::read_core_file(store, id)
-        .map_err(|error| artifact_refusal(error.code, id, error.message))?;
-    let size = bytes.len() as u64;
+    let size = recorded_size(record.byte_count);
     let entry_limit = limits()["entry_max_bytes"].as_u64().expect("entry limit");
     if size > entry_limit {
         return Err(artifact_refusal(
@@ -120,9 +118,11 @@ pub(super) async fn build_artifact(
             format!("artifact {id} is {size} bytes; the limit is {entry_limit}"),
         ));
     }
+    let bytes = crate::artifacts_v2::read_core_file(store, id)
+        .map_err(|error| artifact_refusal(error.code, id, error.message))?;
     let entry = CollectedFile {
         path: entry_name(&record),
-        size,
+        size: bytes.len() as u64,
         sha256: format!("{:x}", Sha256::digest(&bytes)),
         mime: record.mime.clone(),
     };

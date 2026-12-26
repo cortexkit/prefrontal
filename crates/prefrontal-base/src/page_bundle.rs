@@ -104,6 +104,8 @@ pub trait PageProviderPort: Send + Sync {
 /// the same route and identity core uses for AFT's `bash.kill_scope`.
 pub struct SubcPageProviderPort {
     pub connection_file: PathBuf,
+    /// The connection the catalog is read on. The calls go over it too: a page
+    /// takes at least one per file, and each would otherwise connect again.
     pub catalog_consumer: crate::catalog_follower::CatalogSlot,
 }
 
@@ -125,16 +127,16 @@ impl PageProviderPort for SubcPageProviderPort {
         provider: &str,
         request: Value,
     ) -> Result<ProviderReply, ProviderCallError> {
-        use subc_client_rs::{CallError, CallOptions, ConsumerOptions};
+        use subc_client_rs::{CallError, CallOptions};
         use subc_protocol::{BindIdentity, RouteTarget};
         let transport = |error: String| ProviderCallError::Transport(error);
 
-        let consumer = subc_client_rs::SubcConsumer::connect(
+        let consumer = crate::catalog_follower::shared_daemon_catalog_consumer(
             &self.connection_file,
-            ConsumerOptions::default(),
+            &self.catalog_consumer,
         )
         .await
-        .map_err(|error| transport(error.to_string()))?;
+        .map_err(|error| transport(error.message))?;
         let body = serde_json::to_vec(&request).map_err(|error| transport(error.to_string()))?;
         match crate::route_open::call_with_reply(
             &consumer,
@@ -1025,6 +1027,8 @@ struct AskPart {
     title: String,
     mime: String,
     byte_backed: bool,
+    /// The size its record gives, known without reading the file.
+    size: u64,
 }
 
 impl AskPart {
@@ -1073,6 +1077,13 @@ fn ask_refusal(code: &str, ask: &str, message: impl Into<String>) -> ErrorBody {
     )
 }
 
+/// A record's byte count as a size. A link has none, and nothing to read either.
+fn recorded_size(byte_count: Option<i64>) -> u64 {
+    byte_count
+        .and_then(|count| u64::try_from(count).ok())
+        .unwrap_or(0)
+}
+
 /// Everything the ask lists, in `ask.get`'s order: its inline attachments by
 /// index, then the artifacts associated with it.
 fn ask_parts(store: &AlfonsoCoreStore, ask_id: &str) -> Result<Vec<AskPart>, ErrorBody> {
@@ -1089,6 +1100,7 @@ fn ask_parts(store: &AlfonsoCoreStore, ask_id: &str) -> Result<Vec<AskPart>, Err
             title: attachment.title,
             mime: attachment.mime,
             byte_backed: true,
+            size: recorded_size(Some(attachment.byte_count)),
         });
         index += 1;
     }
@@ -1100,6 +1112,7 @@ fn ask_parts(store: &AlfonsoCoreStore, ask_id: &str) -> Result<Vec<AskPart>, Err
             title: pointer.title,
             mime: pointer.mime,
             byte_backed: pointer.kind == prefrontal_core_store::ArtifactKind::File,
+            size: recorded_size(pointer.byte_count),
         });
     }
     Ok(parts)
@@ -1416,8 +1429,7 @@ fn build_ask(
             ),
         ));
     }
-    let bytes = ask_bytes(store, ask_id, &parts[entry])?;
-    let size = bytes.len() as u64;
+    let size = parts[entry].size;
     let entry_limit = limits()["entry_max_bytes"].as_u64().expect("entry limit");
     if size > entry_limit {
         return Err(ask_refusal(
@@ -1426,11 +1438,12 @@ fn build_ask(
             format!("attachment {entry_id} is {size} bytes; the limit is {entry_limit}"),
         ));
     }
+    let bytes = ask_bytes(store, ask_id, &parts[entry])?;
     let entry_path = ask_entry_path(&parts[entry]);
     let mut files = vec![(
         CollectedFile {
             path: entry_path.clone(),
-            size,
+            size: bytes.len() as u64,
             sha256: format!("{:x}", Sha256::digest(&bytes)),
             mime: parts[entry].mime.clone(),
         },
@@ -1472,14 +1485,14 @@ fn build_ask(
         }
         let part = &parts[target.expect("checked above")];
         let path = relative_reference(&finder).expect("matched relative reference");
-        let sibling = ask_bytes(store, ask_id, part)?;
-        let sibling_size = sibling.len() as u64;
+        // Whether it fits is decided before it is read: a file that is left out
+        // can be of any size.
         let total: u64 = files.iter().map(|(file, _)| file.size).sum();
         let over = if files.len() >= MAX_FILES {
             Some("over_count_limit")
-        } else if sibling_size > MAX_FILE_BYTES {
+        } else if part.size > MAX_FILE_BYTES {
             Some("over_file_limit")
-        } else if total.saturating_add(sibling_size) > MAX_TOTAL_BYTES {
+        } else if total.saturating_add(part.size) > MAX_TOTAL_BYTES {
             Some("over_total_limit")
         } else {
             None
@@ -1491,6 +1504,7 @@ fn build_ask(
             });
             continue;
         }
+        let sibling = ask_bytes(store, ask_id, part)?;
         if part
             .mime
             .split(';')
@@ -1511,7 +1525,7 @@ fn build_ask(
         files.push((
             CollectedFile {
                 path,
-                size: sibling_size,
+                size: sibling.len() as u64,
                 sha256: format!("{:x}", Sha256::digest(&sibling)),
                 mime: part.mime.clone(),
             },
@@ -1685,6 +1699,14 @@ mod aft_frames_tests;
 #[cfg(test)]
 #[path = "page_bundle_artifact_tests.rs"]
 mod artifact_tests;
+
+#[cfg(test)]
+#[path = "page_bundle_connection_tests.rs"]
+mod connection_tests;
+
+#[cfg(test)]
+#[path = "page_bundle_size_tests.rs"]
+mod size_tests;
 
 /// Test providers for `page.bundle`. [`fake::AftFrameProvider`] replays the
 /// reply frames AFT's real handlers produced (`test-vectors/aft-page-collect-v1`)

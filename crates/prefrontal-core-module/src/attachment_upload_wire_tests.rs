@@ -59,6 +59,13 @@ impl UploadWire {
     }
 
     async fn request(&mut self, channel: u16, binary: bool, body: Vec<u8>) -> Frame {
+        let corr = self.send(channel, binary, body).await;
+        let reply = self.receive().await;
+        assert_eq!(reply.header.corr, corr);
+        reply
+    }
+
+    async fn send(&mut self, channel: u16, binary: bool, body: Vec<u8>) -> u64 {
         self.corr += 1;
         let frame = Frame::build(
             FrameType::Request,
@@ -70,16 +77,18 @@ impl UploadWire {
         )
         .unwrap();
         write_frame(&mut self.daemon, &frame).await.unwrap();
-        let reply = tokio::time::timeout(
+        self.corr
+    }
+
+    async fn receive(&mut self) -> Frame {
+        tokio::time::timeout(
             std::time::Duration::from_secs(10),
             read_frame(&mut self.daemon),
         )
         .await
         .expect("upload request must terminate")
         .unwrap()
-        .unwrap();
-        assert_eq!(reply.header.corr, self.corr);
-        reply
+        .unwrap()
     }
 
     async fn json(&mut self, method: &str, params: Value) -> Frame {
@@ -293,5 +302,51 @@ async fn attachment_upload_resumes_only_compatible_chunks_and_accepts_large_base
             .await,
     );
     assert_eq!(committed["committed"], true);
+    wire.shutdown().await;
+}
+
+/// Reading a big file back can hold an upload for a while. Its own requests wait for that, the
+/// others don't, although this test has a single async thread.
+#[tokio::test]
+async fn a_held_upload_delays_only_its_own_requests() {
+    let mut wire = UploadWire::start().await;
+    let begun = result(wire.json("attachment.begin", declaration(b"hello")).await);
+    let id = begun["attachment_id"].clone();
+    let append = json!({"attachment_id": id, "offset": 0, "bytes_b64": "aGVsbG8="});
+    result(wire.json(APPEND, append).await);
+
+    for (method, params) in [
+        ("attachment.begin", declaration(b"hello")),
+        ("attachment.status", json!({"attachment_id": id})),
+        ("attachment.commit", json!({"attachment_id": id})),
+    ] {
+        let (held, holding) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let upload = id.as_str().unwrap().to_owned();
+        let holder = std::thread::spawn(move || {
+            prefrontal_base::attachments::shared_attachments().with_upload_mutation(&upload, || {
+                held.send(()).unwrap();
+                released
+                    .recv_timeout(std::time::Duration::from_secs(5))
+                    .is_ok()
+            })
+        });
+        holding.recv().unwrap();
+
+        let body = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
+        let waiting = wire.send(CHANNEL, false, body).await;
+        // Twice, so that the waiting request has started before the second one is sent.
+        for _ in 0..2 {
+            result(wire.json("attachment.begin", declaration(b"another")).await);
+        }
+        let _ = release.send(());
+        assert!(
+            holder.join().unwrap(),
+            "{method} kept other requests waiting"
+        );
+        let reply = wire.receive().await;
+        assert_eq!(reply.header.corr, waiting, "{method}");
+        result(reply);
+    }
     wire.shutdown().await;
 }
