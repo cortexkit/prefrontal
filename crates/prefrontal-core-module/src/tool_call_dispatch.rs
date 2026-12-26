@@ -70,6 +70,20 @@ pub(super) async fn handle_tool_call(
             "A session another module owns may call only sidekick from prefrontal.",
         );
     }
+    // Any program of the same user can open this route and name any session, and
+    // nothing checks that name. Without a scope it speaks for no Fonso and no
+    // worker, so it gets only what describes the module.
+    if runner_head_maintenance::terminal_route(&route)
+        && !matches!(
+            call.name.as_str(),
+            "role.describe" | "tool.catalog" | "tool.views"
+        )
+    {
+        return error_body_outcome(subc_protocol::ErrorBody::new(
+            "session_scope_required",
+            "This tool runs only for a Fonso or a worker, inside its own session.",
+        ));
+    }
     let _tool_duration = state
         .manager
         .request_liveness()

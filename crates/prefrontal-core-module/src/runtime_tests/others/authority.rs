@@ -324,6 +324,41 @@ async fn authority_manager_bg_ops_require_owner_or_operator() {
     }
 }
 
+/// A stamp says that a step was merged and lets later steps start, so only the
+/// Fonso that owns the item or its campaign may give it.
+#[tokio::test]
+async fn authority_work_tool_cannot_stamp_a_foreign_item_or_move_a_foreign_campaign() {
+    let (handler, head) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let state = handler.state().unwrap();
+    let other = other_head(&state, &head);
+    let (item, _) = record_work(&state, &head);
+    let before = state.store.get_item(&item).unwrap().unwrap();
+    let result = work_tool_runtime::execute(
+        &state,
+        &other,
+        &json!({"action":"stamp","id":item,"merged_ref":"a".repeat(40)}),
+        "stamp",
+        10,
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code, "not_work_owner");
+    let after = state.store.get_item(&item).unwrap().unwrap();
+    assert_eq!(
+        (after.status, after.merged_ref),
+        (before.status, before.merged_ref)
+    );
+
+    let result = work_tool_runtime::execute(
+        &state,
+        &other,
+        &json!({"action":"integrate","id":"ct_foreign","integration_ref":"main"}),
+        "integrate",
+        11,
+    )
+    .await;
+    assert_eq!(result.unwrap_err().code, "not_work_owner");
+}
+
 #[tokio::test]
 async fn authority_work_tool_cannot_cancel_or_settle_foreign_item_or_execution() {
     let (handler, head) = bind_identity_tests::session_state_fixture("opencode", true).await;

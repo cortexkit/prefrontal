@@ -155,18 +155,10 @@ pub(super) async fn stamp(work: &Work<'_>) -> Result<String, ErrorBody> {
         return Ok("Error: work stamp requires merged_ref.".into());
     }
     let merged = opt(work.arg("merged_ref"));
-    let session = work.session().to_owned();
-    // The calling session lets core recognize a head stamping its own item.
     stamp_item(
         work,
         "work.stamp_merged",
-        |item| {
-            vec![
-                ("itemId", json!(item)),
-                ("ref", merged),
-                ("callerSessionID", json!(session)),
-            ]
-        },
+        |item| vec![("itemId", json!(item)), ("ref", merged)],
         "stamped",
     )
     .await

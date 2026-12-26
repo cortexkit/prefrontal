@@ -256,6 +256,50 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
     module.shutdown().await;
 }
 
+/// The same rule on the route that serves tools: the program names a Fonso's
+/// session there and must get neither its inbox nor work in its name.
+#[tokio::test]
+async fn a_plain_program_gets_no_tool_of_a_fonso_whose_session_it_names() {
+    let (handler, _) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let route = module
+        .bind_route(
+            RouteBindRequest::new(
+                RouteHandle::detached(905, 1),
+                RouteTarget::ToolProvider {
+                    module_id: prefrontal_core::MODULE_ID.into(),
+                },
+                subc_protocol::BindIdentity::new("opencode", "ses_caller"),
+            )
+            .with_principal(Principal::Direct),
+        )
+        .await;
+    let head_tools = prefrontal_core_module::runner_head_tools::TOOLS;
+    let seat_tools = ["submit", "emit_section", "record_claim", "record_finding"];
+    let others = [
+        "inbox",
+        "sidekick",
+        "knowhow",
+        "tool.yield",
+        "tool.stop_session",
+    ];
+    for name in head_tools.iter().chain(&seat_tools).chain(&others) {
+        let body = serde_json::to_vec(&json!({"name": name, "arguments": {}})).unwrap();
+        let corr = module.send_request(route, body).await;
+        let frame = module.read_reply(route, corr).await;
+        let reply: Value = serde_json::from_slice(&frame.body).unwrap();
+        assert_eq!(reply["code"], "session_scope_required", "{name}: {reply}");
+    }
+    for name in ["role.describe", "tool.catalog", "tool.views"] {
+        let body = serde_json::to_vec(&json!({"name": name, "arguments": {}})).unwrap();
+        let corr = module.send_request(route, body).await;
+        let frame = module.read_reply(route, corr).await;
+        let reply: Value = serde_json::from_slice(&frame.body).unwrap();
+        assert_ne!(reply["code"], "session_scope_required", "{name}: {reply}");
+    }
+    module.shutdown().await;
+}
+
 /// Every quoted name with an operation's shape in the sources of the crates that
 /// dispatch operations. A dispatcher can only match a name that is written there.
 fn names_in_the_sources() -> std::collections::BTreeSet<String> {

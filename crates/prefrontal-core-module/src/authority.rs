@@ -205,6 +205,8 @@ pub(super) fn tool_mutation<'a>(method: &str, params: &'a Value) -> Option<WorkC
         "manager.cancel" | "manager.discard" => params["backgroundTaskId"].as_str().map(classify),
         "work.settle" | "work.restamp" | "work.rescore" => params["id"].as_str().map(classify),
         "work.cancel_campaign_item" => params["itemID"].as_str().map(WorkControlTarget::Item),
+        "work.stamp_merged" => params["itemId"].as_str().map(WorkControlTarget::Item),
+        "work.integrate" => params["id"].as_str().map(WorkControlTarget::Campaign),
         "work.set_status" if params["unexecutedOnly"] == true => {
             params["id"].as_str().map(WorkControlTarget::Item)
         }
