@@ -3,6 +3,9 @@ use prefrontal_core_store::{dev_descriptor, open_cut_migrated_for_tests, Scratch
 use rusqlite::{params, Connection};
 use std::future::ready;
 
+/// What follows in a notice whose files aren't known.
+const WITHOUT_A_LIST: &str = "saved beside each one. The list of files isn't available. Look for the copies beside your files, compare each pair and merge what you need.";
+
 struct Fixture {
     store: AlfonsoCoreStore,
     conn: Connection,
@@ -155,9 +158,9 @@ async fn conflict_notifies_only_the_projects_local_live_head_with_paths() {
     assert!(notices[0].1.contains(
         "Files brought over from Example computer changed on both computers, so 1 file(s)"
     ));
-    assert!(notices[0]
-        .1
-        .contains("docs/conflict → docs/conflict.from-Example computer"));
+    assert!(notices[0].1.contains(
+        r"beside each one. Compare each pair and merge what you need:\ndocs/conflict → docs/conflict.from-Example computer"
+    ));
 }
 
 #[tokio::test]
@@ -200,6 +203,7 @@ async fn source_details_require_the_same_folder_and_generation_and_are_capped() 
     assert!(notices[0].1.contains(
         "Files brought over from Example computer changed on both computers, so 1 file(s)"
     ));
+    assert!(notices[0].1.contains(WITHOUT_A_LIST));
     assert!(!notices[0].1.contains("docs/conflict"));
 
     let mut row = f.reply("watch-pushed-row");
@@ -320,6 +324,7 @@ async fn a_refused_file_list_files_the_short_notice_and_saves_the_position() {
     assert!(notices[0].1.contains(
         "Files brought over from Example computer changed on both computers, so 1 file(s)"
     ));
+    assert!(notices[0].1.contains(WITHOUT_A_LIST));
     assert!(!notices[0].1.contains("docs/conflict"));
     assert_eq!(watch_params(&f.store).unwrap(), json!({"afterSeq": 2}));
 }

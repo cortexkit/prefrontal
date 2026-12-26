@@ -1117,6 +1117,48 @@ async fn a_failed_proof_read_after_an_inbox_wake_is_repeated_without_another_mes
     assert_eq!(fixture.calls_of(OP_SESSION_SEND), 1);
 }
 
+/// The runner and core are often updated together: the first read of the proof
+/// fails, and the task that would read it again ends with core's process.
+#[test]
+fn a_missing_proof_is_read_again_when_core_follows_the_worker_after_a_restart() {
+    let process = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .unwrap()
+    };
+    let first = process();
+    let fixture = first.block_on(wake_with_withdrawn_grant(1, false, None));
+    // Dropping the runtime stops the reads that the wake started.
+    drop(first);
+    assert_eq!(fixture.codemode_grants(), 0, "precondition");
+
+    process().block_on(async {
+        let consumer =
+            crate::test_support::runner::consumer_with_raw_call_transport(fixture.runner.clone())
+                .with_worker_store(fixture.store.clone());
+        let restarted = LlmRunnerEffectExecutor::new(
+            Arc::new(consumer),
+            fixture.store.clone(),
+            fixture._scratch.path().to_owned(),
+            Default::default(),
+        );
+        // The second call finds the proof, so it reads nothing.
+        for _ in 0..2 {
+            restarted.resume_refresh_proof(SESSION).unwrap();
+            tokio::time::sleep(ALL_REREADS).await;
+            assert_eq!(fixture.codemode_grants(), 1);
+            assert_eq!(fixture.calls_of("session.baseline"), 2);
+        }
+    });
+    assert_eq!(
+        fixture.calls_of(OP_SESSION_SEND),
+        1,
+        "no message was needed"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_proof_of_another_plan_never_gives_the_codemode_grant_back() {
     let fixture = wake_with_withdrawn_grant(1, false, Some("another-plan")).await;

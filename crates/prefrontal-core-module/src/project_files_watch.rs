@@ -119,17 +119,22 @@ where
             Err(error) => return Err(error.to_string()),
         };
         let mut text = format!(
-            "Files brought over from {} changed on both computers, so {} file(s) in your project folder kept your version, with the incoming copy saved beside each one. Compare each pair and merge what you need:",
+            "Files brought over from {} changed on both computers, so {} file(s) in your project folder kept your version, with the incoming copy saved beside each one.",
             row.from.name, row.conflicts
         );
-        if let Some(last_bring) = targets
+        let conflicts = targets
             .into_iter()
             .find(|target| {
                 target.target_root == row.target_root && target.generation == row.generation
             })
             .and_then(|target| target.last_bring)
-        {
-            for item in last_bring.conflicts.items.iter().take(5) {
+            .map(|last_bring| last_bring.conflicts.items)
+            .unwrap_or_default();
+        if conflicts.is_empty() {
+            text.push_str(" The list of files isn't available. Look for the copies beside your files, compare each pair and merge what you need.");
+        } else {
+            text.push_str(" Compare each pair and merge what you need:");
+            for item in conflicts.iter().take(5) {
                 let _ = write!(text, "\n{} → {}", item.path, item.copy);
             }
         }

@@ -141,6 +141,9 @@ pub struct AccountHeadWait {
     pub moving: bool,
     pub hard_refused: bool,
     pub release: Option<String>,
+    /// Routing has reported a block during this wait, perhaps to an earlier process. Not part of
+    /// the snapshot, because noting it doesn't change what the head waits for.
+    pub block_seen: bool,
     dnd_interval: Option<(i64, Option<i64>)>,
 }
 
@@ -356,6 +359,7 @@ pub(super) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<Accou
         asleep,
         moving: super::claim::move_hold_active(c, &target)?,
         hard_refused,
+        block_seen: reserved.is_some_and(|wait| wait.routing_block_seen),
         dnd_interval,
     }))
 }
@@ -387,6 +391,28 @@ impl AlfonsoCoreStore {
             let result = load(&tx, agent)?;
             tx.commit()?;
             Ok(result)
+        })
+    }
+
+    /// Remember with the head's wait that Routing has reported a block during it. A wait that
+    /// ended meanwhile is left alone.
+    pub fn inbox_note_account_block(
+        &self,
+        agent: &str,
+        wait: &AccountWaitSnapshot,
+    ) -> Result<(), CoreStoreError> {
+        let Some(terminal) = &wait.terminal else {
+            return Ok(());
+        };
+        self.with_conn(|c| {
+            c.execute(
+                "UPDATE runner_head_observation SET observation_json=json_set(observation_json,
+                    '$.account_wait_continuation.routing_block_seen',json('true'))
+                 WHERE agent_id=?1
+                   AND json_extract(observation_json,'$.account_wait_continuation.run_id')=?2",
+                [agent, terminal.run.as_str()],
+            )?;
+            Ok(())
         })
     }
 

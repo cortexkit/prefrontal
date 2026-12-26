@@ -399,6 +399,16 @@ impl AccountGate {
         if wait.snapshot != candidate.snapshot.wait || !wait.can_check(now) {
             return Ok(());
         }
+        if matches!(result, PoolCheck::Blocked { .. })
+            && !wait.block_seen
+            && wait.snapshot.reset_ahead(now).is_some()
+        {
+            // The process remembers the block as well, so a failed write only costs the memory
+            // of it after a restart, and the next blocked answer writes it again.
+            if let Err(error) = store.inbox_note_account_block(&candidate.head, &wait.snapshot) {
+                tracing::warn!(%error, "inbox account block could not be recorded");
+            }
+        }
         let previous = {
             let mut state = self.state.lock().unwrap();
             let mut history = state
@@ -407,6 +417,7 @@ impl AccountGate {
                 .cloned()
                 .filter(|old| old.snapshot == wait.snapshot)
                 .unwrap_or_else(|| History::new(wait.snapshot.clone(), returned_at));
+            history.previous_blocked |= wait.block_seen;
             let held = if *result == PoolCheck::NoProof {
                 wait.snapshot
                     .reset_ahead(now)

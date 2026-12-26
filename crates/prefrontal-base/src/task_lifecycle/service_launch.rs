@@ -3299,4 +3299,4 @@ impl WorkService {
 /// The refusal code of a launch made while the launch hold is in place.
 pub const LAUNCHES_HELD: &str = "launches_held";
 /// The refusal of a retry from a Fonso that doesn't own the work item.
-pub const RETRY_NOT_OWNER: &str = "Only the launching owner can retry a queued execution";
+pub const RETRY_NOT_OWNER: &str = r#"Another Fonso started this work, so only that Fonso can retry it. To do the work yourself, start it as new work with work(action="run") and a prompt, without this id."#;

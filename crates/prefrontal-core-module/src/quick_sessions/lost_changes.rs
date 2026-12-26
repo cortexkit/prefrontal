@@ -50,12 +50,14 @@ pub(super) fn read_model(answer: Result<Value, CallError>) -> Option<ModelRef> {
 
 impl Service {
     /// Follow the open change of the session `id` until the runner tells what
-    /// became of it. Without an open change this does nothing. A change that
-    /// stays open is asked about again before the session's next one, and after
-    /// the next start.
+    /// became of it. Without an open change this does nothing. The runner may be
+    /// away for hours, for example while it's updated, so the questions go on
+    /// with longer and longer pauses.
     pub(super) async fn follow_change(&self, id: &str, port: &dyn SessionPort) {
-        // The lost message can still arrive for a while, so only the last "no" counts.
-        const ASK_AFTER_SECONDS: [u64; 4] = [1, 3, 10, 30];
+        const FIRST_PAUSES_SECONDS: [u64; 4] = [1, 2, 7, 20];
+        const LONGEST_PAUSE: Duration = Duration::from_secs(600);
+        // The lost message can still arrive for a while.
+        const BEFORE_BELIEVING_A_NO: Duration = Duration::from_secs(30);
         let followed = match self.store.open_quick_session_changes(Some(id)) {
             Ok(open) => open.into_iter().next(),
             Err(error) => {
@@ -64,19 +66,32 @@ impl Service {
             }
         };
         let Some(followed) = followed else { return };
+        // A refused repeat finds the same change open, and one task is enough for
+        // it. A newer change of the session gets a task of its own at once, and
+        // this one ends at its next question.
+        let follower = format!("{id}:{}", followed.generation);
+        let Ok(_guard) = self.lock_handle("follow", &follower).try_lock_owned() else {
+            return;
+        };
         let lost_at = Instant::now();
-        for (asked, seconds) in ASK_AFTER_SECONDS.into_iter().enumerate() {
-            tokio::time::sleep_until(lost_at + Duration::from_secs(seconds)).await;
-            let last = asked + 1 == ASK_AFTER_SECONDS.len();
-            match self.settle_followed(&followed, last, port).await {
+        let mut pauses = FIRST_PAUSES_SECONDS.map(Duration::from_secs).into_iter();
+        let mut pause = Duration::ZERO;
+        let mut reported = false;
+        loop {
+            pause = pauses.next().unwrap_or((pause * 2).min(LONGEST_PAUSE));
+            tokio::time::sleep(pause).await;
+            let believe_no = lost_at.elapsed() >= BEFORE_BELIEVING_A_NO;
+            match self.settle_followed(&followed, believe_no, port).await {
                 Ok(true) => return,
                 Ok(false) => {}
                 Err(error) => {
                     tracing::warn!(session_id = %id, code = %error.code, "a quick session's lost change couldn't be settled yet");
                 }
             }
+            if believe_no && !std::mem::replace(&mut reported, true) {
+                tracing::warn!(session_id = %id, "the runner doesn't tell whether a quick session has its new model");
+            }
         }
-        tracing::warn!(session_id = %id, "the runner doesn't tell whether a quick session has its new model");
     }
 
     async fn settle_followed(
@@ -100,33 +115,34 @@ impl Service {
         let Some(row) = row.map_err(store_error)? else {
             return Ok(true);
         };
-        self.settle_change(&row, followed, believe_no, port).await
-    }
-
-    /// Whether the change is settled now. The caller holds the session's lock.
-    pub(super) async fn settle_change(
-        &self,
-        row: &StoredSession,
-        change: &OpenModelChange,
-        believe_no: bool,
-        port: &dyn SessionPort,
-    ) -> Result<bool, ErrorBody> {
-        let generation = u64::try_from(change.generation).unwrap_or_default();
-        match port.change_fate(row, generation).await {
-            ChangeFate::Taken(model) => {
-                let sent = model::Sent {
-                    plan_id: Some(change.plan_id.clone()),
-                    generation,
-                };
-                self.finish_change(row, &model::with_model(row, &model), &sent, port)?;
-                Ok(true)
-            }
+        match self.settle_change(&row, followed, port).await? {
+            ChangeFate::Taken(_) => Ok(true),
             ChangeFate::NotTaken if believe_no => {
-                self.forget_change(row, Some(&change.plan_id), port)?;
+                self.forget_change(&row, Some(&followed.plan_id), port)?;
                 Ok(true)
             }
             ChangeFate::NotTaken | ChangeFate::Unknown => Ok(false),
         }
+    }
+
+    /// Ask the runner about the change, and save its model if the runner took it.
+    /// The caller holds the session's lock, and decides whether a "no" counts yet.
+    pub(super) async fn settle_change(
+        &self,
+        row: &StoredSession,
+        change: &OpenModelChange,
+        port: &dyn SessionPort,
+    ) -> Result<ChangeFate, ErrorBody> {
+        let generation = u64::try_from(change.generation).unwrap_or_default();
+        let fate = port.change_fate(row, generation).await;
+        if let ChangeFate::Taken(model) = &fate {
+            let sent = model::Sent {
+                plan_id: Some(change.plan_id.clone()),
+                generation,
+            };
+            self.finish_change(row, &model::with_model(row, model), &sent, port)?;
+        }
+        Ok(fate)
     }
 
     /// The runner doesn't have the change, so nothing asks about it any more.

@@ -201,6 +201,9 @@ pub fn try_lock_hire_request(key: &str) -> Option<HireRequestLock<'_>> {
 }
 
 impl HireRequestLock<'_> {
+    /// Take up a person's hire again after its own call ended. The approval
+    /// runner does one hire after the other, so it waits only briefly for the
+    /// list of installed packages; the hire is tried again later.
     pub async fn run_operator<F, Fut>(
         self,
         store: &AlfonsoCoreStore,
@@ -227,6 +230,7 @@ impl HireRequestLock<'_> {
                 checks,
                 Some(operator),
                 None,
+                catalog::INSTALL_WAIT,
                 &raw,
                 continue_hire,
             )
@@ -258,6 +262,7 @@ where
         checks,
         Some(operator),
         None,
+        catalog::PERSON_INSTALL_WAIT,
         raw,
         continue_hire,
     )
@@ -292,6 +297,7 @@ where
         checks,
         None,
         Some((authority, &decision.proposer)),
+        catalog::INSTALL_WAIT,
         params,
         continue_hire,
     )
@@ -304,6 +310,7 @@ async fn run_hire<F, Fut>(
     checks: &dyn HireChecks,
     operator: Option<&str>,
     approval: Option<(&crate::agent_registry_ops::ApprovedHire, &str)>,
+    install_wait: std::time::Duration,
     raw: Value,
     continue_hire: F,
 ) -> HireReply
@@ -331,6 +338,7 @@ where
             checks,
             operator,
             approval,
+            install_wait,
             &raw,
             continue_hire,
         )
@@ -344,6 +352,7 @@ async fn run_hire_locked<F, Fut>(
     checks: &dyn HireChecks,
     operator: Option<&str>,
     approval: Option<(&crate::agent_registry_ops::ApprovedHire, &str)>,
+    install_wait: std::time::Duration,
     raw: &Value,
     continue_hire: F,
 ) -> HireReply
@@ -457,13 +466,7 @@ where
             return approved_persona_changed();
         }
     }
-    let own_hire = operator.is_some() && approval.is_none();
-    let person_can_install = !reference && own_hire;
-    let install_wait = if own_hire {
-        catalog::PERSON_INSTALL_WAIT
-    } else {
-        catalog::INSTALL_WAIT
-    };
+    let person_can_install = !reference && operator.is_some() && approval.is_none();
     if catalog_install {
         if (input.catalog_review.is_some() && input.catalog_already.is_some())
             || (approval.is_some()

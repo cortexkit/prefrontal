@@ -194,6 +194,7 @@ mod tests {
     struct Fixture {
         _dir: ScratchDir,
         store: Arc<AlfonsoCoreStore>,
+        ctx: Arc<CoreContext>,
         inbox: Arc<InboxService>,
         tracker: Arc<SessionActivityTracker>,
         scheduler: Arc<InboxScheduler>,
@@ -264,6 +265,7 @@ mod tests {
             Self {
                 _dir: dir,
                 store,
+                ctx: Arc::clone(&runtime.core_ctx),
                 inbox,
                 tracker,
                 scheduler,
@@ -272,6 +274,18 @@ mod tests {
                 reads,
                 sends,
             }
+        }
+
+        /// Start again over the same store, with nothing left in memory.
+        fn restart(&mut self) {
+            let (port, reads) = FakePoolReader::new();
+            let clock = Arc::clone(&self.clock);
+            self.inbox = compose_with_reader(
+                Arc::clone(&self.ctx),
+                Some(Arc::new(port)),
+                Arc::new(move || clock.load(Ordering::SeqCst)),
+            );
+            self.reads = reads;
         }
 
         /// Compose the withdrawn-catalog holds as production does. Tests move
@@ -364,6 +378,7 @@ mod tests {
                             native_session: Some(binding.native_session.clone()),
                             plan_identity: Some(binding.plan_identity.clone()),
                             residence_epoch: Some(epoch),
+                            routing_block_seen: false,
                         }),
                         ..Default::default()
                     }
@@ -618,6 +633,61 @@ mod tests {
         f.answer(PoolCheck::NoProof).await;
         f.send().await;
         assert!(f.sends.try_recv().is_err());
+    }
+
+    /// "No proof" alone means "wait until the reset", so whoever forgets the block leaves the
+    /// head asleep for days.
+    #[tokio::test]
+    async fn a_seen_block_outlasts_a_restart_and_a_replaced_plan() {
+        for replace_plan in [false, true] {
+            let (mut f, continuation) = far_reset();
+            let mut head = f.store.runner_head_binding("head").unwrap().unwrap();
+            let in_memory = f.store.runner_head_observation("head").unwrap();
+            let blocked = PoolCheck::Blocked {
+                retry_after_secs: None,
+            };
+            assert_eq!(f.answer(blocked).await, Some(START + 900_000));
+            // The head's subscription saves the reading it holds in memory, which
+            // knows nothing of the block.
+            assert!(f
+                .store
+                .record_runner_head_observation(
+                    &head,
+                    &RunnerHeadObservation {
+                        cursor: Some(json!({"position": 1})),
+                        ..in_memory
+                    },
+                )
+                .unwrap());
+
+            if replace_plan {
+                head.plan_identity = "second-plan".into();
+                f.store.record_runner_head_plan(&head, START).unwrap();
+                assert!(f
+                    .store
+                    .mark_runner_head_host_started("head", "second-plan", START)
+                    .unwrap());
+                assert!(f
+                    .store
+                    .mark_runner_head_adopted("head", "second-plan", START)
+                    .unwrap());
+            } else {
+                f.restart();
+            }
+
+            let now = START + 900_000;
+            f.advance(now);
+            assert_eq!(
+                f.answer(PoolCheck::NoProof).await,
+                Some(now + 60_000),
+                "replaced plan: {replace_plan}"
+            );
+            f.assert_pending(&continuation);
+            f.advance(now + 60_000);
+            f.answer(PoolCheck::NoProof).await;
+            f.send().await;
+            assert!(f.sends.try_recv().is_err());
+        }
     }
 
     #[tokio::test]

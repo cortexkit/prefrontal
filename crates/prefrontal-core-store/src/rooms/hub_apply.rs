@@ -49,6 +49,40 @@ pub(super) fn told_before() -> bool {
     REPLAYING.with(Cell::get) == Replay::ToldBefore
 }
 
+/// The least time between two posts of one author in a shared channel.
+pub(super) const CHANNEL_POST_RATE_LIMIT_MS: i64 = 2_000;
+
+/// How long a post that came back from the hub is too early, or `None` when it
+/// counts. Every version must judge a record alike, so this rule can't change;
+/// `post_rate` dates the posts written here so that they pass it.
+pub(super) fn channel_post_retry_after(
+    tx: &Connection,
+    room_id: &str,
+    author: &RoomIdentity,
+    created_at: i64,
+) -> rusqlite::Result<Option<i64>> {
+    // Posts can arrive in another order than they were written, so look at the
+    // accepted ones on both sides of the time that this post's record names.
+    let radius = CHANNEL_POST_RATE_LIMIT_MS - 1;
+    let distance: Option<i64> = tx.query_row(
+        "SELECT MIN(abs(created_at - ?4))
+         FROM room_events INDEXED BY room_events_author_signal_idx
+         WHERE room_id=?1 AND author_harness=?2 AND author_session_id=?3
+           AND kind='post' AND author_kind='member' AND hub_state IS NULL
+           AND created_at BETWEEN ?5 AND ?6",
+        params![
+            room_id,
+            author.harness,
+            author.session_id,
+            created_at,
+            created_at.saturating_sub(radius),
+            created_at.saturating_add(radius),
+        ],
+        |row| row.get(0),
+    )?;
+    Ok(distance.map(|distance| CHANNEL_POST_RATE_LIMIT_MS - distance))
+}
+
 /// Refuse to append an event here to a room whose order the hub decides. An event
 /// written on one computer only shifts every later sequence number there, so
 /// replies and read positions stop naming the same post on the others.

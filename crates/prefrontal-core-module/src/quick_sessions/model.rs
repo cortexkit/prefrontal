@@ -64,11 +64,12 @@ impl Service {
             .open_quick_session_changes(Some(&input.id))
             .map_err(store_error)?;
         let mut after = None;
+        let mut not_taken = Vec::new();
         for change in &open {
-            // A "no" counts at once here: the next change gets a higher number,
-            // and the runner refuses the lost one if it still arrives after that.
-            if !self.settle_change(&row, change, true, port).await? {
-                return Err(refusal("change_unconfirmed"));
+            match self.settle_change(&row, change, port).await? {
+                ChangeFate::Taken(_) => {}
+                ChangeFate::NotTaken => not_taken.push(change),
+                ChangeFate::Unknown => return Err(refusal("change_unconfirmed")),
             }
             after = Some(change.generation);
             row = self.changeable(&input.id)?;
@@ -83,6 +84,12 @@ impl Service {
             .prepare(&next, CHANGE_GROUPS)
             .await
             .map_err(keeps_its_model)?;
+        // A "no" counts at once here, because the next change gets a higher number
+        // and the runner then refuses the lost one if it still arrives. Until that
+        // change goes out the lost one can still be taken, so it stays open.
+        for change in not_taken {
+            self.forget_change(&row, Some(&change.plan_id), port)?;
+        }
         let sent = self.send_change(&next, plan, after, port).await?;
         self.finish_change(&row, &next, &sent, port)?;
         let changed = row_model(&shown).selection() != row_model(&next).selection();

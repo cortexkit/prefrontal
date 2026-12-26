@@ -540,6 +540,22 @@ impl RunnerHeadObservation {
             && *restart_cuts == other.restart_cuts
     }
 
+    /// This reading with the stored mark that Routing has reported a block, or `None` when it
+    /// needs no change. The head's subscription saves its whole reading from memory, and only
+    /// the inbox writes the mark, so such a save would remove it.
+    fn keeping_block_seen(&self, stored: &Self) -> Option<Self> {
+        let seen = stored
+            .account_wait_continuation
+            .as_ref()
+            .filter(|wait| wait.routing_block_seen)?;
+        self.account_wait_continuation
+            .as_ref()
+            .filter(|wait| wait.run_id == seen.run_id && !wait.routing_block_seen)?;
+        let mut kept = self.clone();
+        kept.account_wait_continuation.as_mut()?.routing_block_seen = true;
+        Some(kept)
+    }
+
     /// Each run the reading names, once, in attribution order: the current
     /// run, the latest start, the last finish, then the retained earlier ones.
     fn named_runs(&self) -> Vec<&str> {
@@ -651,6 +667,10 @@ pub struct RunnerHeadAccountWait {
     pub plan_identity: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub residence_epoch: Option<i64>,
+    /// Routing has reported a block during this wait. Before `account_resets_at_ms` only the end
+    /// of such a block lets the head go on, so it has to outlast a restart and a new plan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routing_block_seen: bool,
 }
 
 // An explicit null is the malformed value the send would carry, not an omitted model.
@@ -896,7 +916,22 @@ impl AlfonsoCoreStore {
                     tx.commit()?;
                     return Ok(Some((false, false)));
                 }
-                let stored = serde_json::from_str::<RunnerHeadObservation>(&stored).ok();
+                let stored_json = stored;
+                let stored = serde_json::from_str::<RunnerHeadObservation>(&stored_json).ok();
+                let kept = stored
+                    .as_ref()
+                    .and_then(|stored| observation.keeping_block_seen(stored));
+                let observation = kept.as_ref().unwrap_or(observation);
+                let kept_json = kept
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()
+                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+                let json = kept_json.as_ref().unwrap_or(&json);
+                if stored_json == *json {
+                    tx.commit()?;
+                    return Ok(Some((false, false)));
+                }
                 // The intake cursor moves with every streamed frame and no inbox rule
                 // reads it. Any other field may change an inbox decision, so only those
                 // changes count as inbox input; the table itself is not an inbox input.

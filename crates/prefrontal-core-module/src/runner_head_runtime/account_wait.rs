@@ -150,6 +150,7 @@ impl RunnerHeadSubscription {
                 native_session: Some(self.binding.native_session.clone()),
                 plan_identity: Some(self.binding.plan_identity.clone()),
                 residence_epoch,
+                routing_block_seen: false,
             });
             // A crash between reservation and post must not shift a relative delay
             // or increment the consecutive-end count when the run end is observed again.

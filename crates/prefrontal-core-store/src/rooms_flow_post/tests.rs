@@ -569,6 +569,58 @@ fn an_older_build_reads_a_flow_post_as_an_ordinary_one() {
     assert!(!serde_json::to_string(&record).unwrap().contains("via_flow"));
 }
 
+/// A flow writes in its agent's name, and every computer refuses two posts of
+/// one author that are less than two seconds apart.
+#[test]
+fn an_agents_own_post_right_after_its_flows_post_counts_on_every_computer() {
+    let mut fleet = Fleet::new("flow-post-then-agent");
+    fleet.command(HubRoomCommand::Enter {
+        caller: author(),
+        input: EnterRoomInput {
+            last_route: None,
+            send_id: None,
+            now: Some(NOW),
+        },
+    });
+    assert_eq!(fleet.pass_hub(0), [HubIntake::Applied; 2]);
+    let own = |fleet: &Fleet, text: &str| {
+        let input = RoomPostInput {
+            text: text.into(),
+            reply_to_seq: None,
+            lease_generation: None,
+            send_id: None,
+            now: Some(NOW + 100),
+        };
+        fleet.stores[0]
+            .admit_room_post(ROOM, &author(), &input, false, None, &[])
+            .unwrap();
+    };
+
+    fleet.post("total", "Daily total", NOW).unwrap();
+    own(&fleet, "While the total is on its way");
+    for _ in 0..2 {
+        assert_eq!(fleet.pass_hub(0), [HubIntake::Applied; 2]);
+    }
+    fleet.post("late", "Late total", NOW + 5_000).unwrap();
+    assert_eq!(fleet.pass_hub(0), [HubIntake::Applied; 2]);
+    own(&fleet, "After the late total arrived");
+    assert_eq!(fleet.pass_hub(0), [HubIntake::Applied; 2]);
+
+    let times = fleet.on_both(|store| {
+        store
+            .with_read(|conn| {
+                conn.prepare(
+                    "SELECT created_at FROM room_events
+                     WHERE kind='post' AND hub_state IS NULL ORDER BY seq",
+                )?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()
+            })
+            .unwrap()
+    });
+    assert_eq!(times, [NOW, NOW + 2_000, NOW + 5_000, NOW + 7_000]);
+}
+
 #[derive(Clone, Default)]
 struct Logs(Arc<Mutex<Vec<String>>>);
 

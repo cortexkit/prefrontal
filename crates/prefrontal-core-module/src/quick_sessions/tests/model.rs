@@ -249,6 +249,33 @@ async fn a_lost_change_that_the_runner_never_got_is_forgotten() {
     assert_eq!(session.stored(), before);
 }
 
+/// A runner that is updated answers nothing for longer than the first questions
+/// take. The session must still show its new model without another change and
+/// without a restart of core.
+#[tokio::test(start_paused = true)]
+async fn a_lost_change_is_asked_about_until_the_runner_answers() {
+    let session = opened().await;
+    session.answer([lost(), not_sent()]);
+    session.set(second()).await.unwrap_err();
+    session.fates(std::iter::repeat_n(ChangeFate::Unknown, 12));
+    session.fates([taken(second())]);
+    let lost_at = tokio::time::Instant::now();
+    let follow = || session.service.follow_change("qs_chat", &session.fixture);
+    // Every refused repeat asks for a follower. Only the first one stays.
+    let repeat = async {
+        tokio::task::yield_now().await;
+        follow().await;
+        assert_eq!(lost_at.elapsed(), Duration::ZERO);
+    };
+    tokio::join!(follow(), repeat);
+
+    assert_eq!(json!(session.stored()), second());
+    assert!(!session.open());
+    assert!(session.fixture.change_fates.lock().unwrap().is_empty());
+    // 1, 3, 10 and 30 seconds, then 40, 80, 160 and 320, then ten minutes each.
+    assert_eq!(lost_at.elapsed().as_secs(), 30 + 600 + 5 * 600);
+}
+
 #[tokio::test]
 async fn the_next_change_first_settles_the_lost_one() {
     let session = opened().await;
@@ -263,6 +290,38 @@ async fn the_next_change_first_settles_the_lost_one() {
     assert_eq!(json!(session.stored()), second());
     assert_eq!(session.sent().len(), 1);
     assert!(!session.open());
+}
+
+/// The runner refuses the lost change only once it has a later one. When the next
+/// change is refused before it goes out, the lost one can still arrive.
+#[tokio::test(start_paused = true)]
+async fn a_change_that_is_refused_early_leaves_the_lost_one_open() {
+    let session = opened().await;
+    session.answer([lost(), lost()]);
+    session.set(second()).await.unwrap_err();
+    session.sent();
+    let open = || {
+        let store = &session.service.store;
+        store.open_quick_session_changes(Some("qs_chat")).unwrap()
+    };
+    let lost_change = open();
+    assert_eq!(lost_change.len(), 1);
+
+    session.fates([ChangeFate::NotTaken]);
+    let error = session
+        .set(json!({"provider":"example","model":"unavailable"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "model_unavailable");
+    assert!(session.sent().is_empty());
+    assert_eq!(open(), lost_change);
+
+    session.fates([taken(second())]);
+    session
+        .service
+        .follow_change("qs_chat", &session.fixture)
+        .await;
+    assert_eq!(json!(session.stored()), second());
 }
 
 #[test]

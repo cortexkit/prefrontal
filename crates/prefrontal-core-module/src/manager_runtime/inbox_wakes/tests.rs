@@ -285,6 +285,7 @@ async fn inbox_pass_schedules_the_next_catalog_check_without_reading_before_it()
                         native_session: Some(scope.native_session.clone()),
                         plan_identity: Some(binding.plan_identity.clone()),
                         residence_epoch: Some(scope.residence_epoch),
+                        routing_block_seen: false,
                     }),
                     ..Default::default()
                 },

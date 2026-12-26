@@ -78,9 +78,10 @@ next message on; a run in progress finishes with the old one. It takes the same
 model object as an open and checks it the same way. The runner, the harness and
 the persona stay. A repeat is harmless, so it has no request key. After
 `change_unconfirmed` nobody knows yet whether the runner took the change.
-Prefrontal asks the runner for the next half minute, before the session's next
-change, and after a restart. When the runner has it, the row changes and the
-watch names the session. `set_model: true` in the reply of `session.personas` says that a
+Prefrontal asks the runner until it answers: several times in the first half
+minute, then with pauses that double up to ten minutes, and also before the
+session's next change and after a restart. When the runner has the change, the
+row changes and the watch names the session. `set_model: true` in the reply of `session.personas` says that a
 computer can do it.
 
 Once the runner confirms release, the delete reply succeeds and the row drops

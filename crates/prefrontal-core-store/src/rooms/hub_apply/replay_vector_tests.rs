@@ -16,6 +16,9 @@ struct Event {
     seq: i64,
     kind: String,
     event_id: String,
+    /// `inert` for a refused post, `None` for everything that counts.
+    #[serde(default)]
+    hub_state: Option<String>,
 }
 
 #[test]
@@ -60,7 +63,7 @@ fn the_recorded_log_gives_the_recorded_events() {
     let events = store
         .with_read(|conn| {
             conn.prepare(
-                "SELECT room_id,seq,kind,event_id FROM room_events ORDER BY hub_seq,room_id,seq",
+                "SELECT room_id,seq,kind,event_id,hub_state FROM room_events ORDER BY hub_seq,room_id,seq",
             )?
             .query_map([], |row| {
                 Ok(Event {
@@ -68,6 +71,7 @@ fn the_recorded_log_gives_the_recorded_events() {
                     seq: row.get(1)?,
                     kind: row.get(2)?,
                     event_id: row.get(3)?,
+                    hub_state: row.get(4)?,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()

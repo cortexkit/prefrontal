@@ -1230,3 +1230,33 @@ async fn a_persons_hire_gives_a_running_installation_time_to_finish() {
         [std::time::Duration::from_secs(30)]
     );
 }
+
+/// The approval runner takes up unfinished hires one after the other, and every
+/// approval waits until it is done with them.
+#[tokio::test]
+async fn an_unfinished_hire_taken_up_again_waits_only_briefly_for_the_install_list() {
+    let f = Fixture::new(false);
+    let relay = f.relay(Effect::Commit);
+    let checks = f.checks(PersonaEffect::Activate);
+    let mut hire = params(
+        "unfinished-hire",
+        json!({"role":"workspace_head","workspace_id":WORKSPACE}),
+        "opencode2",
+    );
+    hire["persona"] = json!({"package": DEFAULT_HEAD_PERSONA});
+    let reply = try_lock_hire_request("unfinished-hire")
+        .unwrap()
+        .run_operator(&f.store, &relay, &checks, "system", hire, |row| {
+            settle(&f.store, row)
+        })
+        .await;
+    let HireReply::Refused { code, .. } = reply else {
+        panic!("the install list is still loading");
+    };
+    // The same step as in the person's own call, with a shorter wait.
+    assert_eq!(code, "catalog_read_pending");
+    assert_eq!(
+        *checks.install_waits.lock().unwrap(),
+        [std::time::Duration::from_secs(4)]
+    );
+}

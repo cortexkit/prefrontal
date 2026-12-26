@@ -210,9 +210,18 @@ impl EffectPort for ManagerRuntime {
     }
 
     fn ensure_task_lifecycle_subscription(&self, session_id: &str) {
-        self.core_ctx
-            .subscription_hub
-            .ensure_task_lifecycle_subscription(session_id, Arc::new(self.clone()))
+        let hub = &self.core_ctx.subscription_hub;
+        if hub.has_task_lifecycle_subscription(session_id) {
+            return;
+        }
+        hub.ensure_task_lifecycle_subscription(session_id, Arc::new(self.clone()));
+        let work = Arc::clone(&self.work);
+        let session = session_id.to_owned();
+        tokio::spawn(async move {
+            if let Err(error) = work.resume_refresh_proof(&session).await {
+                tracing::warn!(session_id = %session, error = %error.message, "the proof of a worker's refreshed plan couldn't be looked for again");
+            }
+        });
     }
 
     fn clone_work_ports(&self) -> Arc<dyn WorkPorts> {

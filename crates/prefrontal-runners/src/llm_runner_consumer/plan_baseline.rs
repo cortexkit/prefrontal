@@ -29,6 +29,12 @@ impl LlmRunnerRunState {
         Ok(true)
     }
 
+    /// Whether a refreshed plan has no proof yet. Until then the worker has no
+    /// codemode grant.
+    pub fn misses_refresh_proof(&self) -> bool {
+        self.plan_refresh_generation > 0 && !self.refresh_proven()
+    }
+
     /// Whether the recorded baseline already proves the current refresh.
     fn refresh_proven(&self) -> bool {
         self.plan
@@ -154,6 +160,46 @@ impl LlmRunnerEffectExecutor {
                 }
             }
         });
+    }
+
+    /// Go on reading the proof of the session's refreshed plan when core starts to
+    /// follow its worker, as it does after a restart. The reads that a send started
+    /// end with the process, and the worker's codemode grant stays withdrawn until
+    /// the proof arrives.
+    pub fn resume_refresh_proof(&self, session: &str) -> Result<(), String> {
+        let task = self
+            .task_for_session(session)
+            .map_err(|error| error.to_string())?;
+        let state = parse_run_state(&task);
+        if !state.misses_refresh_proof() {
+            return Ok(());
+        }
+        let last = state.last_send.as_ref();
+        let root = last
+            .and_then(|send| send.project_root.clone())
+            .unwrap_or_else(|| task_project_root(&self.default_project_root, &task));
+        // Nothing waits for the scope here. Right after a start it may not be
+        // registered yet; then only the first of the reads fails.
+        let scope = last
+            .and_then(|send| send.scope.as_ref())
+            .or(state.session_send_scope.as_ref())
+            .map(|recorded| {
+                crate::outbound_scope::core_scope_selector(
+                    &recorded.scope_ref,
+                    recorded.scope_epoch,
+                    &subc_protocol::scope::ScopeAttributes::default(),
+                    &self.consumer.runner_name(),
+                )
+            })
+            .transpose()
+            .map_err(|error| error.message())?;
+        self.keep_reading_refresh_proof(
+            state.plan_refresh_generation,
+            &root,
+            session,
+            scope.as_ref(),
+        );
+        Ok(())
     }
 
     /// The session's task while it still waits for proof of refresh `generation`.

@@ -354,7 +354,7 @@ async fn authority_work_tool_cannot_retry_a_foreign_item_with_a_prompt() {
     assert_eq!(refused.code, "invalid_request");
     assert_eq!(
         refused.message,
-        "Only the launching owner can retry a queued execution"
+        r#"Another Fonso started this work, so only that Fonso can retry it. To do the work yourself, start it as new work with work(action="run") and a prompt, without this id."#
     );
     assert_eq!(state.store.executions(&item).unwrap(), [task]);
     let waiting = state.store.get_task(task).unwrap().unwrap();
