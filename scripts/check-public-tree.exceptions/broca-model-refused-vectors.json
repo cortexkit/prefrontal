@@ -1,0 +1,50 @@
+[
+  {
+    "path": "test-vectors/broca-model-refused-v1/model_unknown.run.result.reply.json",
+    "category": "execution-id",
+    "sha256": "2eca756a053e81197f3f20512f030827c90cdab0f57d4dcfdd4626a500547c26",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  },
+  {
+    "path": "test-vectors/broca-model-refused-v1/model_unknown.session.head.reply.json",
+    "category": "execution-id",
+    "sha256": "66550cc76c3507347db32f5fbf40bd69de68293f9614dcf778abb39b19ac6bb8",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  },
+  {
+    "path": "test-vectors/broca-model-refused-v1/model_unknown.session.send_status.reply.json",
+    "category": "execution-id",
+    "sha256": "2488d6e2135a1108e9f67861ee1f5906054af4c7b1967a108ecc8d92db121cad",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  },
+  {
+    "path": "test-vectors/broca-model-refused-v1/model_unknown.session.subscribe.frames.jsonl",
+    "category": "execution-id",
+    "sha256": "7f426a88544b05ba731dd45a5ac789fa0303896e14ded754276d87a5f8fc4205",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  },
+  {
+    "path": "test-vectors/broca-model-refused-v1/provider_not_signed_in.run.result.reply.json",
+    "category": "execution-id",
+    "sha256": "709e05904490109e50ca90861cfe44f625e49c9eaf2fb40f1f7de80e62a5d898",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  },
+  {
+    "path": "test-vectors/broca-model-refused-v1/provider_not_signed_in.session.head.reply.json",
+    "category": "execution-id",
+    "sha256": "3decbd5e0b941f4ea8629066bd18936f82ce9e7439a57ceebbf7f3475aedc2ab",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  },
+  {
+    "path": "test-vectors/broca-model-refused-v1/provider_not_signed_in.session.send_status.reply.json",
+    "category": "execution-id",
+    "sha256": "2488d6e2135a1108e9f67861ee1f5906054af4c7b1967a108ecc8d92db121cad",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  },
+  {
+    "path": "test-vectors/broca-model-refused-v1/provider_not_signed_in.session.subscribe.frames.jsonl",
+    "category": "execution-id",
+    "sha256": "fb3e0addcc1749114ddbbdd43a481cf1987b3821101f50b317ebcd6862583c1a",
+    "reason": "Model Runner recording of a synthetic chat with a stand-in vault and provider ('example-gateway'); the run ids belong to that recording, not to a live run."
+  }
+]
