@@ -65,7 +65,7 @@ class CIWorkflows(unittest.TestCase):
     def test_nextest_archive_and_readers_require_the_documented_version(self):
         lanes = jobs(CI.read_text())
         installer = ROOT / "scripts/ci/install-nextest.sh"
-        for lane in ("rust-build", "rust-test"):
+        for lane in ("rust-build", "rust-test", "rust-checks"):
             self.assertIn("run: bash scripts/ci/install-nextest.sh", lanes[lane])
         version = re.search(r"^version=([0-9.]+)$", installer.read_text(), re.MULTILINE).group(1)
         self.assertIn(f"cargo install cargo-nextest --locked --version '={version}'", (ROOT / "README.md").read_text())

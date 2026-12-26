@@ -284,6 +284,8 @@ jobs:
           cargo build --locked -p prefrontal-core-module --bins
           target_dir="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')"
           DEPLOY_CONFIG_CORE_BIN="$target_dir/debug/ck-prefrontal" python3 scripts/python-tests.py native
+      # One of the Python tests runs a small Rust project with it.
+      - run: bash scripts/ci/install-nextest.sh
       - name: Repository invariants
         run: |
           python3 scripts/python-tests.py unit
