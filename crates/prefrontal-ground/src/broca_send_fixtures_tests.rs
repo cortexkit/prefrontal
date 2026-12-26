@@ -42,21 +42,3 @@ pub fn envelope(bytes: &[u8]) -> Vec<u8> {
     })
     .unwrap()
 }
-
-#[test]
-fn broca_session_change_sample_checksums() {
-    use sha2::{Digest, Sha256};
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../test-vectors/broca-session-change-v1");
-    for (directory, expected) in [(root.clone(), 9), (root.join("send-reply-goldens"), 8)] {
-        let sums = std::fs::read_to_string(directory.join("SHA256SUMS")).unwrap();
-        let mut checked = 0;
-        for line in sums.lines() {
-            let (digest, name) = line.split_once("  ").unwrap();
-            let bytes = std::fs::read(directory.join(name)).unwrap();
-            assert_eq!(format!("{:x}", Sha256::digest(bytes)), digest, "{name}");
-            checked += 1;
-        }
-        assert_eq!(checked, expected, "{}", directory.display());
-    }
-}

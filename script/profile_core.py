@@ -19,7 +19,9 @@ WAIT = re.compile(r"(?:psynch_cvwait|psynch_mutexwait|ulock_wait|semaphore_(?:ti
                   r"mach_msg.*trap|mach_msg2_trap|kevent|epoll_wait|futex|"
                   r"pthread_cond_wait|__semwait_signal|__workq_kernreturn|wait4|nanosleep|"
                   r"^read$|^poll$|^select$|^\[waiting:)", re.I)
-PREFRONTAL_FRAME = re.compile(r"^<?(?:prefrontal_[a-z_]+|ck_prefrontal_core)::")
+PREFRONTAL_CRATE = r"prefrontal_[a-z_]+|ck_prefrontal(?:_core)?"
+PREFRONTAL_FRAME = re.compile(rf"^<?(?:{PREFRONTAL_CRATE})::")
+PREFRONTAL_MODULE = re.compile(rf"\b({PREFRONTAL_CRATE})::([a-z_][a-z_0-9]*)::")
 RUST = re.compile(r"\b_+(?:R[A-Za-z0-9_]+|ZN[A-Za-z0-9_$]+E)\b")
 
 
@@ -182,7 +184,7 @@ def build_report(threads):
             symbols.update({name: count for name in set(path)})
             paths = set()
             for name in path:
-                for match in re.finditer(r"\b(prefrontal_[a-z_]+|ck_prefrontal_core)::([a-z_][a-z_0-9]*)::", name):
+                for match in PREFRONTAL_MODULE.finditer(name):
                     paths.add(f"{match[1]}::{match[2]}::*")
             modules.update({name: count for name in paths})
     reports.sort(key=lambda row: (-row["running_samples"], -row["total_samples"], row["id"]))

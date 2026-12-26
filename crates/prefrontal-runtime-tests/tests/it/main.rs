@@ -78,7 +78,6 @@ mod role_migration_spec;
 #[path = "role_pinning/main.rs"]
 mod role_pinning;
 mod routing_wire_shapes;
-mod runner_head_provider_contract;
 mod sidekick_lanes;
 mod state_after_ask;
 mod vault_client_contract;

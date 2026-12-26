@@ -102,20 +102,6 @@ pub fn owner_park_wait(
         }))
 }
 
-/// [`owner_park_wait`] for a campaign id, as the wait line.
-pub fn owner_park_wait_line(
-    store: &AlfonsoCoreStore,
-    campaign_id: &str,
-) -> Result<Option<String>, String> {
-    let Some(campaign) = store
-        .get_campaign(campaign_id)
-        .map_err(|error| error.to_string())?
-    else {
-        return Ok(None);
-    };
-    Ok(owner_park_wait(store, &campaign)?.map(|wait| wait.line(campaign_id)))
-}
-
 /// The owner notice for a consult that has made no progress for `hours`.
 pub fn stall_notice_text(consult_id: &str, hours: i64, phase: &str) -> String {
     format!(

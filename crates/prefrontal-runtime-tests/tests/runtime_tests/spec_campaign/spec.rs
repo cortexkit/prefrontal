@@ -7545,10 +7545,6 @@ Run one more review round to confirm the new import steps, the combined shopping
         let expected = format!(
             "Parked by your answer to {ask_id} at {answered_at}: \"park for chair rulings Reason: the folded draft is solid, but none of its slices can begin yet. Slice 4 needs the final…\". It waits for you to refire it with work(action=\"spec\", id=\"{id}\")."
         );
-        assert_eq!(
-            crate::campaign_waits::owner_park_wait_line(&rt.store, id).unwrap(),
-            Some(expected.clone())
-        );
         let shared_wait = rt.store.spec_owner_park_wait(id).unwrap().unwrap();
         assert_eq!(shared_wait.ask_id, ask_id);
         assert_eq!(shared_wait.answer, OWNER_PARK_WITH_REASON_ANSWER);

@@ -261,8 +261,6 @@ The public work tool fires a draft with `work(action="spec", draft="/absolute/dr
 
 Inspect a spec campaign with `work(action="show", id="ct_...")` and cancel it with `work(action="cancel", id="ct_...")`. The show reply includes phase, round, findings trend, parked ask options, report path, and frozen evidence counts and source. Public Athena and Athena-view calls cover verdict consults and experiments, not spec campaigns.
 
-The campaign HTML exporter accepts an unambiguous consult ID, loads the durable audit store plus Broca transcripts, and writes a self-contained HTML file with attempt, round, ask, lineage, timing, and usage panels. (`script/export-campaign-html.ts`)
-
 The module's self-diagnosis operation, `diagnostics.findings`, reports failed consult and spec seats as `seat_failures` and slice launches that wait too long for a slot as `queued_launches`; each finding carries samples and says where to look next. (`crates/prefrontal-base/src/diagnostics_findings.rs`, `seat_failures`, `summary_for`)
 
 ## Failure behavior
@@ -286,12 +284,9 @@ The module's self-diagnosis operation, `diagnostics.findings`, reports failed co
 - `model_trajectory_diverging_from_the_ledger_reasks_naming_the_index` and the convergence trigger tests pin owner-loop authority to durable round facts. (`crates/prefrontal-core/src/campaign/convergence.rs`)
 - `one_live_successor_guard_refuses_second_pre_admitted_refire_naming_winner_mutation_proof` pins the transactional refire winner. (`crates/prefrontal-core-store/tests/it/spec_campaign_s2_store.rs`)
 - `settle_dispatch_accept_refuses_rejected_deliveries_and_superseded_eras` pins slice acceptance exclusions. (`crates/prefrontal-core-store/tests/it/work_graph_store.rs`)
-- `builds a navigable page from a small durable-store fixture` pins the HTML export against a durable fixture. (`script/export-campaign-html.test.ts`)
 
 ## Operational notes
 
 Use `work(action="show")` with the campaign id to see its phase, holding reason, pending ask, slices and failure reason. (`crates/prefrontal-core-module/src/dispatch.rs`, `campaign_view_op`)
-
-Use `bun run script/export-campaign-html.ts --consult <id> [--out PATH]` for a self-contained audit artifact; the default output path is under `.cortexkit/prefrontal/audit`. (`script/export-campaign-html.ts`)
 
 With verification leaves in the plan, a graph whose slices are all delivered still waits for the owner's verification stamps, so an idle dispatch campaign is not automatically stuck. The last stamp closes the epic; no separate close is needed. (`crates/prefrontal-campaign/src/spec/runtime.rs`)

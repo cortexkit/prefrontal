@@ -119,6 +119,21 @@ Binary Images:
         self.assertEqual(report["module_rollup"], [{"module": "prefrontal_core_module::worktree::*", "inclusive_samples": 5}])
         self.assertEqual(report["self_frames"], [{"symbol": "prefrontal_core_module::worktree::scan", "self_samples": 5}])
 
+    def test_current_and_legacy_binary_frames_count_as_prefrontal(self):
+        for crate in ("ck_prefrontal", "ck_prefrontal_core"):
+            with self.subTest(crate=crate):
+                raw = f"""Call graph:
+    1 Thread_1: main
+    + 1 {crate}::entrypoint::main (in ck-prefrontal)
+    +   1 sha2::compress (in ck-prefrontal)
+Binary Images:
+"""
+                report = profile.build_report(profile.parse_sample(raw))
+                self.assertEqual(report["module_rollup"], [
+                    {"module": f"{crate}::entrypoint::*", "inclusive_samples": 1}])
+                self.assertEqual(report["self_frames"], [
+                    {"symbol": f"{crate}::entrypoint::main", "self_samples": 1}])
+
     def test_inconsistent_sample_tree_cannot_pollute_inclusive_totals(self):
         raw = "Call graph:\n    2 Thread_1: bad\n    + 3 prefrontal_core_module::worktree::scan\nBinary Images:\n"
         report = profile.build_report(profile.parse_sample(raw))

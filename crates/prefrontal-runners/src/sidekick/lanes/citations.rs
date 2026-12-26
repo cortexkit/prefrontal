@@ -128,26 +128,43 @@ fn without_link_labels(text: &str) -> String {
     out
 }
 
+fn code_spans(text: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
+    let mut runs = text.match_indices('`').peekable();
+    let mut open = None;
+    std::iter::from_fn(move || {
+        while let Some((start, _)) = runs.next() {
+            let mut end = start + 1;
+            while runs.next_if(|(at, _)| *at == end).is_some() {
+                end += 1;
+            }
+            let width = end - start;
+            match open {
+                Some((body, opening_width)) if opening_width == width => {
+                    open = None;
+                    if !text[body..start].contains('\n') {
+                        return Some((body, start));
+                    }
+                }
+                None => open = Some((end, width)),
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
 /// Every `path:line` and `path:start-end` in `text`, in order, each once. A
 /// URL's `host:port` is not a citation, and neither is a word, a time or a
 /// version number before a colon. A Markdown link counts by its target.
 pub fn citations(text: &str) -> Vec<Citation> {
     let text = without_link_labels(text);
     let text = text.as_str();
+    let mut spans = code_spans(text).peekable();
     let mut found: Vec<Citation> = Vec::new();
     for (colon, _) in text.match_indices(':') {
         let after = &text[colon + 1..];
         let first = digits(after);
         if first.is_empty() {
-            continue;
-        }
-        let path = trim_citation_punctuation(citation_path(&text[..colon]));
-        let path_start = colon - path.len();
-        if path.is_empty() || !looks_like_path(path) {
-            continue;
-        }
-        // A URL: the path is preceded by `scheme:` or `//`.
-        if text[..path_start].ends_with(':') || path.starts_with("//") {
             continue;
         }
         let Ok(start) = first.parse::<usize>() else {
@@ -166,6 +183,27 @@ pub fn citations(text: &str) -> Vec<Citation> {
                 break;
             }
         }
+        let citation_end = colon + 1 + length;
+        while spans.next_if(|&(_, end)| end <= colon).is_some() {}
+        let path = match spans.peek().copied() {
+            Some((body, end)) if body <= colon => {
+                // In a code span the closing backticks distinguish the line selector
+                // from colons that are part of the filename.
+                if citation_end != end {
+                    continue;
+                }
+                &text[body..colon]
+            }
+            _ => trim_citation_punctuation(citation_path(&text[..colon])),
+        };
+        let path_start = colon - path.len();
+        if path.is_empty() || !looks_like_path(path) {
+            continue;
+        }
+        // A URL: the path is preceded by `scheme:` or `//`.
+        if text[..path_start].ends_with(':') || path.starts_with("//") || path.contains("://") {
+            continue;
+        }
         #[cfg(windows)]
         if Path::new(path).is_absolute()
             && after[length..]
@@ -175,7 +213,7 @@ pub fn citations(text: &str) -> Vec<Citation> {
             // Only the trailing numeric selector is a line reference.
             continue;
         }
-        let written = &text[path_start..colon + 1 + length];
+        let written = &text[path_start..citation_end];
         if !found.iter().any(|seen| seen.text == written) {
             found.push(Citation {
                 text: written.to_owned(),
@@ -364,6 +402,25 @@ mod tests {
                     https://example.com/a.rs:4, foo:12.";
         let found: Vec<_> = citations(text).into_iter().map(|c| c.text).collect();
         assert_eq!(found, ["src/lib.rs:12", "src/a/b.rs:3-9", "/abs/x.ts:7–8"]);
+    }
+
+    #[test]
+    fn a_code_span_citation_requires_evidence_for_the_full_filename() {
+        let root = Path::new("/repo");
+        let answer = "See `notes/Design Review.md:4` and ``notes/Design Review.md:7-8``.";
+        let intended = read("/repo/notes/Design Review.md", &[(4, 8)]);
+        assert!(check(answer, root, &[intended]).is_empty());
+        let unrelated = read("/repo/Review.md", &[(4, 8)]);
+        let failures = check(answer, root, &[unrelated]);
+        assert_eq!(
+            failures,
+            ["notes/Design Review.md:4", "notes/Design Review.md:7-8"].map(|text| {
+                CitationFailure {
+                    citation: text.into(),
+                    reason: FailureReason::FileNotRead,
+                }
+            })
+        );
     }
 
     #[cfg(windows)]

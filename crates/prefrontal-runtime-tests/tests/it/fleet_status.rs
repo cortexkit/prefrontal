@@ -22,7 +22,7 @@ static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 // Fixture writes use a separate SQLite connection, outside the store's change
 // feed. Refresh explicitly before reading, while keeping one view and cursor
 // epoch for the lifetime of each fixture.
-async fn read(view: &Arc<FleetView>, params: Value) -> Result<Value, FleetStatusError> {
+pub(super) async fn read(view: &Arc<FleetView>, params: Value) -> Result<Value, FleetStatusError> {
     view.refresh_now().await;
     view.read(params).await
 }
@@ -34,7 +34,7 @@ fn avatar_read_fixture() -> Value {
     .expect("avatar read contract fixture")
 }
 
-fn fresh_store(label: &str) -> (AlfonsoCoreStore, std::path::PathBuf) {
+pub(super) fn fresh_store(label: &str) -> (AlfonsoCoreStore, std::path::PathBuf) {
     let serial = NEXT_DATABASE.fetch_add(1, Ordering::Relaxed);
     let path = prefrontal_test_support::scratch_root().join(format!(
         "prefrontal-fleet-{label}-{}-{serial}.sqlite",
@@ -108,7 +108,7 @@ fn seed_residence_vector(store: &AlfonsoCoreStore) {
     seed_residence_vector_with_ids(store, |id| id);
 }
 
-fn seed_residence_vector_with_ids(store: &AlfonsoCoreStore, agent_id: fn(&str) -> &str) {
+pub(super) fn seed_residence_vector_with_ids(store: &AlfonsoCoreStore, agent_id: fn(&str) -> &str) {
     store
         .with_board_write_for_test(|c| {
             for (id, project, session) in [
@@ -187,7 +187,7 @@ fn seed_fleet_summary(store: &AlfonsoCoreStore, path: &std::path::Path) -> Strin
     seed_fleet_summary_with_agent(store, path, "agent-project")
 }
 
-fn seed_fleet_summary_with_agent(
+pub(super) fn seed_fleet_summary_with_agent(
     store: &AlfonsoCoreStore,
     path: &std::path::Path,
     agent: &str,
@@ -459,7 +459,7 @@ fn ready_residence_cut(store: &AlfonsoCoreStore, path: &std::path::Path) {
     ready_residence_cut_with_ids(store, path, |id| id);
 }
 
-fn ready_residence_cut_with_ids(
+pub(super) fn ready_residence_cut_with_ids(
     store: &AlfonsoCoreStore,
     path: &std::path::Path,
     agent_id: fn(&str) -> &str,

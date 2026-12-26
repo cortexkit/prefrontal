@@ -20,7 +20,7 @@ vectors.
 
 - `core-served.json`: full, unchanged, invalid-request and unactivated-registry
   replies from the real `FleetView::read`. The Rust exporter in
-  `crates/prefrontal-core-module/tests/it/fleet_contract_vectors.rs` seeds the
+  `crates/prefrontal-runtime-tests/tests/it/fleet_contract_vectors.rs` seeds the
   integration fixture, cuts to the identity replica, activates it, and builds a
   view with busy, idle and unknown activity. Board status and a live lane,
   running work and attributed asks come from the real store projections.
@@ -50,13 +50,14 @@ From the worktree root, serialize Cargo commands and run the exporter on Linux:
 ```sh
 mkdir -p fleet-vector-out
 FLEET_VECTOR_OUTPUT="$PWD/fleet-vector-out/core-served.json" \
-  cargo nextest run -p prefrontal-core-module --test it \
+  cargo nextest run -p prefrontal-runtime-tests --test it --run-ignored only \
   -E 'test(=fleet_contract_vectors::export_contract_vectors)' --success-output immediate
 ```
 
-Request `test-vectors/fleet-two-call-v3/core-served.json` as a returned path on a
-remote run. If refreshing the joined record, keep its full reply inputs in sync
-with the separately served replies.
+Request `fleet-vector-out/core-served.json` as a returned path on a remote run.
+Copy the result to `test-vectors/fleet-two-call-v3/core-served.json`. If
+refreshing `join.json`, use the exact full replies from `core-served.json` and
+`entorhinal-served.json` as the join inputs.
 
 Copy the exported unchanged request token into
 `request.fleet-status-unchanged.json`. Refresh each listed SHA256SUMS digest from

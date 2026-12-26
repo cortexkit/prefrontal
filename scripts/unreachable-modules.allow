@@ -26,9 +26,6 @@ duplicate:crates/prefrontal-ground/src/runner_send_early_samples_tests.rs  # eac
 duplicate:crates/prefrontal-core-module/tests/support/persona_plane_four.rs  # one fixture, used by the persona tests of prefrontal-runners and by role_check
 duplicate:crates/prefrontal-core-module/tests/support/workspace_document_fixture.rs  # one fixture, used by the program's sample test and by the wire test
 duplicate:crates/prefrontal-ground/src/broca_send_fixtures_tests.rs  # one fixture, used by prefrontal-ground's tests and by the inbox tests
-duplicate:crates/prefrontal-runners/src/runner_head_provider_refresh_tests.rs  # also run against the library's re-exports
-duplicate:crates/prefrontal-runners/src/runner_head_tools_tests.rs  # also run against the library's re-exports
-duplicate:crates/prefrontal-runtime-tests/tests/it/fleet_status.rs  # fleet_contract_vectors includes it for its fixtures
 
 # The five library-test programs of prefrontal-runtime-tests lay their tests over one list
 # of re-exports. It holds no test, so none runs twice.
