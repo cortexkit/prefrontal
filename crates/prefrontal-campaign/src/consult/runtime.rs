@@ -301,9 +301,9 @@ pub use super::evidence_intake_items::{
     include_repo_relative, included_evidence_line, mention_note, normalize_evidence_ranges,
     package_ceiling_estimate, parse_evidence_includes, pinned_include_groups,
     refuse_include_that_froze_nothing, refuse_unplaced_includes, requested_include_matches,
-    resolve_include_target, select_evidence_lines, skipped_evidence_include,
-    stored_package_ceiling_estimates, tracked_include_kind, IncludeTarget,
-    ATHENA_EVIDENCE_INCLUDE_LIMIT, SIZE_REFUSAL_FULL_LIST, SIZE_REFUSAL_LISTED,
+    resolve_include_target, skipped_evidence_include, stored_package_ceiling_estimates,
+    tracked_include_kind, IncludeTarget, ATHENA_EVIDENCE_INCLUDE_LIMIT, SIZE_REFUSAL_FULL_LIST,
+    SIZE_REFUSAL_LISTED,
 };
 
 #[cfg(test)]

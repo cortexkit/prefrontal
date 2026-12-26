@@ -1,5 +1,5 @@
 use super::*;
-use crate::consult::runtime::select_evidence_lines;
+use crate::consult::evidence_text::select_lines;
 use crate::consult::service_items::EvidenceIncludeRecord;
 use sha2::{Digest, Sha256};
 
@@ -13,8 +13,7 @@ fn fixture(scratch: &prefrontal_test_support::ScratchDir) -> ConsultGatherRegist
         .collect::<String>();
     let source_hash = format!("{:x}", Sha256::digest(text.as_bytes()));
     let source_bytes = text.len() as u64;
-    let (excerpt, selection) =
-        select_evidence_lines(text.into_bytes(), &[(20, 22), (24, 26)], None, "HEAD").unwrap();
+    let (excerpt, selection) = select_lines(text.as_bytes(), &[(20, 22), (24, 26)]).unwrap();
     std::fs::write(root.join(PATH), &excerpt).unwrap();
     ConsultGatherRegistryContext {
         excluded_prefixes: Vec::new(),

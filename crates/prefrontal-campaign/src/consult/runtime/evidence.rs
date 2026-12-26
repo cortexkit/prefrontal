@@ -1,8 +1,9 @@
 //! Consult evidence.
 
 use super::*;
-use crate::consult::evidence_images::{
-    has_image_signature, read_with_image_limit, ImageBudget, IMAGE_TOO_LARGE, MAX_IMAGE_BYTES,
+use crate::consult::evidence_images::{has_image_signature, ImageBudget, IMAGE_TOO_LARGE};
+use crate::consult::evidence_text::{
+    count_lines, starts_binary, EvidenceFile, SelectedLines, WholeFile,
 };
 use crate::consult::follow_up_progress::{FollowUpOutcome, OutcomeStatus};
 use prefrontal_core::consult::{ArbitrationResult, EvidenceRecord, RequestExecutionRecord};
@@ -2704,41 +2705,39 @@ pub fn foreign_evidence_git(repository: &Path, args: &[&str]) -> Result<Vec<u8>,
     Ok(output.stdout)
 }
 
-fn spec_evidence_blob(repository: &Path, object: &str) -> Result<Option<Vec<u8>>, ManagerOpError> {
-    let args = ["cat-file", "blob", object];
-    let output = prefrontal_base::bounded_process::run_bounded_output(
-        foreign_evidence_git_command(repository, &args),
-        None,
-        std::time::Instant::now() + std::time::Duration::from_secs(30),
-        MAX_IMAGE_BYTES as usize,
-        4096,
-    )
-    .map_err(|error| {
+/// Hand a blob's bytes to `read` as Git sends them. `read` returns false to stop Git, and then
+/// this returns false.
+pub(crate) fn stream_evidence_blob(
+    repository: &Path,
+    object: &str,
+    time_limit: Option<std::time::Duration>,
+    read: impl FnMut(&[u8]) -> bool,
+) -> Result<bool, ManagerOpError> {
+    use prefrontal_base::bounded_process::{run_streamed, StreamEnd};
+    let failed = |detail: &str| {
         evidence_intake_error(
             "evidence_path_refused",
             format!(
-                "{}: git evidence query failed: {error}",
+                "{}: git evidence query failed: {detail}",
                 repository.display()
             ),
         )
-    })?;
-    if output.stdout_overflowed {
-        if has_image_signature(&output.stdout) {
-            return Ok(None);
+    };
+    let run = run_streamed(
+        foreign_evidence_git_command(repository, &["cat-file", "blob", object]),
+        None,
+        time_limit.map(|limit| std::time::Instant::now() + limit),
+        4096,
+        read,
+    )
+    .map_err(|error| failed(&error))?;
+    match run.end {
+        StreamEnd::Exited(status) if status.success() => Ok(true),
+        StreamEnd::Stopped => Ok(false),
+        StreamEnd::Exited(_) | StreamEnd::TimedOut => {
+            Err(failed(String::from_utf8_lossy(&run.stderr).trim()))
         }
-        return foreign_evidence_git(repository, &args).map(Some);
     }
-    if output.status.is_some_and(|status| status.success()) {
-        return Ok(Some(output.stdout));
-    }
-    Err(evidence_intake_error(
-        "evidence_path_refused",
-        format!(
-            "{}: git evidence query failed: {}",
-            repository.display(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        ),
-    ))
 }
 
 /// Expand directories through the pinned tree, not the filesystem: unrelated
@@ -2900,7 +2899,8 @@ pub(crate) fn freeze_repository_evidence_with_images(
         }
     }
     let mut running_bytes = 0u64;
-    let admit_images = images.is_some() && (ranges.is_empty() || ranges == [(0, 0)]);
+    let whole = ranges.is_empty() || ranges == [(0, 0)];
+    let admit_images = images.is_some() && whole;
     for (path, object) in files {
         let original = repository.join(&path);
         if let Some(reason) =
@@ -2931,20 +2931,16 @@ pub(crate) fn freeze_repository_evidence_with_images(
             Vec::new()
         };
         let blob_id = object.clone().filter(|_| changed.is_empty());
-        let (bytes, freeze) = if let Some(object) = blob_id.as_ref() {
-            (
-                if admit_images {
-                    spec_evidence_blob(repository, object)?
-                } else {
-                    Some(foreign_evidence_git(
-                        repository,
-                        &["cat-file", "blob", object],
-                    )?)
-                },
-                "commit",
-            )
+        let canonical;
+        let (file, freeze) = if let Some(object) = blob_id.as_ref() {
+            let file = EvidenceFile::Blob {
+                repository,
+                object,
+                time_limit: admit_images.then_some(Duration::from_secs(30)),
+            };
+            (file, "commit")
         } else {
-            let canonical = prefrontal_core::stored_path::resolve_stored_path(&original)
+            canonical = prefrontal_core::stored_path::resolve_stored_path(&original)
                 .canonicalize()
                 .map_err(|error| {
                     evidence_intake_error(
@@ -2972,23 +2968,11 @@ pub(crate) fn freeze_repository_evidence_with_images(
                     format!("evidence include {}: {reason}", original.display()),
                 ));
             }
-            (
-                if admit_images {
-                    read_with_image_limit(&canonical)
-                } else {
-                    std::fs::read(&canonical).map(Some)
-                }
-                .map_err(|error| {
-                    evidence_intake_error(
-                        "evidence_path_refused",
-                        format!(
-                            "evidence include {} cannot be read: {error}",
-                            original.display()
-                        ),
-                    )
-                })?,
-                "bytes",
-            )
+            let file = EvidenceFile::Disk {
+                path: &canonical,
+                original: &original,
+            };
+            (file, "bytes")
         };
         let source = |freeze: &str| ForeignEvidenceSource {
             repository: repository.to_string_lossy().into_owned(),
@@ -2996,66 +2980,98 @@ pub(crate) fn freeze_repository_evidence_with_images(
             original_path: original.to_string_lossy().into_owned(),
             freeze: freeze.into(),
         };
-        let Some(bytes) = bytes else {
-            frozen.push(skipped_evidence_include(
-                format!("{namespace}/{path}"),
-                Some(source(IMAGE_TOO_LARGE)),
-                IMAGE_TOO_LARGE,
-            ));
-            continue;
-        };
-        let file_bytes = bytes.len() as u64;
-        let is_image = admit_images && has_image_signature(&bytes);
-        if is_image {
-            if let Some(reason) = images
-                .as_deref_mut()
-                .and_then(|budget| budget.skip_reason(&original, file_bytes))
-            {
-                frozen.push(skipped_evidence_include(
-                    format!("{namespace}/{path}"),
-                    Some(source(reason)),
-                    reason,
-                ));
-                continue;
-            }
-        }
-        let file_sha256 = format!("{:x}", Sha256::digest(&bytes));
-        let (bytes, mut selection) = if is_image {
-            (
-                bytes,
-                EvidenceSelection {
-                    excerpt: false,
-                    ranges: Vec::new(),
-                    total_lines: 0,
-                    blob_id,
-                    freeze: freeze.to_string(),
-                    notes: Vec::new(),
-                    untracked: false,
-                },
-            )
-        } else {
-            select_evidence_lines(bytes, ranges, blob_id, freeze).map_err(|error| {
-                evidence_intake_error(
-                    error.code,
-                    format!("evidence include {}: {}", original.display(), error.message),
-                )
-            })?
-        };
-        selection.untracked = object.is_none();
-        if !is_image && (bytes.contains(&0) || std::str::from_utf8(&bytes).is_err()) {
+        // Skip a binary inside a named directory; refuse one that was named itself.
+        let skipped_binary = || {
             if directory {
-                frozen.push(skipped_evidence_include(
+                return Ok(skipped_evidence_include(
                     format!("{namespace}/{path}"),
                     Some(source("skipped (binary)")),
                     "skipped (binary)",
                 ));
-                continue;
             }
-            return Err(evidence_intake_error(
+            Err(evidence_intake_error(
                 "evidence_include_binary",
                 format!("evidence include {} is binary", original.display()),
-            ));
-        }
+            ))
+        };
+        // `counted_bytes` differs from the length of `bytes` only over the limit, where the
+        // total is refused below without the contents.
+        let (bytes, counted_bytes, file_sha256, file_bytes, is_image, mut selection) = if whole {
+            let selection = |total_lines| EvidenceSelection {
+                excerpt: false,
+                ranges: Vec::new(),
+                total_lines,
+                blob_id: blob_id.clone(),
+                freeze: freeze.to_string(),
+                notes: Vec::new(),
+                untracked: false,
+            };
+            match file.read_whole()? {
+                WholeFile::OverLimit { start, .. }
+                    if admit_images && has_image_signature(&start) =>
+                {
+                    frozen.push(skipped_evidence_include(
+                        format!("{namespace}/{path}"),
+                        Some(source(IMAGE_TOO_LARGE)),
+                        IMAGE_TOO_LARGE,
+                    ));
+                    continue;
+                }
+                WholeFile::OverLimit { start, .. } if starts_binary(&start) => {
+                    frozen.push(skipped_binary()?);
+                    continue;
+                }
+                WholeFile::OverLimit { bytes, .. } => {
+                    (Vec::new(), bytes, String::new(), bytes, false, selection(0))
+                }
+                WholeFile::Bytes(bytes) => {
+                    let size = bytes.len() as u64;
+                    let is_image = admit_images && has_image_signature(&bytes);
+                    if is_image {
+                        if let Some(reason) = images
+                            .as_deref_mut()
+                            .and_then(|budget| budget.skip_reason(&original, size))
+                        {
+                            frozen.push(skipped_evidence_include(
+                                format!("{namespace}/{path}"),
+                                Some(source(reason)),
+                                reason,
+                            ));
+                            continue;
+                        }
+                    } else if bytes.contains(&0) || std::str::from_utf8(&bytes).is_err() {
+                        frozen.push(skipped_binary()?);
+                        continue;
+                    }
+                    let sha256 = format!("{:x}", Sha256::digest(&bytes));
+                    let mut selection = selection(if is_image { 0 } else { count_lines(&bytes) });
+                    if !is_image && !ranges.is_empty() {
+                        selection
+                            .notes
+                            .push("whole-file include wins over range includes".into());
+                    }
+                    (bytes, size, sha256, size, is_image, selection)
+                }
+            }
+        } else {
+            let lines = file.read_lines(ranges)?;
+            let (sha256, size) = (lines.file_sha256(), lines.file_bytes());
+            let (lines, selection) = lines.select(blob_id.clone(), freeze).map_err(|error| {
+                evidence_intake_error(
+                    error.code,
+                    format!("evidence include {}: {}", original.display(), error.message),
+                )
+            })?;
+            let (bytes, counted) = match lines {
+                SelectedLines::Text(bytes) => {
+                    let counted = bytes.len() as u64;
+                    (bytes, counted)
+                }
+                SelectedLines::OverLimit(counted) => (Vec::new(), counted),
+            };
+            (bytes, counted, sha256, size, false, selection)
+        };
+        selection.untracked = object.is_none();
         frozen.push(FrozenEvidenceInclude {
             record: EvidenceIncludeRecord {
                 path: format!("{namespace}/{path}"),
@@ -3064,10 +3080,10 @@ pub(crate) fn freeze_repository_evidence_with_images(
                 } else {
                     file_sha256.clone()
                 },
-                bytes: bytes.len() as u64,
+                bytes: counted_bytes,
                 file_sha256: Some(file_sha256),
                 file_bytes: Some(file_bytes),
-                placed_bytes: (!is_image).then_some(bytes.len() as u64),
+                placed_bytes: (!is_image).then_some(counted_bytes),
                 prompt_named: false,
                 selection: Some(selection),
                 foreign: Some(source(freeze)),

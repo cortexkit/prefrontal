@@ -53,6 +53,39 @@ pub fn cargo_config_wrapper(contents: &str) -> Option<String> {
     })
 }
 
+/// True when Cargo in `checkout` starts its compilers through the installed launcher, which
+/// takes a machine-wide slot for each of them. Whoever holds a slot while such a Cargo runs
+/// can wait for its own slot.
+///
+/// This follows Cargo's order: the environment, the checkout's own configuration, then the
+/// one of its container. An empty wrapper means that Cargo uses none.
+pub(super) fn compilers_take_slots(checkout: &Path) -> bool {
+    let Ok(launcher) = build_budget::launcher_path() else {
+        return false;
+    };
+    for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+        if let Some(wrapper) = std::env::var_os(name) {
+            return Path::new(&wrapper) == launcher;
+        }
+    }
+    for directory in checkout.ancestors().take(2) {
+        // Cargo prefers the older file name when both exist.
+        for name in ["config", CONFIG] {
+            let Ok(text) = std::fs::read_to_string(directory.join(".cargo").join(name)) else {
+                continue;
+            };
+            let wrapper = toml::from_str::<toml::Table>(&text)
+                .ok()
+                .and_then(|config| config.get("build")?.get("rustc-wrapper").cloned());
+            if let Some(wrapper) = wrapper {
+                return wrapper.as_str().map(Path::new) == Some(launcher.as_path());
+            }
+            break;
+        }
+    }
+    false
+}
+
 /// Shared readiness gate for OpenCode, Pi and Broca, including resumed worktrees.
 pub fn ensure_worktree_build_budget(
     worktree: &TaskWorktree,

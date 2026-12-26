@@ -44,24 +44,6 @@ pub(crate) fn legacy_picture_note(path: &str, bytes: u64) -> String {
     format!("Picture {path:?} ({bytes} bytes) is part of this campaign's frozen evidence, but it isn't attached to this review. Don't report it as missing; judge it only from what the text evidence and the specification say about it.")
 }
 
-/// Stop reading once the prefix proves this is an over-limit image. Text
-/// evidence can still need the rest of the file for a line-range excerpt.
-pub(crate) fn read_with_image_limit(path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-    use std::io::Read;
-    let mut file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(MAX_IMAGE_BYTES + 1)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > MAX_IMAGE_BYTES {
-        if has_image_signature(&bytes) {
-            return Ok(None);
-        }
-        file.read_to_end(&mut bytes)?;
-    }
-    Ok(Some(bytes))
-}
-
 #[derive(Default)]
 pub(crate) struct ImageBudget {
     used: u64,

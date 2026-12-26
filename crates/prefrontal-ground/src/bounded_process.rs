@@ -442,22 +442,61 @@ pub fn run_bounded_output(
 }
 
 pub(crate) fn run_supervised_output(
-    mut command: Command,
+    command: Command,
     stdin: Option<&[u8]>,
     deadline: Option<Instant>,
     stdout_cap: usize,
     stderr_cap: usize,
 ) -> Result<SeparatedOutput, String> {
-    crate::call_keepalive::blocking::check().map_err(|e| e.to_string())?;
-    let stopped = |stdout: Vec<u8>, stderr: Vec<u8>, timed_out: bool| SeparatedOutput {
-        status: None,
+    let mut stdout = Vec::new();
+    let run = run_streamed(command, stdin, deadline, stderr_cap, |bytes| {
+        stdout.extend_from_slice(bytes);
+        let fits = stdout.len() <= stdout_cap;
+        stdout.truncate(stdout_cap);
+        fits
+    })?;
+    Ok(SeparatedOutput {
+        status: match run.end {
+            StreamEnd::Exited(status) => Some(status),
+            StreamEnd::TimedOut | StreamEnd::Stopped => None,
+        },
         stdout,
-        stderr,
-        timed_out,
-        stdout_overflowed: !timed_out,
-    };
+        stderr: run.stderr,
+        timed_out: matches!(run.end, StreamEnd::TimedOut),
+        stdout_overflowed: matches!(run.end, StreamEnd::Stopped),
+    })
+}
+
+/// How a run whose stdout was read along ended.
+#[derive(Debug)]
+pub enum StreamEnd {
+    Exited(std::process::ExitStatus),
+    /// The deadline passed; the tree was stopped.
+    TimedOut,
+    /// The reader wanted no more output; the tree was stopped.
+    Stopped,
+}
+
+#[derive(Debug)]
+pub struct StreamedOutput {
+    pub end: StreamEnd,
+    /// The first bytes of stderr, up to the caller's stderr cap.
+    pub stderr: Vec<u8>,
+}
+
+/// Like [`run_bounded_output`], but hands stdout to `read` piece by piece instead of keeping
+/// it, so its size doesn't matter. The run is stopped as soon as `read` returns false.
+pub fn run_streamed(
+    mut command: Command,
+    stdin: Option<&[u8]>,
+    deadline: Option<Instant>,
+    stderr_cap: usize,
+    mut read: impl FnMut(&[u8]) -> bool,
+) -> Result<StreamedOutput, String> {
+    crate::call_keepalive::blocking::check().map_err(|e| e.to_string())?;
+    let ended = |end: StreamEnd, stderr: Vec<u8>| StreamedOutput { end, stderr };
     if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-        return Ok(stopped(Vec::new(), Vec::new(), true));
+        return Ok(ended(StreamEnd::TimedOut, Vec::new()));
     }
     let mut child = command
         .stdin(if stdin.is_some() {
@@ -482,7 +521,6 @@ pub(crate) fn run_supervised_output(
             return Err(format!("could not bound pipes: {error}"));
         }
     };
-    let mut out = Vec::new();
     let mut err = Vec::new();
     let mut stdout_eof = false;
     let mut stderr_eof = false;
@@ -495,7 +533,7 @@ pub(crate) fn run_supervised_output(
         }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             kill_and_reap(child);
-            return Ok(stopped(out, err, true));
+            return Ok(ended(StreamEnd::TimedOut, err));
         }
         let mut progress = match input.poll() {
             Ok(progress) => progress,
@@ -508,11 +546,9 @@ pub(crate) fn run_supervised_output(
             match stdout.read(&mut buffer) {
                 Ok(0) => stdout_eof = true,
                 Ok(count) => {
-                    out.extend_from_slice(&buffer[..count]);
-                    if out.len() > stdout_cap {
+                    if !read(&buffer[..count]) {
                         kill_and_reap(child);
-                        out.truncate(stdout_cap);
-                        return Ok(stopped(out, err, false));
+                        return Ok(ended(StreamEnd::Stopped, err));
                     }
                     progress = true;
                 }
@@ -554,13 +590,7 @@ pub(crate) fn run_supervised_output(
                             input.bytes.len()
                         ));
                     }
-                    return Ok(SeparatedOutput {
-                        status: Some(status),
-                        stdout: out,
-                        stderr: err,
-                        timed_out: false,
-                        stdout_overflowed: false,
-                    });
+                    return Ok(ended(StreamEnd::Exited(status), err));
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -906,6 +936,35 @@ mod tests {
             "a child killed at the cap has no exit status to report"
         );
         assert_eq!(outcome.stdout.len(), 4096);
+    }
+
+    #[test]
+    fn streamed_output_passes_every_byte_along_until_the_reader_stops_it() {
+        let mut bytes = 0;
+        let run = run_streamed(
+            shell("head -c 3000000 /dev/zero; echo diagnostic >&2"),
+            None,
+            Some(Instant::now() + Duration::from_secs(10)),
+            1024,
+            |piece| {
+                bytes += piece.len();
+                true
+            },
+        )
+        .unwrap();
+        assert!(matches!(run.end, StreamEnd::Exited(status) if status.success()));
+        assert_eq!(bytes, 3_000_000);
+        assert_eq!(run.stderr, b"diagnostic\n");
+
+        let run = run_streamed(
+            shell("while :; do printf '%01024d' 0; done"),
+            None,
+            Some(Instant::now() + Duration::from_secs(10)),
+            1024,
+            |_| false,
+        )
+        .unwrap();
+        assert!(matches!(run.end, StreamEnd::Stopped));
     }
 
     #[test]

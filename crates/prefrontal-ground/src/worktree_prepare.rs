@@ -7,6 +7,8 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+#[path = "worktree/prepare_log.rs"]
+mod prepare_log;
 #[path = "worktree/prepare_shell.rs"]
 mod prepare_shell;
 
@@ -1012,30 +1014,6 @@ pub(super) fn run_node_install(
     .map(|(fact, _)| fact)
 }
 
-fn has_ts_code(s: &str) -> bool {
-    let bytes = s.as_bytes();
-    if bytes.len() < 3 {
-        return false;
-    }
-    for i in 0..bytes.len() - 2 {
-        if bytes[i] == b'T' && bytes[i + 1] == b'S' && bytes[i + 2].is_ascii_digit() {
-            return true;
-        }
-    }
-    false
-}
-
-fn has_error_marker(line: &str) -> bool {
-    // "error" as a bare substring intentionally matches broad diagnostics (e.g. "error TS2300",
-    // compiler messages, or even "0 errors"); for a bounded diagnostic excerpt, cast a wide net.
-    line.contains("error")
-        || line.contains("Error:")
-        || line.contains("error[E")
-        || line.contains("FAIL")
-        || line.contains("panicked")
-        || has_ts_code(line)
-}
-
 fn safe_prepare_command(command: &str) -> String {
     const MAX_COMMAND_CHARS: usize = 320;
     let mut words = Vec::new();
@@ -1185,13 +1163,12 @@ fn build_failure_notice(
     header: &str,
     earlier: &[String],
     not_run: &[String],
-    bytes: &[u8],
+    log: &prepare_log::FailureLog,
 ) -> (String, String) {
-    let text = String::from_utf8_lossy(bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(BUILD_FAILURE_TAIL_LINES);
-    let joined = lines[start..].join("\n");
-    let tail = utf8_tail(&joined, BUILD_FAILURE_TAIL_BYTES);
+    let start = log.total_lines.saturating_sub(BUILD_FAILURE_TAIL_LINES);
+    let tail = log
+        .tail(BUILD_FAILURE_TAIL_LINES, BUILD_FAILURE_TAIL_BYTES)
+        .text;
     let mut notice = format!(
         "Worktree prepare build failed: {header}\nThe launch went ahead without that build's output: fix this before relying on build output."
     );
@@ -1228,49 +1205,15 @@ fn format_prepare_error(
     timed_out: bool,
     elapsed: f64,
     log_path: &Path,
-    bytes: &[u8],
+    log: &prepare_log::FailureLog,
 ) -> String {
     const MAX_TAIL_BYTES: usize = 1536;
-    const MAX_EXCERPT_BYTES: usize = 768;
+    const TAIL_LINES: usize = 20;
 
-    let text = String::from_utf8_lossy(bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    let total_lines = lines.len();
-
-    let mut excerpt_indices = std::collections::BTreeSet::new();
-    for (i, line) in lines.iter().enumerate() {
-        if has_error_marker(line) {
-            let start = i.saturating_sub(1);
-            let end = (i + 4).min(total_lines);
-            for idx in start..end {
-                excerpt_indices.insert(idx);
-            }
-            if excerpt_indices.len() >= 30 {
-                break;
-            }
-        }
-    }
-
-    let tail_start = total_lines.saturating_sub(20);
-    let mut excerpt_lines = Vec::new();
-    let mut last_idx = None;
-    for &idx in &excerpt_indices {
-        if idx < tail_start {
-            if let Some(prev) = last_idx {
-                if idx > prev + 1 {
-                    excerpt_lines.push("...");
-                }
-            }
-            excerpt_lines.push(lines[idx]);
-            last_idx = Some(idx);
-        }
-    }
-    let excerpt_all = excerpt_lines.join("\n");
-    let excerpt = utf8_tail(&excerpt_all, MAX_EXCERPT_BYTES);
-
-    let selected_tail = lines[tail_start..].join("\n");
-    let tail = utf8_tail(&selected_tail, MAX_TAIL_BYTES);
-    let omitted_from_tail = text.len().saturating_sub(tail.len());
+    let tail = log.tail(TAIL_LINES, MAX_TAIL_BYTES);
+    let excerpt = log.error_excerpt(tail.first_shown);
+    let tail = tail.text;
+    let omitted_from_tail = log.total_bytes.saturating_sub(tail.len() as u64);
 
     let header = prepare_error_header(command, status, timed_out, elapsed, log_path);
     let marker = (omitted_from_tail > 0)
@@ -1410,7 +1353,9 @@ fn run_inner_with_commands(
     let _ = std::fs::remove_file(&marker);
     // Forced commands come from node hydration and only install dependencies.
     // They must not queue behind compilers in the machine build-slot pool.
-    let _slot = if forced {
+    // With the launcher installed, each compiler that a command starts takes its own slot.
+    // A slot held here would then make those compilers wait for this very command.
+    let _slot = if forced || super::budget::compilers_take_slots(root) {
         None
     } else {
         crate::build_budget::acquire_until(Instant::now() + timeout).map_err(|error| {
@@ -1466,9 +1411,9 @@ fn run_inner_with_commands(
             eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] worktree prepare `{display_command}`: {status} ({elapsed:.1} s)"
             );
-            let bytes = std::fs::read(&output).unwrap_or_default();
             #[cfg(test)]
             if forced && std::env::var_os("PREFRONTAL_HYDRATION_MEASURE_ROOT").is_some() {
+                let bytes = std::fs::read(&output).unwrap_or_default();
                 println!("REAL_INSTALL_OUTPUT {}", String::from_utf8_lossy(&bytes));
             }
             if !status.success() || timed_out {
@@ -1495,6 +1440,7 @@ fn run_inner_with_commands(
                     "Worktree not prepared: `{tool}` was not found on core's PATH, so `{command}` did not run; install dependencies yourself before running gates"
                 ), None));
                 }
+                let log = prepare_log::FailureLog::read(&output).unwrap_or_default();
                 // A failed build leaves the installed dependencies and the checkout
                 // usable; the worker can repair it, so the launch goes on with a notice.
                 // Later commands may depend on the build, so they do not run.
@@ -1506,11 +1452,11 @@ fn run_inner_with_commands(
                         prepare_error_header(&command, status, timed_out, elapsed, &output);
                     let not_run: Vec<String> =
                         queue.by_ref().map(|c| safe_prepare_command(&c)).collect();
-                    build_failure = Some(build_failure_notice(&header, &facts, &not_run, &bytes));
+                    build_failure = Some(build_failure_notice(&header, &facts, &not_run, &log));
                     break;
                 }
                 let mut error =
-                    format_prepare_error(&command, status, timed_out, elapsed, &output, &bytes);
+                    format_prepare_error(&command, status, timed_out, elapsed, &output, &log);
                 if !explicit {
                     error.push_str(DETECTED_COMMAND_FAILED_HINT);
                 }
@@ -2618,6 +2564,76 @@ mod tests {
     }
 
     #[test]
+    fn cargo_steps_get_the_only_compile_slot_and_still_wait_for_it() {
+        // These variables would replace the installed launcher for Cargo.
+        for name in [
+            "RUSTC_WRAPPER",
+            "CARGO_BUILD_RUSTC_WRAPPER",
+            "CARGO_TARGET_DIR",
+            "CARGO_BUILD_TARGET_DIR",
+        ] {
+            std::env::remove_var(name);
+        }
+        let scratch = prefrontal_test_support::ScratchDir::new("prepare-cargo-slot");
+        let (root, _) = fixture("cargo-slot-source");
+        std::fs::create_dir(root.join("src")).unwrap();
+        std::fs::write(root.join("src/lib.rs"), "pub fn probe() {}\n").unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"slot-probe\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n",
+        )
+        .unwrap();
+        fixture_commit(&root);
+        let repo = root.canonicalize().unwrap();
+        let worktrees = scratch.path().join("worktrees");
+        let parent = worktrees.join(super::super::sha256_hex16(repo.to_str().unwrap()));
+        std::fs::create_dir_all(&parent).unwrap();
+        let checkout = parent.join("task");
+        assert!(std::process::Command::new("git")
+            .current_dir(&repo)
+            .args(["worktree", "add", "-q", "-b", "task"])
+            .arg(&checkout)
+            .status()
+            .unwrap()
+            .success());
+        let wt = super::super::TaskWorktree::new(
+            checkout.to_str().unwrap().into(),
+            "task".into(),
+            String::new(),
+            repo.to_str().unwrap().into(),
+            false,
+            false,
+            Vec::new(),
+        );
+        let _settings = crate::core_config::applied::fixtures::scoped_user(
+            serde_json::json!({"workers":{"build_jobs":1}}),
+        );
+        let cfg = super::super::WorktreesConfig {
+            root: Some(worktrees.to_str().unwrap().into()),
+            prepare: Some(vec!["cargo check --offline".into()]),
+            ..Default::default()
+        };
+        super::super::ensure_worktree_build_budget(&wt, &cfg).unwrap();
+
+        let held = crate::build_budget::acquire_until(Instant::now() + Duration::from_secs(2))
+            .unwrap()
+            .expect("the configured slot is held");
+        let error = run_inner_with_commands(&wt, &cfg, None, None, false, Duration::from_secs(3))
+            .unwrap_err();
+        drop(held);
+        assert!(
+            error.contains("timeout true"),
+            "the compiler must wait for a slot that another build holds: {error}"
+        );
+
+        let (fact, failure) =
+            run_inner_with_commands(&wt, &cfg, None, None, false, Duration::from_secs(90)).unwrap();
+        assert!(failure.is_none(), "{fact}");
+        assert!(fact.contains("cargo check --offline ok"), "{fact}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn preparation_runs_after_opt_out_while_the_old_slot_is_held() {
         let (root, wt) = fixture("disabled-compile-slot");
         let held = {
@@ -2800,8 +2816,22 @@ mod tests {
         let log_content = std::fs::read_to_string(&log_path).unwrap();
         assert!(log_content.contains("TS2300"));
         assert!(log_content.contains("chunk output line 50"));
+        let log_bytes = |bytes: u64| prepare_log::LOG_BYTES_READ.with(|read| read.replace(bytes));
+        assert_eq!(
+            log_bytes(0),
+            log_content.len() as u64,
+            "a failure reads its log once"
+        );
+        let cfg = super::super::WorktreesConfig {
+            prepare: Some(vec!["echo 'error: only noise'".into()]),
+            ..Default::default()
+        };
+        run(&wt, &cfg).unwrap();
+        assert_eq!(log_bytes(0), 0, "a success leaves its log unread");
+        assert!(!log_path.exists());
         std::fs::remove_dir_all(root).unwrap();
     }
+
     #[test]
     fn prepare_failure_keeps_command_and_error_after_large_progress_output() {
         assert_eq!(

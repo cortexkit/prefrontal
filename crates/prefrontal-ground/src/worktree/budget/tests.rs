@@ -242,6 +242,38 @@ fn interrupted_budget_pair_refuses_unrecognized_config_marker_or_publication_ord
 }
 
 #[test]
+fn only_checkouts_whose_cargo_runs_the_launcher_take_their_own_slots() {
+    for name in ["RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER"] {
+        std::env::remove_var(name);
+    }
+    let fixture = Fixture::new();
+    let worker = fixture.create_checkout(&fixture.parent);
+    let checkout = Path::new(&worker.path);
+    {
+        let _settings = threads(4);
+        fixture.prepare(&worker).unwrap();
+        assert!(!compilers_take_slots(checkout), "no launcher installed");
+    }
+    let _settings = scoped_user(serde_json::json!({"workers":{"build_jobs":4,"test_threads":4}}));
+    fixture.prepare(&worker).unwrap();
+    assert!(compilers_take_slots(checkout));
+
+    let own = checkout.join(".cargo");
+    fs::create_dir(&own).unwrap();
+    fs::write(own.join(CONFIG), "[build]\nincremental = true\n").unwrap();
+    assert!(compilers_take_slots(checkout), "no wrapper of its own");
+    fs::write(own.join(CONFIG), "[build]\nrustc-wrapper = \"sccache\"\n").unwrap();
+    assert!(
+        !compilers_take_slots(checkout),
+        "the checkout's wrapper wins"
+    );
+    fs::remove_dir_all(own).unwrap();
+
+    std::env::set_var("RUSTC_WRAPPER", "");
+    assert!(!compilers_take_slots(checkout), "no wrapper at all");
+}
+
+#[test]
 fn copied_budget_intent_cannot_authorize_edits_in_an_unrelated_checkout_parent() {
     let fixture = Fixture::new();
     let worker = fixture.create_checkout(&fixture.parent);

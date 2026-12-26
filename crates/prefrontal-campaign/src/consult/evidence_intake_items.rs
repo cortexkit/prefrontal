@@ -5,7 +5,6 @@ use super::runtime::{
     freeze_repository_evidence_from_source, freeze_repository_evidence_with_images,
 };
 use crate::consult::service_items::EvidenceIncludeRecord;
-use crate::consult::service_items::EvidenceSelection;
 use crate::consult::service_items::ForeignEvidenceSource;
 use crate::consult::service_items::FrozenEvidenceInclude;
 use crate::consult::service_items::NamedPathCandidate;
@@ -460,80 +459,6 @@ pub fn evidence_include_groups(
         }
     }
     Ok(groups)
-}
-
-pub fn select_evidence_lines(
-    bytes: Vec<u8>,
-    ranges: &[(u32, u32)],
-    blob_id: Option<String>,
-    freeze: &str,
-) -> Result<(Vec<u8>, EvidenceSelection), ManagerOpError> {
-    let lines = bytes.split_inclusive(|b| *b == b'\n').collect::<Vec<_>>();
-    let total_lines = lines.len() as u32;
-    let mut notes = Vec::new();
-    let whole = ranges.is_empty() || ranges == [(0, 0)];
-    if ranges == [(0, 0)] {
-        notes.push("whole-file include wins over range includes".into());
-    }
-    let mut selected = Vec::<(u32, u32)>::new();
-    if !whole {
-        for &(start, end) in ranges {
-            if end > total_lines {
-                notes.push(format!(
-                    "range {start}-{end} clamped to {total_lines} lines"
-                ));
-            }
-        }
-        selected = normalize_evidence_ranges(ranges, total_lines);
-    }
-    let excerpt = if whole {
-        bytes
-    } else {
-        let mut excerpt = String::new();
-        let mut previous = None;
-        for &(start, end) in &selected {
-            if let Some(previous) = previous {
-                excerpt.push_str(&format!(
-                    "... lines {}-{} omitted ...\n",
-                    previous + 1,
-                    start - 1
-                ));
-            }
-            let chunk = lines[(start - 1) as usize..end as usize].concat();
-            let text = std::str::from_utf8(&chunk).map_err(|_| {
-                evidence_intake_error(
-                    "evidence_include_binary",
-                    "selected evidence lines are binary",
-                )
-            })?;
-            if chunk.contains(&0) {
-                return Err(evidence_intake_error(
-                    "evidence_include_binary",
-                    "selected evidence lines are binary",
-                ));
-            }
-            excerpt.push_str(&prefrontal_core::evidence::render::line_numbered_text(
-                text, start,
-            ));
-            if !excerpt.ends_with('\n') {
-                excerpt.push('\n');
-            }
-            previous = Some(end);
-        }
-        excerpt.into_bytes()
-    };
-    Ok((
-        excerpt,
-        EvidenceSelection {
-            excerpt: !whole,
-            ranges: selected,
-            total_lines,
-            blob_id,
-            freeze: freeze.into(),
-            notes,
-            untracked: false,
-        },
-    ))
 }
 
 pub fn evidence_include_display(record: &EvidenceIncludeRecord) -> String {
