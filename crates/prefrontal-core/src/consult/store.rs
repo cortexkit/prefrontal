@@ -566,19 +566,6 @@ pub trait ConsultStore: Send + Sync {
         now: i64,
         limit: usize,
     ) -> ConsultStoreResult<Vec<LlmAttemptRecord>>;
-    /// The earliest `next_action_at` among live attempts (prepared, sent, canceling),
-    /// so the recovery owner can sleep until the next attempt is due instead of its
-    /// backstop: a reply that Broca finished seconds ago otherwise waits minutes.
-    fn earliest_live_llm_attempt_action_at(&self) -> ConsultStoreResult<Option<i64>>;
-    fn list_recovery_page(&self, now: i64, limit: usize) -> ConsultStoreResult<RecoveryPage>;
-    /// Return a cyclic page beginning after the prior consult id so a fixed per-tick budget cannot
-    /// starve consults that sort behind continuously active work.
-    fn list_recovery_page_after(
-        &self,
-        now: i64,
-        limit: usize,
-        after_consult_id: Option<&str>,
-    ) -> ConsultStoreResult<RecoveryPage>;
     /// Find member attempts whose consult terminalized recently after their outcome was unknown.
     fn list_late_verdict_recovery_candidates(
         &self,

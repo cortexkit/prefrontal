@@ -1533,7 +1533,7 @@ mod writer_scan_tests {
                 };
                 for (query, index) in [
                     (
-                        crate::consult::UNREPORTED_ROUTE_OUTCOMES_SQL,
+                        crate::consult::unreported_route_outcomes_sql().as_str(),
                         "llm_attempt_route_outcome_idx",
                     ),
                     (

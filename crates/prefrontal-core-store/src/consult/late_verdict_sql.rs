@@ -31,11 +31,11 @@ fn indexed_candidates() -> &'static str {
     &SQL
 }
 
-pub(super) fn action_minimum(conn: &Connection) -> rusqlite::Result<Cow<'static, str>> {
-    LATE_VERDICT.sql(conn, indexed_action_minimum())
+pub(super) fn next_action(conn: &Connection) -> rusqlite::Result<Cow<'static, str>> {
+    LATE_VERDICT.sql(conn, indexed_next_action())
 }
 
-fn indexed_action_minimum() -> &'static str {
+fn indexed_next_action() -> &'static str {
     static SQL: LazyLock<String> = LazyLock::new(|| {
         format!("SELECT MIN(due) FROM (
         SELECT next_action_at AS due FROM llm_attempt WHERE state IN ('prepared','sent','canceling')
@@ -44,7 +44,7 @@ fn indexed_action_minimum() -> &'static str {
           WHERE routing_retry_at IS NOT NULL AND phase NOT IN ('done','failed','superseded')
             AND NOT EXISTS(SELECT 1 FROM consult_pause p WHERE p.consult_id=consult.consult_id AND p.resumed_at IS NULL)
         UNION ALL SELECT COALESCE(a.late_recovery_retry_at,?1) {ELIGIBLE})
-        WHERE NOT ?3 OR due>?1")
+        WHERE due>?1")
     });
     &SQL
 }
@@ -53,6 +53,6 @@ fn indexed_action_minimum() -> &'static str {
 pub(crate) fn forced_index_plans() -> Vec<String> {
     vec![
         indexed_candidates().to_owned(),
-        indexed_action_minimum().to_owned(),
+        indexed_next_action().to_owned(),
     ]
 }

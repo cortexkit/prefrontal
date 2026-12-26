@@ -1068,73 +1068,133 @@ fn recovery_statements(conn: &Connection, probes: &mut Vec<Probe>, now: i64) -> 
     Ok(())
 }
 
+/// The reads of one consult recovery pass. The pass captures the live consult ids
+/// once, then reads their due attempts in pages of eight ids.
 fn consult_statements(conn: &Connection, probes: &mut Vec<Probe>, now: i64) -> Result<()> {
     let label = "consult_recovery";
+    let census = include_str!("../src/consult/recovery_census.rs");
+    let late = include_str!("../src/consult/late_verdict_sql.rs");
     let attempt = source_sql(CONSULT, "const SELECT_ATTEMPT:", "SELECT attempt_id")?;
-    let page = CONSULT
-        .split_once("fn list_recovery_page_after(")
-        .ok_or("recovery page missing")?
-        .1;
-    for cursor in [Value::Null, Value::Text("".into())] {
-        probes.push(
-            Probe::read(
-                label,
-                "active_consult_recovery_page",
-                source_sql(page, "let mut consult_stmt", "SELECT c.consult_id")?.replace("{}", "8"),
-                vec![cursor],
-            )
-            .writer(),
-        );
+    let cycle = source_sql(census, "const CYCLE_IDS:", "SELECT consult_id")?;
+    let due = source_sql(
+        CONSULT,
+        "const RECOVERY_ATTEMPT_IDS_SQL:",
+        "SELECT attempt_id",
+    )?;
+    let ids = conn
+        .prepare(&cycle)?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    probes.push(Probe::read(label, "live_consult_ids", cycle, vec![]));
+    if let Some(page) = ids.chunks(8).next() {
+        let page = serde_json::to_string(page)?;
+        probes.push(Probe::read(
+            label,
+            "live_consult_page",
+            source_sql(
+                CONSULT,
+                "fn consult_recovery_page_inputs_for_ids(",
+                "SELECT consult_id, fire_state",
+            )?,
+            vec![page.clone().into()],
+        ));
+        probes.push(Probe::read(
+            label,
+            "due_attempt_ids",
+            due.clone(),
+            vec![page.into(), now.into()],
+        ));
+    } else {
+        println!("SKIP consult recovery page: no nonterminal consults");
     }
-    for (marker, name) in [
-        ("let mut cancel_stmt", "canceling_attempt_page"),
-        ("let mut due_stmt", "due_attempt_page"),
-    ] {
-        probes.push(
-            Probe::read(
-                label,
-                name,
-                source_sql(page, marker, "{SELECT_ATTEMPT}")?
-                    .replace("{SELECT_ATTEMPT}", &attempt)
-                    .replace("{}", "8"),
-                vec![now.into()],
-            )
-            .writer(),
-        );
+    let due_attempt: Option<String> = conn
+        .query_row(&due, params![serde_json::to_string(&ids)?, now], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if let Some(due_attempt) = due_attempt {
+        probes.push(Probe::read(
+            label,
+            "due_attempt",
+            format!(
+                "{} WHERE attempt_id=?1",
+                source_sql(CONSULT, "const SELECT_ATTEMPT_LEAN:", "SELECT attempt_id")?
+            ),
+            vec![due_attempt.into()],
+        ));
+    } else {
+        println!("SKIP due consult attempt: none is due");
     }
+    let late_eligible = source_sql(late, "const ELIGIBLE:", "FROM llm_attempt a")?;
+    let late_window = Value::Integer(86_400_000);
     probes.push(Probe::read(
         label,
-        "earliest_live_llm_attempt_action_at",
-        source_sql(CONSULT, "fn consult_action_minimum(", "SELECT MIN(due)")?,
-        vec![now.into(), 86_400_000_i64.into(), 0_i64.into()],
+        "late_verdict_candidates",
+        source_sql(late, "fn indexed_candidates()", "{SELECT_ATTEMPT}")?
+            .replace("{SELECT_ATTEMPT}", &attempt)
+            .replace("{ELIGIBLE}", &late_eligible),
+        vec![now.into(), late_window.clone(), 4_i64.into()],
     ));
-    probes.push(
-        Probe::read(
-            label,
-            "overdue_canceling_attempts",
-            source_sql(
+    probes.push(Probe::read(
+        label,
+        "next_action",
+        source_sql(late, "fn indexed_next_action()", "SELECT MIN(due)")?
+            .replace("{ELIGIBLE}", &late_eligible),
+        vec![now.into(), late_window],
+    ));
+    probes.push(Probe::read(
+        label,
+        "next_cancellation_action",
+        source_sql(
+            CONSULT,
+            "fn consult_phase_next_action_at(",
+            "SELECT MIN(due)",
+        )?,
+        vec![now.into(), 300_000_i64.into()],
+    ));
+    probes.push(Probe::read(
+        label,
+        "overdue_canceling_attempts",
+        source_sql(
+            CONSULT,
+            "fn overdue_canceling_attempts_sql(",
+            "{SELECT_ATTEMPT}",
+        )?
+        .replace("{SELECT_ATTEMPT}", &attempt),
+        vec![now.into(), (now - 300_000).into()],
+    ));
+    probes.push(Probe::read(
+        label,
+        "terminal_consults_with_canceling_attempts",
+        source_sql(
+            census,
+            "const TERMINAL_CANCELING_CONSULTS:",
+            "SELECT DISTINCT a.consult_id",
+        )?,
+        vec![1_i64.into()],
+    ));
+    probes.push(Probe::read(
+        label,
+        "unreported_route_outcomes",
+        source_sql(
+            CONSULT,
+            "fn unreported_route_outcomes_sql(",
+            "{SELECT_UNREPORTED_ROUTE_OUTCOME}",
+        )?
+        .replace(
+            "{SELECT_UNREPORTED_ROUTE_OUTCOME}",
+            &source_sql(
                 CONSULT,
-                "fn overdue_canceling_attempts_sql(",
-                "{SELECT_ATTEMPT}",
-            )?
-            .replace("{SELECT_ATTEMPT}", &attempt),
-            vec![now.into(), (now - 300_000).into()],
-        )
-        .writer(),
-    );
-    probes.push(
-        Probe::read(
-            label,
-            "terminal_consults_with_canceling_attempts",
-            source_sql(
-                CONSULT,
-                "fn settle_canceling_attempts_on_terminal_consults(",
-                "SELECT DISTINCT a.consult_id",
+                "const SELECT_UNREPORTED_ROUTE_OUTCOME:",
+                "SELECT attempt_id",
             )?,
-            vec![],
         )
-        .writer(),
-    );
+        .replace(
+            "{UNREPORTED_ROUTE_OUTCOME}",
+            &source_sql(CONSULT, "const UNREPORTED_ROUTE_OUTCOME:", "state IN")?,
+        ),
+        vec![200_i64.into()],
+    ));
     let caller: Option<String> = conn
         .query_row(
             "SELECT caller_session FROM consult WHERE phase NOT IN ('done','failed','superseded')
@@ -1144,19 +1204,16 @@ fn consult_statements(conn: &Connection, probes: &mut Vec<Probe>, now: i64) -> R
         )
         .optional()?;
     if let Some(caller) = caller {
-        probes.push(
-            Probe::read(
-                "drains",
-                "non_terminal_consults_for_caller",
-                source_sql(
-                    CONSULT,
-                    "fn non_terminal_consults_for_caller(",
-                    "SELECT c.consult_id",
-                )?,
-                vec![caller.clone().into()],
-            )
-            .writer(),
-        );
+        probes.push(Probe::read(
+            "drains",
+            "non_terminal_consults_for_caller",
+            source_sql(
+                CONSULT,
+                "fn non_terminal_consults_for_caller(",
+                "SELECT c.consult_id",
+            )?,
+            vec![caller.clone().into()],
+        ));
         let consult: String = conn.query_row(
             "SELECT consult_id FROM consult WHERE caller_session=?1 AND phase NOT IN ('done','failed','superseded') ORDER BY updated_at LIMIT 1",
             [&caller], |r| r.get(0))?;
@@ -1186,17 +1243,14 @@ fn consult_statements(conn: &Connection, probes: &mut Vec<Probe>, now: i64) -> R
             )
             .writer(),
         );
-        probes.push(
-            Probe::read(
-                label,
-                "per_consult_due_attempts",
-                source_sql(CONSULT, "fn list_due_attempts(", "{SELECT_ATTEMPT}")?
-                    .replace("{SELECT_ATTEMPT}", &attempt)
-                    .replace("{}", "8"),
-                vec![consult.into(), now.into()],
-            )
-            .writer(),
-        );
+        probes.push(Probe::read(
+            label,
+            "per_consult_due_attempts",
+            source_sql(CONSULT, "fn list_due_attempts(", "{SELECT_ATTEMPT}")?
+                .replace("{SELECT_ATTEMPT}", &attempt)
+                .replace("{}", "8"),
+            vec![consult.into(), now.into()],
+        ));
     } else {
         println!("SKIP caller-consult fanout: no nonterminal consults");
     }

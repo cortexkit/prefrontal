@@ -14,7 +14,6 @@ use crate::gather_evidence::snippet::snippet_truncation;
 use crate::gather_evidence::validation::{final_omission_draft, EvidenceRuntimeError};
 use crate::gather_evidence::{prepare_consult_evidence_drafts, ConsultGatherRegistryContext};
 use prefrontal_base::op_error::ManagerOpError;
-use prefrontal_base::schedule_driver_contract;
 use prefrontal_core::evidence::types::{EvidenceUnitDraft, OmissionWhy};
 
 use crate::gather_evidence::runtime::remaining_evidence_package_tokens;
@@ -227,16 +226,6 @@ impl CampaignService {
         .map_err(|_| "canceling run status timed out".to_string())?
         .map_err(|error| format!("canceling run status failed: {error}"))?;
         Ok(status.orphan_live_run_hold(now))
-    }
-
-    /// Process due consult attempts and the cancellation grace sweep for terminal consult rows.
-    pub async fn run_consult_recovery_rows(
-        &self,
-        ports: Arc<dyn CampaignPorts>,
-        budget: schedule_driver_contract::RecoveryBudget,
-    ) -> usize {
-        self.consult_runtime_run_consult_recovery_rows(ports.clone(), budget)
-            .await
     }
 
     pub async fn drive_due_consult_attempt(

@@ -444,8 +444,7 @@ fn summary_cardinality_is_single_current_row_and_validation_rejects_drift() {
 /// The recovery owner sleeps until the earliest live attempt is due. Terminal
 /// rows must not pull that instant earlier, and no live row means no wake.
 #[test]
-fn earliest_live_attempt_action_ignores_terminal_rows() {
-    use prefrontal_core::consult::store::ConsultStore;
+fn next_attempt_action_ignores_terminal_rows() {
     let (_dir, store, conn) = fresh();
     conn.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
     conn.execute(
@@ -455,7 +454,7 @@ fn earliest_live_attempt_action_ignores_terminal_rows() {
         [],
     )
     .unwrap();
-    assert_eq!(store.earliest_live_llm_attempt_action_at().unwrap(), None);
+    assert_eq!(store.consult_next_action_at(0).unwrap(), None);
     for (id, state, next_action_at) in [
         ("done", "replied", 5_i64),
         ("dead", "failed", 6),
@@ -473,8 +472,5 @@ fn earliest_live_attempt_action_ignores_terminal_rows() {
         )
         .unwrap();
     }
-    assert_eq!(
-        store.earliest_live_llm_attempt_action_at().unwrap(),
-        Some(700)
-    );
+    assert_eq!(store.consult_next_action_at(0).unwrap(), Some(700));
 }

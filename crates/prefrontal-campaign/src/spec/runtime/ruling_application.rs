@@ -275,8 +275,9 @@ impl CampaignService {
             refused.push((route, payload));
         }
 
-        // Give routing the provider's refusal before asking for another account.
-        self.report_consult_route_outcomes(ports, now_ms()).await;
+        // Give routing the provider's refusal before asking for another account. The
+        // loop below keeps no refused login, whether or not routing took the report.
+        self.report_chair_refusal(ports, current).await?;
         let mut exclude = Vec::new();
         while let Some(chair) = self
             .reselect_synthesizer_same_model_excluding(

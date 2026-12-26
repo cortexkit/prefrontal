@@ -327,15 +327,16 @@ impl Consult {
             .contains_key(consult_id)
     }
 
-    /// Whether the route outcome report of `attempt_id` may be sent at `now`: it
-    /// has not failed, or its backoff after the last failure has passed.
-    pub fn route_report_due(&self, attempt_id: &str, now: i64) -> bool {
+    /// When the route outcome report of `attempt_id` may be sent again, if it
+    /// failed and its backoff hasn't passed at `now`.
+    pub fn route_report_held_until(&self, attempt_id: &str, now: i64) -> Option<i64> {
         self.recovery
             .lock()
             .expect("consult recovery inputs poisoned")
             .route_reports
             .get(attempt_id)
-            .is_none_or(|retry| retry.next_at <= now)
+            .map(|retry| retry.next_at)
+            .filter(|next_at| *next_at > now)
     }
 
     /// Record that routing failed to take the route outcome report of `attempt_id`

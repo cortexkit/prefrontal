@@ -136,7 +136,6 @@ use prefrontal_core::campaign::types::MutationOutcome;
 #[cfg(test)]
 use prefrontal_core::consult::payload_digest;
 use prefrontal_core::consult::store::ConsultStore;
-use prefrontal_core::consult::types::ConsultKind;
 #[cfg(test)]
 use prefrontal_core::consult::types::ConsultPhase;
 use prefrontal_core::consult::types::ConsultSnapshot;
@@ -1078,10 +1077,7 @@ impl schedule_driver_contract::DomainDriver for ProductRecoveryDriver {
                 }
                 match owner {
                     DerivedRecoveryDriver::Consult => {
-                        runtime
-                            .campaign
-                            .run_consult_recovery(runtime.owned_campaign_ports())
-                            .await
+                        unreachable!("consult recovery runs on its own task, not in this schedule")
                     }
                     DerivedRecoveryDriver::Spec => {
                         runtime
@@ -4906,15 +4902,10 @@ impl ManagerRuntime {
             (map.len(), soft, awaiting)
         };
         let status_now = now_ms();
-        let recovery_page = self
+        let active_campaigns = self
             .store
-            .list_recovery_page(status_now, 1_000)
-            .map_err(|error| ManagerOpError::store(error))?;
-        let active_campaigns = recovery_page
-            .consults
-            .iter()
-            .filter(|consult| matches!(consult.kind, ConsultKind::Spec))
-            .count();
+            .count_live_campaigns()
+            .map_err(ManagerOpError::store)?;
         let identity = crate::agent_identity_consumer::status(self.store.as_ref(), status_now)
             .map_err(ManagerOpError::store)?;
         let placement = self.store.agent_placement_snapshot().map_err(ManagerOpError::store)?

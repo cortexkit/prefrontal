@@ -11,6 +11,21 @@ struct LateVerdictPage {
     authoritatively_empty: bool,
 }
 
+/// What became of the report of one attempt's route outcome.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RouteReport {
+    /// Routing has it.
+    Accepted,
+    /// The outbox will deliver it. Such a report says nothing about the account,
+    /// because evidence about one always goes to routing directly.
+    Enqueued,
+    /// Routing couldn't take it. It is due again at this time.
+    RetryAt(i64),
+    /// It will never be delivered: routing refused it for good, or the attempt has
+    /// nothing to report.
+    Dropped,
+}
+
 impl CampaignService {
     /// During cancellation-grace recovery, resolve cancellations whose grace
     /// period has expired. Rows with no send timestamp keep the five-minute orphan window;
@@ -153,6 +168,14 @@ impl CampaignService {
         &self,
         ports: Arc<dyn CampaignPorts>,
     ) -> Result<Option<i64>, String> {
+        self.consult_owner_pass(ports).await.map(|(_, next)| next)
+    }
+
+    /// One pass of the consult owner: how much it moved, and when it wants to run next.
+    async fn consult_owner_pass(
+        &self,
+        ports: Arc<dyn CampaignPorts>,
+    ) -> Result<(usize, Option<i64>), String> {
         let now = ports.recovery_clock().now_ms();
         self.consult.consume_recovery_deadlines(now);
         let budget = schedule_driver_contract::RecoveryBudget::new(
@@ -166,7 +189,7 @@ impl CampaignService {
                 .map(|checkpoint| checkpoint.revision)
         };
         let before = revision();
-        let (_, empty) = self
+        let (moved, empty) = self
             .run_consult_recovery_rows_at(ports.clone(), budget, now)
             .await;
         // Consult and attempt commits both change the owner's revision. Only a
@@ -186,14 +209,8 @@ impl CampaignService {
             self.consult
                 .defer_recovery("pending-recovery".into(), now.saturating_add(30_000));
         }
-        self.consult_owner_next_action_after(ports.as_ref(), now)
-    }
-
-    pub fn consult_owner_next_action_at(
-        &self,
-        ports: &dyn CampaignPorts,
-    ) -> Result<Option<i64>, String> {
-        self.consult_owner_next_action_after(ports, ports.recovery_clock().now_ms())
+        let next = self.consult_owner_next_action_after(ports.as_ref(), now)?;
+        Ok((moved, next))
     }
 
     pub fn consult_owner_next_action_after(
@@ -216,22 +233,18 @@ impl CampaignService {
             .min())
     }
 
-    /// Run a finite consult recovery cycle and report its work and next wake.
-    /// The budget limits page width; one invocation finishes its captured ID list.
+    /// Runs the owner's pass once, for tests that step through recovery without
+    /// its task. Returns the next wake and how much the pass moved.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn run_consult_recovery(
         &self,
         ports: Arc<dyn CampaignPorts>,
-    ) -> (schedule_driver_contract::RecoveryPassResult, usize) {
-        use schedule_driver_contract::DomainDriver;
-
-        let budget = schedule_driver_contract::RecoveryBudget::new(
-            std::num::NonZeroUsize::new(8).expect("consult recovery budget is non-zero"),
-        );
-        let mut driver = self
-            .consult
-            .recovery_driver(Arc::new(OwnedCampaignCx::new(self, ports)));
-        let result = driver.run_recovery_pass(budget).await;
-        (result, driver.take_processed())
+    ) -> (Option<i64>, usize) {
+        let (moved, next) = self
+            .consult_owner_pass(ports)
+            .await
+            .expect("the consult owner reads its clocks");
+        (next, moved)
     }
 
     /// How long a recovery pass waits for one consult's drive before continuing it off
@@ -251,8 +264,10 @@ impl CampaignService {
         crate::consult::RECOVERY_INLINE_DRIVE_WAIT
     }
 
-    /// Process due consult attempts and the cancellation grace sweep for terminal consult rows.
-    pub async fn consult_runtime_run_consult_recovery_rows(
+    /// The row work of one pass without its clock reads, so a test can tell the
+    /// cost of the two apart.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn run_consult_recovery_rows(
         &self,
         ports: Arc<dyn CampaignPorts>,
         budget: schedule_driver_contract::RecoveryBudget,
@@ -308,9 +323,9 @@ impl CampaignService {
         self.cancel_parent_terminal_runs(ports.as_ref(), now).await;
         let late_verdicts = self.recover_late_verdict_page(ports.as_ref(), now).await;
         // Settled attempts owe routing the outcome of the route it chose for them.
-        // Counting only reported-AND-marked rows keeps this honest as a progress
-        // signal: a report routing refused leaves the row listed and counts nothing,
-        // so a routing outage cannot keep the cadence awake on retries.
+        // Counting only the reports that routing or the outbox took keeps this honest
+        // as a progress signal: one that routing couldn't take leaves the row listed
+        // and counts nothing.
         driven += self
             .report_consult_route_outcomes(ports.as_ref(), now)
             .await;
@@ -787,253 +802,272 @@ impl CampaignService {
         let mut reported = 0;
         let mut failures = 0;
         for row in rows {
-            if !self.consult.route_report_due(&row.attempt_id, now) {
+            if self
+                .consult
+                .route_report_held_until(&row.attempt_id, now)
+                .is_some()
+            {
                 continue;
             }
-            let attempt = match ports.store().get_llm_attempt_lean(&row.attempt_id) {
-                Ok(Some(attempt)) => attempt,
-                Ok(None) => continue,
-                Err(error) => {
-                    eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: could not restore routing context for {}: {error}", row.attempt_id);
-                    self.consult.defer_route_report(&row.attempt_id, now);
+            match self.report_consult_route_outcome(ports, &row, now).await {
+                RouteReport::Accepted | RouteReport::Enqueued => reported += 1,
+                RouteReport::Dropped => {}
+                RouteReport::RetryAt(_) => {
                     failures += 1;
                     if failures >= MAX_REPORT_FAILURES_PER_PASS {
+                        eprintln!(
+                            "[{PREFRONTAL_MODULE_ID}] WARN: consult route outcome reporting stopped after {failures} failed reports; the rest waits for the next pass"
+                        );
                         break;
                     }
-                    continue;
                 }
-            };
-            let parsed_context = prefrontal_base::routing_cooldown::decode_routing_context(
-                attempt.registry_context_json.as_deref(),
-            );
-            let recorder = prefrontal_base::routing_cooldown::context_recorder_for_value(
-                &self.ctx.route_cooldown_recorder,
-                &parsed_context,
-            );
-            let continuation = active_turn_in_context(&attempt.attempt_id, &parsed_context);
-            let (send_id, turn, observed) = match continuation {
-                Some((_, turn)) => (turn["sendId"].as_str(), turn, &turn["routingObservedRun"]),
-                None => (
-                    Some(attempt.send_id.as_str()),
-                    &parsed_context["brocaSend"],
-                    &parsed_context["routingObservedRun"],
-                ),
-            };
-            let observed_run = observed["runId"]
-                .as_str()
-                .filter(|_| send_id.is_some() && observed["sendId"].as_str() == send_id);
-            // The observed run is authoritative. If harvest never saw this turn,
-            // only its own receipt can identify it, not an earlier turn's receipt.
-            let named_run = observed_run.or_else(|| turn["receipt"]["run_id"].as_str());
-            let mut error = row
-                .error_json
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-            if let Some(error) = error.as_mut().and_then(Value::as_object_mut).filter(|_| {
-                observed_run.is_some() || (continuation.is_some() && named_run.is_some())
-            }) {
-                // The attempt can retain a previous turn's error. Use provider
-                // evidence only when the end's own run supplied it.
-                if error.remove("provider").is_some()
-                    && observed_run.is_some()
-                    && !observed["provider"].is_null()
-                {
-                    error.insert("provider".into(), observed["provider"].clone());
-                }
-            }
-            let classified_error = error.as_ref().map(Value::to_string);
-            let Some((outcome, last_error)) =
-                consult_route_outcome_for_terminal(row.state, classified_error.as_deref(), now)
-            else {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: consult attempt {} listed for route reporting in non-terminal state {}",
-                    row.attempt_id,
-                    row.state.token()
-                );
-                continue;
-            };
-            let evidence = error.as_ref().and_then(rate_limit_evidence);
-            // A permanent refusal of the seat's credential (an empty balance Broca
-            // names, or an entitlement refusal) fences that credential for the
-            // provider the seat ran on; any other wall reports its account reset.
-            let seat_provider = row
-                .route_key
-                .as_deref()
-                .and_then(|route| route.split('/').next())
-                .unwrap_or_default();
-            let provider = evidence.and_then(|p| {
-                prefrontal_base::llm_runner_consumer::credential_refusal::credential_refusal_outcome(
-                    p,
-                    None,
-                    seat_provider,
-                )
-                .or_else(|| {
-                    prefrontal_base::llm_runner_consumer::broca_quota_exhaustion(p, now)
-                        .and_then(|quota| quota.provider_outcome())
-                })
-                .or_else(|| prefrontal_base::routing_cooldown::provider_error_outcome(p))
-            });
-            let runner_reports = self.consult_reports_admissions_with_context(
-                ports,
-                &attempt,
-                Some(&parsed_context),
-            ) && !evidence
-                .and_then(|error| {
-                    prefrontal_base::llm_runner_consumer::broca_quota_exhaustion(error, now)
-                })
-                .is_some_and(|quota| quota.is_provider_billing_wall());
-            let open_refusal = error
-                .as_ref()
-                .and_then(|error| error["permanent_open_refusal"].as_str().map(str::to_owned))
-                .filter(|_| named_run.is_none());
-            let (outcome, provider) = if let Some(code) = open_refusal {
-                (
-                    RouteOutcome::LaunchFailed,
-                    Some(prefrontal_base::routing_wire::ProviderOutcome {
-                        provider_code: Some(code),
-                        ..Default::default()
-                    }),
-                )
-            } else {
-                (outcome, provider)
-            };
-            let (outcome, provider) =
-                prefrontal_base::routing_report::caller_outcome(runner_reports, outcome, provider);
-            // Harvest banks counters per run. Attempt totals can include several
-            // turns; only legacy records for an original send can use that fallback.
-            let usage = if named_run.is_some() && observed_run.is_none() && continuation.is_none() {
-                attempt
-                    .usage_json
-                    .as_deref()
-                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                    .and_then(|usage| {
-                        prefrontal_base::llm_runner_consumer::broca_usage_from_value(Some(&usage))
-                    })
-            } else {
-                None
-            };
-            let local_run = named_run
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("unstarted:{}", row.attempt_id));
-            let modern = match prefrontal_base::routing_report::enqueue_outcome(
-                ports.store(),
-                &row.decision_id,
-                &local_run,
-                &row.attempt_id,
-                outcome,
-                provider.as_ref(),
-                usage.as_ref(),
-                now,
-                named_run.is_some(),
-            ) {
-                Ok(modern) => modern,
-                Err(error) => {
-                    eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] WARN: could not persist consult report: {error}"
-                    );
-                    self.consult.defer_route_report(&row.attempt_id, now);
-                    continue;
-                }
-            };
-            let report = if modern
-                && !prefrontal_base::routing_report::legacy_evidence_required(
-                    outcome,
-                    provider.as_ref(),
-                ) {
-                Ok(())
-            } else if let Some(provider) = provider {
-                // A panel seat shares its panel's decision with every other seat,
-                // and that decision names no route, so the report names the route
-                // this attempt ran on for routing to fence the right model.
-                match row.route_key.clone() {
-                    Some(route_key) => {
-                        let seat = prefrontal_base::routing_cooldown::SeatRoute {
-                            route_key,
-                            variant: row.seat_variant.clone(),
-                        };
-                        recorder
-                            .set_seat_decision_outcome_with_provider(
-                                &row.decision_id,
-                                outcome,
-                                last_error,
-                                provider,
-                                seat,
-                            )
-                            .await
-                    }
-                    None => {
-                        recorder
-                            .set_decision_outcome_with_provider(
-                                &row.decision_id,
-                                outcome,
-                                last_error,
-                                provider,
-                            )
-                            .await
-                    }
-                }
-            } else {
-                recorder
-                    .set_decision_outcome(&row.decision_id, outcome, last_error)
-                    .await
-            };
-            if let Err(error) = report {
-                if let Some(code) = prefrontal_base::routing_report::terminal_report_refusal(&error)
-                {
-                    // Routing answered, so this is no outage: drop the report and go on.
-                    eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] WARN: dropped the route outcome report of consult attempt {} (decision {}): routing refused it as {code}, which a retry can't change",
-                        row.attempt_id, row.decision_id
-                    );
-                    self.consult.clear_route_report(&row.attempt_id);
-                    if let Err(error) = ports
-                        .store()
-                        .mark_route_outcome_reported(&row.attempt_id, now)
-                    {
-                        eprintln!(
-                            "[{PREFRONTAL_MODULE_ID}] WARN: could not mark consult route outcome reported for {}: {error}",
-                            row.attempt_id
-                        );
-                    }
-                    continue;
-                }
-                // Soft state: the row stays unmarked and is tried again after its backoff.
-                let next_at = self.consult.defer_route_report(&row.attempt_id, now);
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: consult route outcome report failed for attempt {} decision {}: {error}; next try in {} s",
-                    row.attempt_id,
-                    row.decision_id,
-                    next_at.saturating_sub(now) / 1_000
-                );
-                failures += 1;
-                if failures >= MAX_REPORT_FAILURES_PER_PASS {
-                    eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] WARN: consult route outcome reporting stopped after {failures} failed reports; the rest waits for the next pass"
-                    );
-                    break;
-                }
-                continue;
-            }
-            self.consult.clear_route_report(&row.attempt_id);
-            match ports.store().mark_route_outcome_reported(&row.attempt_id, now) {
-                Ok(true) => {
-                    eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] INFO: consult route outcome reported attempt_id={} decision_id={} outcome={}",
-                        row.attempt_id,
-                        row.decision_id,
-                        outcome.as_str()
-                    );
-                    reported += 1;
-                }
-                // Another pass claimed the same row; routing kept the first outcome.
-                Ok(false) => {}
-                Err(error) => eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: could not mark consult route outcome reported for {}: {error}",
-                    row.attempt_id
-                ),
             }
         }
         reported
+    }
+
+    /// Tell routing how one settled attempt's route performed, and stamp the attempt
+    /// once routing or the outbox has the report. The caller decides whether an
+    /// earlier failure still holds it back.
+    pub(super) async fn report_consult_route_outcome(
+        &self,
+        ports: &dyn CampaignPorts,
+        row: &prefrontal_core::consult::types::UnreportedRouteOutcome,
+        now: i64,
+    ) -> RouteReport {
+        let attempt = match ports.store().get_llm_attempt_lean(&row.attempt_id) {
+            Ok(Some(attempt)) => attempt,
+            Ok(None) => return RouteReport::Dropped,
+            Err(error) => {
+                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: could not restore routing context for {}: {error}", row.attempt_id);
+                return RouteReport::RetryAt(self.consult.defer_route_report(&row.attempt_id, now));
+            }
+        };
+        let parsed_context = prefrontal_base::routing_cooldown::decode_routing_context(
+            attempt.registry_context_json.as_deref(),
+        );
+        let recorder = prefrontal_base::routing_cooldown::context_recorder_for_value(
+            &self.ctx.route_cooldown_recorder,
+            &parsed_context,
+        );
+        let continuation = active_turn_in_context(&attempt.attempt_id, &parsed_context);
+        let (send_id, turn, observed) = match continuation {
+            Some((_, turn)) => (turn["sendId"].as_str(), turn, &turn["routingObservedRun"]),
+            None => (
+                Some(attempt.send_id.as_str()),
+                &parsed_context["brocaSend"],
+                &parsed_context["routingObservedRun"],
+            ),
+        };
+        let observed_run = observed["runId"]
+            .as_str()
+            .filter(|_| send_id.is_some() && observed["sendId"].as_str() == send_id);
+        // The observed run is authoritative. If harvest never saw this turn,
+        // only its own receipt can identify it, not an earlier turn's receipt.
+        let named_run = observed_run.or_else(|| turn["receipt"]["run_id"].as_str());
+        let mut error = row
+            .error_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+        if let Some(error) = error
+            .as_mut()
+            .and_then(Value::as_object_mut)
+            .filter(|_| observed_run.is_some() || (continuation.is_some() && named_run.is_some()))
+        {
+            // The attempt can retain a previous turn's error. Use provider
+            // evidence only when the end's own run supplied it.
+            if error.remove("provider").is_some()
+                && observed_run.is_some()
+                && !observed["provider"].is_null()
+            {
+                error.insert("provider".into(), observed["provider"].clone());
+            }
+        }
+        let classified_error = error.as_ref().map(Value::to_string);
+        let Some((outcome, last_error)) =
+            consult_route_outcome_for_terminal(row.state, classified_error.as_deref(), now)
+        else {
+            eprintln!(
+                "[{PREFRONTAL_MODULE_ID}] WARN: consult attempt {} listed for route reporting in non-terminal state {}",
+                row.attempt_id,
+                row.state.token()
+            );
+            return RouteReport::Dropped;
+        };
+        let evidence = error.as_ref().and_then(rate_limit_evidence);
+        // A permanent refusal of the seat's credential (an empty balance Broca
+        // names, or an entitlement refusal) fences that credential for the
+        // provider the seat ran on; any other wall reports its account reset.
+        let seat_provider = row
+            .route_key
+            .as_deref()
+            .and_then(|route| route.split('/').next())
+            .unwrap_or_default();
+        let provider = evidence.and_then(|p| {
+            prefrontal_base::llm_runner_consumer::credential_refusal::credential_refusal_outcome(
+                p,
+                None,
+                seat_provider,
+            )
+            .or_else(|| {
+                prefrontal_base::llm_runner_consumer::broca_quota_exhaustion(p, now)
+                    .and_then(|quota| quota.provider_outcome())
+            })
+            .or_else(|| prefrontal_base::routing_cooldown::provider_error_outcome(p))
+        });
+        let runner_reports =
+            self.consult_reports_admissions_with_context(ports, &attempt, Some(&parsed_context))
+                && !evidence
+                    .and_then(|error| {
+                        prefrontal_base::llm_runner_consumer::broca_quota_exhaustion(error, now)
+                    })
+                    .is_some_and(|quota| quota.is_provider_billing_wall());
+        let open_refusal = error
+            .as_ref()
+            .and_then(|error| error["permanent_open_refusal"].as_str().map(str::to_owned))
+            .filter(|_| named_run.is_none());
+        let (outcome, provider) = if let Some(code) = open_refusal {
+            (
+                RouteOutcome::LaunchFailed,
+                Some(prefrontal_base::routing_wire::ProviderOutcome {
+                    provider_code: Some(code),
+                    ..Default::default()
+                }),
+            )
+        } else {
+            (outcome, provider)
+        };
+        let (outcome, provider) =
+            prefrontal_base::routing_report::caller_outcome(runner_reports, outcome, provider);
+        // Harvest banks counters per run. Attempt totals can include several
+        // turns; only legacy records for an original send can use that fallback.
+        let usage = if named_run.is_some() && observed_run.is_none() && continuation.is_none() {
+            attempt
+                .usage_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|usage| {
+                    prefrontal_base::llm_runner_consumer::broca_usage_from_value(Some(&usage))
+                })
+        } else {
+            None
+        };
+        let local_run = named_run
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("unstarted:{}", row.attempt_id));
+        let modern = match prefrontal_base::routing_report::enqueue_outcome(
+            ports.store(),
+            &row.decision_id,
+            &local_run,
+            &row.attempt_id,
+            outcome,
+            provider.as_ref(),
+            usage.as_ref(),
+            now,
+            named_run.is_some(),
+        ) {
+            Ok(modern) => modern,
+            Err(error) => {
+                eprintln!(
+                    "[{PREFRONTAL_MODULE_ID}] WARN: could not persist consult report: {error}"
+                );
+                return RouteReport::RetryAt(self.consult.defer_route_report(&row.attempt_id, now));
+            }
+        };
+        let enqueued = modern
+            && !prefrontal_base::routing_report::legacy_evidence_required(
+                outcome,
+                provider.as_ref(),
+            );
+        let report = if enqueued {
+            Ok(())
+        } else if let Some(provider) = provider {
+            // A panel seat shares its panel's decision with every other seat,
+            // and that decision names no route, so the report names the route
+            // this attempt ran on for routing to fence the right model.
+            match row.route_key.clone() {
+                Some(route_key) => {
+                    let seat = prefrontal_base::routing_cooldown::SeatRoute {
+                        route_key,
+                        variant: row.seat_variant.clone(),
+                    };
+                    recorder
+                        .set_seat_decision_outcome_with_provider(
+                            &row.decision_id,
+                            outcome,
+                            last_error,
+                            provider,
+                            seat,
+                        )
+                        .await
+                }
+                None => {
+                    recorder
+                        .set_decision_outcome_with_provider(
+                            &row.decision_id,
+                            outcome,
+                            last_error,
+                            provider,
+                        )
+                        .await
+                }
+            }
+        } else {
+            recorder
+                .set_decision_outcome(&row.decision_id, outcome, last_error)
+                .await
+        };
+        if let Err(error) = report {
+            if let Some(code) = prefrontal_base::routing_report::terminal_report_refusal(&error) {
+                // Routing answered, so this is no outage: drop the report and go on.
+                eprintln!(
+                    "[{PREFRONTAL_MODULE_ID}] WARN: dropped the route outcome report of consult attempt {} (decision {}): routing refused it as {code}, which a retry can't change",
+                    row.attempt_id, row.decision_id
+                );
+                self.consult.clear_route_report(&row.attempt_id);
+                if let Err(error) = ports
+                    .store()
+                    .mark_route_outcome_reported(&row.attempt_id, now)
+                {
+                    eprintln!(
+                        "[{PREFRONTAL_MODULE_ID}] WARN: could not mark consult route outcome reported for {}: {error}",
+                        row.attempt_id
+                    );
+                }
+                return RouteReport::Dropped;
+            }
+            // Soft state: the row stays unmarked and is tried again after its backoff.
+            let next_at = self.consult.defer_route_report(&row.attempt_id, now);
+            eprintln!(
+                "[{PREFRONTAL_MODULE_ID}] WARN: consult route outcome report failed for attempt {} decision {}: {error}; next try in {} s",
+                row.attempt_id,
+                row.decision_id,
+                next_at.saturating_sub(now) / 1_000
+            );
+            return RouteReport::RetryAt(next_at);
+        }
+        self.consult.clear_route_report(&row.attempt_id);
+        match ports.store().mark_route_outcome_reported(&row.attempt_id, now) {
+            Ok(true) => {
+                eprintln!(
+                    "[{PREFRONTAL_MODULE_ID}] INFO: consult route outcome reported attempt_id={} decision_id={} outcome={}",
+                    row.attempt_id,
+                    row.decision_id,
+                    outcome.as_str()
+                );
+            }
+            // Another pass claimed the same row; routing kept the first outcome.
+            Ok(false) => {}
+            Err(error) => eprintln!(
+                "[{PREFRONTAL_MODULE_ID}] WARN: could not mark consult route outcome reported for {}: {error}",
+                row.attempt_id
+            ),
+        }
+        if enqueued {
+            RouteReport::Enqueued
+        } else {
+            RouteReport::Accepted
+        }
     }
 
     /// Probe a small, durable set of member attempts that outlived cancellation and were hidden

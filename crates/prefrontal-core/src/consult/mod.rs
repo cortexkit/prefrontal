@@ -26,7 +26,7 @@ pub use package_ceiling::{
     panel_rows_package_ceiling, roster_package_ceiling, seat_package_ceiling, PackageCeiling,
 };
 pub use plan_view::{ConsultPlanView, SeededPlanEnvelope};
-pub use recovery::{run_consult_recovery, ConsultInflight, ConsultRecoveryDriver};
+pub use recovery::ConsultInflight;
 pub use requests::{
     arbitrate_requests, decide_round, lower_requests, rebase_request_path_for_gather,
     stamp_forced_final, MAX_CARRIES, MAX_READ_HARD_LINE_CEILING, MAX_REQUESTS_PER_MEMBER,

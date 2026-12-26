@@ -599,9 +599,9 @@ fn report_operation_census_pins_the_remaining_legacy_allowlist() {
         "crates/prefrontal-base/src/worker_liveness/service_watch.rs:WorkService::record_silent_hang_cooldown_for_task_with_recorder:operation:record_cooldown",
         // Unregistered decisions retain their recorded protocol; registered decisions
         // use these branches only for the explicit quota/reset/credential evidence cases.
-        "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcomes:operation:set_decision_outcome",
-        "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcomes:operation:set_decision_outcome_with_provider",
-        "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcomes:operation:set_seat_decision_outcome_with_provider",
+        "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcome:operation:set_decision_outcome",
+        "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcome:operation:set_decision_outcome_with_provider",
+        "crates/prefrontal-campaign/src/consult/runtime/recovery.rs:report_consult_route_outcome:operation:set_seat_decision_outcome_with_provider",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route:operation:set_decision_outcome",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route:operation:set_decision_outcome",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:settle_route:operation:set_decision_outcome",

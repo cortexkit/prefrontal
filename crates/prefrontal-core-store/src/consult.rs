@@ -73,10 +73,7 @@ const MAX_ATTEMPT_N: i64 = 3;
 /// the remainder waits for the next pass rather than holding up recovery.
 const UNREPORTED_ROUTE_OUTCOME_PAGE: usize = 200;
 
-// With absent or stale statistics the state index wins over the much smaller
-// reportable queue. Pin the queue index so empty recovery passes never decode
-// historical registry_context_json values. Tests exercise this production statement.
-pub(crate) const UNREPORTED_ROUTE_OUTCOMES_SQL: &str =
+const SELECT_UNREPORTED_ROUTE_OUTCOME: &str =
     "SELECT attempt_id, consult_id, state, error_json,
             CASE WHEN json_valid(registry_context_json)
                  THEN NULLIF(json_extract(registry_context_json,'$.decisionId'),'') END AS decision_id,
@@ -86,12 +83,34 @@ pub(crate) const UNREPORTED_ROUTE_OUTCOMES_SQL: &str =
             CASE WHEN json_valid(registry_context_json)
                  THEN CASE WHEN json_type(registry_context_json,'$.member.promptParams.variant')='text'
                            THEN NULLIF(json_extract(registry_context_json,'$.member.promptParams.variant'),'') END END AS seat_variant
-     FROM llm_attempt INDEXED BY llm_attempt_route_outcome_idx
-     WHERE state IN ('replied','failed','dead','canceled')
+     FROM llm_attempt";
+const UNREPORTED_ROUTE_OUTCOME: &str = "state IN ('replied','failed','dead','canceled')
        AND route_outcome_reported_at IS NULL
        AND CASE WHEN json_valid(registry_context_json)
-                THEN NULLIF(json_extract(registry_context_json,'$.decisionId'),'') END IS NOT NULL
-     ORDER BY settled_at DESC, attempt_id DESC LIMIT ?1";
+                THEN NULLIF(json_extract(registry_context_json,'$.decisionId'),'') END IS NOT NULL";
+
+// With absent or stale statistics the state index wins over the much smaller
+// reportable queue. Pin the queue index so empty recovery passes never decode
+// historical registry_context_json values. Tests exercise this production statement.
+pub(crate) fn unreported_route_outcomes_sql() -> String {
+    format!(
+        "{SELECT_UNREPORTED_ROUTE_OUTCOME} INDEXED BY llm_attempt_route_outcome_idx
+         WHERE {UNREPORTED_ROUTE_OUTCOME}
+         ORDER BY settled_at DESC, attempt_id DESC LIMIT ?1"
+    )
+}
+
+fn row_to_unreported_route_outcome(row: &Row<'_>) -> rusqlite::Result<UnreportedRouteOutcome> {
+    Ok(UnreportedRouteOutcome {
+        attempt_id: row.get("attempt_id")?,
+        consult_id: row.get("consult_id")?,
+        state: parse_attempt_state(row.get("state")?)?,
+        error_json: row.get("error_json")?,
+        decision_id: row.get("decision_id")?,
+        route_key: row.get("route_key")?,
+        seat_variant: row.get("seat_variant")?,
+    })
+}
 
 /// Notify status reported for a consult whose caller wake row the retention prune removed.
 /// The row existed and settled before it was pruned; its absence is not a delivery failure.
@@ -2111,20 +2130,10 @@ impl AlfonsoCoreStore {
     /// Future attempt, routing and late-verdict clocks after a completed pass.
     /// Overdue unchanged rows need an input change or repair sweep, not a busy loop.
     pub fn consult_next_action_at(&self, now: i64) -> ConsultStoreResult<Option<i64>> {
-        self.consult_action_minimum(now, true)
-    }
-
-    // The consult recovery owner asks for future clocks after its pass;
-    // earliest_live_llm_attempt_action_at reports even undriven overdue work.
-    fn consult_action_minimum(
-        &self,
-        now: i64,
-        future_only: bool,
-    ) -> ConsultStoreResult<Option<i64>> {
         self.with_read(|conn| {
             conn.query_row(
-                &late_verdict_sql::action_minimum(conn)?,
-                params![now, Self::LATE_VERDICT_RECOVERY_WINDOW_MS, future_only],
+                &late_verdict_sql::next_action(conn)?,
+                params![now, Self::LATE_VERDICT_RECOVERY_WINDOW_MS],
                 |row| row.get(0),
             )
         })
@@ -2224,21 +2233,33 @@ impl AlfonsoCoreStore {
         &self,
     ) -> Result<Vec<UnreportedRouteOutcome>, ConsultStoreError> {
         self.with_read(|conn| {
-            let mut stmt = conn.prepare(UNREPORTED_ROUTE_OUTCOMES_SQL)?;
+            let mut stmt = conn.prepare(&unreported_route_outcomes_sql())?;
             let rows = stmt
-                .query_map(params![UNREPORTED_ROUTE_OUTCOME_PAGE as i64], |row| {
-                    Ok(UnreportedRouteOutcome {
-                        attempt_id: row.get("attempt_id")?,
-                        consult_id: row.get("consult_id")?,
-                        state: parse_attempt_state(row.get("state")?)?,
-                        error_json: row.get("error_json")?,
-                        decision_id: row.get("decision_id")?,
-                        route_key: row.get("route_key")?,
-                        seat_variant: row.get("seat_variant")?,
-                    })
-                })?
+                .query_map(
+                    params![UNREPORTED_ROUTE_OUTCOME_PAGE as i64],
+                    row_to_unreported_route_outcome,
+                )?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
+        })
+        .map_err(err)
+    }
+
+    /// The outcome one attempt still owes routing, or `None` once it's stamped as
+    /// reported or if the attempt never carried a routing decision.
+    pub fn unreported_route_outcome(
+        &self,
+        attempt_id: &str,
+    ) -> Result<Option<UnreportedRouteOutcome>, ConsultStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "{SELECT_UNREPORTED_ROUTE_OUTCOME} WHERE attempt_id=?1 AND {UNREPORTED_ROUTE_OUTCOME}"
+                ),
+                [attempt_id],
+                row_to_unreported_route_outcome,
+            )
+            .optional()
         })
         .map_err(err)
     }
@@ -6024,117 +6045,6 @@ impl ConsultStore for AlfonsoCoreStore {
                 .query_map(params![consult_id, now], row_to_attempt)?
                 .collect::<Result<_, _>>()?;
             Ok(rows)
-        })
-        .map_err(err)
-    }
-
-    fn earliest_live_llm_attempt_action_at(&self) -> ConsultStoreResult<Option<i64>> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as i64;
-        self.consult_action_minimum(now, false)
-    }
-
-    fn list_recovery_page_after(
-        &self,
-        now: i64,
-        limit: usize,
-        after_consult_id: Option<&str>,
-    ) -> ConsultStoreResult<RecoveryPage> {
-        self.with_read(|conn| {
-            let mut consult_stmt = conn.prepare(&format!(
-                "SELECT c.consult_id,c.consult_kind,c.consult_role,c.parent_consult_id,c.partition_id,c.partition_generation,c.caller_kind,c.caller_session,c.caller_directory,c.prompt_json,c.panel_context,
-                 c.resolved_scope_json,c.roster_json,c.selection_mode,
-                 c.effective_config_json,c.available_models_json,c.exclude_route_keys_json,c.subscription_keys_json,c.caller_provider_id,c.caller_harness,c.phase,
-                 c.phase_epoch,c.round,c.gather_done_at,c.gatherer_failed,c.evidence_head_sha,c.evidence_ref,c.evidence_includes_json,c.evidence_mixed_snapshot,c.fanout_started_at,
-                 c.next_unit_seq,c.created_at,c.updated_at,c.terminal_reason
-                 FROM consult c WHERE c.phase NOT IN ('done','failed','superseded')
-                 AND NOT EXISTS(SELECT 1 FROM consult_pause p WHERE p.consult_id=c.consult_id AND p.resumed_at IS NULL)
-                 ORDER BY CASE WHEN ?1 IS NULL OR c.consult_id > ?1 THEN 0 ELSE 1 END,
-                          c.consult_id
-                 LIMIT {}",
-                limit.max(1)
-            ))?;
-            let consults = consult_stmt
-                .query_map(params![after_consult_id], row_to_consult)?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(consult_stmt);
-            let mut cancel_stmt = attempt_reads::prepare_full_attempt(conn, format!(
-                "{SELECT_ATTEMPT} WHERE state='canceling' AND next_action_at<=?1
-                 AND NOT EXISTS(SELECT 1 FROM consult_pause p WHERE p.consult_id=llm_attempt.consult_id AND p.resumed_at IS NULL)
-                 ORDER BY next_action_at,created_at LIMIT {}",
-                limit.max(1)
-            ))?;
-            let canceling_attempts = cancel_stmt
-                .query_map(params![now], row_to_attempt)?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(cancel_stmt);
-            let mut due_stmt = attempt_reads::prepare_full_attempt(conn, format!(
-                "{SELECT_ATTEMPT} WHERE state IN ('prepared','sent') AND next_action_at<=?1
-                 AND NOT EXISTS(SELECT 1 FROM consult_pause p WHERE p.consult_id=llm_attempt.consult_id AND p.resumed_at IS NULL)
-                 AND EXISTS (SELECT 1 FROM consult c
-                   WHERE c.consult_id=llm_attempt.consult_id AND c.consult_kind=llm_attempt.consult_kind
-                     AND c.phase=llm_attempt.phase AND c.round=llm_attempt.round
-                     AND c.phase_epoch=llm_attempt.phase_epoch)
-                 ORDER BY next_action_at,created_at LIMIT {}",
-                limit.max(1)
-            ))?;
-            let due_attempts = due_stmt
-                .query_map(params![now], row_to_attempt)?
-                .collect::<Result<_, _>>()?;
-            Ok(RecoveryPage {
-                consults,
-                canceling_attempts,
-                due_attempts,
-            })
-        })
-        .map_err(err)
-    }
-
-    fn list_recovery_page(&self, now: i64, limit: usize) -> ConsultStoreResult<RecoveryPage> {
-        self.with_conn(|conn| {
-            let mut consult_stmt = conn.prepare(&format!(
-                "SELECT c.consult_id,c.consult_kind,c.consult_role,c.parent_consult_id,c.partition_id,c.partition_generation,c.caller_kind,c.caller_session,c.caller_directory,c.prompt_json,c.panel_context,
-                 c.resolved_scope_json,c.roster_json,c.selection_mode,
-                 c.effective_config_json,c.available_models_json,c.exclude_route_keys_json,c.subscription_keys_json,c.caller_provider_id,c.caller_harness,c.phase,
-                 c.phase_epoch,c.round,c.gather_done_at,c.gatherer_failed,c.evidence_head_sha,c.evidence_ref,c.evidence_includes_json,c.evidence_mixed_snapshot,c.fanout_started_at,
-                 c.next_unit_seq,c.created_at,c.updated_at,c.terminal_reason
-                  FROM consult c WHERE c.phase NOT IN ('done','failed','superseded')
-                  ORDER BY c.recovery_order_at,c.updated_at,c.consult_id
-                   LIMIT {}",
-                 limit.max(1)
-            ))?;
-            let consults = consult_stmt
-                .query_map([], row_to_consult)?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(consult_stmt);
-            let mut cancel_stmt = attempt_reads::prepare_full_attempt(conn, format!(
-                "{SELECT_ATTEMPT} WHERE state='canceling' AND next_action_at<=?1
-                 ORDER BY next_action_at,created_at LIMIT {}",
-                limit.max(1)
-            ))?;
-            let canceling_attempts = cancel_stmt
-                .query_map(params![now], row_to_attempt)?
-                .collect::<Result<Vec<_>, _>>()?;
-            drop(cancel_stmt);
-            let mut due_stmt = attempt_reads::prepare_full_attempt(conn, format!(
-                "{SELECT_ATTEMPT} WHERE state IN ('prepared','sent') AND next_action_at<=?1
-                 AND EXISTS (SELECT 1 FROM consult c
-                   WHERE c.consult_id=llm_attempt.consult_id AND c.consult_kind=llm_attempt.consult_kind
-                     AND c.phase=llm_attempt.phase AND c.round=llm_attempt.round
-                     AND c.phase_epoch=llm_attempt.phase_epoch)
-                 ORDER BY next_action_at,created_at LIMIT {}",
-                limit.max(1)
-            ))?;
-            let due_attempts = due_stmt
-                .query_map(params![now], row_to_attempt)?
-                .collect::<Result<_, _>>()?;
-            Ok(RecoveryPage {
-                consults,
-                canceling_attempts,
-                due_attempts,
-            })
         })
         .map_err(err)
     }

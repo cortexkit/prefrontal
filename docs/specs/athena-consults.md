@@ -37,7 +37,7 @@ A spec cancellation uses campaign phase vocabulary and the spec failure publicat
 3. A drive that waits on its surroundings, because no tool catalog has arrived yet or another process still holds the campaign lease, adds no strike. (`crates/prefrontal-campaign/src/consult/runtime/drive.rs`, `drive_failure_is_environment_wait`)
 4. A failure that the same input always produces, such as a changed draft or a store rule violation, ends the consult at once. An unreadable aggregator reply ends it when the same message comes twice in a row. Any other failure ends it after 20 failed passes in a row. (`crates/prefrontal-campaign/src/consult/runtime/drive.rs`, `escalate_repeated_drive_failure`, `classify_drive_failure`)
 5. A drive makes at most 32 steps in one pass, then schedules the next pass. (`crates/prefrontal-campaign/src/consult/runtime/attempts.rs`, `CONSULT_DRIVE_ITERATION_CAP`)
-6. Recovery skips consults whose `next_action_at` lies in the future and drives each due one the same way. (`crates/prefrontal-campaign/src/consult/recovery.rs`)
+6. Recovery skips consults whose `next_action_at` lies in the future and drives each due one the same way. (`crates/prefrontal-campaign/src/consult/runtime/recovery.rs`)
 
 Cancellation is a durable two-step ladder: the driver requests `session.retract` for a queued Broca submission or `run.cancel` for an active run, then marks the attempt dead only after the 60-second cancel grace (`CONSULT_CANCEL_GRACE_MS`) expires without proof of completion. (`crates/prefrontal-campaign/src/consult/runtime.rs`, `crates/prefrontal-runners/src/llm_runner_consumer/mod.rs`)
 

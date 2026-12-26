@@ -1,7 +1,16 @@
+use super::recovery::RouteReport;
 use super::*;
 use prefrontal_base::routing_wait::{is_routing_outage, RoutingWait};
 
 const CREDIT_RESELECTED_CHAIR: &str = "creditReselectedChair";
+
+/// How long a chair waits, counted from its refusal, for routing to take the
+/// report of it. After that the seat keeps its refusal.
+const CHAIR_REPORT_WAIT_MS: i64 = 15 * 60_000;
+
+/// The seat waits until its refusal can be reported again. The drive's retry time
+/// is already set, and the pass didn't fail.
+pub(crate) const CHAIR_REFUSAL_UNREPORTED: &str = "chair_refusal_unreported";
 
 pub(super) fn synthesizer_route_input(
     consult: &ConsultRecord,
@@ -150,9 +159,82 @@ impl CampaignService {
             return Ok(None);
         };
         let variant = frozen_chair_variant(ports, refused)?;
-        self.report_consult_route_outcomes(ports, now_ms()).await;
+        // The select below leaves out the refused route, so it doesn't depend on
+        // routing having taken the report.
+        self.report_chair_refusal(ports, refused).await?;
         self.admit_chair_after_credit_refusal(consult, &route, variant.as_deref(), completion)
             .await
+    }
+
+    /// Report why this chair's account refused it. Other attempts' reports are left
+    /// to the recovery pass, so none of them can hold up this seat.
+    pub(crate) async fn report_chair_refusal(
+        &self,
+        ports: &dyn CampaignPorts,
+        refused: &LlmAttemptRecord,
+    ) -> Result<RouteReport, ManagerOpError> {
+        let Some(row) = ports
+            .store()
+            .unreported_route_outcome(&refused.attempt_id)
+            .map_err(ManagerOpError::store)?
+        else {
+            let had_decision = prefrontal_base::routing_report::attempt_decision(refused).is_some();
+            return Ok(if had_decision {
+                RouteReport::Accepted
+            } else {
+                RouteReport::Dropped
+            });
+        };
+        let now = ports.recovery_clock().now_ms();
+        if let Some(at) = self.consult.route_report_held_until(&row.attempt_id, now) {
+            return Ok(RouteReport::RetryAt(at));
+        }
+        Ok(self.report_consult_route_outcome(ports, &row, now).await)
+    }
+
+    /// Ask routing for the same model on another account after a refusal that isn't
+    /// about credit. Routing that knows of the refusal may answer with another
+    /// account on the same route. Otherwise it could answer with the refused one, so
+    /// the route is left out, and if no other route serves the model, the seat waits
+    /// until its report is due again.
+    pub(super) async fn reselect_chair_once_reported(
+        &self,
+        ports: &dyn CampaignPorts,
+        consult: &ConsultRecord,
+        refused: &LlmAttemptRecord,
+        route: &str,
+    ) -> Result<Option<AdmittedSynthesizerPin>, ManagerOpError> {
+        let report = self.report_chair_refusal(ports, refused).await?;
+        // A runner that reports its own account refusals has told routing already.
+        let known = report == RouteReport::Accepted
+            || (report == RouteReport::Enqueued && self.consult_reports_admissions(ports, refused));
+        if known {
+            return self
+                .reselect_synthesizer_same_model(consult, route, &[])
+                .await;
+        }
+        let other = self
+            .reselect_synthesizer_same_model(consult, route, &[route.to_owned()])
+            .await?;
+        let RouteReport::RetryAt(at) = report else {
+            return Ok(other);
+        };
+        let give_up_at = refused
+            .settled_at
+            .unwrap_or(refused.created_at)
+            .saturating_add(CHAIR_REPORT_WAIT_MS);
+        if other.is_some() || ports.recovery_clock().now_ms() >= give_up_at {
+            return Ok(other);
+        }
+        self.consult
+            .defer_drive_retry(&consult.consult_id, consult.phase_epoch, at);
+        Err(ManagerOpError {
+            code: CHAIR_REFUSAL_UNREPORTED,
+            message: format!(
+                "routing hasn't taken the report of the account refusal of attempt {}",
+                refused.attempt_id
+            ),
+        })
     }
 }
 

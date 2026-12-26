@@ -18,7 +18,6 @@ pub mod partition_scope;
 mod pause;
 pub mod pinned_follow_up;
 mod queries;
-mod recovery;
 pub mod reply_contracts;
 pub mod repository_session;
 pub mod repository_session_error;
@@ -29,7 +28,7 @@ mod send_stop;
 mod state;
 
 pub use commands::RECOVERY_INLINE_DRIVE_WAIT;
-pub use seams::{ConsultDriveSeam, ConsultQuerySeam, ConsultRecoverySeam};
+pub use seams::{ConsultDriveSeam, ConsultQuerySeam};
 pub use state::Consult;
 
 /// The consult domain's demonstrated residual-core capabilities.

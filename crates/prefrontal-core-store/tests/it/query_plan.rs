@@ -413,11 +413,6 @@ fn named_production_reads_are_index_ordered_without_temp_btrees() {
         lean_attempt_projection,
         "idx_llm_attempt_consult_created",
     );
-    assert_ordered_by_index(
-        &database,
-        "SELECT c.consult_id FROM consult c WHERE c.phase NOT IN ('done','failed','superseded') ORDER BY c.recovery_order_at,c.updated_at,c.consult_id LIMIT 1000",
-        "idx_consult_recovery_order",
-    );
     let _ = std::fs::remove_dir_all(directory);
 }
 

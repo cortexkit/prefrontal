@@ -5,9 +5,6 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::futures::Notified;
 use tokio::sync::Notify;
 
-use super::store::{ConsultStore, ConsultStoreResult};
-use super::types::{ConsultRecord, LlmAttemptRecord};
-
 #[derive(Default)]
 struct ConsultInflightState {
     active: Mutex<HashSet<String>>,
@@ -65,39 +62,6 @@ impl Drop for ConsultInflightGuard {
             .remove(&self.consult_id);
         self.inner.released.notify_waiters();
     }
-}
-
-pub trait ConsultRecoveryDriver {
-    fn drive_consult(&self, consult: &ConsultRecord) -> ConsultStoreResult<()>;
-    fn drive_canceling_attempt(&self, attempt: &LlmAttemptRecord) -> ConsultStoreResult<()>;
-}
-
-/// Runs both recovery lanes from one cadence tick. Canceling attempts are paged
-/// independently so terminal consults cannot hide still-live substrate work.
-pub fn run_consult_recovery<S: ConsultStore, D: ConsultRecoveryDriver>(
-    store: &S,
-    driver: &D,
-    inflight: &ConsultInflight,
-    now: i64,
-    page_size: usize,
-) -> ConsultStoreResult<usize> {
-    let page = store.list_recovery_page(now, page_size)?;
-    let mut driven = 0;
-    for consult in page.consults {
-        let Some(_guard) = inflight.claim(&consult.consult_id) else {
-            continue;
-        };
-        driver.drive_consult(&consult)?;
-        driven += 1;
-    }
-    for attempt in page.canceling_attempts {
-        let Some(_guard) = inflight.claim(&attempt.consult_id) else {
-            continue;
-        };
-        driver.drive_canceling_attempt(&attempt)?;
-        driven += 1;
-    }
-    Ok(driven)
 }
 
 #[cfg(test)]

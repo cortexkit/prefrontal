@@ -128,98 +128,6 @@ use std::time::Duration;
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroUsize;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    use crate::schedule_driver_contract::{DomainDriver, RecoveryBudget, RecoveryCompletion};
-
-    use crate::consult::{Consult, ConsultRecoverySeam};
-
-    struct RecoveryContext(Arc<AtomicUsize>);
-
-    impl ConsultRecoverySeam for RecoveryContext {
-        fn consult_recovery_now_ms(&self) -> i64 {
-            42
-        }
-
-        async fn run_consult_recovery_seam(&self, budget: RecoveryBudget) -> usize {
-            self.0
-                .store(budget.work_item_limit().get(), Ordering::SeqCst);
-            1
-        }
-
-        fn consult_recovery_next_action_ms(&self) -> Option<i64> {
-            None
-        }
-    }
-
-    struct LiveAttemptContext {
-        next_action_at: Option<i64>,
-    }
-
-    impl ConsultRecoverySeam for LiveAttemptContext {
-        fn consult_recovery_now_ms(&self) -> i64 {
-            1_000
-        }
-
-        async fn run_consult_recovery_seam(&self, _budget: RecoveryBudget) -> usize {
-            0
-        }
-
-        fn consult_recovery_next_action_ms(&self) -> Option<i64> {
-            self.next_action_at
-        }
-    }
-
-    /// A live attempt's next_action_at becomes the driver's next wake (clamped to
-    /// now), so a finished run is harvested on its own schedule rather than at the
-    /// owner backstop minutes later. No live attempt keeps the pass complete.
-    #[tokio::test]
-    async fn consult_driver_wakes_at_the_earliest_live_attempt_action() {
-        use crate::schedule_driver_contract::RecoveryWake;
-        let consult = Consult::default();
-        let mut driver = consult.recovery_driver(Arc::new(LiveAttemptContext {
-            next_action_at: Some(1_500),
-        }));
-        let result = driver
-            .run_recovery_pass(RecoveryBudget::new(NonZeroUsize::new(8).unwrap()))
-            .await;
-        assert_eq!(result.next_wake(), Some(RecoveryWake::WakeAt(1_500)));
-
-        let mut overdue = consult.recovery_driver(Arc::new(LiveAttemptContext {
-            next_action_at: Some(10),
-        }));
-        let result = overdue
-            .run_recovery_pass(RecoveryBudget::new(NonZeroUsize::new(8).unwrap()))
-            .await;
-        assert_eq!(result.next_wake(), Some(RecoveryWake::WakeAt(1_000)));
-
-        let mut idle = consult.recovery_driver(Arc::new(LiveAttemptContext {
-            next_action_at: None,
-        }));
-        let result = idle
-            .run_recovery_pass(RecoveryBudget::new(NonZeroUsize::new(8).unwrap()))
-            .await;
-        assert_eq!(result.completion(), RecoveryCompletion::Complete);
-    }
-
-    #[tokio::test]
-    async fn consult_driver_forwards_a_finite_budget_through_its_narrow_recovery_seam() {
-        let observed = Arc::new(AtomicUsize::new(0));
-        let context = Arc::new(RecoveryContext(Arc::clone(&observed)));
-        let consult = Consult::default();
-        let mut driver = consult.recovery_driver(context);
-        let result = driver
-            .run_recovery_pass(RecoveryBudget::new(NonZeroUsize::new(3).unwrap()))
-            .await;
-
-        assert_eq!(driver.domain_name(), "consult");
-        assert_eq!(observed.load(Ordering::SeqCst), 3);
-        assert_eq!(driver.take_processed(), 1);
-        assert_eq!(result.completion(), RecoveryCompletion::Complete);
-    }
-
     #[test]
     fn athena_and_spec_seat_titles_use_human_titles_and_fixed_roles() {
         let athena = prefrontal_campaign::consult::runtime::consult_send_title(
@@ -16933,12 +16841,7 @@ async fn removed_experiment_request_is_refused_before_creation() {
         .await
         .unwrap_err();
     assert_eq!(error.message, "Athena runs verdict consults only; experiment mode was removed. Send the request without requestedKind campaign.");
-    assert!(rt
-        .store
-        .list_recovery_page(now_ms(), 10)
-        .unwrap()
-        .consults
-        .is_empty());
+    assert!(rt.store.consult_recovery_cycle_ids().unwrap().is_empty());
 }
 
 #[tokio::test]

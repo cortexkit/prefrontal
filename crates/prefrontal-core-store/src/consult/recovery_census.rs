@@ -80,6 +80,19 @@ impl AlfonsoCoreStore {
         })
         .map_err(err)
     }
+
+    /// Spec campaigns that haven't ended, paused ones included.
+    pub fn count_live_campaigns(&self) -> ConsultStoreResult<i64> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT COUNT(*) FROM consult
+                 WHERE consult_kind='spec' AND phase NOT IN ('done','failed','superseded')",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .map_err(err)
+    }
 }
 
 #[cfg(test)]
@@ -110,6 +123,29 @@ mod tests {
                 .is_empty());
         });
         assert_eq!(store.writer_access_call_count(), writes);
+    }
+
+    #[test]
+    fn live_campaigns_include_paused_ones_but_no_ended_or_verdict_consult() {
+        let db = TestDb::new("consult-live-campaigns");
+        let store = db.open();
+        create(&store, "ct-verdict", 1);
+        store
+            .with_conn(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO consult(consult_id,consult_kind,caller_kind,caller_directory,prompt_json,
+                        resolved_scope_json,phase,created_at,updated_at,caller_origin_dir,caller_project_id,
+                        caller_project_id_provisional)
+                     SELECT value,'spec','primary','/fixture','{}','{}',
+                        CASE value WHEN 'ct-ended' THEN 'failed' ELSE 'merge' END,
+                        1,1,'/fixture','fixture-project',0
+                     FROM json_each('[\"ct-running\",\"ct-paused\",\"ct-ended\"]');
+                     INSERT INTO consult_pause(pause_id,consult_id,paused_at,paused_by,reason)
+                     VALUES ('p','ct-paused',1,'test','paused');",
+                )
+            })
+            .unwrap();
+        assert_eq!(store.count_live_campaigns().unwrap(), 2);
     }
 
     #[test]

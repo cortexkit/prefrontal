@@ -265,7 +265,7 @@ impl CampaignService {
                     )
                     .await?
                 } else {
-                    self.reselect_synthesizer_same_model(consult, &pin.model)
+                    self.reselect_synthesizer_same_model(consult, &pin.model, &[])
                         .await?
                 };
                 return replacement.map(Some).ok_or(refused);
@@ -1040,13 +1040,14 @@ impl CampaignService {
         &self,
         consult: &prefrontal_core::consult::ConsultRecord,
         chair_route: &str,
+        exclude: &[String],
     ) -> Result<Option<AdmittedSynthesizerPin>, ManagerOpError> {
         let completion = if consult.kind == ConsultKind::Spec {
             CompletionKind::SubmitTool
         } else {
             CompletionKind::FinalText
         };
-        self.reselect_synthesizer_same_model_excluding(consult, chair_route, completion, &[])
+        self.reselect_synthesizer_same_model_excluding(consult, chair_route, completion, exclude)
             .await
     }
 
@@ -1160,8 +1161,8 @@ impl CampaignService {
         if account_refusals > 1 {
             return Ok(None);
         }
-        self.report_consult_route_outcomes(ports, now_ms()).await;
-        self.reselect_synthesizer_same_model(consult, &route).await
+        self.reselect_chair_once_reported(ports, consult, refused, &route)
+            .await
     }
 
     /// Run a fresh round-0 selection and apply every refusal that must come before a

@@ -295,6 +295,25 @@ fn final_account_refusal() -> Value {
     })
 }
 
+/// Refuse the first send of `attempt` because no account may serve it.
+async fn refuse_chair_send(rt: &Arc<ManagerRuntime>, attempt: &LlmAttemptRecord, at: i64) {
+    let refusal = final_account_refusal();
+    rt.campaign
+        .settle_failed_consult_send(
+            rt.owned_campaign_ports(),
+            attempt,
+            attempt,
+            crate::llm_runner_consumer::LlmRunnerConsumerError::Module {
+                method: crate::llm_runner_consumer::OP_SESSION_SEND.into(),
+                code: refusal["code"].as_str().unwrap().into(),
+                message: refusal["message"].as_str().unwrap().into(),
+                detail: Some(refusal["detail"].clone()),
+            },
+            at,
+        )
+        .await;
+}
+
 async fn refuse_chair_reply_continuation(rt: &Arc<ManagerRuntime>, first: &LlmAttemptRecord) {
     let now = now_ms();
     rt.store
@@ -406,21 +425,7 @@ async fn campaign_account_refusal_on_first_send_keeps_the_routing_cause_and_rero
     let (rt, recorder) = chair_merge_fixture(id, false);
     let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
     let first = rt.campaign.prepare_spec_merge_attempt(rt.owned_campaign_ports(), &snapshot).await.unwrap();
-    let refusal = final_account_refusal();
-    rt.campaign
-        .settle_failed_consult_send(
-            rt.owned_campaign_ports(),
-            &first,
-            &first,
-            crate::llm_runner_consumer::LlmRunnerConsumerError::Module {
-                method: crate::llm_runner_consumer::OP_SESSION_SEND.into(),
-                code: refusal["code"].as_str().unwrap().into(),
-                message: refusal["message"].as_str().unwrap().into(),
-                detail: Some(refusal["detail"].clone()),
-            },
-            now_ms(),
-        )
-        .await;
+    refuse_chair_send(&rt, &first, now_ms()).await;
     let failed = rt.store.get_llm_attempt(&first.attempt_id).unwrap().unwrap();
     assert_eq!(failed.state, LlmAttemptState::Failed);
     let error: Value = serde_json::from_str(failed.error_json.as_deref().unwrap()).unwrap();
@@ -431,4 +436,146 @@ async fn campaign_account_refusal_on_first_send_keeps_the_routing_cause_and_rero
     let attempts = chair_merge_attempts(&rt, id);
     assert_eq!(attempts.len(), 2);
     assert_eq!(frozen_attempt_route_key(&attempts[1]).as_deref(), Some(CHAIR_SUBSCRIPTION_ROUTE));
+}
+
+fn chair_select_exclusions(recorder: &FakeRouteCooldownRecorder) -> Vec<bool> {
+    recorder
+        .chair_select_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|call| call.exclude_route_keys.iter().any(|route| route == CHAIR_API_KEY_ROUTE))
+        .collect()
+}
+
+/// Until routing takes the refusal it could answer with the refused login again. The
+/// seat asks for other routes only, then waits for its own report and for no other.
+#[tokio::test]
+async fn a_chair_waits_until_routing_takes_its_own_refusal() {
+    use std::sync::atomic::Ordering;
+
+    let id = "ct_chair_refusal_unreported";
+    let (mut rt, recorder) = chair_merge_fixture(id, false);
+    let (now, clock) = crate::runtime_tests::consult_worktree::consult::pause_consult_routing_clock(&mut rt);
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    crate::runtime_tests::consult_worktree::consult::create_runtime_consult(&rt, "ct_other_report", &[]);
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute("UPDATE consult SET fire_state='ready' WHERE consult_id=?1", [id]).unwrap();
+    // Another consult's report, settled later than the refusal below.
+    conn.execute(
+        "INSERT INTO llm_attempt
+         (attempt_id,consult_id,consult_kind,phase,round,subject_key,attempt_n,phase_epoch,payload_digest,
+          session_id,send_id,state,next_action_at,created_at,settled_at,registry_context_json)
+         SELECT 'other-attempt',consult_id,consult_kind,'classify',-1,'',1,0,'digest','other-session',
+                'other-send','replied',0,1,?1,'{\"decisionId\":\"other-decision\"}'
+         FROM consult WHERE consult_id='ct_other_report'",
+        [now + 1],
+    )
+    .unwrap();
+    let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+    let first = rt.campaign.prepare_spec_merge_attempt(rt.owned_campaign_ports(), &snapshot).await.unwrap();
+    refuse_chair_send(&rt, &first, now).await;
+    let own = registry_context_of(&first)["decisionId"].as_str().unwrap().to_owned();
+    let reported = || {
+        recorder
+            .outcome_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(decision, _, _)| decision.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reported(), Vec::<String>::new());
+    *recorder.outcome_error.lock().unwrap() = Some("routing module unavailable".into());
+    *recorder.chair_select_result.lock().unwrap() = Some(Err("no admissible route".into()));
+
+    // The second drive finds the seat waiting and asks for nothing.
+    for _ in 0..2 {
+        rt.campaign.drive_consult(rt.owned_campaign_ports(), id).await;
+        assert_eq!(reported(), [own.clone()], "only the seat's own refusal");
+        assert_eq!(chair_select_exclusions(&recorder), [true]);
+    }
+    assert_eq!(chair_merge_attempts(&rt, id).len(), 1);
+    assert!(AskStore::get(rt.store.as_ref(), &spec_merge_exhausted_park_ask_id(id)).unwrap().is_none());
+    assert_eq!(rt.campaign.consult.drive_failure_strikes(id), None);
+
+    clock.store(now + 30_000, Ordering::SeqCst);
+    *recorder.outcome_error.lock().unwrap() = None;
+    *recorder.chair_select_result.lock().unwrap() = Some(chair_reselect_answer(CHAIR_SUBSCRIPTION_ROUTE));
+    assert!(drive_chair_merge(&rt, id).await, "the seat moves once routing knows");
+    assert_eq!(reported(), [own.clone(), own.clone()]);
+    assert_eq!(chair_select_exclusions(&recorder), [true, false], "another login may serve the same route");
+    assert_eq!(chair_merge_attempts(&rt, id).len(), 2);
+
+    assert_eq!(rt.campaign.report_consult_route_outcomes(rt.campaign_ports(), now + 30_000).await, 1);
+    assert_eq!(reported().pop().unwrap(), "other-decision", "the recovery pass delivers the rest");
+}
+
+/// A refusal routing can't take doesn't stop the seat if another route serves the
+/// model. If none does, the seat keeps its refusal after 15 minutes.
+#[tokio::test]
+async fn a_chair_with_an_unreported_refusal_moves_to_another_route_or_gives_up() {
+    use std::sync::atomic::Ordering;
+
+    for other_route in [true, false] {
+        let id = "ct_chair_refusal_other_route";
+        let (mut rt, recorder) = chair_merge_fixture(id, false);
+        let (now, clock) = crate::runtime_tests::consult_worktree::consult::pause_consult_routing_clock(&mut rt);
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        let first = rt.campaign.prepare_spec_merge_attempt(rt.owned_campaign_ports(), &snapshot).await.unwrap();
+        refuse_chair_send(&rt, &first, now).await;
+        *recorder.outcome_error.lock().unwrap() = Some("routing module unavailable".into());
+        *recorder.chair_select_result.lock().unwrap() = Some(if other_route {
+            chair_reselect_answer(CHAIR_SUBSCRIPTION_ROUTE)
+        } else {
+            Err("no admissible route".into())
+        });
+        if !other_route {
+            let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+            let held = rt
+                .campaign
+                .spec_runtime_spec_drive_merge_seam(rt.owned_campaign_ports(), &snapshot)
+                .await
+                .unwrap_err();
+            assert_eq!(held.code, "chair_refusal_unreported");
+            clock.store(now + 15 * 60_000, Ordering::SeqCst);
+        }
+
+        assert_eq!(drive_chair_merge(&rt, id).await, other_route);
+
+        assert!(chair_select_exclusions(&recorder).into_iter().all(|excluded| excluded));
+        assert_eq!(chair_merge_attempts(&rt, id).len(), if other_route { 2 } else { 1 });
+        let parked = AskStore::get(rt.store.as_ref(), &spec_merge_exhausted_park_ask_id(id)).unwrap();
+        assert_eq!(parked.is_some(), !other_route);
+    }
+}
+
+/// A runner that reports its own account refusals has told routing why the login
+/// failed, so routing may answer with another login on the same route.
+#[tokio::test]
+async fn a_chair_whose_runner_reports_refusals_keeps_its_route_open() {
+    let id = "ct_chair_refusal_runner_reports";
+    let (rt, recorder) = chair_merge_fixture(id, false);
+    let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+    let first = rt.campaign.prepare_spec_merge_attempt(rt.owned_campaign_ports(), &snapshot).await.unwrap();
+    let now = now_ms();
+    refuse_chair_send(&rt, &first, now).await;
+    let decision = registry_context_of(&first)["decisionId"].as_str().unwrap().to_owned();
+    rt.store.routing_report_register_decision(&decision, None, now).unwrap();
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE llm_attempt SET registry_context_json=json_set(registry_context_json,'$.brocaSend',json(?2)) WHERE attempt_id=?1",
+            rusqlite::params![
+                first.attempt_id,
+                json!({"sendId": first.send_id, "admissionHolder": {"reportsAdmissions": true}}).to_string()
+            ],
+        )
+        .unwrap();
+    *recorder.chair_select_result.lock().unwrap() = Some(chair_reselect_answer(CHAIR_SUBSCRIPTION_ROUTE));
+
+    assert!(drive_chair_merge(&rt, id).await);
+
+    assert_eq!(chair_select_exclusions(&recorder), [false]);
+    assert!(recorder.outcome_calls.lock().unwrap().is_empty(), "the report waits in the outbox");
 }

@@ -65,7 +65,7 @@ async fn quiet_consult_owner_reuses_the_empty_late_verdict_page() {
     );
     assert_eq!(
         rt.campaign
-            .consult_owner_next_action_at(rt.campaign_ports())
+            .consult_owner_next_action_after(rt.campaign_ports(), now_ms())
             .unwrap(),
         None
     );

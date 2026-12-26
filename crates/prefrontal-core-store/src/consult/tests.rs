@@ -244,10 +244,8 @@ fn consult_routing_hold_updates_its_clock_but_identical_repeats_are_read_only() 
 }
 
 #[test]
-fn raw_attempt_minimum_and_post_pass_clock_keep_distinct_boundaries() {
-    use prefrontal_core::consult::store::ConsultStore;
-
-    let db = TestDb::new("consult-raw-and-future-clocks");
+fn next_action_clock_skips_what_is_already_due() {
+    let db = TestDb::new("consult-next-action-clock");
     let store = db.open();
     create(&store, "ct-clocks", 1);
     store
@@ -269,17 +267,9 @@ fn raw_attempt_minimum_and_post_pass_clock_keep_distinct_boundaries() {
         .defer_consult_routing("ct-clocks", Some("{}"), Some(90_002))
         .unwrap();
 
-    assert_eq!(
-        store.earliest_live_llm_attempt_action_at().unwrap(),
-        Some(700)
-    );
     assert_eq!(store.consult_next_action_at(699).unwrap(), Some(700));
     assert_eq!(store.consult_next_action_at(700).unwrap(), Some(90_002));
     assert_eq!(store.consult_next_action_at(90_002).unwrap(), None);
-    assert_eq!(
-        store.earliest_live_llm_attempt_action_at().unwrap(),
-        Some(700)
-    );
 }
 
 mod recovery_page_tests;
@@ -581,6 +571,13 @@ fn route_outcome_queue_keeps_the_same_filters_order_and_receipt_semantics() {
     assert_eq!(rows[0].decision_id, "decision-b");
     assert_eq!(rows[0].seat_variant.as_deref(), Some("seat-b"));
     assert_eq!(rows[1].route_key.as_deref(), Some("route-a"));
+    assert_eq!(
+        store.unreported_route_outcome("b").unwrap().as_ref(),
+        Some(&rows[0])
+    );
+    for id in ["corrupt", "missing", "reported", "active", "superseded"] {
+        assert_eq!(store.unreported_route_outcome(id).unwrap(), None, "{id}");
+    }
     assert!(store.mark_route_outcome_reported("b", 100).unwrap());
     assert!(!store.mark_route_outcome_reported("b", 101).unwrap());
     assert_eq!(store.list_unreported_route_outcomes().unwrap().len(), 1);
@@ -1624,10 +1621,7 @@ fn routing_wait_clocks_and_refusal_evidence_reopen_without_changing_send_identit
     assert_eq!(recovered.error_json.as_deref(), Some(evidence));
     assert_eq!(recovered.send_id, frozen.send_id);
     assert_eq!(recovered.send_payload_json, frozen.send_payload_json);
-    assert_eq!(
-        store.earliest_live_llm_attempt_action_at().unwrap(),
-        Some(90_002)
-    );
+    assert_eq!(store.consult_next_action_at(2).unwrap(), Some(90_002));
     assert_eq!(
         store
             .consult_routing_wait("ct-routing-wait")
@@ -2930,11 +2924,9 @@ fn phase_advance_retires_only_open_earlier_epoch_attempts() {
 }
 
 #[test]
-fn recovery_page_surfaces_due_attempts_past_the_consult_rotation() {
-    // The recovery consult page rotates by cursor, so a consult outside the
-    // current page waits for the rotation. The due lane must list prepared/
-    // sent attempts past next_action_at across EVERY live consult so one
-    // recovery tick can claim them regardless of rotation position.
+fn recovery_cycle_surfaces_due_attempts_past_the_first_page() {
+    // One recovery pass reads every live consult in pages of eight. A due
+    // attempt must be found on whichever page its consult lands.
     let db = TestDb::new("due-lane");
     let store = db.open();
     // Ten plain live consults; an 8-row consult page cannot cover them all.
@@ -2967,16 +2959,23 @@ fn recovery_page_surfaces_due_attempts_past_the_consult_rotation() {
     future_input.next_action_at = 500;
     store.prepare_llm_attempt(&future_input, 30).unwrap();
 
-    let page = store.list_recovery_page_after(100, 8, None).unwrap();
-    // The target consult sits past one 8-row page, yet its due attempt is listed.
-    assert!(!page
-        .consults
-        .iter()
-        .any(|consult| consult.consult_id == "ct-due-target"));
-    assert_eq!(page.due_attempts.len(), 1);
-    assert_eq!(page.due_attempts[0].attempt_id, "due-lane-a1");
+    let due_by_page = |now| {
+        let ids = store.consult_recovery_cycle_ids().unwrap();
+        ids.chunks(8)
+            .map(|page_ids| {
+                store
+                    .consult_recovery_page_for_ids(now, page_ids)
+                    .unwrap()
+                    .due_attempts
+                    .into_iter()
+                    .map(|attempt| attempt.attempt_id)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(due_by_page(100), [vec![], vec!["due-lane-a1".to_owned()]]);
 
-    // Once the consult moves past the attempt's phase epoch, the lane drops
+    // Once the consult moves past the attempt's phase epoch, the page drops
     // it: stale attempts from a prior phase must never be dispatched.
     let target = store.get_consult("ct-due-target").unwrap().unwrap();
     store
@@ -2989,8 +2988,7 @@ fn recovery_page_surfaces_due_attempts_past_the_consult_rotation() {
             120,
         )
         .unwrap();
-    let page = store.list_recovery_page_after(200, 8, None).unwrap();
-    assert!(page.due_attempts.is_empty());
+    assert!(due_by_page(200).iter().all(Vec::is_empty));
 }
 
 #[test]
@@ -3754,7 +3752,9 @@ fn member_ladder_and_dead_are_substrate_true() {
         )
         .unwrap();
     // While the consult is live, the recovery page's canceling lane sees the attempt.
-    let page = store.list_recovery_page(43, 100).unwrap();
+    let page = store
+        .consult_recovery_page_for_ids(43, &["ct-terminal-pager".into()])
+        .unwrap();
     assert!(page
         .canceling_attempts
         .iter()
@@ -3781,7 +3781,7 @@ fn member_ladder_and_dead_are_substrate_true() {
         )
         .unwrap();
     // The terminalization fence settled the canceling attempt in the same
-    // transaction, so the canceling lane never sees it again.
+    // transaction, so no later pass has a cancellation to resolve.
     assert_eq!(
         store
             .get_llm_attempt("terminal-pager-a1")
@@ -3790,11 +3790,6 @@ fn member_ladder_and_dead_are_substrate_true() {
             .state,
         LlmAttemptState::Canceled
     );
-    let page = store.list_recovery_page(44, 100).unwrap();
-    assert!(!page
-        .canceling_attempts
-        .iter()
-        .any(|attempt| attempt.attempt_id == "terminal-pager-a1"));
 }
 
 fn serialized_unit(

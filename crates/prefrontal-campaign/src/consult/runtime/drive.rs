@@ -588,6 +588,13 @@ impl CampaignService {
                         if error.code == prefrontal_base::routing_wait::CITATIONS_UNCHECKED {
                             break 'drive false;
                         }
+                        if error.code == chair_credit::CHAIR_REFUSAL_UNREPORTED {
+                            // Routing answered the select, so an earlier wait for it is over.
+                            if routing_wait_stored {
+                                let _ = ports.store().defer_consult_routing(consult_id, None, None);
+                            }
+                            break 'drive false;
+                        }
                         let error = match self
                             .defer_spec_refire_owner_answer(ports.clone(), &snapshot, &error, now)
                             .await

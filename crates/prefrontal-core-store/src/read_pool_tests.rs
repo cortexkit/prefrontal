@@ -672,8 +672,10 @@ fn hot_reads_return_committed_results_before_the_writer_is_released() {
                     store.list_late_verdict_recovery_candidates(1, 8);
                     store.list_unreported_route_outcomes();
                     store.list_due_attempts("missing", 1, 8);
-                    store.list_recovery_page_after(1, 8, None);
-                    store.earliest_live_llm_attempt_action_at()
+                    store.consult_recovery_cycle_ids();
+                    store.consult_recovery_page_inputs_for_ids(1, &["missing".into()]);
+                    store.consult_next_action_at(1);
+                    store.count_live_campaigns()
                 }
                 let profiles = store.user_profile_contexts().map_err(|e| e.to_string())?;
                 assert!(profiles.contains(&("hot-read".into(), Some(serde_json::json!("before")))));
