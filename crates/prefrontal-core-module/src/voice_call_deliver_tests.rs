@@ -220,6 +220,45 @@ async fn the_samples_are_the_operations_answers() {
 }
 
 #[tokio::test]
+async fn recorded_calls_are_accepted_once() {
+    let request = |bytes: &str| {
+        let recorded: Value = serde_json::from_str(bytes).unwrap();
+        assert_eq!(recorded["method"], OP);
+        recorded["params"].clone()
+    };
+    macro_rules! recorded {
+        ($name:literal) => {
+            request(include_str!(concat!(
+                "../../../test-vectors/colliculus-voice-call-v1/",
+                $name,
+                ".json"
+            )))
+        };
+    }
+    for (sent, again) in [
+        (recorded!("with-card"), recorded!("repeated")),
+        (recorded!("without-card"), recorded!("without-card")),
+    ] {
+        let mut calls = Calls::new().await;
+        let agent = sent["agent_id"].as_str().unwrap();
+        calls
+            .rig
+            .store()
+            .register_inbox_test_head(agent, "opencode", "ses_recorded_call")
+            .unwrap();
+        let call = sent["call_id"].as_str().unwrap();
+        calls.lease(agent, "colliculus", "voice_front", call, Some(1));
+        for (params, duplicate) in [(&sent, false), (&again, true)] {
+            assert_eq!(
+                calls.deliver("colliculus", params).await.unwrap(),
+                json!({"accepted": true, "duplicate": duplicate})
+            );
+        }
+        assert_eq!(calls.waiting(agent).len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn only_the_module_that_held_the_calls_lease_may_hand_it_over() {
     let mut calls = Calls::new().await;
     let store = calls.rig.store();
