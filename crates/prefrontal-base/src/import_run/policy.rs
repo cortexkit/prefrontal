@@ -1,6 +1,6 @@
 use prefrontal_core_store::import_run::{
     ImportAdvance, ImportFailure, ImportRefusal, ImportRowState, ImportRun, ImportRunState,
-    ImportStep,
+    ImportStep, WAITED_CHAT_TAKEN_OVER,
 };
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde_json::json;
@@ -61,6 +61,7 @@ pub(super) fn disposition(call: Option<&str>, code: &str) -> Disposition {
             | "session_conflict"
             | "runner_head_binding_changed"
             | super::identity::SUPERVISOR_GONE
+            | WAITED_CHAT_TAKEN_OVER
             | "adopt_pending"
     ) || (is(FirstView) && code == "checkpoint_mismatch")
         || (is(ListSources) && code == "source_ambiguous")

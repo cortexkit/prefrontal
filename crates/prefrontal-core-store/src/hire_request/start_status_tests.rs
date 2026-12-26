@@ -45,6 +45,18 @@ fn sql(store: &AlfonsoCoreStore, sql: &str) {
 
 /// A hire of [`AGENT`] that failed at `step`.
 fn failed(store: &AlfonsoCoreStore, key: &str, package: &str, step: HireStep, code: &str, at: i64) {
+    let params = json!({"name":"A","persona":{"package":package}});
+    failed_with(store, key, params, step, code, at);
+}
+
+fn failed_with(
+    store: &AlfonsoCoreStore,
+    key: &str,
+    params: Value,
+    step: HireStep,
+    code: &str,
+    at: i64,
+) {
     let launch = HireLaunch {
         runner_module: "broca".into(),
         harness: "broca".into(),
@@ -54,7 +66,7 @@ fn failed(store: &AlfonsoCoreStore, key: &str, package: &str, step: HireStep, co
     store
         .register_hire_request(
             key,
-            &json!({"name":"A","persona":{"package":package}}),
+            &params,
             &HirePlacement::WorkspaceHead("workspace-a".into()),
             Ok(&launch),
             at,
@@ -172,6 +184,31 @@ fn a_direct_hire_is_retried_only_when_a_loop_goes_on_with_it() {
         "INSERT INTO catalog_cutover_pending_local_hire VALUES('hire')",
     );
     assert_eq!(status(&local), failure("start_failed", true));
+}
+
+#[test]
+fn catalog_recovery_takes_a_hire_by_an_installed_personas_name_unless_an_approval_owns_it() {
+    let recovered = |key: &str, params: Value| {
+        let store = store();
+        failed_with(&store, key, params, HireStep::D, "start_failed", 1);
+        let pending = store.pending_catalog_hires().unwrap();
+        assert_eq!(status(&store), failure("start_failed", !pending.is_empty()));
+        !pending.is_empty()
+    };
+    for persona in [json!("swe-head"), json!(CATALOG), Value::Null] {
+        assert!(recovered("hire", json!({"name":"A","persona":persona})));
+        assert!(!recovered(
+            "hire-ask:ask-1",
+            json!({"name":"A","persona":persona})
+        ));
+        assert!(!recovered(
+            "hire",
+            json!({"name":"A","persona":persona,"proposal":"ask-1"})
+        ));
+    }
+    assert!(recovered("hire", json!({"name":"A"})));
+    let composed = json!({"name":"A","persona":{"compose":{"name":"local:triage"}}});
+    assert!(!recovered("hire", composed));
 }
 
 #[test]
@@ -299,7 +336,7 @@ fn the_first_kind_that_knows_an_agent_decides_for_it() {
             &format!(
                 "INSERT INTO hire_requests(request_key,params_json,placement,project_id,agent_id,state,
                      last_completed_step,reply_json,created_at_ms,updated_at_ms)
-                 VALUES('hire-{agent}','{{}}','hiree','{agent}','{agent}','failed','d',
+                 VALUES('hire-{agent}','{{\"persona\":{{\"package\":\"{LOCAL}\"}}}}','hiree','{agent}','{agent}','failed','d',
                      '{reply}',1,1);
                  INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,module_hold)
                  VALUES('{agent}',1,1,'{{\"module\":\"{agent}\"}}');"

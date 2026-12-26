@@ -205,6 +205,7 @@ impl AlfonsoCoreStore {
             .transpose()
             .map_err(|e| CoreStoreError::new(e.to_string()))?;
         let mut inbox_changed = false;
+        let mut released = Vec::new();
         let result = self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             let Some(stored) = load_row(&tx, &current.import_id, &current.row_id)? else {
@@ -230,9 +231,10 @@ impl AlfonsoCoreStore {
                     return Ok(ImportAdvance::Refused(refusal));
                 }
                 if let Some(chat) = current.chat.as_ref().filter(|_| current.is_initial_preflight()) {
-                    if let Some(refusal) = start::chat_claim(&tx, chat, Some(&current.import_id))? {
+                    if let Some(refusal) = start::chat_claim(&tx, chat, Some(&current.import_id), &[])? {
                         return Ok(ImportAdvance::Refused(refusal));
                     }
+                    released = start::release_waiting(&tx, &current.import_id, &[chat])?;
                 }
             } else if state != ImportRunState::Running || matches!(current.state, ImportRowState::Failed | ImportRowState::Done) {
                 return Ok(ImportAdvance::Stale);
@@ -308,6 +310,9 @@ impl AlfonsoCoreStore {
             }
             Ok(ImportAdvance::Applied)
         })?;
+        if matches!(result, ImportAdvance::Applied) {
+            self.publish_released(&released);
+        }
         if inbox_changed && matches!(result, ImportAdvance::Applied) {
             self.background_pass_changed(crate::background_pass::PassOwner::Inbox)?;
         }

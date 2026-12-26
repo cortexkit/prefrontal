@@ -578,3 +578,61 @@ async fn discard_owned_preparation_preserves_the_original_install_even_past_expi
     let installs = keys(&f, OwnerCall::Install);
     assert_eq!(installs.last().unwrap(), &(installs[0].0.clone(), true));
 }
+
+#[tokio::test]
+async fn a_hire_whose_head_another_import_took_over_cant_be_retried_but_imported_again() {
+    let f = Fixture::new(
+        |req| {
+            (req.call == OwnerCall::Check)
+                .then(|| stop("unsupported", Value::Null))
+                .flatten()
+        },
+        None,
+    );
+    let project = f.project(0, "opencode2", true);
+    f.start(vec![project.clone()]);
+    f.driver().run(RUN).await.unwrap();
+    let run = f.run();
+    assert_eq!(run.state, ImportRunState::Stopped);
+    assert_eq!(find_row(&run, "hire0").waiting_on.as_deref(), Some("head0"));
+
+    let now = f.clock.now_ms();
+    let start = |id: &str, project: FrozenProject| {
+        f.store
+            .start_import_run(&NewImportRun {
+                import_id: id.into(),
+                request_key: format!("start:{id}"),
+                body_digest: "digest".into(),
+                projects: vec![project],
+                started_at_ms: now,
+            })
+            .unwrap()
+    };
+    let mut head_again = project.clone();
+    head_again.hires.clear();
+    start("head-again", head_again).unwrap();
+    // End the second import, however it goes. While one runs, every retry is refused
+    // for that reason alone, which would hide the refusal under test.
+    let again = f.store.import_run("head-again").unwrap().unwrap();
+    let knowledge = find_row(&again, "project0");
+    let mut failed = knowledge.clone();
+    failed.state = ImportRowState::Failed;
+    failed.failure = Some(policy::failure(
+        knowledge,
+        None,
+        "not_found".into(),
+        Value::Null,
+        policy::Disposition::Final,
+        false,
+    ));
+    f.store.advance_import_row(knowledge, &failed, now).unwrap();
+    let again = f.store.import_run("head-again").unwrap().unwrap();
+    assert!(f.store.finish_import_run(&again, "ended", now).unwrap());
+
+    let refused = retry_row(&f.store, RUN, "hire0", None, None, now).unwrap();
+    assert_eq!(refused.unwrap_err().code, "row_not_retryable");
+    let mut hire_again = project;
+    hire_again.project_id = "project-1".into();
+    hire_again.head = hire_again.hires.pop();
+    start("hire-again", hire_again).unwrap();
+}

@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use prefrontal_core::rooms::types::RoomIdentity;
 use prefrontal_core_module::agent_identity_consumer::{IdentityBinding, IdentityPull, PullError};
-use prefrontal_core_module::agent_identity_relay::{IdentityRelay, RelayFailure};
+use prefrontal_core_module::agent_identity_relay::{
+    remove_adopted_zero_import_file, IdentityRelay, RelayFailure,
+};
 use prefrontal_core_module::agent_registry_ops as ops;
 use prefrontal_core_module::manager_runtime::{
     finish_agent_identity_zero_import, run_agent_identity_zero_import, ManagerRuntime,
@@ -232,6 +234,7 @@ fn fresh_store_auto_adopts_verified_entorhinal_once_and_bootstraps_feed() {
         let adopted = s.agent_identity_adoption().unwrap().unwrap();
         assert_eq!((adopted.incarnation.as_str(), adopted.generation), (INC, 7));
         assert!(s.agent_identity_import_enrollment().unwrap().is_none());
+        remove_adopted_zero_import_file(&s).await;
         assert!(!r.dir.path().join("agent-registry-zero-import.sqlite").exists());
 
         let manager = r.manager(s.clone());
@@ -333,11 +336,56 @@ async fn auto_adopt_snapshot_failure_survives_restart_without_consuming_adoption
     assert_eq!(link.calls.lock().unwrap()[2].1["request_key"], key);
     assert_eq!(s.agent_identity_adoption().unwrap().unwrap().generation, 0);
     assert!(s.agent_identity_import_enrollment().unwrap().is_none());
+    remove_adopted_zero_import_file(&s).await;
     assert!(!r
         .dir
         .path()
         .join("agent-registry-zero-import.sqlite")
         .exists());
+}
+
+/// A program can hold the used import file for as long as it likes. The identities
+/// have arrived by then, so only the file's own removal waits for it.
+#[tokio::test(start_paused = true)]
+async fn an_import_file_that_cant_be_removed_doesnt_hold_up_the_identities() {
+    let r = Rig::new();
+    let s = Arc::new(r.cut());
+    let link = Script::new(vec![
+        Err(RelayFailure::VerifiedEntorhinalRefusal(ErrorBody::new(
+            "import_already_done",
+            "cut",
+        ))),
+        Ok(json!(snapshot("agent_00000001", 7, INC))),
+    ]);
+    run_agent_identity_zero_import(&s, &link).await.unwrap();
+    // A folder in its place can't be removed as a file on any system.
+    let path = r.dir.path().join("agent-registry-zero-import.sqlite");
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(s.cleanup_adopted_agent_identity_zero_import().is_err());
+
+    // The next start goes on to the identities.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        finish_agent_identity_zero_import(&s, &link),
+    )
+    .await
+    .expect("the import is done");
+    let manager = r.manager(s.clone());
+    manager.activate_agent_identity_replica().unwrap();
+    assert_eq!(
+        s.agent_identity_cutover_state().unwrap(),
+        Some(CutoverState::Active)
+    );
+
+    let mut removal = Box::pin(remove_adopted_zero_import_file(&s));
+    tokio::time::timeout(std::time::Duration::from_secs(60), &mut removal)
+        .await
+        .expect_err("the file is still held");
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, b"used").unwrap();
+    removal.await;
+    assert!(!path.exists());
 }
 
 /// Entorhinal answers before its own store is open. The import has to go on in

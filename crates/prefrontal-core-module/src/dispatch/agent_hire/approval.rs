@@ -295,7 +295,13 @@ async fn recover_catalog_hires<Fut: Future<Output = HireReply>>(
         if let CatalogHireRetry::Waiting(deadline) = retry {
             if deadline.at <= now() {
                 let reply = resume(request, decision.clone()).await;
-                *retry = if reply.is_retryable() {
+                // Right after a start the installed personas may not be read yet. A
+                // hire that names one by a string is refused until they are.
+                let persona_not_read = matches!(
+                    &reply,
+                    HireReply::Refused { code, .. } if code == "persona_not_ready"
+                );
+                *retry = if reply.is_retryable() || persona_not_read {
                     CatalogHireRetry::Waiting(deadline.after_failure(now()))
                 } else {
                     CatalogHireRetry::Finished(reply)

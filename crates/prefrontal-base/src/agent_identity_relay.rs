@@ -1010,10 +1010,24 @@ async fn auto_adopt_zero_import(
         "[agent-identity] never_served_auto_adopt incarnation={} generation={} responder_verification=deployment_requirement(entorhinal.reserved=true)",
         snapshot.incarnation, snapshot.generation
     );
-    store
-        .cleanup_adopted_agent_identity_zero_import()
-        .map_err(storage)?;
     Ok(json!({"incarnation":snapshot.incarnation,"generation":snapshot.generation}))
+}
+
+/// Remove the import file that an adopted snapshot made useless, also one that an
+/// earlier process left. Returns once it is gone. Another program can hold the file
+/// for as long as it likes, so nothing that the identities need may wait for this.
+pub async fn remove_adopted_zero_import_file(store: &AlfonsoCoreStore) {
+    let mut pause = Duration::from_secs(1);
+    let mut said = String::new();
+    while let Err(error) = store.cleanup_adopted_agent_identity_zero_import() {
+        let reason = error.to_string();
+        if reason != said {
+            eprintln!("[agent-identity] could not remove the used import file: {reason}; retrying");
+            said = reason;
+        }
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(Duration::from_secs(5 * 60));
+    }
 }
 
 pub async fn resume(

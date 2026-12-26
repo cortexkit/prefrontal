@@ -273,10 +273,17 @@ pub struct HireRequest {
     pub deferred_start_failed: bool,
 }
 
+/// The unfinished hires that `recover_catalog_hires` goes on with. A hire can name its
+/// installed persona by a string, or not at all for the default. An approval may own
+/// such a hire, by its `hire-ask:` key or by the `proposal` that the person edited. The
+/// approval runner then retries it on its own schedule, so it isn't one of these.
 pub(crate) const CATALOG_HIRE_RECOVERY_PENDING: &str = "h.state IN ('pending','failed')
     AND NOT EXISTS (SELECT 1 FROM catalog_hire_deferred_start s WHERE s.request_key=h.request_key AND s.state='failed')
     AND ((json_type(h.params_json,'$.persona.package')='text'
     AND json_extract(h.params_json,'$.persona.package') NOT LIKE 'local:%')
+    OR (coalesce(json_type(h.params_json,'$.persona'),'null') IN ('text','null')
+        AND h.request_key NOT GLOB 'hire-ask:*'
+        AND json_type(h.params_json,'$.proposal') IS NOT 'text')
     OR EXISTS (SELECT 1 FROM catalog_cutover_pending_local_hire l WHERE l.request_key=h.request_key))";
 
 impl HireRequest {

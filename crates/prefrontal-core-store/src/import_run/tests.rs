@@ -1,3 +1,7 @@
+use std::future::Future;
+use std::pin::pin;
+use std::task::{Context, Poll, Waker};
+
 use serde_json::json;
 
 use super::*;
@@ -294,6 +298,96 @@ fn stopped_preparation_releases_the_chat_but_cannot_retry_after_it_is_imported()
     };
     assert_eq!(error.code, "chat_already_imported");
     assert_eq!(error.detail["agentId"], "agent-made");
+}
+
+/// A first import whose head couldn't be prepared, so that a hire waits for it.
+fn import_with_a_hire_waiting_on_an_unprepared_head(s: &AlfonsoCoreStore) {
+    let mut first = request("first", "project-1", "old-head");
+    first.projects[0].hires.push(pick("hire", "old-hire"));
+    s.start_import_run(&first).unwrap().unwrap();
+    update(s, "first", "knowledge", |r| r.state = ImportRowState::Done);
+    update(s, "first", "hire", |r| r.waiting_on = Some("head".into()));
+    update(s, "first", "head", |r| {
+        r.step = ImportStep::Prepare;
+        fail(r, true);
+    });
+    finish(s, "first");
+}
+
+#[test]
+fn taking_over_a_failed_head_frees_the_chat_that_waits_for_it() {
+    let s = store();
+    import_with_a_hire_waiting_on_an_unprepared_head(&s);
+    let hire = request("third", "project-2", "old-hire");
+    assert_eq!(
+        s.start_import_run(&hire).unwrap().unwrap_err().code,
+        "chat_already_imported",
+        "a retry of its head still brings it over"
+    );
+    let (_, mut watch) = s.watch_import_run("first").unwrap().unwrap();
+
+    let second = request("second", "project-1", "old-head");
+    assert_eq!(s.start_import_run(&second).unwrap(), Ok("second".into()));
+    let released = row(&s, "first", "hire");
+    assert_eq!(released.state, ImportRowState::Failed);
+    let failure = released.failure.as_ref().unwrap();
+    assert_eq!(failure.code, WAITED_CHAT_TAKEN_OVER);
+    assert!(!failure.retryable);
+    let mut context = Context::from_waker(Waker::noop());
+    let Poll::Ready(Some(shown)) = pin!(watch.recv()).poll(&mut context) else {
+        panic!("a watch of the old import hears of the released row");
+    };
+    let ImportChange::Row(shown) = shown.as_ref() else {
+        panic!("only a row changed");
+    };
+    assert_eq!(*shown, ImportRowSnapshot::from(&released));
+
+    update(&s, "second", "knowledge", |r| {
+        r.state = ImportRowState::Done
+    });
+    update(&s, "second", "head", |r| {
+        created(r, "agent-head");
+        r.state = ImportRowState::Done;
+    });
+    finish(&s, "second");
+    assert_eq!(s.start_import_run(&hire).unwrap(), Ok("third".into()));
+}
+
+#[test]
+fn one_new_import_takes_over_a_failed_head_together_with_its_waiting_chat() {
+    let s = store();
+    import_with_a_hire_waiting_on_an_unprepared_head(&s);
+    let mut again = request("second", "project-1", "old-head");
+    again.projects[0].hires.push(pick("hire", "old-hire"));
+    let project = &again.projects[0];
+    assert_eq!(
+        s.preflight_import_start(
+            &again.request_key,
+            &again.body_digest,
+            &["project-1"],
+            &[&project.head.as_ref().unwrap().chat, &project.hires[0].chat],
+        )
+        .unwrap(),
+        Ok(None)
+    );
+    assert_eq!(s.start_import_run(&again).unwrap(), Ok("second".into()));
+    assert_eq!(row(&s, "first", "hire").state, ImportRowState::Failed);
+    assert_eq!(row(&s, "second", "hire").state, ImportRowState::Waiting);
+
+    // The new import's head fails, too, and the old one is retried. The new
+    // import's hire is then the one that nothing would ever run.
+    update(&s, "second", "knowledge", |r| {
+        r.state = ImportRowState::Done
+    });
+    update(&s, "second", "hire", |r| r.waiting_on = Some("head".into()));
+    update(&s, "second", "head", |r| fail(r, true));
+    finish(&s, "second");
+    update(&s, "first", "head", |r| {
+        r.state = ImportRowState::Pending;
+        r.failure = None;
+    });
+    assert_eq!(row(&s, "second", "hire").state, ImportRowState::Failed);
+    assert_eq!(row(&s, "first", "hire").state, ImportRowState::Failed);
 }
 
 #[test]

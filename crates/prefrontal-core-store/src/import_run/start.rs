@@ -3,6 +3,9 @@ use serde_json::json;
 
 use super::*;
 
+/// The failure of a chat that waited for one which another import now brings over.
+pub const WAITED_CHAT_TAKEN_OVER: &str = "waited_chat_taken_over";
+
 fn check_start(
     c: &Connection,
     request_key: &str,
@@ -31,7 +34,7 @@ fn check_start(
         return Ok(Err(refusal));
     }
     for project_id in head_projects {
-        if let Some((import_id, row_id, _)) = claim(c, Claim::Head(project_id), None)? {
+        if let Some((import_id, row_id, _)) = claim(c, Claim::Head(project_id), None, chats)? {
             return Ok(Err(ImportRefusal {
                 code: "project_head_pending",
                 detail: json!({
@@ -41,7 +44,7 @@ fn check_start(
         }
     }
     for chat in chats {
-        if let Some(refusal) = chat_claim(c, chat, None)? {
+        if let Some(refusal) = chat_claim(c, chat, None, chats)? {
             return Ok(Err(refusal));
         }
     }
@@ -89,17 +92,21 @@ pub(super) fn chat_claim(
     c: &Connection,
     chat: &ImportChat,
     except: Option<&str>,
+    taking_over: &[&ImportChat],
 ) -> rusqlite::Result<Option<ImportRefusal>> {
-    Ok(claim(c, Claim::Chat(chat), except)?.map(|(import_id, row_id, agent_id)| ImportRefusal {
+    Ok(claim(c, Claim::Chat(chat), except, taking_over)?.map(|(import_id, row_id, agent_id)| ImportRefusal {
         code: "chat_already_imported",
         detail: json!({"chat": chat, "agentId": agent_id, "importId": import_id, "rowId": row_id}),
     }))
 }
 
+/// Who holds a project's head or a chat. The caller brings `taking_over` over, so rows
+/// that wait for a failed one of those don't count: `release_waiting` ends them.
 fn claim(
     c: &Connection,
     claim: Claim<'_>,
     except: Option<&str>,
+    taking_over: &[&ImportChat],
 ) -> rusqlite::Result<Option<ClaimHolder>> {
     let (pick, first, second) = match claim {
         Claim::Head(project_id) => (
@@ -115,7 +122,8 @@ fn claim(
     };
     // A created chat wins over dependency release. An unsuccessful check of
     // an uncreated chat also leaves it available to import in a new run.
-    // Other rows are held unless a final failure in their chain stops them.
+    // Other rows are held unless a final failure in their chain stops them, or
+    // the caller takes over the failed chat that they wait for.
     c.query_row(
         &format!(
             "SELECT r.import_id, r.row_id, r.agent_id FROM import_run_row r WHERE {pick}
@@ -130,14 +138,61 @@ fn claim(
             )
             SELECT 1 FROM wait_chain c JOIN import_run_row w
               ON w.import_id=r.import_id AND w.row_id=c.row_id
-             WHERE w.state='failed' AND json_extract(w.failure_json,'$.retryable')=0
+             WHERE w.state='failed' AND (json_extract(w.failure_json,'$.retryable')=0
+               OR (w.agent_id IS NULL AND w.step IN ('check','prepare') AND EXISTS (
+                 SELECT 1 FROM json_each(?4) t
+                  WHERE json_extract(t.value,'$.harness')=w.chat_harness
+                    AND json_extract(t.value,'$.session')=w.chat_session)))
           ))
           ORDER BY r.import_id, r.ordinal LIMIT 1"
         ),
-        params![first, second, except],
+        params![first, second, except, encode_json(&taking_over)?],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )
     .optional()
+}
+
+/// End the rows of other imports that wait for one of `chats`, which `import_id`
+/// takes over after its failed preparation there. They could run only after a retry
+/// of that failed chat, which is refused while `import_id` has it. They fail for
+/// good, so their own chats are free for a new import, and no retry of the old one
+/// creates them a second time.
+pub(super) fn release_waiting(
+    c: &Connection,
+    import_id: &str,
+    chats: &[&ImportChat],
+) -> rusqlite::Result<Vec<ImportRow>> {
+    let failure = ImportFailure {
+        code: WAITED_CHAT_TAKEN_OVER.into(),
+        // TODO(ALF): this chat waited for another one, which another import brings
+        // over now; nothing was created for this chat, and it can be imported again.
+        message: "This chat was waiting for another chat, which another import brings over now. Nothing was created for this chat. Import it again.".into(),
+        detail: json!({"importId": import_id}),
+        retryable: false,
+        failed_call: None,
+        retry_keeps_attempt: false,
+    };
+    c.prepare(
+        "UPDATE import_run_row SET state='failed', waiting_on=NULL, failure_json=?3, revision=revision+1
+         WHERE state='waiting' AND (import_id, row_id) IN (
+            WITH RECURSIVE released(import_id, row_id) AS (
+                SELECT r.import_id, r.row_id FROM json_each(?2) t JOIN import_run_row r
+                  ON r.chat_harness=json_extract(t.value,'$.harness')
+                 AND r.chat_session=json_extract(t.value,'$.session')
+                 WHERE r.import_id<>?1 AND r.agent_id IS NULL AND r.state='failed'
+                   AND r.step IN ('check','prepare')
+                UNION
+                SELECT w.import_id, w.row_id FROM released d JOIN import_run_row w
+                  ON w.import_id=d.import_id AND w.waiting_on=d.row_id WHERE w.state='waiting'
+            )
+            SELECT import_id, row_id FROM released
+         ) RETURNING *",
+    )?
+    .query_map(
+        params![import_id, encode_json(&chats)?, encode_json(&failure)?],
+        read_row,
+    )?
+    .collect()
 }
 
 impl AlfonsoCoreStore {
@@ -184,7 +239,8 @@ impl AlfonsoCoreStore {
             .map(|pick| &pick.chat)
             .collect::<Vec<_>>();
         let frozen = encode_json(&run.projects).map_err(|e| CoreStoreError::new(e.to_string()))?;
-        self.with_conn(|c| {
+        let mut released = Vec::new();
+        let started = self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             match check_start(&tx, &run.request_key, &run.body_digest, &head_projects, &chats)? {
                 Ok(Some(id)) => return Ok(Ok(id)),
@@ -194,6 +250,7 @@ impl AlfonsoCoreStore {
             tx.execute("INSERT INTO import_run (import_id, request_key, body_digest, frozen_projects_json, state, started_at_ms)
                 VALUES (?1, ?2, ?3, ?4, 'running', ?5)",
                 params![run.import_id, run.request_key, run.body_digest, frozen, run.started_at_ms])?;
+            released = release_waiting(&tx, &run.import_id, &chats)?;
             let mut ordinal = 0i64;
             for project in &run.projects {
                 tx.execute("INSERT INTO import_run_row (import_id, ordinal, row_id, project_id, step, state)
@@ -223,6 +280,15 @@ impl AlfonsoCoreStore {
             }
             tx.commit_at(run.started_at_ms)?;
             Ok(Ok(run.import_id.clone()))
-        })
+        })?;
+        self.publish_released(&released);
+        Ok(started)
+    }
+
+    pub(super) fn publish_released(&self, released: &[ImportRow]) {
+        for row in released {
+            self.import_feed
+                .publish(&row.import_id, ImportChange::Row(row.into()));
+        }
     }
 }

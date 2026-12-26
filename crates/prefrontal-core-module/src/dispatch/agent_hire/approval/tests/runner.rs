@@ -711,6 +711,82 @@ async fn edited_catalog_hire_recovers_under_the_app_key_and_finishes_its_decisio
     assert_edited_outcome(store, &ask, "started");
 }
 
+/// The app's own hire names the persona by a string or leaves it out. No approval
+/// stands behind it, so only this recovery sends its first message again.
+#[tokio::test]
+async fn a_direct_hire_by_persona_name_recovers_without_another_call() {
+    let key = "app-hire";
+    for persona in [Some("swe-head"), None] {
+        let (dir, store) = fixture();
+        let mut raw = params();
+        match persona {
+            Some(persona) => raw["persona"] = json!(persona),
+            None => drop(raw.as_object_mut().unwrap().remove("persona")),
+        }
+        raw["request_key"] = json!(key);
+        assert!(matches!(
+            store
+                .register_hire_request(
+                    key,
+                    &raw,
+                    &HirePlacement::Hiree(PROJECT.into()),
+                    Ok(&launch(&dir, &raw)),
+                    AT,
+                )
+                .unwrap(),
+            RegisterHireRequest::Present(_)
+        ));
+        for step in [HireStep::B, HireStep::C, HireStep::D] {
+            store.checkpoint_hire_step(key, step, HIREE, AT).unwrap();
+        }
+        let failure = HireReply::failed(HireStep::E, "note_failed", Some(HIREE.into()));
+        store.record_hire_reply(key, &failure, AT).unwrap();
+
+        let store = &store;
+        let raw = &raw;
+        let mut retries = HashMap::new();
+        let attempts = Cell::new(0);
+        for (time, deadline, count) in [
+            (0, Some(1_000), 0),
+            (1_000, Some(3_000), 1),
+            (3_000, None, 2),
+        ] {
+            let next = recover_catalog_hires(
+                store,
+                &mut retries,
+                || AT + time,
+                |request, decision| {
+                    let attempts = &attempts;
+                    async move {
+                        assert!(decision.is_none());
+                        assert_eq!(&request.params, raw, "the frozen request is resumed");
+                        attempts.set(attempts.get() + 1);
+                        if attempts.get() == 1 {
+                            // The installed personas aren't read yet.
+                            return HireReply::refused("persona_not_ready");
+                        }
+                        for step in [HireStep::E, HireStep::F] {
+                            store
+                                .checkpoint_hire_step(key, step, HIREE, AT + time)
+                                .unwrap();
+                        }
+                        let reply = HireReply::Started {
+                            agent_id: HIREE.into(),
+                        };
+                        store.record_hire_reply(key, &reply, AT + time).unwrap();
+                        reply
+                    }
+                },
+                |_, _| panic!("no approval stands behind this hire"),
+            )
+            .await;
+            assert_eq!(next, deadline.map(|at| AT + at));
+            assert_eq!(attempts.get(), count);
+        }
+        assert!(store.pending_catalog_hires().unwrap().is_empty());
+    }
+}
+
 fn queued_replacement(dir: &ScratchDir, store: &AlfonsoCoreStore) -> AskRequest {
     let mut raw = params();
     raw["persona"] = json!({"package":"@example/persona"});

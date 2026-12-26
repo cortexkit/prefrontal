@@ -10,6 +10,7 @@ mod watch;
 
 pub use checkpoint::ImportCheckpointCache;
 pub use residence::ImportResidenceRepair;
+pub use start::WAITED_CHAT_TAKEN_OVER;
 pub use supervisor::{ImportHeadCreate, HEAD_SLOT_TAKEN};
 pub(crate) use watch::ImportFeed;
 pub use watch::{Brought, ImportChange, ImportRowSnapshot, ImportWatch};

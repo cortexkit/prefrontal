@@ -711,7 +711,10 @@ impl CoreHandler {
                         connection_file,
                         project_root,
                     };
-                pull.run(&connector).await;
+                tokio::join!(
+                    prefrontal_base::agent_identity_relay::remove_adopted_zero_import_file(&store),
+                    pull.run(&connector),
+                );
             };
             tokio::select! { _=closed=>{}, _=startup=>{} }
         });

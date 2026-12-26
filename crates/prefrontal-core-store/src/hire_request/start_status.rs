@@ -84,9 +84,10 @@ fn catalog_hire_recovery_in(
 /// - `resume_deferred_catalog_hires` starts the chats that wait for their
 ///   persona. The caller knows that rule from [`DEFERRED_START_RESUMES`],
 ///   because such a hire isn't recorded as failed while it is tried again.
-/// - `recover_catalog_hires` resumes the hires with a catalog persona.
-/// - The approval runner (`due_hire_decisions`) repeats the approved hires with
-///   any other persona until the approval has an outcome.
+/// - `recover_catalog_hires` resumes the hires that name a catalog package, and the
+///   ones without an approval that name an installed persona or take the default.
+/// - The approval runner (`due_hire_decisions`) repeats every other approved hire
+///   until the approval has an outcome.
 ///
 /// A loop added to them needs its rule here too, or the apps tell the person
 /// to retire an agent that core is still starting.

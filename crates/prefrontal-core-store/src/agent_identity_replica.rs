@@ -1391,7 +1391,7 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Retry cleanup after a crash between the adoption commit and file removal.
+    /// Remove the import file of an adopted snapshot, if there still is one.
     pub fn cleanup_adopted_agent_identity_zero_import(&self) -> Result<(), CoreStoreError> {
         let path: Option<String> = self.with_conn(|c| c.query_row(
             "SELECT snapshot_path FROM agent_identity_import_enrollment

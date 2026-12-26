@@ -43,9 +43,6 @@ pub async fn run_agent_identity_zero_import(
     if !store.is_agent_identity_cut() {
         return Ok(());
     }
-    store
-        .cleanup_adopted_agent_identity_zero_import()
-        .map_err(|e| crate::agent_registry_ops::RegistryOpError::storage(e.to_string()))?;
     let Some(intent) = store
         .prepare_agent_identity_zero_import(now_ms())
         .map_err(|e| {
