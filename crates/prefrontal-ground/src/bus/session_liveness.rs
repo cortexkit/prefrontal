@@ -143,6 +143,10 @@ async fn receive(
 /// for all: an observation before it never replaces, or is replaced by, one after
 /// it. The newest observation takes the place of the first, so a session that
 /// reports often still gets its turn.
+///
+/// What follows a new connection goes into that connection's list of sessions. Its
+/// full pass ends by putting `_reconciled`, which would be wrong while a key is
+/// older than an observation that waits here.
 fn take_all(receiver: &mut mpsc::UnboundedReceiver<Command>, waiting: &mut Vec<Command>) {
     while let Ok(command) = receiver.try_recv() {
         waiting.push(command);
@@ -150,6 +154,20 @@ fn take_all(receiver: &mut mpsc::UnboundedReceiver<Command>, waiting: &mut Vec<C
     let mut kept: Vec<Command> = Vec::with_capacity(waiting.len());
     let mut places: HashMap<String, usize> = HashMap::new();
     for command in waiting.drain(..) {
+        if let Some(Command::Connect { sessions, .. }) = kept.last_mut() {
+            let replaced = match &command {
+                Command::Observe(entry) => Some(&entry.session_id),
+                Command::Gone(session) => Some(session),
+                Command::Connect { .. } => None,
+            };
+            if let Some(session) = replaced {
+                sessions.retain(|known| known.session_id != *session);
+                if let Command::Observe(entry) = command {
+                    sessions.push(entry);
+                }
+                continue;
+            }
+        }
         match &command {
             Command::Observe(entry) if entry.state != SessionLivenessState::Gone => {
                 if let Some(&place) = places.get(&entry.session_id) {
@@ -1511,7 +1529,6 @@ mod tests {
                 "put:broca.a",
                 "put:broca.c",
                 "put:_reconciled",
-                "put:broca.a",
             ]
         );
         assert_eq!(last_minute(&kv, "a"), 419);
