@@ -208,7 +208,7 @@
             let own_failure = prepared.fact.strip_prefix(&notice).unwrap();
             for expected in [
                 "(echo) failed with exit code 7",
-                "wasn't repeated",
+                "launch went ahead without it",
                 "Not run after the failure: setup command",
                 "\nown step broke\n",
             ] {
