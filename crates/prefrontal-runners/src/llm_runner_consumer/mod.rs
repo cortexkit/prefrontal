@@ -41,6 +41,7 @@ pub use run_awaits::LlmRunnerRunResultWithAwaits;
 
 mod advertised;
 mod lineage_end;
+mod plan_baseline;
 mod plan_wake;
 use lineage_end::{append_turn_end, attach_lineage_error};
 use plan_wake::has_confirmed_plan;
@@ -8343,14 +8344,13 @@ impl LlmRunnerRunState {
         observation: Option<HarnessRunObservation>,
     ) -> bool {
         let was_current = self.current_run_id() == Some(run_id);
-        let promoted = self.queued_send_ids.len() == 1
-            && !self.unknown_send_ids.contains(&self.queued_send_ids[0])
-            && !self.admission_refused(&self.queued_send_ids[0])
-            && self.current_run_id() != Some(run_id)
-            && !self.run_sends.contains_key(run_id)
-            && observation.is_some();
-        if promoted {
-            let send_id = self.queued_send_ids[0].clone();
+        let started_by = self.queued_send_started_by(run_id).filter(|_| {
+            self.current_run_id() != Some(run_id)
+                && !self.run_sends.contains_key(run_id)
+                && observation.is_some()
+        });
+        let promoted = started_by.is_some();
+        if let Some(send_id) = started_by {
             self.record_active_reply(&send_id, SendDelivery::Queue, run_id.to_owned());
         }
         let terminal = observation.is_some_and(|state| {
@@ -9260,7 +9260,7 @@ impl LlmRunnerEffectExecutor {
                 parse_run_state(&task),
                 (&root, &session, scope.as_ref()),
                 request,
-                &reply,
+                (&reply, &bytes[..]),
                 true,
             )
         })
@@ -9314,67 +9314,6 @@ impl LlmRunnerEffectExecutor {
         } else {
             Ok(None)
         }
-    }
-
-    /// Record what Broca froze from the plan: the admission reply's `baseline`, or, when the
-    /// reply carried none, what `session.baseline` answers.
-    async fn record_plan_baseline(
-        &self,
-        state: &mut LlmRunnerRunState,
-        planned: &Value,
-        reply: &[u8],
-        project_root: &Path,
-        session: &str,
-        scope: Option<&subc_client_rs::ScopeSelector>,
-    ) -> Result<(), String> {
-        let from_reply = serde_json::from_slice::<Value>(reply)
-            .ok()
-            .and_then(|value| value.get("result").cloned())
-            .and_then(|result| crate::fetch_plan::admission::baseline_from_send_reply(&result));
-        let baseline = match from_reply {
-            Some(baseline) => Some(baseline),
-            None => match self
-                .consumer
-                .session_baseline(project_root, session, scope)
-                .await
-            {
-                Ok(crate::fetch_plan::admission::BaselineAnswer::Ready(baseline)) => Some(baseline),
-                Ok(crate::fetch_plan::admission::BaselineAnswer::NotYet) => None,
-                Err(error) => {
-                    eprintln!("[Broca] session.baseline for {session} failed: {error}");
-                    None
-                }
-            },
-        };
-        // After a refresh the session's baseline describes the plan it was
-        // first admitted with; the refreshed plan is checked against the
-        // applied refresh under `effective`. While that can't be read (the
-        // refresh isn't applied yet, or the runner predates `effective`), the
-        // session keeps the baseline it was admitted with. Clearing it would
-        // mark the session as never admitted, and core then refuses to wake it.
-        let refreshed =
-            state.plan_refresh_generation > 0 && state.refreshed_plan.as_ref() == Some(planned);
-        let baseline = if refreshed {
-            match baseline.and_then(|baseline| {
-                crate::fetch_plan::admission::applied_refresh_baseline(
-                    &baseline,
-                    state.plan_refresh_generation,
-                )
-            }) {
-                Some(view) => Some(view),
-                None => return Ok(()),
-            }
-        } else {
-            baseline
-        };
-        if let Some(plan) = state.plan.as_mut() {
-            if let Some(baseline) = baseline {
-                plan.record_baseline(planned, baseline)?;
-            } else {
-                plan.baseline = None;
-            }
-        }
-        Ok(())
     }
 
     /// Re-send a worker's recorded `session.send` verbatim: same send id, same request bytes.

@@ -3872,6 +3872,15 @@ impl RunnerHeadObservationState {
 /// answers from a running runner count here.
 const FINISHED_RESULT_ATTEMPTS: u32 = 10;
 
+/// Pauses before reading a finished run's result again on a stream that has no
+/// saved position yet. Reopening such a stream starts at the present, so the
+/// runner need not send this finish again and its result would be lost.
+const FIRST_RESULT_PAUSES: [Duration; 3] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
 /// Runner refusal codes saying it holds no record of the run asked about.
 const UNKNOWN_RUN_CODES: &[&str] = &["unknown_run", "not_found"];
 
@@ -4299,10 +4308,25 @@ impl RunnerHeadSubscription {
                     runtime.observe_runner_head_activity(&self.binding.native_session, busy, at);
                 }
                 if reading.last_finished_run.as_deref() != Some(&ended.run_id) {
-                    match self
-                        .finished_run_result(&ended.run_id, frame.cursor.as_ref())
-                        .await?
-                    {
+                    let pauses: &[Duration] = if reading.cursor.is_none() {
+                        &FIRST_RESULT_PAUSES
+                    } else {
+                        &[]
+                    };
+                    let mut pauses = pauses.iter();
+                    let settled = loop {
+                        match self
+                            .finished_run_result(&ended.run_id, frame.cursor.as_ref())
+                            .await
+                        {
+                            Ok(settled) => break settled,
+                            Err(error) => match pauses.next() {
+                                Some(pause) => tokio::time::sleep(*pause).await,
+                                None => return Err(error),
+                            },
+                        }
+                    };
+                    match settled {
                         FinishedRunResult::Settled(reason) => {
                             // Logged once: the boundary is recorded below and
                             // the cursor moves past it, so it is not seen again.

@@ -796,6 +796,7 @@ async fn a_finished_run_records_turn_end_on_the_first_result_read() {
 
 #[tokio::test]
 async fn a_finished_run_whose_result_keeps_failing_settles_after_the_attempt_cap() {
+    use crate::subscription_hub::HeadSubscriptionStream;
     let (scratch, store, binding) = fixture();
     let rt = runtime(store.clone(), scratch.path());
     let port = chat_port(true);
@@ -805,6 +806,9 @@ async fn a_finished_run_whose_result_keeps_failing_settles_after_the_attempt_cap
             "event":{"type":"run_finished","run_id":"run-stuck","reason":"completed"}}))
         .unwrap()
     };
+    // With a saved position, a reopened stream sends the finish again.
+    subscription.consume(progress(0)).await.unwrap();
+    subscription.flush(true).unwrap();
     *port.result_failures.lock().unwrap() = usize::MAX;
     for _ in 1..FINISHED_RESULT_ATTEMPTS {
         assert!(subscription.consume(finished()).await.is_err());
@@ -813,7 +817,7 @@ async fn a_finished_run_whose_result_keeps_failing_settles_after_the_attempt_cap
                 .runner_head_observation(&binding.agent_id)
                 .unwrap()
                 .cursor,
-            None,
+            Some(json!({"position":0})),
             "a failure that may still clear must hold the stream at this finish"
         );
     }
@@ -825,6 +829,33 @@ async fn a_finished_run_whose_result_keeps_failing_settles_after_the_attempt_cap
         port.results.lock().unwrap().len(),
         FINISHED_RESULT_ATTEMPTS as usize
     );
+}
+
+/// A reopened live stream need not repeat a finish that came before it.
+#[tokio::test]
+async fn the_first_finish_on_a_live_stream_reads_its_result_again_before_reopening() {
+    let (scratch, store, binding) = fixture();
+    let rt = runtime(store.clone(), scratch.path());
+    let (port, mut opened) = port();
+    let subscription = Arc::new(chat_subscription(&rt, &binding, &port));
+    *port.result_failures.lock().unwrap() = 1;
+    rt.subscription_hub()
+        .ensure_task_lifecycle_subscription(&subscription_key(&binding), subscription.clone());
+    let (from, sender) = next_open(&mut opened).await;
+    assert_eq!(from, json!("live"));
+    send(&sender, 1, 1, "run_finished", "run-one");
+    wait_cursor(&store, &binding, 1).await;
+    assert_eq!(*port.results.lock().unwrap(), ["run-one", "run-one"]);
+    assert_eq!(
+        subscription
+            .turn_complete_stamps
+            .load(std::sync::atomic::Ordering::Relaxed),
+        1
+    );
+    assert!(opened.try_recv().is_err(), "the stream was reopened");
+    rt.subscription_hub()
+        .stop_subscription_and_wait(&subscription_key(&binding))
+        .await;
 }
 
 /// An attach claims the head's residence under the head's refresh lock, so

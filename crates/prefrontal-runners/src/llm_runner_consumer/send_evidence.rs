@@ -739,7 +739,7 @@ impl LlmRunnerEffectExecutor {
                 state.unwrap_or_else(|| parse_run_state(task)),
                 route,
                 request,
-                reply,
+                (reply, b"{}".as_slice()),
                 in_flight,
             )
             .await?;
@@ -838,13 +838,16 @@ impl LlmRunnerEffectExecutor {
         false
     }
 
+    /// Record an answer about an inbox send. The second half of `reply` is the
+    /// answer's own bytes, which can prove which plan the runner applied; it is
+    /// `{}` for an answer read later from the send's status.
     pub(super) async fn save_inbox_run_reply(
         &self,
         task: &ManagerTaskRecord,
         mut state: LlmRunnerRunState,
         route: (&Path, &str, Option<&subc_client_rs::ScopeSelector>),
         request: &Value,
-        reply: &LlmRunnerSendReply,
+        (reply, wire_reply): (&LlmRunnerSendReply, &[u8]),
         in_flight: bool,
     ) -> Result<(), LlmRunnerConsumerError> {
         let send_id = request["send_id"].as_str();
@@ -858,7 +861,7 @@ impl LlmRunnerEffectExecutor {
                     route,
                     send_id,
                     request,
-                    reply,
+                    (reply, wire_reply),
                     in_flight,
                 )
                 .await
@@ -894,7 +897,7 @@ impl LlmRunnerEffectExecutor {
         route: (&Path, &str, Option<&subc_client_rs::ScopeSelector>),
         send_id: &str,
         request: &Value,
-        reply: &LlmRunnerSendReply,
+        (reply, wire_reply): (&LlmRunnerSendReply, &[u8]),
         in_flight: bool,
     ) -> bool {
         let (root, session, scope) = route;
@@ -944,7 +947,7 @@ impl LlmRunnerEffectExecutor {
         let baseline = state.plan.as_ref().and_then(|plan| plan.baseline.clone());
         if let Some(plan) = state.refreshed_plan.clone() {
             if let Err(error) = self
-                .record_plan_baseline(state, &plan, b"{}", root, session, scope)
+                .record_plan_baseline(state, &plan, wire_reply, root, session, scope)
                 .await
             {
                 eprintln!("[{PREFRONTAL_MODULE_ID}] inbox send {send_id}: recording refreshed plan baseline for task {task_id}: {error}");

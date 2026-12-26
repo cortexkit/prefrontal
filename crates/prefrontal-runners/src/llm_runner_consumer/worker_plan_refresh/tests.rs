@@ -150,6 +150,8 @@ const SESSION: &str = "refresh-worker";
 struct Catalog {
     answer: Mutex<Value>,
     compaction: Mutex<Option<&'static str>>,
+    /// Whether the plan also offers the codemode tool, which needs a grant.
+    codemode: std::sync::atomic::AtomicBool,
     logs: Mutex<Vec<String>>,
     compositions: std::sync::atomic::AtomicUsize,
     scopes: Mutex<Vec<Option<subc_client_rs::ScopeSelector>>>,
@@ -175,6 +177,21 @@ impl Catalog {
             item: PlanItem::new("provider", "worker", json!({})),
             tools: manifest.tools,
         });
+        if self.codemode.load(std::sync::atomic::Ordering::SeqCst) {
+            let capability = crate::persona::tool_gate::CODEMODE_CAPABILITY;
+            let manifest = crate::fetch_plan::preflight::manifest_from_answer(
+                "basal",
+                &json!({"generation":"one", "catalog_digest":"digest-basal", "tools":[{
+                    "name":"codemode", "description":"fixture", "capabilities":[capability],
+                    "schema":{"type":"object"},
+                }]}),
+            )
+            .unwrap();
+            spec.tool_items.push(ToolItem {
+                item: PlanItem::new("basal", "worker", json!({})),
+                tools: manifest.tools,
+            });
+        }
         build_plan(&spec).unwrap()
     }
 }
@@ -226,6 +243,34 @@ struct Runner {
     active: std::sync::atomic::AtomicBool,
     /// False for a Broca older than 0.3.296, whose baseline has no `effective`.
     reports_effective: std::sync::atomic::AtomicBool,
+    /// How many of the next `session.baseline` reads fail.
+    baseline_failures: std::sync::atomic::AtomicUsize,
+    /// Whether a planless send's reply carries the baseline too.
+    baseline_in_reply: std::sync::atomic::AtomicBool,
+    /// Reports this digest for the applied refresh instead of the plan's own.
+    applied_digest: Mutex<Option<&'static str>>,
+}
+
+impl Runner {
+    fn baseline(&self) -> Value {
+        let mut baseline = json!({
+            "composition_digest":self.admitted_plan.lock().unwrap()["composition_digest"]
+        });
+        if let (true, Some((generation, plan, true))) = (
+            self.reports_effective
+                .load(std::sync::atomic::Ordering::SeqCst),
+            self.refresh.lock().unwrap().as_ref(),
+        ) {
+            baseline["effective"] = json!({
+                "generation": generation, "applied_by": "append",
+                "composition_digest": plan["composition_digest"],
+            });
+            if let Some(digest) = *self.applied_digest.lock().unwrap() {
+                baseline["effective"]["composition_digest"] = json!(digest);
+            }
+        }
+        baseline
+    }
 }
 
 impl RawCallTransport for Runner {
@@ -305,23 +350,24 @@ impl RawCallTransport for Runner {
                     } else if let Some(refresh) = self.refresh.lock().unwrap().as_mut() {
                         refresh.2 = true;
                     }
+                    if self
+                        .baseline_in_reply
+                        .load(std::sync::atomic::Ordering::SeqCst)
+                    {
+                        reply["baseline"] = self.baseline();
+                    }
                     reply
                 }
                 "session.baseline" => {
-                    let mut baseline = json!({
-                        "composition_digest":self.admitted_plan.lock().unwrap()["composition_digest"]
-                    });
-                    if let (true, Some((generation, plan, true))) = (
-                        self.reports_effective
-                            .load(std::sync::atomic::Ordering::SeqCst),
-                        self.refresh.lock().unwrap().as_ref(),
-                    ) {
-                        baseline["effective"] = json!({
-                            "generation": generation, "applied_by": "append",
-                            "composition_digest": plan["composition_digest"],
-                        });
+                    let failures = &self.baseline_failures;
+                    if failures.load(std::sync::atomic::Ordering::SeqCst) > 0 {
+                        failures.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        return Err(CallError::Module(subc_protocol::ErrorBody::new(
+                            "store_error",
+                            "fixture read failure",
+                        )));
                     }
-                    json!({"state":"ready", "baseline": baseline})
+                    json!({"state":"ready", "baseline": self.baseline()})
                 }
                 other => panic!("unexpected request {other}"),
             };
@@ -354,6 +400,7 @@ impl Fixture {
         let catalog = Arc::new(Catalog {
             answer: Mutex::new(catalog("request", false)),
             compaction: Mutex::new(compaction),
+            codemode: Default::default(),
             logs: Default::default(),
             compositions: Default::default(),
             scopes: Default::default(),
@@ -368,6 +415,9 @@ impl Fixture {
             refusal,
             active: Default::default(),
             reports_effective: std::sync::atomic::AtomicBool::new(true),
+            baseline_failures: Default::default(),
+            baseline_in_reply: Default::default(),
+            applied_digest: Default::default(),
         });
         let consumer =
             crate::test_support::runner::consumer_with_raw_call_transport(runner.clone())
@@ -1012,6 +1062,82 @@ async fn worker_plan_refresh_idle_steer_and_inbox_answer_refresh_before_send() {
             1
         );
     }
+}
+
+/// A worker whose codemode grant a further refresh withdraws just before an
+/// inbox message wakes it, while `failures` reads of the proof fail.
+async fn wake_with_withdrawn_grant(
+    failures: usize,
+    baseline_in_reply: bool,
+    applied_digest: Option<&'static str>,
+) -> Fixture {
+    use std::sync::atomic::Ordering::SeqCst;
+    let fixture = Fixture::new(true, None).await;
+    fixture.catalog.codemode.store(true, SeqCst);
+    fixture.revive("grant", false).await;
+    assert_eq!(fixture.codemode_grants(), 1, "precondition");
+    *fixture.catalog.answer.lock().unwrap() = catalog("tasks", true);
+    fixture.runner.baseline_failures.store(failures, SeqCst);
+    fixture
+        .runner
+        .baseline_in_reply
+        .store(baseline_in_reply, SeqCst);
+    *fixture.runner.applied_digest.lock().unwrap() = applied_digest;
+    fixture.runner.calls.lock().unwrap().clear();
+    let request = fixture
+        .executor
+        .inbox_worker_request(TASK, SESSION, "answer", "answer")
+        .unwrap();
+    fixture.executor.inbox_send(TASK, &request).await.unwrap();
+    assert_eq!(fixture.state().plan_refresh_generation, 2);
+    fixture
+}
+
+impl Fixture {
+    fn codemode_grants(&self) -> usize {
+        self.state().plan.unwrap().granted_capabilities.len()
+    }
+
+    fn calls_of(&self, method: &str) -> usize {
+        let calls = self.runner.calls.lock().unwrap();
+        calls.iter().filter(|call| call["method"] == method).count()
+    }
+}
+
+/// Longer than all pauses between further reads of the proof together.
+const ALL_REREADS: Duration = Duration::from_secs(120);
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_proof_read_after_an_inbox_wake_is_repeated_without_another_message() {
+    let fixture = wake_with_withdrawn_grant(1, false, None).await;
+    assert_eq!(fixture.codemode_grants(), 0, "no grant without proof");
+    tokio::time::sleep(ALL_REREADS).await;
+    assert_eq!(fixture.codemode_grants(), 1);
+    assert_eq!(fixture.calls_of("session.baseline"), 2);
+    assert_eq!(fixture.calls_of(OP_SESSION_SEND), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_proof_of_another_plan_never_gives_the_codemode_grant_back() {
+    let fixture = wake_with_withdrawn_grant(1, false, Some("another-plan")).await;
+    tokio::time::sleep(ALL_REREADS).await;
+    assert_eq!(fixture.codemode_grants(), 0);
+    assert_eq!(fixture.calls_of("session.baseline"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_proof_reads_stop_when_the_runner_keeps_failing() {
+    let fixture = wake_with_withdrawn_grant(usize::MAX, false, None).await;
+    tokio::time::sleep(ALL_REREADS).await;
+    assert_eq!(fixture.codemode_grants(), 0);
+    assert_eq!(fixture.calls_of("session.baseline"), 5);
+}
+
+#[tokio::test]
+async fn an_inbox_reply_that_proves_the_refresh_needs_no_further_read() {
+    let fixture = wake_with_withdrawn_grant(usize::MAX, true, None).await;
+    assert_eq!(fixture.codemode_grants(), 1);
+    assert_eq!(fixture.calls_of("session.baseline"), 0);
 }
 
 #[test]

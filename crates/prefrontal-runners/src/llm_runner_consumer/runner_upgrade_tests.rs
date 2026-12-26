@@ -355,6 +355,74 @@ fn runner_052_run_cause_uses_only_the_initiating_send_id() {
     assert_eq!(state.run_cause("unobserved"), None);
 }
 
+/// Fold a run's start event the way the worker's subscription does.
+fn start_run(state: &mut LlmRunnerRunState, run: &str, send: Option<&str>) {
+    let bytes = serde_json::to_vec(&json!({"kind":"control","event":{
+        "type":"run_started","run_id":run,"send_id":send,"sender":prefrontal_core::MODULE_ID
+    }}))
+    .unwrap();
+    let event = parse_subscription_event("session", &bytes, false).unwrap();
+    state.record_run_started(event.run_started.as_ref().unwrap());
+    state.observe_run(run, event.run_observation);
+}
+
+fn queue_send(state: &mut LlmRunnerRunState, send_id: &str) {
+    state.last_send = Some(RecordedSend {
+        send_id: send_id.into(),
+        request: json!({}).into(),
+        project_root: None,
+        scope: None,
+    });
+    state.record_send_reply(
+        send_id,
+        SendDelivery::Queue,
+        LlmRunnerSendResponse::Pending {
+            submission_id: Some(format!("submission-{send_id}")),
+            send_awaits: None,
+        },
+    );
+}
+
+#[test]
+fn a_queued_send_waits_for_the_run_that_names_it() {
+    for foreign_send in [None, Some("inbox-send")] {
+        let mut state = LlmRunnerRunState::default();
+        queue_send(&mut state, "waiting");
+        start_run(&mut state, "foreign", foreign_send);
+        assert_eq!(state.active_run_id.as_deref(), Some("foreign"));
+        assert_eq!(state.queued_send_ids, ["waiting"], "{foreign_send:?}");
+        assert!(!state.run_sends.contains_key("foreign"));
+
+        // Core restarts, and the foreign run is seen again and then ends.
+        let mut state: LlmRunnerRunState =
+            serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+        state.active_run_id = None;
+        state.observe_run("foreign", Some(HarnessRunObservation::Active));
+        assert!(!state.observe_run("foreign", Some(HarnessRunObservation::Completed)));
+        assert_eq!(state.queued_send_ids, ["waiting"], "{foreign_send:?}");
+        assert_eq!(state.queued_submission_ids, ["submission-waiting"]);
+        assert!(!state.run_sends.contains_key("foreign"));
+        assert!(state.holds_completed_run());
+
+        start_run(&mut state, "own", Some("waiting"));
+        assert!(state.queued_send_ids.is_empty());
+        assert_eq!(state.run_sends["own"].send_id, "waiting");
+        assert!(!state.holds_completed_run());
+        assert!(state.observe_run("own", Some(HarnessRunObservation::Completed)));
+    }
+}
+
+#[test]
+fn a_run_takes_the_send_it_names_out_of_several_queued_ones() {
+    let mut state = LlmRunnerRunState::default();
+    queue_send(&mut state, "first");
+    queue_send(&mut state, "second");
+    start_run(&mut state, "run", Some("second"));
+    assert_eq!(state.queued_send_ids, ["first"]);
+    assert_eq!(state.queued_submission_ids, ["submission-first"]);
+    assert_eq!(state.run_sends["run"].send_id, "second");
+}
+
 #[test]
 fn runner_head_and_worker_session_specs_require_app_server_discovery() {
     use crate::fetch_plan::plan::*;
