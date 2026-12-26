@@ -591,6 +591,12 @@ async fn finished_without_receipt_and_unknown_are_unconfirmed_and_never_resent()
         reply(
             json!({"state":"finished","run_id":"r","reason":"completed","delivered":{"as":"unknown"}}),
         ),
+        reply(
+            cortexkit_role_llm_runner::wire::read_reply(include_bytes!(
+                "../../../../test-vectors/broca-unknown-delivery-v1/session.send.reply.json"
+            ))
+            .unwrap(),
+        ),
         reply(json!({"state":"not_a_state_core_knows"})),
     ] {
         let f = Fixture::new();

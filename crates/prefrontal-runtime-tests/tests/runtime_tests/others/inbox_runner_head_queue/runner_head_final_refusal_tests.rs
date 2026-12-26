@@ -1704,3 +1704,33 @@ async fn finished_direct_unconfirmed_delivery_is_unknown_and_never_resent() {
         assert_eq!(sender.sent_to.lock().unwrap().len(), 1);
     }
 }
+
+/// Model Runner's replies after it repaired a damaged chat with a message in its queue. It
+/// can't tell whether the message got there, so it isn't sent a second time.
+#[tokio::test]
+async fn a_message_in_a_repaired_chat_is_never_sent_again() {
+    macro_rules! recorded {
+        ($method:literal) => {
+            queued_refusal_sample(include_bytes!(concat!(
+                "../../../../../../test-vectors/broca-unknown-delivery-v1/",
+                $method,
+                ".reply.json"
+            )))
+        };
+    }
+    for in_queue in [false, true] {
+        let (f, sender, clock) = setup_on_runner("broca", "broca");
+        let item = f.sibling();
+        *sender.reply.lock().unwrap() = Ok(if in_queue {
+            json!({"state":"pending","submission_id":"sub-r2"})
+        } else {
+            recorded!("session.send")
+        });
+        *sender.status.lock().unwrap() = Some(recorded!("session.send_status"));
+        *sender.result.lock().unwrap() = Ok(recorded!("run.status"));
+        send_at(&f, &clock, "head", 10).await.unwrap();
+        assert_eq!(f.item(&item).state, ItemState::Unconfirmed, "{in_queue}");
+        assert!(send_at(&f, &clock, "head", 99_999).await.is_none());
+        assert_eq!(sender.sent_to.lock().unwrap().len(), 1, "{in_queue}");
+    }
+}
