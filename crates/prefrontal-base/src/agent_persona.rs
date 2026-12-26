@@ -72,10 +72,10 @@ impl Persona {
         persona
     }
 
-    fn local(name: String, digest: String) -> Self {
+    fn local(name: String, title: String, digest: String) -> Self {
         Self {
-            id: name.clone(),
-            title: name,
+            id: name,
+            title,
             source: Source::Local { digest },
         }
     }
@@ -252,11 +252,16 @@ pub fn choices(
             package: package.name.clone(),
             version: Some(row.bytes.digest.clone()),
         };
-        let persona = Persona::local(package.name, row.bytes.digest);
+        let summary = one_line(&package.summary);
+        let persona = Persona::local(package.name, package.title, row.bytes.digest);
         choices.push(json!(Choice {
             current: selected.map(|selected| &persona == selected),
             persona: &persona,
-            description: "A persona made on this computer, outside the catalog.",
+            description: if summary.is_empty() {
+                "A persona made on this computer, outside the catalog."
+            } else {
+                &summary
+            },
             selectable,
             selector: Some(selector),
             default: None,
@@ -290,7 +295,11 @@ fn configured_choice(
     {
         let package = local.checked_package().ok_or_else(|| store_error(()))?;
         if !package.extends_retired_head() {
-            return Ok((Persona::local(package.name, local.digest), false, ""));
+            return Ok((
+                Persona::local(package.name, package.title, local.digest),
+                false,
+                "",
+            ));
         }
     }
     let hired = store

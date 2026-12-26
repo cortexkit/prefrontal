@@ -2113,6 +2113,8 @@ macro_rules! session_notice_manager_tests {
                 let ask = AskStore::get(rt.store.as_ref(),"acc_head").unwrap().unwrap();
                 assert!(ask.blocking); assert!(ask.parent_session_id.is_none());
                 assert_eq!(ask.asker_session_id,"ses_head"); assert!(reminders(&rt).is_empty());
+                // The reminder pass comes by every 30 seconds. There is nobody to remind, which is no fault to log.
+                assert!(rt.store.inbox_record_ask_wake("acc_head",now_ms(),true).unwrap().is_none());
                 let mut settled = value(SETTLED);
                 settled["elicitation_id"] = json!("acc_head"); settled["asker"] = json!({"scope_ref":"11111111111111111111111111111111","scope_epoch":7});
                 settled.as_object_mut().unwrap().remove("head"); settled["fields"]["answered_by"] = json!("user");

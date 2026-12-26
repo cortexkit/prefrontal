@@ -853,7 +853,9 @@ pub(crate) fn record_ask_wake_with_body_conn(
         || ask.canceled_at.is_some()
         || ask.auto_proceeded_at.is_some()
         || ask.consumed_at.is_some()
-        || (ask.purpose == AskPurpose::ToolPermission && !ask.blocking)
+        || (ask.purpose == AskPurpose::ToolPermission
+            // The card of a Fonso's own tool call waits for the person and has no parent to wake.
+            && (!ask.blocking || (ask.parent_session_id.is_none() && ask.task_id.is_none())))
     {
         return Ok(None);
     }
