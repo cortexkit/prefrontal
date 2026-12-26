@@ -430,7 +430,7 @@ impl ManagerRuntime {
     /// asker becomes the head scope that started the program: the ask is that
     /// head's own, it goes to the user, and its banner names the head. A run
     /// often ends before the user answers, so an ended run still resolves.
-    fn resolve_run_asker(&self, notice: &mut Notice) -> Result<(), ManagerOpError> {
+    pub(crate) fn resolve_run_asker(&self, notice: &mut Notice) -> Result<(), ManagerOpError> {
         let Some(asker) = notice.asker.as_ref() else {
             return Ok(());
         };
