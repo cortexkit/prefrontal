@@ -1,7 +1,5 @@
 use super::{now_ms, ManagerRuntime};
-use crate::core_config::applied::{
-    process_delivered, process_effective, process_settings, RegisteredRoots,
-};
+use crate::core_config::applied::{process_effective, process_settings, RegisteredRoots};
 use crate::push_sender::{DeviceFilter, PushKind, PushResult};
 use futures_util::FutureExt;
 use prefrontal_core_store::{user_notice::UserNoticePush, CoreStoreError};
@@ -26,20 +24,16 @@ pub(super) struct PassState {
 }
 
 /// The folder `root` with its project's settings, or `None` while they aren't known.
-/// A settings file that was refused is a known answer: the person's own settings
-/// apply until it is corrected. Otherwise the project's reminders would stay away
-/// for as long as that takes, and nobody would hear why.
 async fn project_settings(root: String) -> (String, Option<Value>) {
-    let folder = Path::new(&root);
-    let settings = process_delivered(folder, &mut RegisteredRoots::default())
-        .await
-        .or_else(|| {
-            let applied = process_settings()?;
-            let project = applied.project_id(folder)?;
-            let refused = applied.refused_projects();
-            let refused = refused.iter().any(|file| file.project == project);
-            refused.then(|| process_effective(None).ok()).flatten()
-        });
+    let settings = match process_settings() {
+        Some(settings) => {
+            let mut registered = RegisteredRoots::default();
+            settings
+                .delivered_or_persons(Path::new(&root), &mut registered)
+                .await
+        }
+        None => None,
+    };
     (root, settings)
 }
 

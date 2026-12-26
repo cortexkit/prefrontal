@@ -169,7 +169,7 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
         let mut ready = Vec::new();
         let mut registered = Default::default();
         for (directory, asks) in by_directory {
-            let Some(view) = self.core_ctx.core_config.delivered_or_standalone(std::path::Path::new(&directory), &mut registered).await else {
+            let Some(view) = self.core_ctx.core_config.delivered_or_persons(std::path::Path::new(&directory), &mut registered).await else {
                 tracing::warn!("No project settings for ask cadence");
                 continue;
             };

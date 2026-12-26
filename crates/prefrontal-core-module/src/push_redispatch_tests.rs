@@ -772,6 +772,25 @@ async fn a_due_question_waits_for_the_registered_projects_settings() {
     );
 }
 
+/// A mistake in a project's settings file must not keep its questions open for good.
+#[tokio::test]
+async fn a_due_question_goes_on_while_its_projects_settings_file_is_refused() {
+    let rig = delivered_question_with_default("push-default-refused-project-settings").await;
+    let root = rig._dir.join("project");
+    let settings = rig.manager.core_config_files();
+    let project = root.to_string_lossy().into_owned();
+    settings.bind_project(&root, &project);
+    let refusal = prefrontal_base::core_config::applied::SettingsRefusal {
+        code: "invalid".into(),
+        reason: "not JSON".into(),
+        at_ms: 1,
+    };
+    settings.note_project_unavailable(&project, Some(refusal));
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    let kinds: Vec<_> = rig.transport.take().iter().map(|sent| sent.kind).collect();
+    assert_eq!(kinds, [PushKind::AskResolved]);
+}
+
 #[tokio::test]
 async fn a_question_that_went_on_by_its_default_sends_one_resolution() {
     let rig = delivered_question_with_default("push-default-taken").await;

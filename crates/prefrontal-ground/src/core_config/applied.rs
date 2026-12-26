@@ -339,6 +339,25 @@ impl AppliedSettings {
         })
     }
 
+    /// [`Self::delivered_or_standalone`] for what concerns the person, such as the quiet
+    /// hours. A settings file that was refused is a known answer here: the person's own
+    /// settings apply until it is corrected. Otherwise the project's reminders and defaults
+    /// would wait for as long as that takes, and nobody would hear why.
+    pub async fn delivered_or_persons(
+        &self,
+        root: &Path,
+        registered: &mut RegisteredRoots,
+    ) -> Option<Value> {
+        if let Some(settings) = self.delivered_or_standalone(root, registered).await {
+            return Some(settings);
+        }
+        let project = self.project_id(&identity_root(root))?;
+        self.refused_projects()
+            .iter()
+            .any(|file| file.project == project)
+            .then(|| self.user_or_defaults())
+    }
+
     /// A stale project view cannot keep remote tools enabled after the user opts out.
     pub fn allows_remote_tools(&self, effective: &Value) -> bool {
         let path = super::schema::REMOTE_TOOLS_ENABLED_PATH;
