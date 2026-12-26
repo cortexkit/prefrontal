@@ -64,11 +64,15 @@ impl CampaignService {
             Ok(Some(member)) => Ok(SeatReplacement::Replace(Box::new(member))),
             Ok(None) => Ok(SeatReplacement::Drop),
             // A limit can last for days, so only this seat waits for its reset. An outage of
-            // routing ends within minutes, so for a refused or exhausted seat it is an
-            // error, and the whole round tries again soon.
+            // routing ends within minutes, and so does a wait for a free place on a busy
+            // account. For a refused or exhausted seat those are errors, and the whole
+            // round tries again soon.
             Err(error)
                 if selection_wait_error(&error)
-                    && (account_wait_spent || (ask_routing && !is_routing_outage(&error))) =>
+                    && (account_wait_spent
+                        || (ask_routing
+                            && !is_routing_outage(&error)
+                            && concurrency_full_error_reset(&error).is_none())) =>
             {
                 Ok(SeatReplacement::Wait(error))
             }
