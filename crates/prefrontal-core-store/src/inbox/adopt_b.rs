@@ -496,8 +496,12 @@ pub(crate) fn record_permission_result_conn(
     }
     let row: Option<(String, Option<String>, Option<String>)> = conn
         .query_row(
-            "SELECT kind,agent_id,task_id FROM session_scope
-        WHERE scope_ref=?1 AND scope_epoch=?2 AND removed_at IS NULL",
+            "SELECT kind,agent_id,task_id FROM session_scope s
+             WHERE scope_ref=?1 AND scope_epoch=?2 AND removed_at IS NULL
+               AND (s.task_id IS NULL OR EXISTS(SELECT 1 FROM manager_task t
+                 WHERE t.background_task_id=s.task_id AND t.finalized_at IS NULL
+                   AND COALESCE(t.task_state,t.status_snapshot)
+                       IN ('running','starting','detached_running','detached_pending')))",
             params![scope, crate::sql_int::bind(epoch)?],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

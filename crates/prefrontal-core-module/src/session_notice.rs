@@ -115,6 +115,7 @@ impl Notice {
                             "allow_once"
                                 | "allow_scope"
                                 | "deny"
+                                | "access_asker_gone"
                                 | "access_head_gone"
                                 | "access_no_head"
                         )
@@ -193,7 +194,7 @@ impl Notice {
                             return Err(invalid("answered_by"));
                         }
                     }
-                    "access_head_gone" | "access_no_head" => {
+                    "access_asker_gone" | "access_head_gone" | "access_no_head" => {
                         if f.get("answered_by").is_some() {
                             return Err(invalid("answered_by"));
                         }
@@ -654,11 +655,17 @@ impl ManagerRuntime {
             None
         } else {
             // parse() admits a missing asker only on a user card's lifecycle.
-            notice
-                .asker
-                .as_ref()
-                .map(|asker| self.notice_scope(asker))
-                .transpose()?
+            let asker = notice.asker.as_ref().map(|asker| self.notice_scope(asker));
+            match asker {
+                // A question also closes because its session ended. Its alert has
+                // to go then, and nobody is left who could get the result.
+                Some(Err(error))
+                    if notice.purpose == "settled" && error.code == "session_not_live" =>
+                {
+                    None
+                }
+                asker => asker.transpose()?,
+            }
         };
         let head = if notice.purpose == "head_ask" {
             Some(self.notice_scope(notice.head.as_ref().ok_or_else(|| invalid("head"))?)?)

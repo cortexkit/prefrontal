@@ -1906,7 +1906,9 @@ macro_rules! session_notice_manager_tests {
                 exec["fields"]["command"] = json!("echo result"); assert!(Notice::parse(exec.clone()).is_ok());
                 exec["fields"]["command"] = json!("x".repeat(601)); assert!(Notice::parse(exec).is_err());
                 let mut refusal = value(SETTLED); refusal["fields"] = json!({"outcome":"access_head_gone"});
-                assert!(Notice::parse(refusal).is_ok());
+                assert!(Notice::parse(refusal.clone()).is_ok());
+                refusal["elicitation_id"] = json!("el_example"); refusal["fields"]["outcome"] = json!("access_asker_gone");
+                assert_eq!(Notice::parse(refusal).unwrap_err().code,"invalid_params");
             }
 
             /// On a Windows computer a permission question names its files as Windows
@@ -2105,15 +2107,23 @@ macro_rules! session_notice_manager_tests {
             }
 
             #[tokio::test]
-            async fn settled_refuses_finished_asker_and_delivers_nothing() {
-                for state in ["completed","cancelled","error"] {
-                    let (rt, _) = fixture();
+            async fn settled_after_the_askers_end_retracts_the_alert_and_delivers_nothing() {
+                let gone = |raw: &str| {
+                    let mut body = value(raw);
+                    body["fields"] = json!({"outcome":"access_asker_gone"});
+                    body
+                };
+                for (closing, state) in [(value(SETTLED),"completed"),(gone(SETTLED),"cancelled"),(gone(SETTLED),"error")] {
+                    let (_dir, rt, wire) = push_fixture();
                     notice(&rt,HEAD_ASK).await;
+                    notice(&rt,ESCALATED).await;
                     let task = rt.store.get_task("bg_permission").unwrap().unwrap();
                     rt.store.terminalize_with_intents("bg_permission",&TaskStateUpdate {task_state:Some(state.into()),status_snapshot:Some(state.into()),..Default::default()},task.row_version,&[],false,false,now_ms()).unwrap();
-                    assert_eq!(rt.dispatch_session_notice(Some(&cingulate()),value(SETTLED)).await.unwrap_err().code,"session_not_live");
+                    assert_eq!(rt.dispatch_session_notice(Some(&cingulate()),closing).await.unwrap(),json!({"ok":true}));
                     assert!(permission_result(&rt,"acc_example").is_none());
-                    assert!(rt.store.tool_permission_notice("acc_example","settled").unwrap().is_none());
+                    assert!(rt.store.pending_tool_permission_notices().unwrap().is_empty());
+                    let submissions = wire.submissions.lock().unwrap();
+                    assert_eq!(submissions.last().unwrap().kind, PushKind::Retraction, "{state}");
                 }
             }
 
