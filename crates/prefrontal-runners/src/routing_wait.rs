@@ -154,7 +154,7 @@ const WAIT_CAP_REACHED: &str = ": routing wait cap reached";
 /// this reason, not the outer `no_route`, so stored waits name what they wait on.
 pub const CONCURRENCY_FULL: &str = "concurrency_full";
 pub const ROUTING_OUTAGE: &str = "routing_outage";
-const ROUTING_OUTAGE_LIMIT_MS: i64 = 15 * 60_000;
+pub(crate) const ROUTING_OUTAGE_LIMIT_MS: i64 = 15 * 60_000;
 
 pub fn is_routing_outage(error: &str) -> bool {
     outage_since(error).is_some()

@@ -278,6 +278,35 @@ async fn quota_wait_prepared_attempt_and_head_continuation_join_same_model() {
 }
 
 #[tokio::test]
+async fn quota_wait_of_a_head_names_a_next_check_that_is_still_to_come() {
+    let (_dir, store, conn) = fixture("quota-wait-head-next-check");
+    store
+        .register_inbox_test_head("head", "opencode", "head-session")
+        .unwrap();
+    conn.execute("INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+        VALUES('head','runner','opencode','head-session','/fixture',?1,'{}','plan',0,0)",
+        [json!({"provider":"p","model":"m"}).to_string()]).unwrap();
+    conn.execute(
+        "INSERT INTO runner_head_observation(agent_id,observation_json) VALUES('head',?1)",
+        [json!({"last_turn_end_ms":0,"account_wait_continuation":{
+            "run_id":"run","provider_code":"account_limit_exhausted","due_at_ms":900_000}})
+        .to_string()],
+    )
+    .unwrap();
+    for (now, next, updates) in [
+        (900_000, "00:30", 1),
+        (1_799_999, "00:30", 1),
+        (1_800_000, "00:45", 2),
+    ] {
+        scan(&store, now).await.unwrap();
+        let notice = rows(&store, &conn).pop().unwrap();
+        let expected = format!("The next check is at 1970-01-01 {next} UTC");
+        assert!(notice.body.unwrap().contains(&expected), "at {now}");
+        assert_eq!(notice.update_count, updates, "at {now}");
+    }
+}
+
+#[tokio::test]
 async fn quota_wait_head_scan_loads_models_only_for_current_quota_waits() {
     let (_dir, store, conn) = fixture("quota-wait-narrow-heads");
     let wait = |run: &str, code: &str| {

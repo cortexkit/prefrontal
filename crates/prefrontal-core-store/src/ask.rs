@@ -30,7 +30,7 @@ mod app_list;
 mod ownership;
 mod projection;
 pub use app_list::{AppAskCursor, AppAskScope, APP_ASK_PAGE_SIZE};
-pub(crate) use ownership::ask_visible_to_head;
+pub(crate) use ownership::{ask_visible_to_head, head_owns_user_ask_in};
 pub(crate) use projection::{ask_wire_projection_in, ask_wire_projections_in, WORKER_ASK_SQL};
 
 mod attestation;
@@ -3029,7 +3029,7 @@ impl AlfonsoCoreStore {
                 return Ok(ResolveUserAskResult::NotUserAsk(existing));
             }
             if !operator_authenticated && existing.asker_session_id != asker_session_id
-                && !ownership::head_owns_user_ask_in(c, id, caller_head_agent)?
+                && !head_owns_user_ask_in(c, id, caller_head_agent)?
                 && !crate::inbox::stale_user_asks::finished_worker_parent_can_act(
                     c, &existing.asker_session_id, asker_session_id,
                 )? {

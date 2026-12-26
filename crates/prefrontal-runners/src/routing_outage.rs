@@ -4,7 +4,11 @@ const OUTAGE_SINCE: &str = "routing_outage_since_ms";
 
 impl LazyRoutingCooldownRecorder {
     pub(super) fn outage_error(&self, method: &str, cause: &str) -> String {
-        let outage = self.outage.mark_expected_back("routing");
+        let outage = self.outage.mark_expected_back(
+            "routing",
+            crate::clock::now_ms(),
+            crate::routing_wait::ROUTING_OUTAGE_LIMIT_MS,
+        );
         v1_select_refusal_error(&Refusal::with(
             RefusalCode::RoutingUnavailable,
             "Prefrontal can't reach routing, which is probably restarting. Prefrontal keeps asking for up to 15 minutes before it gives up.",

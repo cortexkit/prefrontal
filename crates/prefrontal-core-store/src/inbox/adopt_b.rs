@@ -1633,11 +1633,16 @@ impl AlfonsoCoreStore {
             tx.commit_input()?;Ok(answer)
         })
     }
-    pub fn inbox_user_message_target(
-        &self,
-        session: &str,
-    ) -> Result<Option<InboxTarget>, CoreStoreError> {
-        self.with_read(|conn| Ok(super::resolve_session_target_tx(conn, None, session)?.ok()))
+    /// The head that gets the answer to `ask`, if it asked the person itself. A head can have
+    /// moved to another session since. An ask of a worker or of a policy has no such head.
+    pub fn inbox_user_ask_head(&self, ask: &AskRequest) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            let Some(InboxTarget::Head(agent)) = target(conn, ask, false)? else {
+                return Ok(None);
+            };
+            let own = crate::ask::head_owns_user_ask_in(conn, &ask.request_id, Some(&agent))?;
+            Ok(own.then_some(agent))
+        })
     }
     pub fn inbox_ask_clock(&self, id: &str, now: i64) -> Result<AskInboxClock, CoreStoreError> {
         let load = |conn: &Connection| -> rusqlite::Result<_> {

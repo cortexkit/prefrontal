@@ -17,7 +17,7 @@ impl AlfonsoCoreStore {
     }
 }
 
-pub(super) fn head_owns_user_ask_in(
+pub(crate) fn head_owns_user_ask_in(
     conn: &Connection,
     id: &str,
     caller_head_agent: Option<&str>,

@@ -4164,15 +4164,11 @@ impl WorkService {
         }
     }
 
-    /// The project root of the head that asked from `session`, read from its runner
-    /// binding. Quiet hours come from that project's config. A session that isn't a
-    /// head's has none, so its ask is not proceeded on silence here.
-    pub fn ask_head_project_root(&self, session: &str) -> Option<String> {
-        use prefrontal_core_store::inbox::InboxTarget;
-        let Ok(Some(InboxTarget::Head(agent))) = self.ctx.store.inbox_user_message_target(session)
-        else {
-            return None;
-        };
+    /// The project root of the head that asked the person `ask`, read from the runner
+    /// binding it has now. Quiet hours come from that project's config. An ask that isn't
+    /// a head's own has none, so it is not proceeded on silence here.
+    pub fn ask_head_project_root(&self, ask: &AskRequest) -> Option<String> {
+        let agent = self.ctx.store.inbox_user_ask_head(ask).ok().flatten()?;
         self.ctx
             .store
             .runner_head_binding(&agent)

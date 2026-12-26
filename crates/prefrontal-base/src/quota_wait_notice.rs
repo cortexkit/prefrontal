@@ -328,14 +328,15 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
     for head in inputs.heads {
         let model =
             route(&parsed(&head.plan_json)["model"]).or_else(|| route(&parsed(&head.model_json)));
-        add(
-            &mut waits,
-            model,
-            "head",
-            &head.agent_id,
-            head.since,
-            head.next_check,
-        );
+        // Only the first check is stored. After it, Routing is asked again at least once in
+        // this interval.
+        let every = routing_wait::ACCOUNT_WAIT_RECHECK_MS;
+        let next = if head.next_check > now {
+            head.next_check
+        } else {
+            now.saturating_add(every - now.saturating_sub(head.next_check) % every)
+        };
+        add(&mut waits, model, "head", &head.agent_id, head.since, next);
     }
     store.reconcile_quota_wait_notices(&waits, now, &UserNoticeContent {
         title: "Work waits for quota on {model}".into(),

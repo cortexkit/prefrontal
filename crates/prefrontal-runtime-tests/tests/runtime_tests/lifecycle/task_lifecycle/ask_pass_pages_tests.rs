@@ -108,3 +108,61 @@ async fn a_page_of_vetoes_without_a_project_does_not_hide_a_later_one() {
     assert!(proceeded(), "the next pass goes on after the first page");
     assert_eq!(stuck_asks_touched(&rt), 0);
 }
+
+/// Silence still answers a head's question after the head went on in another session. The
+/// question of a worker that stands under that head is not the head's own.
+#[tokio::test]
+async fn an_elapsed_veto_follows_its_head_to_another_session() {
+    use prefrontal_core::ask::AskSilencePolicy;
+    let (rt, _stream) = runner_enqueue_operation_runtime("ses_answered_user");
+    let now = now_ms();
+    let policy = AskSilencePolicy {
+        mode: SilencePolicyMode::VetoWindow,
+        wait_until: Some(now - 1),
+        effective_autonomy: 0.5,
+    };
+    let mut binding = rt
+        .store
+        .live_runner_head_bindings()
+        .unwrap()
+        .into_iter()
+        .find(|binding| binding.native_session == "ses_answered_user")
+        .unwrap();
+    let head = binding.agent_id.clone();
+
+    record_runtime_form(&rt, "veto-head", Some(policy));
+    record_bound_manager_task(
+        &rt,
+        "bg_veto_worker",
+        Some("ses_answered_user"),
+        "ses_veto_worker",
+        "running",
+        now,
+    );
+    let worker_ask: RecordAskInput = serde_json::from_value(json!({
+        "requestID": "veto-worker", "recipientKind": "user", "askerSessionID": "ses_veto_worker",
+        "question": "Which?", "askedAt": 1000, "silencePolicy": policy,
+    }))
+    .unwrap();
+    AskStore::record(rt.store.as_ref(), &worker_ask).unwrap();
+    for id in ["veto-head", "veto-worker"] {
+        assert!(rt.store.bind_ask_head_agent(id, &head).unwrap());
+    }
+
+    rt.store
+        .register_inbox_test_head(&head, "broca", "ses_after_move")
+        .unwrap();
+    binding.runner_module = "broca".into();
+    binding.harness = "broca".into();
+    binding.native_session = "ses_after_move".into();
+    rt.store.record_runner_head_plan(&binding, now).unwrap();
+
+    rt.proceed_elapsed_user_asks(now).await;
+    let proceeded = |id| rt.store.get(id).unwrap().unwrap().auto_proceeded_at;
+    assert_eq!(proceeded("veto-head"), Some(now));
+    assert_eq!(proceeded("veto-worker"), None);
+    assert_eq!(
+        group_b_notice(&rt, "ask_auto_resolved", "veto-head").target,
+        prefrontal_core_store::inbox::InboxTarget::Head(head)
+    );
+}

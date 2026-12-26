@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 
 /// The message that continues a head turn an account wait cut short. The head reads it
 /// as its next turn, so it says what stopped and what to do, not the account's identity.
+// TODO(ALF): the message can now come before the time the account named, once Routing no
+// longer reports the model's accounts as blocked. Proposal for the second sentence: "The last
+// check found nothing that still blocks it, so this message continues it."
 fn continuation_text(provider_code: &str) -> String {
     let why = if provider_code == "account_selection_refused" {
         "no model account was free to run it"
@@ -92,7 +95,20 @@ impl RunnerHeadSubscription {
             let delay = crate::routing_wait::runner_retry_after_ms(error);
             let due_at_ms = delay
                 .map(|delay| now.saturating_add(delay))
-                .or_else(|| error["resets_at_ms"].as_i64())
+                .or_else(|| {
+                    let reset = error["resets_at_ms"].as_i64()?;
+                    // Another account can free up long before this one's reset. Asking Routing
+                    // early costs no turn: while it reports the accounts as blocked, the wait
+                    // goes on. A send without a model has no such check, so it would start a
+                    // turn at the limit.
+                    let checked = self.store.inbox_account_gate_enabled()
+                        && !wire_sends_no_model(&self.binding.harness);
+                    Some(if checked {
+                        reset.min(now.saturating_add(crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS))
+                    } else {
+                        reset
+                    })
+                })
                 .unwrap_or_else(|| {
                     now.saturating_add(
                         (5 * 60_000_i64)
@@ -193,6 +209,18 @@ mod tests {
         RunnerHeadSubscription,
         i64,
     ) {
+        fixture_on("opencode")
+    }
+
+    fn fixture_on(
+        harness: &str,
+    ) -> (
+        ScratchDir,
+        Arc<AlfonsoCoreStore>,
+        Arc<ManagerRuntime>,
+        RunnerHeadSubscription,
+        i64,
+    ) {
         let scratch = ScratchDir::new("account-wait-selection");
         let root = scratch.path();
         let database = root.join("core.sqlite");
@@ -207,7 +235,7 @@ mod tests {
         let mut binding = RunnerHeadBinding {
             agent_id: "head-waiting".into(),
             runner_module: "thalamus-harness".into(),
-            harness: "opencode".into(),
+            harness: harness.into(),
             native_session: "native:session".into(),
             project_root: root.to_string_lossy().into_owned(),
             model: json!({"provider":"initial", "model":"old"}),
@@ -252,6 +280,38 @@ mod tests {
             reading,
         );
         (scratch, store, runtime, subscription, epoch)
+    }
+
+    #[tokio::test]
+    async fn a_far_reset_is_checked_early_only_where_routing_is_asked() {
+        let reset = 4 * 24 * 60 * 60_000;
+        let recheck = 100 + crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS;
+        for (harness, asks_routing, due) in [
+            ("opencode", true, recheck),
+            ("opencode", false, reset),
+            ("pi", true, reset),
+        ] {
+            let (_scratch, store, _runtime, subscription, _epoch) = fixture_on(harness);
+            if asks_routing {
+                store.enable_inbox_account_gate();
+            }
+            let agent = &subscription.binding.agent_id;
+            let mut reading = store.runner_head_observation(agent).unwrap();
+            let error = json!({"provider_code":"account_limit_exhausted", "resets_at_ms":reset});
+            subscription
+                .account_wait_ended(&mut reading, "interrupted", "error", Some(&error), 100)
+                .unwrap();
+            let wait = reading.account_wait_continuation.unwrap();
+            assert_eq!(wait.due_at_ms, due, "{harness}, {asks_routing}");
+            let item = store
+                .inbox_core_item_by_key(
+                    FAMILY,
+                    &key(&subscription.binding.native_session, "interrupted"),
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(item.notice.deliver_after_ms, Some(due as u64));
+        }
     }
 
     #[tokio::test]

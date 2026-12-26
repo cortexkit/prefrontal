@@ -151,7 +151,7 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
             let Ok(Some(ask)) = AskStore::get(self.store.as_ref(), &id) else { continue; };
             let Ok(Some((ask, form))) = self.ask_delivery_snapshot(&ask) else { continue; };
             if !is_veto_window_elapsed(&ask, now) || ask.answered_at.is_some() || ask.auto_proceeded_at.is_some() || ask.canceled_at.is_some() { continue; }
-            let Some(directory) = self.work.ask_head_project_root(&ask.asker_session_id) else {
+            let Some(directory) = self.work.ask_head_project_root(&ask) else {
                 continue;
             };
             by_directory

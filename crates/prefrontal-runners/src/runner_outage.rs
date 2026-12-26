@@ -14,6 +14,7 @@ pub enum RunnerRecovery {
 #[derive(Clone, Copy, Debug)]
 pub struct RunnerOutage {
     pub since: i64,
+    last_failure: i64,
     pub recovery: RunnerRecovery,
 }
 
@@ -60,27 +61,47 @@ impl OutageTracker {
     }
 
     pub fn observe(&self, runner: &str, recovery: Option<RunnerRecovery>) {
-        self.record(runner, recovery);
+        self.record(runner, recovery, crate::clock::now_ms(), i64::MAX);
     }
 
-    pub fn mark_expected_back(&self, runner: &str) -> RunnerOutage {
-        self.record(runner, Some(RunnerRecovery::ExpectedBack))
-            .expect("recording a recovery verdict returns the outage")
+    /// Record a failure at `now`. If the last one is longer ago than `over_after_ms`, that
+    /// outage is over and this failure starts a new one: nothing else may have reported the end.
+    pub fn mark_expected_back(&self, runner: &str, now: i64, over_after_ms: i64) -> RunnerOutage {
+        self.record(
+            runner,
+            Some(RunnerRecovery::ExpectedBack),
+            now,
+            over_after_ms,
+        )
+        .expect("recording a recovery verdict returns the outage")
     }
 
-    fn record(&self, runner: &str, recovery: Option<RunnerRecovery>) -> Option<RunnerOutage> {
+    fn record(
+        &self,
+        runner: &str,
+        recovery: Option<RunnerRecovery>,
+        now: i64,
+        over_after_ms: i64,
+    ) -> Option<RunnerOutage> {
         fn update(
             streaks: &mut Streaks,
             runner: &str,
             recovery: Option<RunnerRecovery>,
+            now: i64,
+            over_after_ms: i64,
         ) -> Option<RunnerOutage> {
             if let Some(recovery) = recovery {
                 let outage = streaks
                     .entry(runner.to_owned())
                     .or_insert_with(|| RunnerOutage {
-                        since: crate::clock::now_ms(),
+                        since: now,
+                        last_failure: now,
                         recovery,
                     });
+                if now.saturating_sub(outage.last_failure) > over_after_ms {
+                    outage.since = now;
+                }
+                outage.last_failure = now;
                 outage.recovery = recovery;
                 Some(*outage)
             } else {
@@ -95,10 +116,12 @@ impl OutageTracker {
                     outages.entry(connection.clone()).or_default(),
                     runner,
                     recovery,
+                    now,
+                    over_after_ms,
                 )
             } else {
                 if let Some(streaks) = outages.get_mut(connection) {
-                    update(streaks, runner, None);
+                    update(streaks, runner, None, now, over_after_ms);
                     if streaks.is_empty() {
                         outages.remove(connection);
                     }
@@ -106,7 +129,13 @@ impl OutageTracker {
                 None
             }
         } else {
-            update(&mut self.isolated.lock().unwrap(), runner, recovery)
+            update(
+                &mut self.isolated.lock().unwrap(),
+                runner,
+                recovery,
+                now,
+                over_after_ms,
+            )
         }
     }
 }
@@ -154,4 +183,20 @@ pub fn spend_limit_from_progress(
     let pause: SpendLimitPause =
         serde_json::from_value(progress?.get(SPEND_LIMIT_PAUSE)?.clone()).ok()?;
     (session == Some(pause.session_id.as_str())).then_some(pause)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_long_after_the_last_one_starts_a_new_outage() {
+        let tracker = OutageTracker::default();
+        let since = |now| tracker.mark_expected_back("routing", now, 900).since;
+        assert_eq!(since(1_000), 1_000);
+        // Failures that follow each other keep the start, however long that lasts.
+        assert_eq!(since(1_900), 1_000);
+        assert_eq!(since(2_800), 1_000);
+        assert_eq!(since(3_701), 3_701);
+    }
 }
