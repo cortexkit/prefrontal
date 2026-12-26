@@ -1,5 +1,5 @@
 use super::rollback::{kept_names, NotReplaced, OwnFile, TakenBack};
-use super::{content_hash, copy_temp_name};
+use super::{copy_temp_name, is_launch_version};
 use crate::worktree::hydration_fs::windows as rooted;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, Metadata};
@@ -126,7 +126,7 @@ pub(super) fn replace_unchanged(
         (&displaced)
             .take(size_cap as u64 + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() > size_cap || content_hash(&bytes) != launch_hash {
+        if bytes.len() > size_cap || !is_launch_version(launch_hash, &bytes, false) {
             return Err(io::ErrorKind::AlreadyExists.into());
         }
         let published = rooted::open_for_rename(directory, temporary)?;
@@ -159,6 +159,7 @@ pub(super) fn replace_unchanged(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::internal_docs::content_hash;
     use prefrontal_test_support::ScratchDir;
     use std::fs;
 

@@ -2598,6 +2598,13 @@ impl WorkService {
                 prepared.set_changed_since_delivery(changed);
                 prepared
                     .prepare_worktree_fallback(live_worktree, &captured)
+                    .and_then(|()| {
+                        prepared.rely_on_references(
+                            &snapshot.internal_docs_json,
+                            live_worktree,
+                            internal_doc_left_out,
+                        )
+                    })
                     .map_err(|refusal| ManagerOpError {
                         code: refusal.code,
                         message: refusal.message(&primary),
@@ -2670,6 +2677,7 @@ impl WorkService {
             });
         let mut docs = crate::internal_docs::DisposalDocs::carry(
             primary,
+            &worktree.path,
             &item_id,
             &snapshots,
             skipped,

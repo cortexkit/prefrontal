@@ -266,18 +266,20 @@ fn take_back_at(
 
 /// Points between two renames where a test can save a file as somebody else would.
 #[cfg(all(unix, test))]
-pub(super) mod test_hooks {
+pub(crate) mod test_hooks {
     use std::cell::RefCell;
 
     type Hook = RefCell<Option<Box<dyn FnOnce()>>>;
 
     thread_local! {
-        pub(in crate::internal_docs) static BEFORE_EXCHANGE: Hook = const { RefCell::new(None) };
+        pub(crate) static BEFORE_EXCHANGE: Hook = const { RefCell::new(None) };
         pub(super) static BEFORE_EXCHANGE_BACK: Hook = const { RefCell::new(None) };
         pub(super) static AFTER_MOVE_ASIDE: Hook = const { RefCell::new(None) };
+        /// Refuse every replacement, as Windows does while a program holds the file open.
+        pub(crate) static HELD_OPEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
-    pub(super) fn set(point: &'static std::thread::LocalKey<Hook>, hook: impl FnOnce() + 'static) {
+    pub(crate) fn set(point: &'static std::thread::LocalKey<Hook>, hook: impl FnOnce() + 'static) {
         point.with_borrow_mut(|slot| *slot = Some(Box::new(hook)));
     }
 

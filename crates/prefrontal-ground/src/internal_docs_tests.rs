@@ -124,6 +124,7 @@ fn disposal_copy_failure_keeps_other_valid_documents() {
         ]).to_string();
     let carried = DisposalDocs::carry(
         Ok(primary.to_str().unwrap().into()),
+        "/no-worktree",
         "wi_disposal",
         &[snapshot],
         Vec::new(),
@@ -849,6 +850,7 @@ fn scratch_build_hold_and_copy_notes_cap_real_document_lists() {
         published: Vec::new(),
         kept_id: String::new(),
         kept_both: Vec::new(),
+        recovered: Vec::new(),
         no_launch_record: false,
         updated: (0..100)
             .map(|index| format!("{ROOT}/research/report-{index:03}.md"))

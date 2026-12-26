@@ -240,7 +240,7 @@ impl CampaignService {
                 digest(""),
             )
             .map_err(|error| ManagerOpError::invalid(error.to_string()))?;
-        let internal_docs = match &accepted {
+        let (internal_docs, checkout_hold) = match &accepted {
             Some((task_id, worktree)) => {
                 if Path::new(&worktree.path).exists() {
                     prefrontal_base::execution_binding::verify(
@@ -253,23 +253,26 @@ impl CampaignService {
                 }
                 // The replacement may be settled already, so its checkout can be removed at any
                 // time. A file missing from a half-removed checkout would look like one its owner
-                // deleted, and would be left out. Everything needed is in memory afterwards.
+                // deleted, and would be left out. It is held until the files are published, because
+                // a file the main checkout has lost meanwhile is copied from it.
                 let hold = prefrontal_base::worktree::hold_checkout(&worktree.path);
-                self.work.prepare_accepted_delivery_internal_docs(
+                let docs = self.work.prepare_accepted_delivery_internal_docs(
                     Some(task_id.as_str()),
                     &context.item_id,
                     &context.repo_path,
                     hold.as_ref().map(|_| worktree.path.as_str()),
                     &[],
-                )?
+                )?;
+                (docs, hold)
             }
-            None => None,
+            None => (None, None),
         };
         let store = Arc::clone(ports.store());
         let item_id = context.item_id.clone();
         let repo_path = context.repo_path.clone();
         // Publishing can wait for another settlement, so it runs on the blocking pool.
         let publish = move || {
+            let _checkout_hold = checkout_hold;
             let refused = |refusal: prefrontal_base::internal_docs::DocRefusal| ManagerOpError {
                 code: refusal.code,
                 message: refusal.message(&repo_path),

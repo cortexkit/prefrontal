@@ -1,7 +1,8 @@
 use super::{
     cap_display_rows, content_hash, existing_nested_git_repository, inspect_child, is_script,
-    open_root, parent, parse_with_main_references, script_is_executable, validate_path,
-    CapturedFile, CopiedDocs, InternalDoc, PreparedDocs, NESTED_GIT_PREFIX, SETTLE_FILE_CAP,
+    launch_record, open_root, parent, parse_with_main_references, script_is_executable,
+    validate_path, CapturedFile, CopiedDocs, InternalDoc, PreparedDocs, NESTED_GIT_PREFIX,
+    SETTLE_FILE_CAP,
 };
 use crate::worktree::{primary_checkout, TaskWorktree};
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path};
@@ -60,7 +61,11 @@ fn carry_documents(
     let mut hashes = prepared
         .files
         .iter()
-        .map(|(path, file)| (carried_path(&copied, path), content_hash(&file.bytes)))
+        .map(|(path, file)| {
+            let executable = is_script(path).then_some(file.executable);
+            let record = launch_record(&content_hash(&file.bytes), executable);
+            (carried_path(&copied, path), record)
+        })
         .collect::<BTreeMap<_, _>>();
 
     let mut skips = Vec::new();
@@ -82,10 +87,13 @@ fn carry_documents(
                     .map_err(|refusal| refusal.launch_message())
             })();
             match result {
-                Ok(mut reference) => {
-                    hashes.insert(carried_path(&reference, &doc.path), hash.to_owned());
-                    copied.published.append(&mut reference.published);
-                    copied.kept_both.append(&mut reference.kept_both);
+                Ok(reference) => {
+                    let executable = is_script(&doc.path).then_some(doc.executable);
+                    hashes.insert(
+                        carried_path(&reference, &doc.path),
+                        launch_record(hash, executable),
+                    );
+                    copied.append(reference);
                 }
                 Err(reason) => skips.push(format!(
                     "{} · {} bytes · not carried: {reason}",

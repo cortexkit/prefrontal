@@ -4390,9 +4390,18 @@ async fn launch_records_hashes_for_named_attached_and_retry_carried_internal_fil
             vec![(named, "named design"), (carried, "previous report")]
         };
         for (path, bytes) in expected {
+            // A script's record also says whether its owner could execute it.
+            let mode = if cfg!(unix) && path.starts_with(".cortexkit/scripts/") {
+                ":-"
+            } else {
+                ""
+            };
             assert_eq!(
                 hashes.get(path),
-                Some(&crate::internal_docs::content_hash(bytes.as_bytes())),
+                Some(&format!(
+                    "{}{mode}",
+                    crate::internal_docs::content_hash(bytes.as_bytes())
+                )),
                 "{path}: {hashes:?}"
             );
         }
@@ -29321,6 +29330,53 @@ async fn a_refused_settlement_never_removes_files_another_one_accepted() {
         vec![b'r'; crate::internal_docs::FILE_CAP + 1]
     );
     assert!(primary.join(captured).exists());
+}
+
+/// At delivery the main checkout has the same report, so the snapshot stores no bytes. That copy
+/// is gone again before settle, as when another settlement takes back what it had published.
+#[tokio::test]
+async fn settle_restores_a_report_the_main_checkout_lost_since_delivery() {
+    for worker_has_it in [true, false] {
+        let rt = runtime();
+        let task_id = format!("bg_lost_reference_{worker_has_it}");
+        let (worktree, item) = internal_docs_delivery_fixture(&rt, &task_id);
+        let main_report = Path::new(&worktree.repo_root).join(SETTLE_CHOICE_REPORT);
+        let worker_report = Path::new(&worktree.path).join(SETTLE_CHOICE_REPORT);
+        std::fs::create_dir_all(main_report.parent().unwrap()).unwrap();
+        std::fs::copy(&worker_report, &main_report).unwrap();
+        let snapshot =
+            crate::delivery_snapshot::build_delivery_snapshot(&rt.store, &item, 1).unwrap();
+        assert!(
+            snapshot.internal_docs_json.contains("main_checkout_sha256"),
+            "{}",
+            snapshot.internal_docs_json
+        );
+        std::fs::remove_file(&main_report).unwrap();
+        if !worker_has_it {
+            std::fs::remove_file(&worker_report).unwrap();
+        }
+        let mut request =
+            json!({"id": item, "idempotency_key": "lost-reference", "work_quality": 90});
+        if !worker_has_it {
+            let error = rt.work_settle_op(request.clone()).await.unwrap_err();
+            assert_eq!(error.code, "internal_doc_reference_lost", "{error:?}");
+            assert!(error.message.contains(SETTLE_CHOICE_REPORT), "{error:?}");
+            assert!(rt.store.latest_settlement(&item).unwrap().is_none());
+            assert!(!worktree_cleanup_started(
+                &rt.store.get_task(&task_id).unwrap().unwrap()
+            ));
+            request["left_out"] = json!([SETTLE_CHOICE_REPORT]);
+        }
+        let settled = rt.work_settle_op(request).await.unwrap();
+        assert_eq!(settled["outcome"], "settled", "{settled}");
+        assert_eq!(main_report.exists(), worker_has_it, "{settled}");
+        if worker_has_it {
+            assert_eq!(
+                std::fs::read(&main_report).unwrap(),
+                b"frozen audit report\n"
+            );
+        }
+    }
 }
 
 #[tokio::test]

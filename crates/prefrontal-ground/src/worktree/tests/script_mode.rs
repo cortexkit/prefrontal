@@ -74,3 +74,54 @@ fn a_script_whose_execute_bit_alone_changed_is_delivered() {
     assert!(remove_task_worktree(&wt, true).removed);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// The worker edits a script while somebody changes only its execute bit in the main checkout,
+/// before settle plans the copy or just before it swaps the files.
+#[test]
+fn a_main_checkout_script_whose_execute_bit_changed_is_not_replaced() {
+    use crate::internal_docs::test_hooks;
+    for (launched, chmodded) in [(0o755, 0o644), (0o644, 0o755)] {
+        for during_copy in [false, true] {
+            let (root, mut wt, _) = selective_hydration_fixture("main-script-mode");
+            write_hydration_input(&wt.repo_root, RUN, "launch\n");
+            set_mode(&wt.repo_root, RUN, launched);
+            hydrate_task_context(&mut wt, Some(&format!("Read `{RUN}`")), None).unwrap();
+            std::fs::write(Path::new(&wt.path).join(RUN), "worker\n").unwrap();
+            let snapshot =
+                serde_json::to_string(&capture(&wt.path, Some(&wt.repo_root)).unwrap()).unwrap();
+            let prepared = PreparedDocs::prepare_with_launch_hashes(
+                &wt.repo_root,
+                "wi_main_mode",
+                &[snapshot],
+                Some(copied_launch_hashes(&wt.path)),
+            )
+            .unwrap();
+            if during_copy {
+                let main = wt.repo_root.clone();
+                test_hooks::set(&test_hooks::BEFORE_EXCHANGE, move || {
+                    set_mode(&main, RUN, chmodded)
+                });
+            } else {
+                set_mode(&wt.repo_root, RUN, chmodded);
+            }
+            prepared.copy().unwrap().commit();
+
+            let main = Path::new(&wt.repo_root);
+            let case = format!("{launched:o} to {chmodded:o}, during copy: {during_copy}");
+            assert_eq!(
+                std::fs::read(main.join(RUN)).unwrap(),
+                b"launch\n",
+                "{case}"
+            );
+            assert_eq!(
+                owner_can_execute(&wt.repo_root, RUN),
+                chmodded == 0o755,
+                "{case}"
+            );
+            let beside = main.join(".cortexkit/scripts/run.wi_main_mode.sh");
+            assert_eq!(std::fs::read(beside).unwrap(), b"worker\n", "{case}");
+            assert!(remove_task_worktree(&wt, true).removed);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+}

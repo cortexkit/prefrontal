@@ -29,18 +29,29 @@ use windows::*;
 #[cfg(windows)]
 pub(crate) use windows::{inspect_child, open_directory};
 
+mod launch_record;
+use launch_record::{is_launch_version, launch_record};
 mod publication;
 pub use publication::PublicationGuard;
 #[cfg(any(test, feature = "test-support"))]
 pub use publication::{claim_checkout_for_test, WAITING_FOR_TEST};
+mod references;
+use references::{References, LOST_REASON};
 mod retry;
 pub use retry::{carry_retry_documents, carry_snapshot_documents};
 mod rollback;
+#[cfg(all(unix, test))]
+pub(crate) use rollback::test_hooks;
 #[cfg(unix)]
 use rollback::undo_exchange;
 use rollback::{NotReplaced, OwnFile, PublishedDoc};
 
 static COPY_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// How often a copy tries again although nothing at its destination changed, and how long it
+/// waits before each try. Windows refuses to replace a file that a program holds open.
+const UNCHANGED_PLAN_RETRIES: usize = 3;
+const UNCHANGED_PLAN_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[cfg(any(test, feature = "test-support"))]
 static COPY_BEFORE_WRITE_HOOK: std::sync::OnceLock<
@@ -927,15 +938,19 @@ pub fn parse_launch_hashes(
 /// Worktree materialization merges the destinations returned by `carry_worktree_documents`
 /// into this map without marking them hydrated, so `capture` still includes prior worker output.
 pub fn copied_launch_hashes(worktree: &str) -> BTreeMap<String, String> {
-    crate::worktree::hydrated_content_digests(worktree)
+    let crate::worktree::HydratedInputs {
+        content_digests,
+        script_owner_execute,
+    } = crate::worktree::hydrated_inputs(worktree);
+    content_digests
         .into_iter()
         .filter_map(|(path, digest)| {
             if !is_carried_path(&path) {
                 return None;
             }
-            digest
-                .strip_prefix("file:")
-                .map(|hash| (path, hash.to_string()))
+            let hash = digest.strip_prefix("file:")?;
+            let record = launch_record(hash, script_owner_execute.get(&path).copied());
+            Some((path, record))
         })
         .collect()
 }
@@ -1434,6 +1449,8 @@ pub struct PreparedDocs {
     pub skipped: Vec<SkippedDoc>,
     /// Carried paths whose worker-checkout copy differs from the capture.
     changed_since_delivery: Vec<String>,
+    /// Files the capture left to the main checkout's own copy.
+    references: References,
 }
 
 #[derive(PartialEq, Eq)]
@@ -1471,12 +1488,14 @@ pub struct CopiedDocs {
     kept_id: String,
     updated: Vec<String>,
     kept_both: Vec<(String, String)>,
+    /// Files the main checkout had at delivery and has lost since.
+    recovered: Vec<String>,
     no_launch_record: bool,
 }
 
 impl CopiedDocs {
     pub fn settlement_notes(&self, notes: Option<String>) -> Option<String> {
-        if self.kept_both.is_empty() && self.updated.is_empty() {
+        if self.kept_both.is_empty() && self.updated.is_empty() && self.recovered.is_empty() {
             return notes;
         }
         let mut evidence = self
@@ -1484,6 +1503,9 @@ impl CopiedDocs {
             .iter()
             .map(|path| format!("updated: {path}"))
             .collect::<Vec<_>>();
+        evidence.extend(self.recovered.iter().map(|path| {
+            format!("TODO(ALF): {path}: the main checkout had this file at delivery and lost it since; copied from the worktree")
+        }));
         if self.no_launch_record && !self.kept_both.is_empty() {
             evidence.push("Carry baseline: no launch record; legacy keep-both behavior.".into());
         }
@@ -1496,6 +1518,14 @@ impl CopiedDocs {
             Some(notes) => format!("{notes}\n{evidence}"),
             None => evidence,
         })
+    }
+
+    /// Take over another batch of the same settlement.
+    fn append(&mut self, mut more: Self) {
+        self.published.append(&mut more.published);
+        self.updated.append(&mut more.updated);
+        self.kept_both.append(&mut more.kept_both);
+        self.recovered.append(&mut more.recovered);
     }
 
     pub fn commit(mut self) {
@@ -1541,8 +1571,11 @@ pub struct DisposalDocs {
 }
 
 impl DisposalDocs {
+    /// `worktree` is the checkout about to be deleted. A file a snapshot left to the main
+    /// checkout is copied from there if the main checkout has lost it since.
     pub fn carry(
         root: Result<String, String>,
+        worktree: &str,
         work_item_id: &str,
         snapshots: &[String],
         skipped: Vec<SkippedDoc>,
@@ -1554,6 +1587,7 @@ impl DisposalDocs {
                 kept_id: short_item_id(work_item_id),
                 updated: Vec::new(),
                 kept_both: Vec::new(),
+                recovered: Vec::new(),
                 no_launch_record: launch_hashes.is_none(),
             },
             carried_count: 0,
@@ -1611,7 +1645,18 @@ impl DisposalDocs {
                 }
             };
             result.skipped.append(&mut prepared.skipped);
-            for (path, file) in std::mem::take(&mut prepared.files) {
+            // `parse` above accepted the same snapshot.
+            let references = References::new(snapshot, Some(worktree)).unwrap_or_default();
+            let (lost, gone) = references.lost_by(&prepared.root);
+            result
+                .skipped
+                .extend(gone.into_iter().map(|doc| SkippedDoc {
+                    path: doc.path.clone(),
+                    size: doc.size,
+                    reason: LOST_REASON.into(),
+                }));
+            let recovered = lost.keys().cloned().collect::<HashSet<_>>();
+            for (path, file) in std::mem::take(&mut prepared.files).into_iter().chain(lost) {
                 if carried
                     .get(&path)
                     .is_some_and(|versions| versions.contains(&file))
@@ -1623,10 +1668,11 @@ impl DisposalDocs {
                 // Keep successful copies even if another file fails, but retain rollback until
                 // the task's terminal close succeeds. Strict settlement still copies atomically.
                 match prepared.copy_files(&files) {
-                    Ok(mut copied) => {
-                        result.copied.published.append(&mut copied.published);
-                        result.copied.updated.append(&mut copied.updated);
-                        result.copied.kept_both.append(&mut copied.kept_both);
+                    Ok(copied) => {
+                        result.copied.append(copied);
+                        if recovered.contains(&path) {
+                            result.copied.recovered.push(path.clone());
+                        }
                         result.carried_count += 1;
                         result.carried_bytes += size;
                         carried.entry(path).or_default().extend(files.into_values());
@@ -1750,6 +1796,12 @@ impl DocRefusal {
         if self.code == "internal_doc_worktree_refused" {
             return format!(
                 "Settle refused; nothing was changed and the worktree is kept. These internal docs were too large to store at delivery and can't be copied from the worktree now: {}. Copy them out yourself and retry, or name them in left_out to settle without them (they are then deleted with the worktree).",
+                self.paths.join("; "),
+            );
+        }
+        if self.code == "internal_doc_reference_lost" {
+            return format!(
+                "TODO(ALF): Settle refused and the worktree is kept. The main checkout had the same bytes as these files at delivery, so they were not stored. Now neither the main checkout nor the worktree has them: {}. Put them back in one of the two and retry, or name them in left_out to settle without them.",
                 self.paths.join("; "),
             );
         }
@@ -2515,11 +2567,8 @@ impl PreparedDocs {
             launch_hashes,
             skipped,
             changed_since_delivery: Vec::new(),
+            references: References::default(),
         })
-    }
-
-    pub fn copy(&self) -> Result<CopiedDocs, DocRefusal> {
-        self.copy_selected_files(&self.files, Some(false), None)
     }
 
     fn copy_files(&self, files: &BTreeMap<String, CapturedFile>) -> Result<CopiedDocs, DocRefusal> {
@@ -2610,12 +2659,15 @@ impl PreparedDocs {
             kept_id: short_item_id(&self.work_item_id),
             updated: Vec::new(),
             kept_both: Vec::new(),
+            recovered: Vec::new(),
             no_launch_record: self.launch_hashes.is_none(),
         };
         let mut failures = Vec::new();
         for (source, bytes) in files.iter().filter(|(_, file)| selected(file)) {
             let result = (|| {
                 let mut destination = destinations[source].clone();
+                let mut unchanged_plans = 0;
+                let mut beside = false;
                 loop {
                     let launch_hash = (destination == *source)
                         .then(|| {
@@ -2645,19 +2697,41 @@ impl PreparedDocs {
                     match result {
                         Ok(()) => break,
                         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            destination = plan_destination(
-                                &self.root,
-                                source,
-                                bytes,
-                                &self.work_item_id,
-                                files,
-                                self.launch_hashes.as_ref(),
-                            )
-                            .map_err(|error| DocRefusal {
+                            let refused = |error: std::io::Error| DocRefusal {
                                 code: "internal_doc_exists",
                                 paths: vec![source.clone()],
                                 detail: Some(destination_problem(source, bytes, &error)),
-                            })?;
+                            };
+                            let plan_beside = || {
+                                plan_beside(&self.root, source, bytes, &self.work_item_id, files)
+                            };
+                            let mut planned = if beside {
+                                plan_beside()
+                            } else {
+                                plan_destination(
+                                    &self.root,
+                                    source,
+                                    bytes,
+                                    &self.work_item_id,
+                                    files,
+                                    self.launch_hashes.as_ref(),
+                                )
+                            }
+                            .map_err(refused)?;
+                            // Other settlements wait for this checkout meanwhile, so never retry forever.
+                            if planned == destination {
+                                unchanged_plans += 1;
+                                if unchanged_plans <= UNCHANGED_PLAN_RETRIES {
+                                    std::thread::sleep(UNCHANGED_PLAN_WAIT);
+                                } else if beside {
+                                    return Err(refused(error));
+                                } else {
+                                    beside = true;
+                                    unchanged_plans = 0;
+                                    planned = plan_beside().map_err(refused)?;
+                                }
+                            }
+                            destination = planned;
                         }
                         Err(error) => {
                             return Err(DocRefusal {
@@ -2796,13 +2870,25 @@ fn plan_destination(
         Some(current)
             if launch_hashes
                 .and_then(|hashes| hashes.get(source))
-                .is_some_and(|hash| *hash == content_hash(&current.bytes)) =>
+                .is_some_and(|record| {
+                    is_launch_version(record, &current.bytes, current.executable)
+                }) =>
         {
             return Ok(source.to_string())
         }
         Some(_) => {}
     }
+    plan_beside(root, source, captured, work_item_id, sources)
+}
 
+/// Find a name beside `source` that is free or already holds the same file.
+fn plan_beside(
+    root: &File,
+    source: &str,
+    captured: &CapturedFile,
+    work_item_id: &str,
+    sources: &BTreeMap<String, CapturedFile>,
+) -> std::io::Result<String> {
     let mut counter = 1usize;
     loop {
         let candidate = suffixed_path(source, work_item_id, counter);
@@ -2976,7 +3062,12 @@ fn replace_unchanged(
     id: &str,
 ) -> Result<ReplacementBackup, NotReplaced> {
     #[cfg(test)]
-    rollback::test_hooks::run(&rollback::test_hooks::BEFORE_EXCHANGE);
+    {
+        if test_hooks::HELD_OPEN.get() {
+            return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists).into());
+        }
+        test_hooks::run(&test_hooks::BEFORE_EXCHANGE);
+    }
     rename_exchange(directory, temporary, name).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             std::io::ErrorKind::AlreadyExists.into()
@@ -2989,12 +3080,14 @@ fn replace_unchanged(
     // CopiedDocs::commit removes the backup; Drop restores it if closing the task fails.
     let matches = (|| {
         let previous = inspect_child(directory, temporary)?;
-        if !previous.metadata()?.is_file() {
+        let metadata = previous.metadata()?;
+        if !metadata.is_file() {
             return Ok(false);
         }
         let mut bytes = Vec::new();
         previous.take(size_cap as u64 + 1).read_to_end(&mut bytes)?;
-        Ok::<_, std::io::Error>(content_hash(&bytes) == launch_hash)
+        let executable = script_is_executable(&metadata);
+        Ok::<_, std::io::Error>(is_launch_version(launch_hash, &bytes, executable))
     })();
     if matches.as_ref().is_ok_and(|matches| *matches) {
         return Ok(temporary.to_owned());
@@ -3111,7 +3204,7 @@ fn publish_worktree_file(
         && !current
             .as_ref()
             .zip(launch_hash)
-            .is_some_and(|(file, hash)| content_hash(&file.bytes) == hash)
+            .is_some_and(|(file, record)| is_launch_version(record, &file.bytes, file.executable))
     {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }
@@ -3180,7 +3273,7 @@ fn copy_one(
         && !current
             .as_ref()
             .zip(launch_hash)
-            .is_some_and(|(file, hash)| content_hash(&file.bytes) == hash)
+            .is_some_and(|(file, record)| is_launch_version(record, &file.bytes, file.executable))
     {
         return Err(std::io::ErrorKind::AlreadyExists.into());
     }

@@ -171,6 +171,64 @@ fn a_file_that_appears_during_the_rollback_is_never_replaced() {
     }
 }
 
+/// The worker replaced the launched report by one of `size` bytes. Over `FILE_CAP` it is not
+/// stored at delivery and settle takes it from the worker's checkout.
+fn prepare_sized(primary: &Path, size: usize) -> PreparedDocs {
+    let worker = ScratchDir::new("publication-sized-worker");
+    write(worker.path(), REPORT, &"w".repeat(size));
+    let snapshot = capture(worker.path().to_str().unwrap(), None).unwrap();
+    let snapshot = serde_json::to_string(&snapshot).unwrap();
+    let hashes = BTreeMap::from([(REPORT.to_string(), content_hash(b"launch"))]);
+    let mut prepared = PreparedDocs::prepare_with_launch_hashes(
+        primary.to_str().unwrap(),
+        "wi_0123456789abcdef",
+        std::slice::from_ref(&snapshot),
+        Some(hashes),
+    )
+    .unwrap();
+    prepared
+        .prepare_worktree_fallback(worker.path().to_str(), &snapshot)
+        .unwrap();
+    prepared
+}
+
+/// The launch version is unchanged, so every new plan picks its path again, but a program holds
+/// it open and Windows won't replace it.
+#[test]
+fn a_file_held_open_stays_and_the_copy_goes_beside_it() {
+    for size in [6, FILE_CAP + 1] {
+        let primary = ScratchDir::new("publication-held-open");
+        write(primary.path(), REPORT, "launch");
+        let prepared = prepare_sized(primary.path(), size);
+        #[cfg(windows)]
+        let writer = fs::OpenOptions::new()
+            .write(true)
+            .open(primary.join(REPORT))
+            .unwrap();
+        #[cfg(unix)]
+        test_hooks::HELD_OPEN.set(true);
+
+        let staged = prepared.stage_worktree_fallback().unwrap();
+        prepared.publish_worktree_fallback(staged).unwrap().commit();
+        prepared.copy().unwrap().commit();
+
+        #[cfg(windows)]
+        drop(writer);
+        #[cfg(unix)]
+        test_hooks::HELD_OPEN.set(false);
+        assert_eq!(
+            folder(primary.path()),
+            BTreeMap::from([
+                ("report.md".to_string(), "launch".to_string()),
+                (
+                    "report.wi_0123456789abcdef.md".to_string(),
+                    "w".repeat(size)
+                ),
+            ])
+        );
+    }
+}
+
 /// Two saves while settle replaces the launch version: one before it swaps in the worker's file,
 /// one after it noticed the first and before it swaps back.
 #[cfg(unix)]
@@ -180,24 +238,8 @@ fn two_saves_during_a_publication_are_both_kept() {
         for in_place in [true, false] {
             let primary = ScratchDir::new("publication-two-saves");
             write(primary.path(), REPORT, "launch");
-            let worker = ScratchDir::new("publication-two-saves-worker");
             let size = if from_worktree { FILE_CAP + 1 } else { 6 };
-            write(worker.path(), REPORT, &"w".repeat(size));
-            let snapshot = capture(worker.path().to_str().unwrap(), None).unwrap();
-            let snapshot = serde_json::to_string(&snapshot).unwrap();
-            let mut prepared = PreparedDocs::prepare_with_launch_hashes(
-                primary.path().to_str().unwrap(),
-                "wi_0123456789abcdef",
-                std::slice::from_ref(&snapshot),
-                Some(BTreeMap::from([(
-                    REPORT.to_string(),
-                    content_hash(b"launch"),
-                )])),
-            )
-            .unwrap();
-            prepared
-                .prepare_worktree_fallback(worker.path().to_str(), &snapshot)
-                .unwrap();
+            let prepared = prepare_sized(primary.path(), size);
             let save = |bytes: &'static str| {
                 let root = primary.path().to_path_buf();
                 move || {
