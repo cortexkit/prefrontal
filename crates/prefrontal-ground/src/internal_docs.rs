@@ -1504,7 +1504,7 @@ impl CopiedDocs {
             .map(|path| format!("updated: {path}"))
             .collect::<Vec<_>>();
         evidence.extend(self.recovered.iter().map(|path| {
-            format!("TODO(ALF): {path}: the main checkout had this file at delivery and lost it since; copied from the worktree")
+            format!("copied from the worktree, because the main checkout no longer has it: {path}")
         }));
         if self.no_launch_record && !self.kept_both.is_empty() {
             evidence.push("Carry baseline: no launch record; legacy keep-both behavior.".into());
@@ -1801,7 +1801,7 @@ impl DocRefusal {
         }
         if self.code == "internal_doc_reference_lost" {
             return format!(
-                "TODO(ALF): Settle refused and the worktree is kept. The main checkout had the same bytes as these files at delivery, so they were not stored. Now neither the main checkout nor the worktree has them: {}. Put them back in one of the two and retry, or name them in left_out to settle without them.",
+                "Settle refused, and the worktree is kept. At delivery the main checkout already had these files with the same contents, so no copy was stored. Now neither the main checkout nor the worktree has them: {}. Put them back in one of the two and settle again, or name them in left_out to settle without them.",
                 self.paths.join("; "),
             );
         }

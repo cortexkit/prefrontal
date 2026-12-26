@@ -14,7 +14,7 @@ use std::io::{Read, Result};
 use std::path::Path;
 
 pub(super) const LOST_REASON: &str =
-    "TODO(ALF): neither the main checkout nor the worktree has this file any more";
+    "neither the main checkout nor the worktree has this file any more";
 
 /// The references one delivery relies on, and where the worker's own files are.
 #[derive(Default)]

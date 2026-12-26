@@ -2820,7 +2820,7 @@ async fn stale_unshipped_work_notice_leaves_the_runner_queue_and_keeps_its_sibli
     f.conn
         .execute_batch(
             "INSERT INTO work_items(id,type,title,status,created_at,updated_at)
-                VALUES('wi_done','task','TODO(ALF)','done',1,1);
+                VALUES('wi_done','task','Checks pass','done',1,1);
              INSERT INTO work_settlement_saga(operation_id,idempotency_key,item_id,
                 expected_state_version,state_version,phase,outcome,resolved_merged_ref,
                 provenance_ref,affected_items_json,created_at,updated_at,integrated)
@@ -2831,7 +2831,7 @@ async fn stale_unshipped_work_notice_leaves_the_runner_queue_and_keeps_its_sibli
     let cases = [UnshippedCase {
         item: "wi_done".into(),
         commit: "c1".into(),
-        title: "TODO(ALF)".into(),
+        title: "Checks pass".into(),
         repo_path: "/work/core".into(),
         settled_at_ms: 1,
     }];
