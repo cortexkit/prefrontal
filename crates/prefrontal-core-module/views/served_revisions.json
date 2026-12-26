@@ -4,32 +4,32 @@
     "sha256": "92226e5b1d894087580b11ab46ee9492d687268d2941a595b2b58ac50f7c4162"
   },
   "tp1:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1": {
-    "template_revision": 8,
-    "sha256": "ddae8b11973f8a411f00a0951fb9a4f7338389e082f015ea68f8104f6601c5f6"
+    "template_revision": 7,
+    "sha256": "f2a70194c10589c5333d2eb30786deb1be388af1a48492f88f7b389c5cd2c27a"
   },
   "tp1:ask:7a2244dbcff350adf2dabad9f354f7cba5b9e5633477317c448810a0dc4526cb:1": {
-    "template_revision": 8,
-    "sha256": "d08060032cff01e13834cf258ba4904da0544258f5972d4f62927dd8331f8595"
+    "template_revision": 7,
+    "sha256": "df281b3535b82e8f6d62208e1e724cc7f24fc09964c21cf5c221de0a1ad6b2f4"
   },
   "tp1:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1": {
-    "template_revision": 8,
-    "sha256": "d67db7eb0723357d3556c3fc77e9018e4be848280e9fe75ee70f8392b5248cc3"
+    "template_revision": 7,
+    "sha256": "78b4d8357897da8b3a845a03b141e3ecf526ecf241dc998ca1ec6998a974efdb"
   },
   "tp1:ask:9de1cd9fe6983522685b17060de8ec70f227eafd3cbdb4237191f498f3a673fc:1": {
-    "template_revision": 8,
-    "sha256": "3dd618782f134c20b9a992868176dbf4860d6590d215c463d4f6c03d0e98bfef"
+    "template_revision": 7,
+    "sha256": "da9153de7beec6bb9dbcedc61d134a73baefd964d0d2ca45f79df4f4e5b6ca68"
   },
   "tp1:ask:a7196294faa662ecca5ed170ab5645ac11a1d6c4ff1da24b00c75daaa72ea7c6:1": {
-    "template_revision": 8,
-    "sha256": "2b35e41b7af128103c4ce6177fcd91ca77d433f286026cf291a32a3271db3471"
+    "template_revision": 7,
+    "sha256": "e733d4f261b3ce3f283c61c95a425955c82bc142738c3641502e8cffa8fb8d21"
   },
   "tp1:ask:b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b:1": {
-    "template_revision": 8,
-    "sha256": "43e60aacaf02a82241cd7303d84bd939679a5041b22b76e92fd382cb6b867fb9"
+    "template_revision": 7,
+    "sha256": "65294c3296d1d31d19367e7e292ebbcc5fc8898a006c6f83a54208c0f1a9b05d"
   },
   "tp1:ask:e3ab43b4e51860203db2688a813d6bbf4d5a8b590b011c16aeb7117ecdaad087:1": {
-    "template_revision": 8,
-    "sha256": "88538730a87cc50b8c87cd8c36d46e119fbec33991c9f540b622cd15b2c676b5"
+    "template_revision": 7,
+    "sha256": "6fcf3008ac320c59499355d186a931814925e73082e4aafac6257ae415b7f835"
   },
   "tp1:board:18e07ce46b40e34fd1a74dd4cbd830cadc27c6befed6a17e5bb6c84291e2de07:1": {
     "template_revision": 0,
@@ -132,28 +132,28 @@
     "sha256": "6f35d4a858d0f36af5327baa29a8ea88f3469a063843c75aa272e89244f54638"
   },
   "tp2:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1": {
-    "template_revision": 8,
-    "sha256": "2ccc94a5b7e2dd15ffa2c5078b296ab044aa2b807b2de172b4ae225e8df9f488"
+    "template_revision": 7,
+    "sha256": "73b150a2f0a1bcd9d165fa1a32530f06653c1fe2dbbc45a357bcd65213ebb378"
   },
   "tp2:ask:7a2244dbcff350adf2dabad9f354f7cba5b9e5633477317c448810a0dc4526cb:1": {
-    "template_revision": 8,
-    "sha256": "80109f6ae5d7ebe7924657db8290df6339d7e67039d9a26b0978d7f1b56b451d"
+    "template_revision": 7,
+    "sha256": "f481c4af613f01754fda8a4f97622e1f7d8700deb93266fff6538322d75f4583"
   },
   "tp2:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1": {
-    "template_revision": 8,
-    "sha256": "be86b108fb81b645970dfad4fa267eb82d7a523605862c8ea47ac255a1a31015"
+    "template_revision": 7,
+    "sha256": "3dc64b1cf63d2d1e3219d25c6c9330d4b739ec0b45b0c08cdbafa858b59f03fe"
   },
   "tp2:ask:9de1cd9fe6983522685b17060de8ec70f227eafd3cbdb4237191f498f3a673fc:1": {
-    "template_revision": 8,
-    "sha256": "52558ea510663cca0fb3e24ad6c51f99788f35d863a3a022e0cabddbc2948e57"
+    "template_revision": 7,
+    "sha256": "a19daf24d5fff6cb11f82554bd6f53f30aa21170e956977bf849c6f7fdf221c2"
   },
   "tp2:ask:a7196294faa662ecca5ed170ab5645ac11a1d6c4ff1da24b00c75daaa72ea7c6:1": {
-    "template_revision": 8,
-    "sha256": "341756d216aa41c842a6ed72863e0e1b6a034946531761d1bb40a0669463662b"
+    "template_revision": 7,
+    "sha256": "5193425f5f5120ed9879816abb905882758dcdc70607ca0fb3e9d51a1cb7f36d"
   },
   "tp2:ask:b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b:1": {
-    "template_revision": 8,
-    "sha256": "52d7d100995ddf2c9b49ebba6da3bacdd142dac6b40927db20323e74e3b7c1b4"
+    "template_revision": 7,
+    "sha256": "ac79b05c771d87d13cc8c523ffb4bcdc0be425af4eb5083a8cc083dd5f4bc189"
   },
   "tp2:board:7014abd236f8d2f56e0d9e2130effc70d6d898677f6f7da0aca78c0e1d7393e2:1": {
     "template_revision": 0,

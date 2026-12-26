@@ -213,37 +213,18 @@ fn room_views_keep_the_mute_header_only_on_schemas_with_mute() {
 }
 
 #[test]
-fn tool_views_history_schemas_recompute_and_manifests_pass_occipital_check() {
-    let checker = std::env::var_os("OCCIPITAL_CHECK").filter(|binary| !binary.is_empty());
-    let scratch = checker
-        .as_ref()
-        .map(|_| prefrontal_test_support::ScratchDir::new("occipital-view-history"));
+fn tool_views_history_schemas_recompute_and_pass_chat_views_own_check() {
     for entry in HISTORY.iter() {
         let pin = entry.tp1_pin();
-        let wire_view = view(&pin).unwrap();
-        let manifest: ViewManifest = serde_json::from_value(wire_view.clone()).unwrap();
+        let manifest: ViewManifest = serde_json::from_value(view(&pin).unwrap()).unwrap();
         manifest.record_schema.validate().unwrap();
+        let checked = manifest.clone();
         let served = manifest.tool.unwrap();
         assert_eq!(served.input_schema, entry.input_schema, "{pin}");
         // ViewTool computes the digest with the same function the catalog uses.
         assert_eq!(served.schema_pin().unwrap(), pin);
 
-        if let Some((binary, scratch)) = checker.as_ref().zip(scratch.as_ref()) {
-            let file = scratch.path().join(format!("{}.json", entry.tool));
-            let check = json!({"input_schema": served.input_schema, "view": wire_view});
-            std::fs::write(&file, serde_json::to_vec(&check).unwrap()).unwrap();
-            let output = std::process::Command::new(binary)
-                .arg(file)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{pin}: {}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-            println!("{pin}: occipital-check passed");
-        }
+        super::super::tests::assert_chat_views_accepts(&pin, &checked, &json!(served.input_schema));
     }
 }
 

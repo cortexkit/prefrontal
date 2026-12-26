@@ -391,13 +391,30 @@ fn tool_views_are_unknown_for_unserved_pins_even_when_admission_accepts_the_majo
     assert_eq!(write.schema_pin, pin);
 }
 
+/// Chat Views refuses a view that fails its registry's check, and the apps then draw a plain
+/// row. A record-only view has no template to check.
+pub(super) fn assert_chat_views_accepts(pin: &str, manifest: &ViewManifest, input_schema: &Value) {
+    if manifest.template.as_object().is_none_or(Map::is_empty) {
+        return;
+    }
+    let reports = occipital_registry::view::check_view(
+        &manifest.template,
+        &manifest.record_schema,
+        input_schema,
+    )
+    .unwrap_or_else(|error| panic!("{pin}: {error}"));
+    assert!(!reports.is_empty(), "{pin}");
+    for report in reports {
+        assert!(report.passed(), "{pin}: {report:?}");
+    }
+}
+
 #[test]
-fn tool_display_builds_occipital_check_files_from_the_live_catalog() {
+fn current_views_pass_chat_views_own_check_and_their_samples_fit_the_records() {
     let tools: Vec<_> = crate::runner_head_tools::catalog_tools()
         .into_iter()
         .chain(crate::codemode_head::catalog_tools())
         .collect();
-    let checker = std::env::var_os("OCCIPITAL_CHECK").filter(|binary| !binary.is_empty());
     for (name, samples) in [
         (
             "ask",
@@ -423,24 +440,7 @@ fn tool_display_builds_occipital_check_files_from_the_live_catalog() {
                 }
             }
         }
-        let check = json!({"input_schema":tool.input_schema,"view":view,"samples":samples});
-        assert!(check["input_schema"].is_object());
-        let bytes = serde_json::to_vec(&check).unwrap();
-        if let Some(binary) = &checker {
-            let scratch = prefrontal_test_support::ScratchDir::new("occipital-check");
-            let file = scratch.path().join(format!("{name}.json"));
-            std::fs::write(&file, bytes).unwrap();
-            let output = std::process::Command::new(binary)
-                .arg(file)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{name}: {}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        assert_chat_views_accepts(name, view, &json!(tool.input_schema));
     }
 }
 
