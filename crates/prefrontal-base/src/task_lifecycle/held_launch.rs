@@ -401,6 +401,7 @@ impl WorkService {
             if current {
                 asking.answer = heap_future(|| rt.ask_route(ports.as_ref(), &task, now_ms())).await;
             }
+            drop(asking);
         }));
     }
 

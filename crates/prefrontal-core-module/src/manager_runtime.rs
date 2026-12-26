@@ -203,7 +203,7 @@ use prefrontal_core_store::work_graph_fixtures::spec_test::SeedSpecCampaign as _
 use prefrontal_core_store::ProjectIdentitySnapshot;
 use prefrontal_core_store::{AlfonsoCoreStore, PersonaRetentionConfig};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 #[path = "consent_outcomes.rs"]
 pub mod consent_outcomes;
@@ -10271,7 +10271,7 @@ pub(crate) mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn persona_module_catalog_is_empty_until_fetched_and_tracks_generation() {
-        fn render(modules: BTreeMap<String, bool>) -> String {
+        fn render(modules: std::collections::BTreeMap<String, bool>) -> String {
             let mut bundle = crate::persona::TemplateBundle::default();
             bundle.entry = "main".to_string();
             bundle.sources.insert(

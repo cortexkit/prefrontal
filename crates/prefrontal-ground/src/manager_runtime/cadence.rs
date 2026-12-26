@@ -169,7 +169,7 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
                 tracing::warn!("No project settings for ask cadence");
                 continue;
             }
-            match merged_quiet_hours_for_directory(&directory)
+            match crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_for_directory(&directory)
                 .and_then(|q| quiet_hours_contains_now(now, q.as_ref()))
             {
                 Ok(true) => continue,
