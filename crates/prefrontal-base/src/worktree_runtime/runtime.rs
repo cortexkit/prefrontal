@@ -421,7 +421,7 @@ pub async fn acquire_pool_worktree(
                 task_worktree_version,
                 ..
             } => {
-                let config = $crate::worktree_runtime::service_items::settings_for_repository(cfg, &planned.repo_root, &self.core_ctx.project_root);
+                let config = $crate::worktree_runtime::service_items::settings_for_repository(&cfg, &planned.repo_root, &self.core_ctx.project_root);
                 let branch = slot.branch.clone();
                 let fallback = adopted.clone();
                 let launch_for_hydration = launch.clone();
