@@ -2243,6 +2243,10 @@ impl WorkService {
             (None, false)
         };
         let mut repository_range = None;
+        // A page of the claims needs the delivered commit and no list of files.
+        let claims_page = read.is_some_and(|read| {
+            crate::delivery_review::is_claims_page_request(&read.params, "files")
+        });
         let worktree = read
             .and_then(|read| read.worktree.as_ref())
             .or(plan.delivery_location.as_ref());
@@ -2309,7 +2313,7 @@ impl WorkService {
             };
             match resolved {
                 Ok(range) => {
-                    if repository_only {
+                    if repository_only || claims_page {
                         repository_range = Some(range.clone());
                     }
                     if let Some(worktree) = worktree {
@@ -2321,7 +2325,7 @@ impl WorkService {
                             )
                         );
                     }
-                    if let Some(read) = read {
+                    if let Some(read) = read.filter(|_| !claims_page) {
                         shown["deliveryInventory"] = json!(
                             self.show_reads
                                 .inventory(read, range, worktree_op.as_ref(), repository_only)

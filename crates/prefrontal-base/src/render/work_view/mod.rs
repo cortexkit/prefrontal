@@ -181,8 +181,23 @@ fn render_claims_page(input: &Value) -> Option<Value> {
         return None;
     }
     // Read just the requested claims page, not another copy of the full delivery review.
-    let text = string(input.pointer("/value/deliveryReview"))?;
-    Some(json!({"rendered_text":text}))
+    if let Some(text) = string(input.pointer("/value/deliveryReview")) {
+        return Some(json!({"rendered_text":text}));
+    }
+    // On a busy computer the read can run out of time. Saying that the review has no pages
+    // would send the reader away from claims that the same call gives a moment later.
+    let reasons = input
+        .pointer("/value/omitted")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>();
+    (!reasons.is_empty()).then(|| {
+        json!({"rendered_text": format!(
+            "The worker's claims couldn't be read: {}. Make the same call again.",
+            reasons.join("; "),
+        )})
+    })
 }
 
 fn required_now_ms(input: &Value, method: &str) -> Result<i64, RenderError> {
@@ -1527,6 +1542,27 @@ fn render_page_delivery_line(entry: &Map<String, Value>, now_ms: i64) -> String 
 #[cfg(test)]
 mod list_page_budget_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_claims_page_that_ran_out_of_time_says_so() {
+        let mut input = json!({
+            "value": {
+                "item": {"id":"wi_example"},
+                "executions": [{"backgroundTaskId":"bg_example","state":"completed"}],
+                "omitted": ["delivery package exceeded 2s"],
+            },
+            "delivery": "full", "offset": 175, "now_ms": 0,
+        });
+        let read = |_| async { Err("not asked".to_owned()) };
+        let rendered = render_show_with_transcript(&input, read).await.unwrap();
+        assert_eq!(
+            rendered["rendered_text"],
+            "The worker's claims couldn't be read: delivery package exceeded 2s. Make the same call again."
+        );
+        input["value"]["deliveryReview"] = json!("the claims");
+        let rendered = render_show_with_transcript(&input, read).await.unwrap();
+        assert_eq!(rendered["rendered_text"], "the claims");
+    }
 
     #[test]
     fn work_list_campaign_section_renders_between_items_and_sidekicks_with_shortened_wait() {

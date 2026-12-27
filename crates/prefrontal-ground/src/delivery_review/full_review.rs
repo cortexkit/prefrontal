@@ -29,7 +29,6 @@ const HEADINGS: [&str; 3] = [
     "[2 TRUST BOUNDARY]",
     "[3 CHANGED LOGIC]",
 ];
-const OMITTED: &str = "\nNot shown here; each call below shows one of these files:\n";
 
 #[derive(Clone, Copy, Default)]
 struct Size {
@@ -73,13 +72,12 @@ struct ReviewFile {
 }
 
 impl ReviewFile {
-    fn new(ordinal: usize, file: &DiffFile, rows: [String; 3], id: &str, range: &str) -> Self {
+    fn new(ordinal: usize, file: &DiffFile, rows: [String; 3]) -> Self {
         let size = rows
             .iter()
             .fold(Size::default(), |size, row| size.plus(Size::of(row)));
-        let call = serde_json::json!({"action":"show", "id":id, "delivery":"full", "range":range, "paths":[file.path]});
         let omitted = format!(
-            "  {}  {} bytes of diff\n{call}\n",
+            "  {}  {} bytes of diff\n",
             file.display_path(),
             file.hunks.len()
         );
@@ -92,7 +90,7 @@ impl ReviewFile {
     }
 }
 
-fn review_files(files: &[DiffFile], id: &str, range: &str) -> Vec<ReviewFile> {
+fn review_files(files: &[DiffFile]) -> Vec<ReviewFile> {
     let mut classified: Vec<_> = files
         .iter()
         .enumerate()
@@ -141,7 +139,7 @@ fn review_files(files: &[DiffFile], id: &str, range: &str) -> Vec<ReviewFile> {
                 }
                 row
             });
-            ReviewFile::new(*ordinal, file, rows, id, range)
+            ReviewFile::new(*ordinal, file, rows)
         })
         .collect()
 }
@@ -158,6 +156,9 @@ pub struct FullReviewPlan {
     raw_budget: usize,
     refusal: String,
     inventory_call: String,
+    /// Names the call that reads the files listed under it. It stands there once: a call
+    /// for each file took more room than the diffs that it left out.
+    omitted_heading: String,
     pub before: String,
     pub after: String,
     pub report_navigation: String,
@@ -175,7 +176,7 @@ impl FullReviewPlan {
         raw_budget: usize,
     ) -> Self {
         let range = format!("{}..{}", review.base, review.candidate);
-        let files = review_files(&review.files, source.id, &range);
+        let files = review_files(&review.files);
         let refusal = if files.is_empty() {
             String::new()
         } else {
@@ -196,6 +197,10 @@ impl FullReviewPlan {
             raw_budget,
             refusal,
             inventory_call: serde_json::json!({"action":"show", "id":source.id, "delivery":"files", "range":range}).to_string(),
+            omitted_heading: format!(
+                "\nNot shown here. Read one or more of these files with this call, with their paths in `paths`:\n{}\n",
+                serde_json::json!({"action":"show", "id":source.id, "delivery":"full", "range":range, "paths":["<path>"]}),
+            ),
             before: String::new(),
             after: String::new(),
             report_navigation: String::new(),
@@ -289,7 +294,7 @@ impl FullReviewPlan {
             let partial_size = fixed
                 .plus(row_total)
                 .plus(Size::of(&Self::headings(0, total).concat()));
-            let mut size = partial_size.plus(Size::of(OMITTED));
+            let mut size = partial_size.plus(Size::of(&self.omitted_heading));
             let mut found = None;
             for (index, file) in self.files.iter().enumerate().skip(1).rev() {
                 size = size.minus(file.size).plus(Size::of(&file.omitted));
@@ -298,9 +303,9 @@ impl FullReviewPlan {
                     break;
                 }
             }
-            // A JSON call can be larger than the diff it replaces. If all the
-            // calls together prevent even one whole file from fitting, reserve
-            // space for the inventory instead and add only calls that fit.
+            // With very many files the list alone can prevent even one whole file
+            // from fitting. Then reserve space for the inventory's call instead and
+            // list only the files that fit.
             found.or_else(|| self.render_with_compact_navigation(partial_size, fits_with_claims))?
         };
 
@@ -342,7 +347,7 @@ impl FullReviewPlan {
                 continue;
             }
             let mut end = shown;
-            let mut calls_size = size.plus(Size::of(OMITTED));
+            let mut calls_size = size.plus(Size::of(&self.omitted_heading));
             for file in &self.files[shown..total - 1] {
                 let with_call = calls_size.plus(Size::of(&file.omitted));
                 let next_summary = self.omitted_summary(total - end - 1);
@@ -363,7 +368,7 @@ impl FullReviewPlan {
     fn omitted_calls(&self, start: usize, end: usize) -> String {
         let mut calls = String::new();
         if start < end {
-            calls.push_str(OMITTED);
+            calls.push_str(&self.omitted_heading);
             for file in &self.files[start..end] {
                 calls.push_str(&file.omitted);
             }

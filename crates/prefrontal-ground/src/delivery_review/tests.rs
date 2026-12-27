@@ -5305,12 +5305,16 @@ fn work_show_full_review_uses_whole_files_even_when_hunks_span_tiers() {
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect();
-    assert_eq!(calls.len(), 2);
-    for (call, path) in calls.iter().zip(["src/bulk.rs", "src/after.rs"]) {
-        assert_eq!(
-            *call,
-            json!({"action":"show", "id":"wi_full", "delivery":"full", "range":format!("{}..{}", review.base, review.candidate), "paths":[path]})
-        );
+    // One call for all files that aren't shown, and each of them in a line under it.
+    assert_eq!(
+        calls,
+        [
+            json!({"action":"show", "id":"wi_full", "delivery":"full", "range":format!("{}..{}", review.base, review.candidate), "paths":["<path>"]})
+        ]
+    );
+    let list = output.split_once("\"<path>\"").unwrap().1;
+    for path in ["src/bulk.rs", "src/after.rs"] {
+        assert!(list.contains(&format!("\n  {path}  ")), "{list}");
     }
 }
 
