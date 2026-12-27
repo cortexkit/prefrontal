@@ -75,14 +75,14 @@ pub(crate) async fn dispatch(
             tracing::warn!(%error, "could not send the requested supervisor change");
             error_outcome(
                 "relay_not_sent",
-                "Prefrontal couldn't reach Entorhinal, so nothing changed. Try again.",
+                "A part of CortexKit couldn't be reached, so nothing changed. Try again.",
             )
         }
         Err(RelayFailure::OutcomeUnknown(error)) => {
             tracing::warn!(%error, "could not confirm the requested supervisor change");
             error_outcome(
                 "relay_outcome_unknown",
-                "Entorhinal didn't answer, so the change may or may not have been made. Open the Fonso's details to check, or send the same request again.",
+                "A part of CortexKit didn't answer, so the change may or may not have been made. Open the Fonso's details to check, or send the same request again.",
             )
         }
     }

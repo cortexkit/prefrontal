@@ -818,7 +818,7 @@ fn findings(state: &State, now: i64) -> Vec<Value> {
             push(
                 "module_hooks_exceeded",
                 module,
-                format!("The module {module} wants to do more in chats than its manifest says. Prefrontal leaves the rest out."),
+                format!("The module {module} wants to do more in chats than its manifest says. The rest is left out."),
                 "Update the module, or tell its author.",
             );
         }
@@ -827,7 +827,7 @@ fn findings(state: &State, now: i64) -> Vec<Value> {
         push(
             "module_hooks_not_asked",
             "cingulate",
-            format!("Prefrontal can't ask about a module that wants to work in chats: {reason}. Until it can, the module is in no chat."),
+            format!("You can't be asked yet about a module that wants to work in chats: {reason}. Until it can, the module is in no chat."),
             "Update or start Approvals.",
         );
     }

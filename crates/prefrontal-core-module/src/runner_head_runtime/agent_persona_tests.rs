@@ -222,7 +222,7 @@ async fn apply_now_retries_a_changed_refresh_and_marks_refusals_after_storing() 
     assert_eq!(refused.code, "store_error");
     assert_eq!(
         refused.message,
-        "Prefrontal couldn't read or write the configuration. Try again."
+        "The configuration couldn't be read or saved. Try again."
     );
     assert_eq!(refused.detail, Some(json!({"stored": true})));
 }

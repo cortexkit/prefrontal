@@ -294,7 +294,7 @@ pub fn refusal(code: &str) -> ErrorBody {
         }
         "catalog_pin_limit" => "A Fonso can pin at most 200 catalog skills. Set some of them to search.",
         "plugin_delivery_unavailable" => "Service Connections couldn't be reached to check this Fonso's plugins. Try again.",
-        "store_error" => "Prefrontal couldn't read or write the configuration. Try again.",
+        "store_error" => "The configuration couldn't be read or saved. Try again.",
         _ => "The configuration request was refused.",
     };
     ErrorBody::new(code, message)
