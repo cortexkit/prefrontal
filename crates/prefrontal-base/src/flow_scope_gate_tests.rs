@@ -30,7 +30,6 @@ fn refusal_message_names_the_refused_op_and_the_allowlist() {
         .as_str()
         .expect("the refusal carries a message")
         .to_string();
-    assert_eq!(message, message_for_assert("sink.board"));
     assert!(
         message.starts_with("sink.board "),
         "the refused op leads the sentence: {message}"
@@ -40,7 +39,7 @@ fn refusal_message_names_the_refused_op_and_the_allowlist() {
         !message.contains('<'),
         "the message carries no placeholder: {message}"
     );
-    for op in FLOW_SCOPE_OPS {
+    for op in direct_operations() {
         assert!(
             message.contains(op),
             "the refusal must name {op}: {message}"
@@ -48,13 +47,6 @@ fn refusal_message_names_the_refused_op_and_the_allowlist() {
     }
     assert_eq!(refusal("sink.board")["detail"]["op"], "sink.board");
     assert_eq!(refusal("sink.board")["code"], REFUSED);
-}
-
-fn message_for_assert(op: &str) -> String {
-    format!(
-        "{op} does not run under a flow scope; flows may call: {}",
-        FLOW_SCOPE_OPS.join(", ")
-    )
 }
 
 #[test]

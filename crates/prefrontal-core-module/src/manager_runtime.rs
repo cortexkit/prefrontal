@@ -10207,10 +10207,7 @@ pub(crate) mod tests {
     async fn direct_dispatch_rejects_every_persona_wire_op_as_unauthenticated() {
         let runtime =
             runtime_with_cooldown_recorder(Arc::new(FakeRouteCooldownRecorder::default()));
-        let operations = crate::persona::wire::advertised_operations();
-        assert_eq!(operations.len(), 5);
-        for operation in operations {
-            let op = operation.name.as_str();
+        for op in crate::persona::wire::OPERATIONS {
             assert!(ManagerRuntime::handles(op), "{op} is claimed");
             let reply = runtime
                 .dispatch(op, json!({}))

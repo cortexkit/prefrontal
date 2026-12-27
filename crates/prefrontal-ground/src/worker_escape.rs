@@ -24,7 +24,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_client_rs::HandlerOutcome;
 use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
     scope::{ScopeKind, ScopeStamp},
     Principal,
 };
@@ -57,20 +56,6 @@ pub const REQUEST_WITHDRAWN: &str = "request_withdrawn";
 
 pub fn handles(method: &str) -> bool {
     matches!(method, REQUEST_OP | WAIT_OP | CANCEL_OP)
-}
-
-pub fn operations() -> impl Iterator<Item = ManagementOperation> {
-    [
-        (REQUEST_OP, ManagementOperationKind::Mutate, "Shell provider only, on a worker's scope: put a worker's request to run a command outside its sandbox to the Fonso that started it (request_key, command, folder, reason, shell, tool_call_id?). Answers pending with a request_id, or decision forward when no head can be reached."),
-        (WAIT_OP, ManagementOperationKind::Query, "Shell provider only, on the same worker scope: wait up to budget_ms (at most 100000) for the head's answer to request_id. Answers state pending, or decision ran (output), declined (note?) or forward."),
-        (CANCEL_OP, ManagementOperationKind::Mutate, "Shell provider only, on the same worker scope: the tool call ended. Supply exactly one of request_id and request_key. A pending request is withdrawn from the head and answers cancelled true; an answered one keeps its answer and returns it with cancelled false. Cancelling by key answers cancelled true even for a key not seen yet, and a later request with that key is refused with request_withdrawn. Repeating a cancel is harmless."),
-    ]
-    .into_iter()
-    .map(|(name, kind, description)| ManagementOperation {
-        name: name.to_owned(),
-        kind,
-        description: Some(description.to_owned()),
-    })
 }
 
 /// A refusal sent as a module error. `field` names the parameter that was wrong.

@@ -59,7 +59,7 @@ async fn agent_details_admission_refuses_every_non_operator_route() {
         "agent.details",
         prefrontal_core_module::agent_persona::CHOICES_OP,
     ];
-    let operations = manager_manifest_operations();
+    let operations = served_operations();
     for method in methods {
         assert!(ManagerRuntime::handles(method));
         let advertised: Vec<_> = operations.iter().filter(|op| op.name == method).collect();
@@ -1455,7 +1455,7 @@ async fn agent_open_work_vectors_match_real_handler() {
     use prefrontal_core_module::agent_details::OPEN_WORK_OP;
 
     assert!(ManagerRuntime::handles(OPEN_WORK_OP));
-    let advertised: Vec<_> = manager_manifest_operations()
+    let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == OPEN_WORK_OP)
         .collect();
@@ -1536,7 +1536,7 @@ async fn work_row_vectors_match_real_handler() {
     const HEAD_SCOPE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     assert!(ManagerRuntime::handles(WORK_ROW_OP));
-    let operations = manager_manifest_operations();
+    let operations = served_operations();
     let advertised: Vec<_> = operations
         .iter()
         .filter(|op| op.name == WORK_ROW_OP)

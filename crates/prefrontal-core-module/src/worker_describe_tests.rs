@@ -176,7 +176,7 @@ async fn request(
 #[tokio::test]
 async fn worker_describe_admission_and_query_registration() {
     assert!(ManagerRuntime::handles(OP));
-    let rows: Vec<_> = manager_manifest_operations()
+    let rows: Vec<_> = served_operations()
         .into_iter()
         .filter(|row| row.name == OP)
         .collect();

@@ -13,10 +13,7 @@ use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_client_rs::HandlerOutcome;
-use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
-    ErrorBody,
-};
+use subc_protocol::ErrorBody;
 
 use super::quick_sessions::live::QuickRuntime;
 use crate::{CoreState, ManagerRuntime, RouteContext, RouteSurface};
@@ -32,16 +29,6 @@ const MC_WORKER_ERASE: &str = "magic-context-chat-erase-workers/v1";
 
 pub(super) fn handles(method: &str) -> bool {
     matches!(method, REVIEW | STATUS | DELETED_CHATS)
-}
-
-pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
-    [REVIEW, STATUS, DELETED_CHATS]
-        .into_iter()
-        .map(|name| ManagementOperation {
-            name: name.into(),
-            kind: ManagementOperationKind::Query,
-            description: None,
-        })
 }
 
 pub(super) async fn serve(

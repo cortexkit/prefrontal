@@ -4,22 +4,11 @@ use prefrontal_core_store::AlfonsoCoreStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_client_rs::HandlerOutcome;
-use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
-    ErrorBody, Principal,
-};
+use subc_protocol::{ErrorBody, Principal};
 
 use crate::{error_body_outcome, result_outcome, CoreState, RouteContext};
 
 pub(super) const METHOD: &str = "quick_session.folder";
-
-pub(super) fn operation() -> ManagementOperation {
-    ManagementOperation {
-        name: METHOD.into(),
-        kind: ManagementOperationKind::Query,
-        description: None,
-    }
-}
 
 pub(super) async fn serve(
     state: &CoreState,

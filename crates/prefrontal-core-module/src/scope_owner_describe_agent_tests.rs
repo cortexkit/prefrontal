@@ -112,7 +112,7 @@ async fn scope_owner_describe_agent_returns_the_daemon_stamp_only_to_operators()
     let _registered = RegisteredOwner(owner);
 
     assert!(ManagerRuntime::handles(OP));
-    let advertised: Vec<_> = manager_manifest_operations()
+    let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == OP)
         .collect();

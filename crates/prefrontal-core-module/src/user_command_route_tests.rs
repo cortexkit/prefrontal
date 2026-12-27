@@ -45,7 +45,7 @@ fn user_command_retry_namespace_uses_attested_device_not_reconnecting_session() 
 
 #[test]
 fn user_command_ops_are_registered_and_handled_by_manager() {
-    let operations = manager_manifest_operations();
+    let operations = served_operations();
     for method in [
         prefrontal_core_module::user_commands::INVOKE,
         prefrontal_core_module::user_commands::STATUS,

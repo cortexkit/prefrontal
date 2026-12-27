@@ -11,7 +11,6 @@ use prefrontal_core_store::flow_instance::{instance_flow_id, InstanceOverride};
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 use subc_protocol::ErrorBody;
 
 use crate::flow_reconcile::{self, FlowReconciler};
@@ -23,24 +22,10 @@ pub use list::{confirmed_binding, is_bare_template, PersonaFlowCopy};
 
 pub const OP_LIST: &str = "persona.flows.list";
 pub const OP_OVERRIDE: &str = "persona.flows.override";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (OP_LIST, ManagementOperationKind::Query),
-    (OP_OVERRIDE, ManagementOperationKind::Mutate),
-];
+pub const OPERATIONS: [&str; 2] = [OP_LIST, OP_OVERRIDE];
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).into(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
+    OPERATIONS.contains(&method)
 }
 
 /// The flows of the persona a Fonso is configured with.
@@ -595,20 +580,6 @@ mod tests {
                 "revoked".into()
             }
         }
-    }
-
-    #[test]
-    fn operations_expose_list_as_query_and_override_as_mutation() {
-        let ops = operations();
-        assert_eq!(ops.len(), 2);
-        for (name, kind) in [
-            (OP_LIST, ManagementOperationKind::Query),
-            (OP_OVERRIDE, ManagementOperationKind::Mutate),
-        ] {
-            assert_eq!(ops.iter().find(|op| op.name == name).unwrap().kind, kind);
-            assert!(handles(name));
-        }
-        assert!(!handles("flow.revoke"));
     }
 
     #[tokio::test]

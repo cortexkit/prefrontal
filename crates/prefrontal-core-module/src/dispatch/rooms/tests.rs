@@ -137,7 +137,7 @@ fn rooms_ops_require_explicit_identity() {
 #[test]
 fn observer_read_is_registered_and_has_no_delivery_side_effects() {
     let store = fresh_store("observer_read");
-    assert!(operations()
+    assert!(crate::served_operations()
         .iter()
         .any(|operation| operation.name == "rooms.read_for_user"));
     let mut create = caller_params();

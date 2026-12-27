@@ -13,10 +13,7 @@ use prefrontal_core_store::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_client_rs::{HandlerOutcome, RequestCtx};
-use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
-    ErrorBody,
-};
+use subc_protocol::ErrorBody;
 
 use crate::{error_body_outcome, operator_app_authority, result_outcome, CoreState, RouteContext};
 
@@ -54,24 +51,6 @@ pub(super) fn handles(method: &str) -> bool {
         method,
         OPEN | LIST | WATCH | DELETE | PERSONAS | SET_PERSONAS | SET_MODEL
     )
-}
-
-pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
-    [
-        (OPEN, ManagementOperationKind::Mutate),
-        (LIST, ManagementOperationKind::Query),
-        (WATCH, ManagementOperationKind::Query),
-        (DELETE, ManagementOperationKind::Mutate),
-        (PERSONAS, ManagementOperationKind::Query),
-        (SET_PERSONAS, ManagementOperationKind::Mutate),
-        (SET_MODEL, ManagementOperationKind::Mutate),
-    ]
-    .into_iter()
-    .map(|(name, kind)| ManagementOperation {
-        name: name.into(),
-        kind,
-        description: None,
-    })
 }
 
 pub(super) async fn serve(

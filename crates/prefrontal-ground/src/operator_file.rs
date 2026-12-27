@@ -18,18 +18,11 @@ use std::{
     sync::{Mutex, OnceLock},
     time::UNIX_EPOCH,
 };
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_STATUS: &str = "operator.file_status";
 pub const OP_READ: &str = "operator.file_read";
 pub const OP_READ_RANGE: &str = "operator.file_read_range";
 pub const OP_DIR_LIST: &str = "operator.dir_list";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 4] = [
-    (OP_STATUS, ManagementOperationKind::Query),
-    (OP_READ, ManagementOperationKind::Query),
-    (OP_READ_RANGE, ManagementOperationKind::Query),
-    (OP_DIR_LIST, ManagementOperationKind::Query),
-];
 const MAX_DIR_ENTRIES: u64 = 500;
 const PAGE_BYTES: u64 = 32 * 1024;
 const FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -172,17 +165,6 @@ const KEY_EXTENSIONS: &[&str] = &["p8", "pem", "key"];
 
 pub fn handles(method: &str) -> bool {
     matches!(method, OP_STATUS | OP_READ | OP_READ_RANGE | OP_DIR_LIST)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .into_iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: name.into(),
-            kind,
-            description: None,
-        })
-        .collect()
 }
 
 fn error(code: &'static str, message: impl Into<String>) -> ManagerOpError {

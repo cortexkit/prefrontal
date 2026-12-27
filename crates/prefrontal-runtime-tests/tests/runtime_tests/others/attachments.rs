@@ -18,9 +18,7 @@ use crate::attachments::commands::{
     dispatch_at, EXPIRED_ROW_RETENTION_MS, STAGING_TTL_MS, UNENQUEUED_COMMITTED_RETENTION_MS,
 };
 use crate::attachments::recovery::run_gc_at;
-use crate::attachments::{
-    advertised_operations, handles, shared_attachments, ATTACHMENT_CHUNK_BYTES,
-};
+use crate::attachments::{handles, shared_attachments, ATTACHMENT_CHUNK_BYTES};
 
 fn with_spool_override<T>(path: &Path, body: impl FnOnce() -> T) -> T {
     let _lock = crate::knowhow::TEST_ENV_LOCK
@@ -678,7 +676,7 @@ fn append_chunk(
 }
 
 #[test]
-fn attachment_wire_names_are_registered_once_by_handles_and_manifest() {
+fn attachment_wire_names_are_handled() {
     let expected = [
         "attachment.begin",
         "attachment.append",
@@ -689,11 +687,6 @@ fn attachment_wire_names_are_registered_once_by_handles_and_manifest() {
         assert!(handles(method));
     }
     assert!(!handles("manager.attachment.begin"));
-    let names: Vec<String> = advertised_operations()
-        .into_iter()
-        .map(|operation| operation.name)
-        .collect();
-    assert_eq!(names, expected);
 }
 
 #[test]

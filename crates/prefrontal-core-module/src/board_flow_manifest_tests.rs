@@ -1,9 +1,9 @@
-use super::{flow_operations_declaration, manager_manifest_operations, ManagerRuntime};
+use super::{served_operations, ManagerRuntime};
 use subc_protocol::manifest::ManagementOperationKind;
 
 #[test]
 fn flow_board_operations_have_exact_kinds_and_manager_handles() {
-    let operations = manager_manifest_operations();
+    let operations = served_operations();
     for (name, kind) in [
         ("sink.board", ManagementOperationKind::Mutate),
         ("board.read", ManagementOperationKind::Query),
@@ -19,7 +19,7 @@ fn flow_board_operations_have_exact_kinds_and_manager_handles() {
         assert_eq!(rows[0].kind, kind);
         assert!(ManagerRuntime::handles(name));
     }
-    let flow_ops = flow_operations_declaration();
+    let flow_ops = crate::operations::flow_operations();
     for name in ["board.waits_on_me", "board.reports_check_in"] {
         assert!(flow_ops.iter().any(|op| op == name));
     }

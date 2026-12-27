@@ -9,18 +9,6 @@ fn board_err(error: prefrontal_core::rooms::RoomStoreError) -> OpError {
     }
 }
 
-pub fn operations() -> Vec<ManagementOperation> {
-    use ManagementOperationKind::{Mutate, Query};
-    vec![
-        op("board.post", Mutate),
-        op("board.retire", Mutate),
-        op("board.update", Mutate),
-        op("board.state", Query),
-        op("board.versions", Query),
-        op("board.register_primary", Mutate),
-    ]
-}
-
 fn owner(params: &Value) -> Result<RoomIdentity, OpError> {
     let harness = params
         .get("harness")
@@ -636,7 +624,7 @@ mod tests {
         )
         .is_err());
         assert!(dispatch("versions", json!({"agentIds":[7]}), &store).is_err());
-        assert!(super::super::manifest_operations()
+        assert!(crate::served_operations()
             .iter()
             .any(|op| op.name == "board.versions"));
     }

@@ -12,11 +12,7 @@ use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
-
 pub const OP_CAPABILITIES: &str = "harness.capabilities";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
-    [(OP_CAPABILITIES, ManagementOperationKind::Query)];
 
 /// Harness spellings follow the worker-substrate vocabulary stored by the manager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,19 +189,6 @@ impl HarnessControlError {
             message: message.into(),
         }
     }
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_owned(),
-            kind: kind.clone(),
-            // subc-protocol 0.12.x: optional operator-facing description; None until
-            // somebody writes real ones: no description is better than a made-up one.
-            description: None,
-        })
-        .collect()
 }
 
 pub fn handles(method: &str) -> bool {

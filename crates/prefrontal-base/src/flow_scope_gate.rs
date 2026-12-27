@@ -14,16 +14,42 @@ use serde_json::{json, Value};
 
 pub const REFUSED: &str = "flow_scope_not_supported";
 
-/// Operations a flow scope may call. `diagnostics.findings` reads core's own
-/// findings and returns no other agent's data, so it needs no flow identity beyond
-/// the fact that an installed flow asked. `work.status` reads only the calling
-/// agent's open work from the daemon stamp. `agent.facts` validates the stamp
-/// from Basal, which checks the requested facts against the flow's grant.
-pub const FLOW_SCOPE_OPS: &[&str] = &[
-    crate::diagnostics_findings::OP,
-    crate::work_status::OP,
-    crate::agent_facts::OP,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    Direct,
+    BasalSink,
+}
+
+/// Flow-aware operations and the sinks that also require a management route
+/// whose verified caller is Basal.
+/// `diagnostics.findings` returns no agent data, and `work.status` reads the
+/// caller's open work. `agent.facts` validates the stamp from Basal, which checks
+/// the requested facts against the flow's grant.
+pub const OPERATIONS: &[(&str, Access)] = &[
+    (crate::diagnostics_findings::OP, Access::Direct),
+    (crate::work_status::OP, Access::Direct),
+    (crate::agent_facts::OP, Access::Direct),
+    (crate::flow_sinks::DIGEST_OP, Access::BasalSink),
+    (crate::flow_sinks::STATUS_OP, Access::BasalSink),
+    (crate::flow_sinks::BOARD_OP, Access::BasalSink),
+    (crate::flow_sinks::BOARD_READ_OP, Access::BasalSink),
+    (crate::flow_sinks::BOARD_WAITS_ON_ME_OP, Access::BasalSink),
+    (
+        crate::flow_sinks::BOARD_REPORTS_CHECK_IN_OP,
+        Access::BasalSink,
+    ),
+    (crate::flow_sinks::ROOM_POST_OP, Access::BasalSink),
+    (crate::flow_notice::SEND, Access::BasalSink),
+    (crate::flow_notice::RESOLVE, Access::BasalSink),
+    (crate::flow_wait_resolve::OP, Access::BasalSink),
+    (crate::work_unsettled::OP, Access::BasalSink),
 ];
+
+fn direct_operations() -> impl Iterator<Item = &'static str> {
+    OPERATIONS
+        .iter()
+        .filter_map(|&(op, access)| (access == Access::Direct).then_some(op))
+}
 
 /// The exact refusal BASAL maps as final and never retries. Its `message` names the
 /// refused op, and its `detail` repeats it beside the ops that are permitted, so the
@@ -34,7 +60,7 @@ pub fn refusal(op: &str) -> Value {
         "message": message(op),
         "detail": {
             "op": op,
-            "allowed_ops": FLOW_SCOPE_OPS,
+            "allowed_ops": direct_operations().collect::<Vec<_>>(),
         },
     })
 }
@@ -43,13 +69,18 @@ pub fn refusal(op: &str) -> Value {
 pub fn message(op: &str) -> String {
     format!(
         "{op} does not run under a flow scope; flows may call: {}",
-        FLOW_SCOPE_OPS.join(", ")
+        direct_operations().collect::<Vec<_>>().join(", ")
     )
 }
 
 /// Whether `operation` may run under a scope carrying a flow id.
 pub fn admits(operation: &str) -> bool {
-    FLOW_SCOPE_OPS.contains(&operation)
+    OPERATIONS.contains(&(operation, Access::Direct))
+}
+
+/// Whether Basal can dispatch this operation as a scoped sink.
+pub fn is_scoped_sink(operation: &str) -> bool {
+    OPERATIONS.contains(&(operation, Access::BasalSink))
 }
 
 #[cfg(test)]

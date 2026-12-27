@@ -6,7 +6,6 @@ use prefrontal_core_store::inbox::{
 use prefrontal_core_store::{AlfonsoCoreStore, FleetDndLayer};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::op_error::ManagerOpError;
 
@@ -15,17 +14,6 @@ pub const OP_CLEAR: &str = "dnd.clear";
 
 pub fn handles(method: &str) -> bool {
     matches!(method, OP_SET | OP_CLEAR)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    [OP_SET, OP_CLEAR]
-        .into_iter()
-        .map(|name| ManagementOperation {
-            name: name.into(),
-            kind: ManagementOperationKind::Mutate,
-            description: None,
-        })
-        .collect()
 }
 
 #[derive(Deserialize)]

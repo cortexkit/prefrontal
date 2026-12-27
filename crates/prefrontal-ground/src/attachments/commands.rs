@@ -13,7 +13,6 @@ use prefrontal_core_store::{AlfonsoCoreStore, AttachmentUploadRecord, CreateAtta
 use super::AttachmentsStore;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 /// Keep the default for callers that have not opted into larger chunks.
 pub const ATTACHMENT_CHUNK_BYTES: i64 = 47_613;
@@ -86,20 +85,6 @@ pub fn handles(method: &str) -> bool {
         method,
         "attachment.begin" | APPEND | "attachment.status" | "attachment.commit"
     )
-}
-
-pub fn advertised_operations() -> Vec<ManagementOperation> {
-    let op = |name: &str, kind| ManagementOperation {
-        name: name.to_string(),
-        kind,
-        description: None,
-    };
-    vec![
-        op("attachment.begin", ManagementOperationKind::Mutate),
-        op(APPEND, ManagementOperationKind::Mutate),
-        op("attachment.status", ManagementOperationKind::Query),
-        op("attachment.commit", ManagementOperationKind::Mutate),
-    ]
 }
 
 pub fn dispatch(

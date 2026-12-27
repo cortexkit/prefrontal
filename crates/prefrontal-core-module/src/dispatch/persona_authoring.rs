@@ -4,7 +4,6 @@ use prefrontal_core_module::{
 };
 use serde_json::Value;
 use std::sync::Arc;
-use subc_protocol::manifest::ManagementOperationKind::{self, Mutate, Query};
 
 use crate::{
     error_body_outcome, error_outcome, operator_app_authority::operator_route, result_outcome,
@@ -13,16 +12,6 @@ use crate::{
 
 #[cfg(test)]
 mod samples;
-
-pub(crate) const OPERATIONS: [(&str, ManagementOperationKind); 7] = [
-    (SAVE, Mutate),
-    (DELETE, Mutate),
-    (REQUEST_STATUS, Query),
-    (READ, Query),
-    (LIST, Query),
-    (PREVIEW, Query),
-    (PUBLISH_PREPARE, Mutate),
-];
 
 pub(crate) fn handles(method: &str) -> bool {
     matches!(

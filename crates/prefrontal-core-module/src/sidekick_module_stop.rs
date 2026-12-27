@@ -1,34 +1,17 @@
 use crate::manager_runtime::ManagerRuntime;
 use prefrontal_base::sidekick::inflight::module_requests::StopError;
 use serde_json::{json, Value};
-use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
-    scope::ScopeKind,
-    ErrorBody, Principal,
-};
+use subc_protocol::{scope::ScopeKind, ErrorBody, Principal};
 
-const LIST: &str = "sidekick.module_requests";
-const STOP: &str = "sidekick.module_stop";
-const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (LIST, ManagementOperationKind::Query),
-    (STOP, ManagementOperationKind::Mutate),
-];
+pub const LIST: &str = "sidekick.module_requests";
+pub const STOP: &str = "sidekick.module_stop";
+const OPERATIONS: [&str; 2] = [LIST, STOP];
 
 pub(crate) const STOPPED_SECTION: &str = "This task was stopped before it finished, so it has no answer. Don't start it again unless you're asked to.";
 pub(crate) const STOPPED_ERROR: &str = "sidekick_stopped: The module that started this session stopped every unfinished task, and none had an answer. Don't start them again unless you're asked to.";
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> impl Iterator<Item = ManagementOperation> {
-    OPERATIONS
-        .into_iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: name.into(),
-            kind,
-            description: None,
-        })
+    OPERATIONS.contains(&method)
 }
 
 pub struct ManagementCarrier<'a> {

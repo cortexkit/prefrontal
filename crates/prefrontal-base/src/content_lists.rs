@@ -5,7 +5,6 @@ use prefrontal_core_store::content_lists::{ContentListFilter, ContentListPositio
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::artifacts_v2::ArtifactOpError;
 
@@ -36,22 +35,6 @@ pub const REVIEW_LIST_INPUTS: [&str; 7] = [
     "agent",
     "agent_placement",
 ];
-
-pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (OP_ARTIFACT_LIST, ManagementOperationKind::Query),
-    (OP_REVIEW_LIST, ManagementOperationKind::Query),
-];
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
-}
 
 pub fn handles(method: &str) -> bool {
     matches!(method, OP_ARTIFACT_LIST | OP_REVIEW_LIST)

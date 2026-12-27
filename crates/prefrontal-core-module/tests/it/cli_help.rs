@@ -84,7 +84,7 @@ fn the_program_under_test_advertises_the_diagnostic_operations() {
     let output = run(scratch.path(), &["--manifest".to_string()]);
     assert!(output.status.success(), "{output:?}");
     let manifest = String::from_utf8(output.stdout).unwrap();
-    for (operation, _) in prefrontal_core_module::diagnostic_ops::OPERATIONS {
+    for operation in prefrontal_core_module::diagnostic_ops::OPERATIONS {
         assert!(
             manifest.contains(&format!("\"{operation}\"")),
             "{operation}"

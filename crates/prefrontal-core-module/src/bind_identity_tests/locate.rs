@@ -6,7 +6,7 @@ use super::*;
 fn runner_head_locate_is_a_query_in_manifest_and_manager_dispatch() {
     let name = prefrontal_core_module::runner_head::OP_LOCATE;
     assert!(ManagerRuntime::handles(name));
-    let operations = manager_manifest_operations();
+    let operations = served_operations();
     let entries: Vec<_> = operations
         .iter()
         .filter(|operation| operation.name == name)

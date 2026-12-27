@@ -2,22 +2,11 @@ use prefrontal_core_store::AlfonsoCoreStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_client_rs::HandlerOutcome;
-use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
-    ErrorBody, Principal,
-};
+use subc_protocol::{ErrorBody, Principal};
 
 use crate::{error_body_outcome, now_ms, result_outcome, CoreState, RouteContext};
 
 pub(super) const METHOD: &str = "agent.person_wrote";
-
-pub(super) fn operation() -> ManagementOperation {
-    ManagementOperation {
-        name: METHOD.into(),
-        kind: ManagementOperationKind::Mutate,
-        description: None,
-    }
-}
 
 /// Only Chat Views (`reserved:occipital`) may report a person's message, on its
 /// plain unscoped route with no session bound to it. A scope, a session or any

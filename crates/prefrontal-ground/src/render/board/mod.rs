@@ -2,29 +2,14 @@
 
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_RENDER: &str = "board.render";
 
 /// A board holds at most this many lanes, so a longer list can't be right.
 const MAX_SHOWN_LANES: usize = 20;
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
-    [(OP_RENDER, ManagementOperationKind::Mutate)];
-
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_owned(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
+    method == OP_RENDER
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

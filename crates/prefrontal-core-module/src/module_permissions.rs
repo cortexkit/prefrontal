@@ -17,7 +17,6 @@ use prefrontal_core_store::user_notice::UserNoticeContent;
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde_json::{json, Value};
 use subc_client_rs::async_trait;
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 use subc_protocol::{ErrorBody, Principal};
 use tokio::sync::Notify;
 
@@ -643,19 +642,6 @@ pub(crate) fn waits_for_module(error: &ErrorBody) -> bool {
 
 pub fn handles(method: &str) -> bool {
     matches!(method, LIST | REVOKE)
-}
-
-pub fn operations() -> impl Iterator<Item = ManagementOperation> {
-    [
-        (LIST, ManagementOperationKind::Query),
-        (REVOKE, ManagementOperationKind::Mutate),
-    ]
-    .into_iter()
-    .map(|(name, kind)| ManagementOperation {
-        name: name.into(),
-        kind,
-        description: None,
-    })
 }
 
 impl ManagerRuntime {

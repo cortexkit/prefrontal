@@ -1,0 +1,92 @@
+use super::*;
+
+pub(super) static SESSION_NOTICE: Row = Row {
+    terminal: Terminal::Served,
+    ..mutate(prefrontal_base::session_notice::auth::OP)
+};
+
+pub(super) static SESSION_USER_COMMAND: Row = Row {
+    confirm: Confirm::Prompt(6),
+    terminal: Terminal::Served,
+    ..mutate(prefrontal_base::user_commands::INVOKE)
+};
+
+pub(super) static SESSION_USER_COMMAND_STATUS: Row = Row {
+    terminal: Terminal::Served,
+    plain: Some(plain::ID_LOOKUP),
+    ..query(prefrontal_base::user_commands::STATUS)
+};
+
+pub(super) static SESSION_OPEN: Row = Row {
+    shown: Some(Shown::new("Start a quick session", Group::QuickSessions, 0)),
+    paired: Paired::AppAndPhone(102),
+    terminal: Terminal::Served,
+    ..mutate("session.open")
+};
+
+pub(super) static SESSION_LIST: Row = Row {
+    shown: Some(Shown::new("List quick sessions", Group::QuickSessions, 1)),
+    paired: Paired::AppAndPhone(101),
+    terminal: Terminal::Served,
+    ..query("session.list")
+};
+
+pub(super) static SESSION_WATCH: Row = Row {
+    shown: Some(Shown::new("Watch quick sessions", Group::QuickSessions, 2)),
+    paired: Paired::AppAndPhone(106),
+    delivery: Some(&WATCH),
+    stream: true,
+    terminal: Terminal::Served,
+    ..query(crate::app_operation::quick_sessions::WATCH)
+};
+
+pub(super) static SESSION_DELETE: Row = Row {
+    shown: Some(Shown::new(
+        "Delete a quick session",
+        Group::QuickSessions,
+        3,
+    )),
+    paired: Paired::AppAndPhone(100),
+    terminal: Terminal::Served,
+    ..mutate("session.delete")
+};
+
+pub(super) static SESSION_PERSONAS: Row = Row {
+    shown: Some(Shown::new(
+        "Read quick-session personas",
+        Group::QuickSessions,
+        4,
+    )),
+    paired: Paired::AppAndPhone(103),
+    terminal: Terminal::Served,
+    ..query("session.personas")
+};
+
+pub(super) static SESSION_SET_PERSONAS: Row = Row {
+    shown: Some(Shown::new(
+        "Choose quick-session personas",
+        Group::QuickSessions,
+        5,
+    )),
+    paired: Paired::AppAndPhone(105),
+    terminal: Terminal::Served,
+    ..mutate("session.set_personas")
+};
+
+pub(super) static SESSION_SET_MODEL: Row = Row {
+    shown: Some(Shown::new(
+        "Change a quick session's model",
+        Group::QuickSessions,
+        6,
+    )),
+    paired: Paired::AppAndPhone(104),
+    terminal: Terminal::Served,
+    ..mutate("session.set_model")
+};
+
+pub(super) static SESSION_DESCRIBE: Row = Row {
+    description: Some("Describe a session to a module that serves it"),
+    terminal: Terminal::Served,
+    plain: Some(plain::SESSION_DESCRIPTION),
+    ..query(prefrontal_base::session_description::OP)
+};

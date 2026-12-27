@@ -155,23 +155,6 @@ pub fn voice_sender(
 pub const OP_REFRESH: &str = "runner_head.refresh";
 pub const OP_REFETCH_ALL: &str = "runner_head.refetch_all";
 
-/// The manifest entry for `runner_head.refresh`.
-pub fn refresh_operation() -> subc_protocol::manifest::ManagementOperation {
-    subc_protocol::manifest::ManagementOperation {
-        name: OP_REFRESH.into(),
-        kind: subc_protocol::manifest::ManagementOperationKind::Mutate,
-        description: Some("Refresh a head's plan. Operators can set refetch to one provider module ID with policy omitted or immediately, and flush and enroll_compaction false. A verified chat gateway can send only agent_id and refetch (its own module ID), to recompose the plan at a free point.".into()),
-    }
-}
-
-/// The manifest entry for `runner_head.refetch_all`.
-pub fn refetch_all_operation() -> subc_protocol::manifest::ManagementOperation {
-    subc_protocol::manifest::ManagementOperation {
-        name: OP_REFETCH_ALL.into(),
-        kind: subc_protocol::manifest::ManagementOperationKind::Mutate,
-        description: Some("Operator only. Refetch one provider's tools for every live head and running worker whose plan uses it, during an approved tool window. Each refreshed session rewrites its prompt cache.".into()),
-    }
-}
 pub const OP_STATUS: &str = "runner_head.status";
 const FIXED_MEMBER_GRACE_MS: i64 = 10 * 60 * 1000;
 const HISTORY_LIMIT: usize = 32;

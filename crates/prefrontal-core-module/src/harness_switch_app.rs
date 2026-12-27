@@ -250,23 +250,6 @@ pub(super) fn drivers(state: &CoreState) -> &prefrontal_base::harness_move::Driv
         .get_or_init(|| prefrontal_core_module::harness_move_clients::registry(&state.manager))
 }
 
-pub(crate) fn operations() -> Vec<subc_protocol::manifest::ManagementOperation> {
-    use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
-    [
-        (START, ManagementOperationKind::Mutate),
-        (CANCEL, ManagementOperationKind::Mutate),
-        (STATUS, ManagementOperationKind::Query),
-        (TARGETS, ManagementOperationKind::Query),
-    ]
-    .into_iter()
-    .map(|(name, kind)| ManagementOperation {
-        name: name.into(),
-        kind,
-        description: None,
-    })
-    .collect()
-}
-
 pub(crate) async fn serve(
     state: &CoreState,
     route: Option<&RouteContext>,

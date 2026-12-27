@@ -40,7 +40,6 @@ use cortexkit_claustrum_client::{
 };
 use prefrontal_core_store::{AlfonsoCoreStore, PushPhoneAck};
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::push_sender::{
     decode_hex, PushFuture, PushSealAuthority, SealOutcome, SEALED_PAYLOAD_V2_MAX_BYTES,
@@ -87,10 +86,7 @@ pub const OP_SENDER_KEYS: &str = "push.sender_keys";
 /// `{sealWith}`.
 pub const OP_SENDER_KEY_ACK: &str = "push.sender_key_ack";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (OP_SENDER_KEYS, ManagementOperationKind::Query),
-    (OP_SENDER_KEY_ACK, ManagementOperationKind::Mutate),
-];
+pub const OPERATIONS: [&str; 2] = [OP_SENDER_KEYS, OP_SENDER_KEY_ACK];
 
 /// The caller is not an attested paired phone (the simulator included).
 pub const CALLER_NOT_PHONE: &str = "caller_not_phone";
@@ -118,18 +114,7 @@ fn ack_members(announced: Announced) -> &'static [&'static str] {
 }
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .into_iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: name.into(),
-            kind,
-            description: None,
-        })
-        .collect()
+    OPERATIONS.contains(&method)
 }
 
 #[derive(Debug, Clone, PartialEq)]

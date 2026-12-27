@@ -13,9 +13,7 @@ pub mod state;
 
 /// The staged path's effective size ceiling, shared so host-recorded file reads admit
 /// exactly the bytes staging would accept instead of a second number that can drift.
-pub use commands::{
-    advertised_operations, dispatch, handles, AttachmentOpError, ATTACHMENT_CHUNK_BYTES,
-};
+pub use commands::{dispatch, handles, AttachmentOpError, ATTACHMENT_CHUNK_BYTES};
 pub use queries::attachment_spool_location;
 #[cfg(any(test, feature = "test-support"))]
 pub use queries::ATTACHMENT_SPOOL_DIRECTORY;

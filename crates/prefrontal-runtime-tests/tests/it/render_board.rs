@@ -181,9 +181,6 @@ fn board_render_dispatcher_owns_exactly_its_wire_operation() {
     assert!(board_render::handles(board_render::OP_RENDER));
     assert!(!board_render::handles("board.state"));
     assert!(!board_render::handles("manager.board_render"));
-    let operations = board_render::operations();
-    assert_eq!(operations.len(), 1);
-    assert_eq!(operations[0].name, board_render::OP_RENDER);
 }
 
 fn empty_health() -> Value {

@@ -30,7 +30,6 @@ use prefrontal_core_store::reviews::{
 };
 use prefrontal_core_store::{AlfonsoCoreStore, ArtifactKind, ArtifactRecord};
 use serde_json::{json, Map, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 pub const OP_CREATE: &str = "review.create";
 pub const OP_ROUND: &str = "review.round";
@@ -41,30 +40,19 @@ pub const OP_LIST: &str = "review.list";
 pub const OP_WATCH: &str = "review.watch";
 pub const OP_DIFF: &str = "review.diff";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 8] = [
-    (OP_CREATE, ManagementOperationKind::Mutate),
-    (OP_ROUND, ManagementOperationKind::Mutate),
-    (OP_RESPOND, ManagementOperationKind::Mutate),
-    (OP_SET_STATE, ManagementOperationKind::Mutate),
-    (OP_GET, ManagementOperationKind::Query),
-    (OP_LIST, ManagementOperationKind::Query),
-    (OP_WATCH, ManagementOperationKind::Query),
-    (OP_DIFF, ManagementOperationKind::Query),
+pub const OPERATIONS: [&str; 8] = [
+    OP_CREATE,
+    OP_ROUND,
+    OP_RESPOND,
+    OP_SET_STATE,
+    OP_GET,
+    OP_LIST,
+    OP_WATCH,
+    OP_DIFF,
 ];
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
+    OPERATIONS.contains(&method)
 }
 
 /// The `review` tool's capability tag, in core's namespace.

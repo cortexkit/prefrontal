@@ -11,15 +11,14 @@ use std::sync::Arc;
 use prefrontal_core::rooms::types::RoomIdentity;
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
 use prefrontal_core_module::persona::wire::{
-    advertised_operations, codes, handles, AuthenticatedActor, PersonaMaterialRequest,
-    PersonaTarget, OP_ACTIVE_REVISION, OP_CHECK,
+    codes, handles, AuthenticatedActor, PersonaMaterialRequest, PersonaTarget, OP_ACTIVE_REVISION,
+    OP_CHECK,
 };
 use prefrontal_core_store::{
     dev_descriptor, AlfonsoCoreStore, PersonaActivationInput, PersonaPointerWrite,
     PersonaRevisionWrite,
 };
 use serde_json::{json, Value};
-use subc_protocol::manifest::ManagementOperationKind;
 
 fn fresh_store(name: &str) -> Arc<AlfonsoCoreStore> {
     let nanos = std::time::SystemTime::now()
@@ -140,14 +139,6 @@ fn persona_active_revision_returns_pointers_and_refuses_invalid_requests() {
         .unwrap();
     assert!(handles(OP_ACTIVE_REVISION));
     assert!(ManagerRuntime::handles(OP_ACTIVE_REVISION));
-    assert_eq!(
-        advertised_operations()
-            .iter()
-            .find(|op| op.name == OP_ACTIVE_REVISION)
-            .unwrap()
-            .kind,
-        ManagementOperationKind::Query
-    );
     let result = runtime.dispatch_persona(
         OP_ACTIVE_REVISION,
         json!({"targets":["agent:missing", "agent:one"]}),
@@ -186,29 +177,6 @@ fn persona_active_revision_returns_pointers_and_refuses_invalid_requests() {
         )),
         codes::UNAUTHENTICATED
     );
-}
-
-#[test]
-fn persona_ops_are_advertised_on_the_management_surface() {
-    let ops = advertised_operations();
-    let find = |name: &str| {
-        ops.iter()
-            .find(|op| op.name == name)
-            .unwrap_or_else(|| panic!("`{name}` missing from manifest advertisement"))
-    };
-    assert_eq!(find(OP_CHECK).kind, ManagementOperationKind::Query);
-}
-
-#[test]
-fn persona_ops_are_accepted_by_runtime_handling() {
-    for op in advertised_operations().iter().map(|op| op.name.as_str()) {
-        assert!(handles(op), "`{op}` missing from persona wire handling");
-        assert!(
-            ManagerRuntime::handles(op),
-            "`{op}` missing from ManagerRuntime::handles"
-        );
-    }
-    assert!(!handles("persona.unknown"));
 }
 
 #[test]

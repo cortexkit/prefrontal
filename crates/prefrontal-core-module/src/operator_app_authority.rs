@@ -260,56 +260,27 @@ pub(super) fn admit_local_app_request(
     params: &serde_json::Value,
     route: Option<&RouteContext>,
 ) -> Result<(), HandlerOutcome> {
-    if method == prefrontal_base::awaited_work::approvals::READ {
+    use crate::operations::{self, Terminal};
+    use prefrontal_core_module::inbox::phone;
+
+    let terminal = operations::lookup(method).map(|row| &row.terminal);
+    if matches!(terminal, Some(Terminal::AwaitedApprovals)) {
         return crate::phone_watch::awaited_work_approvals::admit(params, route);
     }
-    use prefrontal_core_module::{
-        content_lists, head_reader, inbox::phone, operator_file, presence_delivery, reviews,
-        runner_head, scope_owner::describe_agent, work_score_report, workspace_document,
-    };
 
     let unstamped_local = route.is_some_and(crate::runner_head_maintenance::terminal_route);
     if !unstamped_local {
         return Ok(());
     }
-    let user_dnd = phone::handles(method)
+    let user_dnd = matches!(terminal, Some(Terminal::UserDnd))
         && matches!(params["scope"]["kind"].as_str(), Some("agent" | "fleet"));
-    if user_dnd && method == "dnd.set" && params.get("until_ms").is_none() {
+    if user_dnd && method == phone::OP_SET && params.get("until_ms").is_none() {
         let refusal = phone::user_dnd_person_route_required();
         return Err(error_outcome(refusal.code, refusal.message));
     }
-    // Watches come through under the name of the read they replace. Fleet
-    // status and restart holds also serve the terminal without an app stamp.
-    let app_operation = manager_app_read(method)
-        || content_lists::handles(method)
-        || operator_file::handles(method)
-        || reviews::handles(method)
-        || crate::rooms_admission::is_observer_op(method)
-        || method.starts_with("notice.")
-        || user_dnd
-        || matches!(
-            method,
-            "ask.get"
-                | "ask.list_pending_for_user"
-                | "ask.persist_answer"
-                | "ask.request_clarification"
-                | "ask.resolve_user_ask"
-                | "ask.resolve_user_ask_checked"
-                | "board.state"
-                | "board.versions"
-                | "rooms.post"
-                | "attribution.read"
-                | describe_agent::OP
-                | head_reader::GRANT
-                | head_reader::END
-                | head_reader::LIST
-                | presence_delivery::OP
-                | runner_head::OP_LOCATE
-                | work_score_report::OP
-                | workspace_document::OP
-        );
-    #[cfg(feature = "heap-profile")]
-    let app_operation = app_operation || method == prefrontal_core_module::heap_profile::OP;
+    // A terminal also gets the app-route refusal for an unknown notice method.
+    let app_operation =
+        user_dnd || terminal.map_or_else(|| method.starts_with("notice."), Terminal::requires_app);
     if app_operation {
         return Err(error_outcome(
             "operator_carrier_required",
@@ -319,20 +290,6 @@ pub(super) fn admit_local_app_request(
     Ok(())
 }
 
-fn manager_app_read(method: &str) -> bool {
-    matches!(
-        method,
-        prefrontal_core_module::agent_details::OP
-            | prefrontal_core_module::worker_roles::OP
-            | prefrontal_core_module::agent_details::OPEN_WORK_OP
-            | prefrontal_core_module::agent_details::WORK_ROW_OP
-            | prefrontal_core_module::agent_persona::CHOICES_OP
-            | "work.graph"
-            | prefrontal_core_module::peer_thread::OP
-            | prefrontal_core_module::page_bundle::OP
-    )
-}
-
 pub(crate) fn manager_app_read_refusal(
     method: &str,
     route: Option<&RouteContext>,
@@ -340,7 +297,9 @@ pub(crate) fn manager_app_read_refusal(
     if method == prefrontal_core_module::work_score_report::OP {
         return score_report_refusal(route).map(crate::error_body_outcome);
     }
-    (manager_app_read(method) && !operator_app(route)).then(|| {
+    let app_only = crate::operations::lookup(method)
+        .is_some_and(|row| matches!(row.terminal, crate::operations::Terminal::ManagerAppOnly));
+    (app_only && !operator_app(route)).then(|| {
         error_outcome(
             "operator_carrier_required",
             format!("{method} requires an attested operator app route"),
@@ -1608,7 +1567,7 @@ mod content_list_tests {
                     assert_eq!(forged["code"], code, "{harness}: {forged}");
                 }
                 assert_eq!(
-                    dispatch::manifest_operations()
+                    crate::served_operations()
                         .iter()
                         .filter(|op| op.name == method)
                         .count(),

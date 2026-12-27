@@ -32,20 +32,6 @@ pub mod reports_check_in;
 mod room_post;
 mod waits_on_me;
 
-pub const SCOPED_SINKS: &[&str] = &[
-    DIGEST_OP,
-    STATUS_OP,
-    BOARD_OP,
-    BOARD_READ_OP,
-    BOARD_WAITS_ON_ME_OP,
-    BOARD_REPORTS_CHECK_IN_OP,
-    ROOM_POST_OP,
-    crate::flow_notice::SEND,
-    crate::flow_notice::RESOLVE,
-    crate::flow_wait_resolve::OP,
-    crate::work_unsettled::OP,
-];
-
 pub async fn dispatch_live_with_revocations(
     store: &Arc<AlfonsoCoreStore>,
     holder: &Arc<StatusLineHolder>,
@@ -118,7 +104,7 @@ pub async fn dispatch_live_with_revocations(
     }
     Err(if method == BOARD_WAITS_ON_ME_OP {
         waits_on_me::scope_required()
-    } else if SCOPED_SINKS.contains(&method) {
+    } else if crate::flow_scope_gate::is_scoped_sink(method) {
         basal_authority::typed("sink_flow_stamp_required")
     } else {
         refuse("unknown_method")

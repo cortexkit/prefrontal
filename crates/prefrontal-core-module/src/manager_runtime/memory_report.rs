@@ -11,7 +11,6 @@ use prefrontal_core::held_bytes;
 use prefrontal_core::held_memory::{HeldReport, TryHold, LOCK_WAIT};
 use prefrontal_process::ProcessMemory;
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use super::{BrocaStatusObservation, CachedModelFact, ManagerRuntime};
 use crate::attachments::PinnedHarnessSession;
@@ -49,15 +48,6 @@ fn held_projections(
             }
         }
         None => report.push("harness.projections", None),
-    }
-}
-
-/// How the module's manifest lists the operation.
-pub fn operation() -> ManagementOperation {
-    ManagementOperation {
-        name: OP.to_owned(),
-        kind: ManagementOperationKind::Query,
-        description: Some("Show what Prefrontal's memory consists of".to_owned()),
     }
 }
 

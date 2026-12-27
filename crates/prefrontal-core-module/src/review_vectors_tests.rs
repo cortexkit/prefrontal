@@ -674,7 +674,7 @@ async fn review_list_document_vectors_match_operator_replies() {
 async fn review_operations_are_served_only_on_the_operator_route() {
     let (handler, route) = session_state_fixture("opencode", true).await;
     let state = handler.state().unwrap();
-    for method in prefrontal_core_module::reviews::OPERATIONS.map(|(name, _)| name) {
+    for method in prefrontal_core_module::reviews::OPERATIONS {
         let outcome = outcome_value(
             crate::dispatch_review_op(&state, method, json!({"review": "rv_x"}), Some(&route))
                 .await,
@@ -691,8 +691,8 @@ async fn review_operations_are_served_only_on_the_operator_route() {
         );
     }
     // Every operation is in the manifest and handled.
-    let manifest = crate::dispatch::manifest_operations();
-    for (name, _) in prefrontal_core_module::reviews::OPERATIONS {
+    let manifest = crate::served_operations();
+    for name in prefrontal_core_module::reviews::OPERATIONS {
         assert_eq!(
             manifest.iter().filter(|op| op.name == name).count(),
             1,

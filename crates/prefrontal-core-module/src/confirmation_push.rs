@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subc_client_rs::HandlerOutcome;
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 use subc_protocol::ErrorBody;
 use tokio::sync::{Mutex, MutexGuard};
 
@@ -64,16 +63,6 @@ pub async fn dispatch_bound(
         })
         .await,
     )
-}
-
-pub fn operations() -> impl Iterator<Item = ManagementOperation> {
-    [WAITING, ENDED]
-        .into_iter()
-        .map(|name| ManagementOperation {
-            name: name.into(),
-            kind: ManagementOperationKind::Mutate,
-            description: None,
-        })
 }
 
 #[derive(Serialize, Deserialize)]

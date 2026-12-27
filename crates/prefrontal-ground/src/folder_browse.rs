@@ -7,7 +7,6 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 mod mounts;
 use mounts::Mounts;
@@ -16,14 +15,6 @@ pub const OP: &str = "folder.browse";
 const MAX_LIMIT: u64 = 500;
 // Leave space for the transport envelope and the continuation cursor.
 const MAX_BODY_BYTES: usize = 15 * 1024 * 1024;
-
-pub fn operation() -> ManagementOperation {
-    ManagementOperation {
-        name: OP.into(),
-        kind: ManagementOperationKind::Query,
-        description: None,
-    }
-}
 
 fn refusal(code: &'static str) -> ManagerOpError {
     let message = match code {

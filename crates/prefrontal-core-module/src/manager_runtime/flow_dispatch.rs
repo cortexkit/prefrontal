@@ -29,7 +29,7 @@ impl ManagerRuntime {
                 .as_deref()
                 .is_some_and(|flow| !flow.is_empty())
         });
-        let is_scoped_sink = crate::flow_sinks::SCOPED_SINKS.contains(&method);
+        let is_scoped_sink = crate::flow_scope_gate::is_scoped_sink(method);
         if is_flow_scope && principal != Some(crate::flow_relay::BASAL_PRINCIPAL) {
             return Err(crate::flow_sinks::SinkError {
                 code: crate::flow_scope_gate::REFUSED,

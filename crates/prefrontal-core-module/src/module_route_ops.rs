@@ -6,7 +6,6 @@ use prefrontal_base::awaited_work;
 use prefrontal_core_module::confirmation_push;
 use prefrontal_core_module::inbox::{chat, module_post, voice_call};
 use subc_client_rs::HandlerOutcome;
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use super::app_operation::session_describe;
 use super::{
@@ -14,18 +13,6 @@ use super::{
     BreakerEvidence, CoreHandler, CoreState, DecodedRequest, MethodEnvelope, RouteContext,
     RouteSurface,
 };
-
-/// The operations served by [`serve_chat`] and [`serve_voice_call`].
-pub(super) fn operations() -> [ManagementOperation; 2] {
-    [
-        ManagementOperation {
-            name: chat::OP.into(),
-            kind: ManagementOperationKind::Mutate,
-            description: None,
-        },
-        voice_call::operation(),
-    ]
-}
 
 pub(super) fn breaker_refusal(evidence: &BreakerEvidence) -> HandlerOutcome {
     error_outcome("breaker_active", evidence.message(now_ms()))

@@ -31,7 +31,6 @@ use prefrontal_core_store::AlfonsoCoreStore;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 #[cfg(any(test, feature = "fault-seams"))]
 use crate::flow_reconcile;
@@ -65,40 +64,27 @@ pub const OP_DISPOSE: &str = "agent.dispose";
 pub const OP_MERGE: &str = "agent.merge";
 pub const OP_IMPORT: &str = "agent.import";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 16] = [
-    (OP_CREATE, ManagementOperationKind::Mutate),
-    (OP_RESOLVE, ManagementOperationKind::Query),
-    (OP_RESOLVE_NAME, ManagementOperationKind::Query),
-    (OP_LIST, ManagementOperationKind::Query),
-    (OP_AVATAR_READ, ManagementOperationKind::Query),
-    (OP_PEER_ROSTER, ManagementOperationKind::Query),
-    (OP_DELIVER, ManagementOperationKind::Mutate),
-    (OP_RENAME, ManagementOperationKind::Mutate),
-    (OP_UPDATE_TAG, ManagementOperationKind::Mutate),
-    (OP_SET_LABELS, ManagementOperationKind::Mutate),
-    (OP_SET_AVATAR, ManagementOperationKind::Mutate),
-    (OP_SET_GITHUB_IDENTITY, ManagementOperationKind::Mutate),
-    (OP_GITHUB_IDENTITY, ManagementOperationKind::Query),
-    (OP_DISPOSE, ManagementOperationKind::Mutate),
-    (OP_MERGE, ManagementOperationKind::Mutate),
-    (OP_IMPORT, ManagementOperationKind::Mutate),
+pub const OPERATIONS: [&str; 16] = [
+    OP_CREATE,
+    OP_RESOLVE,
+    OP_RESOLVE_NAME,
+    OP_LIST,
+    OP_AVATAR_READ,
+    OP_PEER_ROSTER,
+    OP_DELIVER,
+    OP_RENAME,
+    OP_UPDATE_TAG,
+    OP_SET_LABELS,
+    OP_SET_AVATAR,
+    OP_SET_GITHUB_IDENTITY,
+    OP_GITHUB_IDENTITY,
+    OP_DISPOSE,
+    OP_MERGE,
+    OP_IMPORT,
 ];
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_owned(),
-            kind: kind.clone(),
-            // subc-protocol 0.12.x: optional operator-facing description; None until
-            // somebody writes real ones: no description is better than a made-up one.
-            description: None,
-        })
-        .collect()
+    OPERATIONS.contains(&method)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

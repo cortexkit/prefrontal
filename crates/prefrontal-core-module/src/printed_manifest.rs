@@ -46,23 +46,18 @@ pub(super) fn printed_manifest_json(module_id: &str) -> Result<String, ModuleErr
 }
 
 pub(super) fn printed_operation_kinds() -> Vec<PrintedManifestOperation> {
-    let mut operations = served_operations()
-        .into_iter()
-        .map(|operation| {
-            // These handlers emit frames instead of a unary response body.
-            let kind = if operation.name == "llm.oneshot"
-                || phone_watch::WatchOp::from_method(&operation.name).is_some()
-                || operation.name == crate::app_operation::quick_sessions::WATCH
-            {
+    let mut operations = operations::published()
+        .map(|row| {
+            let kind = if row.stream {
                 "stream"
             } else {
-                match operation.kind {
+                match row.kind {
                     ManagementOperationKind::Query => "query",
                     ManagementOperationKind::Mutate => "mutate",
                 }
             };
             PrintedManifestOperation {
-                name: operation.name,
+                name: row.name.to_owned(),
                 kind,
             }
         })

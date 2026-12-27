@@ -21,32 +21,17 @@ pub const OP_ACTIVE_REVISION: &str = "persona.active_revision";
 pub const OP_FLUSH: &str = "persona.flush";
 pub const OP_ROLLBACK: &str = "persona.rollback";
 
+pub const OPERATIONS: [&str; 5] = [
+    OP_RENDER,
+    OP_CHECK,
+    OP_ACTIVE_REVISION,
+    OP_FLUSH,
+    OP_ROLLBACK,
+];
+
 /// True for a persona wire op this module serves.
 pub fn handles(method: &str) -> bool {
-    matches!(
-        method,
-        OP_RENDER | OP_CHECK | OP_ACTIVE_REVISION | OP_FLUSH | OP_ROLLBACK
-    )
-}
-
-/// The persona ops as advertised on the management surface. The bin's
-/// manifest builder consumes this list verbatim, so the advertisement and
-/// the dispatcher share one source and the registration test can assert the
-/// advertised set from the lib.
-pub fn advertised_operations() -> Vec<subc_protocol::manifest::ManagementOperation> {
-    use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
-    let op = |name: &str, kind| ManagementOperation {
-        name: name.to_string(),
-        kind,
-        description: None,
-    };
-    vec![
-        op(OP_RENDER, ManagementOperationKind::Query),
-        op(OP_CHECK, ManagementOperationKind::Query),
-        op(OP_ACTIVE_REVISION, ManagementOperationKind::Query),
-        op(OP_FLUSH, ManagementOperationKind::Mutate),
-        op(OP_ROLLBACK, ManagementOperationKind::Mutate),
-    ]
+    OPERATIONS.contains(&method)
 }
 
 /// Stable v1 wire error codes (spec `interfaces / Common wire errors`).

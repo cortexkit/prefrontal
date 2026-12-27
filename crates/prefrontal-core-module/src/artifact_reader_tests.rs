@@ -346,7 +346,7 @@ fn artifact_reader_vectors_match_phone_route_dispatch() {
         .map(|index| (index % 251) as u8)
         .collect::<Vec<_>>();
 
-    let operations = dispatch::manifest_operations();
+    let operations = crate::served_operations();
     for method in [
         prefrontal_core_module::artifacts_v2::OP_GET,
         prefrontal_core_module::artifacts_v2::OP_READ,

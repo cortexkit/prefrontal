@@ -4,22 +4,11 @@ use prefrontal_core_store::AlfonsoCoreStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_client_rs::HandlerOutcome;
-use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
-    ErrorBody, Principal,
-};
+use subc_protocol::{ErrorBody, Principal};
 
 use crate::{error_body_outcome, now_ms, result_outcome, CoreState, RouteContext, RouteSurface};
 
 pub(super) const METHOD: &str = "agent.sleep";
-
-pub(super) fn operation() -> ManagementOperation {
-    ManagementOperation {
-        name: METHOD.into(),
-        kind: ManagementOperationKind::Query,
-        description: None,
-    }
-}
 
 /// Whether the person has put the Fonso of a chat to sleep. The module that
 /// serves the chats keeps a message while the chat's runner is down, and asks

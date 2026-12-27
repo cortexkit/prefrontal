@@ -126,3 +126,77 @@ fn print_manifest_carries_the_whole_manifest_and_the_operation_kinds() {
         .iter()
         .any(|kind| kind["name"] == "llm.oneshot" && kind["kind"] == "stream"));
 }
+
+#[test]
+fn manifest_pins_registry_operation_kinds() {
+    use std::collections::BTreeSet;
+
+    let rows: Vec<_> = served_operations()
+        .into_iter()
+        .filter(|op| agent_registry_ops::handles(&op.name))
+        .collect();
+    assert_eq!(rows.len(), 16);
+    let queries = rows
+        .iter()
+        .filter(|op| op.kind == ManagementOperationKind::Query)
+        .map(|op| op.name.as_str())
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        queries,
+        BTreeSet::from([
+            "agent.avatar_read",
+            "agent.github_identity",
+            "agent.list",
+            "agent.peer_roster",
+            "agent.resolve",
+            "agent.resolve_name",
+        ])
+    );
+    assert_eq!(
+        rows.iter()
+            .filter(|op| op.kind == ManagementOperationKind::Mutate)
+            .count(),
+        10
+    );
+    assert!(rows
+        .iter()
+        .any(|op| op.name == "agent.import" && op.kind == ManagementOperationKind::Mutate));
+}
+
+#[test]
+fn manifest_pins_persona_and_policy_operation_kinds() {
+    use persona::wire::{
+        OP_ACTIVE_REVISION, OP_CHECK, OP_FLUSH, OP_MATERIAL, OP_RENDER, OP_ROLLBACK,
+    };
+    use prefrontal_base::policy_ops::{OP_LIST, OP_RESOLVE, OP_SET};
+    use ManagementOperationKind::{Mutate, Query};
+
+    let printed: Value =
+        serde_json::from_str(&printed_manifest_json(DEFAULT_MODULE_ID).unwrap()).unwrap();
+    let provides = printed["manifest"]["provides"].as_array().unwrap();
+    let tools = provides
+        .iter()
+        .find(|role| role["role"] == "tool_provider")
+        .unwrap()["tools"]
+        .as_array()
+        .unwrap();
+    let served = served_operations();
+    for (name, kind) in [
+        (OP_RENDER, Query),
+        (OP_CHECK, Query),
+        (OP_ACTIVE_REVISION, Query),
+        (OP_FLUSH, Mutate),
+        (OP_ROLLBACK, Mutate),
+        (OP_RESOLVE, Query),
+        (OP_LIST, Query),
+        (OP_SET, Mutate),
+    ] {
+        let rows: Vec<_> = served.iter().filter(|op| op.name == name).collect();
+        assert_eq!(rows.len(), 1, "{name}");
+        assert_eq!(rows[0].kind, kind, "{name}");
+        assert!(!tools.iter().any(|tool| tool["name"] == name), "{name}");
+    }
+    assert!(!served
+        .iter()
+        .any(|op| matches!(op.name.as_str(), OP_MATERIAL | "policy.revision_bump")));
+}

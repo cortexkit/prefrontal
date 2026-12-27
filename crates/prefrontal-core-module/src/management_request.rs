@@ -257,8 +257,7 @@ impl CoreHandler {
             Err(refusal) => return refusal,
         };
         let confirmed = if let Some(summary) = card {
-            let operation = operator_confirmation::named_operations()
-                .find(|&operation| operation == envelope.method);
+            let operation = operator_confirmation::named_operation(&envelope.method);
             if let Err(refusal) = operator_confirmation::confirm_request(
                 self.inner.confirm_handle.get(),
                 &ctx,

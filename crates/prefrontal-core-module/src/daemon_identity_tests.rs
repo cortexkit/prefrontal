@@ -363,7 +363,7 @@ fn manifest_advertises_owner_notice_only_with_its_mutating_operation() {
             .any(|capability| capability == "flow-owner-notice/v1"));
     }
     // Owner notices arrive only on the bus; there is no management op for them.
-    assert!(!manager_manifest_operations()
+    assert!(!served_operations()
         .iter()
         .any(|operation| operation.name == prefrontal_core_module::flow_owner_notice::OP));
     assert!(
@@ -382,7 +382,7 @@ fn flow_room_post_capability_and_mutation_are_advertised() {
         .provides
         .iter()
         .any(|tag| tag == "flow-room-post/v1"));
-    assert!(manager_manifest_operations()
+    assert!(served_operations()
         .iter()
         .any(|op| op.name == "sink.room.post"
             && op.kind == subc_protocol::manifest::ManagementOperationKind::Mutate));
@@ -403,7 +403,7 @@ fn flow_notice_capability_mutations_and_manager_registration() {
     ] {
         assert!(ManagerRuntime::handles(method));
         assert_eq!(
-            manager_manifest_operations()
+            served_operations()
                 .iter()
                 .filter(|op| op.name == method && op.kind == ManagementOperationKind::Mutate)
                 .count(),
@@ -421,7 +421,7 @@ fn flow_wait_resolve_capability_is_advertised() {
         .provides
         .iter()
         .any(|tag| tag == "flow-wait-resolve/v1"));
-    assert!(manager_manifest_operations()
+    assert!(served_operations()
         .iter()
         .any(|op| op.name == "sink.wait_resolve"
             && op.kind == subc_protocol::manifest::ManagementOperationKind::Mutate));

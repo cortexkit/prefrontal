@@ -44,7 +44,7 @@ async fn peer_thread_admission_and_query_registration() {
     let (handler, _) = super::bind_identity_tests::session_state_fixture("opencode", true).await;
     prefrontal_core_store::peer_thread::seed_fixture(&handler.state().unwrap().store).unwrap();
     assert!(ManagerRuntime::handles("peer.thread"));
-    let advertised: Vec<_> = manager_manifest_operations()
+    let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == "peer.thread")
         .collect();

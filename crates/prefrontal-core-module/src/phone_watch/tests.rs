@@ -14,6 +14,7 @@ fn store_busy_is_transient() {
 
 use super::*;
 use crate::bind_identity_tests::{initialized_handler_at, session_state_fixture};
+use crate::ManagementOperationKind;
 use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::rooms::types::RoomIdentity;
@@ -340,8 +341,7 @@ fn the_manifest_declares_every_watch_as_a_subscribable_stream() {
         assert_eq!(printed[0].kind, "stream", "{op:?}");
     }
     // Quick sessions' watch is served on the same delivery table but isn't a phone watch op.
-    assert_eq!(operation_delivery().len(), WatchOp::ALL.len() + 1);
-    assert!(operation_delivery().contains_key(crate::app_operation::quick_sessions::WATCH));
+    assert!(manifest.is_watch_operation(crate::app_operation::quick_sessions::WATCH));
     let served = crate::served_operations();
     for op in WatchOp::ALL {
         let entry = served

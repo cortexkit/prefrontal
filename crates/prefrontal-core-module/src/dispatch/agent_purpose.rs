@@ -67,7 +67,7 @@ mod tests {
             .find_live_agent_id_by_residence_session("opencode", "ses_caller")
             .unwrap()
             .unwrap();
-        let operations: Vec<_> = crate::dispatch::manifest_operations()
+        let operations: Vec<_> = crate::served_operations()
             .into_iter()
             .filter(|op| op.name == OP)
             .collect();

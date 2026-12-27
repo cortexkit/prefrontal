@@ -153,9 +153,12 @@ mod app_operation;
 mod harness_switch_app;
 #[path = "import_run/app/mod.rs"]
 mod import_run_app;
-use import_run_app::flow_operations_declaration;
+#[cfg(test)]
 mod operation_titles;
+mod operations;
+use operations::served_operations;
 mod operator_confirmation;
+#[cfg(test)]
 mod paired_device_operations;
 mod payload_archive_worker;
 mod phone_watch;
@@ -167,7 +170,7 @@ use boot_breaker::{BootAttempt, BootDecision, BreakerEvidence};
 use cortexkit_store_types::{StorageBackend, StorageDescriptor};
 use dispatch::{
     dispatch_room, dispatch_with_identity_and_config_with_workspace_roster, encode_room_last_route,
-    manifest_operations, RouteBindingSnapshot,
+    RouteBindingSnapshot,
 };
 #[cfg(test)]
 use prefrontal_core::rooms::types::RoomIdentity;
@@ -202,9 +205,9 @@ use subc_client_rs::{
 use subc_protocol::{
     manifest::{
         Bindings, BuildGitShaSource, CapabilityDeclarations, CapabilityNeed, CapabilityRequirement,
-        Concurrency, GitTreeState, IdentityBinding, IdentityScope, ManagementOperation,
-        ManagementOperationKind, ManifestProvenance, ModuleManifest, ProviderRole, StorageBinding,
-        StorageKind, StorageScope, TrustTier,
+        Concurrency, GitTreeState, IdentityBinding, IdentityScope, ManagementOperationKind,
+        ManifestProvenance, ModuleManifest, ProviderRole, StorageBinding, StorageKind,
+        StorageScope, TrustTier,
     },
     MachineId, ModuleHelloAckBody, RouteTarget, PROTOCOL_VERSION,
 };
@@ -615,12 +618,13 @@ fn flow_scope_refusal(
         .and_then(|route| route.scope.as_ref())
         .and_then(|scope| scope.attributes.flow_id.as_deref())
         .is_some_and(|flow| !flow.is_empty());
-    let scoped_sink = route_context.is_some_and(|route| {
+    let basal_management = route_context.is_some_and(|route| {
         route.surface == RouteSurface::Management
             && route.principal.as_deref() == Some("reserved:basal")
-            && prefrontal_core_module::flow_sinks::SCOPED_SINKS.contains(&method)
     });
-    if !flow_scoped || scoped_sink || prefrontal_core_module::flow_scope_gate::admits(method) {
+    if !flow_scoped
+        || operations::lookup(method).is_some_and(|row| row.flow.admits(basal_management))
+    {
         return None;
     }
     let refusal = prefrontal_core_module::flow_scope_gate::refusal(method);
@@ -1995,14 +1999,7 @@ fn start_background_tasks(
 }
 
 fn breaker_allows_method(method: &str) -> bool {
-    use subc_protocol::manifest::ManagementOperationKind;
-
-    manager_manifest_operations()
-        .into_iter()
-        .chain(dispatch::manifest_operations())
-        .any(|operation| {
-            operation.name == method && matches!(operation.kind, ManagementOperationKind::Query)
-        })
+    operations::lookup(method).is_some_and(operations::Row::breaker_allows)
 }
 
 fn breaker_tool_refusal(evidence: &BreakerEvidence) -> HandlerOutcome {
@@ -4631,229 +4628,7 @@ fn error_outcome(code: impl Into<String>, message: impl Into<String>) -> Handler
 mod op_outcome;
 use op_outcome::{op_error_outcome, room_op_error_outcome, room_signal_seq};
 
-/// The manager domain's advertised ops (the async seam, served outside `dispatch`).
-fn manager_manifest_operations() -> Vec<subc_protocol::manifest::ManagementOperation> {
-    use prefrontal_core_module::{
-        agent_details, agent_persona, diagnostics_findings, work_status, worker_roles,
-    };
-    use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
-    let op = |name: &str, kind| ManagementOperation {
-        name: name.to_string(),
-        kind,
-        description: None,
-    };
-    vec![
-        op(prefrontal_core_module::window_check::OP, ManagementOperationKind::Mutate),
-        op(
-            prefrontal_core_module::fleet_status::OP_FLEET_STATUS,
-            ManagementOperationKind::Query,
-        ),
-        op(prefrontal_base::awaited_work::approvals::READ, ManagementOperationKind::Query),
-        op(
-            prefrontal_core_module::codemode_scope::OPEN,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::codemode_scope::CLOSE,
-            ManagementOperationKind::Mutate,
-        ),
-        op("diagnostics.writes_census", ManagementOperationKind::Query),
-        op(diagnostics_findings::OP, ManagementOperationKind::Query),
-        prefrontal_core_module::manager_runtime::memory_report::operation(),
-        op(work_status::OP, ManagementOperationKind::Query),
-        op(agent_details::OP, ManagementOperationKind::Query),
-        op(worker_roles::OP, ManagementOperationKind::Query),
-        op(agent_details::OPEN_WORK_OP, ManagementOperationKind::Query),
-        op(agent_details::WORK_ROW_OP, ManagementOperationKind::Query),
-        op(agent_persona::CHOICES_OP, ManagementOperationKind::Query),
-        ManagementOperation {
-            name: agent_registry_ops::OP_SET_PERSONA.to_owned(),
-            kind: ManagementOperationKind::Mutate,
-            description: Some("Set a head agent's installed persona (agent_id, persona: an installed persona's package name; null restores the default, @cortexkit/persona-swe-head). Operator routes only. apply defaults to next_refresh; use now to flush an adopted head's plan.".into()),
-        },
-        op("attribution.read", ManagementOperationKind::Query),
-        op(prefrontal_core_module::workspace_document::OP, ManagementOperationKind::Query),
-        ManagementOperation {
-            name: prefrontal_base::worker_describe::OP.to_owned(),
-            kind: ManagementOperationKind::Query,
-            description: Some("Name the work behind a daemon scope ref: its kind, title and owning Alfonso (scope_ref). Cingulate only.".to_owned()),
-        },
-        ManagementOperation {
-            name: prefrontal_core_module::scope_owner::describe_agent::OP.to_owned(),
-            kind: ManagementOperationKind::Query,
-            description: Some("Operator read: the scope core published to the daemon for a head (workdir, project_id, epoch), as the daemon reports it now.".to_owned()),
-        },
-        op("work.graph", ManagementOperationKind::Query),
-        ManagementOperation {
-            name: prefrontal_core_module::work_score_report::OP.to_owned(),
-            kind: ManagementOperationKind::Query,
-            description: Some("Who scored whom: for each scoring model and each worker model it scored, the count, rejects, min, max and median score over a half-open time range of at most 366 days. Optional effort (variant) split and project filter. Only the person's desktop or paired phone may read it.".into()),
-        },
-        ManagementOperation {
-            name: prefrontal_core_module::peer_thread::OP.to_owned(),
-            kind: ManagementOperationKind::Query,
-            description: Some("Operator apps only: the peer messages two agents sent each other, newest first, in pages of up to 200. Pass around with a peer message id to center the page on that message. Continue with before (the next token) for older messages or after (the newer token) for newer messages. Each message includes urgency (high, medium, or low). Messages stored without both agent ids are left out, never guessed from sessions or names, as are messages the recipient discarded.".to_owned()),
-        },
-        op(
-            prefrontal_core_module::presence_delivery::OP,
-            ManagementOperationKind::Query,
-        ),
-        op(
-            prefrontal_core_module::page_bundle::OP,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::digest_events::OP,
-            ManagementOperationKind::Query,
-        ),
-        op(
-            prefrontal_core_module::harness_delivery_ops::RECEIPT,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_ADOPT,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_PREPARE,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_START,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_FRESH_SESSION,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_IMPORT_HISTORY,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_INSTALL_VIEW,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_RELEASE,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_ATTACH,
-            ManagementOperationKind::Mutate,
-        ),
-        prefrontal_core_module::runner_head_refresh::refresh_operation(),
-        prefrontal_core_module::runner_head_refresh::refetch_all_operation(),
-        op(
-            prefrontal_core_module::runner_head::OP_SET_MODEL,
-            ManagementOperationKind::Mutate,
-        ),
-        op(prefrontal_core_module::head_reader::GRANT, ManagementOperationKind::Mutate),
-        op(prefrontal_core_module::head_reader::END, ManagementOperationKind::Mutate),
-        op(prefrontal_core_module::head_reader::LIST, ManagementOperationKind::Query),
-        op(prefrontal_core_module::head_reader::BOARD, ManagementOperationKind::Query),
-        ManagementOperation {
-            name: prefrontal_core_module::runner_head::OP_FLUSH.into(),
-            kind: ManagementOperationKind::Mutate,
-            description: Some("Apply waiting plan changes, for the operator only: one agent_id or 1 to 50 distinct agent_ids, and optionally when, \"now\" (the default) or \"next_view\" (at the next context reduction). Pass pending_generation from runner_head.pending_changes to refuse a replaced plan; a batch maps agent ids to their generations. A batch replies in request order.".into()),
-        },
-        op(
-            prefrontal_core_module::runner_head::OP_PENDING_CHANGES,
-            ManagementOperationKind::Query,
-        ),
-        op(
-            prefrontal_core_module::runner_head::OP_LOCATE,
-            ManagementOperationKind::Query,
-        ),
-        op(
-            prefrontal_core_module::runner_head_refresh::OP_STATUS,
-            ManagementOperationKind::Query,
-        ),
-        op("sink.digest", ManagementOperationKind::Mutate),
-        op("sink.status", ManagementOperationKind::Mutate),
-        op(prefrontal_core_module::flow_notice::SEND, ManagementOperationKind::Mutate),
-        op(prefrontal_core_module::flow_notice::RESOLVE, ManagementOperationKind::Mutate),
-        op(prefrontal_core_module::module_notice::POST, ManagementOperationKind::Mutate),
-        op(prefrontal_core_module::module_notice::RESOLVE, ManagementOperationKind::Mutate),
-        op("sink.board", ManagementOperationKind::Mutate),
-        op(
-            prefrontal_core_module::flow_sinks::ROOM_POST_OP,
-            ManagementOperationKind::Mutate,
-        ),
-        op("sink.wait_resolve", ManagementOperationKind::Mutate),
-        op("board.read", ManagementOperationKind::Query),
-        op(prefrontal_core_module::flow_sinks::BOARD_WAITS_ON_ME_OP, ManagementOperationKind::Query),
-        ManagementOperation {
-            name: prefrontal_core_module::flow_sinks::BOARD_REPORTS_CHECK_IN_OP.into(),
-            kind: ManagementOperationKind::Query,
-            description: Some("Reads the boards and open questions of the calling flow's own Fonso's direct reports.".into()),
-        },
-        op(
-            prefrontal_core_module::work_unsettled::OP,
-            ManagementOperationKind::Query,
-        ),
-        op("agent.facts", ManagementOperationKind::Query),
-        op("project.resolve", ManagementOperationKind::Query),
-        op(
-            prefrontal_core_module::session_notice::auth::OP,
-            ManagementOperationKind::Mutate,
-        ),
-        op("manager.launch", ManagementOperationKind::Mutate),
-        op("manager.discard", ManagementOperationKind::Mutate),
-        op("manager.cancel", ManagementOperationKind::Mutate),
-        op("manager.resume", ManagementOperationKind::Mutate),
-        op(
-            prefrontal_core_module::user_commands::INVOKE,
-            ManagementOperationKind::Mutate,
-        ),
-        op(
-            prefrontal_core_module::user_commands::STATUS,
-            ManagementOperationKind::Query,
-        ),
-        op("athena.list_consults", ManagementOperationKind::Query),
-        op("athena.cancel", ManagementOperationKind::Mutate),
-        op("athena.pause", ManagementOperationKind::Mutate),
-        op("athena.resume", ManagementOperationKind::Mutate),
-        op("observe.recent_runs", ManagementOperationKind::Query),
-    ]
-    .into_iter()
-    // Keep persona advertisement and dispatch covered by the same registration test.
-    .chain(persona::wire::advertised_operations())
-    .chain(prefrontal_core_module::sidekick_module_stop::operations())
-    .chain(prefrontal_core_module::diagnostic_ops::advertised_operations())
-    .chain(operator_disk_ops::operations())
-    .chain(prefrontal_core_module::push_auth::operations())
-    .chain(prefrontal_core_module::confirmation_push::operations())
-    .chain(prefrontal_core_module::module_permissions::operations())
-    .chain(prefrontal_core_module::inbox::phone::operations())
-    .chain(prefrontal_core_module::inbox::module_post::operations())
-    .chain(module_route_ops::operations())
-    .chain(prefrontal_base::awaited_work::operations())
-    .chain(prefrontal_base::worker_escape::operations())
-    .chain(app_operation::operations())
-    .chain(harness_switch_app::operations())
-    .chain(import_run_app::operations())
-    .chain(prefrontal_core_module::persona_flows_ops::operations())
-    .chain(dispatch::work_settlement_operations())
-    .chain(fleet_share::operations())
-    .collect()
-}
-
 use prefrontal_core_module::manager_runtime::tool_provider::*;
-
-fn served_operations() -> Vec<ManagementOperation> {
-    let mut operations = manifest_operations();
-    operations.extend(manager_manifest_operations());
-    #[cfg(feature = "heap-profile")]
-    operations.push(ManagementOperation {
-        name: prefrontal_core_module::heap_profile::OP.to_owned(),
-        kind: ManagementOperationKind::Mutate,
-        description: Some(
-            "Write a private heap profile of core beside its store and return its path.".to_owned(),
-        ),
-    });
-    operations
-}
 
 #[cfg(test)]
 use printed_manifest::printed_manifest_json;
@@ -4873,7 +4648,6 @@ fn manifest(module_id: &str, projects_registry: &ProjectsRegistryConfig) -> Modu
     role_declarations.insert("peer-sharing/v1".into(), fleet_share::declaration());
     // The builder is required (`ModuleManifest` is non-exhaustive). Wake/notify intents are
     // effect-plane deliveries, not self-signals; provenance comes from the build script.
-    let routine_operations = operator_confirmation::ROUTINE_OPERATIONS.map(str::to_owned);
     let builder = ModuleManifest::builder(module_id, env!("CARGO_PKG_VERSION"))
         .display_name(Some("Agent Coordination".into()))
         .expect("the display name is short plain text")
@@ -4884,9 +4658,11 @@ fn manifest(module_id: &str, projects_registry: &ProjectsRegistryConfig) -> Modu
         .trust_tier(Some(TrustTier::FirstParty))
         // Basal runs flows and code-mode programs; Prefrontal only serves their tool calls.
         .hosts_third_party_code(false)
-        .confirm_operations(Some(operator_confirmation::manifest_confirm_operations()))
-        .routine_operations(Some(routine_operations.into()))
-        .provider_declarations(Some(paired_device_operations::declarations()))
+        .confirm_operations(Some(
+            operations::named_operations().map(str::to_owned).collect(),
+        ))
+        .routine_operations(Some(operations::routine_operations()))
+        .provider_declarations(Some(operations::phone_declarations()))
         .provenance(declared_provenance())
         .capabilities(Some(capability_declarations(projects_registry.enabled)))
         .bindings(Some(Bindings {
@@ -4904,12 +4680,9 @@ fn manifest(module_id: &str, projects_registry: &ProjectsRegistryConfig) -> Modu
         .protocol_ver(PROTOCOL_VERSION)
         // The phone watch queries are subscribable: Callosum relays each frame a
         // watch emits to the phone as one notice.
-        .operation_delivery(import_run_app::operation_delivery())
-        .operation_payload(request_body::operation_payloads())
-        // The same allowlist the flow-scope gate enforces. Basal reads this from
-        // catalog.list and refuses a flow's call to any other op at install, so the
-        // op a flow may call is named once, in flow_scope_gate, and read from there.
-        .flow_operations(Some(flow_operations_declaration()))
+        .operation_delivery(operations::operation_delivery())
+        .operation_payload(operations::operation_payloads())
+        .flow_operations(Some(operations::flow_operations()))
         .events(Some(vec![subc_protocol::manifest::EventDeclaration::new(
             "digest_delivered",
             1,
@@ -4943,7 +4716,7 @@ fn manifest(module_id: &str, projects_registry: &ProjectsRegistryConfig) -> Modu
         // Routing reads core's consumers from the daemon catalog; declaring
         // them in HELLO instead of a separate register call avoids a startup race.
         .role_declarations(role_declarations);
-    operation_titles::declare(builder).build()
+    operations::declare_titles(builder).build()
 }
 
 /// Records this binary's build revision and, when available, where this process

@@ -11,7 +11,6 @@
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use prefrontal_core::wake_plan::{
     WakePlan, WakePlanPayloadKind, WakePlanScopeKind, WakePlanSourceKind, WakePlanUrgencyAction,
@@ -26,24 +25,8 @@ use prefrontal_core_store::AlfonsoCoreStore;
 
 pub const OP_CREATE: &str = "wake.create";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 1] =
-    [(OP_CREATE, ManagementOperationKind::Mutate)];
-
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_owned(),
-            kind: kind.clone(),
-            // subc-protocol 0.12.x: optional operator-facing description; None until
-            // somebody writes real ones: no description is better than a made-up one.
-            description: None,
-        })
-        .collect()
+    method == OP_CREATE
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

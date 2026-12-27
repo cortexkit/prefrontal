@@ -8,7 +8,6 @@
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use prefrontal_core_store::agent_registry::{ResolveAgent, ResolveSessionAgent};
 use prefrontal_core_store::policy_domain::{
@@ -31,27 +30,10 @@ pub const OP_LIST: &str = "policy.list";
 /// current fixed floor until module configuration exposes a different value.
 pub const POLICY_RESOLVE_TTL_MS: i64 = 30_000;
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 3] = [
-    (OP_RESOLVE, ManagementOperationKind::Query),
-    (OP_SET, ManagementOperationKind::Mutate),
-    (OP_LIST, ManagementOperationKind::Query),
-];
+pub const OPERATIONS: [&str; 3] = [OP_RESOLVE, OP_SET, OP_LIST];
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_owned(),
-            kind: kind.clone(),
-            // subc-protocol 0.12.x: optional operator-facing description; None until
-            // somebody writes real ones: no description is better than a made-up one.
-            description: None,
-        })
-        .collect()
+    OPERATIONS.contains(&method)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -907,21 +889,6 @@ mod tests {
                 "project_unresolved",
                 "policy.resolve: project_root could not be resolved by the projects registry",
             )
-        );
-    }
-
-    #[test]
-    fn manifest_operations_carry_exact_policy_wire_names_and_kinds() {
-        assert!(!OPERATIONS
-            .iter()
-            .any(|(name, _)| *name == "policy.revision_bump"));
-        assert_eq!(
-            OPERATIONS,
-            [
-                (OP_RESOLVE, ManagementOperationKind::Query),
-                (OP_SET, ManagementOperationKind::Mutate),
-                (OP_LIST, ManagementOperationKind::Query),
-            ]
         );
     }
 }

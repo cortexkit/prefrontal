@@ -51,7 +51,7 @@ fn reserved(module_id: &str) -> Option<subc_protocol::Principal> {
 #[tokio::test]
 async fn workspace_document_wire_admission_and_retryable_errors() {
     let (handler, _) = super::bind_identity_tests::initialized_handler_at();
-    let advertised: Vec<_> = manager_manifest_operations()
+    let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == OP)
         .collect();

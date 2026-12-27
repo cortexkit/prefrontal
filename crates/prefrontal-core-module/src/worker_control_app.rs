@@ -5,7 +5,6 @@ use prefrontal_base::worker_control::{Action, Refusal};
 use prefrontal_base::worktree::task_checkout::{cancel_loss, parse_worktree};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::{
     error_outcome, result_outcome, HandlerOutcome, ManagerRuntime, RouteContext, RouteSurface,
@@ -13,18 +12,6 @@ use crate::{
 
 const CONTROL: &str = "worker.control";
 const CONTROL_STATE: &str = "worker.control_state";
-
-pub(super) fn operations() -> [ManagementOperation; 2] {
-    [
-        (CONTROL, ManagementOperationKind::Mutate),
-        (CONTROL_STATE, ManagementOperationKind::Query),
-    ]
-    .map(|(name, kind)| ManagementOperation {
-        name: name.into(),
-        kind,
-        description: None,
-    })
-}
 
 pub(super) fn handles(method: &str) -> bool {
     matches!(method, CONTROL | CONTROL_STATE)

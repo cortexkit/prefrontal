@@ -13,7 +13,7 @@ async fn presence_delivery_vectors_match_real_serving_handler() {
     let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
     let state = handler.state().unwrap();
     assert!(ManagerRuntime::handles(OP));
-    assert!(manager_manifest_operations().iter().any(|op| {
+    assert!(served_operations().iter().any(|op| {
         op.name == OP && op.kind == subc_protocol::manifest::ManagementOperationKind::Query
     }));
     for (kind, id, deliver, at) in [

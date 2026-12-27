@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn runner_head_refresh_manifest_advertises_provider_refetch() {
-    let op = manager_manifest_operations()
+    let op = served_operations()
         .into_iter()
         .find(|op| op.name == prefrontal_core_module::runner_head_refresh::OP_REFRESH)
         .expect("runner_head.refresh manifest entry");

@@ -12,29 +12,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use subc_client_rs::{HandlerOutcome, RequestCtx};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 use subc_protocol::Principal;
 
 pub const OP_STAT: &str = "artifact.stat";
 pub const OP_READ_RANGE: &str = "artifact.read_range";
-pub const OPERATIONS: [(&str, ManagementOperationKind); 2] = [
-    (OP_STAT, ManagementOperationKind::Query),
-    (OP_READ_RANGE, ManagementOperationKind::Query),
-];
 
 pub fn handles(method: &str) -> bool {
     matches!(method, OP_STAT | OP_READ_RANGE)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            description: None,
-        })
-        .collect()
 }
 
 #[derive(Deserialize)]

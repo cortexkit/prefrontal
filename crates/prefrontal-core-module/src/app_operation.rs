@@ -25,22 +25,6 @@ pub(crate) mod session_describe;
 #[path = "worker_control_app.rs"]
 pub(crate) mod worker_control_app;
 
-pub(super) fn operations() -> impl Iterator<Item = subc_protocol::manifest::ManagementOperation> {
-    phone_watch::operations()
-        .into_iter()
-        .chain(agent_configuration_app::operations())
-        .chain(project_removal::operations())
-        .chain(quick_sessions::operations())
-        .chain(std::iter::once(quick_session_folder::operation()))
-        .chain([
-            chat_switches::operation(),
-            agent_sleep::operation(),
-            agent_person_wrote::operation(),
-        ])
-        .chain(session_describe::operations())
-        .chain(worker_control_app::operations())
-}
-
 /// Operations that check who may call them before general dispatch.
 pub(super) enum AppOperation {
     Watch(phone_watch::WatchOp),

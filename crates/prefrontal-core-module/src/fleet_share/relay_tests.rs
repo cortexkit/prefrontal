@@ -34,7 +34,7 @@ fn fleet_share_relay_admits_recorded_computer_binds_only_for_prefrontal_origin()
         .collect();
     assert_eq!(excluded_classes.len(), 2);
 
-    for method in QUERIES {
+    for method in [BOARD_ITEM, WAITS_ON, WORKSPACE_READ] {
         let case = cases.iter().find(|case| case["case"] == method).unwrap();
         assert_eq!(case["request"]["method"], method);
         let bind = &case["bind"];

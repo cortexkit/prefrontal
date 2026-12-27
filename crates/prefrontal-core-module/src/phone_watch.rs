@@ -57,7 +57,6 @@ use serde_json::{json, Map, Value};
 #[cfg(test)]
 use subc_client_rs::RouteHandle;
 use subc_client_rs::{HandlerOutcome, RequestCtx};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind, OperationDelivery};
 use tokio::sync::{watch, Notify};
 use tokio::time::Instant;
 
@@ -199,30 +198,6 @@ impl WatchOp {
             | WatchOp::PresenceDelivery => &[],
         }
     }
-}
-
-/// The manifest entries: every watch is a query.
-pub(crate) fn operations() -> Vec<ManagementOperation> {
-    WatchOp::ALL
-        .into_iter()
-        .map(|op| ManagementOperation {
-            name: op.method().to_string(),
-            kind: ManagementOperationKind::Query,
-            description: None,
-        })
-        .collect()
-}
-
-/// The manifest's `operation_delivery`: every watch has watch delivery.
-pub(crate) fn operation_delivery() -> BTreeMap<String, OperationDelivery> {
-    WatchOp::ALL
-        .into_iter()
-        .map(|op| (op.method().to_string(), OperationDelivery::WATCH))
-        .chain([(
-            crate::app_operation::quick_sessions::WATCH.to_owned(),
-            OperationDelivery::WATCH,
-        )])
-        .collect()
 }
 
 #[path = "live_upgrade/watch_slots.rs"]

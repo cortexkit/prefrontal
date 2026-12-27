@@ -145,7 +145,7 @@ async fn page_bundle_is_registered_and_refuses_every_non_operator_route() {
     let aft = AftFrameProvider::new("collect-bundle-with-omitted");
     state.manager.set_page_provider_port(aft.clone());
     assert!(ManagerRuntime::handles(page_bundle::OP));
-    let advertised: Vec<_> = manager_manifest_operations()
+    let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == page_bundle::OP)
         .collect();

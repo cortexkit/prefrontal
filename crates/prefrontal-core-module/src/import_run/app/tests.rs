@@ -1670,7 +1670,7 @@ async fn capture_route_refusals(samples: &mut Samples) {
                 .with_principal(principal),
             )
             .await;
-        for (_, method, _) in OPS {
+        for (_, method) in OPS {
             let params = json!({});
             let corr = request(&mut module, route, method, params.clone()).await;
             let reply = module.read_reply(route, corr).await;

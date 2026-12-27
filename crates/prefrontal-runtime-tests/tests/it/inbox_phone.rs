@@ -1,7 +1,7 @@
 //! User-layer controls use real DND transactions; only route admission is
 //! supplied here. The management-route and watch tests live in phone_watch.rs.
 
-use prefrontal_core_module::inbox::phone::{dispatch, dispatch_operator, operations, status};
+use prefrontal_core_module::inbox::phone::{dispatch, dispatch_operator, status};
 use prefrontal_core_store::{
     dev_descriptor,
     inbox::{DndLayerKey, DndRefusal, MoveHoldOwner},
@@ -221,7 +221,6 @@ fn malformed_scopes_and_deadlines_cannot_reach_an_agent_self_layer() {
         json!({"scope":{"kind":"agent","agent_id":"hiree"},"until_ms":NOW+100}),
     );
     assert_eq!(f.row("hiree")["dnd_until_ms"], NOW + 100);
-    assert_eq!(operations().len(), 2);
 }
 
 #[test]

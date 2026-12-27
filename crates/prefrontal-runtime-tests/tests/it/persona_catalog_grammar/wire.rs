@@ -1,10 +1,6 @@
 use prefrontal_core_module::persona::manifest::failure_class;
-use prefrontal_core_module::persona::wire::{
-    advertised_operations, codes, handles, PersonaMaterialRequest, PersonaRenderRequest, OP_CHECK,
-    OP_FLUSH, OP_MATERIAL, OP_RENDER, OP_ROLLBACK,
-};
+use prefrontal_core_module::persona::wire::{codes, PersonaMaterialRequest, PersonaRenderRequest};
 use serde_json::{json, Value};
-use subc_protocol::manifest::ManagementOperationKind;
 
 fn context() -> Value {
     json!({
@@ -38,28 +34,6 @@ fn material_request() -> Value {
         "context": context(),
         "correlation": {"session_id": "session-1", "turn_id": "turn-1"}
     })
-}
-
-#[test]
-fn four_catalog_ops_have_one_registration_and_two_query_two_mutate_kinds() {
-    let expected = [
-        (OP_RENDER, ManagementOperationKind::Query),
-        (OP_CHECK, ManagementOperationKind::Query),
-        (OP_FLUSH, ManagementOperationKind::Mutate),
-        (OP_ROLLBACK, ManagementOperationKind::Mutate),
-    ];
-    let advertised = advertised_operations();
-    assert!(!handles(OP_MATERIAL));
-    assert!(!advertised.iter().any(|op| op.name == OP_MATERIAL));
-    for (name, kind) in expected {
-        assert!(handles(name), "handles() omitted {name}");
-        let matches = advertised
-            .iter()
-            .filter(|operation| operation.name == name)
-            .collect::<Vec<_>>();
-        assert_eq!(matches.len(), 1, "manifest registration count for {name}");
-        assert_eq!(matches[0].kind, kind, "manifest kind for {name}");
-    }
 }
 
 #[test]

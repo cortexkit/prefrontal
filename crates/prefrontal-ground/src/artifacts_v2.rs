@@ -18,7 +18,6 @@ use prefrontal_core_store::{
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest as ShaDigest, Sha256};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::attachment_thumbnail::{image_dimensions, ImageHeader};
 use crate::attachments::ATTACHMENT_CHUNK_BYTES;
@@ -32,13 +31,7 @@ pub const OP_SEAL: &str = "artifact.seal";
 pub const OP_READ: &str = "artifact.read";
 pub const OP_GET: &str = "artifact.get";
 
-pub const OPERATIONS: [(&str, ManagementOperationKind); 5] = [
-    (OP_CREATE, ManagementOperationKind::Mutate),
-    (OP_APPEND, ManagementOperationKind::Mutate),
-    (OP_SEAL, ManagementOperationKind::Mutate),
-    (OP_READ, ManagementOperationKind::Query),
-    (OP_GET, ManagementOperationKind::Query),
-];
+pub const OPERATIONS: [&str; 5] = [OP_CREATE, OP_APPEND, OP_SEAL, OP_READ, OP_GET];
 
 pub const DEFAULT_ARTIFACT_MAX_BYTES: i64 = 1024 * 1024 * 1024;
 /// Keep the existing base64 read page at 32 KiB. The 47,613-byte upload chunk
@@ -92,24 +85,11 @@ pub struct ArtifactCaller {
 }
 
 pub fn handles(method: &str) -> bool {
-    OPERATIONS.iter().any(|(name, _)| *name == method)
+    OPERATIONS.contains(&method)
 }
 
 pub fn is_module_write(method: &str) -> bool {
     matches!(method, OP_CREATE | OP_APPEND | OP_SEAL)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    OPERATIONS
-        .iter()
-        .map(|(name, kind)| ManagementOperation {
-            name: (*name).to_string(),
-            kind: kind.clone(),
-            // subc-protocol 0.12.x: optional operator-facing description; None until
-            // somebody writes real ones: no description is better than a made-up one.
-            description: None,
-        })
-        .collect()
 }
 
 /// Resolve the stable owner identity from the authenticated route session. A

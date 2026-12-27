@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use prefrontal_base::attachments::commands::{APPEND, ATTACHMENT_MAX_CHUNK_BYTES};
 use prefrontal_core_module::request_liveness::{tool_call_label, MAX_CONTROL_REQUEST_BYTES};
 use serde::Deserialize;
@@ -7,7 +5,6 @@ use serde_json::value::RawValue;
 use serde_json::Value;
 use subc_client_rs::{HandlerOutcome, RequestCtx};
 use subc_protocol::framed_body::MAX_FRAMED_HEAD_BYTES;
-use subc_protocol::manifest::OperationPayload;
 
 use super::{error_outcome, RouteSurface, ToolCallEnvelope};
 
@@ -21,14 +18,6 @@ pub(crate) struct MethodEnvelope {
     /// The raw bytes that a framed request carries after its JSON head.
     #[serde(skip)]
     pub(crate) payload: Option<Vec<u8>>,
-}
-
-/// The operations that take raw bytes after their JSON head, for the manifest.
-pub(super) fn operation_payloads() -> BTreeMap<String, OperationPayload> {
-    BTreeMap::from([(
-        APPEND.into(),
-        OperationPayload::new(ATTACHMENT_MAX_CHUNK_BYTES),
-    )])
 }
 
 /// Hash the original params bytes so a retry must match even when two inputs

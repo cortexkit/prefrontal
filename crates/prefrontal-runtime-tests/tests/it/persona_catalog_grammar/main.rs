@@ -14,10 +14,9 @@ use prefrontal_core_module::persona::manifest::{
 };
 use prefrontal_core_module::persona::template::{codes, TemplateBundle, COMPOSED_BYTES_LIMIT};
 use prefrontal_core_module::persona::wire::{
-    advertised_operations, handles, CatalogSelector, PersonaCheckRequest, OP_CHECK,
+    handles, CatalogSelector, PersonaCheckRequest, OP_CHECK,
 };
 use serde_json::json;
-use subc_protocol::manifest::ManagementOperationKind;
 
 fn catalog() -> ToolCatalog {
     ToolCatalog {
@@ -676,13 +675,8 @@ fn persona_check_emits_interim_preflight_deferred_for_requires() {
 }
 
 #[test]
-fn persona_check_is_query_registered_handled_and_closed() {
+fn persona_check_has_a_closed_request() {
     assert!(handles(OP_CHECK));
-    let operation = advertised_operations()
-        .into_iter()
-        .find(|operation| operation.name == OP_CHECK)
-        .unwrap();
-    assert_eq!(operation.kind, ManagementOperationKind::Query);
     assert_eq!(
         PersonaCheckRequest::parse(&json!({ "selector": "role:mason" }))
             .unwrap()

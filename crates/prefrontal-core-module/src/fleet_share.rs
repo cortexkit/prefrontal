@@ -10,8 +10,6 @@ pub(super) mod board;
 #[cfg(test)]
 mod relay_tests;
 
-const QUERIES: [&str; 3] = [BOARD_ITEM, WAITS_ON, WORKSPACE_READ];
-
 #[test]
 fn fleet_share_manifest_pins_the_automatic_computer_only_query_share() {
     let advertised = manifest(
@@ -42,27 +40,16 @@ fn fleet_share_manifest_pins_the_automatic_computer_only_query_share() {
     }
 }
 
-pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
-    QUERIES.into_iter().map(|name| ManagementOperation {
-        name: name.into(),
-        kind: ManagementOperationKind::Query,
-        description: Some(
-            match name {
-                BOARD_ITEM => "Read one board item of a Fonso this computer runs, for a wait on another computer.",
-                WAITS_ON => "List the board waits stored on this computer that name a Fonso.",
-                _ => "Read the board, work or open questions of a Fonso this computer runs, for a workspace head on another computer.",
-            }
-            .into(),
-        ),
-    })
-}
-
 pub(super) fn declaration() -> serde_json::Map<String, Value> {
+    let queries: Vec<_> = crate::operations::published()
+        .filter(|row| row.peer_share)
+        .map(|row| row.name)
+        .collect();
     json!({"shares":[{
         "id":"alfonso-coordination",
         "label":"Fonso coordination across your computers",
         "description":"Your other computers can read the boards, delegated work and open questions of the Fonsos this computer runs, so board waits and a workspace head's overview work across computers. Read only.",
-        "operations":QUERIES,
+        "operations":queries,
         "peer_classes":["computer"],
     }]})
     .as_object()
@@ -88,7 +75,10 @@ pub(super) fn dispatch(
     route: Option<&RouteContext>,
     request: &MethodEnvelope,
 ) -> Option<HandlerOutcome> {
-    if !QUERIES.contains(&request.method.as_str()) {
+    if !matches!(
+        request.method.as_str(),
+        BOARD_ITEM | WAITS_ON | WORKSPACE_READ
+    ) {
         return None;
     }
     if !route.is_some_and(admitted) {

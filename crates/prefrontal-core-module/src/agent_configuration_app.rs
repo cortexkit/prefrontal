@@ -1,6 +1,5 @@
 use prefrontal_core_module::{agent_configuration, manager_runtime::ManagerRuntime};
 use serde_json::{json, Value};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use crate::{error_body_outcome, result_outcome, HandlerOutcome, RouteContext, RouteSurface};
 
@@ -8,19 +7,6 @@ use agent_configuration::{refusal, ReadTarget, CONFIGURE, READ};
 
 pub(super) fn handles(method: &str) -> bool {
     matches!(method, READ | CONFIGURE)
-}
-
-pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
-    [
-        (READ, ManagementOperationKind::Query),
-        (CONFIGURE, ManagementOperationKind::Mutate),
-    ]
-    .into_iter()
-    .map(|(name, kind)| ManagementOperation {
-        name: name.into(),
-        kind,
-        description: None,
-    })
 }
 
 pub(crate) fn admitted(route: Option<&RouteContext>) -> bool {

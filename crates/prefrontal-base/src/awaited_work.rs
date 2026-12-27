@@ -2,13 +2,12 @@
 
 use std::sync::Arc;
 
-pub use cortexkit_role_agent_orchestrator::AWAITED_WORK_CARD;
 use cortexkit_role_agent_orchestrator::{
     errors::{Code, Refusal},
-    ops,
     request::Request,
     AWAITED_WORK, REQUIRED_OPS, ROLE, VERSION,
 };
+pub use cortexkit_role_agent_orchestrator::{ops, AWAITED_WORK_CARD};
 use cortexkit_role_tool_provider::describe::{Major, RoleDescribe};
 use prefrontal_core::manager::canonical::CanonicalMessage;
 use prefrontal_core_store::{awaited_work::AwaitedWorkWrite, AlfonsoCoreStore};
@@ -16,7 +15,6 @@ use serde::Serialize;
 use serde_json::Value;
 use subc_client_rs::HandlerOutcome;
 use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
     scope::{ScopeKind, ScopeStamp},
     Principal,
 };
@@ -125,20 +123,6 @@ pub(crate) fn before_mason_submit<'a>(
         })
         .filter(|(_, presented_at)| *presented_at < turn_at)
         .collect()
-}
-
-pub fn operations() -> impl Iterator<Item = ManagementOperation> {
-    std::iter::once(ROLE_DESCRIBE)
-        .chain(REQUIRED_OPS.iter().copied())
-        .map(|name| ManagementOperation {
-            name: name.into(),
-            kind: if matches!(name, ROLE_DESCRIBE | ops::AWAITED_WORK_LIST) {
-                ManagementOperationKind::Query
-            } else {
-                ManagementOperationKind::Mutate
-            },
-            description: None,
-        })
 }
 
 fn describes_role() -> RoleDescribe {

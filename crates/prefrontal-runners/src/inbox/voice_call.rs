@@ -6,10 +6,7 @@ use prefrontal_core_store::{
     AlfonsoCoreStore,
 };
 use serde_json::{json, Value};
-use subc_protocol::{
-    manifest::{ManagementOperation, ManagementOperationKind},
-    ErrorBody,
-};
+use subc_protocol::ErrorBody;
 
 pub const OP: &str = "voice.call_deliver";
 /// A module that sees this capability hands the words over here. Without it, it
@@ -18,14 +15,6 @@ pub const CAPABILITY: &str = "voice-call-delivery/v1";
 
 const MAX_TEXT_BYTES: usize = 80_000;
 const MAX_ID_BYTES: usize = 128;
-
-pub fn operation() -> ManagementOperation {
-    ManagementOperation {
-        name: OP.into(),
-        kind: ManagementOperationKind::Mutate,
-        description: None,
-    }
-}
 
 pub fn not_permitted() -> ErrorBody {
     ErrorBody::new(

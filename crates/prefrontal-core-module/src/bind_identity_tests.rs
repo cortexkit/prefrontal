@@ -1,4 +1,3 @@
-mod agent_manifest;
 mod attribution_job_vectors;
 mod fleet_status_vectors;
 mod locate;
@@ -6,7 +5,7 @@ mod remote_invite_vectors;
 mod runner_head_refresh;
 #[test]
 fn writes_census_is_a_manager_query() {
-    let operations = super::manager_manifest_operations();
+    let operations = super::served_operations();
     let census = operations
         .iter()
         .find(|op| op.name == "diagnostics.writes_census")
@@ -661,7 +660,7 @@ fn policy_project_ids_are_domain_data_never_route_scope_claims() {
 fn harness_delivery_receipt_has_its_kind_and_manager_handle() {
     use subc_protocol::manifest::ManagementOperationKind;
     let name = "delivery.receipt";
-    let operations = manager_manifest_operations();
+    let operations = served_operations();
     let matches = operations
         .iter()
         .filter(|op| op.name == name)
@@ -678,7 +677,7 @@ fn codemode_scope_operations_are_manager_mutations() {
         prefrontal_core_module::codemode_scope::CLOSE,
     ] {
         assert!(ManagerRuntime::handles(name));
-        let matches: Vec<_> = manager_manifest_operations()
+        let matches: Vec<_> = served_operations()
             .into_iter()
             .filter(|op| op.name == name)
             .collect();
@@ -693,7 +692,7 @@ fn codemode_scope_operations_are_manager_mutations() {
 #[test]
 fn athena_pause_controls_are_manager_mutations() {
     for name in ["athena.pause", "athena.resume"] {
-        let operations: Vec<_> = manager_manifest_operations()
+        let operations: Vec<_> = served_operations()
             .into_iter()
             .filter(|op| op.name == name)
             .collect();
@@ -1493,7 +1492,7 @@ fn activate_empty_identity_registry(handler: &CoreHandler, root: &Path) {
 async fn attribution_read_admits_only_operator_and_unscoped_astrocyte_and_validates_cursors() {
     assert!(ManagerRuntime::handles("attribution.read"));
     assert_eq!(
-        manager_manifest_operations()
+        served_operations()
             .iter()
             .filter(|operation| operation.name == "attribution.read"
                 && operation.kind == subc_protocol::manifest::ManagementOperationKind::Query)

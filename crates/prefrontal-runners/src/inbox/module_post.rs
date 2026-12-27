@@ -27,7 +27,6 @@ use prefrontal_core_store::session_scope::{SessionScopeKind, SessionScopeRow};
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 use subc_client_rs::{async_trait, ModuleHandle, ScopeCallError, ScopeServedByAnswer};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 use subc_protocol::scope::ScopeStamp;
 use subc_protocol::Principal;
 
@@ -49,17 +48,6 @@ const MODULE_TEMPLATES: &[InboxTemplate<'static>] = &[];
 
 pub fn handles(method: &str) -> bool {
     matches!(method, INBOX_POST | INBOX_WITHDRAW)
-}
-
-pub fn operations() -> Vec<ManagementOperation> {
-    [INBOX_POST, INBOX_WITHDRAW]
-        .into_iter()
-        .map(|name| ManagementOperation {
-            name: name.into(),
-            kind: ManagementOperationKind::Mutate,
-            description: None,
-        })
-        .collect()
 }
 
 /// The daemon's answer to `scope.served_by`. An answer core does not know is

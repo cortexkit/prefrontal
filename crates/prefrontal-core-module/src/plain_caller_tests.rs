@@ -3,75 +3,11 @@
 //! identity, whether the daemon says so, says that it doesn't know, or says
 //! nothing. Such a program must not act as the person or as a Fonso, and it
 //! must not read their private text. Each operation therefore refuses it, asks
-//! the person to confirm, or is named in [`OPEN`] with the reason it may answer.
+//! the person to confirm, or has a reason for plain access in its operation row.
 
 use super::*;
 use subc_client_rs::test_support::{ModuleHarness, OperatorAnswer, OperatorRefusal};
 use subc_protocol::Principal;
-
-/// The operations a plain local program may use, by reason. Before adding one,
-/// check that its reply holds no text of a person, a Fonso or a worker, and that
-/// it changes nothing for them.
-const OPEN: &[(&str, &[&str])] = &[
-    (
-        "names, ids, labels, avatars and folders of Fonsos and projects, no text",
-        &[
-            "agent.avatar_read",
-            "agent.github_identity",
-            "agent.list",
-            "agent.peer_roster",
-            "agent.resolve",
-            "agent.resolve_name",
-            "project.resolve",
-        ],
-    ),
-    (
-        "a state, a count or a list of ids for something the caller already has the id of",
-        &[
-            "attachment.status",
-            "session.user_command_status",
-            "work.executions",
-        ],
-    ),
-    (
-        "for the terminal: the module's own health and what a restart would interrupt",
-        &[
-            "diagnostics.findings",
-            "diagnostics.memory",
-            "diagnostics.writes_census",
-            "fleet.status",
-            "fleet.status_watch",
-            "observe.recent_runs",
-            "runner_head.pending_changes",
-            "window.check",
-        ],
-    ),
-    (
-        "rules for approvals, which other modules ask for; they hold no conversation text",
-        &["policy.list", "policy.resolve"],
-    ),
-    (
-        "what the module or a harness can do, no data",
-        &["harness.capabilities", "role.describe"],
-    ),
-    (
-        "ids and names for a session whose random scope ref the caller names; only a module that \
-         serves the session gets to know the ref",
-        &["session.describe"],
-    ),
-    (
-        "test seams, which refuse every caller unless the module is started for a test",
-        &[
-            "manager.force_state",
-            "manager.gate_eval",
-            "manager.get_intent",
-            "manager.run_inbox_pass",
-            "manager.run_sweep",
-            "manager.status",
-            "manager.task_state",
-        ],
-    ),
-];
 
 /// Every code that says who may call, not what is wrong with the parameters.
 const REFUSALS: &[&str] = &[
@@ -261,18 +197,13 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
         routes.push((format!("{session} ({principal:?})"), principal, route));
     }
 
-    let served: std::collections::BTreeSet<_> =
-        served_operations().into_iter().map(|op| op.name).collect();
-    let open: std::collections::BTreeSet<_> = OPEN
-        .iter()
-        .flat_map(|(_, operations)| operations.iter().map(|name| (*name).to_owned()))
+    let served: std::collections::BTreeMap<_, _> = operations::published()
+        .map(|row| (row.name, row.plain))
         .collect();
-    let unknown: Vec<_> = open.difference(&served).collect();
-    assert!(unknown.is_empty(), "not served any more: {unknown:?}");
 
     let mut answered = Vec::new();
     let mut closed = Vec::new();
-    for operation in &served {
+    for (operation, plain_reason) in served {
         for (session, principal, route) in &routes {
             let reply = call(
                 &mut module,
@@ -282,10 +213,10 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
             )
             .await;
             let refused = refusal_code(&reply).is_some_and(|code| REFUSALS.contains(&code));
-            match (open.contains(operation), refused) {
-                (false, false) => answered.push(format!("{operation} as {session}: {reply}")),
+            match (plain_reason, refused) {
+                (None, false) => answered.push(format!("{operation} as {session}: {reply}")),
                 // An open operation may still require that the daemon attests the caller.
-                (true, true) if *principal == Some(Principal::Direct) => {
+                (Some(_), true) if *principal == Some(Principal::Direct) => {
                     closed.push(format!("{operation} as {session}: {reply}"))
                 }
                 _ => {}
@@ -295,12 +226,12 @@ async fn a_plain_program_gets_only_the_operations_that_are_open_to_it() {
     assert!(
         answered.is_empty(),
         "a plain local program isn't refused by these operations; refuse it, or add the \
-         operation to OPEN with the reason it may answer:\n{}",
+         reason it may answer to its operation row:\n{}",
         answered.join("\n")
     );
     assert!(
         closed.is_empty(),
-        "these refuse a plain local program, so they don't belong in OPEN:\n{}",
+        "these refuse a plain local program despite the operation row:\n{}",
         closed.join("\n")
     );
 

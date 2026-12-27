@@ -20,7 +20,6 @@ use prefrontal_core_store::agent_registry::{
 use prefrontal_core_store::{dev_descriptor, AlfonsoCoreStore};
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use subc_protocol::manifest::ManagementOperationKind;
 
 static NEXT_DATABASE: AtomicU64 = AtomicU64::new(0);
 
@@ -220,38 +219,7 @@ fn fixed_projects(store: &AlfonsoCoreStore, projects: Vec<EnumeratedProject>) ->
 }
 
 #[test]
-fn manifest_pins_exactly_six_registry_queries_and_ten_mutations() {
-    let operations = agent_registry_ops::operations();
-    assert_eq!(operations.len(), 16);
-    let query_names = operations
-        .iter()
-        .filter(|operation| operation.kind == ManagementOperationKind::Query)
-        .map(|operation| operation.name.as_str())
-        .collect::<BTreeSet<_>>();
-    assert_eq!(
-        query_names,
-        BTreeSet::from([
-            "agent.avatar_read",
-            "agent.github_identity",
-            "agent.list",
-            "agent.peer_roster",
-            "agent.resolve",
-            "agent.resolve_name",
-        ])
-    );
-    assert_eq!(
-        operations
-            .iter()
-            .filter(|operation| operation.kind == ManagementOperationKind::Mutate)
-            .count(),
-        10
-    );
-    assert!(
-        operations
-            .iter()
-            .any(|entry| entry.name == "agent.import"
-                && entry.kind == ManagementOperationKind::Mutate)
-    );
+fn registry_dispatch_refuses_retired_operations() {
     let (store, _) = fresh_store("retired-registry-operations");
     for op in ["agent.fleet_overview", "agent.set_sleep"] {
         assert!(!agent_registry_ops::handles(op));
@@ -262,9 +230,6 @@ fn manifest_pins_exactly_six_registry_queries_and_ten_mutations() {
             "unknown_method"
         );
     }
-    assert!(operations
-        .iter()
-        .all(|operation| agent_registry_ops::handles(&operation.name)));
 }
 
 #[test]
@@ -894,7 +859,7 @@ fn golden_fixture_bytes_are_canonical_and_cover_every_reply_contract() {
         .collect::<BTreeSet<_>>();
     let operation_names = agent_registry_ops::OPERATIONS
         .iter()
-        .map(|(name, _)| *name)
+        .copied()
         // The shared client fixture also covers the manager-owned fleet query.
         .chain([prefrontal_core_module::fleet_status::OP_FLEET_STATUS])
         .collect::<BTreeSet<_>>();

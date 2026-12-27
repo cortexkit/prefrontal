@@ -7,7 +7,6 @@ use prefrontal_base::session_description::{
 };
 use serde_json::Value;
 use subc_client_rs::HandlerOutcome;
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 use subc_protocol::Principal;
 
 use crate::{
@@ -17,14 +16,6 @@ use crate::{
 
 /// How long a module waits before it asks a starting Prefrontal again.
 const START_RETRY_MS: u64 = 1_000;
-
-pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
-    std::iter::once(ManagementOperation {
-        name: OP.to_owned(),
-        kind: ManagementOperationKind::Query,
-        description: Some("Describe a session to a module that serves it".to_owned()),
-    })
-}
 
 fn refused(refusal: Refusal) -> HandlerOutcome {
     error_body_outcome(error_body(refusal))

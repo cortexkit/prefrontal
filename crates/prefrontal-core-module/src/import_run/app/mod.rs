@@ -13,7 +13,6 @@ use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use subc_client_rs::{HandlerOutcome, RequestCtx};
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind, OperationDelivery};
 
 use crate::{CoreHandler, CoreState, DecodedRequest, RouteContext};
 
@@ -35,36 +34,13 @@ pub(super) const LIST: &str = "import.list";
 pub(super) const WATCH: &str = "import.watch";
 pub(super) const RETRY: &str = "import.retry";
 
-const OPS: [(Op, &str, ManagementOperationKind); 5] = [
-    (Op::Start, START, ManagementOperationKind::Mutate),
-    (Op::Status, STATUS, ManagementOperationKind::Query),
-    (Op::List, LIST, ManagementOperationKind::Query),
-    (Op::Watch, WATCH, ManagementOperationKind::Query),
-    (Op::Retry, RETRY, ManagementOperationKind::Mutate),
+const OPS: [(Op, &str); 5] = [
+    (Op::Start, START),
+    (Op::Status, STATUS),
+    (Op::List, LIST),
+    (Op::Watch, WATCH),
+    (Op::Retry, RETRY),
 ];
-
-pub(super) fn operations() -> impl Iterator<Item = ManagementOperation> {
-    OPS.into_iter().map(|(_, name, kind)| ManagementOperation {
-        name: name.into(),
-        kind,
-        description: None,
-    })
-}
-
-pub(super) fn operation_delivery() -> std::collections::BTreeMap<String, OperationDelivery> {
-    let mut delivery = crate::phone_watch::operation_delivery();
-    delivery.insert(WATCH.into(), OperationDelivery::WATCH);
-    delivery
-}
-
-/// Keep the advertised flow operations sourced from the allowlist the gate enforces.
-pub(super) fn flow_operations_declaration() -> Vec<String> {
-    prefrontal_core_module::flow_scope_gate::FLOW_SCOPE_OPS
-        .iter()
-        .chain(prefrontal_core_module::flow_sinks::SCOPED_SINKS)
-        .map(|operation| (*operation).to_string())
-        .collect()
-}
 
 pub(super) struct Request<'a> {
     op: Op,
@@ -77,9 +53,9 @@ impl<'a> Request<'a> {
         let DecodedRequest::Management(Ok(envelope)) = request else {
             return None;
         };
-        let (op, method, _) = OPS
+        let (op, method) = OPS
             .into_iter()
-            .find(|(_, method, _)| *method == envelope.method)?;
+            .find(|(_, method)| *method == envelope.method)?;
         Some(Self {
             op,
             method,

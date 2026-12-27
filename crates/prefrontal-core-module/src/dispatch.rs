@@ -1,7 +1,7 @@
 //! Data-plane op dispatch, split per domain so the wire skeleton in `main.rs`
 //! stays small as domains accumulate. Each domain owns its op constants, its
 //! params decoding, and its result shaping; [`dispatch`] routes by op prefix and
-//! [`manifest_operations`] is the single source of the surface's advertised ops.
+//! The binary's operation table declares the surface independently of dispatch.
 //!
 //! Wire contract: every op returns a JSON `result` value matching the TS store
 //! method's return; an op-level failure becomes an [`OpError`] (code + message)
@@ -53,7 +53,6 @@ use prefrontal_core::work_graph::types::{
     CreateWorkItemInput, RearmSliceInput, WorkItemStatus, WorkItemType,
 };
 use prefrontal_core_module::manager_runtime::room_event_is_actionable_in_mode;
-use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
 use prefrontal_core_module::{
     ask_render, board_render, peer_render, rooms_render, work_output_render,
@@ -62,10 +61,8 @@ pub(crate) mod agent_hire;
 pub(crate) mod agent_purpose;
 pub(crate) mod agent_supervisor;
 mod codemode;
-mod manifest;
 pub(crate) mod persona_authoring;
 pub(crate) use codemode::{core_op, core_op_with_observed_ask};
-pub use manifest::manifest_operations;
 #[path = "artifact_range.rs"]
 pub(crate) mod artifact_range;
 #[path = "ask_evidence.rs"]
@@ -581,26 +578,7 @@ fn dispatch_with_route_binding_with_workspace_roster(
     })
 }
 
-/// The full set of ops advertised on the management surface (every domain).
-/// Async work settlement ops are implemented by ManagerRuntime, but their
-/// advertisement stays beside the other work-domain registration helpers.
-pub(crate) fn work_settlement_operations() -> Vec<ManagementOperation> {
-    vec![
-        op("work.settle", ManagementOperationKind::Mutate),
-        op("work.restamp", ManagementOperationKind::Mutate),
-        op("work.rescore", ManagementOperationKind::Mutate),
-    ]
-}
-
 pub use ask::list_head_asks;
-
-fn op(name: &str, kind: ManagementOperationKind) -> ManagementOperation {
-    ManagementOperation {
-        name: name.to_string(),
-        kind,
-        description: None,
-    }
-}
 
 // ── shared param helpers ────────────────────────────────────────────────────
 
@@ -653,12 +631,10 @@ mod rooms {
     mod recent_list;
     use invitees::*;
     mod auto_rsvp;
-    mod operations;
     mod operator;
     pub(crate) mod room_ids;
     mod stage_grant;
     mod wait_reads;
-    pub use operations::operations;
     use prefrontal_core_store::room_hub::{HubRoomCommand, RoomPostAdmission};
     pub(crate) use room_ids::canonical_room_id;
     pub use room_ids::dispatch_with_attestation;
@@ -2628,11 +2604,6 @@ mod work_graph {
     use super::*;
 
     pub(super) mod rearm;
-
-    pub fn operations() -> Vec<ManagementOperation> {
-        use ManagementOperationKind::{Mutate, Query};
-        vec![op("work.create", Mutate), op("work.executions", Query)]
-    }
 
     /// Does a work item exist? Used by the referential-integrity guards below.
     /// (Read of a never-deleted row, so a check-then-write is race-free here:
@@ -5216,10 +5187,6 @@ mod peer_messages {
                 | "get_inbox_message"
                 | "discard_message"
         )
-    }
-
-    pub fn operations() -> Vec<ManagementOperation> {
-        vec![op("peer.enqueue_message", ManagementOperationKind::Mutate)]
     }
 
     fn require_stamped_binding(

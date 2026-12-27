@@ -1,7 +1,6 @@
 //! Operator elevation belongs to the direct wire entry, not the shared executors.
 
 use super::*;
-use prefrontal_core_module::inbox::phone;
 use prefrontal_core_module::runner_head::{OP_FLUSH, OP_SET_MODEL};
 
 mod plain_connection_writes;
@@ -10,25 +9,9 @@ pub(super) use plain_connection_writes::refusal as plain_write_refusal;
 // Keep the existing audit attribution for the person acting on a local route.
 pub(super) const CONFIRMED_TERMINAL_ACTOR: &str = "operator:local-direct";
 
-pub(super) const ROUTINE_OPERATIONS: [&str; 5] = [
-    OP_FLUSH,
-    phone::OP_SET,
-    phone::OP_CLEAR,
-    OP_LLM_ONESHOT,
-    prefrontal_core_module::runner_head_refresh::OP_REFETCH_ALL,
-];
-
-const PROMPT_OPERATIONS: [&str; 2] = [
-    persona::wire::OP_FLUSH,
-    prefrontal_core_module::user_commands::INVOKE,
-];
-
-pub(super) fn named_operations() -> impl Iterator<Item = &'static str> {
-    ROUTINE_OPERATIONS.into_iter().chain(PROMPT_OPERATIONS)
-}
-
-pub(super) fn manifest_confirm_operations() -> Vec<String> {
-    named_operations().map(str::to_owned).collect()
+pub(super) fn named_operation(method: &str) -> Option<&'static str> {
+    let row = crate::operations::lookup(method)?;
+    (!matches!(row.confirm, crate::operations::Confirm::No)).then_some(row.name)
 }
 
 /// What the person is asked to allow, or `None` when the request needs no

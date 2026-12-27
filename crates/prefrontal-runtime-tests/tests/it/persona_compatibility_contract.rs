@@ -17,7 +17,7 @@ use prefrontal_core::rooms::types::{
 };
 use prefrontal_core::rooms::RoomStore;
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
-use prefrontal_core_module::persona::wire::{advertised_operations, codes, OP_CHECK};
+use prefrontal_core_module::persona::wire::{codes, OP_CHECK};
 use prefrontal_core_store::{dev_descriptor, AlfonsoCoreStore};
 use serde_json::{json, Value};
 
@@ -120,35 +120,6 @@ fn rooms_work_normally_with_no_persona_directories() {
     let snapshot = store.get_room("rm_1").unwrap().unwrap();
     assert_eq!(snapshot.room.state, RoomState::Active);
     assert_eq!(snapshot.members.len(), 2);
-}
-
-#[test]
-fn persona_ops_are_not_advertised_as_host_tools() {
-    // The persona ops are management-surface ops, not host tools. The host
-    // tool surface is cache-frozen (spec constraint: "NO new host tools in
-    // v1"). This test proves the persona ops are on the management surface
-    // only.
-    let ops = advertised_operations();
-    for op in &ops {
-        assert!(
-            op.name.starts_with("persona."),
-            "persona ops must use the persona.* namespace: {}",
-            op.name
-        );
-    }
-    // The ops are management ops (Mutate/Query), not tool-provider tools.
-    use subc_protocol::manifest::ManagementOperationKind;
-    for op in &ops {
-        assert!(
-            matches!(
-                op.kind,
-                ManagementOperationKind::Mutate | ManagementOperationKind::Query
-            ),
-            "persona ops must be management ops: {} is {:?}",
-            op.name,
-            op.kind
-        );
-    }
 }
 
 #[test]
