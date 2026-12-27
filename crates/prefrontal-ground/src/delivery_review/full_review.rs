@@ -264,6 +264,7 @@ impl FullReviewPlan {
             .files
             .iter()
             .fold(Size::default(), |size, file| size.plus(file.size));
+        let mut files: Vec<_> = self.files.iter().collect();
         let full_headings = Self::headings(total, total);
         let full_size = fixed
             .plus(row_total)
@@ -280,8 +281,12 @@ impl FullReviewPlan {
                 && size.newlines <= newline_budget
         };
         if fits(with_header(full_size.plus(full_claims_size), total)) {
-            return Some(self.assemble(total, "", full_claims).into());
+            return Some(self.assemble(&files, total, "", full_claims).into());
         }
+        // A file that can't fit alone would leave no room for the others, which are shown up to
+        // the first one without room. Name it after them: it has pages of its own.
+        let headings = Size::of(&Self::headings(0, total).concat());
+        files.sort_by_key(|file| !fits(with_header(fixed.plus(headings).plus(file.size), 1)));
 
         let pointer_size = Size::of(&pointer);
         let fits_with_claims = |size: Size, shown| {
@@ -296,17 +301,19 @@ impl FullReviewPlan {
                 .plus(Size::of(&Self::headings(0, total).concat()));
             let mut size = partial_size.plus(Size::of(&self.omitted_heading));
             let mut found = None;
-            for (index, file) in self.files.iter().enumerate().skip(1).rev() {
+            for (index, file) in files.iter().enumerate().skip(1).rev() {
                 size = size.minus(file.size).plus(Size::of(&file.omitted));
                 if fits_with_claims(size, index) {
-                    found = Some((index, size, self.omitted_calls(index, total)));
+                    found = Some((index, size, self.omitted_calls(&files[index..])));
                     break;
                 }
             }
             // With very many files the list alone can prevent even one whole file
             // from fitting. Then reserve space for the inventory's call instead and
             // list only the files that fit.
-            found.or_else(|| self.render_with_compact_navigation(partial_size, fits_with_claims))?
+            found.or_else(|| {
+                self.render_with_compact_navigation(&files, partial_size, fits_with_claims)
+            })?
         };
 
         let claims = if self.named {
@@ -329,18 +336,19 @@ impl FullReviewPlan {
                 })
         };
         Some(ReviewPage {
-            text: self.assemble(shown, &navigation, &claims.text),
+            text: self.assemble(&files, shown, &navigation, &claims.text),
             next_offset: claims.next_offset,
         })
     }
 
     fn render_with_compact_navigation(
         &self,
+        files: &[&ReviewFile],
         mut size: Size,
         fits: impl Fn(Size, usize) -> bool,
     ) -> Option<(usize, Size, String)> {
-        let total = self.files.len();
-        for (shown, file) in self.files.iter().enumerate().skip(1).rev() {
+        let total = files.len();
+        for (shown, file) in files.iter().enumerate().skip(1).rev() {
             size = size.minus(file.size);
             let mut summary = self.omitted_summary(total - shown);
             if !fits(size.plus(Size::of(&summary)), shown) {
@@ -348,7 +356,7 @@ impl FullReviewPlan {
             }
             let mut end = shown;
             let mut calls_size = size.plus(Size::of(&self.omitted_heading));
-            for file in &self.files[shown..total - 1] {
+            for file in &files[shown..total - 1] {
                 let with_call = calls_size.plus(Size::of(&file.omitted));
                 let next_summary = self.omitted_summary(total - end - 1);
                 if !fits(with_call.plus(Size::of(&next_summary)), shown) {
@@ -358,18 +366,18 @@ impl FullReviewPlan {
                 calls_size = with_call;
                 summary = next_summary;
             }
-            let mut navigation = self.omitted_calls(shown, end);
+            let mut navigation = self.omitted_calls(&files[shown..end]);
             navigation.push_str(&summary);
             return Some((shown, size.plus(Size::of(&navigation)), navigation));
         }
         None
     }
 
-    fn omitted_calls(&self, start: usize, end: usize) -> String {
+    fn omitted_calls(&self, files: &[&ReviewFile]) -> String {
         let mut calls = String::new();
-        if start < end {
+        if !files.is_empty() {
             calls.push_str(&self.omitted_heading);
-            for file in &self.files[start..end] {
+            for file in files {
                 calls.push_str(&file.omitted);
             }
         }
@@ -383,8 +391,14 @@ impl FullReviewPlan {
         )
     }
 
-    fn assemble(&self, shown: usize, navigation: &str, claims: &str) -> String {
-        let mut selected: Vec<_> = self.files[..shown].iter().collect();
+    fn assemble(
+        &self,
+        files: &[&ReviewFile],
+        shown: usize,
+        navigation: &str,
+        claims: &str,
+    ) -> String {
+        let mut selected = files[..shown].to_vec();
         selected.sort_by_key(|file| file.ordinal);
         let mut body = String::new();
         for (tier, heading) in Self::headings(shown, self.files.len()).iter().enumerate() {

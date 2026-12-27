@@ -1721,11 +1721,6 @@ fn oversized_research_fallback_size_is_bounded_and_source_first() {
         "fallback size: {} tokens",
         estimated_tokens(rendered.len())
     );
-    let calls = rendered
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect::<Vec<_>>();
-    assert_eq!(calls.len(), 15);
     let expected = [
         "tests/review_0.rs",
         "tests/review_1.rs",
@@ -1742,18 +1737,10 @@ fn oversized_research_fallback_size_is_bounded_and_source_first() {
         "research/probe/source_05.py",
         "research/probe/source_06.py",
         "research/probe/source_07.py",
+        "research/probe/source_12.py",
     ];
-    for (call, path) in calls.iter().zip(expected) {
-        assert_eq!(call["action"], "show");
-        assert_eq!(call["delivery"], "full");
-        assert_eq!(call["id"], "wi_research");
-        assert_eq!(
-            call["range"],
-            format!("{}..{}", review.base, review.candidate)
-        );
-        assert_eq!(call["paths"], json!([path]));
-    }
-    assert!(rendered.contains("and 5 more files"));
+    assert_one_call_lists_files(&rendered, "wi_research", &review, &expected);
+    assert!(!rendered.contains("more files\n"), "{rendered}");
     for row in [
             "28 files under research/runs/ (data); narrow with paths: [\"research/runs/\"]",
             "10 files under research/logs/ (log); narrow with paths: [\"research/logs/\"]",
@@ -1773,8 +1760,29 @@ fn oversized_research_fallback_size_is_bounded_and_source_first() {
     );
 }
 
+/// One call for all files, and under it a line for each with its size, in the given order.
+fn assert_one_call_lists_files(rendered: &str, id: &str, review: &GitReview, paths: &[&str]) {
+    let calls = rendered
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        calls,
+        [
+            json!({"action":"show", "id":id, "delivery":"full", "range":format!("{}..{}", review.base, review.candidate), "paths":["<path>"]})
+        ]
+    );
+    let mut rest = rendered.split_once("\"<path>\"").unwrap().1;
+    for path in paths {
+        let file = review.files.iter().find(|file| file.path == *path).unwrap();
+        let line = format!("\n  {path}  {} bytes of diff\n", file.hunks.len());
+        let (_, after) = rest.split_once(&line[..line.len() - 1]).expect(path);
+        rest = after;
+    }
+}
+
 #[test]
-fn small_oversized_source_delivery_lists_all_six_calls() {
+fn small_oversized_source_delivery_lists_all_six_files() {
     let files = (0..6)
         .map(|index| {
             file(
@@ -1786,18 +1794,12 @@ fn small_oversized_source_delivery_lists_all_six_calls() {
             )
         })
         .collect::<Vec<_>>();
-    let rendered =
-        render_git_review_mode("wi_six", &json!({}), &review(files), 30_000, true, false);
+    let review = review(files);
+    let rendered = render_git_review_mode("wi_six", &json!({}), &review, 30_000, true, false);
     assert!(rendered.contains("PACKAGE NOT RENDERED"));
     assert!(estimated_tokens(rendered.len()) < 2_000);
-    let calls = rendered
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect::<Vec<_>>();
-    assert_eq!(calls.len(), 6);
-    for (index, call) in calls.iter().enumerate() {
-        assert_eq!(call["paths"], json!([format!("src/source_{index}.rs")]));
-    }
+    let paths: Vec<_> = review.files.iter().map(|file| file.path.as_str()).collect();
+    assert_one_call_lists_files(&rendered, "wi_six", &review, &paths);
     assert!(!rendered.contains("more files"));
     assert!(!rendered.contains("Artifact/directory rollups"));
     assert!(
@@ -5294,14 +5296,15 @@ fn work_show_full_review_uses_whole_files_even_when_hunks_span_tiers() {
             whole_files: true,
         }),
     );
-    assert!(output.contains("3 of 5 files shown"));
+    // The file that can't fit at all doesn't keep the one after it from being shown.
+    assert!(output.contains("4 of 5 files shown"), "{output}");
     let (_, body) = output.split_once("[1 VERIFICATION CODE]").unwrap();
     let (verification, body) = body.split_once("[2 TRUST BOUNDARY]").unwrap();
     let (boundary, logic) = body.split_once("[3 CHANGED LOGIC]").unwrap();
     assert!(verification.contains("+fn mixed_test() {}") && verification.contains("+test change"));
     assert!(boundary.contains("+boundary change"));
-    assert!(logic.contains("+mixed production"));
-    assert!(!output.contains("+bulk content") && !output.contains("+later logic change"));
+    assert!(logic.contains("+mixed production") && logic.contains("+later logic change"));
+    assert!(!output.contains("+bulk content"));
     assert!(output.contains(&format!("{} bytes of diff\n", bulk.len())));
     assert_eq!(output.matches("one unique claim").count(), 1);
     let calls: Vec<Value> = output
@@ -5316,9 +5319,8 @@ fn work_show_full_review_uses_whole_files_even_when_hunks_span_tiers() {
         ]
     );
     let list = output.split_once("\"<path>\"").unwrap().1;
-    for path in ["src/bulk.rs", "src/after.rs"] {
-        assert!(list.contains(&format!("\n  {path}  ")), "{list}");
-    }
+    assert!(list.contains("\n  src/bulk.rs  "), "{list}");
+    assert!(!list.contains("src/after.rs"), "{list}");
 }
 
 #[test]

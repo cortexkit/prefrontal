@@ -1,8 +1,10 @@
+use std::fmt::Write;
+
 use super::{
     append_bounded_lines, encoded_text_bytes, has_extension, is_generated_data,
     render_file_directory_rows, short_sha, tool_review_budget, DiffFile, GitReview, ReviewTier,
     ARTIFACT_DIRECTORY_KINDS, DELIVERY_REVIEW_BYTE_BUDGET, GENERATED_DATA_EXTENSIONS,
-    OVER_CEILING_CALL_LIMIT, OVER_CEILING_FALLBACK_BYTES, SOURCE_EXTENSIONS,
+    OVER_CEILING_FALLBACK_BYTES, OVER_CEILING_FILE_LIMIT, SOURCE_EXTENSIONS,
 };
 
 pub(super) enum ReviewOverflow {
@@ -46,17 +48,18 @@ pub(super) fn render_over_ceiling(
         }
     }
     ordered_files.sort_by_key(|file| file.tier() as u8);
-    let calls = ordered_files
+    let call = serde_json::json!({
+        "action": "show", "id": item_id, "delivery": "full",
+        "range": format!("{}..{}", review.base, review.candidate),
+        "paths": [match ordered_files.as_slice() {
+            [only] => only.path.as_str(),
+            _ => "<path>",
+        }],
+    });
+    let sizes = ordered_files
         .iter()
-        .take(OVER_CEILING_CALL_LIMIT)
-        .map(|file| {
-            serde_json::json!({
-                "action": "show", "id": item_id, "delivery": "full",
-                "range": format!("{}..{}", review.base, review.candidate),
-                "paths": [file.path],
-            })
-            .to_string()
-        })
+        .take(OVER_CEILING_FILE_LIMIT)
+        .map(|file| format!("  {}  {} bytes of diff", file.path, file.hunks.len()))
         .collect::<Vec<_>>()
         .join("\n");
     let notice = match overflow {
@@ -73,7 +76,7 @@ pub(super) fn render_over_ceiling(
         ReviewOverflow::Envelope =>
             "PACKAGE NOT RENDERED: the reply with the worker's claims is over the reply size limit. Pass paths to show fewer files, or offset to page the claims.".into(),
         ReviewOverflow::WholeFile =>
-            "PACKAGE NOT RENDERED: not even one whole file fits in the reply beside the review's fixed sections. Read the files one at a time with `paths`.".into(),
+            "PACKAGE NOT RENDERED: not even one whole file fits in the reply beside the review's fixed sections. Each of them has pages of its own.".into(),
     };
     let header = format!(
         "DELIVERY {item_id} · candidate {} · base {} ({}) · tree {}\n\
@@ -95,9 +98,12 @@ pub(super) fn render_over_ceiling(
     if append_bounded_lines(&mut output, &header, 1_200) > 0 {
         output.push_str("Some delivery metadata omitted from this compact fallback.\n");
     }
-    output.push_str("Read in review order with these work calls (one file per call; verification, trust boundary, then source):\n");
-    let omitted_calls = append_bounded_lines(&mut output, &calls, 4_000);
-    let listed = ordered_files.len().min(OVER_CEILING_CALL_LIMIT) - omitted_calls;
+    let _ = writeln!(
+        output,
+        "Read these files with this call, one or more at a time, with their paths in `paths`. They stand in review order: verification, trust boundary, then source.\n{call}"
+    );
+    let omitted_files = append_bounded_lines(&mut output, &sizes, 4_000);
+    let listed = ordered_files.len().min(OVER_CEILING_FILE_LIMIT) - omitted_files;
     let rest = ordered_files.len() - listed;
     if rest > 0 {
         output.push_str(&format!("and {rest} more files\n"));
