@@ -2,9 +2,11 @@
 //!
 //! An undone update or a restored backup puts back a store that is minutes to days old, while
 //! every other program goes on from now. The store can't tell this from its own rows. So the
-//! current time is kept twice: in the store, and in a small file beside it that no backup and
-//! no undone update carries. The store is always written first. A file that names a later time
-//! than the store therefore proves that the store went back.
+//! current time is also kept outside: in a small file beside the store that no backup of ours
+//! and no undone update carries, and in one in the state folder, because Time Machine or a
+//! person can put back the whole data folder with the first file in it. The store is always
+//! written first. A file that names a later time than the store therefore proves that the
+//! store went back.
 
 use prefrontal_core_store::{store_time::StoreTime, AlfonsoCoreStore};
 use std::{
@@ -29,6 +31,8 @@ pub struct WentBack {
 
 pub struct StoreClock {
     file: PathBuf,
+    /// The one in the state folder, if there is such a folder.
+    outside: Option<PathBuf>,
     computer: Option<String>,
     went_back: Option<WentBack>,
     /// The store's count of changes after the last note.
@@ -36,27 +40,37 @@ pub struct StoreClock {
 }
 
 impl StoreClock {
-    /// Compare the store with the file in `folder`. `computer` is this computer's own ID, if
-    /// the daemon named one. Neither side is written until the first [`Self::note`], so a
-    /// start that ends before that finds the same again.
+    /// Compare the store with the file in `folder` and with the one at `outside` (see
+    /// [`outside_file`]). `computer` is this computer's own ID, if the daemon named one. No
+    /// side is written until the first [`Self::note`], so a start that ends before that finds
+    /// the same again.
     pub fn read(
         store: &AlfonsoCoreStore,
         folder: &Path,
+        outside: Option<PathBuf>,
         computer: Option<&str>,
         now: i64,
     ) -> Result<Self, String> {
         let file = folder.join(FILE_NAME);
         let stored = store.store_time().map_err(|error| error.to_string())?;
         let went_back = stored.and_then(|stored| {
-            let noted = read_file(&file).unwrap_or_else(|error| {
-                tracing::warn!(%error, "the store's clock can't be read; the store counts as current");
-                Some(stored.at)
-            });
+            let read = |file: &Path| {
+                read_file(file).unwrap_or_else(|error| {
+                    tracing::warn!(%error, "the store's clock can't be read; the store counts as current");
+                    Some(stored.at)
+                })
+            };
+            // One of them can be gone: a cleared state folder, or a data folder that lost it.
+            // A clock that ran ahead leaves a time to come, which must not count at every start
+            // if that file can't be written any more.
+            let kept_outside = outside.as_deref().and_then(read).filter(|at| *at <= now);
+            let noted = read(&file).max(kept_outside);
             went_back(&stored, noted, computer, now)
         });
         Ok(Self {
             went_back,
             file,
+            outside,
             computer: computer.map(str::to_owned),
             noted: Mutex::new(None),
         })
@@ -86,12 +100,41 @@ impl StoreClock {
     }
 
     fn write_file(&self, at: i64) -> Result<(), String> {
-        crate::private_state::write_private_atomic(
-            &self.file,
-            serde_json::json!({ "at": at }).to_string().as_bytes(),
-        )
-        .map_err(|error| format!("{}: {error}", self.file.display()))
+        let time = serde_json::json!({ "at": at }).to_string();
+        let write = |file: &Path| {
+            crate::private_state::write_private_atomic(file, time.as_bytes())
+                .map_err(|error| format!("{}: {error}", file.display()))
+        };
+        // Without the second file the first one still finds an undone update.
+        if let Some(Err(error)) = self.outside.as_deref().map(write) {
+            crate::log_throttle::throttled!(warn, "store.clock.outside", error.clone(); %error, "the store's time couldn't be written into the state folder");
+        }
+        write(&self.file)
     }
+}
+
+/// Where the time of the store in `folder` is kept outside of CortexKit's data folder. Each
+/// store has its own file, because a second installation with another data folder can share the
+/// state folder. On Windows the ordinary state folder lies inside the data folder.
+pub fn outside_file(folder: &Path) -> Option<PathBuf> {
+    let state = cortexkit_paths::state_home()
+        .inspect_err(
+            |error| tracing::warn!(%error, "there is no state folder for the store's clock"),
+        )
+        .ok()?;
+    let root = if cfg!(windows) {
+        "cortexkit-state"
+    } else {
+        "cortexkit"
+    };
+    Some(outside_file_in(&state.join(root), folder))
+}
+
+fn outside_file_in(root: &Path, folder: &Path) -> PathBuf {
+    let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
+    let store = crate::digest_hex::sha256_hex(folder.as_os_str().as_encoded_bytes());
+    root.join("prefrontal")
+        .join(format!("store-clock-{}.json", &store[..16]))
 }
 
 fn read_file(file: &Path) -> Result<Option<i64>, String> {

@@ -27,7 +27,12 @@ impl Rig {
     }
 
     fn read_from(&self, store: &AlfonsoCoreStore, computer: &str, now: i64) -> StoreClock {
-        StoreClock::read(store, &self.dir, Some(computer), now).unwrap()
+        let outside = Some(self.outside());
+        StoreClock::read(store, &self.dir, outside, Some(computer), now).unwrap()
+    }
+
+    fn outside(&self) -> PathBuf {
+        outside_file_in(&self.dir.join("state"), &self.dir)
     }
 
     /// The store as a backup made now would hold it.
@@ -84,11 +89,73 @@ fn a_store_that_lost_under_five_minutes_did_not_go_back() {
     assert_eq!(rig.read_from(&older, "a", T0 + HOUR).went_back(), None);
 }
 
+/// Time Machine brings the whole data folder back, with the file that lies in it.
+#[test]
+fn a_whole_folder_that_was_put_back_is_found_by_the_file_outside() {
+    let rig = Rig::new();
+    let clock = rig.read("a", T0);
+    clock.note(&rig.store, T0).unwrap();
+    let older = rig.copy();
+    let file = rig.dir.join(FILE_NAME);
+    let older_file = std::fs::read(&file).unwrap();
+    rig.commit("later", T0 + HOUR);
+    clock.note(&rig.store, T0 + HOUR).unwrap();
+    std::fs::write(&file, older_file).unwrap();
+
+    let back = rig.read_from(&older, "a", T0 + 2 * HOUR);
+    assert_eq!(
+        back.went_back(),
+        Some(WentBack {
+            from: T0,
+            to: T0 + HOUR
+        })
+    );
+    back.note(&older, T0 + 2 * HOUR).unwrap();
+    assert_eq!(rig.read_from(&older, "a", T0 + 3 * HOUR).went_back(), None);
+}
+
+#[test]
+fn a_cleared_state_folder_or_a_lost_file_is_no_older_store() {
+    let rig = Rig::new();
+    let clock = rig.read("a", T0);
+    clock.note(&rig.store, T0).unwrap();
+    std::fs::remove_dir_all(rig.dir.join("state")).unwrap();
+    assert_eq!(rig.read("a", T0 + HOUR).went_back(), None);
+
+    rig.commit("later", T0 + HOUR);
+    clock.note(&rig.store, T0 + HOUR).unwrap();
+    std::fs::remove_file(rig.dir.join(FILE_NAME)).unwrap();
+    assert_eq!(rig.read("a", T0 + 2 * HOUR).went_back(), None);
+}
+
+/// While the computer's clock ran ahead, the file outside got a time to come. It counts only
+/// once that time is over, and by then the store has gone on.
+#[test]
+fn a_time_to_come_in_the_file_outside_does_not_count() {
+    let rig = Rig::new();
+    rig.read("a", T0).note(&rig.store, T0).unwrap();
+    let ahead = format!("{{\"at\":{}}}", T0 + 1_000 * HOUR);
+    std::fs::write(rig.outside(), ahead).unwrap();
+    assert_eq!(rig.read("a", T0 + HOUR).went_back(), None);
+}
+
+/// A second installation with another data folder can share the state folder.
+#[test]
+fn two_stores_keep_their_times_apart() {
+    let rig = Rig::new();
+    let state = rig.dir.join("state");
+    assert_ne!(
+        outside_file_in(&state, &rig.dir),
+        outside_file_in(&state, &state)
+    );
+}
+
 #[test]
 fn a_store_with_a_time_but_no_file_was_put_back() {
     let rig = Rig::new();
     rig.read("a", T0).note(&rig.store, T0).unwrap();
     std::fs::remove_file(rig.dir.join(FILE_NAME)).unwrap();
+    std::fs::remove_file(rig.outside()).unwrap();
     assert_eq!(
         rig.read("a", T0 + HOUR).went_back(),
         Some(WentBack {
@@ -114,7 +181,7 @@ fn a_store_of_another_computer_was_put_back() {
 #[test]
 fn a_store_without_a_computer_counts_as_this_computers() {
     let rig = Rig::new();
-    let unnamed = StoreClock::read(&rig.store, &rig.dir, None, T0).unwrap();
+    let unnamed = StoreClock::read(&rig.store, &rig.dir, None, None, T0).unwrap();
     unnamed.note(&rig.store, T0).unwrap();
     assert_eq!(rig.read("a", T0 + HOUR).went_back(), None);
 }

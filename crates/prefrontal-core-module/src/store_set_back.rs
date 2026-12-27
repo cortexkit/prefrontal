@@ -10,7 +10,12 @@ use crate::{
 };
 use prefrontal_base::store_clock::{StoreClock, WentBack, INTERVAL};
 use prefrontal_core_store::{AlfonsoCoreStore, MissingAskPush};
-use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 use tokio::{sync::watch, time::Instant};
 
 /// Other modules start beside this one and may take a while to answer. After this time the
@@ -29,14 +34,15 @@ pub struct Started {
 }
 
 /// Compare the store with its clock. After going back, stop every default from applying before
-/// a timer can take it. `computer` is the ID that the daemon gave this computer.
+/// a timer can take it. `outside` is the clock's file in the state folder, `computer` the ID that the daemon gave this computer.
 pub fn start(
     store: &AlfonsoCoreStore,
     folder: &Path,
+    outside: Option<PathBuf>,
     computer: Option<&str>,
     now: i64,
 ) -> Result<Started, String> {
-    let clock = StoreClock::read(store, folder, computer, now)?;
+    let clock = StoreClock::read(store, folder, outside, computer, now)?;
     let mut started = Started {
         clock,
         ring: Vec::new(),

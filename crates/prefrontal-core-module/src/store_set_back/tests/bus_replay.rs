@@ -316,7 +316,7 @@ async fn a_restored_store_reads_the_confirmed_handoff_and_automation_notice_once
     current.set_entorhinal_residence_current(true);
     let manager = manager_for(&current, &dir);
     let mut cursor = event_cursor(&route).await;
-    let first = start(&current, &dir, Some(RECEIVER), T0).unwrap();
+    let first = start(&current, &dir, None, Some(RECEIVER), T0).unwrap();
     publish(&route, copy_subject.clone(), copy_state(20, "ensured")).await;
     read_event(&route, &mut cursor, &manager).await;
     wait_floor(&route, ReaderStream::Event, 1).await;
@@ -398,7 +398,7 @@ async fn a_restored_store_reads_the_confirmed_handoff_and_automation_notice_once
         let store = Arc::new(store);
         store.set_entorhinal_residence_current(true);
         let now = T0 + (i as i64 + 2) * HOUR;
-        let started = start(&store, &dir, Some(RECEIVER), now).unwrap();
+        let started = start(&store, &dir, None, Some(RECEIVER), now).unwrap();
         assert!(started.clock.went_back().is_some());
         let manager = manager_for(&store, &dir);
         let (reader_bus, reader_connection) = watch::channel(None);

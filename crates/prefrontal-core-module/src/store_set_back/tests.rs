@@ -61,7 +61,7 @@ async fn an_older_store_is_put_right_before_its_clock_goes_on() {
     }))
     .unwrap();
     newer.record(&ask).unwrap();
-    let first = start(&newer, &dir, Some("this-computer"), T0).unwrap();
+    let first = start(&newer, &dir, None, Some("this-computer"), T0).unwrap();
     assert!(first.clock.went_back().is_none() && first.ring.is_empty());
     first.clock.note(&newer, T0).unwrap();
     let store = Arc::new(copy_store_for_restart(&path, "store-set-back"));
@@ -69,7 +69,7 @@ async fn an_older_store_is_put_right_before_its_clock_goes_on() {
     first.clock.note(&newer, T0 + 3 * HOUR).unwrap();
 
     let now = T0 + 4 * HOUR;
-    let started = start(&store, &dir, Some("this-computer"), now).unwrap();
+    let started = start(&store, &dir, None, Some("this-computer"), now).unwrap();
     assert_eq!(started.ring.len(), 1);
     assert!(store.due_user_veto_request_ids(now, 8).unwrap().is_empty());
     let manager = Arc::new(ManagerRuntime::new_for_tests(
@@ -110,7 +110,7 @@ async fn an_older_store_is_put_right_before_its_clock_goes_on() {
         bodies[0]
     );
     assert_eq!(store.store_time().unwrap().unwrap().at, now);
-    assert!(start(&store, &dir, Some("this-computer"), now + HOUR)
+    assert!(start(&store, &dir, None, Some("this-computer"), now + HOUR)
         .unwrap()
         .clock
         .went_back()
@@ -199,7 +199,7 @@ async fn rewind_readers(store: &AlfonsoCoreStore, route: &impl RewindRoute) {
 async fn rewind_requires_a_setback_a_kept_position_and_the_service_declaration() {
     let dir = ScratchDir::new("bus-rewind-gates");
     let current = Arc::new(open_store(&dir));
-    let first = start(&current, &dir, Some("box"), T0).unwrap();
+    let first = start(&current, &dir, None, Some("box"), T0).unwrap();
     first.clock.note(&current, T0).unwrap();
     let no_positions = copy_rewind_store(&dir);
     current
@@ -212,7 +212,7 @@ async fn rewind_requires_a_setback_a_kept_position_and_the_service_declaration()
         ..Default::default()
     });
     let now = T0 + 2 * HOUR;
-    let started = start(&current, &dir, Some("box"), now).unwrap();
+    let started = start(&current, &dir, None, Some("box"), now).unwrap();
     assert!(started.clock.went_back().is_none());
     let task = tokio::spawn(run(
         manager_for(&current, &dir),
@@ -244,7 +244,7 @@ async fn rewind_requires_a_setback_a_kept_position_and_the_service_declaration()
 async fn an_unanswered_rewind_survives_two_restarts_without_repeating_local_repairs() {
     let dir = ScratchDir::new("bus-rewind-unready");
     let newer = open_store(&dir);
-    let first = start(&newer, &dir, Some("box"), T0).unwrap();
+    let first = start(&newer, &dir, None, Some("box"), T0).unwrap();
     let positions = [(ReaderStream::Peer, 0), (ReaderStream::Wake, 5)];
     newer.note_bus_reader_positions(&positions).unwrap();
     let ask: RecordAskInput = serde_json::from_value(serde_json::json!({
@@ -271,7 +271,7 @@ async fn an_unanswered_rewind_survives_two_restarts_without_repeating_local_repa
     for restart in 0..=2 {
         store.set_entorhinal_residence_current(true);
         let now = T0 + (2 + restart) * HOUR;
-        let started = start(&store, &dir, Some("box"), now).unwrap();
+        let started = start(&store, &dir, None, Some("box"), now).unwrap();
         assert_eq!(started.clock.went_back().is_some(), restart == 0);
         assert_eq!(started.ring.len(), usize::from(restart == 0));
         let previously = route.calls.lock().unwrap().len();

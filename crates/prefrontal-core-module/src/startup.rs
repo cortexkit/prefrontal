@@ -434,9 +434,11 @@ impl CoreHandler {
             }
             // Also before the timers and before any connection: a store that went back must
             // not act on what it only seems to know.
+            let folder = sqlite_path.parent().unwrap_or(Path::new("."));
             store_clock = prefrontal_core_module::store_set_back::start(
                 &store,
-                sqlite_path.parent().unwrap_or(Path::new(".")),
+                folder,
+                prefrontal_base::store_clock::outside_file(folder),
                 machine_id.as_deref(),
                 now_ms() as i64,
             )
