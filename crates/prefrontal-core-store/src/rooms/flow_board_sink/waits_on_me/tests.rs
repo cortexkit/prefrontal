@@ -350,6 +350,53 @@ fn item_wait_no_eta_is_due_to_target_owner_until_the_target_gets_a_due_time() {
     assert!(read("waiter")["eta_ms"].is_null());
 }
 
+/// The six hours without an ETA ask another agent for one. Behind an agent's own
+/// undated item they'd only make everything that waits on it look late.
+#[test]
+fn a_wait_on_ones_own_undated_item_has_no_date() {
+    const SINCE: i64 = 10_000;
+    const DUE: i64 = SINCE + 6 * 60 * 60 * 1000;
+    let (_dir, store) = fixture("board-own-item-wait-no-eta");
+    for id in ["target-owner", "waiter"] {
+        seed_agent(&store, id);
+    }
+    let write = |sql: String| {
+        store
+            .with_board_write_for_test(|conn| conn.execute_batch(&sql))
+            .unwrap();
+    };
+    write(format!(
+        "INSERT INTO board(agent) VALUES ('target-owner'), ('waiter');
+         INSERT INTO board_lane(agent,id,title,status,rev,position,updated_at,last_seq) VALUES
+            ('target-owner','theirs','Theirs','open',1,0,1,1),
+            ('waiter','mine','Mine','open',1,0,1,1);
+         INSERT INTO board_item(agent,id,lane_id,position,text,state,changed_at) VALUES
+            ('target-owner','target','theirs',0,'Target','active',1),
+            ('waiter','release','mine',0,'Release','active',1);
+         INSERT INTO board_item(agent,id,lane_id,position,text,state,changed_at,
+                                wait_ref,wait_on,wait_since) VALUES
+            ('waiter','fix','mine',1,'Fix','blocked',1,'item:waiter/release','waiter',{SINCE})"
+    ));
+    let fix = || {
+        let (_, board) = store
+            .board_agent_state_with_change_seq("waiter", DUE + 1)
+            .unwrap();
+        let board = json!(board);
+        let items = board["laneBlocks"][0]["items"].as_array().unwrap();
+        let fix = items.iter().find(|item| item["id"] == "fix").unwrap();
+        (fix["eta_ms"].clone(), fix["eta_source"].clone())
+    };
+    assert_eq!(fix(), (Value::Null, Value::Null));
+
+    // Another agent's undated item at the end of the chain still gives the date.
+    write(format!(
+        "UPDATE board_item SET state='blocked',wait_on='target-owner',
+                wait_ref='item:target-owner/target',wait_since={SINCE}
+                WHERE agent='waiter' AND id='release'"
+    ));
+    assert_eq!(fix().0, DUE);
+}
+
 #[test]
 fn waits_on_me_seeks_both_ranges_and_bounds_cold_page_reads() {
     use prefrontal_core::write_ledger::with_store_label;

@@ -99,10 +99,15 @@ impl<'a> LaneRender<'a> {
             }
             if let Some(link) = wait.r#ref.as_deref().and_then(|r| r.strip_prefix("item:")) {
                 if let ItemWaitTarget::Present(target) = self.target(link)? {
-                    let eta =
-                        board_eta::agent_item_eta(conn, &target, limited, self.delay, |id| {
-                            self.target(id)
-                        })?;
+                    let owner = link.split_once('/').map_or("", |(owner, _)| owner);
+                    let eta = board_eta::agent_item_eta(
+                        conn,
+                        owner,
+                        &target,
+                        limited,
+                        self.delay,
+                        |id| self.target(id),
+                    )?;
                     wait.target_item = Some(BoardLaneWaitTarget {
                         state: target.state,
                         eta_ms: eta.map(|(ms, _)| ms),
@@ -117,7 +122,9 @@ impl<'a> LaneRender<'a> {
             None
         };
         let eta =
-            board_eta::agent_item_eta(self.conn, &item, limited, self.delay, |id| self.target(id))?;
+            board_eta::agent_item_eta(self.conn, self.agent, &item, limited, self.delay, |id| {
+                self.target(id)
+            })?;
         Ok(BoardLaneItem {
             id: item.id,
             text: item.text,

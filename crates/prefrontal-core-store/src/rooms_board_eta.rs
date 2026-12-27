@@ -325,8 +325,10 @@ fn native_wait_ref(item: &crate::board_records::Item) -> Option<&str> {
         .and_then(|wait| wait.reference.as_deref())
 }
 
+/// `owner` is the agent whose board holds `item`.
 pub(super) fn agent_item_eta(
     conn: &Connection,
+    owner: &str,
     item: &crate::board_records::Item,
     limited: bool,
     delay: i64,
@@ -342,11 +344,16 @@ pub(super) fn agent_item_eta(
     let mut target_fallback = None;
     let mut last_wait_since = None;
     let mut no_eta_due = None;
+    // Whether the last hop leads to another agent's item. Only then does a missing
+    // date become one: it's there to get an answer from that agent. An agent's own
+    // undated item doesn't make everything behind it look late.
+    let mut last_hop = (owner.to_owned(), false);
     let leaf_eta = loop {
         let current = target.as_deref().unwrap_or(item);
         let reference = native_wait_ref(current);
         let Some(link) = reference.and_then(|r| r.strip_prefix("item:")) else {
             if target.is_some()
+                && last_hop.1
                 && current.state != BoardLaneItemState::Done
                 && inherits_peer_deadline(reference)
             {
@@ -376,6 +383,7 @@ pub(super) fn agent_item_eta(
         if target.is_some() {
             target_fallback = current.eta_ms.or(target_fallback);
         }
+        last_hop = next_hop(&last_hop.0, link);
         match resolve(link)? {
             ItemWaitTarget::Present(next)
                 if next.retired_at.is_some() && next.state != BoardLaneItemState::Done =>
@@ -410,6 +418,12 @@ pub(super) fn agent_item_eta(
         .or(manual))
 }
 
+/// The owner of the item that `link` names, and whether it isn't `from`'s own.
+fn next_hop(from: &str, link: &str) -> (String, bool) {
+    let owner = link.split_once('/').map_or("", |(owner, _)| owner);
+    (owner.to_owned(), owner != from)
+}
+
 fn open_item_wait_since(item: &crate::board_records::Item) -> Option<i64> {
     item.wait
         .as_ref()
@@ -428,6 +442,7 @@ fn native_wait_overrides_eta(
     let mut seen = Vec::new();
     let mut target_has_fallback = false;
     let mut last_wait_since = None;
+    let mut last_hop = (agent.to_owned(), false);
     let mut own_hops = true;
     loop {
         let current = target.as_ref().unwrap_or(item);
@@ -441,7 +456,8 @@ fn native_wait_overrides_eta(
             }
             if target_has_fallback
                 || current.eta_ms.is_some()
-                || (last_wait_since.is_some()
+                || (last_hop.1
+                    && last_wait_since.is_some()
                     && current.state != BoardLaneItemState::Done
                     && inherits_peer_deadline(reference))
             {
@@ -467,6 +483,7 @@ fn native_wait_overrides_eta(
             return Ok(false);
         }
         seen.push(link.to_owned());
+        last_hop = next_hop(&last_hop.0, link);
         target_has_fallback |= target.is_some() && current.eta_ms.is_some();
         let Some(next) = crate::board_records::resolve_item(conn, link)? else {
             return Ok(target_has_fallback);
