@@ -56,7 +56,7 @@ fn second_owner_alert_raises_attention_once_for_each_execution_kind() {
             row.person_words().unwrap()["title"]["values"]["kind"],
             expected
         );
-        assert_eq!(row.body.as_deref(), Some("It made no progress for a minute, and head-a didn’t fix it after two alerts. Ask head-a about it."));
+        assert_eq!(row.body.as_deref(), Some("It made no progress for 1 minute, and head-a didn’t fix it after two alerts. Ask head-a about it."));
     }
     assert_eq!(
         store

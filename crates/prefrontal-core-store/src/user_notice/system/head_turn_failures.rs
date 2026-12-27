@@ -48,12 +48,14 @@ fn streak_notice(
     fonso: Thing,
     count: i64,
     first: i64,
+    now: i64,
     reason: TurnFailure<'_>,
 ) -> UserNoticeContent {
     FonsoTurnsFail {
         fonso,
         count: nonnegative(count),
         since: nonnegative(first),
+        now,
         reason,
     }
     .content()
@@ -146,7 +148,7 @@ impl AlfonsoCoreStore {
             let name: String = tx.query_row("SELECT name FROM agent WHERE agent_id=?1", [&binding.agent_id], |row| row.get(0))?;
             if let Some(failure) = failure {
                 if count >= 3 {
-                    let content = streak_notice(Thing::new(&binding.agent_id, &name), count, first.unwrap_or(now), failure);
+                    let content = streak_notice(Thing::new(&binding.agent_id, &name), count, first.unwrap_or(now), now, failure);
                     let previous = get_by_key_conn(&tx, "system", "system", &key)?;
                     if let Some(mut row) = previous.filter(|row| row.resolved_at.is_none()) {
                         // Refresh the same condition without reopening a dismissal
@@ -286,6 +288,7 @@ impl AlfonsoCoreStore {
                         Thing::new(&binding.agent_id, &name),
                         count,
                         first.unwrap_or(last.at),
+                        now,
                         reason,
                     );
                     row.title = content.title;

@@ -429,7 +429,7 @@ fn decision_wait_notice_names_its_agent_and_question() {
         })
         .unwrap();
     // The fixture head has no registry name, so the notice falls back to its id.
-    assert_eq!(title, "head-a has waited a minute for your answer.");
+    assert_eq!(title, "head-a has waited 1 minute for your answer.");
     assert_eq!(body.as_deref(), Some("Ship {agent} today?"));
 }
 

@@ -20,6 +20,9 @@ fn input(sender: &str, key: Option<&str>, now: i64) -> NewUserNotice {
 fn schema() -> Connection {
     let conn = crate::baseline::test_connection();
     conn.pragma_update(None, "foreign_keys", true).unwrap();
+    // The baseline is older than this column (migration 945).
+    conn.execute_batch("ALTER TABLE user_notice ADD COLUMN words_json TEXT")
+        .unwrap();
     conn
 }
 

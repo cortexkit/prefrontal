@@ -19,7 +19,10 @@ fn projects_failed(projects: u64) -> Vec<Line> {
     let english = match projects {
         0 => return Vec::new(),
         1 => "The memories and notes of one project couldn’t be brought over.".into(),
-        _ => format!("The memories and notes of {projects} projects couldn’t be brought over."),
+        _ => format!(
+            "The memories and notes of {} projects couldn’t be brought over.",
+            forms::count(projects)
+        ),
     };
     vec![Line::new(english, p::import_projects_failed(projects))]
 }
@@ -43,17 +46,20 @@ impl OwnNotice for ImportFinished {
         let title = match chats {
             0 => "The memories and notes of your projects are here.".into(),
             1 => "The chat is here.".into(),
-            _ => format!("All {chats} chats are here."),
+            _ => format!("All {} chats are here.", forms::count(chats)),
         };
         let more = if chats == 0 {
-            "Every Fonso of these projects can use them.".into()
+            Line::new(
+                "Every Fonso of these projects can use them.",
+                p::import_finished_more(),
+            )
         } else {
-            long_chats().0
+            long_chats()
         };
         content(
             "attention",
             Line::new(title, p::import_finished(chats)),
-            Some(Line::new(more, p::import_finished_more(chats))),
+            Some(more),
         )
     }
 }
@@ -70,7 +76,7 @@ impl OwnNotice for ImportBroughtNothing {
         let title = match chats {
             0 => "The memories and notes of your projects couldn’t be brought over.".into(),
             1 => "The chat couldn’t be brought over.".into(),
-            _ => format!("None of the {chats} chats came over."),
+            _ => format!("None of the {} chats came over.", forms::count(chats)),
         };
         let more = if self.retry {
             "See in the import what stopped it, and try again."
@@ -113,7 +119,11 @@ impl OwnNotice for ImportFinishedInPart {
         content(
             "attention",
             Line::new(
-                format!("{ready} of {chats} chats came over."),
+                format!(
+                    "{} of {} chats came over.",
+                    forms::count(ready),
+                    forms::count(chats)
+                ),
                 p::import_finished_in_part(ready, chats),
             ),
             Some(Line::sentences(body)),
@@ -133,7 +143,10 @@ impl OwnNotice for ImportProjectsMissing {
         let title = if chats == 1 {
             "The chat is here, but not everything came along.".into()
         } else {
-            format!("All {chats} chats are here, but not everything came along.")
+            format!(
+                "All {} chats are here, but not everything came along.",
+                forms::count(chats)
+            )
         };
         let mut body = projects_failed(self.projects_failed);
         body.extend([see_why(self.retry), long_chats()]);
@@ -157,7 +170,11 @@ impl OwnNotice for ImportProjectsInPart {
         content(
             "attention",
             Line::new(
-                format!("The memories and notes of {ready} of {projects} projects came over."),
+                format!(
+                    "The memories and notes of {} of {} projects came over.",
+                    forms::count(ready),
+                    forms::count(projects)
+                ),
                 p::import_projects_in_part(ready, projects),
             ),
             Some(see_why(self.retry)),

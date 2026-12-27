@@ -48,7 +48,7 @@ If you take back the approval of a folder, the Fonsos that work there get no mor
 
 **Let agents run builds on a build server.** Set `{ "remote_exec": { "enabled": true } }` in your user file. Agents then get the `runon` option on `bash` and can send builds and tests to Remote Builds. A project can turn this off for itself.
 
-**Move a Fonso to another computer.** Start the move in Alfonso. While the Fonso moves, Prefrontal holds its deliveries and then delivers them on the new computer. A Fonso of a project without a folder keeps its own files in a private folder; those stay on the old computer, and a notice says where they are.
+**Move a Fonso to another computer.** Start the move in Alfonso. While the Fonso moves, Prefrontal holds its deliveries and then delivers them on the new computer. A Fonso of a project without a folder keeps its own files in a private folder; those stay on the old computer, and a notice says where they are. When you retire such a Fonso, its files aren't deleted either, and a notice says where they are.
 
 **Check your settings file.** Run `ck-prefrontal --check-config` to check the user settings file and get a fix for each problem.
 

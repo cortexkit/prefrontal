@@ -296,6 +296,34 @@
       ]
     },
     {
+      "code": "fonso_files_kept",
+      "as": "title",
+      "about": "A Fonso was retired. The files that it made for itself are still on the computer where it worked.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_files_kept_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_files_kept`.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
       "code": "fonso_files_stayed",
       "as": "title",
       "about": "A Fonso moved, but the files that it made for itself stayed on the old computer.",
@@ -637,18 +665,12 @@
     {
       "code": "import_finished_more",
       "as": "sentence",
-      "about": "The text below the title of `import_finished`.",
-      "values": [
-        {
-          "name": "chats",
-          "type": "count"
-        }
-      ]
+      "about": "The text below the title of `import_finished`."
     },
     {
       "code": "import_long_chats",
       "as": "sentence",
-      "about": "Last sentence when at least one chat came over and something else didn't."
+      "about": "Last sentence when at least one chat came over."
     },
     {
       "code": "import_projects_failed",

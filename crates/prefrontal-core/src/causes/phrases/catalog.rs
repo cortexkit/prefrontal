@@ -116,6 +116,19 @@ phrases! {
             Spec::new("waiting", ValueType::Count) => Some(Value::count(waiting))
         ];
 
+    fonso_files_kept(fonso: &Thing) => "title",
+        "A Fonso was retired. The files that it made for itself are still on the computer where it worked.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
+    fonso_files_kept_more(fonso: &Thing, folder: &str) => "sentence",
+        "The text below the title of `fonso_files_kept`.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value()),
+            Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
+        ];
+
     fonso_files_stayed(fonso: &Thing) => "title",
         "A Fonso moved, but the files that it made for itself stayed on the old computer.",
         [
@@ -284,14 +297,12 @@ phrases! {
             Spec::choice("again", &["yes", "no"]) => Some(Value::choice(again))
         ];
 
-    import_finished_more(chats: u64) => "sentence",
+    import_finished_more() => "sentence",
         "The text below the title of `import_finished`.",
-        [
-            Spec::new("chats", ValueType::Count) => Some(Value::count(chats))
-        ];
+        [];
 
     import_long_chats() => "sentence",
-        "Last sentence when at least one chat came over and something else didn't.",
+        "Last sentence when at least one chat came over.",
         [];
 
     import_projects_failed(projects: u64) => "sentence",

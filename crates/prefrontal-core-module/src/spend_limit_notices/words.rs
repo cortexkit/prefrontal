@@ -1,10 +1,26 @@
 //! What a person and a Fonso read when a spending limit holds paid work back.
 
 use cortexkit_role_budget::{Period, Scope, SpendLimit};
+use prefrontal_core::causes::phrases::forms;
 use prefrontal_core_store::user_notice::own::{
-    dollars, LimitCovers, LimitPeriod, Money, OwnNotice, SpendLimitFacts, SpendLimitTooLittleLeft,
-    SpendLimitUsedUp, CENT,
+    LimitCovers, LimitPeriod, Money, OwnNotice, SpendLimitFacts, SpendLimitTooLittleLeft,
+    SpendLimitUsedUp,
 };
+
+const CENT: u64 = 10_000_000;
+
+fn dollars(nanos: u64) -> String {
+    forms::money(Money::dollars(nanos))
+}
+
+/// In a Fonso's text, where no time zone is known.
+pub(super) fn reset_time(at: u64) -> String {
+    i64::try_from(at)
+        .ok()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
+        .unwrap_or_else(|| "the end of the period".into())
+}
 
 pub(super) struct Words {
     /// For the Fonso whose work was refused.
@@ -75,18 +91,17 @@ fn limit_name(limit: &SpendLimit, owner_name: Option<&str>) -> String {
     }
 }
 
-pub(super) fn person_notice(limit: &SpendLimit, owner_name: Option<&str>) -> Box<dyn OwnNotice> {
+pub(super) fn person_notice(
+    limit: &SpendLimit,
+    owner_name: Option<&str>,
+    now: i64,
+) -> Box<dyn OwnNotice> {
     let name = owner_name.or(limit.id.as_deref()).map(str::to_owned);
     let facts = SpendLimitFacts {
-        limit: Money {
-            nanos: limit.limit_nanos,
-            currency: "USD",
-        },
-        used: Money {
-            nanos: limit.spent_nanos,
-            currency: "USD",
-        },
+        limit: Money::dollars(limit.limit_nanos),
+        used: Money::dollars(limit.spent_nanos),
         resets: limit.resets_at_ms,
+        now,
         period: match limit.period {
             Period::Day => LimitPeriod::Day,
             Period::Month => LimitPeriod::Month,
@@ -118,22 +133,21 @@ mod tests {
     #[test]
     fn a_limit_with_money_left_never_says_that_it_is_used_up() {
         let some = words(&limit(3_899_999_999), None, "midnight");
-        let person = person_notice(&limit(3_899_999_999), None).content();
+        let person = person_notice(&limit(3_899_999_999), None, 0).content();
         assert_eq!(
             person.title,
             "The next step can cost more than your spend limit of $5.00 a day has left."
         );
-        assert_eq!(
-            person.body.as_deref(),
-            Some("It counts all paid work. $1.10 is left, and $3.89 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at 1970-01-01 00:00 UTC.")
-        );
+        assert!(person.body.unwrap().starts_with(
+            "It counts all paid work. $1.11 is left, and $3.89 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at "
+        ));
         for text in [&some.refused, &some.pending] {
             assert!(!text.contains("used up"), "{text}");
         }
         // Less than a cent would read as "$0.00 left".
         for spent in [4_990_000_001, 5_000_000_000, 6_000_000_000] {
             let none = words(&limit(spent), None, "midnight");
-            let person = person_notice(&limit(spent), None).content();
+            let person = person_notice(&limit(spent), None, 0).content();
             assert_eq!(person.title, "Your spend limit of $5.00 a day is used up.");
             for text in [&none.refused, &none.pending] {
                 assert!(text.contains("is used up"), "{text}");

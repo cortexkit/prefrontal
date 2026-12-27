@@ -626,7 +626,7 @@ fn the_notice_names_the_fonsos_that_dont_go_on_without_the_module() {
         (&["Ada", "Nora", "Olga"][..], "Ada, Nora and Olga"),
         (
             &["Ada", "Nora", "Olga", "Sami", "Tilda"][..],
-            "Ada, Nora, Olga and 2 more Fonsos",
+            "Ada, Nora, Olga and 2 more",
         ),
     ] {
         let notice = ChatModuleGoneNeeded {

@@ -145,6 +145,7 @@ impl ManagerRuntime {
                 let store = Arc::clone(&self.store);
                 let receipt_agent = agent.clone();
                 let recorded = tokio::task::spawn_blocking(move || {
+                    crate::agent_move::left_files::tell_retired(&store, &receipt_agent, now_ms());
                     store.record_retired_agent_cleanup(&receipt_agent, recorded_at_ms)
                 })
                 .await;

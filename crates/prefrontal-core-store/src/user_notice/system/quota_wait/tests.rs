@@ -1,5 +1,5 @@
 use super::*;
-use crate::local_time::local_time;
+use crate::local_time::dated_time;
 
 fn wait(model: &str, kind: &str, id: &str, since: i64, next: i64) -> QuotaWait {
     QuotaWait {
@@ -31,8 +31,8 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
         Some(
             format!(
                 "One task has waited since {}. The next try is at {}, and the work goes on by itself.",
-                local_time(100, 900_100),
-                local_time(2_000_000, 900_100)
+                dated_time(100, 900_100),
+                dated_time(2_000_000, 900_100)
             )
             .as_str()
         )
@@ -50,8 +50,8 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
         Some(
             format!(
                 "2 tasks have waited since {}. The next try is at {}, and the work goes on by itself.",
-                local_time(100, 900_101),
-                local_time(1_000_000, 900_101)
+                dated_time(100, 900_101),
+                dated_time(1_000_000, 900_101)
             )
             .as_str()
         )

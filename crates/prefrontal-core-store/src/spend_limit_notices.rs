@@ -243,14 +243,12 @@ mod tests {
         use crate::user_notice::own::{
             LimitCovers, LimitPeriod, Money, SpendLimitFacts, SpendLimitUsedUp,
         };
-        let amount = Money {
-            nanos: 5_000_000_000,
-            currency: "USD",
-        };
+        let amount = Money::dollars(5_000_000_000);
         let notice = SpendLimitUsedUp(SpendLimitFacts {
             limit: amount,
             used: amount,
             resets: resets_at_ms as u64,
+            now,
             period: LimitPeriod::Day,
             covers: LimitCovers::Everything,
         });

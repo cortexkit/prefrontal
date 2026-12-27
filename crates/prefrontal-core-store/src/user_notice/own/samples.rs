@@ -29,15 +29,10 @@ pub fn wait(count: u64) -> RoomWait {
 
 pub fn limit(period: LimitPeriod, covers: LimitCovers) -> SpendLimitFacts {
     SpendLimitFacts {
-        limit: Money {
-            nanos: 5_000_000_000,
-            currency: "USD",
-        },
-        used: Money {
-            nanos: 3_900_000_000,
-            currency: "USD",
-        },
+        limit: Money::dollars(5_000_000_000),
+        used: Money::dollars(3_900_000_000),
         resets: NEXT,
+        now: NOW,
         period,
         covers,
     }
@@ -79,6 +74,14 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
                 fonso: fonso(),
                 waiting: 2,
                 outside: refusal,
+            }
+            .content(),
+        ),
+        (
+            "fonso-files-kept",
+            FonsoFilesKept {
+                fonso: fonso(),
+                folder: "/workspace/example".into(),
             }
             .content(),
         ),
@@ -135,6 +138,7 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
                 fonso: fonso(),
                 count: 3,
                 since: SINCE,
+                now: NOW,
                 reason: TurnFailure::Program {
                     code: "fixture-error",
                     message: "The provider did not answer.",
@@ -177,6 +181,10 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             .content(),
         ),
         ("import-finished", ImportFinished { chats: 3 }.content()),
+        (
+            "import-finished-projects-alone",
+            ImportFinished { chats: 0 }.content(),
+        ),
         (
             "import-finished-in-part",
             ImportFinishedInPart {
@@ -239,10 +247,7 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
         (
             "spend-limit-used-up",
             SpendLimitUsedUp(SpendLimitFacts {
-                used: Money {
-                    nanos: 5_000_000_000,
-                    currency: "USD",
-                },
+                used: Money::dollars(5_000_000_000),
                 ..limit(LimitPeriod::Month, LimitCovers::Fonso(Some("Mara".into())))
             })
             .content(),

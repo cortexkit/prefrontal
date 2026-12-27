@@ -3,7 +3,7 @@
 mod door;
 mod files;
 pub mod incoming;
-mod left_files;
+pub(crate) mod left_files;
 mod source_prepare;
 pub mod source_scope;
 mod stream;
@@ -557,7 +557,7 @@ async fn change(
                     tracing::info!(%cut, kept_changed=removed.kept_changed, kept_for_child=removed.kept_for_child, "released agent move");
                     incoming::clean(&store, root);
                     if matches!(release.target, ReleaseTarget::Holder { .. }) {
-                        left_files::tell(&store, source_agent(refs)?, cut, now);
+                        left_files::tell_moved(&store, source_agent(refs)?, cut, now);
                     }
                     Ok(reply)
                 }

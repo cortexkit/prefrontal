@@ -98,6 +98,21 @@ fn a_start_refusal_that_passes_by_itself_is_not_final() {
         start("transient", json!({"reason": "recovering"})),
         for_now("transient", None)
     );
+    // The person switched the program off, so it can come back.
+    assert_eq!(
+        start(
+            "harness_broken",
+            json!({"subject":{"harness":"claude-code"}, "cause":"switched_off"})
+        ),
+        for_now("harness_broken", None)
+    );
+    assert!(matches!(
+        start(
+            "harness_broken",
+            json!({"subject":{"harness":"claude-code"}})
+        ),
+        Err(CallFailure::OwnerRefused { .. })
+    ));
     // A code this build doesn't know passes when the refusal itself says so.
     for detail in [
         json!({"retry_after_ms": 500}),

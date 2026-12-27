@@ -52,6 +52,12 @@ fonso_chat_refuses_messages = { $fonso }’s chat refuses its messages.
 # The text below the title of `fonso_chat_refuses_messages`.
 fonso_chat_refuses_messages_more = { $waiting -> [1] The waiting message is kept. *[other] All { $waiting } waiting messages are kept. } The next try comes when the program that runs the chat restarts, or when you change { $fonso }’s setup.
 
+# A Fonso was retired. The files that it made for itself are still on the computer where it worked.
+fonso_files_kept = { $fonso }’s own files are still on { $computer -> [here] this computer *[other] { $computer } }.
+
+# The text below the title of `fonso_files_kept`.
+fonso_files_kept_more = { $fonso } is retired, but its files aren’t deleted. They are in { $folder }. Copy what you want to keep. Then you can delete the folder.
+
 # A Fonso moved, but the files that it made for itself stayed on the old computer.
 fonso_files_stayed = { $fonso }’s own files stayed on { $computer -> [here] this computer *[other] { $computer } }.
 
@@ -137,9 +143,9 @@ import_finished_in_part = { $ready } of { $chats } chats came over.
 import_finished_in_part_more = { $again -> [yes] See in the import what stopped the others, and try them again. *[no] See in the import what stopped the others. }
 
 # The text below the title of `import_finished`.
-import_finished_more = { $chats -> [0] Every Fonso of these projects can use them. *[other] A long chat can take a few minutes to show all its messages. }
+import_finished_more = Every Fonso of these projects can use them.
 
-# Last sentence when at least one chat came over and something else didn't.
+# Last sentence when at least one chat came over.
 import_long_chats = A long chat can take a few minutes to show all its messages.
 
 # How many projects' memories and notes didn't come over. Stands before the sentence that says where to see why.

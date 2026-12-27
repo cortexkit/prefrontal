@@ -24,6 +24,7 @@ macro_rules! phrases {
 
 mod catalog;
 pub use catalog::*;
+pub mod forms;
 
 /// A named object the app may already know by its id.
 #[derive(Debug, Clone)]
@@ -81,6 +82,15 @@ pub struct Money {
 }
 
 impl Money {
+    /// A sum in dollars, rounded down to whole cents.
+    pub fn dollars(nanos: u64) -> Self {
+        const CENT: u64 = 10_000_000;
+        Self {
+            nanos: nanos / CENT * CENT,
+            currency: "USD",
+        }
+    }
+
     fn value(self) -> Value {
         Value::money(self.nanos, self.currency)
     }

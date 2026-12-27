@@ -325,13 +325,17 @@ pub(super) struct Passes {
     pub(super) unreachable: BTreeSet<String>,
 }
 
-/// A refusal that says the runner, or the daemon's route to it, is down for
-/// now, so the same refresh may succeed later. Scope refusals are left out:
+/// A refusal that says the runner, the daemon's route to it, or the chat's
+/// program is off for now, so the same refresh may succeed later. Scope refusals are left out:
 /// those park the head until its scope returns.
 fn runner_unreachable(error: &ErrorBody) -> bool {
-    use crate::llm_runner_consumer::refusal_rule::{daemon_route_refusal, retryable_refusal_code};
+    use crate::llm_runner_consumer::refusal_rule::{
+        daemon_route_refusal, retryable_refusal_code, switched_off,
+    };
     !scope_parking::is_scope_fetch_refusal(error)
-        && (retryable_refusal_code(&error.code) || daemon_route_refusal("", &error.code))
+        && (retryable_refusal_code(&error.code)
+            || daemon_route_refusal("", &error.code)
+            || switched_off(error))
 }
 
 pub(super) fn admit_plan(

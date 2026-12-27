@@ -104,7 +104,7 @@ async fn an_older_store_is_put_right_before_its_clock_goes_on() {
     assert_eq!(bodies.len(), 1);
     assert!(
         bodies[0].ends_with(
-            " Ada joined after that time, and can't answer now: retire them and hire them again."
+            "Ada can’t answer, because they joined after that time. Retire them and hire them again."
         ),
         "{}",
         bodies[0]

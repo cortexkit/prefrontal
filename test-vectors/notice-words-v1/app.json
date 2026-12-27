@@ -5,7 +5,7 @@
       "attachments": null,
       "body": "Existing English",
       "createdAt": 1798365599999,
-      "id": 30,
+      "id": 32,
       "key": "fixture:old",
       "muted": false,
       "rateLimited": "none",
@@ -64,7 +64,7 @@
     "case": "chat-module-gone-needed",
     "row": {
       "attachments": null,
-      "body": "These Fonsos need it, and can’t use the tools that it checks until it’s back: Mara, Sable, Wren and 4 more Fonsos. Your other chats go on without it.",
+      "body": "These Fonsos need it, and can’t use the tools that it checks until it’s back: Mara, Sable, Wren and 4 more. Your other chats go on without it.",
       "createdAt": 1798365600001,
       "id": 2,
       "key": "fixture:chat-module-gone-needed",
@@ -206,12 +206,56 @@
     }
   },
   {
+    "case": "fonso-files-kept",
+    "row": {
+      "attachments": null,
+      "body": "Mara is retired, but its files aren’t deleted. They are in /workspace/example. Copy what you want to keep. Then you can delete the folder.",
+      "createdAt": 1798365600004,
+      "id": 5,
+      "key": "fixture:fonso-files-kept",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "info",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "info",
+      "state": "unread",
+      "title": "Mara’s own files are still on this computer.",
+      "updatedAt": 1798365600004,
+      "words": {
+        "body": {
+          "code": "fonso_files_kept_more",
+          "values": {
+            "folder": "/workspace/example",
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        },
+        "title": {
+          "code": "fonso_files_kept",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
     "case": "fonso-files-stayed",
     "row": {
       "attachments": null,
       "body": "They are in /workspace/example. Copy the ones that it needs to its new computer, and ask Mara there which folder it works in.",
-      "createdAt": 1798365600004,
-      "id": 5,
+      "createdAt": 1798365600005,
+      "id": 6,
       "key": "fixture:fonso-files-stayed",
       "muted": false,
       "rateLimited": "none",
@@ -225,7 +269,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara’s own files stayed on this computer.",
-      "updatedAt": 1798365600004,
+      "updatedAt": 1798365600005,
       "words": {
         "body": {
           "code": "fonso_files_stayed_more",
@@ -254,8 +298,8 @@
     "row": {
       "attachments": null,
       "body": "All 2 waiting messages are kept. As soon as you approve the folder in its project, everything goes out.",
-      "createdAt": 1798365600005,
-      "id": 6,
+      "createdAt": 1798365600006,
+      "id": 7,
       "key": "fixture:fonso-folder-not-approved",
       "muted": false,
       "rateLimited": "none",
@@ -269,7 +313,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara waits until you approve its folder.",
-      "updatedAt": 1798365600005,
+      "updatedAt": 1798365600006,
       "words": {
         "body": {
           "code": "fonso_folder_not_approved_more",
@@ -294,8 +338,8 @@
     "row": {
       "attachments": null,
       "body": "The program that runs its chat keeps refusing them. All 2 waiting messages are kept and tried again.\n\nThe runner is shutting down.",
-      "createdAt": 1798365600006,
-      "id": 7,
+      "createdAt": 1798365600007,
+      "id": 8,
       "key": "fixture:fonso-gets-no-messages",
       "muted": false,
       "rateLimited": "none",
@@ -309,7 +353,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara isn’t receiving messages.",
-      "updatedAt": 1798365600006,
+      "updatedAt": 1798365600007,
       "words": {
         "body": {
           "join": "paragraphs",
@@ -342,8 +386,8 @@
     "row": {
       "attachments": null,
       "body": "The program that runs its chat refused them, and trying again doesn’t help. All 2 waiting messages are kept. Everything goes out once the chat is set up anew, for example when Mara changes to another program.\n\nThe runner is shutting down.",
-      "createdAt": 1798365600007,
-      "id": 8,
+      "createdAt": 1798365600008,
+      "id": 9,
       "key": "fixture:fonso-messages-on-hold",
       "muted": false,
       "rateLimited": "none",
@@ -357,7 +401,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara’s messages are on hold.",
-      "updatedAt": 1798365600007,
+      "updatedAt": 1798365600008,
       "words": {
         "body": {
           "join": "paragraphs",
@@ -394,8 +438,8 @@
     "row": {
       "attachments": null,
       "body": "It works with OpenAI, and nobody is signed in there on this computer. Sign in, or give it another model. Its messages wait until then.",
-      "createdAt": 1798365600008,
-      "id": 9,
+      "createdAt": 1798365600009,
+      "id": 10,
       "key": "fixture:fonso-needs-sign-in",
       "muted": false,
       "rateLimited": "none",
@@ -409,7 +453,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara needs a sign-in.",
-      "updatedAt": 1798365600008,
+      "updatedAt": 1798365600009,
       "words": {
         "body": {
           "code": "fonso_needs_sign_in_more",
@@ -437,8 +481,8 @@
     "row": {
       "attachments": null,
       "body": "The approval from before doesn’t fit this work any more, so nothing was sent. Write to Mara to go on. The cost is checked again then.",
-      "createdAt": 1798365600009,
-      "id": 10,
+      "createdAt": 1798365600010,
+      "id": 11,
       "key": "fixture:fonso-needs-spending-check",
       "muted": false,
       "rateLimited": "none",
@@ -452,7 +496,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara waits for a new check of the cost.",
-      "updatedAt": 1798365600009,
+      "updatedAt": 1798365600010,
       "words": {
         "body": {
           "code": "fonso_needs_spending_check_more",
@@ -480,8 +524,8 @@
     "row": {
       "attachments": null,
       "body": null,
-      "createdAt": 1798365600010,
-      "id": 11,
+      "createdAt": 1798365600011,
+      "id": 12,
       "key": "fixture:fonso-runs-again",
       "muted": false,
       "rateLimited": "none",
@@ -495,7 +539,7 @@
       "severity": "info",
       "state": "unread",
       "title": "Mara runs again, and its waiting messages are going out.",
-      "updatedAt": 1798365600010,
+      "updatedAt": 1798365600011,
       "words": {
         "title": {
           "code": "fonso_runs_again",
@@ -513,9 +557,9 @@
     "case": "fonso-turns-fail",
     "row": {
       "attachments": null,
-      "body": "This began at 09:50. Its messages wait until a turn works again.\n\nThe provider did not answer.",
-      "createdAt": 1798365600011,
-      "id": 12,
+      "body": "This began at 27 Dec, 09:50. Its messages wait until a turn works again.\n\nThe provider did not answer.",
+      "createdAt": 1798365600012,
+      "id": 13,
       "key": "fixture:fonso-turns-fail",
       "muted": false,
       "rateLimited": "none",
@@ -529,7 +573,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara can’t answer: its last 3 turns ended with an error.",
-      "updatedAt": 1798365600011,
+      "updatedAt": 1798365600012,
       "words": {
         "body": {
           "join": "paragraphs",
@@ -563,8 +607,8 @@
     "row": {
       "attachments": null,
       "body": "Can I ship {this}?",
-      "createdAt": 1798365600012,
-      "id": 13,
+      "createdAt": 1798365600013,
+      "id": 14,
       "key": "fixture:fonso-waits-for-answer",
       "muted": false,
       "rateLimited": "none",
@@ -577,8 +621,8 @@
       "senderName": "system",
       "severity": "attention",
       "state": "unread",
-      "title": "Mara has waited a minute for your answer.",
-      "updatedAt": 1798365600012,
+      "title": "Mara has waited 1 minute for your answer.",
+      "updatedAt": 1798365600013,
       "words": {
         "body": "as_written",
         "title": {
@@ -599,8 +643,8 @@
     "row": {
       "attachments": null,
       "body": "Allow it there, or give Mara another persona.",
-      "createdAt": 1798365600013,
-      "id": 14,
+      "createdAt": 1798365600014,
+      "id": 15,
       "key": "fixture:fonso-waits-for-module",
       "muted": false,
       "rateLimited": "none",
@@ -614,7 +658,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara waits for Key Guard, which you haven’t allowed in its chats.",
-      "updatedAt": 1798365600013,
+      "updatedAt": 1798365600014,
       "words": {
         "body": {
           "code": "fonso_waits_for_module_more",
@@ -646,8 +690,8 @@
     "row": {
       "attachments": null,
       "body": "Its messages are kept and go out as soon as an account is free, or when you give it another model.",
-      "createdAt": 1798365600014,
-      "id": 15,
+      "createdAt": 1798365600015,
+      "id": 16,
       "key": "fixture:fonso-without-account",
       "muted": false,
       "rateLimited": "none",
@@ -661,7 +705,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara can’t run, because no account for its model is free.",
-      "updatedAt": 1798365600014,
+      "updatedAt": 1798365600015,
       "words": {
         "body": {
           "code": "fonso_without_account_more"
@@ -683,8 +727,8 @@
     "row": {
       "attachments": null,
       "body": "That’s no normal move, so none of their chats was ended. Look at each one’s page to see where it runs. If one really moved, restart Agent Coordination after its move has finished.",
-      "createdAt": 1798365600015,
-      "id": 16,
+      "createdAt": 1798365600016,
+      "id": 17,
       "key": "fixture:fonsos-reported-elsewhere",
       "muted": false,
       "rateLimited": "none",
@@ -698,7 +742,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Several Fonsos of this computer were reported on another one at once.",
-      "updatedAt": 1798365600015,
+      "updatedAt": 1798365600016,
       "words": {
         "body": {
           "code": "fonsos_reported_elsewhere_more"
@@ -714,8 +758,8 @@
     "row": {
       "attachments": null,
       "body": "The memories and notes of one project couldn’t be brought over. See in the import what stopped it, and try again.",
-      "createdAt": 1798365600016,
-      "id": 17,
+      "createdAt": 1798365600017,
+      "id": 18,
       "key": "fixture:import-brought-nothing",
       "muted": false,
       "rateLimited": "none",
@@ -729,7 +773,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "None of the 3 chats came over.",
-      "updatedAt": 1798365600016,
+      "updatedAt": 1798365600017,
       "words": {
         "body": {
           "join": "sentences",
@@ -762,8 +806,8 @@
     "row": {
       "attachments": null,
       "body": "A long chat can take a few minutes to show all its messages.",
-      "createdAt": 1798365600017,
-      "id": 18,
+      "createdAt": 1798365600018,
+      "id": 19,
       "key": "fixture:import-finished",
       "muted": false,
       "rateLimited": "none",
@@ -777,13 +821,10 @@
       "severity": "attention",
       "state": "unread",
       "title": "All 3 chats are here.",
-      "updatedAt": 1798365600017,
+      "updatedAt": 1798365600018,
       "words": {
         "body": {
-          "code": "import_finished_more",
-          "values": {
-            "chats": 3
-          }
+          "code": "import_long_chats"
         },
         "title": {
           "code": "import_finished",
@@ -795,12 +836,46 @@
     }
   },
   {
+    "case": "import-finished-projects-alone",
+    "row": {
+      "attachments": null,
+      "body": "Every Fonso of these projects can use them.",
+      "createdAt": 1798365600019,
+      "id": 20,
+      "key": "fixture:import-finished-projects-alone",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "The memories and notes of your projects are here.",
+      "updatedAt": 1798365600019,
+      "words": {
+        "body": {
+          "code": "import_finished_more"
+        },
+        "title": {
+          "code": "import_finished",
+          "values": {
+            "chats": 0
+          }
+        }
+      }
+    }
+  },
+  {
     "case": "import-finished-in-part",
     "row": {
       "attachments": null,
       "body": "See in the import what stopped the others. A long chat can take a few minutes to show all its messages.",
-      "createdAt": 1798365600018,
-      "id": 19,
+      "createdAt": 1798365600020,
+      "id": 21,
       "key": "fixture:import-finished-in-part",
       "muted": false,
       "rateLimited": "none",
@@ -814,7 +889,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "1 of 3 chats came over.",
-      "updatedAt": 1798365600018,
+      "updatedAt": 1798365600020,
       "words": {
         "body": {
           "join": "sentences",
@@ -845,8 +920,8 @@
     "row": {
       "attachments": null,
       "body": "See in the import why.",
-      "createdAt": 1798365600019,
-      "id": 20,
+      "createdAt": 1798365600021,
+      "id": 22,
       "key": "fixture:import-projects-in-part",
       "muted": false,
       "rateLimited": "none",
@@ -860,7 +935,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "The memories and notes of 1 of 3 projects came over.",
-      "updatedAt": 1798365600019,
+      "updatedAt": 1798365600021,
       "words": {
         "body": {
           "code": "import_see_why",
@@ -883,8 +958,8 @@
     "row": {
       "attachments": null,
       "body": "The memories and notes of one project couldn’t be brought over. See in the import why, and try again there. A long chat can take a few minutes to show all its messages.",
-      "createdAt": 1798365600020,
-      "id": 21,
+      "createdAt": 1798365600022,
+      "id": 23,
       "key": "fixture:import-projects-missing",
       "muted": false,
       "rateLimited": "none",
@@ -898,7 +973,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "The chat is here, but not everything came along.",
-      "updatedAt": 1798365600020,
+      "updatedAt": 1798365600022,
       "words": {
         "body": {
           "join": "sentences",
@@ -934,8 +1009,8 @@
     "row": {
       "attachments": null,
       "body": "It runs there, but that computer hasn’t confirmed yet that it has all the data. The copy here stays as it is.",
-      "createdAt": 1798365600021,
-      "id": 22,
+      "createdAt": 1798365600023,
+      "id": 24,
       "key": "fixture:move-unconfirmed",
       "muted": false,
       "rateLimited": "none",
@@ -949,7 +1024,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara’s move to another computer hasn’t finished.",
-      "updatedAt": 1798365600021,
+      "updatedAt": 1798365600023,
       "words": {
         "body": {
           "code": "move_unconfirmed_more"
@@ -970,9 +1045,9 @@
     "case": "program-takes-no-messages",
     "row": {
       "attachments": null,
-      "body": "Mara, Sable got none for 10 minutes. They wait and arrive once it works again.",
-      "createdAt": 1798365600022,
-      "id": 23,
+      "body": "Mara and Sable got none for 10 minutes. They wait and arrive once it works again.",
+      "createdAt": 1798365600024,
+      "id": 25,
       "key": "fixture:program-takes-no-messages",
       "muted": false,
       "rateLimited": "none",
@@ -986,7 +1061,7 @@
       "severity": "urgent",
       "state": "unread",
       "title": "Messages aren’t reaching Key Guard.",
-      "updatedAt": 1798365600022,
+      "updatedAt": 1798365600024,
       "words": {
         "body": {
           "code": "program_takes_no_messages_more",
@@ -1017,9 +1092,9 @@
     "case": "records-set-back",
     "row": {
       "attachments": null,
-      "body": "What happened between 09:50 and 10:10 is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.\n\nMara, Sable, Wren and 4 more can’t answer, because they joined after that time. Retire them and hire them again.",
-      "createdAt": 1798365600023,
-      "id": 24,
+      "body": "What happened between 27 Dec, 09:50 and 27 Dec, 10:10 is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.\n\nMara, Sable, Wren and 4 more can’t answer, because they joined after that time. Retire them and hire them again.",
+      "createdAt": 1798365600025,
+      "id": 26,
       "key": "fixture:records-set-back",
       "muted": false,
       "rateLimited": "none",
@@ -1033,7 +1108,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "CortexKit’s records were set back.",
-      "updatedAt": 1798365600023,
+      "updatedAt": 1798365600025,
       "words": {
         "body": {
           "join": "paragraphs",
@@ -1070,9 +1145,9 @@
     "case": "spend-limit-too-little-left",
     "row": {
       "attachments": null,
-      "body": "It counts all paid work. $1.10 is left, and $3.90 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at 2026-12-27 10:10 UTC.",
-      "createdAt": 1798365600024,
-      "id": 25,
+      "body": "It counts all paid work. $1.10 is left, and $3.90 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at 27 Dec, 10:10.",
+      "createdAt": 1798365600026,
+      "id": 27,
       "key": "fixture:spend-limit-too-little-left",
       "muted": false,
       "rateLimited": "none",
@@ -1086,7 +1161,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "The next step can cost more than your spend limit of $5.00 a day has left.",
-      "updatedAt": 1798365600024,
+      "updatedAt": 1798365600026,
       "words": {
         "body": {
           "code": "spend_limit_too_little_left_more",
@@ -1120,9 +1195,9 @@
     "case": "spend-limit-used-up",
     "row": {
       "attachments": null,
-      "body": "It counts what the Fonso Mara spends. $5.00 is used or held for running work. Paid work is refused until 2026-12-27 10:10 UTC, or until you raise the limit.",
-      "createdAt": 1798365600025,
-      "id": 26,
+      "body": "It counts what the Fonso Mara spends. $5.00 is used or held for running work. Paid work is refused until 27 Dec, 10:10, or until you raise the limit.",
+      "createdAt": 1798365600027,
+      "id": 28,
       "key": "fixture:spend-limit-used-up",
       "muted": false,
       "rateLimited": "none",
@@ -1136,7 +1211,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Your spend limit of $5.00 a month is used up.",
-      "updatedAt": 1798365600025,
+      "updatedAt": 1798365600027,
       "words": {
         "body": {
           "code": "spend_limit_used_up_more",
@@ -1167,9 +1242,9 @@
     "case": "work-stuck",
     "row": {
       "attachments": null,
-      "body": "It made no progress for a minute, and Mara didn’t fix it after two alerts. Ask Mara about it.",
-      "createdAt": 1798365600026,
-      "id": 27,
+      "body": "It made no progress for 1 minute, and Mara didn’t fix it after two alerts. Ask Mara about it.",
+      "createdAt": 1798365600028,
+      "id": 29,
       "key": "fixture:work-stuck",
       "muted": false,
       "rateLimited": "none",
@@ -1183,7 +1258,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "A worker of Mara is stuck.",
-      "updatedAt": 1798365600026,
+      "updatedAt": 1798365600028,
       "words": {
         "body": {
           "code": "work_stuck_more",
@@ -1212,9 +1287,9 @@
     "case": "work-waits-for-any-room",
     "row": {
       "attachments": null,
-      "body": "One task has waited since 09:50, because every model that this work may use is used up or busy. The next try is at 10:10, and the work goes on by itself.",
-      "createdAt": 1798365600027,
-      "id": 28,
+      "body": "One task has waited since 27 Dec, 09:50, because every model that this work may use is used up or busy. The next try is at 27 Dec, 10:10, and the work goes on by itself.",
+      "createdAt": 1798365600029,
+      "id": 30,
       "key": "fixture:work-waits-for-any-room",
       "muted": false,
       "rateLimited": "none",
@@ -1228,7 +1303,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Work waits for room on a model.",
-      "updatedAt": 1798365600027,
+      "updatedAt": 1798365600029,
       "words": {
         "body": {
           "code": "work_waits_for_any_room_more",
@@ -1248,9 +1323,9 @@
     "case": "work-waits-for-room",
     "row": {
       "attachments": null,
-      "body": "2 tasks have waited since 09:50. The next try is at 10:10, and the work goes on by itself.",
-      "createdAt": 1798365600028,
-      "id": 29,
+      "body": "2 tasks have waited since 27 Dec, 09:50. The next try is at 27 Dec, 10:10, and the work goes on by itself.",
+      "createdAt": 1798365600030,
+      "id": 31,
       "key": "fixture:work-waits-for-room",
       "muted": false,
       "rateLimited": "none",
@@ -1264,7 +1339,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Work waits for room on Example Model.",
-      "updatedAt": 1798365600028,
+      "updatedAt": 1798365600030,
       "words": {
         "body": {
           "code": "work_waits_for_room_more",

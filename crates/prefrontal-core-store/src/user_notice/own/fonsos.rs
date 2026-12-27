@@ -9,25 +9,40 @@ pub struct FonsoWaitsForAnswer {
 impl OwnNotice for FonsoWaitsForAnswer {
     fn content(&self) -> UserNoticeContent {
         let name = self.fonso.name();
-        let waited = decision_duration(self.waited);
+        let ms = whole_minutes(self.waited);
+        let waited = forms::span(ms);
         content(
             "attention",
             Line::new(
                 format!("{name} has waited {waited} for your answer."),
-                p::fonso_waits_for_answer(&self.fonso, self.waited),
+                p::fonso_waits_for_answer(&self.fonso, ms),
             ),
             Some(Line::new(&self.question, Text::AsWritten)),
         )
     }
 }
 
-pub(super) fn decision_duration(ms: u64) -> String {
-    let minutes = ms / 60_000;
-    match (minutes % 60, minutes / 60) {
-        (0, 1) => "an hour".into(),
-        (0, hours) if hours > 1 => format!("{hours} hours"),
-        _ if minutes == 1 => "a minute".into(),
-        _ => format!("{minutes} minutes"),
+/// A retired Fonso's files in its private folder on this computer.
+pub struct FonsoFilesKept {
+    pub fonso: Thing,
+    pub folder: String,
+}
+
+impl OwnNotice for FonsoFilesKept {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let folder = clean(&self.folder, 400);
+        content(
+            "info",
+            Line::new(
+                format!("{name}’s own files are still on this computer."),
+                p::fonso_files_kept(&self.fonso),
+            ),
+            Some(Line::new(
+                format!("{name} is retired, but its files aren’t deleted. They are in {folder}. Copy what you want to keep. Then you can delete the folder."),
+                p::fonso_files_kept_more(&self.fonso, &folder),
+            )),
+        )
     }
 }
 
@@ -86,6 +101,7 @@ pub struct FonsoTurnsFail<'a> {
     pub fonso: Thing,
     pub count: u64,
     pub since: u64,
+    pub now: i64,
     pub reason: TurnFailure<'a>,
 }
 
@@ -111,16 +127,11 @@ pub struct TokenWindow {
     pub window: u64,
 }
 
-pub(super) fn turn_time(at: u64) -> String {
-    let minute = at / 60_000 % (24 * 60);
-    format!("{:02}:{:02}", minute / 60, minute % 60)
-}
-
 impl OwnNotice for FonsoTurnsFail<'_> {
     fn content(&self) -> UserNoticeContent {
         let name = self.fonso.name();
         let count = self.count;
-        let since = turn_time(self.since);
+        let since = moment(self.since, self.now);
         let body = Line::new(
             format!("This began at {since}. Its messages wait until a turn works again."),
             p::fonso_turns_fail_more(self.since),
@@ -129,14 +140,17 @@ impl OwnNotice for FonsoTurnsFail<'_> {
             TurnFailure::Program { message, .. } => body.with_outside(Some(message)),
             TurnFailure::Interrupted { .. } => body,
             TurnFailure::ContextCeiling { window: Some(TokenWindow { requested, window }), .. } => Line::sentences(vec![body,
-                Line::new(format!("The last request was about {requested} tokens, more than the {window} that the model takes."), p::turn_too_long(requested, window))]),
+                Line::new(format!("The last request was about {} tokens, more than the {} that the model takes.", forms::count(requested), forms::count(window)), p::turn_too_long(requested, window))]),
             TurnFailure::ContextCeiling { window: None, .. } => Line::sentences(vec![body,
                 Line::new("The last request was longer than the model takes.", p::turn_too_long_unknown())]),
         };
         content(
             "attention",
             Line::new(
-                format!("{name} can’t answer: its last {count} turns ended with an error."),
+                format!(
+                    "{name} can’t answer: its last {} turns ended with an error.",
+                    forms::count(count)
+                ),
                 p::fonso_turns_fail(&self.fonso, count),
             ),
             Some(body),

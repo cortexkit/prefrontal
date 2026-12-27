@@ -1,7 +1,8 @@
 //! Facts and English for notices that Agent Coordination files for the person.
 
 use super::UserNoticeContent;
-use prefrontal_core::causes::phrases::{self as p, clean, Text};
+use crate::local_time::dated_time;
+use prefrontal_core::causes::phrases::{self as p, clean, forms, Text};
 pub use prefrontal_core::causes::phrases::{Money, Names, Thing};
 
 mod fonsos;
@@ -83,22 +84,19 @@ pub(crate) fn nonnegative(value: i64) -> u64 {
     value.max(0) as u64
 }
 
+fn moment(at: u64, now: i64) -> String {
+    i64::try_from(at).map_or_else(|_| at.to_string(), |at| dated_time(at, now))
+}
+
+/// Whole minutes, at least one: nobody needs the seconds of a wait.
+fn whole_minutes(ms: u64) -> u64 {
+    (ms / 60_000).max(1) * 60_000
+}
+
 fn counted_waiting(waiting: u64) -> String {
     if waiting == 1 {
         "The waiting message is kept".into()
     } else {
-        format!("All {waiting} waiting messages are kept")
-    }
-}
-
-fn names_english(names: &Names, and_last: bool, more_noun: &str) -> String {
-    let more = names.total.saturating_sub(names.names.len());
-    if more > 0 {
-        format!("{} and {more} more{more_noun}", names.names.join(", "))
-    } else if and_last && names.names.len() > 1 {
-        let (last, first) = names.names.split_last().unwrap();
-        format!("{} and {last}", first.join(", "))
-    } else {
-        names.names.join(", ")
+        format!("All {} waiting messages are kept", forms::count(waiting))
     }
 }

@@ -9,6 +9,30 @@ pub fn local_time(at: i64, now: i64) -> String {
     time_in(&Local, at, now)
 }
 
+/// `at` in the computer's time zone, always with its day: `27 Dec, 14:30`, and in another year
+/// than `now`'s `2 Jan 2027, 00:00`. For a notice's text beside its `words`: a reader of those
+/// writes the moment in exactly this form.
+pub fn dated_time(at: i64, now: i64) -> String {
+    dated_in(&Local, at, now)
+}
+
+fn dated_in<Z: TimeZone>(zone: &Z, at: i64, now: i64) -> String
+where
+    Z::Offset: std::fmt::Display,
+{
+    use chrono::Datelike;
+    let moment = |ms| DateTime::from_timestamp_millis(ms).map(|time| time.with_timezone(zone));
+    let (Some(time), Some(today)) = (moment(at), moment(now)) else {
+        return at.to_string();
+    };
+    let format = if time.year() == today.year() {
+        "%-d %b, %H:%M"
+    } else {
+        "%-d %b %Y, %H:%M"
+    };
+    time.format(format).to_string()
+}
+
 fn time_in<Z: TimeZone>(zone: &Z, at: i64, now: i64) -> String
 where
     Z::Offset: std::fmt::Display,
@@ -47,6 +71,12 @@ mod tests {
             ("2027-01-05T08:00:00Z", "Tuesday 5 January 09:00"),
         ] {
             assert_eq!(time_in(&Berlin, at(moment), now), read);
+        }
+        for (moment, read) in [
+            ("2026-12-29T08:12:00Z", "29 Dec, 09:12"),
+            ("2026-12-31T23:05:00Z", "1 Jan 2027, 00:05"),
+        ] {
+            assert_eq!(dated_in(&Berlin, at(moment), now), read);
         }
     }
 }

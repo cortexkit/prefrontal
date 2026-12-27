@@ -413,10 +413,14 @@ async fn thalamus_three_failures_update_one_attention_notice_and_completion_rese
         assert_eq!(streak(&binding).0, seq as i64);
     }
     let first = streak(&binding).1;
-    let since: String = database(&binding).query_row(
-        "SELECT strftime('%H:%M',first_failed_at_ms/1000,'unixepoch') FROM runner_head_turn_failures WHERE agent_id=?1",
-        [&binding.agent_id], |row| row.get(0),
-    ).unwrap();
+    let began: i64 = database(&binding)
+        .query_row(
+            "SELECT first_failed_at_ms FROM runner_head_turn_failures WHERE agent_id=?1",
+            [&binding.agent_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let since = prefrontal_core_store::local_time::dated_time(began, began);
     end(&subscription, &port, failure("failed-3"), 3).await;
     let third = notice(&store, &binding).expect("third failed turn must file a notice");
     assert_eq!(
@@ -510,7 +514,7 @@ async fn context_ceiling_turns_count_as_failures_and_name_the_sizes() {
         .unwrap();
     assert!(
         body.ends_with(
-            "The last request was about 878475 tokens, more than the 872000 that the model takes."
+            "The last request was about 878,475 tokens, more than the 872,000 that the model takes."
         ),
         "{body}"
     );

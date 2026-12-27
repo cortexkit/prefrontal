@@ -139,6 +139,17 @@ pub fn retryable_refusal_code(code: &str) -> bool {
             || TRANSITIONAL_RETRYABLE.contains(&code))
 }
 
+/// The person switched the chat's program off in the settings. The same request
+/// goes through once it is on again.
+pub fn switched_off(error: &subc_protocol::ErrorBody) -> bool {
+    use cortexkit_role_llm_runner::errors;
+    error.code == errors::HARNESS_BROKEN
+        && error
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail["cause"] == errors::CAUSE_SWITCHED_OFF)
+}
+
 /// These session refusals cannot be repaired by resending the same request.
 pub fn owner_action_send_refusal(code: &str) -> bool {
     matches!(

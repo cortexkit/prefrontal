@@ -1,5 +1,4 @@
 use super::*;
-use crate::local_time::local_time;
 
 #[derive(Clone, Copy)]
 pub enum ModuleGoneHow {
@@ -46,7 +45,7 @@ impl OwnNotice for ChatModuleGoneNeeded {
             }
             Some(fonsos) => format!(
                 "These Fonsos need it, and can’t use the tools that it checks until it’s back: {}.",
-                names_english(fonsos, true, " Fonsos")
+                forms::names(fonsos)
             ),
         };
         content(
@@ -81,11 +80,11 @@ pub struct RecordsSetBack {
 
 impl OwnNotice for RecordsSetBack {
     fn content(&self) -> UserNoticeContent {
-        let from = local_time(self.from as i64, self.now);
-        let to = local_time(self.to as i64, self.now);
+        let from = moment(self.from, self.now);
+        let to = moment(self.to, self.now);
         let mut lines = vec![Line::new(format!("What happened between {from} and {to} is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again."), p::records_set_back_more(self.from, self.to))];
         if let Some(fonsos) = &self.without_chat {
-            let names = names_english(fonsos, true, "");
+            let names = forms::names(fonsos);
             lines.push(Line::new(format!("{names} can’t answer, because they joined after that time. Retire them and hire them again."), p::fonsos_without_chat(fonsos)));
         }
         content(
@@ -105,8 +104,9 @@ pub struct ProgramTakesNoMessages {
 impl OwnNotice for ProgramTakesNoMessages {
     fn content(&self) -> UserNoticeContent {
         let name = self.module.name();
-        let fonsos = names_english(&self.fonsos, false, "");
-        let stuck = format!("{} minutes", self.stuck / 60_000);
+        let fonsos = forms::names(&self.fonsos);
+        let ms = whole_minutes(self.stuck);
+        let stuck = forms::span(ms);
         content(
             "urgent",
             Line::new(
@@ -115,7 +115,7 @@ impl OwnNotice for ProgramTakesNoMessages {
             ),
             Some(Line::new(
                 format!("{fonsos} got none for {stuck}. They wait and arrive once it works again."),
-                p::program_takes_no_messages_more(&self.fonsos, self.stuck),
+                p::program_takes_no_messages_more(&self.fonsos, ms),
             )),
         )
     }
@@ -135,15 +135,6 @@ pub struct WorkStuck {
     pub stuck: u64,
 }
 
-pub(super) fn stall_duration(ms: u64) -> String {
-    let minutes = ms / 60_000;
-    match minutes {
-        0..=1 => "a minute".into(),
-        2..=119 => format!("{minutes} minutes"),
-        _ => format!("{} hours", minutes / 60),
-    }
-}
-
 impl OwnNotice for WorkStuck {
     fn content(&self) -> UserNoticeContent {
         let (kind, what) = match self.kind {
@@ -153,9 +144,10 @@ impl OwnNotice for WorkStuck {
             WorkKind::Other => ("other", "Some work"),
         };
         let name = self.fonso.name();
-        let stuck = stall_duration(self.stuck);
+        let ms = whole_minutes(self.stuck);
+        let stuck = forms::span(ms);
         content("attention", Line::new(format!("{what} of {name} is stuck."), p::work_stuck(&self.fonso, kind)),
-            Some(Line::new(format!("It made no progress for {stuck}, and {name} didn’t fix it after two alerts. Ask {name} about it."), p::work_stuck_more(&self.fonso, self.stuck))))
+            Some(Line::new(format!("It made no progress for {stuck}, and {name} didn’t fix it after two alerts. Ask {name} about it."), p::work_stuck_more(&self.fonso, ms))))
     }
 }
 
@@ -175,12 +167,12 @@ pub struct RoomWait {
 
 impl RoomWait {
     fn english(&self) -> (String, String, String) {
-        let since = local_time(self.since as i64, self.now);
-        let next = local_time(self.next as i64, self.now);
+        let since = moment(self.since, self.now);
+        let next = moment(self.next, self.now);
         let tasks = if self.count == 1 {
             "One task has".into()
         } else {
-            format!("{} tasks have", self.count)
+            format!("{} tasks have", forms::count(self.count))
         };
         (tasks, since, next)
     }
@@ -201,13 +193,6 @@ impl OwnNotice for WorkWaitsForAnyRoom {
         content("attention", Line::new("Work waits for room on a model.", p::work_waits_for_any_room()),
             Some(Line::new(format!("{tasks} waited since {since}, because every model that this work may use is used up or busy. The next try is at {next}, and the work goes on by itself."), p::work_waits_for_any_room_more(self.0.count, self.0.since, self.0.next))))
     }
-}
-
-pub const CENT: u64 = 10_000_000;
-
-pub fn dollars(nanos: u64) -> String {
-    let cents = nanos / CENT;
-    format!("${}.{:02}", cents / 100, cents % 100)
 }
 
 #[derive(Clone, Copy)]
@@ -277,16 +262,9 @@ pub struct SpendLimitFacts {
     pub limit: Money,
     pub used: Money,
     pub resets: u64,
+    pub now: i64,
     pub period: LimitPeriod,
     pub covers: LimitCovers,
-}
-
-pub fn spend_reset_time(at: u64) -> String {
-    i64::try_from(at)
-        .ok()
-        .and_then(chrono::DateTime::from_timestamp_millis)
-        .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_else(|| "the end of the period".into())
 }
 
 pub struct SpendLimitUsedUp(pub SpendLimitFacts);
@@ -298,9 +276,9 @@ impl OwnNotice for SpendLimitUsedUp {
         let (period, how_often) = f.period.parts();
         let (covers, name, scope) = f.covers.parts();
         let (limit, used, resets) = (
-            dollars(f.limit.nanos),
-            dollars(f.used.nanos),
-            spend_reset_time(f.resets),
+            forms::money(f.limit),
+            forms::money(f.used),
+            moment(f.resets, f.now),
         );
         content("attention", Line::new(format!("Your spend limit of {limit} {how_often} is used up."), p::spend_limit_used_up(f.limit, period)),
             Some(Line::new(format!("{scope} {used} is used or held for running work. Paid work is refused until {resets}, or until you raise the limit."), p::spend_limit_used_up_more(f.used, f.resets, covers, name.as_deref()))))
@@ -317,11 +295,11 @@ impl OwnNotice for SpendLimitTooLittleLeft {
             currency: f.limit.currency,
         };
         let (limit, used, resets) = (
-            dollars(f.limit.nanos),
-            dollars(f.used.nanos),
-            spend_reset_time(f.resets),
+            forms::money(f.limit),
+            forms::money(f.used),
+            moment(f.resets, f.now),
         );
         content("attention", Line::new(format!("The next step can cost more than your spend limit of {limit} {how_often} has left."), p::spend_limit_too_little_left(f.limit, period)),
-            Some(Line::new(format!("{scope} {} is left, and {used} is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at {resets}.", dollars(left.nanos)), p::spend_limit_too_little_left_more(left, f.used, f.resets, covers, name.as_deref()))))
+            Some(Line::new(format!("{scope} {} is left, and {used} is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at {resets}.", forms::money(left)), p::spend_limit_too_little_left_more(left, f.used, f.resets, covers, name.as_deref()))))
     }
 }

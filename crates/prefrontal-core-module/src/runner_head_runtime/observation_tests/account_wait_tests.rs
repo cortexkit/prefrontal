@@ -89,7 +89,10 @@ async fn thalamus_chatgpt_usage_limit_head_waits_instead_of_counting_a_failure()
             let wakes = pending(&store, &binding);
             if billing {
                 assert!(wakes.is_empty());
-                assert!(notice.unwrap().body.unwrap().contains("billing_exhausted"));
+                assert!(notice
+                    .unwrap()
+                    .title
+                    .ends_with("its last 3 turns ended with an error."));
             } else {
                 assert!(
                     notice.is_none(),
@@ -569,9 +572,11 @@ async fn late_account_wait_code_takes_the_run_back_out_of_the_turn_failure_alert
             "last_run_error":{"class":"transient","retry_after_secs":600},
         }));
         subscription.reconcile_activity().await.unwrap();
-        assert!(notice()
-            .and_then(|row| row.body)
-            .is_some_and(|body| body.contains("unknown: unknown")));
+        assert!(notice().is_some_and(|row| row.resolved_at.is_none()
+            && row.title.ends_with(&format!(
+                "its last {} turns ended with an error.",
+                prior + 1
+            ))));
         result(&port, "limited", "account_limit_exhausted", Some(600.0));
         boundary(&subscription, "run_finished", "limited", 2 * prior + 1).await;
         let items = pending(&store, &binding);
@@ -598,19 +603,22 @@ async fn late_account_wait_code_takes_the_run_back_out_of_the_turn_failure_alert
             boundary(&subscription, "run_finished", "failed-after", 2 * prior + 3).await;
             let row = notice().unwrap();
             assert!(row.resolved_at.is_none());
-            let body = row.body.unwrap();
-            assert!(body.starts_with("3 turns in a row"), "{body}");
-            assert!(body.contains("permanent_provider_error"), "{body}");
+            assert!(
+                row.title.ends_with("its last 3 turns ended with an error."),
+                "{}",
+                row.title
+            );
         } else {
             // Three real failures remain, so the alert stays open with the
             // last real error instead of the account wait's missing code.
             assert!(row.resolved_at.is_none());
-            let body = row.body.unwrap();
-            assert!(body.starts_with("3 turns in a row"), "{body}");
             assert!(
-                body.contains("permanent_provider_error: account unavailable"),
-                "{body}"
+                row.title.ends_with("its last 3 turns ended with an error."),
+                "{}",
+                row.title
             );
+            let body = row.body.unwrap();
+            assert!(body.ends_with("\n\naccount unavailable"), "{body}");
         }
     }
 }

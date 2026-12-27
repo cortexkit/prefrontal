@@ -187,12 +187,13 @@ pub(crate) fn decode_start_send(
 /// Whether a start refused with `error` may pass when the same request is sent
 /// again. None of these refusals wrote anything. The runners also ask for a
 /// repeat after `host_unavailable`, although the contract doesn't repeat it by
-/// itself.
+/// itself. A program that the person switched off is on again when they want it.
 fn refused_for_now(error: &subc_protocol::ErrorBody) -> bool {
     let detail = error.detail.as_ref();
     errors::is_retryable_with_detail(&error.code, detail)
         || refusal_rule::retryable_refusal_code(&error.code)
         || error.code == errors::HOST_UNAVAILABLE
+        || refusal_rule::switched_off(error)
         || detail.is_some_and(|detail| {
             detail["retry_after_ms"].is_number()
                 || detail["class"] == errors::TRANSIENT

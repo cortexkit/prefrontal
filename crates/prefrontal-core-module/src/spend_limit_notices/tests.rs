@@ -229,6 +229,8 @@ async fn spend_limit_notice_skips_a_head_held_elsewhere_and_namespaces_owner_rep
 
 #[tokio::test]
 async fn spend_limit_notice_real_handler_samples() {
+    // The notice names moments in the computer's time zone.
+    std::env::set_var("TZ", "UTC");
     let f = Fixture::new();
     f.feed()
         .drain(

@@ -95,30 +95,19 @@ fn english(
                     }) => name.as_str().into(),
                     Some(Value::Names { names, total }) => {
                         let fonsos = Names::new(names, *total as usize);
-                        let (and_last, more_noun) = match phrase.code.as_str() {
-                            "chat_module_gone_needed_more" => (true, " Fonsos"),
-                            "fonsos_without_chat" => (true, ""),
-                            _ => (false, ""),
-                        };
-                        names_english(&fonsos, and_last, more_noun).into()
+                        forms::names(&fonsos).into()
                     }
-                    Some(Value::Money { nanos, .. }) => dollars(*nanos).into(),
+                    Some(Value::Money { nanos, .. }) => forms::money(Money {
+                        nanos: *nanos,
+                        currency: "USD",
+                    })
+                    .into(),
                     Some(Value::Integer(number)) => match spec.value_type.as_str() {
-                        "count" => FluentValue::from(*number),
-                        "time" => match phrase.code.as_str() {
-                            "fonso_turns_fail_more" => fonsos::turn_time(*number),
-                            "spend_limit_used_up_more" | "spend_limit_too_little_left_more" => {
-                                spend_reset_time(*number)
-                            }
-                            _ => crate::local_time::local_time(*number as i64, NOW),
-                        }
-                        .into(),
-                        "duration" => match phrase.code.as_str() {
-                            "fonso_waits_for_answer" => fonsos::decision_duration(*number),
-                            "work_stuck_more" => system::stall_duration(*number),
-                            _ => format!("{} minutes", *number / 60_000),
-                        }
-                        .into(),
+                        // Select on the number, but write it as our text does.
+                        "count" if *number < 1_000 => FluentValue::from(*number),
+                        "count" => forms::count(*number).into(),
+                        "time" => moment(*number, NOW).into(),
+                        "duration" => forms::span(*number).into(),
                         kind => panic!("unexpected integer type {kind}"),
                     },
                     other => panic!("unexpected value in {}: {other:?}", phrase.code),
@@ -228,6 +217,7 @@ fn cases() -> Vec<UserNoticeContent> {
                 fonso: fonso(),
                 count,
                 since: SINCE,
+                now: NOW,
                 reason,
             }
             .content(),

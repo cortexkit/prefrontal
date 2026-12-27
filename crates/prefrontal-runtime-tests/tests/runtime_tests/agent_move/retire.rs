@@ -256,6 +256,45 @@ async fn retirement_completion_matches_only_the_receipt_it_cleaned() {
     assert!(rt.store.retired_agents_for_cleanup().unwrap().is_empty());
 }
 
+/// The files in a Fonso's private folder are the person's: a retirement deletes none, and
+/// says once where they are.
+#[tokio::test]
+async fn the_person_hears_of_the_files_that_a_retired_fonso_leaves_behind() {
+    for (files, told) in [(false, 0), (true, 1)] {
+        let rt = setup();
+        let folder = rt
+            .store
+            .module_data_dir()
+            .unwrap()
+            .unwrap()
+            .join("agents")
+            .join(OWNER)
+            .join("workspace");
+        std::fs::create_dir_all(&folder).unwrap();
+        if files {
+            std::fs::write(folder.join("list.md"), "milk").unwrap();
+        }
+        let drivers = crate::harness_move_clients::registry(&rt);
+        apply_terminal(&rt, false).await;
+        for _ in 0..2 {
+            assert!(rt.sweep_retired_agents(&drivers).await.unwrap().is_empty());
+        }
+        assert_eq!(
+            read::<i64>(
+                &rt,
+                &format!(
+                    "SELECT COUNT(*) FROM user_notice WHERE key='left-files:{OWNER}'
+                     AND title='{OWNER}’s own files are still on this computer.'
+                     AND instr(body,'{}')>0",
+                    folder.display()
+                )
+            ),
+            told
+        );
+        assert_eq!(folder.join("list.md").exists(), files);
+    }
+}
+
 #[tokio::test]
 async fn retirement_takes_the_phone_alerts_of_its_questions_away() {
     let rig = rig("retired-ask-alerts", &[("phone-a", "iPhone")]).await;

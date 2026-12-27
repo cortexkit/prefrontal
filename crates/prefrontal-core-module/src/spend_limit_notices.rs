@@ -164,11 +164,10 @@ impl Feed<'_> {
             return Ok(None);
         }
         let key = blake3::hash(json!([self.owner, row.cursor]).to_string().as_bytes()).to_hex();
-        use prefrontal_core_store::user_notice::own::spend_reset_time;
-        let resets = spend_reset_time(row.limit.resets_at_ms);
+        let resets = words::reset_time(row.limit.resets_at_ms);
         let owner_name = self.owner_name(&row.limit)?;
         let words = words::words(&row.limit, owner_name.as_deref(), &resets);
-        let notice = words::person_notice(&row.limit, owner_name.as_deref());
+        let notice = words::person_notice(&row.limit, owner_name.as_deref(), now);
         let head = match row.decision {
             Decision::Refuse => words.refused,
             Decision::Pending => words.pending,

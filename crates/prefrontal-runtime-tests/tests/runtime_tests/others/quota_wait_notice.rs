@@ -31,7 +31,7 @@ fn fixture(label: &str) -> (ScratchDir, Arc<AlfonsoCoreStore>, Connection) {
 fn tried_again(next: i64, now: i64) -> String {
     format!(
         "The next try is at {}, and the work goes on by itself.",
-        prefrontal_core_store::local_time::local_time(next, now)
+        prefrontal_core_store::local_time::dated_time(next, now)
     )
 }
 
