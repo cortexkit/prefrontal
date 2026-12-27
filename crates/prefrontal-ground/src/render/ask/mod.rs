@@ -192,7 +192,7 @@ fn describe_silence_policy(request: &Map<String, Value>, now_ms: i64) -> String 
                 .filter(|wait_until| *wait_until != 0)
                 .map(|wait_until| {
                     let minutes = (((wait_until - now_ms) as f64 / 60_000.0).round() as i64).max(1);
-                    format!(" in ~{minutes} min")
+                    format!(" in ~{minutes} min (later while they're at the computer)")
                 })
                 .unwrap_or_default();
             format!(

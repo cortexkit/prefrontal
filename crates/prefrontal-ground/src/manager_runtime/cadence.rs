@@ -176,7 +176,11 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
             match crate::worker_liveness::worker_liveness_service_watch::quiet_hours_in(&view)
                 .and_then(|q| quiet_hours_contains_now(now, q.as_ref()))
             {
-                Ok(true) => continue,
+                Ok(true) => {
+                    for (ask, _) in &asks {
+                        crate::log_throttle::throttled!(info, "ask.default_waits.quiet_hours", ask.request_id; ask = %ask.request_id, "A question's time is over; its default waits for the end of the quiet hours");
+                    }
+                }
                 Ok(false) => ready.extend(asks),
                 Err(e) => {
                     eprintln!("[ask] quiet-hours config read failed for {directory}: {e}");
@@ -188,7 +192,14 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
             return;
         }
         if let Some(hold_ms) = self.elapsed_ask_hold_ms(now).await {
-            ready.retain(|(ask, _)| is_veto_window_elapsed(ask, now.saturating_sub(hold_ms)));
+            ready.retain(|(ask, _)| {
+                let goes_ahead = is_veto_window_elapsed(ask, now.saturating_sub(hold_ms));
+                if !goes_ahead {
+                    let at_most_minutes = (hold_ms != i64::MAX).then_some(hold_ms / 60_000);
+                    crate::log_throttle::throttled!(info, "ask.default_waits.person_there", ask.request_id; ask = %ask.request_id, ?at_most_minutes, "A question's time is over; its default waits because somebody may be at the computer to answer it");
+                }
+                goes_ahead
+            });
         }
 
         for (ask, revision) in ready {
