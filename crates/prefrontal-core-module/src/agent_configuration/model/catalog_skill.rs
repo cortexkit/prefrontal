@@ -30,6 +30,7 @@ pub(in crate::agent_configuration) fn is_catalog(id: &str) -> bool {
 /// A catalog skill served by the published projection on this computer.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(in crate::agent_configuration) struct ServedSkill {
+    /// The package's name for people. Without one the package name is shown.
     pub title: Option<String>,
     /// The package's one sentence for people, empty when it isn't known.
     pub summary: String,
@@ -73,14 +74,8 @@ impl CatalogSkills {
         self.served.insert(name.into(), ServedSkill::default());
     }
 
-    /// Reads the served catalog skills from the published projection. `name` is the skill's own
-    /// name, for a package without a title; the writer's recheck passes one that returns `None`
-    /// because it may not read the blob cache.
-    pub fn from_installed(
-        installed: &InstalledPackages,
-        lists: &PersonaLists,
-        name: impl Fn(&CatalogPin) -> Option<String>,
-    ) -> Self {
+    /// Reads the served catalog skills from the published projection.
+    pub fn from_installed(installed: &InstalledPackages, lists: &PersonaLists) -> Self {
         let mut skills = Self::default();
         skills.packages = skills::packages(installed, lists);
         skills.replaced = installed
@@ -100,8 +95,7 @@ impl CatalogSkills {
             skills.served.insert(
                 pin.name.clone(),
                 ServedSkill {
-                    title: (installed.skill_title(&pin.name).map(str::to_owned))
-                        .or_else(|| name(pin)),
+                    title: installed.skill_title(&pin.name).map(str::to_owned),
                     summary: installed
                         .skill_description(&pin.name)
                         .unwrap_or_default()

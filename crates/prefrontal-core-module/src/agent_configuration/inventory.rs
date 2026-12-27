@@ -248,7 +248,7 @@ impl ManagerRuntime {
     ) -> Result<Inventory, ErrorBody> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(mut inventory) = super::test_support::inventory(lists) {
-            inventory.catalog = self.catalog_skills(installed, lists);
+            inventory.catalog = CatalogSkills::from_installed(installed, lists);
             inventory.catalog_flow_provider = Some(State::NeedsSetup);
             self.read_catalog_flow_inventory(&mut inventory, agent)?;
             inventory.add_native_head_groups(lists);
@@ -362,7 +362,7 @@ impl ManagerRuntime {
             skills: prefrontal_base::knowhow::installed_titles(root)
                 .map(|(id, title)| (id, Some(title)))
                 .collect(),
-            catalog: self.catalog_skills(installed, lists),
+            catalog: CatalogSkills::from_installed(installed, lists),
             ..Inventory::default()
         };
         // The retiring core relay and older Plexus plans recorded only the
@@ -747,25 +747,6 @@ impl ManagerRuntime {
             );
         }
         Ok(())
-    }
-
-    /// The served catalog skills with their packages' titles. A package without one is shown
-    /// under the skill's own name, from its verified bytes in the blob cache, and under the
-    /// package name when they can't be read.
-    pub(super) fn catalog_skills(
-        &self,
-        installed: &InstalledPackages,
-        lists: &PersonaLists,
-    ) -> CatalogSkills {
-        let cache =
-            prefrontal_base::catalog_blob::BlobCache::for_database(&self.core_ctx.sqlite_path);
-        CatalogSkills::from_installed(installed, lists, |pin| {
-            let manifest = cache.read(&pin.manifest_sha256).ok().flatten()?;
-            let archive = cache.read(&pin.archive_sha256).ok().flatten()?;
-            prefrontal_base::catalog_skill::validate_skill(pin, &manifest, &archive)
-                .ok()
-                .map(|skill| skill.name)
-        })
     }
 }
 

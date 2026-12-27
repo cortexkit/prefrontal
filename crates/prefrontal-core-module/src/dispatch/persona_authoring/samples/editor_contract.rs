@@ -58,6 +58,10 @@ fn preview_params(mut request: Value) -> Value {
 }
 
 fn skill_pin(root: &std::path::Path, name: &str) -> Value {
+    titled_skill_pin(root, name, None)
+}
+
+fn titled_skill_pin(root: &std::path::Path, name: &str, title: Option<&str>) -> Value {
     let text =
         b"---\nname: editor-contract\ndescription: Editor contract fixture\n---\n\nTake notes.\n";
     let mut manifest = json!({
@@ -67,8 +71,8 @@ fn skill_pin(root: &std::path::Path, name: &str) -> Value {
         "files":[{"path":"SKILL.md","bytes":text.len(),"sha256":prefrontal_base::catalog_blob::digest(text)}],
         "body":{"entry":"SKILL.md","audience":"developer","scripts":[]}
     });
-    if name == SKILL_PINNED {
-        manifest["title"] = json!("Pinned notes");
+    if let Some(title) = title {
+        manifest["title"] = json!(title);
     }
     package_pin_from_bytes(root, &serde_json::to_vec(&manifest).unwrap(), text, false)
 }
@@ -139,20 +143,27 @@ async fn a_new_persona_is_offered_each_installed_flow_and_skill_with_its_version
         expected.sort_by_key(|(name, _)| *name);
         assert_eq!(offered, expected, "{field}");
     }
-    // A package without a title is shown under its skill's own name.
-    for (id, title) in [
-        (SKILL_PINNED, "Pinned notes"),
-        (SKILL_SEARCH, "editor-contract"),
-    ] {
-        let row = reply["result"]["other"]["skills"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["id"] == id)
-            .unwrap();
-        assert_eq!(row["title"], title);
+    for row in reply["result"]["other"]["skills"].as_array().unwrap() {
+        assert_eq!(row["title"], row["id"], "a package without a title");
         assert_eq!(row["summary"], "Editor contract skill fixture");
     }
+}
+
+#[tokio::test]
+async fn a_skill_is_offered_under_its_packages_title() {
+    let (handler, root) = crate::bind_identity_tests::initialized_handler_at();
+    let state = handler.state().unwrap();
+    let pin = titled_skill_pin(&root, SKILL_SEARCH, Some("Notes"));
+    catalog_fixture(&state.manager, &root)
+        .publish(3, &[pin])
+        .await;
+    let (mut capture, _) = capture_routes(&handler).await;
+    let reply = capture
+        .try_call("agent.configuration", json!({"newPersona":true}))
+        .await;
+    let offered = &reply["result"]["other"]["skills"];
+    assert_eq!(offered[0]["id"], SKILL_SEARCH, "{reply}");
+    assert_eq!(offered[0]["title"], "Notes");
 }
 
 #[tokio::test]

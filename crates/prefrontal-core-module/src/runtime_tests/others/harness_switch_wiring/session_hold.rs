@@ -283,6 +283,8 @@ async fn session_hold_arrival_is_unknown_and_person_wrote_and_deadline_wake() {
 
 #[tokio::test]
 async fn session_hold_runner_return_and_newer_revision_reconcile_latest_claim() {
+    // The highest revision that the contract allows, and it may only lift a hold.
+    const HIGHEST: u64 = (1 << 53) - 1;
     let rig = enabled_rig().await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
@@ -295,10 +297,10 @@ async fn session_hold_runner_return_and_newer_revision_reconcile_latest_claim() 
         .unwrap();
     dnd(&rig, "dnd.clear", MoveHoldOwner::Person, None).await;
     assert_eq!(runner.lock().unwrap().requests.len(), 1);
-    runner.lock().unwrap().hold = Some(SessionHoldState::new(false, u64::MAX - 2));
+    runner.lock().unwrap().hold = Some(SessionHoldState::new(false, HIGHEST - 2));
     dnd(&rig, "dnd.set", MoveHoldOwner::Person, None).await;
     assert!(on(&runner));
-    assert_eq!(runner.lock().unwrap().requests[2].rev, u64::MAX - 1);
+    assert_eq!(runner.lock().unwrap().requests[2].rev, HIGHEST - 1);
     dnd(&rig, "dnd.clear", MoveHoldOwner::Person, None).await;
     assert!(!on(&runner));
 

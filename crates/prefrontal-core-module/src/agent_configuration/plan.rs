@@ -938,7 +938,7 @@ impl ManagerRuntime {
             skills: prefrontal_base::knowhow::installed_titles(Some(root))
                 .map(|(id, title)| (id, Some(title)))
                 .collect(),
-            catalog: self.catalog_skills(&input.installed, lists),
+            catalog: super::model::CatalogSkills::from_installed(&input.installed, lists),
             without_tools: input
                 .mandatory_capabilities()
                 .map(|tag| {
