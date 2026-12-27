@@ -57,7 +57,8 @@ fn a_refused_slice_and_its_dependents_stay_closed_after_a_restart() {
     assert_eq!(failure.attempt_ordinal, 1);
 
     let closed = |store: &AlfonsoCoreStore| {
-        let ready = store.list_ready_for_campaign(campaign, 4).unwrap();
+        let slices = format!("wi:{campaign}:4:s");
+        let ready = store.list_ready_spec_slices(campaign, 4, &slices).unwrap();
         assert!(ready.is_empty(), "{ready:?}");
         assert_eq!(
             store.get_item(&first.id).unwrap().unwrap().status,
