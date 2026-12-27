@@ -16,5 +16,11 @@
     "category": "execution-id",
     "sha256": "a8588a146e530ad9af3d462461f80a73319f6d5312d4d99893698c16f614beff",
     "reason": "Automations' recording from its own tests; the agent id is invented there, not a live one."
+  },
+  {
+    "path": "test-vectors/basal-template-instance-ongoing-v1/lifecycle.json",
+    "category": "execution-id",
+    "sha256": "34b963ebe13b1ae0b7d00548ed7492d89c748342a1a7fc121b697bfae6e49236",
+    "reason": "Automations' recording from its own tests; the agent id is invented there, not a live one."
   }
 ]

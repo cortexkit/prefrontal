@@ -277,6 +277,53 @@ fn template_event_and_snapshot_shapes_match_basal_captures() {
     assert!(body_record(&v["events"][2]).params.is_some());
 }
 
+/// Automations' recording of a dated copy and of one that goes on until somebody ends it.
+#[tokio::test]
+async fn a_copy_without_an_end_lives_until_it_is_ended() {
+    let recording: Value = serde_json::from_str(include_str!(
+        "../../../../test-vectors/basal-template-instance-ongoing-v1/lifecycle.json"
+    ))
+    .unwrap();
+    let events = recording["events"].as_array().unwrap();
+    let ongoing = body_record(&events[1]).flow_id;
+    let row = |store: &AlfonsoCoreStore, id: &str| store.flow_template_instance(id).unwrap();
+
+    let (_dir, store) = fixture();
+    let mut states = Vec::new();
+    for event in events {
+        let expected = body_record(event);
+        let fetcher = event_fetcher(Ok(reply_value(event)));
+        assert_eq!(
+            consume_notice(&store, &fetcher, &notice(event), 1, 1_777_593_600_000).await,
+            NoticeOutcome::Applied
+        );
+        assert_eq!(
+            serde_json::to_string(&fetcher.calls.lock().unwrap()[0].1).unwrap(),
+            event["events_get_request"].as_str().unwrap()
+        );
+        let stored = row(&store, &expected.flow_id).unwrap();
+        assert_eq!(stored.record, expected);
+        assert_eq!(
+            stored.record.expires_at.is_none(),
+            stored.record.flow_id == ongoing
+        );
+        states.push(stored.state);
+    }
+    assert_eq!(states, ["live", "live", "live", "expired", "live", "ended"]);
+
+    let (_dir, store) = fixture();
+    let live = serde_json::from_str(recording["live"]["reply"].as_str().unwrap()).unwrap();
+    finish_reconciliation(&store, Ok(live), Vec::new(), 1_777_593_600_000).unwrap();
+    // Long after the dated copy's end, the ongoing one is still there.
+    store.flow_template_expire(1_877_593_660_000).unwrap();
+    let copy = row(&store, &ongoing).unwrap();
+    assert_eq!(
+        (copy.state.as_str(), copy.record.expires_at),
+        ("live", None)
+    );
+    assert_eq!(copy.record.params, Some(json!({"note": "ongoing"})));
+}
+
 #[tokio::test]
 async fn template_stale_seq_notice_is_dropped_without_fetch() {
     let (_dir, store) = fixture();
