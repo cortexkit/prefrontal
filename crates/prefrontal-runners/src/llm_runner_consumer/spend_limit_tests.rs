@@ -83,3 +83,66 @@ fn spend_limit_samples_keep_the_runner_paused_with_or_without_a_card() {
         }
     }
 }
+
+/// The Spending Tracker may say more about a limit than we know, and the runners pass that on.
+#[test]
+fn unknown_members_of_a_spending_pause_or_of_an_error_change_nothing() {
+    let more = |value: &mut Value| {
+        value["causes"] = json!([{"code": "example_cause", "group": "limit"}]);
+        value["not_known_yet"] = json!({"nested": [1, null]});
+    };
+    let published: Value = serde_json::from_str(
+        cortexkit_role_llm_runner::vectors::file("spend-limit-pause.json").unwrap(),
+    )
+    .unwrap();
+    let mut longer = published.clone();
+    for member in ["status", "result", "event"] {
+        more(&mut longer[member]["spend_limit"]);
+        more(&mut longer[member]["spend_limit"]["limit"]);
+    }
+    let read = |sample: &Value| {
+        let status = decode_run_status_reply_for_test(sample["status"].clone());
+        assert!(status.is_spend_limit_pause());
+        let result: LlmRunnerRunResult = serde_json::from_value(sample["result"].clone()).unwrap();
+        let frame = json!({"kind": "control", "event": sample["event"]});
+        let event =
+            parse_subscription_event("broca:sample", frame.to_string().as_bytes(), false).unwrap();
+        json!([
+            status.spend_limit,
+            result.spend_limit,
+            event.run_outcome.unwrap().spend_limit
+        ])
+    };
+    assert_eq!(read(&longer), read(&published));
+
+    let head: Value = serde_json::from_slice(include_bytes!(
+        "../../../../test-vectors/thalamus-spend-pause-readers-v1/session-head.json"
+    ))
+    .unwrap();
+    let mut longer = head.clone();
+    more(&mut longer["last_run_spend_limit"]);
+    more(&mut longer["last_run_spend_limit"]["limit"]);
+    let read = |head: Value| {
+        let head: cortexkit_role_llm_runner::read::HeadMeta =
+            serde_json::from_value(decode_head_reply(head).unwrap()).unwrap();
+        json!(head)["last_run_state"].clone()
+    };
+    assert_eq!(read(longer), read(head));
+
+    let ended = |error: Value| {
+        let status = decode_run_status_reply_for_test(json!({"state": "error", "error": error}));
+        let result: LlmRunnerRunResult =
+            serde_json::from_value(json!({"state": "error", "error": error})).unwrap();
+        (
+            map_status_snapshot(&status, false),
+            result.state,
+            result.final_message,
+        )
+    };
+    let error = json!({"class": "permanent", "provider_code": "account_selection_final",
+        "cause": "spending_placement_changed", "message": "example"});
+    let mut longer = error.clone();
+    more(&mut longer);
+    longer["detail"] = json!({"causes": [{"code": "example_cause", "group": "limit"}]});
+    assert_eq!(ended(longer), ended(error));
+}
