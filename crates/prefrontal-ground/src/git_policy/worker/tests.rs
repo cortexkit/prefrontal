@@ -112,7 +112,10 @@ fn check_seal_and_marker_changes_without_probing_non_workers() {
     assert!(lookup(checkout).unwrap().is_none());
 
     // An on-disk change outside the seal writers must refresh the name index too.
+    let seals = path.parent().unwrap();
+    let before = directory_mtime(seals);
     fs::write(&path, bytes).unwrap();
+    change_directory_mtime(seals, before);
     assert_eq!(lookup(checkout).unwrap().unwrap().checkout(), checkout);
     fs::remove_file(&path).unwrap();
     assert!(lookup(checkout).unwrap().is_none());

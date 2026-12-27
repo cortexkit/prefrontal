@@ -31,6 +31,10 @@ pub(super) fn stop(mut child: ChildTree<Child>) {
 }
 
 pub(super) fn dead_pid() -> u32 {
+    if cfg!(windows) {
+        // Windows can give a freed number to the next program at once. It never gets here.
+        return u32::MAX - 3;
+    }
     let child = live_other_process();
     let pid = child.id();
     stop(child);
