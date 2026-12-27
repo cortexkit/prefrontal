@@ -810,11 +810,11 @@ mod wait_eta_tests {
     #[test]
     fn a_bare_id_names_what_the_item_waits_on() {
         for (given, stored) in [
-            ("ask_cec59389ca6c2814", "ask:ask_cec59389ca6c2814"),
+            ("ask_0123456789abcdef", "ask:ask_0123456789abcdef"),
             ("wi_43c49510", "work:wi_43c49510"),
             ("bg_0e36118d", "work:bg_0e36118d"),
             ("art_1234abcd", "artifact:art_1234abcd"),
-            ("ask:ask_cec59389ca6c2814", "ask:ask_cec59389ca6c2814"),
+            ("ask:ask_0123456789abcdef", "ask:ask_0123456789abcdef"),
             ("external:ask_nobody", "external:ask_nobody"),
             ("it_66e95a48", "it_66e95a48"),
         ] {
@@ -830,10 +830,10 @@ mod wait_eta_tests {
             );
         }
         let lane = json!({"op":"lane","lane":{"title":"Release","status":"Waiting","items":[
-            {"text":"Approved","state":"blocked","wait":{"ref":"ask_cec59389ca6c2814"}}]}});
+            {"text":"Approved","state":"blocked","wait":{"ref":"ask_0123456789abcdef"}}]}});
         let lane = decode_tool_lane(0, &lane).unwrap();
         let wait = lane.items.unwrap().remove(0).wait.flatten().unwrap();
-        assert_eq!(wait.r#ref.as_deref(), Some("ask:ask_cec59389ca6c2814"));
+        assert_eq!(wait.r#ref.as_deref(), Some("ask:ask_0123456789abcdef"));
     }
 
     /// An agent that forgets `op` gets its call done when the fields allow only one

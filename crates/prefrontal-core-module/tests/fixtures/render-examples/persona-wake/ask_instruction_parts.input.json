@@ -8,7 +8,7 @@
     "parts": [
       {
         "type": "text",
-        "text": "<system-reminder>\nBackground task `bg_d6af614a` asks:\n\nReply with `background_prompt(\"bg_d6af614a\", \"<your answer>\")`.\n</system-reminder>"
+        "text": "<system-reminder>\nBackground task `bg_0a1b2c3d` asks:\n\nReply with `background_prompt(\"bg_0a1b2c3d\", \"<your answer>\")`.\n</system-reminder>"
       },
       {
         "type": "file",
