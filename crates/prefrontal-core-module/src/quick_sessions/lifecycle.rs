@@ -110,7 +110,7 @@ impl Service {
         // calls are its own. So it deletes them before the runner deletes the messages.
         let forgotten = retry_delete(id, DeleteStep::ReleaseRunner, || port.forget_views(&row));
         if tokio::time::timeout(VIEWS_LIMIT, forgotten).await.is_err() {
-            tracing::warn!(session_id = %id, "Chat Views gave no answer; the quick session is deleted, and what Chat Views keeps of it stays");
+            tracing::warn!(session_id = %id, "Chat Views gave no answer; the quick session is deleted now, and what Chat Views can still match to it later");
         }
         retry_delete(id, DeleteStep::ReleaseRunner, || port.release_runner(&row)).await;
         self.changed(id, true, || {
@@ -159,6 +159,13 @@ impl Service {
             .map_err(store_error)?;
         retry_delete(id, DeleteStep::ReleaseScope, || port.release_scope()).await;
         own_folder::remove(&self.store, &row)?;
+        // Again, for a deletion that didn't wait for Chat Views. It still finds the records
+        // that name the chat themselves, and `already_gone` is the ordinary answer.
+        let mut pause = Duration::from_secs(30);
+        while port.forget_views(&row).await.is_err() {
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_secs(60 * 60));
+        }
         self.store
             .finish_quick_session_delete(id)
             .map_err(store_error)
@@ -216,8 +223,8 @@ impl Service {
 const REFUSED_ERASURES: &str = "quick_session_refused_erasures/v1";
 const REFUSED_ERASURE_LIMIT_MS: i64 = 7 * 24 * 60 * 60_000;
 
-/// How long a deletion waits for Chat Views, which can be off or missing. The person must not
-/// wait longer, and the messages matter most.
+/// How long the person waits for Chat Views, which can be off. The messages matter most, and
+/// they are deleted then all the same.
 const VIEWS_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Perform one step of a deletion, again and again while it fails. False when the

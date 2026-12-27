@@ -278,7 +278,8 @@ async fn quick_sessions_delete_workspace_only_after_releasing_the_scope() {
             "chats.forget",
             "session.release",
             "chat.erase",
-            "scope.release"
+            "scope.release",
+            "chats.forget"
         ]
     );
 }

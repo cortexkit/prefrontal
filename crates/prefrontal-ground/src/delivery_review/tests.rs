@@ -5040,9 +5040,12 @@ fn work_show_selected_delivery_budgets_the_selected_diff_and_one_tool_copy() {
             .lines()
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
             .collect();
-        assert_eq!(calls.len(), file_count - shown);
-        for (call, path) in calls.iter().zip(&paths[shown..file_count]) {
-            assert_eq!(call["paths"], json!([path]));
+        // One call reads any of the files that are named below it.
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0]["paths"], json!(["<path>"]));
+        let (_, unshown) = partial.split_once("Not shown here.").unwrap();
+        for path in &paths[shown..file_count] {
+            assert!(unshown.contains(&format!("\n  {path}  ")), "{path}");
         }
         assert!(partial.len() <= DELIVERY_REVIEW_BYTE_BUDGET);
     }
@@ -5229,7 +5232,7 @@ fn work_show_full_review_caps_the_group_path_list_with_an_exact_count() {
 #[test]
 fn work_show_full_review_can_defer_path_calls_without_losing_claims_paging() {
     let review = review(
-        (0..49)
+        (0..200)
             .map(|i| {
                 file(
                     &format!("src/unique-{i:02}.rs"),

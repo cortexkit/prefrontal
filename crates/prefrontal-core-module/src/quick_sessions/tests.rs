@@ -1849,6 +1849,7 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
                 "chat.erase",
                 "chat.erase",
                 "scope.release",
+                "chats.forget",
             ][..],
         ),
     ] {
@@ -1916,8 +1917,6 @@ async fn chat_views_forgets_a_quick_session_before_the_runner_deletes_it() {
     for (answers, asked) in [
         (vec![refused(reading["code"].as_str().unwrap()), lost()], 3),
         (vec![Ok(forgotten_answer("03-asked-again"))], 1),
-        // A version of Chat Views without the operation.
-        (vec![refused("unknown_method")], 1),
         // Chat Views doesn't run. Five minutes hold 16 attempts.
         ((0..1_000).map(|_| lost()).collect(), 16),
     ] {
@@ -1942,7 +1941,50 @@ async fn chat_views_forgets_a_quick_session_before_the_runner_deletes_it() {
         let mut request = forgotten_answer("02-deleted.request");
         request["params"]["chats"][0]["session"] = json!(row.session);
         assert_eq!(*fixture.forgotten.lock().unwrap(), request);
+
+        // Chat Views comes back an hour later. It gets what it can still match.
+        fixture
+            .views_answers
+            .lock()
+            .unwrap()
+            .truncate(if asked == 16 { 8 } else { 0 });
+        let again = if asked == 16 { 9 } else { 1 };
+        fixture
+            .erase_samples
+            .lock()
+            .unwrap()
+            .push_back(EraseSample(ERASED));
+        service.cleanup_delete("qs_chat", &fixture).await;
+        assert!(state.store.quick_session("qs_chat").unwrap().is_none());
+        steps.extend(["chat.erase", "scope.release"]);
+        steps.extend(vec!["chats.forget"; again]);
+        assert_eq!(*fixture.cleanup.lock().unwrap(), steps);
     }
+}
+
+#[test]
+fn a_version_of_chat_views_without_the_operation_is_not_asked_to_forget() {
+    let views = |operation: &str| {
+        let surface = json!({"role":"management_surface","operations":[{"name":operation,"kind":"mutate"}],
+            "concurrency":"module_managed","config_schema":{},"identity_scope":[],"observability":[]});
+        let surface = serde_json::from_value(surface).unwrap();
+        vec![subc_control::CatalogEntry::new(
+            "occipital",
+            vec![surface],
+            vec![],
+        )]
+    };
+    let can_forget = |modules| {
+        live::can_forget(&subc_client_rs::CatalogList {
+            generation: 1,
+            modules,
+            subc_ops: vec![],
+        })
+    };
+    assert!(can_forget(views("chats.forget")));
+    assert!(!can_forget(views("session.head")));
+    // It is starting, or was stopped for a moment.
+    assert!(can_forget(vec![]));
 }
 
 /// Magic Context refuses to erase a chat that it doesn't know as a quick session.

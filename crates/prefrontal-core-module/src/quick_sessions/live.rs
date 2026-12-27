@@ -4,7 +4,7 @@ use std::{future::Future, path::Path, pin::Pin};
 use cortexkit_role_llm_runner::session_retention::ReleaseState;
 use prefrontal_base::{
     agent_hire::head_choices,
-    catalog_follower::shared_daemon_catalog_consumer,
+    catalog_follower::{contains_management_operation, shared_daemon_catalog_consumer},
     fetch_plan::{
         admission,
         preflight::{
@@ -25,7 +25,7 @@ use prefrontal_base::{
 };
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
 use rand_core::{OsRng, RngCore};
-use subc_client_rs::{CallError, CallOptions};
+use subc_client_rs::{CallError, CallOptions, CatalogList};
 use subc_protocol::{BindIdentity, RouteTarget};
 
 pub(in crate::app_operation) struct QuickRuntime<'a>(
@@ -542,8 +542,18 @@ impl SessionPort for QuickRuntime<'_> {
     }
 
     async fn forget_views(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        let catalog =
+            shared_daemon_catalog_consumer(self.0.connection_file(), &self.0.catalog_consumer())
+                .await
+                .map_err(|_| refusal("host_unavailable"))?
+                .catalog_list()
+                .await
+                .map_err(|_| refusal("host_unavailable"))?;
+        if !can_forget(&catalog) {
+            return Ok(());
+        }
         read_forgotten(
-            self.call(row, "occipital", forget_request(row), false, false)
+            self.call(row, CHAT_VIEWS, forget_request(row), false, false)
                 .await,
         )
     }
@@ -638,18 +648,29 @@ pub(super) fn read_change(
     Err(ChangeError::Refused(refusal(code)))
 }
 
+const CHAT_VIEWS: &str = "occipital";
+const FORGET: &str = "chats.forget";
+
+/// False for a version of Chat Views that can't delete what it keeps. One that isn't
+/// registered right now can be starting, so it has to be asked.
+pub(super) fn can_forget(catalog: &CatalogList) -> bool {
+    let registered = catalog
+        .modules
+        .iter()
+        .any(|entry| entry.module_id == CHAT_VIEWS && !entry.roles.is_empty());
+    !registered || contains_management_operation(catalog, CHAT_VIEWS, FORGET)
+}
+
 pub(super) fn forget_request(row: &StoredSession) -> Value {
-    json!({"method":"chats.forget","params":{"chats":[
+    json!({"method":FORGET,"params":{"chats":[
         {"runner":row.runner,"harness":row.harness,"session":row.session}
     ]}})
 }
 
-/// Whether Chat Views keeps nothing of the chat any more. A version without the operation
-/// can't delete it, and asking again wouldn't change that.
+/// Whether Chat Views keeps nothing of the chat any more.
 pub(super) fn read_forgotten(answer: Result<Value, CallError>) -> Result<(), ErrorBody> {
     let answer = match answer {
         Ok(answer) => answer,
-        Err(CallError::Module(error)) if error.code == "unknown_method" => return Ok(()),
         Err(CallError::Module(error)) => return Err(error),
         Err(_) => return Err(refusal("host_unavailable")),
     };
