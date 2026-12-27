@@ -11898,8 +11898,8 @@ fn hydrate_directory_excludes_allow_repository_cortexkit_negations() {
 }
 
 #[test]
-fn hydrate_resume_sixty_thousand_legacy_copies_keeps_authored_files_visible() {
-    let (root, mut wt, mut config) = selective_hydration_fixture("hydrate-60k-legacy");
+fn hydrate_resume_many_legacy_copies_keeps_authored_files_visible() {
+    let (root, mut wt, mut config) = selective_hydration_fixture("hydrate-many-legacy");
     config.hydrate_copy = vec![PARTIALLY_TRACKED_HYDRATE_DIR.into()];
     let mut manifest = HydrationManifest {
         version: HYDRATION_MANIFEST_VERSION,
@@ -11909,14 +11909,19 @@ fn hydrate_resume_sixty_thousand_legacy_copies_keeps_authored_files_visible() {
     // Reproduce old full-copy provenance without asking the new selective
     // hydrator to copy working state which it intentionally no longer seeds.
     let fingerprint = format!("file:{}", hex_digest(&sha256(b"hydrated context")));
-    for index in 0..60_000 {
+    // One exclude line per file would come to 1.5 times the size limit. More
+    // files only make this test slow where creating a file is, as on Windows.
+    let mut one_line_per_file = 0;
+    for index in 0..20_000 {
         let relative = format!(
             ".cortexkit/prefrontal/probes/group-{:04}/{index:05}-context-material-file-copy.txt",
             index / 100
         );
         write_hydration_input(&wt.path, &relative, "hydrated context");
+        one_line_per_file += relative.len() + "\n/".len();
         manifest.files.insert(relative, fingerprint.clone());
     }
+    assert!(one_line_per_file > push_protection::HYDRATION_EXCLUDE_MAX_BYTES);
     let authored = [
         ".cortexkit/prefrontal/probes/group-0000/worker-authored.md",
         ".cortexkit/prefrontal/drafts/worker-plan.md",
@@ -11938,9 +11943,9 @@ fn hydrate_resume_sixty_thousand_legacy_copies_keeps_authored_files_visible() {
     // A small exclude alone is insufficient: the size fallback could hide
     // the authored sibling instead of collapsing pristine groups.
     assert!(
-            resumed.fallback_ignored_directories.is_empty(),
-            "uncollapsed 60k copies exceed the 1048576-byte cap and force fallback hiding authored files"
-        );
+        resumed.fallback_ignored_directories.is_empty(),
+        "uncollapsed copies exceed the 1048576-byte cap and force fallback hiding authored files"
+    );
     assert!(
         excludes.contains("\n/.cortexkit/prefrontal/probes/group-0001/*\n"),
         "the pristine group's directory rule must be present; fallback is not a substitute"
