@@ -156,12 +156,18 @@ impl LlmRunnerStatusSnapshot {
 
     /// The runner's own word for why it waits.
     pub fn runner_wait_reason(&self) -> Option<&str> {
+        if self.is_sleep_wait() {
+            return Some(super::send_wait::AGENT_ASLEEP);
+        }
         self.runner_owned_awaits()
             .and_then(|awaits| awaits.reason.as_deref())
             .or(self.reason.as_deref())
     }
 
     fn runner_wait_without_held_calls_at(&self, now: i64) -> bool {
+        if self.is_sleep_wait() {
+            return true;
+        }
         // A spending-limit reset is not proof of resumption: only the runner can clear this pause.
         if self.is_spend_limit_pause() {
             return true;
@@ -181,6 +187,15 @@ impl LlmRunnerStatusSnapshot {
         self.awaits
             .as_ref()
             .filter(|awaits| awaits.party == "runner")
+    }
+
+    pub fn is_sleep_wait(&self) -> bool {
+        !run_state_has_ended(self.state)
+            && self.state != Some(LlmRunnerLineageRunState::Idle)
+            && self.awaits.as_ref().is_some_and(|wait| {
+                wait.party == "person"
+                    && wait.reason.as_deref() == Some(super::send_wait::AGENT_ASLEEP)
+            })
     }
 
     fn runner_wait_deadline(&self) -> Option<u64> {

@@ -175,7 +175,7 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
             &kept.recorded,
             &mut state,
             &reply,
-            wait.deadline_ms,
+            wait.deadline_ms.unwrap(),
         )
         .unwrap()
         .unwrap();
@@ -189,7 +189,7 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
         second.recorded.send_id,
         format!("{effect}-account-after-run-vault-2")
     );
-    assert_eq!(retry_at, wait.deadline_ms + 2_000);
+    assert_eq!(retry_at, wait.deadline_ms.unwrap() + 2_000);
     state.record_admission_retry(&second, retry_at);
     assert_eq!(state.first_send_runner_wait().unwrap().paused_ms, 603_000);
     task.progress_json = None;

@@ -21,6 +21,7 @@ mod plans;
 mod reactive;
 mod reconcile;
 pub(super) mod schedule;
+mod session_holds;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +52,30 @@ pub fn spawn_watcher(manager: Arc<ManagerRuntime>) -> tokio::task::JoinHandle<()
             watch_subscriptions(&manager),
             watch_remote_providers(&manager),
         );
+    })
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn spawn_session_hold_reconcile_for_test(
+    manager: Arc<ManagerRuntime>,
+    mut catalog: watch::Receiver<Option<CatalogList>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let (snapshots, updates) = watch::channel(None);
+        let publish = async {
+            loop {
+                if let Some(list) = catalog.borrow_and_update().clone() {
+                    catalog::publish(&snapshots, list);
+                }
+                if catalog.changed().await.is_err() {
+                    break;
+                }
+            }
+        };
+        tokio::select! {
+            _ = publish => {},
+            _ = session_holds::watch(&manager, updates) => {},
+        }
     })
 }
 
@@ -99,6 +124,7 @@ async fn watch(manager: &ManagerRuntime) {
         tokio::join!(
             watch_refresh(manager, manager, &dirty, updates.clone()),
             crate::module_permissions::watch(manager, updates.clone()),
+            session_holds::watch(manager, updates.clone()),
             reactive::collect(&dirty, updates),
             reconcile::watch(manager)
         );

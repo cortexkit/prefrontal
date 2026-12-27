@@ -87,6 +87,9 @@ impl ManagerRuntime {
         if hire_binding.is_none() {
             self.admit_head_delivery(&binding).await?;
         }
+        self.wake_session_hold_before_send(agent_id)
+            .await
+            .map_err(|error| refuse("runner_unavailable", error))?;
         let (mut port, _) = self
             .runner_head_port(
                 agent_id,

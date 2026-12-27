@@ -34,6 +34,8 @@ mod request_samples;
 mod retire;
 #[path = "harness_switch_wiring/sealed.rs"]
 mod sealed;
+#[path = "harness_switch_wiring/session_hold.rs"]
+mod session_hold;
 #[path = "harness_switch_wiring/staged_catalog.rs"]
 mod staged_catalog;
 #[path = "harness_switch_wiring/startup_recovery.rs"]

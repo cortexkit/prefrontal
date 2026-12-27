@@ -75,8 +75,15 @@ pub(super) fn deserialize_spend_limit<'de, D: serde::Deserializer<'de>>(
 }
 
 impl LlmRunnerStatusSnapshot {
+    pub fn is_account_limit_pause(&self) -> bool {
+        !self.is_sleep_wait()
+            && self.state == Some(LlmRunnerLineageRunState::Paused)
+            && self.pause_reason == Some(LlmRunnerPauseReason::AccountLimit)
+    }
+
     pub fn is_spend_limit_pause(&self) -> bool {
-        self.state == Some(LlmRunnerLineageRunState::Paused)
+        !self.is_sleep_wait()
+            && self.state == Some(LlmRunnerLineageRunState::Paused)
             && self.pause_reason == Some(LlmRunnerPauseReason::SpendLimit)
     }
 

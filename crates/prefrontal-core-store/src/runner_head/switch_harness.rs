@@ -703,6 +703,7 @@ impl AlfonsoCoreStore {
                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
                 params![agent,binding.runner_module,binding.harness,binding.native_session,binding.project_root,binding.model.to_string(),
                     plan.full_json(),binding.plan_identity,binding.host_started_at_ms,binding.adopted_at_ms,now])?;
+            crate::runner_head_session_hold::adopt_staged_evidence(&tx, &(&binding).into())?;
             // Only now: an aborted switch must leave its consults with the source.
             crate::consult::head_session::follow_head_session(
                 &tx, agent, &switch.source.native_session, &binding.harness, &binding.native_session,
@@ -716,7 +717,7 @@ impl AlfonsoCoreStore {
             ensure_observation_row(&tx, agent)?;
             crate::attribution::record_head(&tx, agent, now)?;
             tx.execute("UPDATE runner_head_harness_switch SET phase='committed',state='done',scope_staged=0,
-                    progress_json=nullif(json_remove(progress_json,'$.owner_transport'),'{}'),
+                     progress_json=nullif(json_remove(progress_json,'$.owner_transport','$._session_hold'),'{}'),
                  step=CASE WHEN origin='app' THEN ?3 END,
                  step_states_json=json_set(step_states_json,'$.' || ?3,'done'),
                  ended_at_ms=CASE WHEN origin='app' THEN ?2 END WHERE switch_id=?1",

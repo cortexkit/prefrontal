@@ -4356,7 +4356,7 @@ fn send_awaits_restart_wait_replies_decode_as_pending_until_the_run_starts() {
                             party: "runner".into(),
                             reason: "runner_restart".into(),
                             since_ms: awaits["since_ms"].as_i64().unwrap(),
-                            deadline_ms: awaits["deadline_ms"].as_i64().unwrap(),
+                            deadline_ms: awaits["deadline_ms"].as_i64(),
                         }
                     }),
                 },

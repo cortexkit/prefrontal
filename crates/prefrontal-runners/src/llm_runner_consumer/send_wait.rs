@@ -1,34 +1,48 @@
 use super::*;
 
+pub const AGENT_ASLEEP: &str = "agent_asleep";
+
 /// A pending submission whose start is blocked by the runner, not the model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunnerSendWait {
     pub party: String,
     pub reason: String,
     pub since_ms: i64,
-    pub deadline_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<i64>,
 }
 
 impl RunnerSendWait {
     pub fn from_pending(value: &Value) -> Option<Self> {
-        if value["state"] != "pending" || value["send_awaits"]["party"] != "runner" {
+        if value["state"] != "pending" {
             return None;
         }
-        serde_json::from_value(value["send_awaits"].clone()).ok()
+        let wait: Self = serde_json::from_value(value["send_awaits"].clone()).ok()?;
+        (wait.is_sleep() || (wait.party == "runner" && wait.deadline_ms.is_some())).then_some(wait)
+    }
+
+    pub fn is_sleep(&self) -> bool {
+        self.party == "person" && self.reason == AGENT_ASLEEP
     }
 
     pub fn expires_at_ms(&self) -> i64 {
         // Allow a status poll just after the runner's advertised deadline.
-        self.deadline_ms.saturating_add(2_000)
+        self.deadline_ms
+            .map_or(i64::MAX, |deadline| deadline.saturating_add(2_000))
     }
 
-    pub fn monotonic_deadline(&self) -> tokio::time::Instant {
-        let remaining = self.expires_at_ms().saturating_sub(crate::clock::now_ms());
-        tokio::time::Instant::now() + Duration::from_millis(remaining.max(0) as u64)
+    pub fn monotonic_deadline(&self) -> Option<tokio::time::Instant> {
+        let remaining = self
+            .deadline_ms?
+            .saturating_add(2_000)
+            .saturating_sub(crate::clock::now_ms());
+        tokio::time::Instant::now().checked_add(Duration::from_millis(remaining.max(0) as u64))
     }
 
     pub fn progress(&self) -> String {
-        let deadline = crate::clock::iso(self.deadline_ms);
+        let Some(deadline) = self.deadline_ms.map(crate::clock::iso) else {
+            return self.reason.clone();
+        };
         match self.reason.as_str() {
             "runner_restart" => format!("the model runner is restarting; waiting until {deadline}"),
             super::refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE => format!(
@@ -41,7 +55,7 @@ impl RunnerSendWait {
     pub fn not_started(&self) -> String {
         format!(
             "The send did not start by the runner's deadline ({})",
-            crate::clock::iso(self.deadline_ms)
+            self.deadline_ms.map(crate::clock::iso).unwrap_or_default()
         )
     }
 

@@ -1141,9 +1141,8 @@ pub struct ManagerRuntime {
     pub(crate) runner_head_history_routes: Arc<crate::runner_head_runtime::HistoryRouteCache>,
     /// One daemon connection per runner-hosted head's scope and runner, shared
     /// by the calls core makes to that runner for the head.
-    pub(crate) runner_head_ports: Arc<
-        crate::runner_head_runtime::RunnerHeadPortCache<crate::catalog_follower::CatalogConsumer>,
-    >,
+    pub(crate) runner_head_ports: Arc<crate::runner_head_runtime::HeadPorts>,
+    pub(crate) session_holds: Arc<crate::runner_head_runtime::session_hold::Holds>,
     #[cfg(any(test, feature = "test-support"))]
     pub runner_head_history_factory:
         Option<Arc<dyn crate::runner_head_runtime::HistoryPortFactory>>,
@@ -2636,6 +2635,7 @@ impl ManagerRuntime {
             remote_providers,
             runner_head_history_routes: Arc::new(Default::default()),
             runner_head_ports: Arc::new(Default::default()),
+            session_holds: Arc::new(Default::default()),
             #[cfg(any(test, feature = "test-support"))]
             runner_head_history_factory: None,
             harness_sessions: Arc::new(Mutex::new(HashMap::new())),

@@ -48,3 +48,5 @@ GitHub identity: either an App identity with credential reference and coauthor l
 
 Dormancy and sleep are projections, not extra persisted residence states. See the
 [configuration reference](../configuration.md) for the registry and wake settings.
+On runners that support chat holds, Wake also releases a hold carried by the chat, including one brought from another computer.
+Messages queued in the runner can then continue on their own, without a resend. Do-not-disturb does not hold the runner's chat.

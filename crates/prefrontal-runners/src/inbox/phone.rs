@@ -114,6 +114,18 @@ pub fn move_hold_target(params: &Value, now: i64, owner: MoveHoldOwner) -> Optio
     }
 }
 
+pub fn person_sleep_target(method: &str, params: &Value) -> Option<String> {
+    let key = match method {
+        OP_SET => set_target(params).ok()?.0,
+        OP_CLEAR => clear_target(params).ok()?,
+        _ => return None,
+    };
+    match key {
+        DndLayerKey::MoveHold(agent) => Some(agent),
+        _ => None,
+    }
+}
+
 fn error(code: &'static str, message: impl ToString) -> ManagerOpError {
     ManagerOpError {
         code,

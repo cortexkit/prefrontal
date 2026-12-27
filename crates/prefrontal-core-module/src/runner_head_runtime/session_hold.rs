@@ -1,0 +1,266 @@
+use super::{declares_group, FlowScopeDirectory, ManagerRuntime, RunnerHeadPort, OP_ROLE_DESCRIBE};
+use crate::clock::now_ms;
+use crate::llm_runner_consumer::AGENT_ASLEEP;
+use cortexkit_role_llm_runner::{
+    capabilities, ops,
+    session_hold::{SessionHoldReply, SessionHoldRequest},
+};
+use prefrontal_core_store::{
+    runner_head::RunnerHeadBinding,
+    runner_head_session_hold::{Chat, Evidence},
+};
+use serde_json::{json, Value};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
+
+const CALL_WAIT: Duration = Duration::from_secs(8);
+// Ship the ability to lift holds first, so downgrading one release cannot leave a chat stuck.
+const SETS_HOLDS: bool = false;
+
+#[derive(Default)]
+pub(crate) struct Holds {
+    locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    set_for_test: std::sync::atomic::AtomicBool,
+}
+
+impl Holds {
+    async fn acquire(&self, agent: &str) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.locks.lock().unwrap_or_else(|error| error.into_inner());
+            locks.retain(|_, entry| entry.strong_count() > 0);
+            locks.get(agent).and_then(Weak::upgrade).unwrap_or_else(|| {
+                let lock = Arc::new(AsyncMutex::new(()));
+                locks.insert(agent.to_owned(), Arc::downgrade(&lock));
+                lock
+            })
+        };
+        lock.lock_owned().await
+    }
+}
+
+impl ManagerRuntime {
+    pub(crate) fn sets_session_holds(&self) -> bool {
+        #[cfg(any(test, feature = "test-support"))]
+        if self
+            .session_holds
+            .set_for_test
+            .load(std::sync::atomic::Ordering::Relaxed)
+        {
+            return true;
+        }
+        SETS_HOLDS
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn enable_setting_session_holds_for_test(&self) {
+        self.session_holds
+            .set_for_test
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub(super) async fn wake_session_hold_before_send(&self, agent: &str) -> Result<(), String> {
+        if !self
+            .store
+            .runner_head_person_sleep(agent, now_ms())
+            .map_err(text)?
+        {
+            self.reconcile_session_hold(agent).await?;
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn reconcile_session_hold(&self, agent: &str) -> Result<(), String> {
+        let _lock = self.session_holds.acquire(agent).await;
+        let Some(wanted) = self.store.runner_head_wanted_hold(agent).map_err(text)? else {
+            return Ok(());
+        };
+        let chat = &wanted.chat;
+        if wanted.on_at(now_ms()) && !self.sets_session_holds() {
+            return Ok(());
+        }
+        let evidence = self.store.runner_head_hold_evidence(chat).map_err(text)?;
+        if matches_wanted(&evidence, wanted.on_at(now_ms())) {
+            return Ok(());
+        }
+        let scope = self
+            .store
+            .resolve_head_scope(&chat.session)
+            .map_err(|error| error.message())?;
+        if scope.agent_id != chat.agent_id || scope.harness != chat.harness {
+            return Err("the head's session scope changed".into());
+        }
+        let port = tokio::time::timeout(
+            CALL_WAIT,
+            self.runner_head_port_for_scope(
+                scope,
+                &chat.harness,
+                Path::new(&chat.project_root),
+                &chat.runner,
+                true,
+            ),
+        )
+        .await
+        .map_err(text)?
+        .map_err(|error| error.message)?;
+
+        if !supports_hold(&port).await? {
+            if let Some((_, rev)) = evidence.confirmed {
+                let unconfirmed = Evidence {
+                    confirmed: None,
+                    sent_rev: Some(rev.max(evidence.sent_rev.unwrap_or(0))),
+                };
+                self.store
+                    .record_runner_head_hold(chat, &unconfirmed)
+                    .map_err(text)?;
+            }
+            return Ok(());
+        }
+        // Scope and describe can take time. Re-read Sleep before writing to the runner.
+        let on = self
+            .store
+            .runner_head_person_sleep(agent, now_ms())
+            .map_err(text)?;
+        if on && !self.sets_session_holds() {
+            return Ok(());
+        }
+        reconcile(&port, on, evidence, |evidence| {
+            self.store
+                .record_runner_head_hold(chat, evidence)
+                .map_err(text)?
+                .then_some(())
+                .ok_or_else(|| "the head's chat changed".into())
+        })
+        .await
+    }
+
+    pub(super) async fn hold_staged_chat(
+        &self,
+        binding: &RunnerHeadBinding,
+        port: &dyn RunnerHeadPort,
+    ) {
+        let agent = binding.agent_id.as_str();
+        let chat = Chat::from(binding);
+        let set_hold = async {
+            let _lock = self.session_holds.acquire(agent).await;
+            let evidence = self
+                .store
+                .staged_runner_head_hold_evidence(&chat)
+                .map_err(text)?;
+            let on = self
+                .store
+                .runner_head_person_sleep(agent, now_ms())
+                .map_err(text)?;
+            if (on && !self.sets_session_holds()) || (!on && evidence.is_none()) {
+                return Ok(());
+            }
+            if supports_hold(port).await? {
+                let on = self
+                    .store
+                    .runner_head_person_sleep(agent, now_ms())
+                    .map_err(text)?;
+                if on && !self.sets_session_holds() {
+                    return Ok(());
+                }
+                reconcile(port, on, evidence.unwrap_or_default(), |evidence| {
+                    self.store
+                        .record_staged_runner_head_hold(&chat, evidence)
+                        .map_err(text)?
+                        .then_some(())
+                        .ok_or_else(|| "the staged chat changed".into())
+                })
+                .await?;
+            }
+            Ok::<_, String>(())
+        };
+        match tokio::time::timeout(Duration::from_secs(3), set_hold).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::debug!(agent, %error, "Could not set Sleep on the staged chat")
+            }
+            Err(error) => {
+                tracing::debug!(agent, %error, "Timed out setting Sleep on the staged chat")
+            }
+        }
+    }
+}
+
+fn text(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+fn matches_wanted(evidence: &Evidence, on: bool) -> bool {
+    evidence.confirmed.is_some_and(|(confirmed, rev)| {
+        confirmed == on && evidence.sent_rev.is_none_or(|sent| sent <= rev)
+    })
+}
+
+async fn request(port: &dyn RunnerHeadPort, op: &str, params: Value) -> Result<Value, String> {
+    tokio::time::timeout(CALL_WAIT, port.call(op, params))
+        .await
+        .map_err(text)?
+        .map_err(|error| format!("{}: {}", error.code, error.message))
+}
+
+async fn supports_hold(port: &dyn RunnerHeadPort) -> Result<bool, String> {
+    let describe = request(port, OP_ROLE_DESCRIBE, json!({})).await?;
+    Ok(declares_group(&describe, capabilities::SESSION_HOLD))
+}
+
+async fn call_hold(port: &dyn RunnerHeadPort, on: bool, rev: u64) -> Result<(bool, u64), String> {
+    let params = serde_json::to_value(SessionHoldRequest::new(on, rev).with_reason(AGENT_ASLEEP))
+        .map_err(text)?;
+    let reply: SessionHoldReply =
+        serde_json::from_value(request(port, ops::SESSION_HOLD, params).await?).map_err(text)?;
+    Ok((reply.state.on, reply.state.rev))
+}
+
+async fn reconcile(
+    port: &dyn RunnerHeadPort,
+    on: bool,
+    mut evidence: Evidence,
+    save: impl Fn(&Evidence) -> Result<(), String>,
+) -> Result<(), String> {
+    if evidence.confirmed.is_none() || evidence.sent_rev.is_some() {
+        let actual = call_hold(port, on, 0).await?;
+        if evidence.sent_rev.is_some_and(|sent| sent <= actual.1) {
+            evidence.sent_rev = None;
+        }
+        evidence.confirmed = Some(actual);
+        save(&evidence)?;
+    }
+    if matches_wanted(&evidence, on) {
+        return Ok(());
+    }
+    let after = |prior: u64| {
+        prior
+            .checked_add(1)
+            .ok_or_else(|| "the runner's hold revision cannot advance".to_owned())
+    };
+    let confirmed_rev = evidence.confirmed.map_or(0, |(_, rev)| rev);
+    let mut rev =
+        (now_ms().max(0) as u64).max(after(confirmed_rev.max(evidence.sent_rev.unwrap_or(0)))?);
+    for attempt in 0..2 {
+        evidence.sent_rev = Some(rev);
+        save(&evidence)?;
+        let (actual, actual_rev) = call_hold(port, on, rev).await?;
+        if actual_rev < rev {
+            return Err("the runner's hold reply predates the request".into());
+        }
+        evidence.confirmed = Some((actual, actual_rev));
+        evidence.sent_rev = None;
+        save(&evidence)?;
+        if actual == on {
+            return Ok(());
+        }
+        if attempt == 0 {
+            rev = after(actual_rev)?;
+        }
+    }
+    Err("the runner still confirms a different hold state".into())
+}

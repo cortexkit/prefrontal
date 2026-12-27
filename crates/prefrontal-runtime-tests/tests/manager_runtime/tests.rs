@@ -8660,7 +8660,7 @@ async fn check_worker_restart_wait(starts: bool) {
             .wait
             .as_ref()
             .unwrap();
-        assert_eq!(wait.deadline_ms, now + 150_000);
+        assert_eq!(wait.deadline_ms, Some(now + 150_000));
     }
     let task = rt.store.get_task(task_id).unwrap().unwrap();
     assert!(

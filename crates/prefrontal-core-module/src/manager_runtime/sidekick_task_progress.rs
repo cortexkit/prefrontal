@@ -386,7 +386,7 @@ impl ManagerRuntime {
             if !task.provider_retry_reroutes.is_empty() {
                 facts["provider_retry_reroutes"] = json!(task.provider_retry_reroutes);
             }
-            if let Some(wait) = task.runner_send_wait {
+            if let Some(wait) = task.runner_send_wait.filter(|wait| !wait.is_sleep()) {
                 facts["runner_send_wait"] = json!(wait.progress());
             }
             if let Some((next_ms, reason)) = task.model_slot_wait.filter(|_| state == "running") {

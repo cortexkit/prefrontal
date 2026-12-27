@@ -525,6 +525,7 @@ impl AlfonsoCoreStore {
                 params![head.agent_id,head.harness,head.session])?;
             crate::ask::supervisor::escalate_all(&tx, &head.agent_id, now)?;
             crate::inbox::head_catalog::retire_head(&tx, &head.agent_id, now)?;
+            crate::runner_head_session_hold::forget(&tx, &head.agent_id)?;
             crate::inbox::restart_cut::retire_head(&tx, &head.agent_id, now)?;
             tx.execute("UPDATE agent_residence SET residence_machine_id=NULL,residence_harness=NULL,
                 residence_address_json=NULL,residence_epoch=NULL,residence_state=NULL,updated_at_ms=?2

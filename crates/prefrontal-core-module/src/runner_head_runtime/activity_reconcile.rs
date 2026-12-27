@@ -224,7 +224,15 @@ pub(super) fn pause_reading(
     let wait_reason = awaits
         .and_then(|wait| wait.reason.clone())
         .map(String::from);
-    let reason = reason.or(wait_reason.as_deref());
+    let asleep = awaits.is_some_and(|wait| {
+        wait.party == cortexkit_role_llm_runner::awaits::AwaitParty::Person
+            && wait_reason.as_deref() == Some(crate::llm_runner_consumer::AGENT_ASLEEP)
+    });
+    let reason = if asleep {
+        wait_reason.as_deref()
+    } else {
+        reason.or(wait_reason.as_deref())
+    };
     let previous = reading
         .paused_run
         .as_ref()
@@ -243,10 +251,14 @@ pub(super) fn pause_reading(
                     .map(|pause| pause.since_ms)
             })
             .unwrap_or(now),
-        next_ms: awaits
-            .and_then(|wait| wait.next_ms)
-            .or(resume_not_before_ms)
-            .and_then(|next| i64::try_from(next).ok()),
+        next_ms: (!asleep)
+            .then(|| {
+                awaits
+                    .and_then(|wait| wait.next_ms)
+                    .or(resume_not_before_ms)
+                    .and_then(|next| i64::try_from(next).ok())
+            })
+            .flatten(),
     }
 }
 

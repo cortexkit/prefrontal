@@ -57,12 +57,15 @@ use plan_refusal::log_runner_head_plan_refusal;
 #[cfg(test)]
 use plan_refusal::runner_head_plan_provider_sets;
 mod send;
+pub(crate) mod session_hold;
 mod start_placement;
 pub(crate) mod start_plan;
 mod subscription_reconcile;
 mod tool_refetch;
 use crate::runner_head_refresh::scope_parking;
 use plan_control_binding::PlanControl;
+#[cfg(any(test, feature = "test-support"))]
+pub use plan_refresh::spawn_session_hold_reconcile_for_test;
 pub use plan_refresh::spawn_watcher;
 pub(crate) use plan_refresh::Returns;
 use plan_refresh::{admission_error, RESIDENCE_CHANGED};
@@ -3798,6 +3801,7 @@ mod activity_reconcile;
 mod catalog_turn;
 mod inbox_delivery;
 pub(crate) use port_cache::{RunnerHeadConnection, RunnerHeadPortCache, RunnerHeadPortKey};
+pub(crate) type HeadPorts = RunnerHeadPortCache<crate::catalog_follower::CatalogConsumer>;
 use prefrontal_base::runner_head_runtime::port_cache;
 mod observation_port;
 mod provider_outage;

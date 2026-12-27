@@ -181,6 +181,7 @@ mod room_residence_identity;
 pub mod run_scope;
 pub mod runner_head;
 pub mod runner_head_plan_persona;
+pub mod runner_head_session_hold;
 pub mod runner_head_typed;
 pub mod runner_history_release;
 pub mod runner_session_release;

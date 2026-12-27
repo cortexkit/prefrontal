@@ -233,6 +233,7 @@ pub(crate) fn retire_agent_tx(
     release_recorded_at_ms: i64,
 ) -> rusqlite::Result<usize> {
     crate::released_here::record_terminal_release(tx, agent_id, release_recorded_at_ms)?;
+    crate::runner_head_session_hold::forget(tx, agent_id)?;
     crate::ask::supervisor::escalate_all(tx, agent_id, release_recorded_at_ms)?;
     crate::runner_head::retire_scenario_route_conn(tx, agent_id, now)?;
     crate::head_reader::forget_head(tx, agent_id, "head_retired", now)?;

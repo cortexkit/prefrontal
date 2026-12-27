@@ -3004,7 +3004,9 @@ impl BrocaSession {
             .ok()
             .and_then(|reply| reply.runner_wait())
             .cloned();
-        let mut restart_deadline = runner_wait.as_ref().map(|wait| wait.monotonic_deadline());
+        let mut restart_deadline = runner_wait
+            .as_ref()
+            .and_then(|wait| wait.monotonic_deadline());
         if runner_wait.is_some() {
             super::sidekick_task_progress::record_send_wait(
                 manager,
@@ -3292,7 +3294,7 @@ impl BrocaSession {
                     if runner_wait.as_ref() != next_wait {
                         let next_ms = next_wait.map(|wait| wait.deadline_ms);
                         if runner_wait.as_ref().map(|wait| wait.deadline_ms) != next_ms {
-                            restart_deadline = next_wait.map(|wait| wait.monotonic_deadline());
+                            restart_deadline = next_wait.and_then(|wait| wait.monotonic_deadline());
                         }
                         runner_wait = next_wait.cloned();
                         super::sidekick_task_progress::record_send_wait(

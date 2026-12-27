@@ -158,6 +158,7 @@ impl ManagerRuntime {
             fleet_share: _,
             runner_head_history_routes,
             runner_head_ports,
+            session_holds: _,
             #[cfg(any(test, feature = "test-support"))]
                 runner_head_history_factory: _,
             harness_sessions,

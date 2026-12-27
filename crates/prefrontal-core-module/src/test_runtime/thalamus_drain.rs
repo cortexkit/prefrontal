@@ -41,7 +41,7 @@ pub fn expected_wait() -> RunnerSendWait {
         party: "runner".into(),
         reason: "runner_restart".into(),
         since_ms: SINCE,
-        deadline_ms: DEADLINE,
+        deadline_ms: Some(DEADLINE),
     }
 }
 

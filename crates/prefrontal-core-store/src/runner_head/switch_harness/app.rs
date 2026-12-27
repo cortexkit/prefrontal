@@ -346,7 +346,12 @@ pub(super) fn load_progress(row: &Row<'_>) -> rusqlite::Result<AppSwitchProgress
         .and_then(Value::as_object_mut)
         .and_then(|value| value.remove("_given_up_notice"))
         .is_some();
-    if (freeze_blocker.is_some() || !retry_refusals.is_empty() || given_up_notice)
+    let hold_evidence = progress
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .and_then(|value| value.remove("_session_hold"))
+        .is_some();
+    if (freeze_blocker.is_some() || !retry_refusals.is_empty() || given_up_notice || hold_evidence)
         && progress
             .as_ref()
             .and_then(Value::as_object)

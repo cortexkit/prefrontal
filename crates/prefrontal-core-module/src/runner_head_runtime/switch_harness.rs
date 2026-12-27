@@ -311,6 +311,7 @@ impl SwitchRunner for ManagerRuntime {
             false,
         )
         .await?;
+        self.hold_staged_chat(binding, &port).await;
         Ok(())
     }
 

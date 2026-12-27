@@ -1553,7 +1553,7 @@ impl WorkService {
             .cloned();
         let mut send_deadline = runner_send_wait
             .as_ref()
-            .map(|wait| wait.monotonic_deadline());
+            .and_then(|wait| wait.monotonic_deadline());
         let mut finished_run_id = None;
         let mut finished_reason = None;
         let unavailable_run = || {
@@ -1661,14 +1661,17 @@ impl WorkService {
             if queued_send {
                 let event_run = run_events.observed_run();
                 let follow = async {
-                    if let Some(deadline) = send_deadline {
+                    if runner_send_wait.is_some() {
                         let follow = consumer.follow_runner_owned_send(
                             project_root,
                             &session_id,
                             &abandon.send_id,
                             None,
                         );
-                        tokio::time::timeout_at(deadline, follow).await.ok()
+                        match send_deadline {
+                            Some(deadline) => tokio::time::timeout_at(deadline, follow).await.ok(),
+                            None => Some(follow.await),
+                        }
                     } else {
                         Some(
                             consumer
@@ -1694,7 +1697,7 @@ impl WorkService {
                         if runner_send_wait.as_ref().map(|wait| wait.deadline_ms)
                             != next_wait.map(|wait| wait.deadline_ms)
                         {
-                            send_deadline = next_wait.map(|wait| wait.monotonic_deadline());
+                            send_deadline = next_wait.and_then(|wait| wait.monotonic_deadline());
                         }
                         runner_send_wait = next_wait.cloned();
                         abandon.admitted(&response);
@@ -1877,7 +1880,7 @@ impl WorkService {
                 runner_send_wait = response.runner_wait().cloned();
                 send_deadline = runner_send_wait
                     .as_ref()
-                    .map(|wait| wait.monotonic_deadline());
+                    .and_then(|wait| wait.monotonic_deadline());
                 active_run_id = None;
                 queued_send = false;
                 finished_run_id = None;

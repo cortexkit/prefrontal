@@ -1,0 +1,137 @@
+use super::{catalog::Snapshot, schedule::Retries, Arc, ManagerRuntime, Notify, HEADS_AT_ONCE};
+use crate::clock::now_ms;
+use futures_util::{stream::FuturesUnordered, StreamExt};
+use prefrontal_core_store::runner_head_session_hold::Wanted;
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    future::pending,
+    time::Duration,
+};
+use tokio::{sync::watch, time::Instant};
+
+pub(super) async fn watch(
+    manager: &ManagerRuntime,
+    mut catalog: watch::Receiver<Option<Arc<Snapshot>>>,
+) {
+    let feed = manager.store.change_feed().subscribe(Some(&[
+        "inbox_move_hold_claim",
+        "runner_head_binding",
+        "agent_identity_replica_agent",
+        "agent_residence",
+        "agent_runtime",
+        "agent_move_tombstone",
+        "entorhinal_residence",
+    ]));
+    let changed = Arc::new(Notify::new());
+    let signal = changed.clone();
+    feed.set_waker(Arc::new(move || signal.notify_one()));
+
+    let mut roster: HashMap<String, Wanted> = HashMap::new();
+    let mut deadlines = BTreeMap::<(i64, String), ()>::new();
+    let mut retries = Retries::default();
+    let mut previous_catalog = None::<Arc<Snapshot>>;
+    let mut due = HashSet::<String>::new();
+    let mut expired = HashSet::<String>::new();
+    let mut active = HashSet::new();
+    let mut attempts = FuturesUnordered::new();
+    changed.notify_one();
+    loop {
+        // Keep listening while a runner is away. An expiry doesn't have to
+        // wait for the rest of the startup or runner-return batch to finish.
+        while attempts.len() < HEADS_AT_ONCE {
+            let next = expired
+                .iter()
+                .chain(&due)
+                .find(|agent| !active.contains(*agent))
+                .cloned();
+            let Some(agent) = next else {
+                break;
+            };
+            expired.remove(&agent);
+            due.remove(&agent);
+            active.insert(agent.clone());
+            attempts.push(async move {
+                let result = manager.reconcile_session_hold(&agent).await;
+                (agent, result)
+            });
+        }
+        let next = deadlines.first_key_value().map(|(&(ms, _), _)| {
+            Instant::now() + Duration::from_millis(ms.saturating_sub(now_ms()).max(0) as u64)
+        });
+        tokio::select! {
+            _ = changed.notified() => {
+                feed.take();
+                match manager.store.runner_head_wanted_holds() {
+                    Ok(current) => {
+                        let at = now_ms();
+                        take_expired(&mut deadlines, at, &mut expired);
+                        let mut next = HashMap::new();
+                        deadlines.clear();
+                        for head in current {
+                            let agent = &head.chat.agent_id;
+                            if roster.get(agent) != Some(&head) {
+                                due.insert(agent.clone());
+                            }
+                            if let Some(Some(end)) = head.person_claim {
+                                if end > at {
+                                    deadlines.insert((end, agent.clone()), ());
+                                }
+                            }
+                            next.insert(agent.clone(), head);
+                        }
+                        roster.retain(|agent, _| {
+                            if next.contains_key(agent) { true } else { retries.settled(agent); false }
+                        });
+                        roster = next;
+                    }
+                    Err(error) => tracing::warn!(%error, "Reading wanted runner session holds failed"),
+                }
+            }
+            result = catalog.changed() => {
+                if result.is_err() { return; }
+                let current = catalog.borrow_and_update().clone();
+                if let Some(snapshot) = &current {
+                    let returned: HashSet<_> = snapshot.list.modules.iter().filter(|entry| {
+                        entry.ready && !previous_catalog.as_ref().is_some_and(|previous| previous.list.modules.contains(entry))
+                    }).map(|entry| entry.module_id.as_str()).collect();
+                    due.extend(roster.values().filter(|head| returned.contains(head.chat.runner.as_str())).map(|head| head.chat.agent_id.clone()));
+                }
+                previous_catalog = current;
+            }
+            _ = sleep_until(next) => {
+                take_expired(&mut deadlines, now_ms(), &mut expired);
+            }
+            _ = sleep_until(retries.next()) => {
+                due.extend(retries.take_due(Instant::now()));
+            }
+            Some((agent, result)) = attempts.next(), if !attempts.is_empty() => {
+                active.remove(&agent);
+                match result {
+                    Ok(()) => retries.settled(&agent),
+                    Err(error) => {
+                        tracing::debug!(agent, %error, "Reconciling the runner session hold failed");
+                        retries.failed(&agent, Instant::now());
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn take_expired(deadlines: &mut BTreeMap<(i64, String), ()>, at: i64, due: &mut HashSet<String>) {
+    while deadlines
+        .first_key_value()
+        .is_some_and(|((ms, _), _)| *ms <= at)
+    {
+        if let Some(((_, agent), ())) = deadlines.pop_first() {
+            due.insert(agent);
+        }
+    }
+}
+
+async fn sleep_until(at: Option<Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => pending().await,
+    }
+}

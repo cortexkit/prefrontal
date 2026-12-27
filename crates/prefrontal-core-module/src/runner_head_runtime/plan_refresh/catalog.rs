@@ -25,7 +25,7 @@ const APP_SERVER: &str = "app-server/v1";
 
 pub(super) struct Snapshot {
     pub(super) sequence: u64,
-    list: Arc<CatalogList>,
+    pub(super) list: Arc<CatalogList>,
 }
 
 pub(super) fn publish(

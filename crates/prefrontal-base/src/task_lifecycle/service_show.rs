@@ -1603,6 +1603,7 @@ impl WorkService {
                     } else if let Some(wait) = parse_llm_runner_run_state(task)
                         .first_send_runner_wait()
                         .and_then(|state| state.wait.as_ref())
+                        .filter(|wait| !wait.is_sleep())
                     {
                         execution["firstSendNotice"] = json!(if now_ms() < wait.expires_at_ms() {
                             wait.progress()

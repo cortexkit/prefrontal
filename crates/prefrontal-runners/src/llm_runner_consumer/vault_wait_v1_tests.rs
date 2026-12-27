@@ -47,7 +47,7 @@ mod tests {
         for reply in pending() {
             let mut wait = RunnerSendWait::from_pending(&reply).unwrap();
             assert_eq!(wait.reason, CODE);
-            assert_eq!(wait.deadline_ms - wait.since_ms, 300_000);
+            assert_eq!(wait.deadline_ms.unwrap() - wait.since_ms, 300_000);
             assert_eq!(wait.expires_at_ms(), 1_800_000_302_000);
             assert_eq!(
                 wait.progress(),
@@ -93,7 +93,7 @@ mod tests {
             let waiting = decode_send_reply_envelope(method, waiting).unwrap();
             let wait = waiting.response.runner_wait().unwrap();
             assert_eq!(wait.reason, CODE, "{method}");
-            assert_eq!(wait.deadline_ms, 1_800_000_300_000, "{method}");
+            assert_eq!(wait.deadline_ms, Some(1_800_000_300_000), "{method}");
             assert_eq!(waiting.correlation.run_id, None, "{method}");
             let ended = decode_send_reply_envelope(method, ended).unwrap();
             assert_eq!(

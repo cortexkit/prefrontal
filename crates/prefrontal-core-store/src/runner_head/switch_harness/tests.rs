@@ -692,6 +692,7 @@ fn progress_stays_durable_and_a_view_refusal_resumes_at_start() {
 
 #[test]
 fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
+    use crate::runner_head_session_hold::{Chat, Evidence};
     use crate::runner_head_typed::{PlanRoutes, RouteProjection};
     let (_dir, store, source) = fixture();
     let before = RouteProjection {
@@ -762,6 +763,15 @@ fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
         (source.plan.clone(), PlanRoutes::Projected(Some(before)))
     );
     assert!(!store.confirm_runner_head_switch_adopted(id, 18).unwrap());
+    let chat = Chat::from(&target);
+    // The request may have landed even though the runner never answered.
+    let attempted = Evidence {
+        confirmed: Some((false, 0)),
+        sent_rev: Some(19),
+    };
+    assert!(store
+        .record_staged_runner_head_hold(&chat, &attempted)
+        .unwrap());
     assert!(store
         .record_app_runner_head_switch_accepted_first_send(id, &reply, 19)
         .unwrap());
@@ -774,6 +784,13 @@ fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
     assert_eq!(store.runner_head_binding(AGENT).unwrap(), Some(source));
     assert!(held(&store));
     assert!(store.finish_runner_head_switch(id, 22).unwrap());
+    let evidence = store.runner_head_hold_evidence(&chat).unwrap();
+    assert_eq!(evidence.confirmed, Some((false, 0)));
+    assert_eq!(
+        evidence.sent_rev,
+        Some(19),
+        "Wake must outrank a delayed staging hold"
+    );
     assert!(!held(&store));
     let target = RunnerHeadBinding {
         adopted_at_ms: Some(20),

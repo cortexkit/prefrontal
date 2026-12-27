@@ -373,6 +373,10 @@ pub fn awaiting_delivery_receipt(reply: &Value) -> bool {
             && matches!(reply["state"].as_str(), Some("active" | "paused")))
 }
 
+fn sleep_send_wait(reply: &Value) -> Option<crate::llm_runner_consumer::RunnerSendWait> {
+    crate::llm_runner_consumer::RunnerSendWait::from_pending(reply).filter(|wait| wait.is_sleep())
+}
+
 pub(crate) fn delivery_receipt(reply: &Value) -> Option<ReceiptOutcome> {
     use cortexkit_role_llm_runner::send::DeliveredAs;
     let delivered = &reply["delivered"];
@@ -1119,6 +1123,29 @@ impl RunnerHeadAdapter {
             let id = &attempt.attempt_id;
             let send_id = Self::queued_send_id(&attempt);
             let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
+            if let Some(wait) = status
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .and_then(sleep_send_wait)
+            {
+                self.queue_state.observe_send_wait(id, Some(wait), now);
+                self.store.inbox_report_progress(id, now)?;
+                continue;
+            }
+            let unreadable = match &status {
+                Ok(None) => true,
+                Err(error) => error.code != UNKNOWN_SEND && !send_retracted(&error.code),
+                Ok(Some(_)) => false,
+            };
+            if unreadable
+                && self
+                    .queue_state
+                    .send_wait(id)
+                    .is_some_and(|wait| wait.is_sleep())
+            {
+                continue;
+            }
             if self.catalog.is_some() {
                 match &status {
                     Err(error) if upgrade_transient(error) => continue,
@@ -1451,6 +1478,11 @@ impl RunnerHeadAdapter {
             self.report_unanswered_send_wait(id, now)?;
             return Ok(());
         };
+        if let Some(wait) = sleep_send_wait(&status) {
+            self.queue_state.observe_send_wait(id, Some(wait), now);
+            self.store.inbox_report_progress(id, now)?;
+            return Ok(());
+        }
         if self.catalog_reply(attempt, send_id, &status, now, false)? {
             return Ok(());
         }

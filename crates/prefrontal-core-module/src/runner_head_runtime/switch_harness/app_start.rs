@@ -82,6 +82,7 @@ impl Start for ManagerRuntime {
             .staged_runner_port(pinned, true)
             .await
             .map_err(not_sent)?;
+        self.hold_staged_chat(pinned, &port).await;
         send_first(&port, pinned, request).await
     }
 

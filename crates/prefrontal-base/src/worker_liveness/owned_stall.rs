@@ -82,6 +82,9 @@ impl RunnerWait {
         if !status.runner_wait_at(now) {
             return Self::None;
         }
+        if status.is_sleep_wait() {
+            return Self::Runner;
+        }
         // A spending limit has its own notice to the person and to the agent it stops.
         let silent = status.is_spend_limit_pause() || status.runner_wait_end_known_at(now);
         let beside_calls = status.held_calls.is_empty() || status.non_tool_runner_wait_at(now);

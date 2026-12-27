@@ -5,6 +5,82 @@ pub mod host_retry_waits;
 
 #[cfg(test)]
 #[test]
+fn session_hold_recordings_keep_the_same_send_waiting_until_wake() {
+    use cortexkit_role_llm_runner::{ops, read::HeadMeta, session_hold::SessionHoldReply};
+    macro_rules! sample {
+        ($file:literal) => {
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-vectors/thalamus-session-hold-v1/",
+                $file
+            ))
+        };
+    }
+    let read_send = |method, body: &[u8]| {
+        let frame = [b"{\"result\":".as_slice(), body, b"}"].concat();
+        decode_send_reply_envelope(method, &frame).unwrap()
+    };
+    let accepted = read_send(ops::SESSION_SEND, sample!("send.reply.json"));
+    let waiting = read_send(ops::SESSION_SEND_STATUS, sample!("send-status.reply.json"));
+    let started = read_send(
+        ops::SESSION_SEND_STATUS,
+        sample!("send-status-after.reply.json"),
+    );
+    assert!(accepted.response.queued());
+    assert_eq!(accepted.unreceipted_run_id, waiting.unreceipted_run_id);
+    assert!(waiting.response.updates_runner_owned_send());
+    let wait = waiting.response.runner_wait().unwrap();
+    assert!(wait.is_sleep());
+    assert!(wait.monotonic_deadline().is_none());
+    assert_eq!(
+        started.response.run_id(),
+        waiting.unreceipted_run_id.as_deref()
+    );
+    assert!(!started.response.queued());
+
+    let status = decode_run_status_reply_for_test(
+        serde_json::from_slice(sample!("run-status.reply.json")).unwrap(),
+    );
+    assert!(status.is_sleep_wait());
+    assert!(status.runner_wait_at(2_000_000));
+    assert!(matches!(
+        map_status_snapshot(&status, true),
+        CanonicalStatus::Waiting {
+            on: WaitingOn::Paused
+        }
+    ));
+
+    let before: HeadMeta = serde_json::from_slice(sample!("head.reply.json")).unwrap();
+    let after: HeadMeta = serde_json::from_slice(sample!("head-after.reply.json")).unwrap();
+    assert_eq!(before.last_run_state.unwrap().state, "completed");
+    assert_eq!(
+        Some(after.last_run_state.unwrap().run_id.as_str()),
+        started.response.run_id()
+    );
+    let on: SessionHoldReply = serde_json::from_slice(sample!("hold-on.reply.json")).unwrap();
+    let stale: SessionHoldReply =
+        serde_json::from_slice(sample!("hold-again-with-an-older-rev.reply.json")).unwrap();
+    let off: SessionHoldReply = serde_json::from_slice(sample!("hold-off.reply.json")).unwrap();
+    assert!(on.state.on && stale.state.on && !off.state.on);
+    assert_eq!(on.state.rev, stale.state.rev);
+    assert!(off.state.rev > stale.state.rev);
+    for (body, code) in [
+        (
+            sample!("not-the-owner.refusal.json").as_slice(),
+            "not_session_owner",
+        ),
+        (
+            sample!("unknown-chat.refusal.json").as_slice(),
+            "session_not_found",
+        ),
+    ] {
+        let refusal: subc_protocol::ErrorBody = serde_json::from_slice(body).unwrap();
+        assert_eq!(refusal.code, code);
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn stall_terminal_states_match_base_run_end_states() {
     use LlmRunnerLineageRunState::*;
 

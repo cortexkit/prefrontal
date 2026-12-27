@@ -1017,11 +1017,6 @@ pub fn decode_paused_auth(value: &Value) -> Option<LlmRunnerPausedAuth> {
 }
 
 impl LlmRunnerStatusSnapshot {
-    pub fn is_account_limit_pause(&self) -> bool {
-        self.state == Some(LlmRunnerLineageRunState::Paused)
-            && self.pause_reason == Some(LlmRunnerPauseReason::AccountLimit)
-    }
-
     pub fn account_limit_label(&self) -> Option<String> {
         if !self.is_account_limit_pause() {
             return None;
@@ -11283,7 +11278,7 @@ pub(crate) mod send_restart;
 pub mod send_terminal_0853_tests;
 mod send_wait;
 pub mod session_pictures;
-pub use send_wait::{LlmRunnerSendFollow, RunnerSendWait};
+pub use send_wait::{LlmRunnerSendFollow, RunnerSendWait, AGENT_ASLEEP};
 pub mod service_tier;
 pub mod session_retention;
 mod steer_revival;

@@ -895,9 +895,14 @@ impl ManagerRuntime {
                 self.revoke_head_reader_before_transition(&agent).await;
             }
         }
+        let sleep = (operator
+            && owner == Some(prefrontal_core_store::inbox::MoveHoldOwner::Person)
+            && (method != "dnd.set" || self.sets_session_holds()))
+        .then(|| crate::inbox::phone::person_sleep_target(method, &params))
+        .flatten();
         let store = self.store.clone();
         let method = method.to_owned();
-        tokio::task::spawn_blocking(move || {
+        let reply = tokio::task::spawn_blocking(move || {
             crate::inbox::phone::dispatch_operator(
                 &method,
                 params,
@@ -914,7 +919,15 @@ impl ManagerRuntime {
                 code: "executor_error",
                 message: format!("Core failed to run this request: {error}"),
             }
-        })?
+        })??;
+        if let Some(agent) = sleep {
+            // Commit first. The runner can be away, but the committed claim still counts.
+            let manager = self.clone();
+            let reconcile =
+                tokio::spawn(async move { manager.reconcile_session_hold(&agent).await });
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), reconcile).await;
+        }
+        Ok(reply)
     }
 }
 

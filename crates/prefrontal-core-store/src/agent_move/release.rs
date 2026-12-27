@@ -114,6 +114,7 @@ impl AlfonsoCoreStore {
                 crate::released_here::record_current_residence_release(&tx, agent, "moved", now)?;
             }
             crate::inbox::head_catalog::retire_head(&tx, agent, now)?;
+            crate::runner_head_session_hold::forget(&tx, agent)?;
             crate::inbox::restart_cut::retire_head(&tx, agent, now)?;
             let mut references = remove::SurvivingReferences::default();
             let removed = remove::remove_carried_content_for_release(&tx, &header, now, archive.is_some(), &mut references)?;

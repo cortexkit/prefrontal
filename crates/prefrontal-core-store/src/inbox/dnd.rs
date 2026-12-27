@@ -802,6 +802,9 @@ impl AlfonsoCoreStore {
         expire(tx, now)?;
         let (replaced_until_ms, deadline, held_by) = if move_hold {
             let prior = claims::set(tx, agent_id, owner, until_ms, now)?;
+            if owner == MoveHoldOwner::Person {
+                crate::runner_head_session_hold::remember_unread_chat(tx, agent_id)?;
+            }
             let claims = move_hold_claims(tx, agent_id)?;
             (prior, claims::deadline(&claims), claims)
         } else {

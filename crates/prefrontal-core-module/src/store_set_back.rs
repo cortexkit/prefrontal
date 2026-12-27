@@ -49,6 +49,9 @@ pub fn start(
     };
     if let Some(WentBack { from, to }) = started.clock.went_back() {
         eprintln!("[prefrontal] WARN: the store is an older copy: what happened between {from} and {to} (Unix ms) is missing in it");
+        store
+            .mark_live_runner_head_holds_unknown()
+            .map_err(|error| error.to_string())?;
         started.ring = store
             .restart_user_veto_countdowns(now)
             .map_err(|error| error.to_string())?;
