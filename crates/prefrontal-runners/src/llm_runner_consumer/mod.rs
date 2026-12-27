@@ -4825,6 +4825,7 @@ fn display_event_from_envelope(
                     | "run_finished"
                     | "run_paused"
                     | "reply_method_changed"
+                    | "turn_end_word_changed"
                     | "tool_input_delta"
             )
         )

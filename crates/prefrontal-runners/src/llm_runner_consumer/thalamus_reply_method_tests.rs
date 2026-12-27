@@ -408,6 +408,47 @@ fn method_changes_are_not_warned_as_unknown_display_events() {
     assert!(first_skipped_display_event(SESSION, "reply_method_changed"));
 }
 
+/// Prefrontal doesn't use the closing word that Thalamus puts on each reply, so the
+/// stamp must change nothing here: a reply reads alike with, without and after a change.
+#[test]
+fn a_reply_with_its_closing_word_reads_like_one_without() {
+    const SESSION: &str = "thalamus-turn-end-stamp";
+    let sample = |name: &str| -> Value {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-vectors/thalamus-turn-end-stamp-v1")
+            .join(name);
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+    };
+    let read = |name: &str, body: &Value| {
+        let page = contract_read_reply(reply("session.read", name, body)).unwrap();
+        page.messages.len()
+    };
+    for name in ["word.json", "null.json", "absent.json"] {
+        let bodies = sample(name);
+        assert_eq!(read(name, &bodies["read"]["answer"]), 2, "{name}");
+        assert_eq!(read(name, &bodies["read_without_opt_in"]), 2, "{name}");
+        decode_head_reply(reply("session.head", name, &bodies["head"])).unwrap();
+        let started = json!({"kind": "control", "event": bodies["run_started"]});
+        let started =
+            parse_subscription_event(SESSION, &serde_json::to_vec(&started).unwrap(), false)
+                .unwrap();
+        assert!(started.display.is_none(), "{name}");
+    }
+    let changed = sample("mid-run.json");
+    assert_eq!(read("mid-run.json", &changed["read"]), 4);
+    for head in ["head_before", "head_after"] {
+        decode_head_reply(reply("session.head", head, &changed[head])).unwrap();
+    }
+    let frame = json!({"kind": "control", "event": changed["word_changed"]});
+    let event =
+        parse_subscription_event(SESSION, &serde_json::to_vec(&frame).unwrap(), false).unwrap();
+    assert!(event.display.is_none());
+    assert!(first_skipped_display_event(
+        SESSION,
+        "turn_end_word_changed"
+    ));
+}
+
 #[test]
 fn move_artifacts_only_stamp_the_source_assistant() {
     // These are artifact bodies and an internal store inspection, not RPC
