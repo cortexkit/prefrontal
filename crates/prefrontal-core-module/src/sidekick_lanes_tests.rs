@@ -2612,6 +2612,60 @@ fn routed_manager(
 }
 
 #[tokio::test]
+async fn two_sidekick_tasks_select_for_their_own_registered_projects() {
+    let caller = LaneRepo::new("caller");
+    let sibling = LaneRepo::new("sibling");
+    for repo in [&caller, &sibling] {
+        repo.write("a.rs", "// A new comment.\nfn a() {}\n");
+        repo.git(&["add", "a.rs"]);
+    }
+    let event = sidekick_event_runner(Duration::ZERO, Duration::ZERO, r#"{"flags":[]}"#);
+    let routing = Arc::new(BackendRouting::default());
+    let manager = routed_manager(&event, routing.clone());
+    manager
+        .core_ctx
+        .projects_consumer
+        .store(Arc::new(LaneProjects(vec![
+            (caller.root(), "caller", "workspace"),
+            (sibling.root(), "sibling", "workspace"),
+        ])));
+    let (call, stop) = backend_call(
+        &manager,
+        caller.root(),
+        vec![
+            review_task(),
+            Task::Review {
+                review: "staged".into(),
+                root: Some(sibling.root().display().to_string()),
+                files: None,
+            },
+        ],
+    );
+    bind_caller_scope(&manager, &call.caller_session);
+    let backend = test_backend(manager, &call, stop);
+    let _pin = crate::sidekick::task_role_pin::CallPinGuard::new(call.request_id.clone());
+    let outcome = run_lanes(&backend, call.request.clone(), LEAD_LIMITS).await;
+    let LeadOutcome::Completed { report, .. } = &outcome else {
+        panic!("{}", outcome.text());
+    };
+    assert_eq!(report.lanes.len(), 2);
+    for lane in &report.lanes {
+        assert_eq!(lane.report.sessions_opened, 1, "{}", outcome.text());
+    }
+    let mut selected_folders: Vec<_> = routing
+        .inputs
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|input| PathBuf::from(input.project_root.as_deref().unwrap()))
+        .collect();
+    selected_folders.sort();
+    let mut projects = [caller.root(), sibling.root()];
+    projects.sort();
+    assert_eq!(selected_folders, projects);
+}
+
+#[tokio::test]
 async fn production_route_selection_preserves_lane_demands_exclusions_and_settlements() {
     let event = sidekick_event_runner(Duration::ZERO, Duration::ZERO, "unused");
     let routing = Arc::new(BackendRouting::default());

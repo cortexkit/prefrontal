@@ -93,6 +93,7 @@ impl BrocaSession {
         }
         let backend = BrocaLanesBackend {
             shared: shared.clone(),
+            routing_root: self.routing_root.clone(),
         };
         // Ask routing before stopping the run. A refused selection leaves the
         // original run and its admission in place.

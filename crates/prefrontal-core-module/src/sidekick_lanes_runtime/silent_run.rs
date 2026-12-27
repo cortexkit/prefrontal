@@ -164,6 +164,7 @@ impl BrocaSession {
         }
         let backend = BrocaLanesBackend {
             shared: self.shared.clone(),
+            routing_root: self.routing_root.clone(),
         };
         // Silence alone must not end a task. Keep the current run if routing
         // cannot offer a distinct replacement or the runner does not stop it.

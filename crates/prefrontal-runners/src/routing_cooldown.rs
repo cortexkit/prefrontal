@@ -67,6 +67,9 @@ pub mod consumer_pin_tests;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "routing_declared_select_tests.rs"]
 pub mod declared_select_tests;
+#[cfg(test)]
+#[path = "routing_scope_tests.rs"]
+mod routing_scope_tests;
 #[cfg(any(test, feature = "test-support"))]
 #[path = "routing_panels_tests.rs"]
 pub mod s09_tests;
@@ -1921,7 +1924,7 @@ impl LazyRoutingCooldownRecorder {
         method: &str,
         params: Value,
     ) -> Result<Vec<u8>, RoutingCallError> {
-        self.send_with_timeout(lease, method, params, CALL_TIMEOUT)
+        self.send_with_timeout(lease, method, params, CALL_TIMEOUT, None)
             .await
     }
 
@@ -1931,6 +1934,7 @@ impl LazyRoutingCooldownRecorder {
         method: &str,
         mut params: Value,
         timeout: Duration,
+        panel_folder: Option<&Path>,
     ) -> Result<Vec<u8>, RoutingCallError> {
         if matches!(method, ROUTE_SELECT_OP | "route.select_panel") {
             let projects = self.projects.lock().unwrap().clone();
@@ -1964,10 +1968,13 @@ impl LazyRoutingCooldownRecorder {
         let selector = match self.bound_scope.clone() {
             Some(scope) => Some(scope),
             None if self.dialer.requires_scope() => {
-                let root = self
-                    .project_root
-                    .as_deref()
-                    .or(lease.connection.root.as_deref())
+                let registered_root = lease.connection.root.as_deref();
+                let recorder_root = self.project_root.as_deref();
+                let root = if self.spending_project.is_some() {
+                    recorder_root.or(registered_root)
+                } else {
+                    panel_folder.or(registered_root).or(recorder_root)
+                }
                     .ok_or_else(|| {
                         RoutingCallError::Transport(
                             "Core can't open a routing call: no project folder is known for this operation.".into(),
@@ -2349,7 +2356,7 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
             let project = self
                 .bound_project
                 .clone()
-                .or_else(|| self.decision_project(decision));
+                .or_else(|| self.report_decision_project(decision));
             let lease = self
                 .lease_project(project.as_deref())
                 .await

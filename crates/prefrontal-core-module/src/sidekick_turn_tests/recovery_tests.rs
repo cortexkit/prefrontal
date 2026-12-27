@@ -86,6 +86,7 @@ async fn map_no_output_runtime_recovers_once_with_submit_in_the_same_session() {
         "Your turn ended without calling submit. Call submit now with the ranges you found so far."
     );
     let trace = BrocaLanesBackend {
+        routing_root: None,
         shared: probe.shared.clone(),
     }
     .sessions_trace();

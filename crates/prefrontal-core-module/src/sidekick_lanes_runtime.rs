@@ -820,6 +820,7 @@ impl Shared {
 /// Routing and Broca sessions for one sidekick call.
 pub(crate) struct BrocaLanesBackend {
     shared: Arc<Shared>,
+    routing_root: Option<PathBuf>,
 }
 
 impl BrocaLanesBackend {
@@ -854,6 +855,7 @@ impl BrocaLanesBackend {
             Arc::default()
         };
         Self {
+            routing_root: None,
             shared: Arc::new(Shared {
                 tool_bindings: Arc::new(CallToolBindings::new(manager.sidekick_tools.clone())),
                 manager,
@@ -1033,7 +1035,9 @@ impl BrocaLanesBackend {
         let recorder = &self.shared.manager.core_ctx.route_cooldown_recorder;
         let input = route_input(
             &self.shared.request_id,
-            &self.shared.caller_directory,
+            self.routing_root
+                .as_deref()
+                .unwrap_or(&self.shared.caller_directory),
             lane,
             exclude_route_keys,
         );
@@ -1505,6 +1509,7 @@ impl BrocaLanesBackend {
             service_tier: route.service_tier.clone(),
             shared: shared.clone(),
             decision_id: route.decision_id.clone(),
+            routing_root: self.routing_root.clone(),
             root,
             session_id,
             model,
@@ -2152,6 +2157,7 @@ struct BrocaSession {
     /// The routing decision that chose this session's route, when routing
     /// recorded one.
     decision_id: Option<String>,
+    routing_root: Option<PathBuf>,
     root: PathBuf,
     session_id: String,
     model: ResearchModel,

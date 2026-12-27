@@ -17,6 +17,7 @@ fn quiet_replies() -> Replies {
 fn routing(alternative: bool) -> Arc<RetryRouting> {
     Arc::new(RetryRouting {
         alternative,
+        provider: "openai",
         inputs: Mutex::default(),
     })
 }

@@ -165,6 +165,7 @@ async fn restart_case(finish_during_restart: bool, gone: bool) {
     })
     .await;
     let backend = Arc::new(Backend(BrocaLanesBackend {
+        routing_root: None,
         shared: probe.shared.clone(),
     }));
     let first = tokio::spawn(run(backend.clone(), 1));

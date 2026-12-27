@@ -66,7 +66,12 @@ impl BrocaLanesBackend {
             .transpose();
         let mut result = match revision {
             Ok(revision) => {
-                crate::sidekick::lanes::execute_task_with_revision(self, context, revision).await
+                let backend = Self {
+                    shared: self.shared.clone(),
+                    routing_root: context.task.root().map(|_| binding.clone()),
+                };
+                crate::sidekick::lanes::execute_task_with_revision(&backend, context, revision)
+                    .await
             }
             Err(refusal) => refusal,
         };

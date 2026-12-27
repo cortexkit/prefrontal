@@ -9,6 +9,7 @@ use cortexkit_role_llm_runner::{
 
 pub(super) struct RetryRouting {
     pub(super) alternative: bool,
+    pub(super) provider: &'static str,
     pub(super) inputs: Mutex<Vec<RouteSelectInput>>,
 }
 
@@ -29,12 +30,12 @@ impl crate::routing_cooldown::RouteCooldownRecorder for RetryRouting {
             if !self.alternative {
                 return Err("no adequate route".into());
             }
-            let route = "openai/gpt-6.1-sol";
+            let route = format!("{}/gpt-6.1-sol", self.provider);
             Ok(RouteSelectResult {
                 selected: SelectedRoute {
-                    model: json!({"provider":"openai", "model":"gpt-6.1-sol"}),
-                    route_key: route.into(),
-                    capacity_key: route.into(),
+                    model: json!({"provider":self.provider, "model":"gpt-6.1-sol"}),
+                    route_key: route.clone(),
+                    capacity_key: route,
                     prompt_params: json!({}),
                 },
                 decision_id: "reserved-provider-retry".into(),
@@ -53,8 +54,19 @@ struct RetryRun {
 }
 
 async fn run_retry(wait_ms: u64, alternative: bool, already_rerouted: usize) -> RetryRun {
+    run_retry_at(wait_ms, alternative, already_rerouted, None, "openai").await
+}
+
+async fn run_retry_at(
+    wait_ms: u64,
+    alternative: bool,
+    already_rerouted: usize,
+    reader_root: Option<PathBuf>,
+    provider: &'static str,
+) -> RetryRun {
     let routing = Arc::new(RetryRouting {
         alternative,
+        provider,
         inputs: Mutex::default(),
     });
     let now = now_ms() as u64;
@@ -65,6 +77,7 @@ async fn run_retry(wait_ms: u64, alternative: bool, already_rerouted: usize) -> 
     status.awaits = Some(wait);
     let probe = probe_with_routing(
         Replies {
+            reader_root,
             follow: json!({"state":"active", "run_id":"retry-run"}),
             run_status: serde_json::to_value(status).unwrap(),
             run_status_after_first: Some(json!({"state":"completed", "run_id":"retry-run"})),
@@ -144,6 +157,21 @@ async fn long_provider_retry_reroutes_after_excluding_the_waiting_model() {
     assert!(
         rendered.contains("openai/gpt-6-luna/xhigh → openai/gpt-6.1-sol"),
         "{rendered}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn sidekick_retry_to_another_provider_keeps_the_reader_project() {
+    let sibling = prefrontal_test_support::ScratchDir::new("sidekick-retry-project");
+    let root = sibling.path().canonicalize().unwrap();
+    crate::persona::workspace_prompt::observe_project_directory("retry-sibling", &root);
+    let run = run_retry_at(900_000, true, 0, Some(root.clone()), "other-provider").await;
+    assert_eq!(run.sessions, 2);
+    assert_eq!(run.inputs.len(), 1);
+    assert_eq!(run.inputs[0].project_root.as_deref(), root.to_str());
+    assert_eq!(
+        run.progress[0]["provider_retry_reroutes"][0]["to"],
+        "other-provider/gpt-6.1-sol"
     );
 }
 

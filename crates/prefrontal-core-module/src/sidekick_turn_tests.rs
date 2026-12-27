@@ -264,6 +264,7 @@ fn thalamus_server_marker_native_reads_deliver_the_sidekick_answer() {
 #[derive(Clone)]
 struct Replies {
     progress: bool,
+    reader_root: Option<PathBuf>,
     send_error: Option<Value>,
     /// When set, `send_error` answers only this many sends; later sends go
     /// through.
@@ -297,6 +298,7 @@ impl Default for Replies {
     fn default() -> Self {
         Self {
             progress: false,
+            reader_root: None,
             send_error: None,
             send_error_times: None,
             admitted_resends: false,
@@ -1385,6 +1387,7 @@ async fn probe_with_decision(
     decision: Option<&str>,
 ) -> Probe {
     let thalamus_wait_on_send = replies.thalamus_wait_on_send;
+    let reader_root = replies.reader_root.clone();
     let event_broca = EventBroca::new(Duration::ZERO, Duration::ZERO, "unused");
     let mut manager = event_broca.runtime().as_ref().clone();
     if let Some(routing) = routing {
@@ -1650,7 +1653,7 @@ async fn probe_with_decision(
         caller_session: "poll-probe-caller".into(),
         cancellation,
     };
-    let backend = BrocaLanesBackend::new(
+    let mut backend = BrocaLanesBackend::new(
         manager,
         &call,
         "poll-probe".into(),
@@ -1659,6 +1662,7 @@ async fn probe_with_decision(
         ]),
         Arc::new(cancel.clone()),
     );
+    backend.routing_root = reader_root.clone();
     let _pin = crate::sidekick::task_role_pin::CallPinGuard::new("poll-probe");
     let session = backend
         .open_session(SessionSpec {
@@ -1691,7 +1695,7 @@ async fn probe_with_decision(
                 decision_id: decision.map(str::to_owned),
             },
             route_exclusions: Vec::new(),
-            binding: root,
+            binding: reader_root.unwrap_or(root),
         })
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
@@ -1793,6 +1797,7 @@ async fn sidekick_permanent_open_refusal_reports_launch_failed_without_usage_wai
         .await
         .unwrap_err();
     let backend = BrocaLanesBackend {
+        routing_root: None,
         shared: probe.shared.clone(),
     };
     let choice = RouteChoice {

@@ -282,11 +282,8 @@ impl LazyRoutingCooldownRecorder {
             )));
         }
         let projects = self.projects.lock().unwrap().clone();
-        let directory = input
-            .project_root
-            .as_deref()
-            .map(Path::new)
-            .or(self.project_root.as_deref());
+        let panel_folder = input.project_root.as_deref().map(Path::new);
+        let directory = panel_folder.or(self.project_root.as_deref());
         if let Some(projects) = projects {
             crate::persona::workspace_prompt::refresh_index_until(&projects, || {
                 self.spending_project.is_some()
@@ -361,6 +358,7 @@ impl LazyRoutingCooldownRecorder {
                     ROUTE_SELECT_PANEL_OP,
                     params.clone(),
                     ESTIMATE_CALL_TIMEOUT,
+                    panel_folder,
                 )
                 .await
             {
@@ -383,7 +381,13 @@ impl LazyRoutingCooldownRecorder {
             parse_select_panel_request_serving(&params, &provider.description.capabilities)
                 .map_err(|r| v1_select_refusal_error(&r))?;
         let bytes = self
-            .send(&lease, ROUTE_SELECT_PANEL_OP, params)
+            .send_with_timeout(
+                &lease,
+                ROUTE_SELECT_PANEL_OP,
+                params,
+                CALL_TIMEOUT,
+                panel_folder,
+            )
             .await
             .map_err(call_error)?;
         let mut answer = cortexkit_role_routing::wire::read_reply::<SelectPanelAnswer>(&bytes)
@@ -399,7 +403,13 @@ impl LazyRoutingCooldownRecorder {
                 let mut replace = PanelReplacementRequest::new(&answer.panel_id, seat.slot);
                 replace.exclude = Some(vec![seat.answer.route.route_key()]);
                 let bytes = self
-                    .send(&lease, ROUTE_SELECT_PANEL_OP, json!(replace))
+                    .send_with_timeout(
+                        &lease,
+                        ROUTE_SELECT_PANEL_OP,
+                        json!(replace),
+                        CALL_TIMEOUT,
+                        panel_folder,
+                    )
                     .await
                     .map_err(call_error)?;
                 let replacement =
