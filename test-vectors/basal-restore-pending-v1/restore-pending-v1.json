@@ -1,0 +1,52 @@
+[
+  {
+    "error": {
+      "code": "restore_pending",
+      "detail": {
+        "retryable": true
+      },
+      "message": "Automations is waiting for review after a restore. Try again after the review."
+    },
+    "request": {
+      "method": "package.register",
+      "params": {
+        "manifest": "{\"audience\":{\"id\":\"$self\",\"kind\":\"agent\"},\"explanation\":\"Handles a review event for the agent assigned to this package.\",\"id\":\"persona-sample\",\"purpose\":\"Exercise package persona approval.\",\"sinks\":[{\"agent\":\"$audience\",\"digest_max\":\"silent\"}],\"trigger\":{\"events\":[{\"module\":\"plexus\",\"name\":\"pull_request_review\",\"version\":1}]},\"version\":1}",
+        "persona": {
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "alfonso",
+          "source": {
+            "kind": "module",
+            "module": "prefrontal"
+          }
+        },
+        "script": "return 1;"
+      }
+    }
+  },
+  {
+    "error": {
+      "code": "restore_pending",
+      "detail": {
+        "retryable": true
+      },
+      "message": "Automations is waiting for review after a restore. Try again after the review."
+    },
+    "request": {
+      "method": "flow.instance.ensure",
+      "params": {
+        "agent_id": "agent_1111111111111111",
+        "generation": 1,
+        "package": "persona-sample",
+        "persona": {
+          "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "id": "alfonso",
+          "source": {
+            "kind": "module",
+            "module": "prefrontal"
+          }
+        },
+        "version": 1
+      }
+    }
+  }
+]

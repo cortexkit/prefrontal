@@ -272,6 +272,7 @@ mod tool_input_delta_v1_tests;
 mod tool_name_1118_tests;
 mod tool_versions_v1_tests;
 mod turn_failure_tests;
+mod waiting_send_tests;
 use super::*;
 use fixtures::*;
 use prefrontal_core::ask::store::AskStore;

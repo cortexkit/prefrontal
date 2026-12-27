@@ -4,11 +4,115 @@ use prefrontal_core_store::runner_head::RunnerHeadPause;
 const MINUTE: i64 = 60_000;
 const HOUR: i64 = 60 * MINUTE;
 
+#[tokio::test]
+async fn waiting_send_holds_later_notices_without_resending_the_first() {
+    use crate::diagnostics_findings::{reply, Inputs};
+    use prefrontal_core_store::runner_head::RunnerHeadObservation;
+    use std::sync::atomic::AtomicI64;
+
+    let mut f = Fixture::on_runner(true, "claude-code", "thalamus-harness");
+    let since = 1_000_000;
+    let first_send = since + MINUTE + 1;
+    let now = Arc::new(AtomicI64::new(first_send));
+    f.adapter = f.adapter.clone().with_receipt_clock(now.clone());
+    f.activity(false, since);
+    let scheduler = f.scheduler();
+    let first = f.notice_at("first", since + 1);
+    let sent = f.send_due(&scheduler, first_send).await.unwrap();
+    assert_eq!(*f.sender.head_refreshes.lock().unwrap(), ["head"]);
+    assert!(f.sender.sends.lock().unwrap()[0]
+        .get("wait_for_account")
+        .is_none());
+
+    let binding = f.store.runner_head_binding("head").unwrap().unwrap();
+    let mut reading = f.store.runner_head_observation("head").unwrap();
+    reading.observe_pause(
+        Some(RunnerHeadPause {
+            run_id: String::new(),
+            waiting_send: Some("second".into()),
+            reason: "auth_required".into(),
+            since_ms: since,
+            next_ms: None,
+        }),
+        first_send,
+    );
+    assert!(f
+        .store
+        .record_runner_head_observation(&binding, &reading)
+        .unwrap());
+    let second = f.notice_at("second", first_send + 1);
+    let third = f.notice_at("third", first_send + 2);
+    let three_hours = since + 3 * HOUR;
+    f.adapter.reconcile_queued(three_hours).await.unwrap();
+    assert!(f.send_due(&scheduler, three_hours).await.is_none());
+    assert_eq!(
+        f.item(&first).attempt_id.as_deref(),
+        Some(sent.attempt_id.as_str())
+    );
+    assert_eq!(f.item(&first).state, ItemState::InFlight);
+    assert_eq!(f.item(&second).state, ItemState::Pending);
+    assert_eq!(f.item(&third).state, ItemState::Pending);
+    assert_eq!(f.sender.sends.lock().unwrap().len(), 1);
+    let findings = reply(
+        Inputs {
+            store: &f.store,
+            activity: &crate::session_activity::SessionActivityTracker::default(),
+            report: &subc_client_rs::HealthReport::ok(),
+            now: three_hours,
+            unshipped_settled_work: &[],
+        },
+        json!({}),
+    )
+    .unwrap();
+    assert!(!findings["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| matches!(
+            row["check"].as_str(),
+            Some("overdue_runner_inbox_sends" | "stranded_inbox_items")
+        )));
+
+    // The person's turn has landed, so the first notice already in the runner
+    // can land too. The next send must contain only the two local notices.
+    reading.observe_pause(None, three_hours);
+    let reading = RunnerHeadObservation {
+        observed_at_ms: Some(three_hours),
+        last_turn_end_ms: Some(three_hours),
+        ..reading
+    };
+    assert!(f
+        .store
+        .record_runner_head_observation(&binding, &reading)
+        .unwrap());
+    let landed = json!({"state":"finished", "run_id":"first-notice-run", "delivered":{"as":"turn","ref":"first-notice-run"}});
+    *f.sender.status.lock().unwrap() = landed.clone();
+    f.adapter
+        .reconcile_queued(three_hours + 5 * MINUTE)
+        .await
+        .unwrap();
+    assert_eq!(f.item(&first).state, ItemState::Landed);
+    *f.sender.send_reply.lock().unwrap() = landed;
+    let bundled = f
+        .send_due(&scheduler, three_hours + 5 * MINUTE)
+        .await
+        .unwrap();
+    assert!([second, third]
+        .iter()
+        .all(|id| f.item(id).attempt_id.as_deref() == Some(bundled.attempt_id.as_str())));
+    assert_eq!(
+        f.item(&first).attempt_id.as_deref(),
+        Some(sent.attempt_id.as_str())
+    );
+    assert_eq!(f.sender.sends.lock().unwrap().len(), 2);
+}
+
 fn pause(f: &Fixture, since: i64, next: Option<i64>) {
     let binding = f.store.runner_head_binding("head").unwrap().unwrap();
     let mut reading = f.store.runner_head_observation("head").unwrap();
     reading.observe_pause(
         Some(RunnerHeadPause {
+            waiting_send: None,
             run_id: reading.current_run.clone().unwrap(),
             reason: "account_limit".into(),
             since_ms: since,

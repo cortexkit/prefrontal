@@ -63,6 +63,7 @@ pub(crate) fn account_pause(
            AND a.residence_harness=b.harness
            AND json_extract(a.residence_address_json,'$.session')=b.native_session
            AND json_extract(o.observation_json,'$.paused_run.reason')='account_limit'
+            AND json_extract(o.observation_json,'$.paused_run.waiting_send') IS NULL
            AND NOT coalesce(json_extract(o.move_wait_end_json,'$.native_session')=b.native_session
              AND json_extract(o.move_wait_end_json,'$.run_id')=
                  json_extract(o.observation_json,'$.paused_run.run_id')

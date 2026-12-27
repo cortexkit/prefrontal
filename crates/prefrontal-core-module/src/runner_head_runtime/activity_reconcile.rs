@@ -31,14 +31,23 @@ impl RunnerHeadSubscription {
         let Some(pause) = &reading.paused_run else {
             return false;
         };
+        let Some(paused_run) = pause.paused_run_id() else {
+            // A wait can end when the person's message starts a run.
+            return matches!(
+                event,
+                Some(LiveEvent::RunStarted(_) | LiveEvent::RunFinished(_))
+            ) || (activity && self.claim_activity_reconcile());
+        };
         match event {
-            Some(LiveEvent::RunStatus(_)) => frame_run.is_none_or(|run| run == pause.run_id),
+            Some(LiveEvent::RunStatus(_)) => frame_run.is_none_or(|run| run == paused_run),
             // The start of the paused run may be a live-attach replay.
-            Some(LiveEvent::RunStarted(started)) => started.run_id == pause.run_id,
+            Some(LiveEvent::RunStarted(started)) => started.run_id == paused_run,
+            // The head may still be waiting for a send after the paused run ends.
+            Some(LiveEvent::RunFinished(ended)) => ended.run_id == paused_run,
             // The hosted harnesses put a changed wait on the frame, with no event in it.
             None if frame.body.get("event").is_none() => {
                 frame.body.get("runner_event").and_then(Value::as_str) == Some("run_status")
-                    && frame_run.is_none_or(|run| run == pause.run_id)
+                    && frame_run.is_none_or(|run| run == paused_run)
             }
             // They announce no resume either: its first sign is a message or a tool call.
             _ => activity && self.claim_activity_reconcile(),
@@ -46,11 +55,15 @@ impl RunnerHeadSubscription {
     }
 
     pub(super) async fn refresh_paused_head(&self) {
-        if !self.has_paused_run() || !self.eligible.load(std::sync::atomic::Ordering::Acquire) {
+        if !self.eligible.load(std::sync::atomic::Ordering::Acquire) {
             return;
         }
+        let was_paused = self.has_paused_run();
         if let Ok(reading) = self.reconcile_activity().await {
-            if reading.paused_run.is_none() && self.is_window_canary().ok() == Some(false) {
+            if was_paused
+                && reading.paused_run.is_none()
+                && self.is_window_canary().ok() == Some(false)
+            {
                 if let Ok(runtime) = self.runtime() {
                     runtime
                         .inbox
@@ -132,16 +145,27 @@ impl RunnerHeadSubscription {
         let terminal = head.last_run_state.as_ref().filter(|_| busy == Some(false));
         let current_run = active.map(|run| run.run_id.clone());
         let now = crate::clock::now_ms();
-        let pause = active.filter(|run| run.state == states::PAUSED).map(|run| {
-            pause_reading(
-                &reading,
-                &run.run_id,
-                run.reason.as_deref(),
-                run.awaits.as_ref(),
-                run.resume_not_before_ms,
-                now,
-            )
-        });
+        let pause = active
+            .filter(|run| run.state == states::PAUSED)
+            .map(|run| {
+                pause_reading(
+                    &reading,
+                    &run.run_id,
+                    run.reason.as_deref(),
+                    run.awaits.as_ref(),
+                    run.resume_not_before_ms,
+                    now,
+                )
+            })
+            .or_else(|| {
+                head.waiting_send.as_ref().map(|waiting| {
+                    let mut pause =
+                        pause_reading(&reading, "", None, Some(&waiting.awaits), None, now);
+                    pause.waiting_send = Some(waiting.send_id.clone());
+                    pause.since_ms = i64::try_from(waiting.since_ms).unwrap_or(now);
+                    pause
+                })
+            });
         reading.observe_pause(pause, now);
         if let Some(run) = &current_run {
             self.observe_catalog_start(&mut reading, run, crate::clock::now_ms())
@@ -236,12 +260,13 @@ pub(super) fn pause_reading(
     let previous = reading
         .paused_run
         .as_ref()
-        .filter(|pause| pause.run_id == run_id);
+        .filter(|pause| pause.paused_run_id() == Some(run_id));
     let reason = reason
         .or_else(|| previous.map(|pause| pause.reason.as_str()))
         .unwrap_or_default();
     RunnerHeadPause {
         run_id: run_id.to_owned(),
+        waiting_send: None,
         reason: reason.to_owned(),
         since_ms: awaits
             .and_then(|wait| i64::try_from(wait.since_ms).ok())

@@ -493,7 +493,7 @@ pub struct RunnerHeadObservation {
     pub current_run: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused_run: Option<RunnerHeadPause>,
-    /// Closed account-limit pauses still count as time away when aging inbox items.
+    /// Closed account-limit pauses and send waits count as time away when aging inbox items.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub account_pause_spans: Vec<(i64, i64)>,
     pub observed_at_ms: Option<i64>,
@@ -528,7 +528,10 @@ pub struct RunnerHeadObservation {
 impl RunnerHeadObservation {
     pub fn observe_pause(&mut self, pause: Option<RunnerHeadPause>, now: i64) {
         if let (Some(previous), Some(current)) = (&self.paused_run, &pause) {
-            if previous.run_id == current.run_id && previous.reason == current.reason {
+            if previous.run_id == current.run_id
+                && previous.waiting_send == current.waiting_send
+                && (previous.reason == current.reason || current.waiting_send.is_some())
+            {
                 self.paused_run = pause;
                 return;
             }
@@ -536,7 +539,7 @@ impl RunnerHeadObservation {
         if let Some(previous) = self
             .paused_run
             .take()
-            .filter(RunnerHeadPause::is_account_limit)
+            .filter(|pause| pause.waiting_send.is_some() || pause.is_account_limit())
         {
             crate::head_availability::close_account_pause(
                 &mut self.account_pause_spans,
@@ -632,12 +635,19 @@ impl RunnerHeadObservation {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RunnerHeadPause {
     pub run_id: String,
+    /// The waiting send's ID. A send that has not started has an empty `run_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_send: Option<String>,
     pub reason: String,
     pub since_ms: i64,
     pub next_ms: Option<i64>,
 }
 
 impl RunnerHeadPause {
+    pub fn paused_run_id(&self) -> Option<&str> {
+        (self.waiting_send.is_none() && !self.run_id.is_empty()).then_some(self.run_id.as_str())
+    }
+
     pub fn is_account_limit(&self) -> bool {
         self.reason == "account_limit"
     }
@@ -2221,6 +2231,53 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn runner_head_pause_observation_reads_old_and_new_rows() {
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct OldObservation {
+            paused_run: OldPause,
+        }
+
+        #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+        struct OldPause {
+            run_id: String,
+            reason: String,
+            since_ms: i64,
+            next_ms: Option<i64>,
+        }
+
+        let old = OldObservation {
+            paused_run: OldPause {
+                run_id: "old-run".into(),
+                reason: "account_limit".into(),
+                since_ms: 10,
+                next_ms: Some(20),
+            },
+        };
+        let old_row = serde_json::to_string(&old).unwrap();
+        let mut reading = decode_observation(Some(old_row)).unwrap();
+        assert_eq!(
+            serde_json::to_value(&reading).unwrap()["paused_run"],
+            serde_json::to_value(&old.paused_run).unwrap()
+        );
+        let pause = reading.paused_run.as_mut().unwrap();
+        assert_eq!(pause.paused_run_id(), Some("old-run"));
+        assert_eq!(pause.waiting_send, None);
+
+        pause.run_id.clear();
+        pause.waiting_send = Some("person-send".into());
+        let new_row = serde_json::to_string(&reading).unwrap();
+        let new_with_old: OldObservation = serde_json::from_str(&new_row).unwrap();
+        assert_eq!(
+            new_with_old.paused_run,
+            OldPause {
+                run_id: String::new(),
+                ..old.paused_run
+            }
+        );
+        assert_eq!(decode_observation(Some(new_row)).unwrap(), reading);
+    }
+
+    #[test]
     fn account_wait_observation_round_trips_the_optional_selection() {
         let legacy = json!({
             "account_wait_continuation": {
@@ -3662,6 +3719,7 @@ mod tests {
             busy: Some(true),
             current_run: Some("run-b".into()),
             paused_run: Some(RunnerHeadPause {
+                waiting_send: None,
                 run_id: "run-b".into(),
                 reason: "account_limit".into(),
                 since_ms: 3,

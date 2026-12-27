@@ -181,7 +181,10 @@ fn quota_head_waits(
             continue;
         };
         let (since, next_check, runner_pause) = if let Some(pause) = reading.paused_run {
-            let Some(next) = pause.next_ms.filter(|_| pause.is_account_limit()) else {
+            let Some(next) = pause
+                .next_ms
+                .filter(|_| pause.waiting_send.is_none() && pause.is_account_limit())
+            else {
                 continue;
             };
             (pause.since_ms, next, true)

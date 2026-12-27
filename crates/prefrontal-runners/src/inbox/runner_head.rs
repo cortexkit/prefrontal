@@ -144,7 +144,8 @@ pub struct RunnerHeadOrphans {
 #[derive(Default)]
 pub struct RunnerHeadQueueState {
     deadlines: std::sync::Mutex<std::collections::HashMap<String, (String, i64)>>,
-    pause_refreshes: std::sync::Mutex<std::collections::HashMap<(String, (String, i64)), i64>>,
+    pause_refreshes:
+        std::sync::Mutex<std::collections::HashMap<(String, (String, Option<String>, i64)), i64>>,
     send_waits: std::sync::Mutex<
         std::collections::HashMap<String, crate::llm_runner_consumer::RunnerSendWait>,
     >,
@@ -1031,8 +1032,8 @@ impl RunnerHeadAdapter {
         {
             let mut deadlines = self.queue_state.pause_refreshes.lock().unwrap();
             let mut current = std::collections::HashMap::with_capacity(holds.len());
-            for (head, run, since, first_waiting) in holds {
-                let key = (head.agent_id.clone(), (run, since));
+            for (head, run, send, since, first_waiting) in holds {
+                let key = (head.agent_id.clone(), (run, send, since));
                 let first = first_waiting
                     .max(since)
                     .saturating_add(PAUSE_REFRESH_INTERVAL_MS);
@@ -2446,6 +2447,18 @@ impl RunnerHeadAdapter {
         let _following = self.queue_state.session_users(&agent_id).read_owned().await;
         let now = self.receipt_now();
         let id = attempt.attempt_id.as_str();
+        if reply
+            .as_ref()
+            .is_ok_and(|send| send["state"] == "pending" && delivery_pending(send))
+        {
+            match self.store.inbox_runner_head_unexpected_pending(id) {
+                Ok(Some(binding)) => self.sender.request_head_refresh(&binding),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::debug!(attempt_id = id, %error, "could not check whether a queued inbox send needs a head refresh")
+                }
+            }
+        }
         if self.catalog.is_some() {
             let handled = (|| match &reply {
                 Err(error) if error.code == "runner_head_catalog_dispatch_deferred" => {

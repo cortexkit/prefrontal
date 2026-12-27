@@ -4217,6 +4217,10 @@ impl RunnerHeadSubscription {
         };
         let activity = kind.is_some_and(activity_reconcile::is_activity);
         if self.pause_may_have_changed(&reading, &frame, event.as_ref(), frame_run, activity) {
+            let had_paused_run = reading
+                .paused_run
+                .as_ref()
+                .is_some_and(|pause| pause.paused_run_id().is_some());
             if let Ok(updated) = self.reconcile_activity().await {
                 if updated.paused_run != reading.paused_run && !self.is_window_canary()? {
                     runtime
@@ -4226,7 +4230,7 @@ impl RunnerHeadSubscription {
                 reading = updated;
                 reconciled_active_pending = self.reconciled_active_run_pending(frame_run);
             }
-            if matches!(&event, Some(LiveEvent::RunStarted(_))) {
+            if had_paused_run && matches!(&event, Some(LiveEvent::RunStarted(_))) {
                 reading.cursor = frame.cursor.map(Value::Object).or(reading.cursor);
                 return self.save_observation(reading, false);
             }
@@ -4308,7 +4312,13 @@ impl RunnerHeadSubscription {
                 self.retire_account_wait(&mut reading, &started.run_id)?;
                 self.retire_restart_prompt(&mut reading, &started.run_id)?;
                 reading.latest_started_run = Some(started.run_id.clone());
-                reading.observe_pause(None, now);
+                if reading
+                    .paused_run
+                    .as_ref()
+                    .is_some_and(|pause| pause.paused_run_id().is_some())
+                {
+                    reading.observe_pause(None, now);
+                }
                 reading.busy = Some(true);
                 reading.current_run = Some(started.run_id);
                 reading.observed_at_ms = Some(now);
@@ -4334,7 +4344,7 @@ impl RunnerHeadSubscription {
                 if reading
                     .paused_run
                     .as_ref()
-                    .is_some_and(|pause| pause.run_id == ended.run_id)
+                    .is_some_and(|pause| pause.paused_run_id() == Some(ended.run_id.as_str()))
                 {
                     reading.observe_pause(None, now);
                 }

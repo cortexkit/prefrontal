@@ -899,21 +899,36 @@ mod tests {
     #[cfg(test)]
     #[tokio::test]
     async fn a_restore_that_the_person_has_not_looked_at_refuses_nothing_for_good() {
+        let recorded: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../test-vectors/basal-restore-pending-v1/restore-pending-v1.json"
+        ))
+        .unwrap();
         let (basal, client) = fixture();
-        let mut pending = ErrorBody::new(RESTORE_PENDING, "Look at the restored automations.");
-        pending.detail = Some(json!({"retryable": true}));
-        basal.control(Control::RefuseBody(pending.clone()));
-        assert!(matches!(
-            client.instance_live().await,
-            Err(BasalCoreError::RouteLost(_))
-        ));
-        register(&client, 4).await;
-        basal.control(Control::RefuseBody(pending));
-        assert!(matches!(
-            client.instance_ensure(&ensure(4, 1)).await,
-            Err(BasalCoreError::RouteLost(_))
-        ));
-        client.instance_ensure(&ensure(4, 1)).await.unwrap();
+        for sample in &recorded {
+            let refusal: ErrorBody = serde_json::from_value(sample["error"].clone()).unwrap();
+            assert_eq!(refusal.code, RESTORE_PENDING);
+            basal.control(Control::RefuseBody(refusal.clone()));
+            assert!(matches!(
+                client.instance_live().await,
+                Err(BasalCoreError::RouteLost(_))
+            ));
+            basal.control(Control::RefuseBody(refusal.clone()));
+            let params = PackageRegisterParams {
+                script: "// package script bytes\n".into(),
+                manifest: MANIFEST.into(),
+            };
+            assert!(matches!(
+                client.package_register(&params).await,
+                Err(BasalCoreError::RouteLost(_))
+            ));
+            register(&client, 4).await;
+            basal.control(Control::RefuseBody(refusal));
+            assert!(matches!(
+                client.instance_ensure(&ensure(4, 1)).await,
+                Err(BasalCoreError::RouteLost(_))
+            ));
+            client.instance_ensure(&ensure(4, 1)).await.unwrap();
+        }
     }
 
     #[cfg(test)]

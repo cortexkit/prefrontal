@@ -384,6 +384,40 @@ fn queued_head_sends(c: &Connection) -> rusqlite::Result<Vec<RunnerHeadQueuedSen
 }
 
 impl AlfonsoCoreStore {
+    /// Recheck the head only when a plain send queued without a known busy run
+    /// or pause, and only on the binding that accepted the send.
+    pub fn inbox_runner_head_unexpected_pending(
+        &self,
+        id: &str,
+    ) -> Result<Option<RunnerHeadSubscriptionBinding>, CoreStoreError> {
+        self.with_read(|c| {
+            c.prepare_cached(concat!(
+                "SELECT b.agent_id,b.runner_module,b.harness,b.native_session,b.project_root,
+                        b.plan_identity,b.adopted_at_ms
+                 FROM inbox_attempt a JOIN runner_head_binding b ON b.agent_id=a.target_id
+                 JOIN agent h ON h.agent_id=b.agent_id AND h.residence_epoch=a.residence_epoch
+                 LEFT JOIN runner_head_observation o ON o.agent_id=b.agent_id
+                 WHERE a.attempt_id=?1 AND a.target_kind='head' AND a.adapter=?2
+                   AND a.phase='sending' AND a.delivery_mode=?3
+                   AND h.terminal_reason IS NULL AND h.residence_state='live'
+                   AND b.adopted_at_ms IS NOT NULL AND h.residence_harness=b.harness
+                   AND json_extract(h.residence_address_json,'$.session')=b.native_session
+                   AND json_extract(a.address_json,'$.session')=b.native_session
+                   AND json_extract(a.address_json,'$.runner_module')=b.runner_module
+                   AND json_extract(a.address_json,'$.harness')=b.harness
+                   AND json_extract(a.address_json,'$.project_root')=b.project_root
+                   AND coalesce(json_extract(o.observation_json,'$.busy'),0)=0
+                   AND json_type(o.observation_json,'$.paused_run') IS NOT 'object'",
+                ordinary_queue_owner!(),
+            ))?
+            .query_row(
+                rusqlite::params![id, RUNNER_HEAD_ADAPTER, RUNNER_HEAD_QUEUE],
+                RunnerHeadSubscriptionBinding::from_row,
+            )
+            .optional()
+        })
+    }
+
     /// Read whether an earlier plain-queue send still reserves this head's next
     /// ordinary position, without entering the claim writer transaction.
     pub fn inbox_runner_head_queue_held(
@@ -403,12 +437,22 @@ impl AlfonsoCoreStore {
     /// One clock per head, however many ordinary items have to wait there.
     pub fn inbox_runner_head_pause_holds(
         &self,
-    ) -> Result<Vec<(RunnerHeadSubscriptionBinding, String, i64, i64)>, CoreStoreError> {
+    ) -> Result<
+        Vec<(
+            RunnerHeadSubscriptionBinding,
+            String,
+            Option<String>,
+            i64,
+            i64,
+        )>,
+        CoreStoreError,
+    > {
         self.with_inbox_reader("runner_pause_holds", |c| {
             c.prepare_cached(
                 "SELECT b.agent_id,b.runner_module,b.harness,b.native_session,b.project_root,
                         b.plan_identity,b.adopted_at_ms,
                         json_extract(o.observation_json,'$.paused_run.run_id'),
+                         json_extract(o.observation_json,'$.paused_run.waiting_send'),
                         json_extract(o.observation_json,'$.paused_run.since_ms'),
                         (SELECT min(max(i.created_at_ms,coalesce(i.deliver_after_ms,i.created_at_ms)))
                           FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=b.agent_id
@@ -421,7 +465,7 @@ impl AlfonsoCoreStore {
                    AND json_extract(a.residence_address_json,'$.session')=b.native_session
                    AND first_waiting IS NOT NULL",
             )?.query_map([], |row| Ok((
-                RunnerHeadSubscriptionBinding::from_row(row)?, row.get(7)?, row.get(8)?, row.get(9)?,
+                RunnerHeadSubscriptionBinding::from_row(row)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?,
             )))?.collect()
         })
     }

@@ -230,6 +230,7 @@ struct Sender {
     retract_error: Mutex<Option<ErrorBody>>,
     retract_reply: Mutex<Value>,
     status_ids: Mutex<Vec<String>>,
+    head_refreshes: Mutex<Vec<String>>,
     sends: Mutex<Vec<Value>>,
     wake_writes: Mutex<Vec<Vec<u8>>>,
     display_mode: Mutex<&'static str>,
@@ -257,6 +258,16 @@ impl crate::inbox::wake::DisplayPort for Display {
 
 #[async_trait]
 impl RunnerHeadSender for Sender {
+    fn request_head_refresh(
+        &self,
+        binding: &prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding,
+    ) {
+        self.head_refreshes
+            .lock()
+            .unwrap()
+            .push(binding.agent_id.clone());
+    }
+
     async fn write_wake(&self, bytes: &[u8]) {
         self.wake_writes.lock().unwrap().push(bytes.to_vec());
         let mode = *self.display_mode.lock().unwrap();
@@ -392,6 +403,7 @@ impl Fixture {
             retract_error: Mutex::new(None),
             retract_reply: Mutex::new(json!({"state":"retracted"})),
             status_ids: Mutex::new(vec![]),
+            head_refreshes: Mutex::default(),
             sends: Mutex::new(vec![]),
             wake_writes: Mutex::default(),
             display_mode: Mutex::new("stored"),

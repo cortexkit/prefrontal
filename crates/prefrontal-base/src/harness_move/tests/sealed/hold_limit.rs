@@ -165,6 +165,7 @@ async fn a_move_continuation_claims_only_in_the_chat_the_switch_leaves_running()
                     &rig.binding(),
                     &RunnerHeadObservation {
                         paused_run: Some(RunnerHeadPause {
+                            waiting_send: None,
                             run_id: "paused-run".into(),
                             reason: "account_limit".into(),
                             since_ms: 10,

@@ -303,4 +303,28 @@ mod tests {
         assert!(set(true).await.unwrap_err().contains("cannot advance"));
         assert_eq!(*runner.0.lock().unwrap(), (false, MAX_HOLD_REV));
     }
+
+    /// What Third-Party Harnesses describes with its new rules on, and before them.
+    #[tokio::test]
+    async fn a_harness_that_names_the_hold_is_asked_for_it() {
+        struct Described(Value);
+        #[async_trait::async_trait]
+        impl RunnerHeadPort for Described {
+            async fn call(&self, method: &str, _: Value) -> Result<Value, ErrorBody> {
+                assert_eq!(method, OP_ROLE_DESCRIBE);
+                Ok(self.0.clone())
+            }
+        }
+        for (recorded, named) in [
+            (include_str!("../../../../test-vectors/thalamus-new-rules-describe-v1/antigravity.json"), true),
+            (include_str!("../../../../test-vectors/thalamus-new-rules-describe-v1/claude-code.json"), true),
+            (include_str!("../../../../test-vectors/thalamus-new-rules-describe-v1/opencode2.json"), true),
+            (include_str!("../../../../test-vectors/thalamus-new-rules-describe-v1/pi.json"), true),
+            (include_str!("../../../../test-vectors/thalamus-sealed-history-describe-v5.5/with-sealed-history.json"), false),
+        ] {
+            let describe: Value = serde_json::from_str(recorded).unwrap();
+            cortexkit_role_llm_runner::describe::check_describe(&describe).unwrap();
+            assert_eq!(supports_hold(&Described(describe)).await, Ok(named));
+        }
+    }
 }

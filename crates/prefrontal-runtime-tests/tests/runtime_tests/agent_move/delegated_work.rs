@@ -42,6 +42,7 @@ async fn delegated_work_takes_precedence_over_a_reported_account_pause() {
             &binding,
             &prefrontal_core_store::runner_head::RunnerHeadObservation {
                 paused_run: Some(prefrontal_core_store::runner_head::RunnerHeadPause {
+                    waiting_send: None,
                     run_id: "paused-run".into(),
                     reason: "account_limit".into(),
                     since_ms: 10,

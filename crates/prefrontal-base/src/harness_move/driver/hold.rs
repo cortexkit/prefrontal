@@ -195,7 +195,7 @@ impl Driver<'_> {
                 .store()
                 .runner_head_observation(&row.source.agent_id)?
                 .paused_run
-                .is_some_and(|pause| pause.is_account_limit()))
+                .is_some_and(|pause| pause.paused_run_id().is_some() && pause.is_account_limit()))
     }
 
     pub(super) async fn account_wait_hold(
