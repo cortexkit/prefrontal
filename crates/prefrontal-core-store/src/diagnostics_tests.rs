@@ -1096,6 +1096,32 @@ fn stranded_inbox_ignores_a_paused_workers_items_until_resume() {
     );
 }
 
+/// A worker whose account has no room can't take its items until the account does.
+#[test]
+fn stranded_inbox_ignores_a_workers_items_while_its_account_has_no_room() {
+    let store = fresh_store("diagnostics-inbox-quota");
+    let now = 20_000_000;
+    seed_pending_launch(&store, "bg_quota", now - 3_000_000, "{}");
+    seed_inbox_item(&store, "ii_quota", "worker", "bg_quota", now - 1_800_000);
+    for (retry_at, stranded) in [(now + 60_000, 0), (now - 60_000, 0), (now - 1_000_000, 1)] {
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE manager_task SET task_state='running',status_snapshot='running',
+                       progress_json=json_object('brocaQuotaExhausted',
+                         json_object('run','run-1','routingWait',json_object('retry_at',?1)))
+                     WHERE background_task_id='bg_quota'",
+                    [retry_at],
+                )
+            })
+            .unwrap();
+        let rows = store
+            .diagnostics_stranded_inbox(now - 600_000, now)
+            .unwrap();
+        assert_eq!(rows.len(), stranded, "recheck at {retry_at}, now {now}");
+    }
+}
+
 /// A queued launch past the caller's floor is found with its model and position
 /// among the other pending launches of that model.
 #[test]

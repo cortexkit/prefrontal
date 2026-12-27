@@ -28,6 +28,9 @@ pub struct ToolDumpHit {
     pub excerpt: String,
 }
 
+/// How long a worker's overdue account recheck still counts as waiting.
+const QUOTA_RECHECK_MS: i64 = 15 * 60_000;
+
 impl AlfonsoCoreStore {
     pub fn diagnostics_tool_cursor(&self, source: &str) -> Result<Option<String>, String> {
         self.with_read(|conn| {
@@ -769,6 +772,7 @@ impl AlfonsoCoreStore {
     /// keeps it: that hold should have ended. A pending item scheduled for later
     /// or held by a future account retry on the current route is not stranded.
     /// Those waits block new claims, not settlement of earlier attempts.
+    /// The items of a worker whose account has no room wait for that account.
     /// A worker's item counts as left behind once the worker ended before
     /// `created_before` too.
     pub fn diagnostics_stranded_inbox(
@@ -806,7 +810,23 @@ impl AlfonsoCoreStore {
                 "SELECT EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?1
                    AND MAX(COALESCE(completed_at,0),COALESCE(finalized_at,0))>?2)",
             )?;
+            // The wait rechecks its account in steps of a quarter of an hour. One whose
+            // recheck is long overdue has stopped, and its items count again.
+            let mut waits_for_quota = conn.prepare(
+                "SELECT EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?1
+                   AND json_valid(progress_json)
+                   AND json_extract(progress_json,'$.brocaQuotaExhausted.routingWait.retry_at')>?2)",
+            )?;
             for row in rows {
+                if row.target_kind == "worker"
+                    && !row.target_ended
+                    && waits_for_quota
+                        .query_row(params![row.target_id, now - QUOTA_RECHECK_MS], |r| {
+                            r.get(0)
+                        })?
+                {
+                    continue;
+                }
                 if row.target_ended
                     && row.target_kind == "worker"
                     && ended_lately
