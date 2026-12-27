@@ -25,6 +25,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "x-ck-required": false,
           "default": true,
           "x-ck-order": 10
@@ -39,6 +40,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "x-ck-required": false,
           "default": 6,
           "x-ck-order": 20,
@@ -59,6 +61,7 @@
         "user"
       ],
       "x-ck-apply": "live",
+      "x-ck-guards": true,
       "x-ck-required": false,
       "x-ck-hidden": true
     },
@@ -102,6 +105,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": true,
               "default": "r2",
               "x-ck-order": 10,
               "oneOf": [
@@ -149,6 +153,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 10,
           "default": 0,
@@ -182,6 +187,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 10,
           "default": "auto",
@@ -234,6 +240,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": true,
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
               "x-ck-required": false,
               "x-ck-order": 10
@@ -249,6 +256,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": true,
               "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
               "x-ck-required": false,
               "x-ck-order": 20
@@ -264,6 +272,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": true,
               "minLength": 1,
               "x-ck-required": false,
               "x-ck-order": 30
@@ -298,6 +307,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "exclusiveMinimum": 0,
           "x-ck-required": false,
           "x-ck-order": 10,
@@ -326,6 +336,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "exclusiveMinimum": 0,
           "x-ck-required": false,
           "x-ck-order": 10,
@@ -356,6 +367,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "minLength": 1,
           "x-ck-required": false,
           "x-ck-order": 10
@@ -369,6 +381,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "minimum": 0,
           "x-ck-required": false,
           "x-ck-order": 50,
@@ -385,6 +398,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "items": {
             "type": "string",
@@ -422,6 +436,7 @@
                 "user"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": false,
               "minimum": 0,
               "maximum": 9007199254740991,
               "x-ck-required": false,
@@ -455,6 +470,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": false,
               "x-ck-required": false,
               "x-ck-order": 10,
               "default": true
@@ -482,6 +498,7 @@
                 "user"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": false,
               "minimum": 0,
               "x-ck-required": false,
               "x-ck-order": 10,
@@ -507,6 +524,7 @@
                     "user"
                   ],
                   "x-ck-apply": "live",
+                  "x-ck-guards": false,
                   "x-ck-required": false,
                   "x-ck-order": 10,
                   "default": true
@@ -529,6 +547,7 @@
         "project"
       ],
       "x-ck-apply": "live",
+      "x-ck-guards": false,
       "x-ck-required": false,
       "items": {
         "type": "string",
@@ -583,6 +602,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 10
         },
@@ -600,6 +620,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 30
         },
@@ -617,6 +638,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 40
         },
@@ -634,6 +656,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 50
         },
@@ -652,6 +675,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 60
         },
@@ -754,6 +778,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "minLength": 1,
           "x-ck-required": false,
           "x-ck-order": 20,
@@ -787,6 +812,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "minimum": 1,
           "maximum": 9007199254740991,
           "x-ck-required": false,
@@ -817,6 +843,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": false,
               "minimum": 1,
               "maximum": 10080,
               "default": 30,
@@ -833,6 +860,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": false,
               "minimum": 1,
               "maximum": 10080,
               "default": 120,
@@ -849,6 +877,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": false,
               "minimum": 1,
               "maximum": 10080,
               "default": 120,
@@ -868,6 +897,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "maximum": 4294967295,
           "exclusiveMinimum": 0,
           "x-ck-required": false,
@@ -884,6 +914,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "x-ck-required": false,
           "x-ck-order": 30,
           "default": true
@@ -898,6 +929,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "minimum": 0,
           "maximum": 1024,
           "x-ck-required": false
@@ -912,6 +944,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "minimum": 0,
           "maximum": 1024,
           "x-ck-required": false
@@ -943,6 +976,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "minimum": 0,
           "maximum": 3650,
           "default": 30,
@@ -960,6 +994,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "minimum": 0,
           "maximum": 3650,
           "default": 30,
@@ -977,6 +1012,7 @@
             "project"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": true,
           "minimum": 0,
           "maximum": 3650,
           "default": 30,
@@ -1008,6 +1044,7 @@
             "user"
           ],
           "x-ck-apply": "live",
+          "x-ck-guards": false,
           "minimum": 0,
           "maximum": 9007199254740991,
           "default": 180,
@@ -1042,6 +1079,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": true,
               "pattern": "^\\d{2}:\\d{2}$",
               "x-ck-required": false,
               "x-ck-order": 10
@@ -1057,6 +1095,7 @@
                 "project"
               ],
               "x-ck-apply": "live",
+              "x-ck-guards": true,
               "pattern": "^\\d{2}:\\d{2}$",
               "x-ck-required": false,
               "x-ck-order": 20

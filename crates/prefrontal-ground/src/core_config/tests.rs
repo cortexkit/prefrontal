@@ -73,6 +73,32 @@ fn managed_config_schema_has_desktop_titles() {
 }
 
 #[test]
+fn every_setting_says_whether_its_change_needs_confirming() {
+    // With Settings protection on, the app saves a setting with `x-ck-guards: false`
+    // without asking the person to verify. That's right only where no value lets a
+    // Fonso or worker do, reach or spend more, sends data elsewhere, or deletes a chat.
+    assert_eq!(
+        managed_schema().settings_without_classification(),
+        Vec::<String>::new(),
+        "give each new setting `x-ck-guards`, and `true` when in doubt"
+    );
+    let schema = schema::core_config_schema();
+    for setting in [
+        "autonomy/properties/level",
+        "worktrees/properties/prepare",
+        "knowhow/properties/provider",
+        "workers/properties/max_running",
+        "session_retention/properties/masons",
+        // Questions don't go ahead by their default during these hours.
+        "notices/properties/quiet_hours/properties/start",
+        "notices/properties/quiet_hours/properties/end",
+    ] {
+        let setting = schema.pointer(&format!("/properties/{setting}")).unwrap();
+        assert_eq!(setting["x-ck-guards"], true, "{setting}");
+    }
+}
+
+#[test]
 fn managed_config_schema_setting_levels_inherit_without_simpler_children() {
     // The desktop Settings screen reads `x-ck-level` to decide which settings
     // appear under Simple, Advanced and Expert. A setting inherits the nearest
