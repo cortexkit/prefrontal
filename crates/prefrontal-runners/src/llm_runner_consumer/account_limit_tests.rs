@@ -23,6 +23,10 @@ const WAL_PAUSED: &[u8] = include_bytes!(
 );
 
 #[cfg(test)]
+#[path = "thalamus_causes_tests.rs"]
+mod thalamus_causes_tests;
+
+#[cfg(test)]
 struct CapturedReplies {
     status: &'static [u8],
     head: &'static [u8],
