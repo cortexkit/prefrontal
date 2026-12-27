@@ -552,6 +552,43 @@ async fn mint_owner_yes_covers_only_the_plan_its_question_showed() {
     answer_owner_and_mint(&rt, id).await;
 }
 
+/// The owner reads beside the options that a yes doesn't start a plan that the checks
+/// refuse, and whether the corrected one comes back to him.
+#[test]
+fn the_owner_question_says_what_a_yes_does_with_an_unusable_plan() {
+    let mut declared_too_few = owner_candidate_plan();
+    declared_too_few["declared_slice_count"] =
+        json!(declared_too_few["slices"].as_array().unwrap().len() + 1);
+    for (case, mint, plan, expected) in [
+        (
+            "missing",
+            SpecMintPolicy::Auto,
+            Value::Null,
+            Some("This round has no slice plan. \"fold and mint as-is\" asks the merge model for one first; if it passes the checks, its slices start without another question."),
+        ),
+        (
+            "refused",
+            SpecMintPolicy::Owner,
+            declared_too_few,
+            Some("the machine plan must cover every slice the plan describes. \"fold and mint as-is\" keeps the fold, but asks the merge model for a corrected plan first; you decide on that plan before its slices start."),
+        ),
+        ("usable", SpecMintPolicy::Auto, owner_candidate_plan(), None),
+    ] {
+        let rt = runtime();
+        init_git_repo(&rt.core_ctx.project_root);
+        let id = format!("ct_owner_question_plan_{case}");
+        harvest_round_with_plan(&rt, &id, mint, Verdict::Escalate, plan);
+        let snapshot = rt.store.get_consult_snapshot(&id).unwrap().unwrap();
+        let ask = AskStore::get(rt.store.as_ref(), &spec_owner_loop_ask_id(&snapshot, 0))
+            .unwrap()
+            .unwrap();
+        match expected {
+            Some(expected) => assert!(ask.question.ends_with(expected), "{case}: {}", ask.question),
+            None => assert!(!ask.question.contains("merge model"), "{case}: {}", ask.question),
+        }
+    }
+}
+
 /// `validation_only` ends with its review. The owner's yes to a fold whose plan the
 /// validator rejected closes the campaign, also after a restart: no re-ask looks for a
 /// plan that could start work.

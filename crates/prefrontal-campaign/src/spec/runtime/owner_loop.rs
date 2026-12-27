@@ -821,6 +821,10 @@ impl CampaignService {
                 "\n\nThe merge also rewrote {sections}, but that text was not taken. The report shows it and says why."
             ));
         }
+        if let Some(note) = unusable_plan_note(ports, snapshot, campaign, document, candidate_plan)?
+        {
+            question.push_str(&format!("\n\n{note}"));
+        }
         if trigger == Some(MINT_OWNER_DECISION_TRIGGER) {
             question = format!(
                 "mint: owner decides. The aggregator voted to fold and mint. Inspect the candidate slice plan and corrected fold in {} before authorizing mint.\n\n{question}",
@@ -1977,6 +1981,62 @@ pub fn owner_loop_boundary_action(
         Verdict::FoldAndMint => OwnerLoopBoundaryAction::FoldAndMint,
         Verdict::Escalate => unreachable!("handled above"),
     }
+}
+
+/// What a yes to the fold does when the round's plan can't start work as it stands. The
+/// plan goes through the check that the step before mint runs, so the question promises
+/// a repair exactly when that step asks for one. `None` for a usable plan, and for a
+/// campaign that ends with its review.
+fn unusable_plan_note(
+    ports: &dyn CampaignPorts,
+    snapshot: &ConsultSnapshot,
+    campaign: &CampaignRecord,
+    document: &SpecDocument,
+    plan: Option<&SpecSlicePlan>,
+) -> Result<Option<String>, ManagerOpError> {
+    let marker = ports
+        .store()
+        .get_spec_validation(&snapshot.consult.consult_id)
+        .map_err(ManagerOpError::store)?;
+    let validation_only = match marker {
+        Some(marker) => marker.validation_only,
+        None => requested_plan(snapshot)
+            .ok()
+            .and_then(|plan| plan.spec)
+            .is_some_and(|spec| spec.validation_only),
+    };
+    if validation_only {
+        return Ok(None);
+    }
+    let what = match plan {
+        None => "This round has no slice plan. \"fold and mint as-is\" asks the merge model for one first".to_string(),
+        Some(plan) => {
+            let append_only_files = prefrontal_core::campaign::spec::validated_append_only_files(
+                &document.append_only_files,
+            )
+            .map_err(ManagerOpError::invalid)?;
+            let validation = validate_slice_plan_with_execution_and_append_only_files(
+                plan,
+                document.plan_caps(),
+                spec_slice_plan_execution(campaign),
+                &append_only_files,
+            );
+            if validation.valid {
+                return Ok(None);
+            }
+            format!(
+                "The slice plan of this round can't start work: {}. \"fold and mint as-is\" keeps the fold, but asks the merge model for a corrected plan first",
+                validation.rejection_finding()
+            )
+        }
+    };
+    let then = match document.mint {
+        SpecMintPolicy::Owner => "you decide on that plan before its slices start",
+        SpecMintPolicy::Auto => {
+            "if it passes the checks, its slices start without another question"
+        }
+    };
+    Ok(Some(format!("{what}; {then}.")))
 }
 
 /// The two owner-loop asks a parked spec campaign can wait on.
