@@ -1106,15 +1106,14 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
     macro_rules! hosted {
         ($file:literal) => {
             include_bytes!(concat!(
-                "../../../../../../test-vectors/thalamus-model-unavailable-v1/",
+                "../../../../../../test-vectors/thalamus-model-unavailable-v1.1/",
                 $file,
                 ".json"
             )) as &[u8]
         };
     }
     let waited = |bytes| queued_refusal_sample(bytes);
-    // The hosted harnesses record bare bodies, and no reply of `session.send_status`.
-    let hosted_wait = json!({"state":"finished", "run_id":"hosted-run", "reason":"error"});
+    // The hosted harnesses record bare bodies.
     let bare = |bytes| serde_json::from_slice::<Value>(bytes).unwrap();
     let recordings = [
         (
@@ -1135,21 +1134,21 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
             "provider_not_signed_in",
             ("claude-code", "thalamus-harness"),
             hosted!("send-provider-not-signed-in"),
-            hosted_wait.clone(),
+            bare(hosted!("send-status-provider-not-signed-in")),
             bare(hosted!("run-status-provider-not-signed-in")),
         ),
         (
             "model_unknown",
             ("claude-code", "thalamus-harness"),
             hosted!("send-model-unknown"),
-            hosted_wait,
+            bare(hosted!("send-status-model-unknown")),
             bare(hosted!("run-status-model-unknown")),
         ),
     ];
     for (code, (harness, runner), refused, waited, run) in recordings {
         let mut notices = vec![];
-        // A runner may also say outright that the queued message never ran, with a reason that
-        // this build doesn't know. The run's error names the cause all the same.
+        // An older runner calls the queued message finished with an error, a newer one says that
+        // it never ran. The run's error names the cause in both.
         for in_queue in [None, Some("finished"), Some("not_delivered")] {
             let (f, sender, clock) = setup_on_runner(harness, runner);
             let item = f.sibling();
@@ -1157,10 +1156,12 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
                 *sender.reply.lock().unwrap() =
                     Ok(json!({"state":"pending","submission_id":"waiting"}));
                 let mut status = waited.clone();
-                if state == "not_delivered" {
-                    status["state"] = json!(state);
-                    status["reason"] = json!("start_refused");
-                }
+                status["state"] = json!(state);
+                status["reason"] = json!(if state == "finished" {
+                    "error"
+                } else {
+                    "start_refused"
+                });
                 *sender.status.lock().unwrap() = Some(status);
                 *sender.result.lock().unwrap() = Ok(run.clone());
             } else {
@@ -1260,6 +1261,35 @@ async fn a_queued_message_without_an_account_waits_alike_under_both_replies() {
         assert_eq!(waits[0], waits[1], "{case}");
         assert!(waits[0].0 > 10, "{case}");
     }
+}
+
+#[tokio::test]
+async fn a_message_that_waited_in_a_program_switched_off_is_sent_again() {
+    macro_rules! recorded {
+        ($file:literal) => {
+            serde_json::from_slice::<Value>(include_bytes!(concat!(
+                "../../../../../../test-vectors/thalamus-message-ends-switched-off-v1/",
+                $file,
+                ".reply.json"
+            )))
+            .unwrap()
+        };
+    }
+    let (f, sender, clock) = setup_on_runner("opencode2", "thalamus-harness");
+    let item = f.sibling();
+    *sender.reply.lock().unwrap() = Ok(json!({"state":"pending","submission_id":"waiting"}));
+    *sender.status.lock().unwrap() = Some(recorded!("waited.session.send_status"));
+    *sender.result.lock().unwrap() = Ok(recorded!("waited.run.status"));
+    send_at(&f, &clock, "head", 10).await.unwrap();
+    assert_eq!(f.item(&item).state, ItemState::Pending);
+    assert!(f.item(&item).attempt_id.is_none());
+
+    *sender.reply.lock().unwrap() =
+        Ok(json!({"state":"active","run_id":"later","delivered":{"as":"turn","ref":"later"}}));
+    let again = retry_at(&f, &item);
+    assert!(again > 10);
+    send_at(&f, &clock, "head", again).await.unwrap();
+    assert_eq!(f.item(&item).state, ItemState::Landed);
 }
 
 #[tokio::test]

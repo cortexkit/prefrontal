@@ -1,0 +1,25 @@
+{
+  "awaits": {
+    "party": "nobody",
+    "since_ms": 1310000
+  },
+  "error": {
+    "cause": "switched_off",
+    "class": "host_unavailable",
+    "detail": {
+      "cause": "switched_off",
+      "subject": {
+        "harness": "opencode2"
+      }
+    },
+    "message": "The Harness is switched off. Switch it on in Alfonso's settings, under Third-Party Harnesses, then send your message again.",
+    "provider_code": "provider_error"
+  },
+  "state": "error",
+  "undelivered_steers": [],
+  "usage": {
+    "by_model": [],
+    "steps": 0,
+    "unreported_steps": 0
+  }
+}
