@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "code": "store_error",
+    "detail": {
+      "stored": true
+    },
+    "message": "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start."
+  },
+  "request": {
+    "method": "agent.set_persona",
+    "params": {
+      "agent_id": "agent_dddddddd",
+      "apply": "now",
+      "persona": "@example/persona-notes"
+    }
+  },
+  "route": {
+    "harness": "alfonso-desktop",
+    "principal": "direct"
+  }
+}

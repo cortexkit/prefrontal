@@ -38,6 +38,9 @@ pub const CAP_CONSENT_CARD_EXPLANATIONS_V1: &str = "consent-card-explanations/v1
 /// Cingulate accepts flow and package cards without a deadline when it
 /// advertises this capability.
 pub const CAP_CONSENT_NO_EXPIRY_V1: &str = "consent-no-expiry/v1";
+/// Approvals answers `consent.open_cards` for up to 64 card ids in one call,
+/// including cards another module filed.
+pub const CAP_CONSENT_OPEN_CARDS_V1: &str = "consent-open-cards/v1";
 pub const CAP_FLOW_INSTALL_SECRETS_V1: &str = "flow-install-secrets/v1";
 /// The `consent.request` keys that only a provider with
 /// [`CAP_CONSENT_CARD_TEXT_V1`] accepts.
@@ -588,6 +591,7 @@ impl ConsentClient {
                 | "consent.withdraw"
                 | "consent.answer"
                 | "consent.list_pending"
+                | "consent.open_cards"
                 | "consent.outcomes"
         ) {
             return Err(ErrorBody::new(

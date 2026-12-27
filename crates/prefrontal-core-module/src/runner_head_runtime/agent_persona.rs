@@ -36,7 +36,7 @@ impl ManagerRuntime {
         &self,
         params: Value,
         operator: Option<&str>,
-        refresh: impl FnOnce(String, Option<Policy>) -> F,
+        mut refresh: impl FnMut(String, Option<Policy>) -> F,
     ) -> Result<Value, ErrorBody>
     where
         F: Future<Output = Result<RefreshOutcome, ErrorBody>>,
@@ -83,22 +83,58 @@ impl ManagerRuntime {
         let (changed, local_digest) =
             self.record_agent_persona(agent_id, request.persona.as_str(), package.as_ref())?;
         let mut plan_sent = false;
-        if policy.is_some() && self.store
-        .runner_head_binding(agent_id)
-        .map_err(|_| refuse("store_error", "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start."))?
-        .is_some_and(|binding| binding.adopted_at_ms.is_some())
-            && (changed || self.store.catalog_plan_is_pending(agent_id)
-                .map_err(|_| refusal("store_error"))? || self.chosen_persona_waits(agent_id)?)
+        if policy.is_some()
+            && self
+                .store
+                .runner_head_binding(agent_id)
+                .map_err(|_| {
+                    refuse(
+                        "store_error",
+                        "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start.",
+                    )
+                    .with_detail(json!({"stored": true}))
+                })?
+                .is_some_and(|binding| binding.adopted_at_ms.is_some())
+            && (changed
+                || self
+                    .store
+                    .catalog_plan_is_pending(agent_id)
+                    .map_err(|_| refusal("store_error").with_detail(json!({"stored": true})))?
+                || self
+                    .chosen_persona_waits(agent_id)
+                    .map_err(|error| error.with_detail(json!({"stored": true})))?)
         {
-            let outcome = refresh(agent_id.clone(), policy)
-                .await
-                .map_err(|error| refuse(&error.code, "The persona is stored, but sending the head its new plan failed. Set it again to retry."))?;
+            let mut composed = 1;
+            let outcome = loop {
+                match refresh(agent_id.clone(), policy).await {
+                    Ok(outcome) => break outcome,
+                    Err(error)
+                        if error.code == "runner_head_refresh_changed"
+                            && composed < super::start_plan::COMPOSITIONS =>
+                    {
+                        composed += 1;
+                    }
+                    Err(error) => {
+                        return Err(refuse(
+                            &error.code,
+                            "The persona is stored, but sending the head its new plan failed. Set it again to retry.",
+                        )
+                        .with_detail(json!({"stored": true})));
+                    }
+                }
+            };
             match outcome.action {
                 RefreshAction::FixedMemberPending | RefreshAction::FixedMemberChanged => {
-                    return Err(refuse("runner_head_plan_unavailable", "The persona is stored, but the runner hasn't accepted the new plan yet. Set it again to retry."));
+                    return Err(refuse(
+                        "runner_head_plan_unavailable",
+                        "The persona is stored, but the runner hasn't accepted the new plan yet. Set it again to retry.",
+                    )
+                    .with_detail(json!({"stored": true})));
                 }
                 RefreshAction::Sent => plan_sent = true,
-                RefreshAction::Unchanged | RefreshAction::AlreadyPending | RefreshAction::Reconciled => {}
+                RefreshAction::Unchanged
+                | RefreshAction::AlreadyPending
+                | RefreshAction::Reconciled => {}
             }
         }
         let persona = if let (Some(digest), Some(selector)) = (local_digest, package) {
@@ -218,3 +254,7 @@ impl ManagerRuntime {
             .map(|changed| (changed, local_digest))
     }
 }
+
+#[cfg(test)]
+#[path = "agent_persona_tests.rs"]
+mod tests;

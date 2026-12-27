@@ -426,6 +426,71 @@ pub(super) async fn record(vectors: &mut BTreeMap<String, Value>) {
         pending["result"]["persona_pending"]["source"]["version"],
         "2.0.0"
     );
+
+    // The persona is stored before prefrontal checks whether a runner hosts the
+    // head. Failing that read gives a refusal that reports the stored persona.
+    const STORED_AGENT: &str = "agent_dddddddd";
+    store
+        .seed_board_boot_agent_for_tests(
+            STORED_AGENT,
+            "stored-refusal-session",
+            prefrontal_core_store::agent_registry::AgentRole::Head,
+        )
+        .unwrap();
+    activate_revision(store, STORED_AGENT, initial);
+    store
+        .record_typed_runner_head_plan_mode(
+            &RunnerHeadBinding {
+                agent_id: STORED_AGENT.into(),
+                runner_module: "runner".into(),
+                harness: "opencode".into(),
+                native_session: "stored-refusal-session".into(),
+                project_root: root.to_string_lossy().into_owned(),
+                model: json!({"provider":"example","model":"small"}),
+                plan: json!({"items":[]}),
+                plan_identity: "stored-initial".into(),
+                host_started_at_ms: None,
+                adopted_at_ms: None,
+            },
+            false,
+            NOW,
+        )
+        .unwrap();
+    assert!(store
+        .mark_runner_head_adopted(STORED_AGENT, "stored-initial", NOW)
+        .unwrap());
+    static DENIED_BINDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    store.deny_sql_table_read("runner_head_binding", &DENIED_BINDING);
+    let stored_refusal = capture_persona_op(
+        &mut module,
+        desktop,
+        vectors,
+        "refused-stored.json",
+        "agent.set_persona",
+        json!({"agent_id": STORED_AGENT, "persona": OTHER, "apply": "now"}),
+    )
+    .await;
+    store.clear_sql_fault();
+    assert!(DENIED_BINDING.load(std::sync::atomic::Ordering::SeqCst) > 0);
+    assert_eq!(stored_refusal["code"], "store_error", "{stored_refusal}");
+    assert_eq!(
+        stored_refusal["detail"],
+        json!({"stored": true}),
+        "{stored_refusal}"
+    );
+    assert_eq!(
+        stored_refusal["message"],
+        "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start."
+    );
+    assert_eq!(
+        store
+            .agent_configuration(STORED_AGENT)
+            .unwrap()
+            .unwrap()
+            .persona_id,
+        OTHER
+    );
+
     module.shutdown().await;
     for name in [
         "details-pending-catalog.json",

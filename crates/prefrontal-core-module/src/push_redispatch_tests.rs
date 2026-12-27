@@ -1873,3 +1873,268 @@ async fn a_pass_that_panics_lets_the_next_one_run() {
         assert_eq!(roster.0.load(Ordering::SeqCst), pass);
     }
 }
+
+/// Approvals with `consent.open_cards`: answers from `open` for the requested
+/// ids only, and fails the `consent.open_cards` call with a given ordinal.
+struct OpenCards {
+    declared: bool,
+    open: std::sync::Mutex<Vec<Value>>,
+    fail_on_call: std::sync::Mutex<Option<usize>>,
+    calls: std::sync::Mutex<Vec<Value>>,
+}
+
+#[async_trait::async_trait]
+impl crate::consent_client::ConsentTransport for OpenCards {
+    async fn catalog(
+        &self,
+    ) -> Result<crate::consent_client::ConsentCatalog, subc_protocol::ErrorBody> {
+        let mut provides = vec!["consent/v1"];
+        if self.declared {
+            provides.push(crate::consent_client::CAP_CONSENT_OPEN_CARDS_V1);
+        }
+        Ok(crate::consent_client::ConsentCatalog::from_modules(&[
+            json!({"module_id":"cingulate","capabilities":{"provides":provides}}),
+        ]))
+    }
+
+    async fn call(
+        &self,
+        _: &str,
+        scope: Option<&subc_protocol::scope::ScopeStamp>,
+        body: Value,
+    ) -> Result<Value, subc_protocol::ErrorBody> {
+        assert!(
+            scope.is_none(),
+            "open_cards goes over a route without a session"
+        );
+        assert_eq!(body["method"], "consent.open_cards");
+        let params = &body["params"];
+        let raw_ids = params["ids"].as_array().unwrap();
+        let ids: HashSet<&str> = raw_ids.iter().map(|id| id.as_str().unwrap()).collect();
+        assert_eq!(ids.len(), raw_ids.len(), "ids in one call are distinct");
+        assert!((1..=64).contains(&ids.len()), "1 to 64 ids per call");
+        let ordinal = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(params.clone());
+            calls.len()
+        };
+        if *self.fail_on_call.lock().unwrap() == Some(ordinal) {
+            return Err(subc_protocol::ErrorBody::new(
+                "open_cards_unavailable",
+                "Approvals can't list open cards right now",
+            ));
+        }
+        let open: Vec<Value> = self
+            .open
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|card| card["id"].as_str().is_some_and(|id| ids.contains(id)))
+            .cloned()
+            .collect();
+        Ok(json!({"result":{"open":open}}))
+    }
+}
+
+/// Seeds `count` old cards in one transaction: 64 with a phone decision and the
+/// rest without one, so one pass's two card searches return all of them together.
+fn record_old_cards(rig: &Rig, prefix: &str, count: usize, opened_at: i64) -> Vec<String> {
+    assert!(count > 64);
+    let mut conn = rusqlite::Connection::open(&rig.manager.core_ctx.sqlite_path).unwrap();
+    let tx = conn.transaction().unwrap();
+    let mut ids = Vec::with_capacity(count);
+    for index in 0..count {
+        let id = if index % 2 == 0 {
+            format!("el_{prefix}_{index:03}")
+        } else {
+            format!("acc_{prefix}_{index:03}")
+        };
+        let round = if index == 4 { 3 } else { 0 };
+        let body = if id.starts_with("el_") {
+            json!({
+                "elicitation_id": id, "purpose": "escalated", "round": round,
+                "fields": {"card_kind":"config_plan","subject":"Old card"}
+            })
+        } else {
+            json!({
+                "elicitation_id": id, "purpose": "escalated", "round": round,
+                "asker": {"scope_ref":"scope-asker","scope_epoch":1},
+                "head": {"scope_ref":"scope-head","scope_epoch":1},
+                "fields": {}
+            })
+        };
+        let notice = crate::session_notice::Notice::parse(body).unwrap();
+        tx.execute(
+            "INSERT INTO tool_permission_notice
+             (elicitation_id,purpose,body_json,delivered,created_at,round)
+             VALUES (?1,'escalated',?2,1,?3,?4)",
+            rusqlite::params![
+                id,
+                serde_json::to_string(&notice).unwrap(),
+                opened_at,
+                round
+            ],
+        )
+        .unwrap();
+        if index < 64 {
+            tx.execute(
+                "INSERT INTO push_presence_delivery(kind,item_id,agent_id,deliver,decided_at_ms)
+                 VALUES ('card',?1,'','phone',?2)",
+                rusqlite::params![id, opened_at],
+            )
+            .unwrap();
+        }
+        ids.push(id);
+    }
+    tx.commit().unwrap();
+    ids
+}
+
+#[tokio::test]
+async fn open_cards_capability_asks_once_per_64_and_rings_only_open_cards() {
+    let mut rig = rig("push-open-cards-batches", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    let now = crate::clock::now_ms();
+    let ids = record_old_cards(&rig, "batch", 70, now - 25 * HOUR_MS);
+
+    let should_ring = |index: usize| index % 2 == 0 || matches!(index, 7 | 9);
+    let mut open = Vec::new();
+    for index in 0..70 {
+        if index == 1 {
+            // Approvals has a newer round open than this notice's round, so this
+            // old notice doesn't ring.
+            open.push(json!({"id": ids[index], "round": 2}));
+        } else if should_ring(index) {
+            if index == 4 {
+                open.push(json!({"id": ids[index], "round": 3, "expires_at_ms": now + HOUR_MS}));
+            } else {
+                // A missing `round` means 0, as in the opening notice.
+                open.push(json!({"id": ids[index]}));
+            }
+        }
+    }
+    let transport = Arc::new(OpenCards {
+        declared: true,
+        open: std::sync::Mutex::new(open),
+        fail_on_call: std::sync::Mutex::new(None),
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    rig.manager.set_consent_transport(transport.clone());
+
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 60_000).await, 37);
+    assert_eq!(rig.transport.take().len(), 37);
+    for (index, id) in ids.iter().enumerate() {
+        let receipts = rig.manager.store.ask_push_receipts(id).unwrap().len();
+        assert_eq!(
+            receipts,
+            usize::from(should_ring(index)),
+            "card {id} (index {index})"
+        );
+    }
+
+    {
+        let calls = transport.calls.lock().unwrap();
+        assert_eq!(
+            calls.len(),
+            2,
+            "70 old cards take two consent.open_cards calls"
+        );
+        assert_eq!(calls[0]["ids"].as_array().unwrap().len(), 64);
+        assert_eq!(calls[1]["ids"].as_array().unwrap().len(), 6);
+        let mut asked: Vec<&str> = calls
+            .iter()
+            .flat_map(|params| params["ids"].as_array().unwrap().iter())
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        asked.sort_unstable();
+        let mut expected: Vec<&str> = ids.iter().map(String::as_str).collect();
+        expected.sort_unstable();
+        assert_eq!(asked, expected);
+    }
+
+    // Cards that were absent from `open` are remembered closed for their round:
+    // after a restart with fresh search cursors, even though Approvals now lists
+    // them as open, they are never asked for and never ring.
+    let mut rig = rig.restart("push-open-cards-batches");
+    rig.manager.set_consent_transport(transport.clone());
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    let mut open_again = Vec::new();
+    for (index, id) in ids.iter().enumerate() {
+        let round = if index == 4 {
+            3
+        } else if index == 1 {
+            2
+        } else {
+            0
+        };
+        open_again.push(json!({"id":id,"round":round}));
+    }
+    *transport.open.lock().unwrap() = open_again;
+    transport.calls.lock().unwrap().clear();
+
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 90_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+    {
+        let calls = transport.calls.lock().unwrap();
+        let asked: Vec<&str> = calls
+            .iter()
+            .flat_map(|params| params["ids"].as_array().unwrap().iter())
+            .map(|id| id.as_str().unwrap())
+            .collect();
+        for index in 0..70 {
+            if !should_ring(index) && index != 1 {
+                assert!(
+                    !asked.contains(&ids[index].as_str()),
+                    "{} was remembered closed yet asked again",
+                    ids[index]
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_failed_open_cards_call_rings_nothing_and_remembers_nothing() {
+    let mut rig = rig("push-open-cards-failed", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    let now = crate::clock::now_ms();
+    let ids = record_old_cards(&rig, "fail", 65, now - 25 * HOUR_MS);
+
+    let open = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| {
+            if index == 4 {
+                json!({"id":id,"round":3})
+            } else {
+                json!({"id":id})
+            }
+        })
+        .collect();
+    let transport = Arc::new(OpenCards {
+        declared: true,
+        open: std::sync::Mutex::new(open),
+        fail_on_call: std::sync::Mutex::new(Some(2)),
+        calls: std::sync::Mutex::new(Vec::new()),
+    });
+    rig.manager.set_consent_transport(transport.clone());
+
+    // The second chunk fails after the first succeeded: nothing rings yet.
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 60_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(transport.calls.lock().unwrap().len(), 2);
+
+    // A failure on the first chunk stops the pass before the second is asked.
+    *transport.fail_on_call.lock().unwrap() = Some(3);
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 90_000).await, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(transport.calls.lock().unwrap().len(), 3);
+
+    // Nothing was remembered closed: the next pass asks again and rings all 65.
+    *transport.fail_on_call.lock().unwrap() = None;
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 120_000).await, 65);
+    assert_eq!(rig.transport.take().len(), 65);
+    assert_eq!(transport.calls.lock().unwrap().len(), 5);
+}

@@ -52,6 +52,9 @@ fixed value. `SHA256SUMS` pins every JSON capture in this directory.
   refuses a non-root catalog persona. `refused-hire-in-progress.json` refuses
   a switch while the hire is still waiting for its initial persona plan. `refused-default-not-installed.json`
   shows a reset refused because the default isn't installed.
+  `refused-stored.json` shows a `now` change that stored the persona and then
+  failed before sending its plan: the refusal keeps its code and message and
+  adds `"detail": {"stored": true}`.
 
 The published `agent-details-v1`, `agent-details-v2`, and
 `agent-details-runner-harness-v1` samples remain unchanged. Their tests compare

@@ -13,7 +13,7 @@
 
 mod departed;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -33,12 +33,13 @@ const DUE_BATCH: usize = 64;
 const CARD_WINDOW_MS: i64 = 24 * 60 * 60_000;
 
 /// How long the first alert of a card stays owed. Within the first day every card
-/// rings. After that only Approvals knows whether a card still waits, and it tells
-/// Prefrontal only about the cards that Prefrontal filed itself: `package`,
-/// `consent` and its own `flow_install` cards. Those ring for up to a week, so a day
-/// offline doesn't end their alert. Every other card, such as one that Automations,
-/// the vault or a plugin filed, and every tool permission (`acc_` ids) no longer
-/// rings after a day; the person finds it in the app.
+/// rings. After that only Approvals knows whether a card still waits. Without
+/// `consent-open-cards/v1` it tells Prefrontal only about the cards that
+/// Prefrontal filed itself: `package`, `consent` and its own `flow_install`
+/// cards. Those ring for up to a week, so a day offline doesn't end their alert.
+/// With `consent-open-cards/v1` it answers for any card, so cards other modules
+/// filed, including tool permissions (`acc_` ids), ring too while it says they
+/// are still open.
 const OWED_CARD_WINDOW_MS: i64 = 7 * CARD_WINDOW_MS;
 
 /// How long recovery waits before rechecking an ask or a card kept off the phone.
@@ -59,6 +60,26 @@ enum Redispatch {
     Deferred,
     /// Presence kept the ask off the phone; recheck it in five minutes.
     PresenceHeld,
+}
+
+enum OldCardCheck {
+    /// Approvals doesn't declare `consent-open-cards/v1`: ask about each card.
+    PerCard,
+    /// `consent.open_cards` answered (`Some`: `id:round` keys to ring) or failed
+    /// (`None`: ring no old card in this pass and remember nothing).
+    Batch(Option<HashSet<String>>),
+}
+
+fn card_round_key(notice: &crate::session_notice::Notice) -> String {
+    format!("{}:{}", notice.elicitation_id, notice.round)
+}
+
+/// A card that isn't open never opens again in the same round, but it stays in
+/// the search for a week.
+fn closed_cards() -> &'static std::sync::Mutex<crate::push_sender::BoundedSet<String>> {
+    static CLOSED: std::sync::OnceLock<std::sync::Mutex<crate::push_sender::BoundedSet<String>>> =
+        std::sync::OnceLock::new();
+    prefrontal_core::held_memory::once("push.closed_cards", &CLOSED)
 }
 
 impl ManagerRuntime {
@@ -298,8 +319,7 @@ impl ManagerRuntime {
                 return 0;
             }
         };
-        let mut sent = 0;
-        let mut approvals_answers = true;
+        let mut eligible = Vec::with_capacity(cards.len());
         for (body, opened_at) in cards {
             let Some(notice) = serde_json::from_str(&body)
                 .ok()
@@ -313,24 +333,146 @@ impl ManagerRuntime {
             {
                 continue;
             }
-            if now.saturating_sub(opened_at) > CARD_WINDOW_MS {
-                if !approvals_answers {
-                    continue;
-                }
-                match self.approvals_still_has_open(&notice).await {
-                    Some(true) => {}
-                    Some(false) => continue,
-                    None => {
-                        // The next pass asks again, and once is enough in this one.
-                        approvals_answers = false;
-                        continue;
+            eligible.push((notice, opened_at));
+        }
+        let old_notices: Vec<_> = eligible
+            .iter()
+            .filter(|(_, opened_at)| now.saturating_sub(*opened_at) > CARD_WINDOW_MS)
+            .map(|(notice, _)| notice)
+            .collect();
+        let old_check = if old_notices.is_empty() {
+            OldCardCheck::PerCard
+        } else {
+            self.check_old_cards(now, &old_notices).await
+        };
+        let mut sent = 0;
+        let mut approvals_answers = true;
+        for (notice, opened_at) in &eligible {
+            if now.saturating_sub(*opened_at) > CARD_WINDOW_MS {
+                match &old_check {
+                    OldCardCheck::Batch(Some(open)) => {
+                        if !open.contains(&card_round_key(notice)) {
+                            continue;
+                        }
+                    }
+                    OldCardCheck::Batch(None) => continue,
+                    OldCardCheck::PerCard => {
+                        if !approvals_answers {
+                            continue;
+                        }
+                        match self.approvals_still_has_open(notice).await {
+                            Some(true) => {}
+                            Some(false) => continue,
+                            None => {
+                                // After one failed Approvals lookup, skip further
+                                // old cards this pass; the next pass asks again.
+                                approvals_answers = false;
+                                continue;
+                            }
+                        }
                     }
                 }
             }
-            let reached = self.push_tool_permission_notice_to(&notice, None).await;
+            let reached = self.push_tool_permission_notice_to(notice, None).await;
             sent += usize::from(reached.is_some_and(|phones| !phones.is_empty()));
         }
         sent
+    }
+
+    /// Asks old cards together when Approvals declares `consent-open-cards/v1`,
+    /// and one by one otherwise.
+    async fn check_old_cards(
+        &self,
+        now: i64,
+        old_notices: &[&crate::session_notice::Notice],
+    ) -> OldCardCheck {
+        let Some(client) = self.consent_client() else {
+            return OldCardCheck::PerCard;
+        };
+        let declared = client
+            .provider_capabilities(crate::clock::now_ms())
+            .await
+            .ok()
+            .is_some_and(|capabilities| {
+                capabilities
+                    .iter()
+                    .any(|cap| cap == crate::consent_client::CAP_CONSENT_OPEN_CARDS_V1)
+            });
+        if !declared {
+            return OldCardCheck::PerCard;
+        }
+        OldCardCheck::Batch(self.approvals_open_cards(now, &client, old_notices).await)
+    }
+
+    /// Asks `consent.open_cards` once per 64 different ids, on a route without a
+    /// session. Returns the `id:round` keys of the notices to ring, or `None` if
+    /// any call failed: a failed pass changes nothing and remembers nothing.
+    async fn approvals_open_cards(
+        &self,
+        now: i64,
+        client: &crate::consent_client::ConsentClient,
+        old_notices: &[&crate::session_notice::Notice],
+    ) -> Option<HashSet<String>> {
+        let closed = closed_cards();
+        let mut ids = BTreeSet::new();
+        {
+            let closed = closed.lock().expect("closed cards poisoned");
+            for notice in old_notices {
+                if !closed.contains(&card_round_key(notice)) {
+                    ids.insert(notice.elicitation_id.clone());
+                }
+            }
+        }
+        let ids: Vec<String> = ids.into_iter().collect();
+        let mut open_by_id: BTreeMap<String, Vec<(u64, Option<i64>)>> = BTreeMap::new();
+        for chunk in ids.chunks(64) {
+            let reply = client
+                .call(
+                    "consent.open_cards",
+                    serde_json::json!({"ids": chunk}),
+                    None,
+                    crate::clock::now_ms(),
+                )
+                .await
+                .ok()?;
+            let open = reply.get("open")?.as_array()?;
+            for card in open {
+                let id = card["id"].as_str()?;
+                open_by_id.entry(id.to_owned()).or_default().push((
+                    card["round"].as_u64().unwrap_or(0),
+                    card["expires_at_ms"].as_i64(),
+                ));
+            }
+        }
+        let mut closed = closed.lock().expect("closed cards poisoned");
+        let mut ring = HashSet::new();
+        for notice in old_notices {
+            let key = card_round_key(notice);
+            if closed.contains(&key) {
+                continue;
+            }
+            let Some(cards) = open_by_id.get(&notice.elicitation_id) else {
+                closed.insert(key);
+                continue;
+            };
+            let mut newer = false;
+            let mut open_here = false;
+            for &(round, expires_at_ms) in cards {
+                if round > u64::from(notice.round) {
+                    newer = true;
+                } else if round == u64::from(notice.round)
+                    && !expires_at_ms.is_some_and(|expires_at| expires_at <= now)
+                {
+                    open_here = true;
+                }
+            }
+            if newer {
+                closed.insert(key);
+            } else if open_here {
+                ring.insert(key);
+            }
+        }
+        Some(ring)
     }
 
     /// Whether Approvals says that the card still waits, or `None` when it can't
@@ -342,14 +484,9 @@ impl ManagerRuntime {
         &self,
         notice: &crate::session_notice::Notice,
     ) -> Option<bool> {
-        // A card that isn't open never opens again in the same round, but it
-        // stays in the search for a week.
-        static CLOSED: std::sync::OnceLock<
-            std::sync::Mutex<crate::push_sender::BoundedSet<String>>,
-        > = std::sync::OnceLock::new();
-        let closed = prefrontal_core::held_memory::once("push.closed_cards", &CLOSED);
+        let closed = closed_cards();
         let id = &notice.elicitation_id;
-        let key = format!("{id}:{}", notice.round);
+        let key = card_round_key(notice);
         if closed.lock().expect("closed cards poisoned").contains(&key) {
             return Some(false);
         }

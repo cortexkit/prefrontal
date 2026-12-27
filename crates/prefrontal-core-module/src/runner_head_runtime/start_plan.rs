@@ -7,7 +7,7 @@ use super::{RunnerHeadPlanTarget, RunnerHeadStartBackend};
 /// How often a start composes its plan when something it was composed from
 /// changes meanwhile. A module that doesn't answer holds a composition up for
 /// about ten seconds, and a new hire's packages arrive in just that time.
-const COMPOSITIONS: usize = 3;
+pub(super) const COMPOSITIONS: usize = 3;
 
 /// The plan a start was composed from is out of date before it is recorded.
 /// Nothing went to the runner, so a new plan can take its place.
