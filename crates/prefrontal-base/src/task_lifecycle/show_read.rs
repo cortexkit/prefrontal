@@ -31,11 +31,11 @@ pub enum Phase {
 impl Phase {
     pub fn budget(self) -> Duration {
         match self {
-            // Without it there is nothing to show, so it may take its time on a
-            // busy computer. The reads below only add to what it found.
-            Self::Store => Duration::from_secs(10),
+            // Without the first there is nothing to show, and the second runs only
+            // when the caller asked for the delivery. Both may take their time on
+            // a busy computer. The reads below only add to what the first found.
+            Self::Store | Self::Delivery => Duration::from_secs(10),
             Self::Git
-            | Self::Delivery
             | Self::Transcript
             | Self::InventoryRange
             | Self::InventoryCommitted

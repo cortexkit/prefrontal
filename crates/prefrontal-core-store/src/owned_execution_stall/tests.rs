@@ -2243,16 +2243,23 @@ fn a_cut_off_mason_rejects_a_late_retry_for_an_earlier_run() {
     );
 }
 
+/// A head's message that the account refused waits with a next check of its own. The refused
+/// send can end as a run after the message was recorded, and the worker isn't stalled then.
+#[test]
+fn a_message_that_waits_for_the_account_is_no_stall() {
+    for created in [MASON_EFFECT_CREATED, ENDED] {
+        let (_dir, store) = fixture();
+        cut_off_mason(&store);
+        defer_cut_off_mason(&store, None, created, MASON_RETRY);
+        let due = MASON_RETRY + ENDED_MS;
+        assert_eq!(store.scan_owned_execution_stalls(due - 1).unwrap(), 0);
+        assert_eq!(store.scan_owned_execution_stalls(due).unwrap(), 1);
+    }
+}
+
 #[test]
 fn a_cut_off_mason_keeps_the_time_rule_without_two_nonempty_run_ids() {
     for (current, recorded, created, due) in [
-        (
-            Some(CUT_OFF_MASON_RUN),
-            None,
-            MASON_EFFECT_CREATED,
-            ENDED + ENDED_MS,
-        ),
-        (Some(CUT_OFF_MASON_RUN), None, ENDED, MASON_RETRY + ENDED_MS),
         (
             Some(CUT_OFF_MASON_RUN),
             Some(""),

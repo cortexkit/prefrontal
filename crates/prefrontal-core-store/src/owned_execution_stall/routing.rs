@@ -39,15 +39,19 @@ pub(super) fn mason_retry(
     ended_at: Option<i64>,
     current_run: Option<&str>,
 ) -> rusqlite::Result<Option<i64>> {
-    // A continuation can be recorded before the monitor observes its runner
-    // end, or after a different run has ended. Compare known run IDs before
-    // falling back to the end-time check when either side has no identity.
+    // A message that names no run goes out by itself when the account frees,
+    // whatever run ended meanwhile. A continuation can be recorded before the
+    // monitor observes its runner end, or after a different run has ended.
+    // Compare known run IDs before falling back to the end-time check when
+    // either side has no identity.
     c.query_row(
         "SELECT MIN(next_reconcile_at) FROM effect_intent
          WHERE task_id=?1 AND status IN ('sent_pending','outcome_unknown')
            AND CASE
              WHEN json_valid(error_json) IS NOT 1 THEN 0
              WHEN json_type(error_json,'$.routingWait.retry_at') IS NOT 'integer' THEN 0
+             WHEN effect_type='prompt_session' AND json_valid(payload_json)
+               AND json_type(payload_json,'$.broca_account_retry_run') IS NULL THEN 1
              ELSE COALESCE(
                CASE
                  WHEN ?3 IS NULL OR effect_type IS NOT 'prompt_session' THEN NULL

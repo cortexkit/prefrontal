@@ -1549,7 +1549,7 @@ mod list_page_budget_tests {
             "value": {
                 "item": {"id":"wi_example"},
                 "executions": [{"backgroundTaskId":"bg_example","state":"completed"}],
-                "omitted": ["delivery package exceeded 2s"],
+                "omitted": ["delivery package exceeded 10s"],
             },
             "delivery": "full", "offset": 175, "now_ms": 0,
         });
@@ -1557,7 +1557,7 @@ mod list_page_budget_tests {
         let rendered = render_show_with_transcript(&input, read).await.unwrap();
         assert_eq!(
             rendered["rendered_text"],
-            "The worker's claims couldn't be read: delivery package exceeded 2s. Make the same call again."
+            "The worker's claims couldn't be read: delivery package exceeded 10s. Make the same call again."
         );
         input["value"]["deliveryReview"] = json!("the claims");
         let rendered = render_show_with_transcript(&input, read).await.unwrap();

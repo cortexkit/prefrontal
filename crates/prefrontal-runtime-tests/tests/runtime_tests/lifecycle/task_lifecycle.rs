@@ -16436,7 +16436,7 @@ async fn show_delivery_timeout_preserves_item_and_names_omitted_package() {
         .parent_directory
         .unwrap();
     let (entered, release) =
-        install_show_read_stall(&rt, Phase::Delivery, std::time::Duration::from_secs(4));
+        install_show_read_stall(&rt, Phase::Delivery, std::time::Duration::from_secs(12));
     let shown = rt
         .dispatch(
             "work.show_composite",
@@ -16447,11 +16447,11 @@ async fn show_delivery_timeout_preserves_item_and_names_omitted_package() {
     entered.await.expect("delivery dependency was reached");
     let _ = release.send(());
     assert_eq!(shown["item"]["id"], item_id, "{shown}");
-    assert_eq!(shown["omitted"], json!(["delivery package exceeded 2s"]));
+    assert_eq!(shown["omitted"], json!(["delivery package exceeded 10s"]));
     let text = render_files_show(&rt, shown).await;
     assert_show_inventory(&text, &worktree, &tip);
     assert!(
-        text.contains("show partial: delivery package exceeded 2s"),
+        text.contains("show partial: delivery package exceeded 10s"),
         "{text}"
     );
 }
