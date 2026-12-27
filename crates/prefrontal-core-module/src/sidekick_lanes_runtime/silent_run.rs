@@ -11,7 +11,10 @@ use crate::llm_runner_consumer::{
 };
 use crate::worker_liveness::stall_watchdog::visible_in_flight_tool;
 
-const QUIET_LIMIT: Duration = Duration::from_secs(10 * 60);
+/// A provider can go silent and still answer pings, so nothing else ends such a call for half
+/// an hour. Of 164,000 finished reader calls in one week, only one had a longer silence than
+/// this; moving it to another model costs one repeated lookup.
+const QUIET_LIMIT: Duration = Duration::from_secs(4 * 60);
 
 #[derive(Default)]
 pub(super) struct RunSilence {
@@ -124,7 +127,7 @@ fn transcript_activity(messages: &[CanonicalMessage]) -> Option<u64> {
 pub(super) fn rerouted(quiet: Duration) -> StageError {
     StageError {
         code: "silent_run".into(),
-        message: "No model or tool activity for ten minutes, so the task moved to another model."
+        message: "No model or tool activity for four minutes, so the task moved to another model."
             .into(),
         detail: Some(serde_json::json!({"silent_for_ms": quiet.as_millis() as u64})),
         transient: None,
