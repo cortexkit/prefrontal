@@ -47,7 +47,10 @@ impl Samples {
     }
 
     fn refusal(&mut self, method: &str, params: Value, reply: Reply<Value>, code: &str) {
-        let error = match reply.unwrap_err().outcome() {
+        let error = match crate::management_request::refusal_causes::add(
+            method,
+            reply.unwrap_err().outcome(),
+        ) {
             HandlerOutcome::Error { code, message } => json!({"code": code, "message": message}),
             HandlerOutcome::ErrorWithDetail {
                 code,
@@ -59,6 +62,21 @@ impl Samples {
             _ => panic!("a switch refusal must be a wire error"),
         };
         assert_eq!(error["code"], code);
+        let cause = &error["detail"]["causes"][0];
+        let values = &cause["values"];
+        match code {
+            "same_harness" => {
+                assert_eq!(cause["code"], "program_already_used");
+                assert_eq!(values["fonso"]["id"], params["agentId"]);
+                assert_eq!(values["program"]["id"], params["harness"]);
+            }
+            "agent_archived" | "agent_moving" | "switch_in_progress" | "move_check_unavailable" => {
+                assert_eq!(values["fonso"]["id"], params["agentId"], "{code}: {error}");
+            }
+            "harness_unsupported" => assert_eq!(values["program"]["id"], params["harness"]),
+            "model_not_served" => assert_eq!(values["model"]["id"], params["model"]["model"]),
+            _ => {}
+        }
         let op = if method == START { "start" } else { "cancel" };
         self.add(
             &format!("{op}-{}", code.replace('_', "-")),
@@ -68,13 +86,18 @@ impl Samples {
         );
     }
 
-    /// Compare with an earlier set that apps already read, which is never
-    /// recorded again. `replaced` names its samples that a newer set replaces.
+    /// Keep the earlier set's switch states, including samples replaced by a
+    /// newer set. Only current refusal facts are recorded here.
     fn check_older_set(&self, set: &str, replaced: &[&str]) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-vectors")
             .join(set);
         let sums = fs::read_to_string(root.join("SHA256SUMS")).unwrap();
+        let output =
+            std::env::var_os("RECORD_HARNESS_SWITCH_SAMPLES").map(std::path::PathBuf::from);
+        if let Some(output) = &output {
+            fs::create_dir_all(output).unwrap();
+        }
         let mut names = Vec::new();
         for line in sums.lines() {
             let (sum, name) = line.split_once("  ").unwrap();
@@ -95,11 +118,12 @@ impl Samples {
                         stop.remove("causes");
                     }
                 }
-                assert_eq!(
-                    format!("{}\n", serde_json::to_string_pretty(&reply).unwrap()),
-                    bytes,
-                    "{name}"
-                );
+                let recorded = format!("{}\n", serde_json::to_string_pretty(&reply).unwrap());
+                if let Some(output) = &output {
+                    fs::write(output.join(name), recorded).unwrap();
+                } else {
+                    assert_eq!(recorded, bytes, "{name}");
+                }
             }
             names.push(name);
         }

@@ -65,6 +65,7 @@ where
         .and_then(Value::as_str)
         .and_then(|_| params["request_key"].as_str())
         .map(str::to_owned);
+    let app_params = crate::operator_app_authority::operator_app(route).then(|| params.clone());
     let reply = run_operator(
         store,
         relay.as_ref(),
@@ -79,7 +80,55 @@ where
             approval::finish_edited_hires(store, manager, Some(key));
         }
     }
-    result_outcome(json!(reply))
+    let mut value = json!(reply);
+    if let Some(params) = app_params {
+        match value["code"].as_str() {
+            Some("model_not_offered") => {
+                if let Some(model) = params["model"]["model"].as_str() {
+                    value["model"] = json!({"id": model});
+                }
+            }
+            Some("harness_not_supported") => {
+                if let Some(program) = params["harness"].as_str() {
+                    value["program"] = json!({"id": program});
+                }
+            }
+            Some("purpose_too_long") => {
+                value["most"] = json!(prefrontal_core_store::agent_purpose::MAX_PURPOSE_SCALARS);
+            }
+            Some(
+                "folder_missing"
+                | "folder_not_approved"
+                | "folder_not_on_this_computer"
+                | "invalid_start_folder",
+            ) => {
+                if let Some(folder) = params["start_folder"]
+                    .as_str()
+                    .and_then(|path| std::path::Path::new(path).file_name())
+                    .and_then(|name| name.to_str())
+                {
+                    value["folder"] = json!(folder);
+                }
+            }
+            Some("persona_dependency_missing") => {
+                if let Some(part) = value["dependency"]["package"].as_str() {
+                    value["part"] = json!(part);
+                }
+            }
+            _ => {}
+        }
+        if let HireReply::Refused {
+            placement_holder: Some(holder),
+            ..
+        } = &reply
+        {
+            if let Some(id) = &holder.agent_id {
+                value["holder_unfinished"] = json!(holder.unfinished);
+                value["fonso"] = json!({"id": id, "name": holder.name});
+            }
+        }
+    }
+    result_outcome(value)
 }
 
 pub(crate) struct LiveChecks<'a>(pub &'a ManagerRuntime);

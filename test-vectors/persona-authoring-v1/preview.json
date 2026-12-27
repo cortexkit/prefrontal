@@ -643,6 +643,7 @@
         "code": "persona_dependency_missing",
         "detail": {
           "package": "@cortexkit/persona-base",
+          "part": "@cortexkit/persona-base",
           "version": null
         },
         "message": "The persona needs `@cortexkit/persona-base`, which isn't installed on this computer."

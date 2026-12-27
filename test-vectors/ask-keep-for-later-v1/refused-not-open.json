@@ -2,6 +2,15 @@
   "frame": "error",
   "reply": {
     "code": "ask_not_open",
+    "detail": {
+      "causes": [
+        {
+          "code": "question_closed",
+          "group": "other",
+          "started": "no"
+        }
+      ]
+    },
     "message": "This question is already answered or closed, so it can't be kept for later."
   },
   "request": {

@@ -1533,9 +1533,10 @@ async fn quick_sessions_persona_vectors_match_serving_handlers() {
         delivery["reply"]["code"], "session_delivery_unsupported",
         "{delivery}"
     );
+    assert_eq!(delivery["reply"]["detail"]["capability"], "code.read/v1");
     assert_eq!(
-        delivery["reply"]["detail"],
-        json!({"capability":"code.read/v1"})
+        delivery["reply"]["detail"]["causes"][0]["code"],
+        "persona_only_for_fonsos"
     );
     samples.insert("open-delivery-unsupported.json", delivery);
     let defaults = exchange(&mut module, phone, &phone_label, PERSONAS, json!({})).await;
@@ -1639,7 +1640,18 @@ async fn quick_sessions_persona_vectors_match_serving_handlers() {
         )
         .await;
         assert_eq!(reply["reply"]["code"], code, "{reply}");
-        assert_eq!(reply["reply"]["detail"], detail, "{reply}");
+        let mut received = reply["reply"]["detail"].clone();
+        if let Some(fields) = received.as_object_mut() {
+            if let Some(causes) = fields.remove("causes") {
+                let expected = if code == "persona_not_installed" {
+                    "persona_not_installed"
+                } else {
+                    "persona_only_for_fonsos"
+                };
+                assert_eq!(causes[0]["code"], expected, "{reply}");
+            }
+        }
+        assert_eq!(received, detail, "{reply}");
         samples.insert(sample, reply);
     }
     assert_eq!(

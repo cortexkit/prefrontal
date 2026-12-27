@@ -1,6 +1,15 @@
 {
   "error": {
     "code": "forbidden",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_members_only_here",
+          "group": "permission",
+          "started": "no"
+        }
+      ]
+    },
     "message": "You can remove members only from a meeting you're in."
   },
   "request": {

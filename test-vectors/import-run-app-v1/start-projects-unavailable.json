@@ -5,6 +5,15 @@
   "replies": [
     {
       "code": "projects_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "projects_unreadable",
+            "group": "connection",
+            "started": "no"
+          }
+        ]
+      },
       "message": "The project list can't be read right now, so nothing was started. Try again in a moment."
     }
   ],

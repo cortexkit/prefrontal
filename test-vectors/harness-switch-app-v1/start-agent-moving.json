@@ -6,6 +6,23 @@
   "replies": [
     {
       "code": "agent_moving",
+      "detail": {
+        "causes": [
+          {
+            "code": "fonso_moving",
+            "group": "wait",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "switch-app-head"
+              }
+            }
+          }
+        ],
+        "fonso": {
+          "id": "switch-app-head"
+        }
+      },
       "message": "This Fonso is moving to another computer. Try again once that move finishes."
     }
   ],

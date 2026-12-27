@@ -1,6 +1,15 @@
 {
   "error": {
     "code": "terminal",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_closed",
+          "group": "other",
+          "started": "no"
+        }
+      ]
+    },
     "message": "terminal rooms accept only read and ack"
   },
   "request": {

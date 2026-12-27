@@ -2,6 +2,15 @@
   "frame": "error",
   "reply": {
     "code": "ask_not_user_ask",
+    "detail": {
+      "causes": [
+        {
+          "code": "question_not_yours",
+          "group": "permission",
+          "started": "no"
+        }
+      ]
+    },
     "message": "Only a question to the person can be kept for later."
   },
   "request": {

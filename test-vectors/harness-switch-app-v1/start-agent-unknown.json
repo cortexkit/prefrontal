@@ -6,6 +6,15 @@
   "replies": [
     {
       "code": "agent_unknown",
+      "detail": {
+        "causes": [
+          {
+            "code": "fonso_gone",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "Prefrontal knows no Fonso with that id."
     }
   ],

@@ -233,7 +233,8 @@ async fn persona_authoring_samples_match_real_handlers() {
     error(&in_use, "persona_in_use");
     assert_eq!(
         in_use["detail"],
-        json!({"agents":["authoring-alpha"], "slots":[0,2]})
+        json!({"agents":["authoring-alpha"], "slots":[0,2],
+            "causes":[{"code":"persona_in_use", "group":"settings", "started":"no"}]})
     );
     // The read lists the same users the delete refusal named.
     let in_use_read = capture
@@ -263,7 +264,11 @@ async fn persona_authoring_samples_match_real_handlers() {
         .unwrap();
     let moving = capture.call("agent-moving", SAVE, ineligible.clone()).await;
     error(&moving, "persona_in_move");
-    assert_eq!(moving["detail"], json!({"agents":["authoring-alpha"]}));
+    assert_eq!(
+        moving["detail"],
+        json!({"agents":["authoring-alpha"],
+        "causes":[{"code":"persona_in_move", "group":"wait", "started":"no"}]})
+    );
     assert_eq!(
         state
             .store
@@ -279,7 +284,11 @@ async fn persona_authoring_samples_match_real_handlers() {
         .unwrap();
     let refused = capture.call("slot-ineligible", SAVE, ineligible).await;
     error(&refused, "persona_slot_ineligible");
-    assert_eq!(refused["detail"], json!({"slots":[0,2]}));
+    assert_eq!(
+        refused["detail"],
+        json!({"slots":[0,2],
+        "causes":[{"code":"persona_needed_for_sessions", "group":"settings", "started":"no"}]})
+    );
     assert_eq!(
         state.store.quick_session_personas().unwrap().unwrap()[0],
         old_slot
@@ -312,7 +321,8 @@ async fn persona_authoring_samples_match_real_handlers() {
     error(&stale, "persona_edit_stale");
     assert_eq!(
         stale["detail"],
-        json!({"digest":a_digest,"latest_digest":b_digest,"latest_version":2})
+        json!({"digest":a_digest,"latest_digest":b_digest,"latest_version":2,
+            "causes":[{"code":"persona_edited_meanwhile", "group":"input", "started":"no"}]})
     );
 
     let b_read = capture
@@ -322,7 +332,11 @@ async fn persona_authoring_samples_match_real_handlers() {
     let back = edit("back", &b_read, read["prompt"].as_str().unwrap());
     let exists = capture.call("version-exists", SAVE, back.clone()).await;
     error(&exists, "persona_version_exists");
-    assert_eq!(exists["detail"], json!({"digest":a_digest,"version":1}));
+    assert_eq!(
+        exists["detail"],
+        json!({"digest":a_digest,"version":1,
+        "causes":[{"code":"persona_edited_meanwhile", "group":"input", "started":"no"}]})
+    );
 
     let deleted = capture.call("delete", DELETE, removal.clone()).await;
     assert_eq!(deleted["result"], json!({"digest":a_digest}));
@@ -510,7 +524,11 @@ async fn collect_catalog(
     change["body"]["options"][0]["title"] = json!("Message");
     let changed = capture.call("inherited-option-changed", SAVE, change).await;
     error(&changed, "persona_option_changed");
-    assert_eq!(changed["detail"], json!({"option":"reply"}));
+    assert_eq!(
+        changed["detail"],
+        json!({"option":"reply",
+        "causes":[{"code":"persona_option_taken", "group":"input", "started":"no"}]})
+    );
     let bad_title = capture
         .call(
             "fork-invalid-title",

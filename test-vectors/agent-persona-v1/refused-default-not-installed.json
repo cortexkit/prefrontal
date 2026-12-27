@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "persona_not_ready",
+    "detail": {
+      "causes": [
+        {
+          "code": "persona_not_installed",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "The default persona, @cortexkit/persona-swe-head, isn't installed on this computer. Install it from the catalog first."
   },
   "request": {

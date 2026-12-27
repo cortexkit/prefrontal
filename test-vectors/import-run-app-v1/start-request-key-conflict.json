@@ -5,6 +5,15 @@
   "replies": [
     {
       "code": "request_key_conflict",
+      "detail": {
+        "causes": [
+          {
+            "code": "app_repeated_wrongly",
+            "group": "defect",
+            "started": "no"
+          }
+        ]
+      },
       "message": "This import was already started with different choices. Open the import screen again."
     }
   ],

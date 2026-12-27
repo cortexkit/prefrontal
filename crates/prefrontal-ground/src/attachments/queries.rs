@@ -42,6 +42,7 @@ impl Attachments {
                 return Err(AttachmentOpError {
                     code: "attachment_incomplete",
                     message: format!("attachment {attachment_id} is not committed"),
+                    max_bytes: None,
                 });
             }
 

@@ -1,6 +1,15 @@
 {
   "error": {
     "code": "forbidden",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_members_only_here",
+          "group": "permission",
+          "started": "no"
+        }
+      ]
+    },
     "message": "You can add members only to a meeting you're in."
   },
   "request": {

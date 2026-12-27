@@ -99,5 +99,31 @@ pub fn dispatch_with_attestation(
         last_route,
         verified,
     )
-    .map_err(|error| explain(error, &request, store))
+    .map_err(|error| explain(without_app_facts(error), &request, store))
+}
+
+/// Store errors can carry facts for app refusals; room tools keep their
+/// original details and English reply.
+pub(crate) fn without_app_facts(mut error: OpError) -> OpError {
+    if let Some(detail) = error.detail.as_mut().and_then(Value::as_object_mut) {
+        let facts: &[&str] = match error.code {
+            "invalid_state" => &["room_state"],
+            "forbidden" => &["who"],
+            "title_too_long" => &["most"],
+            "delivery_error" => &["delivery_code", "fonso"],
+            "remote_invite_requires_shared_room"
+            | "remote_invite_unavailable"
+            | "unknown_member"
+            | "already_exists" => &["fonso"],
+            _ => return error,
+        };
+        let mut removed = false;
+        for &fact in facts {
+            removed |= detail.remove(fact).is_some();
+        }
+        if removed && detail.is_empty() {
+            error.detail = None;
+        }
+    }
+    error
 }

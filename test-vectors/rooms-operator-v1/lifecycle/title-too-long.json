@@ -1,6 +1,19 @@
 {
   "error": {
     "code": "title_too_long",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_title_too_long",
+          "group": "input",
+          "started": "no",
+          "values": {
+            "most": 120
+          }
+        }
+      ],
+      "most": 120
+    },
     "message": "A room title can have at most 120 characters."
   },
   "request": {

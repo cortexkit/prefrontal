@@ -156,7 +156,7 @@ fn a_package_the_persona_recommends_stays_when_the_ability_goes() {
 fn installing_the_package_sends_a_waiting_or_refused_ability_once_more() {
     for (first, generation) in [
         (Answer::State(State::NotInstalled, None, None), 2),
-        (Answer::Refused("module_missing".into()), 1),
+        (Answer::refused("module_missing"), 1),
     ] {
         let scratch = crate::ScratchDir::new("ability-flow-installed");
         let store = open(&scratch);

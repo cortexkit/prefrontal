@@ -6,6 +6,13 @@
     {
       "code": "project_head_pending",
       "detail": {
+        "causes": [
+          {
+            "code": "project_gets_fonso",
+            "group": "wait",
+            "started": "no"
+          }
+        ],
         "importId": "import-04040404040404040404040404040404",
         "projectId": "pj-ada",
         "rowId": "row-02020202020202020202020202020202"

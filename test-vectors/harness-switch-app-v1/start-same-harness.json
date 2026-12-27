@@ -6,6 +6,29 @@
   "replies": [
     {
       "code": "same_harness",
+      "detail": {
+        "causes": [
+          {
+            "code": "program_already_used",
+            "group": "input",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "switch-app-head"
+              },
+              "program": {
+                "id": "opencode2"
+              }
+            }
+          }
+        ],
+        "fonso": {
+          "id": "switch-app-head"
+        },
+        "program": {
+          "id": "opencode2"
+        }
+      },
       "message": "This Fonso already runs on that harness."
     }
   ],

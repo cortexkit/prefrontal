@@ -5,6 +5,15 @@
   "replies": [
     {
       "code": "row_not_failed",
+      "detail": {
+        "causes": [
+          {
+            "code": "import_not_stopped",
+            "group": "other",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That row hasn't stopped, so there's nothing to try again."
     }
   ],

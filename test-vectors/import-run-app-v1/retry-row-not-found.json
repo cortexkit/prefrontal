@@ -5,6 +5,15 @@
   "replies": [
     {
       "code": "row_not_found",
+      "detail": {
+        "causes": [
+          {
+            "code": "import_gone",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That chat isn't part of this import any more. Open the import screen again."
     }
   ],

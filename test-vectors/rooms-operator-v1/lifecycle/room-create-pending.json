@@ -2,6 +2,13 @@
   "error": {
     "code": "room_create_pending",
     "detail": {
+      "causes": [
+        {
+          "code": "room_being_created",
+          "group": "wait",
+          "started": "no"
+        }
+      ],
       "retry_after_ms": 250
     },
     "message": "Room <empty-room-id> is still being created; retry this in a moment, once it exists. (retry_after_ms=250)"

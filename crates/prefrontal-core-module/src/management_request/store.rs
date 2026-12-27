@@ -90,7 +90,14 @@ pub(super) async fn rooms(mut request: Request<'_>) -> HandlerOutcome {
             }
             result_outcome(result.value)
         }
-        Err(op_err) => room_op_error_outcome(op_err, signal_seq),
+        Err(op_err) => {
+            let op_err = if operator_app_authority::operator_app(route_context.as_ref()) {
+                op_err
+            } else {
+                dispatch::room_ids::without_app_facts(op_err)
+            };
+            room_op_error_outcome(op_err, signal_seq)
+        }
     }
 }
 
@@ -311,7 +318,10 @@ pub(super) async fn serve(mut request: Request<'_>, op: StoreOp) -> HandlerOutco
         .await
         {
             Ok(result) => result.map_err(|error| dispatch::OpError {
-                detail: None,
+                detail: error
+                    .max_bytes
+                    .filter(|_| operator_app_authority::operator_app(route_context.as_ref()))
+                    .map(|most| json!({"most": most})),
                 code: error.code,
                 message: error.message,
                 retry_after_ms: None,
@@ -393,6 +403,22 @@ pub(super) async fn serve(mut request: Request<'_>, op: StoreOp) -> HandlerOutco
     };
     match dispatched {
         Ok(mut result) => {
+            if envelope.method.starts_with("ask.")
+                && operator_app_authority::operator_app(route_context.as_ref())
+                && matches!(
+                    result["code"].as_str(),
+                    Some("already_answered" | "conflict")
+                )
+            {
+                if let Some(answer) = result["request"]["answer"].as_str() {
+                    // This is the previous answer, which the refusal already
+                    // returns, not the English text describing the conflict.
+                    if !answer.is_empty() && !answer.chars().any(char::is_control) {
+                        let quote: String = answer.chars().take(300).collect();
+                        result["answer"] = json!({"text": quote});
+                    }
+                }
+            }
             if let Some(clock) = clock.as_mut() {
                 let version = phone_watch::snapshot_version(clock, &state.store);
                 phone_watch::stamp_ask_read(&mut result, &version);

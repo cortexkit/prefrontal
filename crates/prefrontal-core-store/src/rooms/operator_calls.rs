@@ -467,7 +467,16 @@ impl AlfonsoCoreStore {
                 }
                 Err(error) => {
                     tx.execute_batch("ROLLBACK TO operator_room_action")?;
-                    refusal_envelope(err(error))
+                    let mut error = err(error);
+                    if error.code == RoomStoreErrorCode::AlreadyExists {
+                        if let OperatorRoomMutationAction::Invite(_, input) = &action {
+                            if let Some(id) = &input.invitee.agent_id {
+                                let detail = error.detail.get_or_insert_with(|| json!({}));
+                                detail["fonso"] = json!({"id": id});
+                            }
+                        }
+                    }
+                    refusal_envelope(error)
                 }
             };
             tx.execute_batch("RELEASE operator_room_action")?;

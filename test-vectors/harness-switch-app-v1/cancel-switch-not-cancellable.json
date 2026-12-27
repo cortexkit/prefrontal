@@ -6,6 +6,15 @@
   "replies": [
     {
       "code": "switch_not_cancellable",
+      "detail": {
+        "causes": [
+          {
+            "code": "program_change_past_stop",
+            "group": "other",
+            "started": "no"
+          }
+        ]
+      },
       "message": "The move is past the point where it can be cancelled; it finishes or stops on its own."
     }
   ],

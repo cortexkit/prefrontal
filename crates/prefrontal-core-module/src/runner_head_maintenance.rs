@@ -86,12 +86,21 @@ pub(super) async fn dispatch(
                     route.session.as_str()
                 }
             });
+            let app_agent = crate::operator_app_authority::operator_app(route)
+                .then(|| params["agent_id"].as_str().map(str::to_owned))
+                .flatten();
             runtime
                 .agent_set_persona(
                     params,
                     actor.or(confirmed.then_some(CONFIRMED_TERMINAL_ACTOR)),
                 )
                 .await
+                .map_err(|error| match app_agent {
+                    Some(agent) => {
+                        crate::management_request::refusal_facts::fonso_state(error, &agent)
+                    }
+                    None => error,
+                })
         }
         OP_PENDING_CHANGES => {
             runtime

@@ -61,6 +61,15 @@
       "frame": "error",
       "reply": {
         "code": "session_unknown",
+        "detail": {
+          "causes": [
+            {
+              "code": "session_gone",
+              "group": "not_found",
+              "started": "no"
+            }
+          ]
+        },
         "message": "This session doesn't exist anymore."
       },
       "request": {
@@ -85,6 +94,23 @@
       "frame": "error",
       "reply": {
         "code": "model_unavailable",
+        "detail": {
+          "causes": [
+            {
+              "code": "model_not_offered",
+              "group": "not_found",
+              "started": "no",
+              "values": {
+                "model": {
+                  "id": "unavailable"
+                }
+              }
+            }
+          ],
+          "model": {
+            "id": "unavailable"
+          }
+        },
         "message": "The chosen model isn't offered for this runner."
       },
       "request": {
@@ -107,6 +133,23 @@
       "frame": "error",
       "reply": {
         "code": "host_unavailable",
+        "detail": {
+          "causes": [
+            {
+              "code": "program_not_ready",
+              "group": "connection",
+              "started": "no",
+              "values": {
+                "program": {
+                  "id": "broca"
+                }
+              }
+            }
+          ],
+          "program": {
+            "id": "broca"
+          }
+        },
         "message": "This session can't take another model right now, so it keeps the one it has. Try again after its next answer."
       },
       "request": {
@@ -131,6 +174,15 @@
       "frame": "error",
       "reply": {
         "code": "change_unconfirmed",
+        "detail": {
+          "causes": [
+            {
+              "code": "change_unknown",
+              "group": "connection",
+              "started": "unknown"
+            }
+          ]
+        },
         "message": "It isn't known yet whether the change arrived. The next answer may already come from the new model. Look again in a minute."
       },
       "request": {

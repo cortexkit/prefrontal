@@ -421,7 +421,7 @@ async fn reporting_tree_app_relays_published_set_clear_and_retire_requests() {
         ("invalid-supervisor", &records[2]),
         ("clear", &records[4]),
     ] {
-        let reply = app_reads::capture(
+        let mut reply = app_reads::capture(
             &mut module,
             desktop,
             &mut samples,
@@ -430,9 +430,18 @@ async fn reporting_tree_app_relays_published_set_clear_and_retire_requests() {
             record["request"].clone(),
         )
         .await;
+        if matches!(label, "cycle" | "invalid-supervisor") {
+            let expected = if label == "cycle" {
+                "reports_in_a_circle"
+            } else {
+                "reports_to_not_possible"
+            };
+            assert_eq!(reply["detail"]["causes"][0]["code"], expected);
+            reply["detail"] = Value::Null;
+        }
         assert_eq!(reply, record["reply"], "{label}");
     }
-    let reply = app_reads::capture(
+    let mut reply = app_reads::capture(
         &mut module,
         retire,
         &mut Samples::new(),
@@ -441,6 +450,12 @@ async fn reporting_tree_app_relays_published_set_clear_and_retire_requests() {
         records[3]["request"].clone(),
     )
     .await;
+    let causes = reply["detail"]
+        .as_object_mut()
+        .unwrap()
+        .remove("causes")
+        .unwrap();
+    assert_eq!(causes[0]["code"], "fonso_has_reports");
     assert_eq!(reply, records[3]["reply"], "retire");
     assert_eq!(module.confirm_requests().count(), 5);
     assert_eq!(

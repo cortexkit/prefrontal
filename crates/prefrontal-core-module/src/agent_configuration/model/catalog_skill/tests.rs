@@ -194,6 +194,7 @@ fn only_a_write_raising_explicit_pins_past_the_limit_is_refused() {
         .validate(&lists, &stored, &[pin(PIN_LIMIT)])
         .unwrap_err();
     assert_eq!(refused.code, "catalog_pin_limit");
+    assert_eq!(refused.detail.unwrap()["most"], 200);
 
     // Rows stored before the limit existed can sit above it; a write that
     // doesn't add to them still goes through.

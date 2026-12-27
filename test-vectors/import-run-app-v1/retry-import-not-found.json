@@ -5,6 +5,15 @@
   "replies": [
     {
       "code": "import_not_found",
+      "detail": {
+        "causes": [
+          {
+            "code": "import_gone",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That import no longer exists. Open the import screen again."
     }
   ],

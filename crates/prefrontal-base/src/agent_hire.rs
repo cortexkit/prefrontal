@@ -433,6 +433,7 @@ where
             detail: Some("A Fonso that reports to another one needs a newer version of CortexKit on this computer. Hire it without Reports to, or update CortexKit and try again.".into()),
             dependency: None,
             private_persona: Default::default(),
+            placement_holder: None,
         };
     }
     let installed_snapshot = checks.installed_packages();
@@ -447,6 +448,7 @@ where
             detail: Some(message.into()),
             dependency: None,
             private_persona: Default::default(),
+            placement_holder: None,
         }
     };
     let selected = match persona::resolve(
@@ -510,6 +512,7 @@ where
                 ),
                 dependency: None,
                 private_persona: Default::default(),
+                placement_holder: None,
             },
             Err(error) => return store_refusal(error),
         }
@@ -578,6 +581,7 @@ where
                     detail: Some("This computer doesn't know the project of this hire yet. If you have just made it, try again in a moment.".into()),
                     dependency: None,
                     private_persona: Default::default(),
+                    placement_holder: None,
                 };
             }
             if let Err(HireCheckFailure::Refused(FOLDER_NOT_ON_THIS_COMPUTER)) = launch {
@@ -593,6 +597,7 @@ where
                     detail: Some(detail),
                     dependency: None,
                     private_persona: Default::default(),
+                    placement_holder: None,
                 };
             }
             if let Ok(placement_launch) = &launch {
@@ -985,6 +990,7 @@ fn proposal_not_open() -> HireReply {
         ),
         dependency: None,
         private_persona: Default::default(),
+        placement_holder: None,
     }
 }
 
@@ -1320,6 +1326,7 @@ fn hire_refusal(error: subc_protocol::ErrorBody) -> HireReply {
         detail: Some(error.message),
         dependency,
         private_persona,
+        placement_holder: None,
     }
 }
 
@@ -1477,6 +1484,7 @@ fn terminal_create_refusal(error: &RegistryOpError, catalog: bool) -> Option<Hir
             detail: Some(detail.clone()),
             dependency: None,
             private_persona: Default::default(),
+            placement_holder: None,
         })
 }
 
@@ -1608,6 +1616,7 @@ async fn setup_persona(
                         detail: Some(json!({"currentRevision": current_revision}).to_string()),
                         dependency: None,
                         private_persona: Default::default(),
+                        placement_holder: None,
                     },
                     _ => HireReply::refused(code),
                 };

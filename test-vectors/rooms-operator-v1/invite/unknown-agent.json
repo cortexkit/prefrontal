@@ -1,6 +1,15 @@
 {
   "error": {
     "code": "name_unknown",
+    "detail": {
+      "causes": [
+        {
+          "code": "fonso_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "Only registry agents can be invited, by agent name or agent id."
   },
   "request": {

@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 
 use crate::{error_body_outcome, result_outcome, HandlerOutcome, RouteContext, RouteSurface};
 
-use agent_configuration::{refusal, ReadTarget, READ};
+use agent_configuration::{refusal, ChangeRequest, ReadTarget, READ};
 
 pub(crate) fn admitted(route: Option<&RouteContext>) -> bool {
     use crate::operator_app_authority::operator_app;
@@ -40,11 +40,17 @@ pub(super) async fn serve(
             Err(_) => Err(refusal("invalid_params")),
         }
     } else {
-        match serde_json::from_value(params) {
-            Ok(request) => manager
-                .configure_agent(request)
-                .await
-                .map(|outcome| json!(outcome)),
+        match serde_json::from_value::<ChangeRequest>(params) {
+            Ok(request) => {
+                let agent = request.agent_id.clone();
+                manager
+                    .configure_agent(request)
+                    .await
+                    .map(|outcome| json!(outcome))
+                    .map_err(|error| {
+                        crate::management_request::refusal_facts::fonso_state(error, &agent)
+                    })
+            }
             Err(_) => Err(refusal("invalid_params")),
         }
     };

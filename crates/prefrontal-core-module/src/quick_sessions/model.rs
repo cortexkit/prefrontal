@@ -76,14 +76,12 @@ impl Service {
         }
         let next = with_model(&row, &input.model);
 
-        port.offered(&next).await.map_err(keeps_its_model)?;
+        let refuse = |error| selection_facts(keeps_its_model(error), &next.harness, &next.model_id);
+        port.offered(&next).await.map_err(refuse)?;
         // Nobody keeps the plan of an open session, so compose it anew. The
         // same model goes to the runner, too: a person can have picked another
         // one in the harness since.
-        let plan = port
-            .prepare(&next, CHANGE_GROUPS)
-            .await
-            .map_err(keeps_its_model)?;
+        let plan = port.prepare(&next, CHANGE_GROUPS).await.map_err(refuse)?;
         // A "no" counts at once here, because the next change gets a higher number
         // and the runner then refuses the lost one if it still arrives. Until that
         // change goes out the lost one can still be taken, so it stays open.
@@ -168,7 +166,11 @@ impl Service {
             return Err(refusal("change_unconfirmed"));
         }
         self.forget_change(row, plan_id.as_deref(), port)?;
-        Err(keeps_its_model(error))
+        Err(selection_facts(
+            keeps_its_model(error),
+            &row.harness,
+            &row.model_id,
+        ))
     }
 
     /// The runner has the plan `sent`, and with it the model that `next` names.

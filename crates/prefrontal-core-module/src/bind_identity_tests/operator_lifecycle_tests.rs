@@ -24,7 +24,10 @@ fn exchange(handler: &CoreHandler, route: &RouteContext, method: &str, params: V
             None,
         ) {
             Ok(reply) => json!({"reply": reply.value}),
-            Err(error) => match room_op_error_outcome(error, room_signal_seq(method, &params)) {
+            Err(error) => match recorded_room_error(
+                method,
+                room_op_error_outcome(error, room_signal_seq(method, &params)),
+            ) {
                 HandlerOutcome::Error { code, message } => {
                     json!({"error":{"code":code,"message":message}})
                 }
@@ -43,6 +46,15 @@ fn exchange(handler: &CoreHandler, route: &RouteContext, method: &str, params: V
         .unwrap()
         .extend(outcome.as_object().unwrap().clone());
     sample
+}
+
+fn recorded_room_error(method: &str, outcome: HandlerOutcome) -> HandlerOutcome {
+    use crate::management_request::refusal_causes;
+    if refusal_causes::is_changing(method) && method.starts_with("rooms.") {
+        refusal_causes::add(method, outcome)
+    } else {
+        outcome
+    }
 }
 
 fn room_id(reply: &Value) -> String {

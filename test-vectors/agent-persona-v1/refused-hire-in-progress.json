@@ -1,6 +1,23 @@
 {
   "reply": {
     "code": "hire_in_progress",
+    "detail": {
+      "causes": [
+        {
+          "code": "fonso_still_starting",
+          "group": "wait",
+          "started": "no",
+          "values": {
+            "fonso": {
+              "id": "agent_aaaaaaaa"
+            }
+          }
+        }
+      ],
+      "fonso": {
+        "id": "agent_aaaaaaaa"
+      }
+    },
     "message": "This Fonso's hire is still finishing. Try again once it has started."
   },
   "request": {

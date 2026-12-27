@@ -1,6 +1,19 @@
 {
   "error": {
     "code": "forbidden",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_member_stays",
+          "group": "permission",
+          "started": "no",
+          "values": {
+            "who": "leader"
+          }
+        }
+      ],
+      "who": "leader"
+    },
     "message": "The chair can't be removed from the room."
   },
   "request": {

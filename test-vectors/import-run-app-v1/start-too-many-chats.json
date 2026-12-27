@@ -5,6 +5,19 @@
   "replies": [
     {
       "code": "too_many_chats",
+      "detail": {
+        "causes": [
+          {
+            "code": "too_many_chats",
+            "group": "limit",
+            "started": "no",
+            "values": {
+              "most": 20
+            }
+          }
+        ],
+        "most": 20
+      },
       "message": "That's more chats than one import can take. Import them in smaller groups."
     }
   ],

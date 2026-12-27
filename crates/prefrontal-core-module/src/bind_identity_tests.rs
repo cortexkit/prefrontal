@@ -5575,11 +5575,21 @@ fn operator_invite_exchange(handler: &CoreHandler, route: &RouteContext, params:
             None,
         ) {
             Ok(reply) => json!({"reply": reply.value}),
-            Err(error) => match op_error_outcome(error) {
+            Err(error) => match crate::management_request::refusal_causes::add(
+                "rooms.invite",
+                op_error_outcome(error),
+            ) {
                 HandlerOutcome::Error { code, message } => {
                     json!({"error":{"code":code,"message":message}})
                 }
-                _ => unreachable!("room errors render as plain error frames"),
+                HandlerOutcome::ErrorWithDetail {
+                    code,
+                    message,
+                    detail,
+                } => {
+                    json!({"error":{"code":code,"message":message,"detail":detail}})
+                }
+                _ => unreachable!("room refusals render as error frames"),
             },
         },
     };
@@ -5627,11 +5637,21 @@ fn operator_remove_exchange(handler: &CoreHandler, route: &RouteContext, params:
             None,
         ) {
             Ok(reply) => json!({"reply": reply.value}),
-            Err(error) => match op_error_outcome(error) {
+            Err(error) => match crate::management_request::refusal_causes::add(
+                "rooms.remove",
+                op_error_outcome(error),
+            ) {
                 HandlerOutcome::Error { code, message } => {
                     json!({"error":{"code":code,"message":message}})
                 }
-                _ => unreachable!("room errors render as plain error frames"),
+                HandlerOutcome::ErrorWithDetail {
+                    code,
+                    message,
+                    detail,
+                } => {
+                    json!({"error":{"code":code,"message":message,"detail":detail}})
+                }
+                _ => unreachable!("room refusals render as error frames"),
             },
         },
     };

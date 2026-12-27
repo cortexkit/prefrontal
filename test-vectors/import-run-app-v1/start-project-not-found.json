@@ -6,6 +6,13 @@
     {
       "code": "project_not_found",
       "detail": {
+        "causes": [
+          {
+            "code": "project_unknown_here",
+            "group": "not_found",
+            "started": "no"
+          }
+        ],
         "projectId": "pj-unknown"
       },
       "message": "One of the chosen projects no longer exists."

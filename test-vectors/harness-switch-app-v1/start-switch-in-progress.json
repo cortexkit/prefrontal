@@ -6,6 +6,23 @@
   "replies": [
     {
       "code": "switch_in_progress",
+      "detail": {
+        "causes": [
+          {
+            "code": "program_change_running",
+            "group": "wait",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "switch-app-head"
+              }
+            }
+          }
+        ],
+        "fonso": {
+          "id": "switch-app-head"
+        }
+      },
       "message": "A move to another harness is already running for this Fonso."
     }
   ],

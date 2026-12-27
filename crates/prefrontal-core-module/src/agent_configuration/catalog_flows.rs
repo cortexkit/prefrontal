@@ -55,8 +55,12 @@ pub(super) fn turn_on_result(outcome: TurnOnOutcome) -> Result<ConfigurationOutc
         }
         TurnOnOutcome::Applied(outcome) => Ok(outcome),
         TurnOnOutcome::NotInstalled => Err(refusal("flow_not_installed")),
-        TurnOnOutcome::Refused { code } => {
-            Err(refusal("flow_change_refused").with_detail(json!({"code": code})))
+        TurnOnOutcome::Refused { code, causes } => {
+            let mut detail = json!({"code": code});
+            if let Some(causes) = causes {
+                detail["causes"] = causes;
+            }
+            Err(refusal("flow_change_refused").with_detail(detail))
         }
     }
 }
@@ -353,7 +357,7 @@ impl ManagerRuntime {
                 Claim::Nothing => break,
             };
             let mut answer = Self::send_catalog_flow(basal, &send).await;
-            if let Some(Answer::Refused(code)) = &answer {
+            if let Some(Answer::Refused { code, .. }) = &answer {
                 if !send.ensure && says_not_now(code) {
                     self.store.note_unconfirmed_catalog_flow_stop(&send, code)?;
                     answer = None;
@@ -414,7 +418,7 @@ impl ManagerRuntime {
                     if require_covered && !reply.covered_by_catalog_install() {
                         tracing::warn!(agent_id = %send.agent_id, package = %send.package,
                             "Automations didn't confirm that an approved catalog install covers this SWE-head flow copy");
-                        return Some(Answer::Refused("catalog_copy_not_covered".into()));
+                        return Some(Answer::refused("catalog_copy_not_covered"));
                     }
                     (reply.generation == params.generation)
                         .then(|| Answer::State(reply.state, reply.card_id, reply.seq))
@@ -439,7 +443,14 @@ impl ManagerRuntime {
             }
             // A refused removal does not prove a staged copy stopped running.
             Ok(Err(BasalCoreError::Refused(_))) if send.rollout_cleanup => None,
-            Ok(Err(BasalCoreError::Refused(error))) => Some(Answer::Refused(error.code)),
+            Ok(Err(BasalCoreError::Refused(error))) => Some(Answer::Refused {
+                code: error.code,
+                causes: error
+                    .detail
+                    .as_ref()
+                    .and_then(prefrontal_core::causes::Causes::from_detail)
+                    .and_then(|causes| serde_json::to_value(causes).ok()),
+            }),
             _ => None,
         }
     }

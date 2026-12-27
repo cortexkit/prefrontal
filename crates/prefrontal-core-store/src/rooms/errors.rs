@@ -39,6 +39,17 @@ pub(super) fn sql_bail<T>(
     Err(sql_room_error(room_error(code, message)))
 }
 
+pub(super) fn sql_bail_with_fact<T>(
+    code: RoomStoreErrorCode,
+    message: impl Into<String>,
+    name: &str,
+    value: &str,
+) -> rusqlite::Result<T> {
+    let mut error = room_error(code, message);
+    error.detail = Some(serde_json::json!({name: value}));
+    Err(sql_room_error(error))
+}
+
 pub(super) fn parse_room_error_code(s: &str) -> Option<RoomStoreErrorCode> {
     match s {
         "not_found" => Some(RoomStoreErrorCode::NotFound),

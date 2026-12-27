@@ -214,8 +214,11 @@ fn record_samples(samples: BTreeMap<&str, Value>, from: i64, to: i64) {
         .map(|(name, bytes)| format!("{:x}  {name}\n", Sha256::digest(bytes.as_bytes())))
         .collect::<String>();
     files.insert("SHA256SUMS", sums);
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/ask-keep-for-later-v1");
+    let root = std::env::var_os("ASK_KEEP_FOR_LATER_VECTOR_OUTPUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/ask-keep-for-later-v1")
+        });
     let record = std::env::var_os("UPDATE_ASK_KEEP_FOR_LATER_VECTORS").is_some();
     if record {
         std::fs::create_dir_all(&root).unwrap();

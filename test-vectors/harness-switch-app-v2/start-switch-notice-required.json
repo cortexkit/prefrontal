@@ -6,6 +6,15 @@
   "replies": [
     {
       "code": "switch_notice_required",
+      "detail": {
+        "causes": [
+          {
+            "code": "app_too_old_for_change",
+            "group": "update",
+            "started": "no"
+          }
+        ]
+      },
       "message": "The app has to show first what this move changes. Update the app, then start the move again."
     }
   ],

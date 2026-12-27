@@ -133,9 +133,23 @@ impl State {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Answer {
     State(State, Option<String>, Option<u64>),
-    Refused(String),
+    Refused {
+        code: String,
+        causes: Option<serde_json::Value>,
+    },
     Removed(Option<u64>),
-    Superseded { current: i64 },
+    Superseded {
+        current: i64,
+    },
+}
+
+impl Answer {
+    pub fn refused(code: impl Into<String>) -> Self {
+        Self::Refused {
+            code: code.into(),
+            causes: None,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -659,7 +673,7 @@ impl AlfonsoCoreStore {
             let (seq, observed, observed_card) = match &answer {
                 Answer::State(state, card, seq) => (*seq, Some(*state), card.as_deref()),
                 Answer::Removed(seq) => (*seq, seq.map(|_| State::NotInstalled), None),
-                Answer::Superseded { .. } | Answer::Refused(_) => (None, None, None),
+                Answer::Superseded { .. } | Answer::Refused { .. } => (None, None, None),
             };
             // A newer Basal state may arrive in the reply to a superseded command.
             // Still record it, without settling that command's local intent.
@@ -738,7 +752,9 @@ impl AlfonsoCoreStore {
                     )
                 }
                 // An unlisted refusal has already superseded the ensure with a remove.
-                Answer::Refused(error) => (row.desired.as_str(), None, None, Some(error.as_str())),
+                Answer::Refused { code, .. } => {
+                    (row.desired.as_str(), None, None, Some(code.as_str()))
+                }
             };
             tx.execute(
                 "UPDATE agent_catalog_flow_desired SET desired=?4,answered=?10,last_state=?5,

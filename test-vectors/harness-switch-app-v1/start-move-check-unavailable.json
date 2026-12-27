@@ -7,6 +7,21 @@
     {
       "code": "move_check_unavailable",
       "detail": {
+        "causes": [
+          {
+            "code": "program_change_unchecked",
+            "group": "wait",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "switch-app-head"
+              }
+            }
+          }
+        ],
+        "fonso": {
+          "id": "switch-app-head"
+        },
         "retryable": true
       },
       "message": "The memory module couldn't check the move just now. Try again in a moment."

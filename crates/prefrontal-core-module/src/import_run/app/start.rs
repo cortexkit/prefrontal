@@ -162,15 +162,27 @@ fn validate(input: Start, sources: &dyn Sources) -> Reply<Vec<ValidProject>> {
             serde_json::json!({"field": "hires"}),
         ));
     }
-    if input
+    const MOST_CHATS: usize = 50;
+    const MOST_HIRES_PER_PROJECT: usize = 20;
+    let most = if input
         .projects
         .iter()
         .map(|p| usize::from(p.head.is_some()) + p.hires.len())
         .sum::<usize>()
-        > 50
-        || input.projects.iter().any(|p| p.hires.len() > 20)
+        > MOST_CHATS
     {
-        return Err(Refusal::new("too_many_chats"));
+        Some(MOST_CHATS)
+    } else if input
+        .projects
+        .iter()
+        .any(|p| p.hires.len() > MOST_HIRES_PER_PROJECT)
+    {
+        Some(MOST_HIRES_PER_PROJECT)
+    } else {
+        None
+    };
+    if let Some(most) = most {
+        return Err(Refusal("too_many_chats", serde_json::json!({"most": most})));
     }
     let mut ids = HashSet::new();
     let mut chats = HashSet::new();

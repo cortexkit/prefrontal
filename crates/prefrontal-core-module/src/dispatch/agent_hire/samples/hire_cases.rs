@@ -116,6 +116,11 @@ pub(super) async fn capture(
         },
     )
     .await;
+    let outcome = if crate::operator_app_authority::operator_app(Some(route)) {
+        crate::management_request::refusal_causes::add(OP, outcome)
+    } else {
+        outcome
+    };
     let HandlerOutcome::Response(body) = outcome else {
         panic!("{name} did not return a hire reply");
     };

@@ -1,6 +1,15 @@
 {
   "error": {
     "code": "room_not_damaged",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_not_damaged",
+          "group": "other",
+          "started": "no"
+        }
+      ]
+    },
     "message": "This room isn't damaged, so there is nothing to repair."
   },
   "request": {

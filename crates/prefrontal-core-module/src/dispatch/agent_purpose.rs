@@ -20,6 +20,16 @@ pub(crate) fn dispatch(
     }
     match prefrontal_base::agent_purpose::set(store, params) {
         Ok(reply) => result_outcome(reply),
+        Err(error)
+            if error.code == "purpose_too_long"
+                && crate::operator_app_authority::operator_app(route) =>
+        {
+            HandlerOutcome::ErrorWithDetail {
+                code: error.code.into(),
+                message: error.message,
+                detail: serde_json::json!({"most": prefrontal_core_store::agent_purpose::MAX_PURPOSE_SCALARS}),
+            }
+        }
         Err(error) => error_outcome(error.code, error.message),
     }
 }

@@ -97,7 +97,8 @@ fn assert_hub_not_ready_refusal(file: &str, sample: &Value) {
         json!({
             "code": "invalid_state",
             "message": format!("{HUB_NOT_READY} (retry_after_ms=1000)"),
-            "detail": {"retry_after_ms": 1000},
+            "detail": {"retry_after_ms": 1000,
+                "causes":[{"code":"rooms_not_connected", "group":"connection", "started":"no"}]},
         }),
         "{file}: {sample}"
     );

@@ -27,12 +27,14 @@ pub const UNENQUEUED_COMMITTED_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub struct AttachmentOpError {
     pub code: &'static str,
     pub message: String,
+    pub max_bytes: Option<i64>,
 }
 
 impl AttachmentOpError {
     fn invalid(message: impl Into<String>) -> Self {
         Self {
             code: "invalid_request",
+            max_bytes: None,
             message: message.into(),
         }
     }
@@ -40,6 +42,7 @@ impl AttachmentOpError {
     pub(super) fn store(error: impl std::fmt::Display) -> Self {
         Self {
             code: "store_error",
+            max_bytes: None,
             message: error.to_string(),
         }
     }
@@ -47,6 +50,7 @@ impl AttachmentOpError {
     fn unknown(attachment_id: &str) -> Self {
         Self {
             code: "attachment_unknown",
+            max_bytes: None,
             message: format!("unknown attachment id {attachment_id}"),
         }
     }
@@ -54,6 +58,7 @@ impl AttachmentOpError {
     fn expired(attachment_id: &str) -> Self {
         Self {
             code: "attachment_expired",
+            max_bytes: None,
             message: format!("attachment {attachment_id} has expired"),
         }
     }
@@ -73,6 +78,7 @@ impl AttachmentOpError {
         );
         Self {
             code: "attachment_missing",
+            max_bytes: None,
             message: format!(
                 "attachment {attachment_id} is missing from the delivery spool ({timestamps})"
             ),
@@ -146,6 +152,7 @@ impl super::Attachments {
             "attachment.commit" => commit(self, params, store, spool, now),
             _ => Err(AttachmentOpError {
                 code: "unknown_method",
+                max_bytes: None,
                 message: format!("unknown method '{method}'"),
             }),
         }
@@ -228,6 +235,7 @@ fn begin(
     if size > max_bytes {
         return Err(AttachmentOpError {
             code: "attachment_too_large",
+            max_bytes: Some(max_bytes),
             message: format!("the file is {size} bytes, over the {max_bytes}-byte phone upload limit set by attachments.max_mb"),
         });
     }
@@ -497,6 +505,7 @@ fn commit(
                 .map_err(AttachmentOpError::store)?;
             return Err(AttachmentOpError {
                 code: "attachment_digest_mismatch",
+                max_bytes: None,
                 message: format!(
                     "attachment {attachment_id} digest does not match its declaration"
                 ),

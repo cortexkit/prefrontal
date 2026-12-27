@@ -1124,7 +1124,7 @@ impl Inventory {
                     .insert(name, provider)
                     .is_some_and(|old| old != provider)
                 {
-                    return Err(refusal("tool_name_clash"));
+                    return Err(refusal("tool_name_clash").with_detail(json!({"tool": name})));
                 }
             }
         }
@@ -1133,7 +1133,9 @@ impl Inventory {
             .effective(lists, &with_changes(stored, &changed))
             .explicit;
         if explicit_after > catalog_skill::PIN_LIMIT && explicit_after > catalog_pins.explicit {
-            return Err(refusal("catalog_pin_limit"));
+            return Err(
+                refusal("catalog_pin_limit").with_detail(json!({"most": catalog_skill::PIN_LIMIT}))
+            );
         }
         head_tools::expand_coarse(lists, saved, &mut changed);
         Ok(changed)

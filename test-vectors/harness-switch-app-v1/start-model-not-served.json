@@ -6,6 +6,23 @@
   "replies": [
     {
       "code": "model_not_served",
+      "detail": {
+        "causes": [
+          {
+            "code": "model_not_offered",
+            "group": "not_found",
+            "started": "no",
+            "values": {
+              "model": {
+                "id": "claude"
+              }
+            }
+          }
+        ],
+        "model": {
+          "id": "claude"
+        }
+      },
       "message": "The chosen harness doesn't serve that model. Pick a model it lists."
     }
   ],

@@ -2,6 +2,15 @@
   "frame": "error",
   "reply": {
     "code": "pause_unsupported",
+    "detail": {
+      "causes": [
+        {
+          "code": "worker_without_pause",
+          "group": "settings",
+          "started": "no"
+        }
+      ]
+    },
     "message": "This kind of worker can't be paused. You can let it finish or cancel it."
   },
   "request": {

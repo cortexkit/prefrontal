@@ -79,6 +79,16 @@ async fn rooms_operator_remove_vectors_match_real_replies() {
         let mut sample = operator_remove_exchange(&handler, &phone, params);
         let to = now_ms() as i64;
         assert!(sample.get(outcome).is_some(), "{file}: {sample}");
+        if let Some(who) = match file {
+            "chair.json" => Some("leader"),
+            "self.json" => Some("you"),
+            "person.json" => Some("person"),
+            _ => None,
+        } {
+            let cause = &sample["error"]["detail"]["causes"][0];
+            assert_eq!(cause["code"], "room_member_stays", "{file}: {sample}");
+            assert_eq!(cause["values"]["who"], who);
+        }
         mark_served_times(&mut sample, from, to);
         let text = serde_json::to_string_pretty(&sample)
             .unwrap()

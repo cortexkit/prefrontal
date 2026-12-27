@@ -290,3 +290,105 @@ async fn every_operations_wire_reply() {
         assert_eq!(recording, expected);
     }
 }
+
+#[tokio::test]
+async fn app_refusal_values_arrive_on_the_wire_but_not_to_a_fonso() {
+    let (handler, worker, _) = bind_identity_tests::worker_session_gate_fixture().await;
+    let state = handler.state().unwrap();
+    let (_, head) = state.dispatch_route(&RouteHandle::detached(91, 1));
+    let root = handler.inner.connection_file_path.parent().unwrap();
+    let settings = state.manager.core_config_files();
+    settings.publish(fixtures::view(Some(json!({})), None));
+    for project in [PROJECT, "pj-caller"] {
+        settings.bind_project(root, project);
+    }
+    let mut harness = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
+    let mut routes = BTreeMap::new();
+    for (index, (caller, snapshot)) in callers(head.unwrap(), worker, root)
+        .into_iter()
+        .filter(|(caller, _)| matches!(*caller, "desktop" | "phone" | "head"))
+        .enumerate()
+    {
+        let route = harness
+            .bind_route(RouteBindRequest::new(
+                RouteHandle::detached(200 + index as u16, 1),
+                RouteTarget::ManagementSurface {
+                    module_id: prefrontal_core::MODULE_ID.into(),
+                },
+                subc_protocol::BindIdentity::new("script", "fixture-session"),
+            ))
+            .await;
+        state
+            .route_contexts
+            .lock()
+            .unwrap()
+            .records
+            .insert(route, snapshot.unwrap());
+        routes.insert(caller, route);
+    }
+
+    let title = ask_wire(
+        &mut harness,
+        routes["phone"],
+        "rooms.create",
+        json!({
+            "title": "a".repeat(121), "sendId": "long-title",
+        }),
+    )
+    .await;
+    assert_eq!(title["code"], "title_too_long", "{title}");
+    assert_eq!(title["detail"]["most"], 120);
+    assert_eq!(title["detail"]["causes"][0]["code"], "room_title_too_long");
+    assert_eq!(title["detail"]["causes"][0]["values"]["most"], 120);
+
+    let upload = ask_wire(
+        &mut harness,
+        routes["phone"],
+        "attachment.begin",
+        json!({
+            "sha256": "0".repeat(64), "size": 20 * 1024 * 1024 + 1, "mime": "image/png",
+        }),
+    )
+    .await;
+    assert_eq!(upload["code"], "attachment_too_large", "{upload}");
+    assert_eq!(upload["detail"]["causes"][0]["code"], "file_too_large");
+    assert_eq!(
+        upload["detail"]["causes"][0]["values"]["most"],
+        20 * 1024 * 1024
+    );
+
+    let mut app = ask_wire(
+        &mut harness,
+        routes["desktop"],
+        "ask.persist_answer",
+        json!({
+            "requestID": "ask_missing", "answer": "Yes",
+        }),
+    )
+    .await;
+    let fonso = ask_wire(
+        &mut harness,
+        routes["head"],
+        "ask.persist_answer",
+        json!({
+            "requestID": "ask_missing", "answer": "Yes",
+        }),
+    )
+    .await;
+    assert_eq!(app["result"]["code"], "not_found", "{app}");
+    assert_eq!(app["result"]["causes"][0]["code"], "question_gone");
+    app["result"].as_object_mut().unwrap().remove("causes");
+    assert_eq!(app, fonso);
+    harness.shutdown().await;
+}
+
+async fn ask_wire(
+    harness: &mut ModuleHarness,
+    route: RouteHandle,
+    method: &str,
+    params: Value,
+) -> Value {
+    let body = serde_json::to_vec(&json!({"method": method, "params": params})).unwrap();
+    let corr = harness.send_request(route, body).await;
+    serde_json::from_slice(&harness.read_reply(route, corr).await.body).unwrap()
+}

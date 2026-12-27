@@ -1,6 +1,15 @@
 {
   "error": {
     "code": "room_repair_in_progress",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_being_repaired",
+          "group": "wait",
+          "started": "no"
+        }
+      ]
+    },
     "message": "This room's copy is already being rebuilt; wait for its notice."
   },
   "request": {

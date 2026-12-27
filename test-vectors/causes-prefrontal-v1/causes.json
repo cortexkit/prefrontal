@@ -3,9 +3,69 @@
   "owner": "prefrontal",
   "causes": [
     {
+      "code": "answer_empty",
+      "group": "input",
+      "about": "The answer had no text."
+    },
+    {
+      "code": "answer_without_pictures",
+      "group": "input",
+      "about": "The answer to a permission question can't carry pictures."
+    },
+    {
+      "code": "app_mixes_up_skills",
+      "group": "update",
+      "about": "An older app can't tell two skills with the same name apart."
+    },
+    {
+      "code": "app_repeated_wrongly",
+      "group": "defect",
+      "about": "The app sent a request again with other content. Nothing was changed."
+    },
+    {
+      "code": "app_too_old_for_change",
+      "group": "update",
+      "about": "The app has to show what the change does, and this version can't."
+    },
+    {
+      "code": "asker_gone",
+      "group": "other",
+      "about": "The work that asked has ended, so an answer can't reach it any more."
+    },
+    {
+      "code": "automation_being_set_up",
+      "group": "wait",
+      "about": "An earlier change of this automation is still being set up."
+    },
+    {
+      "code": "automation_change_open",
+      "group": "wait",
+      "about": "The change was saved, and setting it up hasn't finished yet."
+    },
+    {
       "code": "automation_conflict",
       "group": "defect",
       "about": "Two versions of an automation contradict each other, so it is paused."
+    },
+    {
+      "code": "automation_needs_own_change",
+      "group": "input",
+      "about": "An automation that isn't in the Fonso's list has to be turned on in a change of its own."
+    },
+    {
+      "code": "automation_not_installed",
+      "group": "not_found",
+      "about": "The automation isn't installed on this computer."
+    },
+    {
+      "code": "automation_not_possible_here",
+      "group": "other",
+      "about": "The automation's package, or something that it needs, isn't available on this computer."
+    },
+    {
+      "code": "automation_refused",
+      "group": "other",
+      "about": "The automation couldn't be turned on. The cause of the part that runs it follows."
     },
     {
       "code": "background_work_failing",
@@ -18,9 +78,51 @@
       "about": "The message bus of this computer hasn't answered for a minute or more."
     },
     {
+      "code": "change_not_confirmed",
+      "group": "other",
+      "about": "The person said no when the computer asked for a confirmation."
+    },
+    {
+      "code": "change_not_made",
+      "group": "connection",
+      "about": "A part of CortexKit couldn't be reached, so nothing was changed."
+    },
+    {
+      "code": "change_unknown",
+      "group": "connection",
+      "about": "No answer came, so nobody knows yet whether the change was made."
+    },
+    {
+      "code": "chat_already_here",
+      "group": "other",
+      "about": "One of the chosen chats was imported before."
+    },
+    {
+      "code": "chat_module_unusable",
+      "group": "settings",
+      "about": "A module that may look into chats can't do its work in this one, so the chat isn't started without it.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
       "code": "chat_state_unreadable",
       "group": "connection",
       "about": "The program that runs a Fonso's chat doesn't say whether it is busy, so its messages wait."
+    },
+    {
+      "code": "chat_was_replaced",
+      "group": "wait",
+      "about": "The Fonso went on in another chat meanwhile, so the change wasn't sent."
+    },
+    {
+      "code": "confirmation_not_ready",
+      "group": "wait",
+      "about": "The computer can't show the question for a confirmation yet."
     },
     {
       "code": "data_check_unfinished",
@@ -28,9 +130,160 @@
       "about": "The check of the database in the background didn't finish."
     },
     {
+      "code": "delivery_not_possible",
+      "group": "input",
+      "about": "A tool or skill can't be given to the Fonso in the chosen way."
+    },
+    {
+      "code": "file_changed_meanwhile",
+      "group": "input",
+      "about": "The file changed while it was being read."
+    },
+    {
+      "code": "file_not_picture",
+      "group": "input",
+      "about": "Only pictures can go with an answer."
+    },
+    {
+      "code": "file_too_large",
+      "group": "limit",
+      "about": "The file is larger than what can be sent.",
+      "values": [
+        {
+          "name": "most",
+          "type": "size"
+        }
+      ]
+    },
+    {
       "code": "finished_work_waiting",
       "group": "wait",
       "about": "Several finished tasks wait to be recorded."
+    },
+    {
+      "code": "first_message_unknown",
+      "group": "connection",
+      "about": "No answer came, so nobody knows yet whether the first message arrived."
+    },
+    {
+      "code": "folder_not_approved",
+      "group": "permission",
+      "about": "The folder isn't approved for the project.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "folder_not_found",
+      "group": "not_found",
+      "about": "The folder doesn't exist, or it isn't a folder.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "folder_not_readable",
+      "group": "permission",
+      "about": "The folder can't be opened, often because the system asks whether CortexKit may.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "folder_too_broad",
+      "group": "input",
+      "about": "The whole disk or the whole home folder was chosen."
+    },
+    {
+      "code": "fonso_archived",
+      "group": "other",
+      "about": "The Fonso is archived.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_data_moving",
+      "group": "wait",
+      "about": "The Fonso's data is being copied to another computer and can't change for a few seconds."
+    },
+    {
+      "code": "fonso_gone",
+      "group": "not_found",
+      "about": "No living Fonso with this id is on this computer."
+    },
+    {
+      "code": "fonso_has_reports",
+      "group": "input",
+      "about": "Other Fonsos still report to this one."
+    },
+    {
+      "code": "fonso_moved_away",
+      "group": "other",
+      "about": "The Fonso moved to another computer, so this copy of its data takes no changes."
+    },
+    {
+      "code": "fonso_moving",
+      "group": "wait",
+      "about": "The Fonso is moving to another computer.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_on_other_computer",
+      "group": "other",
+      "about": "The Fonso lives on another computer, which keeps its settings.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "on",
+          "type": "thing",
+          "of": "computer",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "fonso_still_starting",
+      "group": "wait",
+      "about": "The Fonso's hire is still being finished.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "form_incomplete",
+      "group": "input",
+      "about": "Some answers of a form are missing or don't fit their question."
     },
     {
       "code": "health_outdated",
@@ -57,6 +310,11 @@
           ]
         }
       ]
+    },
+    {
+      "code": "hire_choices_open",
+      "group": "input",
+      "about": "The card has install choices that aren't made, or don't fit any more."
     },
     {
       "code": "hire_first_message_unsent",
@@ -125,6 +383,21 @@
       ]
     },
     {
+      "code": "hire_install_changed",
+      "group": "input",
+      "about": "What the persona installs changed after the hire was approved."
+    },
+    {
+      "code": "hire_install_expired",
+      "group": "input",
+      "about": "The list of what the persona installs couldn't be made in time, or got too old."
+    },
+    {
+      "code": "hire_install_refused",
+      "group": "other",
+      "about": "A part of CortexKit didn't accept something that the persona installs. Its cause follows."
+    },
+    {
       "code": "hire_model_not_offered",
       "group": "not_found",
       "about": "The model that the Fonso was hired with isn't offered on this computer any more.",
@@ -155,6 +428,16 @@
       ]
     },
     {
+      "code": "hire_persona_changed",
+      "group": "input",
+      "about": "The persona was updated after the hire was proposed, so the card isn't true any more."
+    },
+    {
+      "code": "hire_persona_not_allowed",
+      "group": "permission",
+      "about": "A hire can bring only a persona from CortexKit."
+    },
+    {
       "code": "hire_persona_not_ready",
       "group": "wait",
       "about": "The persona is still being installed or read.",
@@ -168,6 +451,11 @@
           ]
         }
       ]
+    },
+    {
+      "code": "hire_place_not_possible",
+      "group": "permission",
+      "about": "A Fonso of this kind can't be hired in this project or workspace."
     },
     {
       "code": "hire_program_busy",
@@ -215,6 +503,16 @@
       ]
     },
     {
+      "code": "hire_proposal_closed",
+      "group": "other",
+      "about": "The proposal was answered, withdrawn, or isn't a hire."
+    },
+    {
+      "code": "hire_publisher_unconfirmed",
+      "group": "permission",
+      "about": "The persona brings skills from a publisher that the person hasn't confirmed."
+    },
+    {
       "code": "hire_workspace_folder_elsewhere",
       "group": "not_found",
       "about": "The workspace's folder isn't on this computer.",
@@ -260,6 +558,11 @@
       ]
     },
     {
+      "code": "import_cannot_repeat",
+      "group": "other",
+      "about": "The import stopped for a reason that trying again doesn't cure."
+    },
+    {
       "code": "import_chat_too_new",
       "group": "update",
       "about": "The chat was written by a version of its program that can't be read yet. Nothing was created."
@@ -275,6 +578,11 @@
       "about": "The chat isn't the same any more as the copy that was checked. Trying again doesn't help."
     },
     {
+      "code": "import_gone",
+      "group": "not_found",
+      "about": "The import, or the chat in it, isn't there any more."
+    },
+    {
       "code": "import_main_fonso_gone",
       "group": "not_found",
       "about": "The chat should have joined as a hire under a Fonso that was retired meanwhile. Nothing was created."
@@ -283,6 +591,11 @@
       "code": "import_not_enough_space",
       "group": "disk",
       "about": "There isn't enough free space on the disk to convert the chat. Nothing was created."
+    },
+    {
+      "code": "import_not_stopped",
+      "group": "other",
+      "about": "The chat's import hasn't stopped, so there's nothing to try again."
     },
     {
       "code": "import_old_folder",
@@ -325,6 +638,11 @@
       "about": "The persona brings skills of a publisher that the person hasn't confirmed. Nothing was created yet."
     },
     {
+      "code": "import_running",
+      "group": "wait",
+      "about": "Another import is still running."
+    },
+    {
       "code": "import_stopped",
       "group": "other",
       "about": "The import of the chat stopped, and nothing more exact is known."
@@ -360,9 +678,36 @@
       "about": "A part of Agent Coordination failed inside and can't go on safely. A restart clears it."
     },
     {
+      "code": "item_not_available",
+      "group": "not_found",
+      "about": "No part of CortexKit on this computer offers what was chosen."
+    },
+    {
+      "code": "meeting_not_started",
+      "group": "wait",
+      "about": "A meeting begins when enough of the invited are there. Until then nobody can write in it."
+    },
+    {
       "code": "messages_waiting",
       "group": "wait",
       "about": "Important messages to Fonsos have been waiting for minutes."
+    },
+    {
+      "code": "model_not_offered",
+      "group": "not_found",
+      "about": "The chosen program doesn't offer this model on this computer.",
+      "values": [
+        {
+          "name": "model",
+          "type": "thing",
+          "of": "model"
+        }
+      ]
+    },
+    {
+      "code": "needed_by_persona",
+      "group": "settings",
+      "about": "The persona needs this item, so it can't be switched off or changed."
     },
     {
       "code": "no_account_usable",
@@ -395,6 +740,57 @@
       "about": "Messages to a Fonso waited too long for a program that runs its chat."
     },
     {
+      "code": "older_messages_need_update",
+      "group": "update",
+      "about": "The older messages can't come along with the installed versions.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "older_messages_not_readable_there",
+      "group": "settings",
+      "about": "The chosen program can't read the Fonso's older messages.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program"
+        }
+      ]
+    },
+    {
+      "code": "older_messages_not_ready",
+      "group": "wait",
+      "about": "The older messages weren't ready to come along, so the change didn't start.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "only_from_your_apps",
+      "group": "permission",
+      "about": "Only the person can do this, from a signed-in app of theirs."
+    },
+    {
+      "code": "other_computers_too_old",
+      "group": "update",
+      "about": "Another computer of the person has a version that can't do this yet."
+    },
+    {
       "code": "own_store_damaged",
       "group": "disk",
       "about": "The database is damaged. Agent Coordination only reads, so nothing gets worse."
@@ -415,9 +811,394 @@
       "about": "Answers to permission questions are taken in late or can't be read reliably."
     },
     {
+      "code": "persona_base_not_possible",
+      "group": "input",
+      "about": "A persona of one's own can't build on the chosen one."
+    },
+    {
+      "code": "persona_edited_meanwhile",
+      "group": "input",
+      "about": "The persona was changed since the editor was opened."
+    },
+    {
+      "code": "persona_in_move",
+      "group": "wait",
+      "about": "Fonsos with this persona are moving to another computer.",
+      "values": [
+        {
+          "name": "fonsos",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "persona_in_use",
+      "group": "settings",
+      "about": "Fonsos or quick sessions still use the persona.",
+      "values": [
+        {
+          "name": "fonsos",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "persona_name_taken",
+      "group": "input",
+      "about": "The person already has a persona with this name.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "persona_needed_for_sessions",
+      "group": "settings",
+      "about": "Quick sessions start with this persona, and the changed version can't be used for them."
+    },
+    {
+      "code": "persona_not_installed",
+      "group": "not_found",
+      "about": "The persona isn't installed on this computer."
+    },
+    {
+      "code": "persona_not_taken_yet",
+      "group": "wait",
+      "about": "The persona is saved, and the running chat hasn't taken it yet."
+    },
+    {
+      "code": "persona_only_for_fonsos",
+      "group": "settings",
+      "about": "The persona is made for Fonsos, or uses settings that a quick session doesn't have."
+    },
+    {
+      "code": "persona_option_fixed",
+      "group": "settings",
+      "about": "How a Fonso writes to the person can't be changed in a persona of one's own."
+    },
+    {
+      "code": "persona_option_taken",
+      "group": "input",
+      "about": "The persona that this one builds on has an option with the same name."
+    },
+    {
+      "code": "persona_part_missing",
+      "group": "not_found",
+      "about": "Something that the persona needs, a package or a tool, isn't available on this computer.",
+      "values": [
+        {
+          "name": "part",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "persona_text_has_errors",
+      "group": "input",
+      "about": "The persona's instructions use something that doesn't exist, or a bracket is missing. A list of the places comes with the refusal."
+    },
+    {
+      "code": "persona_too_many_layers",
+      "group": "limit",
+      "about": "The persona builds on one that builds on another, too many times."
+    },
+    {
+      "code": "plan_being_reviewed",
+      "group": "wait",
+      "about": "The plan that the question belongs to is being reviewed again, so the question will change."
+    },
+    {
+      "code": "plugins_unread",
+      "group": "connection",
+      "about": "The part that keeps the plugins didn't answer."
+    },
+    {
+      "code": "program_already_used",
+      "group": "input",
+      "about": "The Fonso already runs on the chosen program.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program"
+        }
+      ]
+    },
+    {
+      "code": "program_cannot_host",
+      "group": "settings",
+      "about": "The chosen program can't run a Fonso's chat.",
+      "values": [
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program"
+        }
+      ]
+    },
+    {
+      "code": "program_change_gone",
+      "group": "not_found",
+      "about": "This change isn't known any more."
+    },
+    {
+      "code": "program_change_needs_part",
+      "group": "connection",
+      "about": "A part of CortexKit that the change needs isn't running.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "program_change_past_stop",
+      "group": "other",
+      "about": "The change has gone too far to be stopped. It finishes, or goes back by itself."
+    },
+    {
+      "code": "program_change_running",
+      "group": "wait",
+      "about": "A change of the program is already running for this Fonso.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "program_change_unchecked",
+      "group": "wait",
+      "about": "It couldn't be checked just now whether the Fonso's memory can follow.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "program_keeps_model",
+      "group": "update",
+      "about": "The program that runs the chat can't change the model of a running chat."
+    },
+    {
+      "code": "program_not_ready",
+      "group": "connection",
+      "about": "The program that should run the chat isn't running, or can't start one now.",
+      "values": [
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program"
+        }
+      ]
+    },
+    {
+      "code": "project_folder_not_here",
+      "group": "not_found",
+      "about": "None of the project's folders is on this computer, or the chosen one isn't.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "project_gets_fonso",
+      "group": "wait",
+      "about": "Another import is setting up the main Fonso of one of the projects."
+    },
+    {
+      "code": "project_has_fonso",
+      "group": "input",
+      "about": "The project already has its first Fonso.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "project_has_unfinished_hire",
+      "group": "input",
+      "about": "The project has a Fonso whose hire didn't finish.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "project_unknown_here",
+      "group": "not_found",
+      "about": "The project isn't known on this computer. If it was just made, it can take a moment."
+    },
+    {
+      "code": "project_without_folder",
+      "group": "settings",
+      "about": "The project or workspace has no folder."
+    },
+    {
+      "code": "project_without_fonso",
+      "group": "input",
+      "about": "The hire is to report to the project's first Fonso, and there is none."
+    },
+    {
+      "code": "projects_unreadable",
+      "group": "connection",
+      "about": "The list of projects couldn't be read, so nothing was started."
+    },
+    {
+      "code": "purpose_missing",
+      "group": "input",
+      "about": "The hire has no purpose."
+    },
+    {
+      "code": "purpose_too_long",
+      "group": "input",
+      "about": "The purpose has more characters than allowed.",
+      "values": [
+        {
+          "name": "most",
+          "type": "count",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "question_answered",
+      "group": "other",
+      "about": "The question has an answer already, for example from another device. It isn't replaced.",
+      "values": [
+        {
+          "name": "answer",
+          "type": "quote",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "question_changed",
+      "group": "input",
+      "about": "The question or its choices changed while the person was answering."
+    },
+    {
+      "code": "question_closed",
+      "group": "other",
+      "about": "The question was closed meanwhile."
+    },
+    {
+      "code": "question_gone",
+      "group": "not_found",
+      "about": "The question isn't on this computer any more."
+    },
+    {
+      "code": "question_not_saved",
+      "group": "defect",
+      "about": "What the person did with the question couldn't be saved."
+    },
+    {
+      "code": "question_not_yours",
+      "group": "permission",
+      "about": "The question isn't addressed to the person."
+    },
+    {
+      "code": "question_waits_for_fonso",
+      "group": "permission",
+      "about": "A worker's or hire's question was sent to a Fonso first. Only that one can answer it, or pass it on to the person.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "reason_missing",
+      "group": "input",
+      "about": "A note that won't be fixed needs a reason."
+    },
+    {
+      "code": "records_not_readable_now",
+      "group": "disk",
+      "about": "Agent Coordination couldn't read or write its database for a moment."
+    },
+    {
       "code": "records_skipped",
       "group": "defect",
       "about": "Some stored messages between the parts were invalid and were left out."
+    },
+    {
+      "code": "release_details_wrong",
+      "group": "input",
+      "about": "A field of the release has a value that can't be used."
+    },
+    {
+      "code": "release_needs_catalog_base",
+      "group": "input",
+      "about": "The persona builds on one that isn't in the Catalog, so others couldn't install it."
+    },
+    {
+      "code": "release_not_written",
+      "group": "disk",
+      "about": "The folder of the release couldn't be written."
+    },
+    {
+      "code": "release_running",
+      "group": "wait",
+      "about": "The same release is already being prepared."
+    },
+    {
+      "code": "release_version_taken",
+      "group": "input",
+      "about": "This version of the persona was released before."
+    },
+    {
+      "code": "release_without_changes",
+      "group": "input",
+      "about": "The persona is the same as in its last release."
+    },
+    {
+      "code": "reports_in_a_circle",
+      "group": "input",
+      "about": "The chosen Fonso already reports to this one, directly or through others."
+    },
+    {
+      "code": "reports_to_needs_update",
+      "group": "update",
+      "about": "Reporting to another Fonso needs a newer version on this computer."
+    },
+    {
+      "code": "reports_to_not_possible",
+      "group": "input",
+      "about": "The chosen Fonso can't have others report to it, or belongs to another workspace."
     },
     {
       "code": "request_slow",
@@ -425,9 +1206,206 @@
       "about": "A request has been waiting for its answer much longer than usual."
     },
     {
+      "code": "review_gone",
+      "group": "not_found",
+      "about": "The review or the note isn't there any more."
+    },
+    {
+      "code": "review_note_too_long",
+      "group": "input",
+      "about": "The note is longer than what can be saved."
+    },
+    {
+      "code": "room_being_created",
+      "group": "wait",
+      "about": "The room was just created and isn't there yet on every computer."
+    },
+    {
+      "code": "room_being_repaired",
+      "group": "wait",
+      "about": "The room's copy on this computer is being built again."
+    },
+    {
+      "code": "room_busy",
+      "group": "wait",
+      "about": "The room has too many changes to work off at this moment."
+    },
+    {
+      "code": "room_by_invitation",
+      "group": "permission",
+      "about": "Only members can invite somebody into the room."
+    },
+    {
+      "code": "room_cannot_be_repaired",
+      "group": "defect",
+      "about": "It can't be proven which computer has the room's first and true records, so a repair could lose posts."
+    },
+    {
+      "code": "room_change_unsaved",
+      "group": "disk",
+      "about": "The room couldn't be read or written. The person can see in the room whether the change is there."
+    },
+    {
+      "code": "room_closed",
+      "group": "other",
+      "about": "The room was closed. It can be read, and nothing in it can change."
+    },
+    {
+      "code": "room_damaged",
+      "group": "defect",
+      "about": "The room's records contradict each other, so nothing is written to it until it's repaired."
+    },
+    {
+      "code": "room_entered_already",
+      "group": "other",
+      "about": "The person is a member of the room already."
+    },
+    {
+      "code": "room_fonso_already_in",
+      "group": "other",
+      "about": "The Fonso was invited before, or is a member already.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "room_fonso_has_no_chat",
+      "group": "other",
+      "about": "The Fonso has no chat that could take part in a room.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "room_fonso_not_in",
+      "group": "other",
+      "about": "The Fonso that should be removed isn't a member of the room any more.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "room_fonso_place_unknown",
+      "group": "connection",
+      "about": "Where the Fonso runs couldn't be read, or its computer doesn't answer.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "room_gone",
+      "group": "not_found",
+      "about": "The room isn't on this computer any more."
+    },
+    {
+      "code": "room_member_stays",
+      "group": "permission",
+      "about": "The person, other people and the one who leads the room can't be taken out of it.",
+      "values": [
+        {
+          "name": "who",
+          "type": "choice",
+          "options": [
+            "you",
+            "person",
+            "leader"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "room_members_only_here",
+      "group": "permission",
+      "about": "Members of a meeting can be changed only by somebody who is in it."
+    },
+    {
       "code": "room_messages_stuck",
       "group": "connection",
       "about": "Posts in rooms haven't reached the Fonsos for five minutes or more. They are kept."
+    },
+    {
+      "code": "room_not_damaged",
+      "group": "other",
+      "about": "The room is whole, or was repaired meanwhile."
+    },
+    {
+      "code": "room_not_member",
+      "group": "permission",
+      "about": "The person isn't a member of the room, or left it before."
+    },
+    {
+      "code": "room_only_on_this_computer",
+      "group": "settings",
+      "about": "An older room that lives on one computer only can't have members from another one.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "room_post_too_long",
+      "group": "input",
+      "about": "The post is larger than a room takes."
+    },
+    {
+      "code": "room_posts_too_fast",
+      "group": "limit",
+      "about": "Too many posts came in a short time."
+    },
+    {
+      "code": "room_repair_unsaved",
+      "group": "disk",
+      "about": "The repair couldn't be written down, and nothing changed."
+    },
+    {
+      "code": "room_summary_too_long",
+      "group": "input",
+      "about": "The words that sum up a closed room are larger than allowed."
+    },
+    {
+      "code": "room_title_missing",
+      "group": "input",
+      "about": "The room has no title."
+    },
+    {
+      "code": "room_title_too_long",
+      "group": "input",
+      "about": "The title has more characters than allowed.",
+      "values": [
+        {
+          "name": "most",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "rooms_not_connected",
+      "group": "connection",
+      "about": "A room is shared by all computers, and this one has no connection to the place that keeps their order."
     },
     {
       "code": "service_reconnecting",
@@ -435,9 +1413,39 @@
       "about": "The CortexKit service was updated, and the connection to it is being made again."
     },
     {
+      "code": "session_cannot_go_on",
+      "group": "not_found",
+      "about": "The files of the session's persona are gone from this computer, so it can't continue."
+    },
+    {
+      "code": "session_deleted_later",
+      "group": "wait",
+      "about": "The program that runs the chat doesn't answer. The chat is deleted as soon as it does."
+    },
+    {
+      "code": "session_gone",
+      "group": "not_found",
+      "about": "The quick session was deleted."
+    },
+    {
+      "code": "session_starts_with_text",
+      "group": "input",
+      "about": "The first message of a quick session has to be text."
+    },
+    {
+      "code": "settings_changed_meanwhile",
+      "group": "input",
+      "about": "The settings changed since the page was opened, on another device or by an update."
+    },
+    {
       "code": "shared_rooms_unreachable",
       "group": "connection",
       "about": "The way to the other computers for shared rooms has been down for five minutes or more. Posts wait here."
+    },
+    {
+      "code": "skill_unreadable",
+      "group": "connection",
+      "about": "The place that the skill comes from can't be read right now."
     },
     {
       "code": "starts_failed",
@@ -624,6 +1632,45 @@
       "about": "The account was used up, and the same work went on with another model. Nothing to do."
     },
     {
+      "code": "time_already_over",
+      "group": "input",
+      "about": "The chosen end is in the past."
+    },
+    {
+      "code": "too_many_chats",
+      "group": "limit",
+      "about": "One import takes only so many chats.",
+      "values": [
+        {
+          "name": "most",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "too_many_skills_at_hand",
+      "group": "limit",
+      "about": "A Fonso can have only so many skills in view all the time.",
+      "values": [
+        {
+          "name": "most",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "tools_with_same_name",
+      "group": "settings",
+      "about": "Two parts of CortexKit offer a tool with the same name, so only one of them can be on.",
+      "values": [
+        {
+          "name": "tool",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
       "code": "turn_failed",
       "group": "other",
       "about": "The last answer ended with an error. The runner's own cause follows if it gave one.",
@@ -638,6 +1685,16 @@
       "code": "updates_waiting",
       "group": "wait",
       "about": "Updates to other parts and computers have been waiting for five minutes or more. They go out by themselves."
+    },
+    {
+      "code": "upload_damaged",
+      "group": "connection",
+      "about": "The file didn't arrive whole."
+    },
+    {
+      "code": "upload_gone",
+      "group": "not_found",
+      "about": "The upload was cleared away or never arrived whole."
     },
     {
       "code": "wake_fonsos",
@@ -659,6 +1716,47 @@
       "code": "work_records_differ",
       "group": "defect",
       "about": "What Agent Coordination knows about running work and what is stored differ."
+    },
+    {
+      "code": "worker_ended",
+      "group": "other",
+      "about": "The task has already ended."
+    },
+    {
+      "code": "worker_gone",
+      "group": "not_found",
+      "about": "The worker isn't on this computer any more."
+    },
+    {
+      "code": "worker_part_of_plan",
+      "group": "settings",
+      "about": "The task is one step of a larger plan, so it can't be paused or stopped alone.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "worker_waits_for_fonso",
+      "group": "permission",
+      "about": "Only the Fonso that gave the task can start it again.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "worker_without_pause",
+      "group": "settings",
+      "about": "This kind of work can't be paused."
     }
   ]
 }

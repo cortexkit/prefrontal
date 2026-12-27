@@ -205,7 +205,7 @@ impl Unserved {
 
     /// The chat needs the module because the person allowed it, not because its
     /// persona asks for it.
-    fn is_allowed_module(&self) -> bool {
+    pub fn is_allowed_module(&self) -> bool {
         super::module_hooks::policy::module_of_required_tag(&self.capability).is_some()
     }
 

@@ -22,7 +22,15 @@ async fn refused(
 ) {
     let reply = capture.call(case, PUBLISH_PREPARE, params).await;
     error(&reply, code);
-    assert_eq!(reply["detail"], detail, "{case}: {reply}");
+    let mut existing = reply["detail"].clone();
+    if let Some(fields) = existing.as_object_mut() {
+        fields.remove("causes");
+        fields.remove("part");
+        if fields.is_empty() && detail.is_null() {
+            existing = Value::Null;
+        }
+    }
+    assert_eq!(existing, detail, "{case}: {reply}");
 }
 
 #[tokio::test]

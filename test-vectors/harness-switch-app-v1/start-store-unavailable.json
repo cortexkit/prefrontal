@@ -7,6 +7,13 @@
     {
       "code": "store_unavailable",
       "detail": {
+        "causes": [
+          {
+            "code": "records_not_readable_now",
+            "group": "disk",
+            "started": "no"
+          }
+        ],
         "retryable": true
       },
       "message": "Prefrontal couldn't read its records just now. Try again in a moment."

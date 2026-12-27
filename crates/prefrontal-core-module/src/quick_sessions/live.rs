@@ -456,7 +456,11 @@ impl SessionPort for QuickRuntime<'_> {
                             answer = %answer["result"],
                             "the runner refused a quick session's first message"
                         );
-                        Err(FirstSendError::Refused(refusal("host_unavailable")))
+                        Err(FirstSendError::Refused(runner_refused(
+                            row,
+                            "host_unavailable",
+                            answer["result"].get("detail"),
+                        )))
                     }
                     Verdict::Unknown(_) => Err(FirstSendError::Uncertain),
                 }
@@ -479,7 +483,11 @@ impl SessionPort for QuickRuntime<'_> {
                     message = %error.message,
                     "the runner refused to start a quick session"
                 );
-                Err(FirstSendError::Refused(refusal(code)))
+                Err(FirstSendError::Refused(runner_refused(
+                    row,
+                    code,
+                    error.detail.as_ref(),
+                )))
             }
             _ => Err(FirstSendError::Uncertain),
         }
@@ -648,7 +656,21 @@ pub(super) fn read_change(
         Some(UNSUPPORTED_MODEL | UNSUPPORTED_TIER) => "model_unavailable",
         _ => "host_unavailable",
     };
-    Err(ChangeError::Refused(refusal(code)))
+    Err(ChangeError::Refused(runner_refused(
+        row,
+        code,
+        error.detail.as_ref(),
+    )))
+}
+
+fn runner_refused(row: &StoredSession, code: &str, detail: Option<&Value>) -> ErrorBody {
+    let error = refusal(code);
+    match detail.and_then(prefrontal_core::causes::Causes::from_detail) {
+        Some(causes) => {
+            error.with_detail(causes.add_to_detail(Some(json!({"refusing_module": row.runner}))))
+        }
+        None => error,
+    }
 }
 
 const CHAT_VIEWS: &str = "occipital";

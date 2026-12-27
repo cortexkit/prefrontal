@@ -104,6 +104,8 @@ pub enum HireReply {
         dependency: Option<HireDependency>,
         #[serde(flatten)]
         private_persona: HirePrivatePersona,
+        #[serde(default, skip_serializing)]
+        placement_holder: Option<PlacementHolder>,
     },
     Failed {
         step: HireStep,
@@ -127,6 +129,15 @@ pub struct HireFailure {
     pub detail: Option<String>,
 }
 
+/// A replay of a refused hire must still name the Fonso that held the project's
+/// first seat when the request was refused, even if that seat later changes hands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacementHolder {
+    pub agent_id: Option<String>,
+    pub name: String,
+    pub unfinished: bool,
+}
+
 impl From<&str> for HireFailure {
     fn from(code: &str) -> Self {
         Self {
@@ -147,15 +158,31 @@ impl HireReply {
             },
             dependency: None,
             private_persona: Default::default(),
+            placement_holder: None,
         }
     }
 
-    fn placement_taken(detail: Option<String>) -> Self {
+    fn placement_taken(holder: PlaceHolder) -> Self {
+        let detail = holder.advice();
+        let placement_holder = match holder {
+            PlaceHolder::Unfinished(agent_id, name) => Some(PlacementHolder {
+                agent_id,
+                name,
+                unfinished: true,
+            }),
+            PlaceHolder::Running(agent_id, name) => Some(PlacementHolder {
+                agent_id: Some(agent_id),
+                name,
+                unfinished: false,
+            }),
+            PlaceHolder::Unnamed => None,
+        };
         Self::Refused {
             code: "placement_taken".into(),
             detail,
             dependency: None,
             private_persona: Default::default(),
+            placement_holder,
         }
     }
 
@@ -540,7 +567,7 @@ impl AlfonsoCoreStore {
                     },
                     HirePlacement::Head(project_id) => {
                         if let Some(holder) = project_head_holder(&tx, project_id, now)? {
-                            refusal = Some(HireReply::placement_taken(holder.advice()));
+                            refusal = Some(HireReply::placement_taken(holder));
                         }
                         None
                     }
@@ -703,6 +730,7 @@ impl AlfonsoCoreStore {
             detail: Some(detail),
             dependency: None,
             private_persona: Default::default(),
+            placement_holder: None,
         };
         self.with_conn(|conn| update_reply_at(conn, key, &reply, now, Some(HireStep::B)))?;
         Ok(reply)
@@ -767,8 +795,19 @@ impl AlfonsoCoreStore {
 }
 
 fn reply_json(reply: &HireReply) -> rusqlite::Result<String> {
-    serde_json::to_string(reply)
-        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
+    let encoded = if let HireReply::Refused {
+        placement_holder: Some(holder),
+        ..
+    } = reply
+    {
+        serde_json::to_value(reply).and_then(|mut value| {
+            value["placement_holder"] = serde_json::to_value(holder)?;
+            serde_json::to_string(&value)
+        })
+    } else {
+        serde_json::to_string(reply)
+    };
+    encoded.map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
 }
 
 fn update_reply(conn: &Connection, key: &str, reply: &HireReply, now: i64) -> rusqlite::Result<()> {
@@ -829,17 +868,17 @@ fn live_project_head_named(
 /// names that agent and says what the person can do instead.
 enum PlaceHolder {
     /// Its own hire failed, or still waits for its start.
-    Unfinished(String),
-    Running(String),
+    Unfinished(Option<String>, String),
+    Running(String, String),
     /// The place is claimed, but no live agent holds it.
     Unnamed,
 }
 
 impl PlaceHolder {
-    fn advice(self) -> Option<String> {
+    fn advice(&self) -> Option<String> {
         match self {
-            Self::Unfinished(name) => Some(format!("The project already has a Fonso, {name}, whose hire didn't finish. Try that hire again, or retire {name} first.")),
-            Self::Running(name) => Some(format!("The project already has its first Fonso, {name}. Hire this one as a Fonso that reports to {name}.")),
+            Self::Unfinished(_, name) => Some(format!("The project already has a Fonso, {name}, whose hire didn't finish. Try that hire again, or retire {name} first.")),
+            Self::Running(_, name) => Some(format!("The project already has its first Fonso, {name}. Hire this one as a Fonso that reports to {name}.")),
             Self::Unnamed => None,
         }
     }
@@ -894,9 +933,9 @@ fn project_head_holder(
             if agent.is_none()
                 || live.as_ref().is_none_or(|(id, _)| agent.as_ref() == Some(id)) =>
         {
-            Some(PlaceHolder::Unfinished(name))
+            Some(PlaceHolder::Unfinished(agent.or_else(|| live.map(|(id, _)| id)), name))
         }
-        (_, Some((_, name))) => Some(PlaceHolder::Running(name)),
+        (_, Some((id, name))) => Some(PlaceHolder::Running(id, name)),
         (Some(_), None) => Some(PlaceHolder::Unnamed),
         (None, None) => None,
     })

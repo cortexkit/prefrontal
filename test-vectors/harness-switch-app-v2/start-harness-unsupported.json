@@ -6,6 +6,23 @@
   "replies": [
     {
       "code": "harness_unsupported",
+      "detail": {
+        "causes": [
+          {
+            "code": "program_cannot_host",
+            "group": "settings",
+            "started": "no",
+            "values": {
+              "program": {
+                "id": "pi"
+              }
+            }
+          }
+        ],
+        "program": {
+          "id": "pi"
+        }
+      },
       "message": "That harness can't host this Fonso yet."
     }
   ],

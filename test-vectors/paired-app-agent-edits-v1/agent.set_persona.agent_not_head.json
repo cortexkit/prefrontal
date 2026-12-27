@@ -2,6 +2,15 @@
   "frame": "error",
   "reply": {
     "code": "agent_not_head",
+    "detail": {
+      "causes": [
+        {
+          "code": "fonso_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "That agent isn't a head, and only heads take a persona. Nothing changed."
   },
   "request": {

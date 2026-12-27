@@ -44,7 +44,10 @@ async fn a_session_needs_its_personas_mandatory_tools_at_the_start_and_at_a_chan
         .unwrap_err();
     assert_eq!(refused.code, "persona_unavailable");
     assert_eq!(refused.message, "This session can't start yet: Repository Tools didn't offer a tool that this persona needs. Try again in a moment.");
-    assert_eq!(refused.detail, Some(json!({"capability":"code.read/v1"})));
+    assert_eq!(
+        refused.detail,
+        Some(json!({"capability":"code.read/v1", "part":"code.read/v1"}))
+    );
     assert!(fixture.sent.lock().unwrap().is_empty());
 
     let without_editor = Fixture {
@@ -57,7 +60,10 @@ async fn a_session_needs_its_personas_mandatory_tools_at_the_start_and_at_a_chan
         .unwrap_err();
     assert_eq!(refused.code, "persona_unavailable");
     assert_eq!(refused.message, "This session can't start yet: a tool that this persona needs isn't available. Try again in a moment.");
-    assert_eq!(refused.detail, Some(json!({"capability":"code.read/v1"})));
+    assert_eq!(
+        refused.detail,
+        Some(json!({"capability":"code.read/v1", "part":"code.read/v1"}))
+    );
     assert!(without_editor.sent.lock().unwrap().is_empty());
 
     *fixture.withheld.lock().unwrap() = None;
@@ -76,7 +82,10 @@ async fn a_session_needs_its_personas_mandatory_tools_at_the_start_and_at_a_chan
         "{}",
         kept.message
     );
-    assert_eq!(kept.detail, Some(json!({"capability":"code.read/v1"})));
+    assert_eq!(
+        kept.detail,
+        Some(json!({"capability":"code.read/v1", "part":"code.read/v1", "program":{"id":"broca"}}))
+    );
     assert!(fixture.changes.lock().unwrap().is_empty());
 }
 

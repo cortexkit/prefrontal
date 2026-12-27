@@ -1,6 +1,23 @@
 {
   "error": {
     "code": "unknown_member",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_fonso_not_in",
+          "group": "other",
+          "started": "no",
+          "values": {
+            "fonso": {
+              "id": "<scout-agent-id>"
+            }
+          }
+        }
+      ],
+      "fonso": {
+        "id": "<scout-agent-id>"
+      }
+    },
     "message": "<scout-agent-id> is not a member of rm_operator_remove_vector"
   },
   "request": {

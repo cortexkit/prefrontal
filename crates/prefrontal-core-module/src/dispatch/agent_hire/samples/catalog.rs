@@ -2300,6 +2300,7 @@ async fn check_review_refresh(scenario: Scenario, expected_digest: Option<&str>)
                 detail: Some("The persona's install review changed after the person approved it (its packages, sections or choices differ), so no Fonso was hired. Propose the hire again so the person sees the new review.".into()),
                 dependency: None,
                 private_persona: Default::default(),
+                placement_holder: None,
             }
         );
         assert_eq!(calls.len(), 3);

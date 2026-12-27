@@ -6,6 +6,13 @@
     {
       "code": "import_in_progress",
       "detail": {
+        "causes": [
+          {
+            "code": "import_running",
+            "group": "wait",
+            "started": "no"
+          }
+        ],
         "importId": "import-08080808080808080808080808080808"
       },
       "message": "An import is already running. Wait for it to finish, then try again."

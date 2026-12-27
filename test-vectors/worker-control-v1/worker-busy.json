@@ -3,6 +3,13 @@
   "reply": {
     "code": "worker_busy",
     "detail": {
+      "causes": [
+        {
+          "code": "worker_waits_for_fonso",
+          "group": "permission",
+          "started": "no"
+        }
+      ],
       "retry_after_ms": 1000
     },
     "message": "This worker is in the middle of another change. Try again in a moment."

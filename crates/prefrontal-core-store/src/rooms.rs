@@ -346,6 +346,7 @@ mod hub_driver;
 pub(crate) mod hub_invites;
 mod hub_push;
 pub(crate) mod hub_writes;
+mod lifecycle_guards;
 mod lifecycle_wakes;
 mod operator_calls;
 mod post_mutation;
@@ -353,6 +354,9 @@ mod post_rate;
 mod seat_lookup;
 mod state_mutations;
 use errors::*;
+use lifecycle_guards::{
+    ensure_room_active_for_participation, ensure_room_active_for_post, ensure_room_state,
+};
 use lifecycle_wakes::{insert_lifecycle_wake_intents, tells_room_chair};
 pub use operator_calls::OperatorRoomMutationAction;
 use seat_lookup::stage_holder_matches_member;
@@ -2718,89 +2722,6 @@ fn ensure_not_terminal(room: &RoomRecord) -> rusqlite::Result<()> {
         )
     } else {
         Ok(())
-    }
-}
-
-/// Participation gate for signals and polls. The not-yet-active meeting case
-/// explains how `room_wait` advances presence instead of exposing only the
-/// internal lifecycle state.
-fn ensure_room_active_for_participation(room: &RoomRecord) -> rusqlite::Result<()> {
-    if room.state == RoomState::Active {
-        return Ok(());
-    }
-    if room.mode == RoomKind::Meeting
-        && matches!(room.state, RoomState::Convened | RoomState::Starting)
-    {
-        return sql_bail(
-            RoomStoreErrorCode::InvalidState,
-            format!(
-                "meeting has not started (state {}): it activates when quorum enters. \
-                 Park with room_wait(room_id=\"{}\") - it auto-enters you and returns \
-                 when the room is active.",
-                room.state.as_str(),
-                room.room_id
-            ),
-        );
-    }
-    ensure_room_state(room, &[RoomState::Active])
-}
-
-fn ensure_room_active_for_post(room: &RoomRecord) -> rusqlite::Result<()> {
-    match room.state {
-        RoomState::Active => Ok(()),
-        RoomState::Convened => sql_bail(
-            RoomStoreErrorCode::InvalidState,
-            format!(
-                "meeting has not started (state convened); it starts when every invitee has \
-                 answered and accepted members meet quorum, or at start deadline {}. Park with \
-                 room_wait(room_id=\"{}\") until it becomes active, then post",
-                room.start_deadline_at, room.room_id
-            ),
-        ),
-        RoomState::Starting => sql_bail(
-            RoomStoreErrorCode::InvalidState,
-            format!(
-                "meeting has not started (state starting); it is waiting for entry quorum until \
-                 {}. Park with room_wait(room_id=\"{}\") until it becomes active, then post",
-                room.starting_at
-                    .unwrap_or(room.state_changed_at)
-                    .saturating_add(room.entry_grace_ms),
-                room.room_id
-            ),
-        ),
-        RoomState::Adjourned => sql_bail(
-            RoomStoreErrorCode::Terminal,
-            format!(
-                "{} is adjourned; create a new {} to continue posting",
-                room.mode.as_str(),
-                room.mode.as_str()
-            ),
-        ),
-        RoomState::Cancelled => sql_bail(
-            RoomStoreErrorCode::Terminal,
-            format!(
-                "{} is cancelled; create a new {} to continue posting",
-                room.mode.as_str(),
-                room.mode.as_str()
-            ),
-        ),
-    }
-}
-
-fn ensure_room_state(room: &RoomRecord, allowed: &[RoomState]) -> rusqlite::Result<()> {
-    if allowed.contains(&room.state) {
-        Ok(())
-    } else if room.state.is_terminal() {
-        ensure_not_terminal(room)
-    } else {
-        sql_bail(
-            RoomStoreErrorCode::InvalidState,
-            format!(
-                "room is {}, expected one of {:?}",
-                room.state.as_str(),
-                allowed
-            ),
-        )
     }
 }
 
@@ -6363,7 +6284,12 @@ impl AlfonsoCoreStore {
         ensure_controller(&room, &operator_member, true)?;
         let member = match &input.target {
             RoomMemberTarget::Identity(identity) if *identity == caller => {
-                return sql_bail(RoomStoreErrorCode::Forbidden, REMOVE_SELF_REFUSAL);
+                return errors::sql_bail_with_fact(
+                    RoomStoreErrorCode::Forbidden,
+                    REMOVE_SELF_REFUSAL,
+                    "who",
+                    "you",
+                );
             }
             RoomMemberTarget::Identity(identity) => require_member(tx, room_id, identity)?,
             RoomMemberTarget::AgentId(agent_id) => load_member_by_agent_id(tx, room_id, agent_id)?
@@ -6375,17 +6301,32 @@ impl AlfonsoCoreStore {
                 })?,
         };
         if member.identity == caller {
-            return sql_bail(RoomStoreErrorCode::Forbidden, REMOVE_SELF_REFUSAL);
+            return errors::sql_bail_with_fact(
+                RoomStoreErrorCode::Forbidden,
+                REMOVE_SELF_REFUSAL,
+                "who",
+                "you",
+            );
         }
         if member.role == RoomMemberRole::Chair || member.identity == room.created_by {
-            return sql_bail(RoomStoreErrorCode::Forbidden, REMOVE_CHAIR_REFUSAL);
+            return errors::sql_bail_with_fact(
+                RoomStoreErrorCode::Forbidden,
+                REMOVE_CHAIR_REFUSAL,
+                "who",
+                "leader",
+            );
         }
         let Some(agent_id) = member
             .agent_id
             .clone()
             .filter(|_| member.role != RoomMemberRole::Human)
         else {
-            return sql_bail(RoomStoreErrorCode::Forbidden, REMOVE_PERSON_REFUSAL);
+            return errors::sql_bail_with_fact(
+                RoomStoreErrorCode::Forbidden,
+                REMOVE_PERSON_REFUSAL,
+                "who",
+                "person",
+            );
         };
         ensure_reachable_membership_after_member_removal(tx, &room, &member)?;
         let events = load_control_events(tx, room_id)?;

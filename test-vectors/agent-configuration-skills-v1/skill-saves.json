@@ -2,6 +2,15 @@
   "ambiguous_file_tick": {
     "reply": {
       "code": "skill_legacy_file_id",
+      "detail": {
+        "causes": [
+          {
+            "code": "app_mixes_up_skills",
+            "group": "update",
+            "started": "no"
+          }
+        ]
+      },
       "message": "This app can't tell which of the skills with this name you mean. Update the app, or change the skill there after the update."
     },
     "request": {
@@ -8887,6 +8896,15 @@
   "stale_save": {
     "reply": {
       "code": "skill_inventory_stale",
+      "detail": {
+        "causes": [
+          {
+            "code": "settings_changed_meanwhile",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "The Skills list changed since it was read. Read it again and resend the change."
     },
     "request": {

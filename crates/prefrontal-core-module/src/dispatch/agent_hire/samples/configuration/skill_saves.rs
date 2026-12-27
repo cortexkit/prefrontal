@@ -477,7 +477,16 @@ async fn capture_held_elsewhere(
         ),
     )
     .await;
-    assert_eq!(edit, read);
+    assert_eq!(edit["code"], read["code"]);
+    assert_eq!(edit["message"], read["message"]);
+    assert_eq!(edit["detail"]["epoch"], read["detail"]["epoch"]);
+    assert_eq!(edit["detail"]["holder"], read["detail"]["holder"]);
+    assert_eq!(
+        edit["detail"]["causes"][0]["code"],
+        "fonso_on_other_computer"
+    );
+    assert_eq!(edit["detail"]["causes"][0]["values"]["fonso"]["id"], agent);
+    assert_eq!(edit["detail"]["causes"][0]["values"]["on"]["id"], HOLDER);
     let watch = app_reads::capture(
         module,
         phone,

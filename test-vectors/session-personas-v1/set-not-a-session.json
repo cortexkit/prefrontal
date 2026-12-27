@@ -3,6 +3,13 @@
   "reply": {
     "code": "not_a_session_persona",
     "detail": {
+      "causes": [
+        {
+          "code": "persona_only_for_fonsos",
+          "group": "settings",
+          "started": "no"
+        }
+      ],
       "slot": 1
     },
     "message": "That persona is for Fonsos, not quick sessions. Pick a quick-session persona."

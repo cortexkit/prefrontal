@@ -381,6 +381,7 @@ async fn rootless_hire_freezes_no_folder_before_entorhinal_assigns_the_agent() {
             )),
             dependency: None,
             private_persona: Default::default(),
+            placement_holder: None,
         }
     );
     assert!(relay.calls.lock().unwrap().is_empty());

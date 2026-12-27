@@ -2550,6 +2550,15 @@
   "save_after_source_changed": {
     "reply": {
       "code": "skill_inventory_stale",
+      "detail": {
+        "causes": [
+          {
+            "code": "settings_changed_meanwhile",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "The Skills list changed since it was read. Read it again and resend the change."
     },
     "request": {
@@ -2713,6 +2722,15 @@
   "save_required_skill": {
     "reply": {
       "code": "delivery_not_allowed",
+      "detail": {
+        "causes": [
+          {
+            "code": "delivery_not_possible",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That delivery isn't allowed for this item; `deliveries` lists the allowed ones."
     },
     "request": {
@@ -2768,6 +2786,15 @@
   "save_unavailable_skill": {
     "reply": {
       "code": "skill_source_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "skill_unreadable",
+            "group": "connection",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That skill's source can't be checked right now, so nothing was changed. Try again."
     },
     "request": {
@@ -2818,6 +2845,15 @@
   "save_with_used_key": {
     "reply": {
       "code": "request_key_reused",
+      "detail": {
+        "causes": [
+          {
+            "code": "app_repeated_wrongly",
+            "group": "defect",
+            "started": "no"
+          }
+        ]
+      },
       "message": "This request key was already used for a different request. Use a new key."
     },
     "request": {

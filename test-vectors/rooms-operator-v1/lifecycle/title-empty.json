@@ -1,6 +1,15 @@
 {
   "error": {
     "code": "title_empty",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_title_missing",
+          "group": "input",
+          "started": "no"
+        }
+      ]
+    },
     "message": "A room title can't be empty."
   },
   "request": {

@@ -319,6 +319,15 @@
   "ability_flow_change_refused": {
     "reply": {
       "code": "item_locked",
+      "detail": {
+        "causes": [
+          {
+            "code": "needed_by_persona",
+            "group": "settings",
+            "started": "no"
+          }
+        ]
+      },
       "message": "This automation runs because an ability is on for this Fonso, so it can't be switched here. To stop it, turn the ability off in this Fonso's settings."
     },
     "request": {
@@ -1376,6 +1385,23 @@
   "agent_moving": {
     "reply": {
       "code": "agent_moving",
+      "detail": {
+        "causes": [
+          {
+            "code": "fonso_moving",
+            "group": "wait",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "agent_00000002"
+              }
+            }
+          }
+        ],
+        "fonso": {
+          "id": "agent_00000002"
+        }
+      },
       "message": "This Fonso is moving to another computer. Make the change after the move."
     },
     "request": {
@@ -3248,6 +3274,13 @@
     "reply": {
       "code": "configuration_changed",
       "detail": {
+        "causes": [
+          {
+            "code": "settings_changed_meanwhile",
+            "group": "input",
+            "started": "no"
+          }
+        ],
         "currentRevision": 6
       },
       "message": "The configuration changed since it was read. Read it again (`detail.currentRevision`) and resend the changes."
@@ -4341,6 +4374,13 @@
     "reply": {
       "code": "configuration_changed",
       "detail": {
+        "causes": [
+          {
+            "code": "settings_changed_meanwhile",
+            "group": "input",
+            "started": "no"
+          }
+        ],
         "currentRevision": 1
       },
       "message": "The configuration changed since it was read. Read it again (`detail.currentRevision`) and resend the changes."
@@ -4782,6 +4822,15 @@
   "delivery_not_allowed": {
     "reply": {
       "code": "delivery_not_allowed",
+      "detail": {
+        "causes": [
+          {
+            "code": "delivery_not_possible",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That delivery isn't allowed for this item; `deliveries` lists the allowed ones."
     },
     "request": {
@@ -6537,6 +6586,15 @@
   "flow_change_must_be_alone": {
     "reply": {
       "code": "flow_change_must_be_alone",
+      "detail": {
+        "causes": [
+          {
+            "code": "automation_needs_own_change",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "Turning on a flow that isn't on this Fonso's list must be the only change in the request. Send it alone."
     },
     "request": {
@@ -6563,6 +6621,15 @@
   "flow_change_pending": {
     "reply": {
       "code": "flow_change_pending",
+      "detail": {
+        "causes": [
+          {
+            "code": "automation_being_set_up",
+            "group": "wait",
+            "started": "no"
+          }
+        ]
+      },
       "message": "A change to this flow is still being set up. Read the configuration again once it finishes."
     },
     "request": {
@@ -6585,6 +6652,18 @@
     "reply": {
       "code": "flow_change_refused",
       "detail": {
+        "causes": [
+          {
+            "code": "automation_refused",
+            "group": "other",
+            "started": "no"
+          },
+          {
+            "code": "version_revoked",
+            "group": "permission",
+            "module": "basal"
+          }
+        ],
         "code": "version_revoked"
       },
       "message": "The flow engine refused to turn this flow on; `detail.code` says why."
@@ -6609,6 +6688,13 @@
     "reply": {
       "code": "flow_change_unconfirmed",
       "detail": {
+        "causes": [
+          {
+            "code": "automation_change_open",
+            "group": "wait",
+            "started": "yes"
+          }
+        ],
         "retryable": true
       },
       "message": "The flow change was saved, but setting it up hasn't finished yet. Send the same request again to see the result."
@@ -6632,6 +6718,15 @@
   "flow_not_installed": {
     "reply": {
       "code": "flow_not_installed",
+      "detail": {
+        "causes": [
+          {
+            "code": "automation_not_installed",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That flow isn't installed on this computer. Install it from the catalog first."
     },
     "request": {
@@ -6653,6 +6748,15 @@
   "flow_unavailable": {
     "reply": {
       "code": "flow_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "automation_not_possible_here",
+            "group": "other",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That flow can't be turned on for this Fonso right now: its package, its automation or a module it needs isn't available on this computer. Nothing was changed."
     },
     "request": {
@@ -7015,6 +7119,23 @@
   "hire_in_progress": {
     "reply": {
       "code": "hire_in_progress",
+      "detail": {
+        "causes": [
+          {
+            "code": "fonso_still_starting",
+            "group": "wait",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "agent_00000002"
+              }
+            }
+          }
+        ],
+        "fonso": {
+          "id": "agent_00000002"
+        }
+      },
       "message": "This Fonso's hire is still finishing. Try again once it has started."
     },
     "request": {
@@ -7030,6 +7151,13 @@
   "hire_refused_before_relay": {
     "reply": {
       "result": {
+        "causes": [
+          {
+            "code": "needed_by_persona",
+            "group": "settings",
+            "started": "no"
+          }
+        ],
         "code": "item_locked",
         "state": "refused"
       }
@@ -7864,6 +7992,15 @@
   "item_locked": {
     "reply": {
       "code": "item_locked",
+      "detail": {
+        "causes": [
+          {
+            "code": "needed_by_persona",
+            "group": "settings",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That item is mandatory for this persona and can't be changed."
     },
     "request": {
@@ -8387,6 +8524,15 @@
   "mandatory_flow_turn_off_refused": {
     "reply": {
       "code": "item_locked",
+      "detail": {
+        "causes": [
+          {
+            "code": "needed_by_persona",
+            "group": "settings",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That item is mandatory for this persona and can't be changed."
     },
     "request": {
@@ -10835,6 +10981,15 @@
   "served_by_unknown": {
     "reply": {
       "code": "served_by_unknown",
+      "detail": {
+        "causes": [
+          {
+            "code": "item_not_available",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "No module on this computer serves that capability under that name."
     },
     "request": {
@@ -10856,6 +11011,19 @@
   "tool_name_clash": {
     "reply": {
       "code": "tool_name_clash",
+      "detail": {
+        "causes": [
+          {
+            "code": "tools_with_same_name",
+            "group": "settings",
+            "started": "no",
+            "values": {
+              "tool": "web"
+            }
+          }
+        ],
+        "tool": "web"
+      },
       "message": "Two chosen modules would serve a tool with the same name. Choose one of them."
     },
     "request": {

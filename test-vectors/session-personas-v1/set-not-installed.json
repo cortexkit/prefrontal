@@ -3,6 +3,13 @@
   "reply": {
     "code": "persona_not_installed",
     "detail": {
+      "causes": [
+        {
+          "code": "persona_not_installed",
+          "group": "not_found",
+          "started": "no"
+        }
+      ],
       "slot": 2
     },
     "message": "That persona isn't installed on this computer. Install it from the Catalog, or pick another."

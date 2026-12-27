@@ -3,6 +3,15 @@
     "frame": "error",
     "reply": {
       "code": "project_not_found",
+      "detail": {
+        "causes": [
+          {
+            "code": "project_unknown_here",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "This project isn't registered on this computer."
     },
     "request": {
@@ -35,6 +44,15 @@
     "frame": "error",
     "reply": {
       "code": "session_needs_folder",
+      "detail": {
+        "causes": [
+          {
+            "code": "project_without_folder",
+            "group": "settings",
+            "started": "no"
+          }
+        ]
+      },
       "message": "A quick session works in a folder, and this project has none. Choose a project that has a folder, or no project."
     },
     "request": {
@@ -67,6 +85,19 @@
     "frame": "error",
     "reply": {
       "code": "folder_not_approved",
+      "detail": {
+        "causes": [
+          {
+            "code": "folder_not_approved",
+            "group": "permission",
+            "started": "no",
+            "values": {
+              "folder": "Other"
+            }
+          }
+        ],
+        "folder": "Other"
+      },
       "message": "That folder isn't one of this project's approved folders on this computer."
     },
     "request": {
@@ -100,6 +131,15 @@
     "frame": "error",
     "reply": {
       "code": "persona_not_installed",
+      "detail": {
+        "causes": [
+          {
+            "code": "persona_not_installed",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That persona isn't installed on this computer. Install it from the Catalog, or pick another."
     },
     "request": {
@@ -132,6 +172,15 @@
     "frame": "error",
     "reply": {
       "code": "not_a_session_persona",
+      "detail": {
+        "causes": [
+          {
+            "code": "persona_only_for_fonsos",
+            "group": "settings",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That persona is for Fonsos, not quick sessions. Pick a quick-session persona."
     },
     "request": {
@@ -164,6 +213,23 @@
     "frame": "error",
     "reply": {
       "code": "host_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "program_not_ready",
+            "group": "connection",
+            "started": "no",
+            "values": {
+              "program": {
+                "id": "broca"
+              }
+            }
+          }
+        ],
+        "program": {
+          "id": "broca"
+        }
+      },
       "message": "The chosen runner can't host a quick session right now."
     },
     "request": {
@@ -196,6 +262,23 @@
     "frame": "error",
     "reply": {
       "code": "model_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "model_not_offered",
+            "group": "not_found",
+            "started": "no",
+            "values": {
+              "model": {
+                "id": "unavailable"
+              }
+            }
+          }
+        ],
+        "model": {
+          "id": "unavailable"
+        }
+      },
       "message": "The chosen model isn't offered for this runner."
     },
     "request": {
@@ -228,6 +311,15 @@
     "frame": "error",
     "reply": {
       "code": "session_parts_unsupported",
+      "detail": {
+        "causes": [
+          {
+            "code": "session_starts_with_text",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "A session's first message must be text. Send attachments in the next message."
     },
     "request": {
@@ -261,6 +353,19 @@
     "frame": "error",
     "reply": {
       "code": "folder_not_found",
+      "detail": {
+        "causes": [
+          {
+            "code": "folder_not_found",
+            "group": "not_found",
+            "started": "no",
+            "values": {
+              "folder": "no-such-folder"
+            }
+          }
+        ],
+        "folder": "no-such-folder"
+      },
       "message": "That folder doesn't exist on this computer. Choose another one, then start the session again."
     },
     "request": {
@@ -293,6 +398,15 @@
     "frame": "error",
     "reply": {
       "code": "folder_too_broad",
+      "detail": {
+        "causes": [
+          {
+            "code": "folder_too_broad",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That's the whole disk or your whole home folder. Choose a folder inside it, then start the session again."
     },
     "request": {
@@ -325,6 +439,19 @@
     "frame": "error",
     "reply": {
       "code": "folder_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "folder_not_readable",
+            "group": "permission",
+            "started": "no",
+            "values": {
+              "folder": "unavailable"
+            }
+          }
+        ],
+        "folder": "unavailable"
+      },
       "message": "That folder didn't answer. If your computer asks whether CortexKit may open it, allow it, then start the session again."
     },
     "request": {
@@ -357,6 +484,15 @@
     "frame": "error",
     "reply": {
       "code": "request_key_reused",
+      "detail": {
+        "causes": [
+          {
+            "code": "app_repeated_wrongly",
+            "group": "defect",
+            "started": "no"
+          }
+        ]
+      },
       "message": "This request key was already used for a different request. Use a new key."
     },
     "request": {
@@ -392,6 +528,19 @@
       "code": "persona_capability_unserved",
       "detail": {
         "capability": "key-guard:step_transform_provider/v2",
+        "capability_source": "chat_module",
+        "causes": [
+          {
+            "code": "chat_module_unusable",
+            "group": "settings",
+            "started": "no",
+            "values": {
+              "module": {
+                "id": "key-guard"
+              }
+            }
+          }
+        ],
         "module": "key-guard",
         "reason": "answer_unusable"
       },
@@ -429,6 +578,19 @@
       "code": "persona_capability_unserved",
       "detail": {
         "capability": "key-guard:step_transform_provider/v2",
+        "capability_source": "chat_module",
+        "causes": [
+          {
+            "code": "chat_module_unusable",
+            "group": "settings",
+            "started": "no",
+            "values": {
+              "module": {
+                "id": "key-guard"
+              }
+            }
+          }
+        ],
         "groups": [
           "example_group"
         ],
@@ -467,6 +629,15 @@
     "frame": "error",
     "reply": {
       "code": "session_open_unconfirmed",
+      "detail": {
+        "causes": [
+          {
+            "code": "first_message_unknown",
+            "group": "connection",
+            "started": "unknown"
+          }
+        ]
+      },
       "message": "It isn't known yet whether your first message arrived. The session may already be running, so look at the list in a minute before you send it again."
     },
     "request": {

@@ -1,0 +1,178 @@
+//! Add refusal causes after dispatch so early services and ordinary handlers
+//! use the same mapping, without changing the model-facing replies.
+
+use super::{operations::Op, DecodedRequest, HandlerOutcome, RouteContext};
+use prefrontal_base::{cause_answer, flow_relay::BASAL_MODULE_ID};
+use prefrontal_core::causes::{refusals, Causes, StaticCauseDefinition};
+use serde_json::Value;
+use subc_protocol::manifest::ManagementOperationKind;
+
+mod rows;
+#[cfg(test)]
+mod tests;
+
+pub(crate) fn app_operation(
+    request: &DecodedRequest,
+    route: Option<&RouteContext>,
+) -> Option<&'static str> {
+    if !matches!(request, DecodedRequest::Management(_))
+        || !crate::operator_app_authority::operator_app(route)
+    {
+        return None;
+    }
+    let row = Op::from_name(request.method()?)?.row();
+    (row.published && matches!(row.kind, ManagementOperationKind::Mutate)).then_some(row.name)
+}
+
+#[cfg(test)]
+pub(crate) fn is_changing(operation: &str) -> bool {
+    Op::from_name(operation).is_some_and(|op| {
+        op.row().published && matches!(op.row().kind, ManagementOperationKind::Mutate)
+    })
+}
+
+fn row(operation: &str, code: &str) -> Option<(StaticCauseDefinition, &'static str)> {
+    fn find(key: &str) -> Option<(StaticCauseDefinition, &'static str)> {
+        let index = rows::ROWS.binary_search_by(|row| row.0.cmp(key)).ok()?;
+        let (_, definition, started) = rows::ROWS[index];
+        Some((definition, started))
+    }
+    find(&format!("{operation}:{code}"))
+        .or_else(|| {
+            let (family, _) = operation.split_once('.')?;
+            find(&format!("{family}:{code}"))
+        })
+        .or_else(|| {
+            (operation.starts_with("review.") && code == "too_large")
+                .then(|| find("review_note:too_large"))
+                .flatten()
+        })
+        .or_else(|| find(code))
+}
+
+fn detail_causes(operation: &str, code: &str, detail: &Value) -> Option<Causes> {
+    if operation.starts_with("rooms.") && detail["reason"] == "probe_room_mix" {
+        return None;
+    }
+    let (definition, started) = if code == "placement_taken" && detail["holder_unfinished"] == true
+    {
+        row("placement_taken", "unfinished")?
+    } else if code == "persona_capability_unserved" && detail["capability_source"] == "persona_part"
+    {
+        (refusals::personas::PERSONA_PART_MISSING, "no")
+    } else {
+        row(operation, code)?
+    };
+    use refusals::rooms::*;
+    let definition = match definition.code {
+        "meeting_not_started"
+            if !matches!(detail["room_state"].as_str(), Some("convened" | "starting")) =>
+        {
+            ROOM_BUSY
+        }
+        "room_member_stays" if detail["who"].is_null() => ROOM_MEMBERS_ONLY_HERE,
+        "room_fonso_place_unknown" if detail["delivery_code"] == "residence_unavailable" => {
+            ROOM_FONSO_HAS_NO_CHAT
+        }
+        _ => definition,
+    };
+    let local =
+        cause_answer::for_answer([refusals::from_facts(definition, started.into(), detail)])?;
+    let origin_module = if code == "flow_change_refused" {
+        Some(BASAL_MODULE_ID)
+    } else {
+        detail["refusing_module"].as_str()
+    };
+    if let Some(module) = origin_module {
+        let origin = Causes::from_detail(detail);
+        Some(Causes::pass_on(
+            local.first().clone(),
+            origin.as_ref(),
+            module,
+        ))
+    } else {
+        Some(local)
+    }
+}
+
+fn decorate(operation: &str, code: &str, detail: &mut Value) -> bool {
+    // A non-object legacy detail has no slot for causes; keep it verbatim.
+    if !detail.is_null() && !detail.is_object() {
+        return false;
+    }
+    let Some(causes) = detail_causes(operation, code, detail) else {
+        return false;
+    };
+    *detail = causes.add_to_detail(Some(std::mem::take(detail)));
+    true
+}
+
+pub(crate) fn add(operation: &str, outcome: HandlerOutcome) -> HandlerOutcome {
+    match outcome {
+        HandlerOutcome::Error { code, message } => {
+            let mut detail = Value::Null;
+            if decorate(operation, &code, &mut detail) {
+                HandlerOutcome::ErrorWithDetail {
+                    code,
+                    message,
+                    detail,
+                }
+            } else {
+                HandlerOutcome::Error { code, message }
+            }
+        }
+        HandlerOutcome::ErrorWithDetail {
+            code,
+            message,
+            mut detail,
+        } => {
+            decorate(operation, &code, &mut detail);
+            HandlerOutcome::ErrorWithDetail {
+                code,
+                message,
+                detail,
+            }
+        }
+        HandlerOutcome::Response(body) => {
+            let decorated = decorate_result(operation, &body);
+            HandlerOutcome::Response(decorated.unwrap_or(body))
+        }
+        outcome => outcome,
+    }
+}
+
+fn decorate_result(operation: &str, body: &[u8]) -> Option<Vec<u8>> {
+    let mut envelope: Value = serde_json::from_slice(body).ok()?;
+    let result = envelope.get_mut("result")?;
+    // Older actions, such as answering an ask, return a refusal inside their
+    // result rather than in a management error frame.
+    let error = if result["error"].is_object() {
+        result.get_mut("error")?
+    } else if result["ok"] == false
+        || result["state"] == "refused"
+        || result["status"] == "refused"
+        || (operation == "agent.hire" && result["state"] == "failed")
+    {
+        result
+    } else {
+        return None;
+    };
+    let code = error["code"].as_str()?;
+    if operation == "agent.hire"
+        && error["state"] == "failed"
+        && matches!(error["step"].as_str(), Some("d" | "e"))
+    {
+        let cause = prefrontal_base::agent_hire::start_status::start_cause(code, false);
+        error["causes"] = serde_json::to_value(cause_answer::for_answer([cause])?).ok()?;
+    } else if error["detail"].is_object() {
+        let mut detail = error["detail"].clone();
+        if !decorate(operation, code, &mut detail) {
+            return None;
+        }
+        error["detail"] = detail;
+    } else {
+        let causes = detail_causes(operation, code, error)?;
+        error["causes"] = serde_json::to_value(causes).ok()?;
+    }
+    serde_json::to_vec(&envelope).ok()
+}

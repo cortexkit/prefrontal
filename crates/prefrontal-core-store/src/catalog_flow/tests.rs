@@ -437,13 +437,22 @@ fn catalog_flow_unlisted_error_supersedes_legacy_marker_with_remove() {
     assert_eq!(begin(&store, &agent, "refused"), TurnOnOutcome::Pending);
     let send = claim(&store, &agent, &[]).unwrap();
     assert_eq!(send.generation, 6);
+    let causes = serde_json::json!([{"code":"package_revoked", "group":"permission"}]);
     assert!(store
-        .settle_catalog_flow(&send, Answer::Refused("version_revoked".into()), 2)
+        .settle_catalog_flow(
+            &send,
+            Answer::Refused {
+                code: "version_revoked".into(),
+                causes: Some(causes.clone()),
+            },
+            2
+        )
         .unwrap());
     assert_eq!(
         begin(&store, &agent, "refused"),
         TurnOnOutcome::Refused {
-            code: "version_revoked".into()
+            code: "version_revoked".into(),
+            causes: Some(causes),
         }
     );
     assert!(store.agent_configuration(&agent).unwrap().is_none());
@@ -651,11 +660,7 @@ fn template_answer_keeps_a_copy_that_may_still_run() {
         panic!("an accepted copy is replayed without reading the templates");
     };
     store
-        .settle_catalog_flow(
-            &replay,
-            Answer::Refused("catalog_copy_not_covered".into()),
-            3,
-        )
+        .settle_catalog_flow(&replay, Answer::refused("catalog_copy_not_covered"), 3)
         .unwrap();
 
     // The refused row stays `on`, so dropping the flow still removes the copy
@@ -719,7 +724,7 @@ fn a_removal_settled_by_a_passing_refusal_is_sent_again() {
             .unwrap());
         let off = claim(&store, &agent, &[]).unwrap();
         assert!(store
-            .settle_catalog_flow(&off, Answer::Refused(code.into()), 3)
+            .settle_catalog_flow(&off, Answer::refused(code), 3)
             .unwrap());
         assert!(claim(&store, &agent, &[]).is_none());
 

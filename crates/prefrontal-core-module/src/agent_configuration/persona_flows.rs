@@ -148,7 +148,16 @@ impl ManagerRuntime {
                 Ok(_) => break,
                 Err(error) if error.code == "configuration_changed" && attempt < STALE_ATTEMPTS => {
                 }
-                Err(error) => return Err(error),
+                Err(mut error) => {
+                    // This tools path returns the existing refusal, not the
+                    // app's passed-on causes.
+                    if error.code == "flow_change_refused" {
+                        if let Some(detail) = error.detail.as_mut().and_then(Value::as_object_mut) {
+                            detail.remove("causes");
+                        }
+                    }
+                    return Err(error);
+                }
             }
         }
         Ok(change.reply())

@@ -15,7 +15,11 @@ pub enum TurnOnOutcome {
     Applied(ConfigurationOutcome),
     NotInstalled,
     Superseded,
-    Refused { code: String },
+    Refused {
+        code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        causes: Option<serde_json::Value>,
+    },
 }
 
 impl AlfonsoCoreStore {
@@ -144,9 +148,12 @@ pub(super) fn settle(
             )?;
             TurnOnOutcome::Applied(ConfigurationOutcome { revision })
         }
-        Answer::Refused(code) => {
+        Answer::Refused { code, causes } => {
             transition(c, agent, package, "off")?;
-            TurnOnOutcome::Refused { code: code.clone() }
+            TurnOnOutcome::Refused {
+                code: code.clone(),
+                causes: causes.clone(),
+            }
         }
         Answer::Superseded { .. } => TurnOnOutcome::Superseded,
         Answer::Removed(_) => return Err(rusqlite::Error::InvalidQuery),

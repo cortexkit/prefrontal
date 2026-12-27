@@ -21,7 +21,11 @@ use crate::{RouteContext, ToolCallEnvelope};
 mod ask_attachment_refresh_tests;
 
 fn vector_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/reviews-v1")
+    std::env::var_os("REVIEW_VECTORS_OUTPUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/reviews-v1")
+        })
 }
 
 /// The user's phone: the attested operator route, as the apps call.

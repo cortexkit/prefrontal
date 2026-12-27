@@ -2,6 +2,15 @@
   "frame": "error",
   "reply": {
     "code": "agent_not_found",
+    "detail": {
+      "causes": [
+        {
+          "code": "fonso_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "No live Fonso has this id on this computer."
   },
   "request": {

@@ -15,13 +15,15 @@ pub(super) async fn collect(samples: &mut Samples) {
     let hire = async |samples: &mut Samples, name, params: &Value, runner| {
         hire_cases::capture(&f, samples, name, &desktop, params.clone(), runner).await
     };
-    let failed = hire(
+    let mut failed = hire(
         samples,
         "hire-start-persona-capability-unserved",
         &first,
         RunnerReply::CapabilityUnserved,
     )
     .await;
+    let causes = failed.as_object_mut().unwrap().remove("causes").unwrap();
+    assert_eq!(causes[0]["code"], "hire_chat_not_started");
     let agent = failed["agent_id"].as_str().unwrap();
     let expected = json!({"state":"failed","step":"d","code":"start_failed",
         "detail":UNSERVED,"agent_id":agent});
@@ -29,13 +31,22 @@ pub(super) async fn collect(samples: &mut Samples) {
     let stored = f.store().hire_request("needs-team-rules").unwrap().unwrap();
     assert_eq!(json!(stored.reply.unwrap()), expected);
 
-    let refused = hire(
+    let mut refused = hire(
         samples,
         "hire-placement-taken-by-unfinished-hire",
         &hire_cases::params("second-head", json!({"project_id":PROJECT})),
         RunnerReply::Accept,
     )
     .await;
+    let refusal = refused.as_object_mut().unwrap();
+    assert_eq!(refusal.remove("holder_unfinished"), Some(json!(true)));
+    assert_eq!(
+        refusal.remove("fonso"),
+        Some(json!({"id":agent,"name":"needs-team-rules"}))
+    );
+    let causes = refusal.remove("causes").unwrap();
+    assert_eq!(causes[0]["code"], "project_has_unfinished_hire");
+    assert_eq!(causes[0]["values"]["fonso"]["id"], agent);
     assert_eq!(
         refused,
         json!({"state":"refused","code":"placement_taken",

@@ -4,6 +4,13 @@
     "code": "session_delivery_unsupported",
     "detail": {
       "capability": "code.read/v1",
+      "causes": [
+        {
+          "code": "persona_only_for_fonsos",
+          "group": "settings",
+          "started": "no"
+        }
+      ],
       "slot": 0
     },
     "message": "Quick sessions give every tool directly, but this persona sets a tool to Pinned or Search. Pick another persona."

@@ -1547,7 +1547,11 @@ async fn capture_catalog_turn_on_refusals(
     )
     .await;
     assert_eq!(pending["code"], "flow_change_unconfirmed");
-    assert_eq!(pending["detail"], json!({"retryable":true}));
+    assert_eq!(pending["detail"]["retryable"], true);
+    assert_eq!(
+        pending["detail"]["causes"][0]["code"],
+        "automation_change_open"
+    );
 
     // A different request key for the same flow while the first is pending.
     let second = app_reads::capture(
@@ -1763,7 +1767,14 @@ async fn capture_catalog_turn_on_settlements(
         .unwrap()
         .expect("refused turn-on must be claimable");
     assert!(store
-        .settle_catalog_flow(&send, Answer::Refused("version_revoked".into()), AT)
+        .settle_catalog_flow(
+            &send,
+            Answer::Refused {
+                code: "version_revoked".into(),
+                causes: Some(json!([{"code":"version_revoked", "group":"permission"}])),
+            },
+            AT
+        )
         .unwrap());
     let refused = app_reads::capture(
         module,
@@ -1780,7 +1791,10 @@ async fn capture_catalog_turn_on_settlements(
     )
     .await;
     assert_eq!(refused["code"], "flow_change_refused");
-    assert_eq!(refused["detail"], json!({"code": "version_revoked"}));
+    assert_eq!(refused["detail"]["code"], "version_revoked");
+    assert_eq!(refused["detail"]["causes"][0]["code"], "automation_refused");
+    assert_eq!(refused["detail"]["causes"][1]["code"], "version_revoked");
+    assert_eq!(refused["detail"]["causes"][1]["module"], "basal");
 }
 
 async fn capture_direct_head_tools(

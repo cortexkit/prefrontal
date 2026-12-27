@@ -2,6 +2,13 @@
   "reply": {
     "code": "private_persona_missing",
     "detail": {
+      "causes": [
+        {
+          "code": "persona_not_installed",
+          "group": "not_found",
+          "started": "no"
+        }
+      ],
       "digest": "1512767947d0d51078e748ee75aab1404b8b0b608a71794bcb4c4c721eb3b3eb"
     },
     "message": "That private persona isn't on this computer. Create it here, or copy it from the other computer, before hiring with it."

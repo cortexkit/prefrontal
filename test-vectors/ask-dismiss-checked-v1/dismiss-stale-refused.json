@@ -1,6 +1,13 @@
 {
   "reply": {
     "result": {
+      "causes": [
+        {
+          "code": "question_changed",
+          "group": "input",
+          "started": "no"
+        }
+      ],
       "code": "ask_revised",
       "error": "Ask ask-revised changed while you were dismissing it. Show the current question, and dismiss it again if it still applies. Nothing was dismissed.",
       "ok": false,

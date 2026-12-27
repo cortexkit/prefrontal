@@ -5,6 +5,15 @@
   "replies": [
     {
       "code": "row_not_retryable",
+      "detail": {
+        "causes": [
+          {
+            "code": "import_cannot_repeat",
+            "group": "other",
+            "started": "no"
+          }
+        ]
+      },
       "message": "That row stopped for a reason trying again can't fix."
     }
   ],

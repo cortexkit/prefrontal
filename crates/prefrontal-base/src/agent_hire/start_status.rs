@@ -36,7 +36,7 @@ pub fn value(status: &CatalogHireStartStatus) -> Value {
     }
 }
 
-fn start_cause(code: &str, retrying: bool) -> Cause {
+pub fn start_cause(code: &str, retrying: bool) -> Cause {
     match code {
         // The stored detail is prose; it does not carry a module id.
         "note_failed" => hire::hire_first_message_unsent(None, retrying),

@@ -1,6 +1,19 @@
 {
   "error": {
     "code": "forbidden",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_member_stays",
+          "group": "permission",
+          "started": "no",
+          "values": {
+            "who": "person"
+          }
+        }
+      ],
+      "who": "person"
+    },
     "message": "Only agents can be removed from a room from the app. Name the agent."
   },
   "request": {

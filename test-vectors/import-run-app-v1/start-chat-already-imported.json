@@ -7,6 +7,13 @@
       "code": "chat_already_imported",
       "detail": {
         "agentId": "agent_imported",
+        "causes": [
+          {
+            "code": "chat_already_here",
+            "group": "other",
+            "started": "no"
+          }
+        ],
         "chat": {
           "harness": "pi",
           "session": "chat-049"

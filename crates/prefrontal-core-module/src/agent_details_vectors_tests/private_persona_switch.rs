@@ -109,7 +109,11 @@ pub(super) async fn record(
         "agent_id":agent, "apply":"now", "persona":{"package":"local:persona-someone-else","version":digest_a},
     })).await;
     assert_eq!(missing["code"], "private_persona_missing");
-    assert_eq!(missing["detail"], json!({"digest":digest_a}));
+    assert_eq!(missing["detail"]["digest"], digest_a);
+    assert_eq!(
+        missing["detail"]["causes"][0]["code"],
+        "persona_not_installed"
+    );
     assert_eq!(store.catalog_plan_inputs(agent).unwrap(), before);
 
     let cleared = request_op(

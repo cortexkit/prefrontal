@@ -242,6 +242,19 @@ fn unconfirmed(error: ErrorBody) -> ErrorBody {
 
 type Reply = Result<Value, ErrorBody>;
 
+fn selection_facts(mut error: ErrorBody, harness: &str, model: &str) -> ErrorBody {
+    let (name, id) = match error.code.as_str() {
+        "host_unavailable" => ("program", harness),
+        "model_unavailable" => ("model", model),
+        _ => return error,
+    };
+    if !id.is_empty() {
+        let detail = error.detail.get_or_insert_with(|| json!({}));
+        detail[name] = json!({"id": id});
+    }
+    error
+}
+
 pub(crate) struct Service {
     store: Arc<AlfonsoCoreStore>,
     mutation: Mutex<()>,
@@ -389,11 +402,39 @@ impl Service {
         {
             Some(pending) => pending,
             None => {
-                let mut row = match port.resolve_open(&self.store, &key, &request).await {
+                let mut row = match port
+                    .resolve_open(&self.store, &key, &request)
+                    .await
+                    .map_err(|mut error| {
+                        if matches!(
+                            error.code.as_str(),
+                            "folder_not_found" | "folder_not_approved" | "folder_unavailable"
+                        ) {
+                            if let Some(folder) = request
+                                .folder
+                                .as_deref()
+                                .and_then(|path| std::path::Path::new(path).file_name())
+                                .and_then(|name| name.to_str())
+                            {
+                                let detail = error.detail.get_or_insert_with(|| json!({}));
+                                detail["folder"] = json!(folder);
+                            }
+                        }
+                        error
+                    }) {
                     Ok(row) => row,
                     // The system can grant folder access after the first attempt times out.
                     Err(error) if error.code == "folder_unavailable" => return Err(error),
-                    Err(error) => return self.save(&key, Err(error)),
+                    Err(error) => {
+                        return self.save(
+                            &key,
+                            Err(selection_facts(
+                                error,
+                                &request.host.harness,
+                                &request.model.model,
+                            )),
+                        )
+                    }
                 };
                 if let Err(error) = quick_session::reserve(catalog, &self.store, &mut row) {
                     return self.save(&key, Err(error));
@@ -412,7 +453,13 @@ impl Service {
             None => {
                 let plan = match port.prepare(&row, &[]).await {
                     Ok(plan) => plan,
-                    Err(error) => return self.abandon_open(&key, &row, error),
+                    Err(error) => {
+                        return self.abandon_open(
+                            &key,
+                            &row,
+                            selection_facts(error, &row.harness, &row.model_id),
+                        )
+                    }
                 };
                 let send = first_send(&row, &request.message, plan);
                 let frozen = self
@@ -442,10 +489,16 @@ impl Service {
             // A refusal is final; a lost reply instead keeps the exact request
             // for the next open to replay with the same runner send id.
             // Without one, `settle_open` asks the runner about that id.
-            Err(FirstSendError::Refused(error)) => self.abandon_open(&key, &row, error),
-            Err(FirstSendError::BackupUnsupported) => {
-                self.abandon_open(&key, &row, refusal("host_unavailable"))
-            }
+            Err(FirstSendError::Refused(error)) => self.abandon_open(
+                &key,
+                &row,
+                selection_facts(error, &row.harness, &row.model_id),
+            ),
+            Err(FirstSendError::BackupUnsupported) => self.abandon_open(
+                &key,
+                &row,
+                selection_facts(refusal("host_unavailable"), &row.harness, &row.model_id),
+            ),
             Err(FirstSendError::Uncertain) => Err(refusal(OPEN_UNCONFIRMED)),
         }
     }

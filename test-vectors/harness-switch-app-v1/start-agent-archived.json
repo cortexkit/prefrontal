@@ -6,6 +6,23 @@
   "replies": [
     {
       "code": "agent_archived",
+      "detail": {
+        "causes": [
+          {
+            "code": "fonso_archived",
+            "group": "other",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "switch-app-head"
+              }
+            }
+          }
+        ],
+        "fonso": {
+          "id": "switch-app-head"
+        }
+      },
       "message": "This Fonso is archived. Restore it before moving it to another harness."
     }
   ],

@@ -2,6 +2,15 @@
   "frame": "error",
   "reply": {
     "code": "worker_finished",
+    "detail": {
+      "causes": [
+        {
+          "code": "worker_ended",
+          "group": "other",
+          "started": "no"
+        }
+      ]
+    },
     "message": "This worker has already ended."
   },
   "request": {

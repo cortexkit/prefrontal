@@ -162,7 +162,8 @@ fn check_mandatory(
         Some(title) => format!("This session can't start yet: {title} didn't offer a tool that this persona needs. Try again in a moment."),
         None => "This session can't start yet: a tool that this persona needs isn't available. Try again in a moment.".to_owned(),
     };
-    Err(ErrorBody::new("persona_unavailable", message).with_detail(json!({"capability": tag})))
+    Err(ErrorBody::new("persona_unavailable", message)
+        .with_detail(json!({"capability": tag, "part": tag})))
 }
 
 /// The refusal of a session that an allowed module holds up. Like a Fonso's, it
@@ -172,7 +173,14 @@ fn waits_for_module(error: &ComposeError) -> ErrorBody {
     let refusal = ErrorBody::new(UNSERVED_CODE, error.not_started());
     match error {
         ComposeError::RequiredCapabilityUnserved(unserved) => {
-            refusal.with_detail(unserved.detail())
+            let mut detail = unserved.detail();
+            if unserved.is_allowed_module() {
+                detail["capability_source"] = json!("chat_module");
+            } else {
+                detail["capability_source"] = json!("persona_part");
+                detail["part"] = json!(unserved.capability);
+            }
+            refusal.with_detail(detail)
         }
         _ => refusal,
     }

@@ -73,10 +73,23 @@ impl Refusal {
     fn move_unavailable(missing: Vec<MissingOperation>) -> Self {
         // The move needs every listed operation. Name each missing pair so the
         // person and the desktop can see which module to fix.
-        Self(
-            "move_unavailable",
-            Some(json!({"missing": missing, "retryable": false})),
-        )
+        let mut detail = json!({"missing": missing, "retryable": false});
+        if let [required] = missing.as_slice() {
+            detail["module"] = json!({"id": required.module});
+        }
+        Self("move_unavailable", Some(detail))
+    }
+
+    fn with_fact(mut self, name: &str, value: Value) -> Self {
+        let detail = self.1.get_or_insert_with(|| {
+            if self.0 == "move_check_unavailable" {
+                json!({"retryable": true})
+            } else {
+                json!({})
+            }
+        });
+        detail[name] = value;
+        self
     }
 
     fn message_for(code: &'static str) -> &'static str {
@@ -301,6 +314,8 @@ impl AppSwitchOps<'_> {
         require_agent(self.store, &agent_id)?;
 
         let target = harness.name();
+        let with_fonso = |code| Refusal(code, None).with_fact("fonso", json!({"id": agent_id}));
+        let with_program = |error: Refusal| error.with_fact("program", json!({"id": target}));
         let selection = json!(model);
         if let Some(open) = self
             .store
@@ -311,7 +326,7 @@ impl AppSwitchOps<'_> {
                 || open.target_harness != target
                 || open.target_model != selection
             {
-                return Err(Refusal("switch_in_progress", None));
+                return Err(with_fonso("switch_in_progress"));
             }
             if open.state != SwitchState::Stuck {
                 return Ok(self.started(&open.id));
@@ -331,7 +346,7 @@ impl AppSwitchOps<'_> {
                 .map_err(store_error)?
             {
                 StartSwitch::AlreadyHeld(id) => return Ok(self.started(&id)),
-                StartSwitch::Busy(Some(_)) => return Err(Refusal("switch_in_progress", None)),
+                StartSwitch::Busy(Some(_)) => return Err(with_fonso("switch_in_progress")),
                 StartSwitch::Busy(None) | StartSwitch::NoSource => {}
                 StartSwitch::Held | StartSwitch::Sealing | StartSwitch::DependsOnParts => {
                     unreachable!("resume cannot insert without a source")
@@ -341,14 +356,25 @@ impl AppSwitchOps<'_> {
 
         let model_check = async {
             if !checked(reads.head_choices(harness, &model)).await? {
-                return Err(Refusal("model_not_served", None));
+                return Err(Refusal("model_not_served", None)
+                    .with_fact("model", json!({"id": model.model})));
             }
             Ok(())
         };
         let (source, history) = move_checks(self.store, &agent_id, harness, reads, model_check)
             .await
             .map_err(|refusal| match refusal.0 {
-                HISTORY_UNREAD => Refusal("move_check_unavailable", None),
+                HISTORY_UNREAD | "move_check_unavailable" => with_fonso("move_check_unavailable"),
+                "switch_in_progress"
+                | "agent_moving"
+                | "agent_archived"
+                | "sealed_history_source_unsupported"
+                | "sealed_history_compaction_unsupported" => with_fonso(refusal.0),
+                "sealed_history_destination_unsupported" | "sealed_history_parts_unreadable" => {
+                    with_program(with_fonso(refusal.0))
+                }
+                "same_harness" => with_program(with_fonso(refusal.0)),
+                "harness_unsupported" => with_program(refusal),
                 _ => refusal,
             })?;
 
@@ -369,11 +395,11 @@ impl AppSwitchOps<'_> {
             .map_err(store_error)?
         {
             StartSwitch::Held | StartSwitch::Sealing => Ok(self.started(&id)),
-            StartSwitch::DependsOnParts => Err(Refusal("switch_depends_on_parts", None)),
+            StartSwitch::DependsOnParts => Err(with_fonso("switch_depends_on_parts")),
             StartSwitch::AlreadyHeld(id) => Ok(self.started(&id)),
-            StartSwitch::Busy(Some(_)) => Err(Refusal("switch_in_progress", None)),
-            StartSwitch::Busy(None) => Err(Refusal("agent_moving", None)),
-            StartSwitch::NoSource => Err(Refusal("harness_unsupported", None)),
+            StartSwitch::Busy(Some(_)) => Err(with_fonso("switch_in_progress")),
+            StartSwitch::Busy(None) => Err(with_fonso("agent_moving")),
+            StartSwitch::NoSource => Err(with_program(Refusal("harness_unsupported", None))),
         }
     }
 

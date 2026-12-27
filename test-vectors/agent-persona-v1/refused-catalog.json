@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "unknown_persona",
+    "detail": {
+      "causes": [
+        {
+          "code": "persona_not_installed",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "No installed persona has that name."
   },
   "request": {

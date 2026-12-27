@@ -1,6 +1,23 @@
 {
   "error": {
     "code": "already_exists",
+    "detail": {
+      "causes": [
+        {
+          "code": "room_fonso_already_in",
+          "group": "other",
+          "started": "no",
+          "values": {
+            "fonso": {
+              "id": "<scout-agent-id>"
+            }
+          }
+        }
+      ],
+      "fonso": {
+        "id": "<scout-agent-id>"
+      }
+    },
     "message": "This agent is already a member of the room."
   },
   "request": {

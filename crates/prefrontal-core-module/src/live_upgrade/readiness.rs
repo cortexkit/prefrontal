@@ -3,6 +3,7 @@ use prefrontal_base::scope_owner::upgrade_readiness::{
 };
 use subc_client_rs::{HandlerOutcome, RequestCtx, ScopeSelector};
 
+use crate::management_request::refusal_causes;
 use crate::tool_call_dispatch::ask_pre_record::AskPreRecord;
 use crate::{CoreHandler, DecodedRequest, RouteContext};
 
@@ -36,6 +37,7 @@ impl CoreHandler {
                 }
             }
         }
+        let refusal_operation = refusal_causes::app_operation(&request, route);
         let dispatch = || {
             prefrontal_core_store::request::scope(self.handle_request_inner(
                 ctx,
@@ -45,15 +47,19 @@ impl CoreHandler {
                 request,
             ))
         };
-        if let Some((ask, cancel_ctx)) = ask_pre_record {
-            return ask
-                .run(
-                    prefrontal_base::heap_future::heap_future(dispatch),
-                    cancel_ctx.cancelled(),
-                )
-                .await;
+        let outcome = if let Some((ask, cancel_ctx)) = ask_pre_record {
+            ask.run(
+                prefrontal_base::heap_future::heap_future(dispatch),
+                cancel_ctx.cancelled(),
+            )
+            .await
+        } else {
+            dispatch().await
+        };
+        match refusal_operation {
+            Some(operation) => refusal_causes::add(operation, outcome),
+            None => outcome,
         }
-        dispatch().await
     }
 }
 

@@ -77,6 +77,7 @@ fn registry_invitee(
 ) -> Result<prefrontal_core::rooms::types::RoomInviteeInput, OpError> {
     refuse_operator_invitee_form(value)?;
     let (mut invitee, _) = decode_invitee(store, value, shared).map_err(|outcome| {
+        let invitee = value;
         let value = serde_json::to_value(outcome).expect("invitee outcome serializes");
         let refused = &value["seated"]["refusal"];
         let message = match refused["code"].as_str() {
@@ -90,7 +91,15 @@ fn registry_invitee(
                 "This Fonso couldn't be invited with that address. Invite it by name or id.",
             ),
         };
-        let envelope = json!({"error": {"code": refused["code"], "message": message}});
+        let mut envelope = json!({"error": {"code": refused["code"], "message": message}});
+        if refused["delivery_code"] == "residence_unavailable" {
+            envelope["error"]["detail"] = json!({"delivery_code": "residence_unavailable"});
+        }
+        if matches!(refused["code"].as_str(), Some("remote_invite_requires_shared_room" | "remote_invite_unavailable" | "delivery_error")) {
+            if let Some(id) = invitee["agent_id"].as_str() {
+                envelope["error"]["detail"]["fonso"] = json!({"id": id});
+            }
+        }
         reply(envelope).unwrap_err()
     })?;
     if invitee.agent_id.is_none() {
@@ -124,7 +133,7 @@ fn decode_removal_target(
         .filter(|member| member.is_object())
         .ok_or_else(|| invalid("missing member"))?;
     let person = || OpError {
-        detail: None,
+        detail: Some(json!({"who": "person"})),
         code: "forbidden",
         message: prefrontal_core_store::REMOVE_PERSON_REFUSAL.into(),
         retry_after_ms: None,
@@ -229,6 +238,15 @@ pub(super) fn remove(
         input.send_id.as_deref(),
         || store.remove_member_with_operator(&room_id, &input, operator),
     )
+    .map_err(|mut error| {
+        if error.code == "unknown_member" {
+            if let prefrontal_core_store::RoomMemberTarget::AgentId(id) = &input.target {
+                let detail = error.detail.get_or_insert_with(|| json!({}));
+                detail["fonso"] = json!({"id": id});
+            }
+        }
+        error
+    })
 }
 
 pub(super) fn repair_or_dismiss(
@@ -328,11 +346,15 @@ pub(super) fn dispatch(
                 if title.is_empty() {
                     return Err(refusal("title_empty", "A room title can't be empty."));
                 }
-                if title.chars().count() > 120 {
-                    return Err(refusal(
-                        "title_too_long",
-                        "A room title can have at most 120 characters.",
-                    ));
+                const MOST_TITLE_CHARS: usize = 120;
+                if title.chars().count() > MOST_TITLE_CHARS {
+                    return Err(OpError {
+                        detail: Some(json!({"most": MOST_TITLE_CHARS})),
+                        ..refusal(
+                            "title_too_long",
+                            "A room title can have at most 120 characters.",
+                        )
+                    });
                 }
                 params["title"] = json!(title);
                 if params.get("mode").is_none() {

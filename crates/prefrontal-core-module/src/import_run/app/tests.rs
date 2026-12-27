@@ -226,9 +226,26 @@ impl Samples {
         code: &str,
         root: &Path,
     ) -> Value {
-        let error = error_body(reply.unwrap_err().outcome());
+        let refusal = reply.unwrap_err();
+        let error = error_body(Refusal(refusal.0, refusal.1.clone()).outcome());
         assert_eq!(error["code"], code);
-        self.add(case, method, params, vec![error.clone()], root);
+        let recorded = if matches!(method, "import.start" | "import.retry") {
+            error_body(crate::management_request::refusal_causes::add(
+                method,
+                refusal.outcome(),
+            ))
+        } else {
+            error.clone()
+        };
+        if code == "too_many_chats" {
+            assert_eq!(recorded["detail"]["causes"][0]["code"], "too_many_chats");
+            assert_eq!(
+                recorded["detail"]["causes"][0]["values"]["most"],
+                recorded["detail"]["most"]
+            );
+            assert!(recorded["detail"]["most"].is_u64());
+        }
+        self.add(case, method, params, vec![recorded], root);
         error
     }
 
