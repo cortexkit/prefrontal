@@ -28,7 +28,10 @@ fn a_queued_message_waits_and_only_an_unstarted_one_goes_out_again() {
     ] {
         let reply = send_reply(result);
         assert_eq!(reply.delivered, None);
-        let wait = reply.runner_wait().expect("the runner names its wait");
+        let wait = reply
+            .response
+            .runner_wait()
+            .expect("the runner names its wait");
         assert!(wait.is_spend_check());
         assert_eq!(wait.deadline_ms, Some(1_797_940_860_000));
     }
