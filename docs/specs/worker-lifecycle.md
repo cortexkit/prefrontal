@@ -17,7 +17,7 @@ The worker lifecycle gives the daemon a durable state machine for launching, obs
 
 ### Subc operations
 
-`manager_manifest_operations` registers these lifecycle spellings and kinds. (`crates/prefrontal-core-module/src/main.rs`)
+Their names and kinds are rows of the operation table. (`crates/prefrontal-core-module/src/operations/manager.rs`)
 
 These are management-surface operations rather than direct agent verbs. The Rust `work` tool supplies the authenticated head's scope and routes lifecycle actions to the manager. (`crates/prefrontal-core-module/src/work_tool_runtime/mod.rs`, `execute`; `crates/prefrontal-core-module/src/work_tool_runtime/control.rs`)
 

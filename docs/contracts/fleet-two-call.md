@@ -34,8 +34,8 @@ The two fleet reads are management **queries**:
 | `entorhinal` | `agent.fleet_identity` | Complete, token-validated identity half |
 | `prefrontal` | `fleet.status` | Complete, token-validated core half |
 
-`fleet.status` is advertised in `manager_manifest_operations` and dispatched in
-`crates/prefrontal-core-module/src/main.rs` to `FleetView::read`, implemented in
+`fleet.status` is a row in `crates/prefrontal-core-module/src/operations/fleet.rs`, served from
+`crates/prefrontal-core-module/src/management_request/serve.rs` by `FleetView::read`, implemented in
 `crates/prefrontal-base/src/fleet_status.rs`. It is separate from the registry operation inventory.
 The former `agent.fleet_residence` and `agent.fleet_residence_watch` operations
 have no compatibility aliases.

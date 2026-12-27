@@ -64,4 +64,4 @@ Test helpers open SQLite through `open_migrated_for_tests`, which copies a ready
 
 ## New operations
 
-A new operation needs three registrations, or the dispatcher answers `unknown_method`: the arm that dispatches it, `manifest_operations` in `main.rs`, and the `ManagerRuntime::handles()` list for operations of the manager.
+A new operation is a variant of `Op` with a row in `crates/prefrontal-core-module/src/operations/<area>.rs`; the compiler asks for its arm in `management_request/serve.rs` or `manager.rs`, and the manifest is made from the rows. `every_operations_wire_reply` compares each operation's answer to every kind of caller with `tests/fixtures/management/replies.tsv`. After adding one, record that file again with `PREFRONTAL_RECORD_MANAGEMENT_REPLIES=<path>` and check that only its own rows are new.
