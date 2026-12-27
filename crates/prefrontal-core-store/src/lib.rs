@@ -52,6 +52,7 @@ pub mod awaited_work;
 pub mod baseline;
 pub mod bus_outbox;
 pub mod bus_peer;
+pub mod bus_reader_position;
 mod campaign;
 mod campaign_report_graph;
 #[cfg(any(test, feature = "test-support"))]

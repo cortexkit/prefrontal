@@ -22,6 +22,7 @@ mod outbox_pass;
 pub mod peer_consumer;
 pub use prefrontal_base::bus::publisher;
 mod preference_hints;
+pub(crate) mod reader_recovery;
 mod room_board_proposals;
 pub mod room_consumer;
 mod room_hub;
@@ -909,19 +910,26 @@ async fn serve_connected(
 
 /// The durable's backlog (`num_pending`) and unacknowledged deliveries, for health.
 async fn run_event_lag(bus: &BusClient, stream: &str) -> Result<(u64, usize), String> {
+    let consumer = module_reader(bus, stream).await?;
+    let info = consumer.cached_info();
+    Ok((info.num_pending, info.num_ack_pending))
+}
+
+async fn module_reader(
+    bus: &BusClient,
+    stream: &str,
+) -> Result<async_nats::jetstream::consumer::PullConsumer, String> {
     let context = async_nats::jetstream::new(bus.connection.client());
     let durable = AccountNames::module_consumer_name(CORE_MODULE_ID).map_err(|e| e.to_string())?;
-    let consumer = tokio::time::timeout(
+    tokio::time::timeout(
         Duration::from_secs(2),
         context.get_consumer_from_stream::<async_nats::jetstream::consumer::pull::Config, _, _>(
             durable, stream,
         ),
     )
     .await
-    .map_err(|_| "run event durable info timeout".to_owned())?
-    .map_err(|e| e.to_string())?;
-    let info = consumer.cached_info();
-    Ok((info.num_pending, info.num_ack_pending))
+    .map_err(|_| "module reader info timeout".to_owned())?
+    .map_err(|e| e.to_string())
 }
 
 /// The hub that core's EVENT consumer feeds with the runners' run events.
@@ -934,6 +942,7 @@ pub fn start(
     manager: Arc<ManagerRuntime>,
     path: PathBuf,
     health: health::SharedHealth,
+    reader_bus: tokio::sync::watch::Sender<Option<BusClient>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         // Refresh store counters even while the bus is disconnected.
@@ -973,7 +982,7 @@ pub fn start(
         )));
         #[cfg(debug_assertions)]
         if let Some(test_bus) = test_bus::from_env() {
-            test_bus::run(test_bus, store, manager, path, health).await;
+            test_bus::run(test_bus, store, manager, path, health, reader_bus).await;
             return;
         }
         let _room_hub = AbortOnDrop(tokio::spawn(room_hub::run(
@@ -1018,9 +1027,10 @@ pub fn start(
                 mark_connected(&health);
                 connected_at = Some(now_ms());
                 let since = *online_since.get_or_insert_with(Instant::now);
-                serve(&bus, &store, &manager, &health, since, Some((&route, c)))
-                    .await
-                    .map_err(AttemptError::Other)
+                reader_bus.send_replace(Some(bus.clone()));
+                let result = serve(&bus, &store, &manager, &health, since, Some((&route, c))).await;
+                reader_bus.send_replace(None);
+                result.map_err(AttemptError::Other)
             }
             .await;
             if result.is_err() {
@@ -1122,6 +1132,7 @@ mod test_bus {
         manager: Arc<ManagerRuntime>,
         path: PathBuf,
         health: health::SharedHealth,
+        reader_bus: tokio::sync::watch::Sender<Option<BusClient>>,
     ) {
         let test_bus = match test_bus {
             Ok(test_bus) => test_bus,
@@ -1166,7 +1177,10 @@ mod test_bus {
                     account: test_bus.account.clone(),
                 };
                 mark_connected(&health);
-                serve(&bus, &store, &manager, &health, Instant::now(), None).await
+                reader_bus.send_replace(Some(bus.clone()));
+                let result = serve(&bus, &store, &manager, &health, Instant::now(), None).await;
+                reader_bus.send_replace(None);
+                result
             }
             .await;
             manager
@@ -1671,6 +1685,7 @@ mod tests {
             manager,
             root.path().join("conn.json"),
             Arc::clone(&health),
+            tokio::sync::watch::channel(None).0,
         )));
         let wait_for = |what: &'static str, check: fn(&health::RoomConsumerHealth) -> bool| {
             let health = Arc::clone(&health);

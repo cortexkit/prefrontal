@@ -449,6 +449,7 @@ impl CoreHandler {
 
         let mut background_tasks =
             start_background_tasks(&manager, Arc::clone(&store), breaker.is_some());
+        let (reader_bus, reader_connection) = tokio::sync::watch::channel(None);
         if let Some(started) = store_clock {
             background_tasks
                 ._handles
@@ -456,6 +457,8 @@ impl CoreHandler {
                     Arc::clone(&manager),
                     Arc::clone(&store),
                     started,
+                    self.inner.connection_file_path.clone(),
+                    reader_connection,
                 ));
         }
         let bus_health = Arc::new(std::sync::Mutex::new(
@@ -502,6 +505,7 @@ impl CoreHandler {
                     Arc::clone(&manager),
                     self.inner.connection_file_path.clone(),
                     Arc::clone(&bus_health),
+                    reader_bus,
                 ));
         }
         let projects_consumer = manager.shared_projects_consumer();

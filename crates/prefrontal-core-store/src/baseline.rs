@@ -319,6 +319,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/935_runner_head_move_wait.sql"),
         }],
     ),
+    (
+        "bus_reader_position",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/936_bus_reader_position.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.
