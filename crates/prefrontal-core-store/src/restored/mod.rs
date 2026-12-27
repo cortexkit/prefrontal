@@ -35,8 +35,12 @@ use crate::{AlfonsoCoreStore, CoreConnection, CoreStoreError, CoreStoreErrorKind
 pub use chats::{RestoreChatAgent, RestoreChatRoute};
 pub(crate) use folders::forget_head_folder;
 pub use folders::{RestoredHeadFolder, RestoredQuickFolder};
+pub(crate) use marker::forget_arriving_fonso;
 pub(crate) use marker::read as read_marker;
-pub use marker::{RestoreAbortAnswer, RestoreMarker, RestoreStep, RestoredSwitch};
+pub(crate) use marker::{adopting_cut, home_wait, restored_move_chat_recovered};
+pub use marker::{
+    RestoreAbortAnswer, RestoreMarker, RestoreScopeHolds, RestoreStep, RestoredSwitch,
+};
 pub use notices::{INBOX_FAMILY, INBOX_TITLE};
 pub use rooms::{DroppedRoomPost, DroppedRoomWrite};
 

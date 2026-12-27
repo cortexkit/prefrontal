@@ -34,6 +34,8 @@ const LOCAL_FONSOS: &str = concat!(
     crate::agent_registry::fonso_roles_sql!(),
     " AND coalesce(e.status,'') NOT IN ('held_elsewhere','archived')
       AND NOT EXISTS(SELECT 1 FROM agent_move_tombstone t WHERE t.agent_id=a.agent_id)
+      AND EXISTS(SELECT 1 FROM module_config c, json_each(c.value_json,'$.fonsos') f
+                 WHERE c.key='restored' AND f.value=a.agent_id)
       AND (e.status='held_here' OR a.residence_machine_id=(
           SELECT machine_id FROM machine_binding WHERE binding_kind='local'))"
 );

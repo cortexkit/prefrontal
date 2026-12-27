@@ -1,11 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use super::Restored;
-use crate::change_feed::RESTORED_KEY;
 use crate::store_time::{write_store_time, StoreTime};
+use crate::{change_feed::RESTORED_KEY, fonso_admission::FonsoWait};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +27,8 @@ pub struct RestoreMarker {
     pub fonsos: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub deleted_fonsos: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub arrivals: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,12 @@ pub struct RestoreChats {
     pub agents: BTreeMap<String, RestoreAbortAnswer>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub abort_started: BTreeSet<String>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub struct RestoreScopeHolds {
+    pub agents: BTreeSet<String>,
+    pub scopes: HashSet<String>,
 }
 
 impl RestoreChats {
@@ -96,6 +104,36 @@ impl RestoreMarker {
 }
 
 impl AlfonsoCoreStore {
+    pub fn restored_fonso_home_wait(
+        &self,
+        agent: &str,
+    ) -> Result<Option<FonsoWait>, CoreStoreError> {
+        self.with_read(|conn| {
+            let Some(marker) = read(conn)? else {
+                return Ok(None);
+            };
+            home_wait(conn, &marker, agent)
+        })
+    }
+
+    pub fn restored_scope_holds(&self) -> Result<RestoreScopeHolds, CoreStoreError> {
+        self.with_read(|conn| {
+            let Some(marker) = read(conn)? else { return Ok(RestoreScopeHolds::default()) };
+            let agents: BTreeSet<_> = home_waits(conn, &marker, None)?.into_keys().collect();
+            if agents.is_empty() {
+                return Ok(RestoreScopeHolds::default());
+            }
+            let encoded = serde_json::to_string(&agents).map_err(json_error)?;
+            // A child's durable parent ref still counts if the normal live-row
+            // read no longer joins it because the head was retired elsewhere.
+            let scopes = conn.prepare_cached("WITH RECURSIVE held(ref) AS (
+                SELECT scope_ref FROM session_scope WHERE kind='head' AND agent_id IN (SELECT value FROM json_each(?1))
+                UNION SELECT s.scope_ref FROM session_scope s JOIN held ON held.ref=s.parent_ref
+            ) SELECT ref FROM held")?.query_map([encoded], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            Ok(RestoreScopeHolds { agents, scopes })
+        })
+    }
+
     pub fn record_confirmed_residence_deletion(
         &self,
         agent: &str,
@@ -157,6 +195,64 @@ impl AlfonsoCoreStore {
     }
 }
 
+pub(crate) fn adopting_cut(
+    conn: &Connection,
+    marker: &RestoreMarker,
+    agent: &str,
+) -> rusqlite::Result<Option<String>> {
+    if marker.arrivals.is_empty() {
+        return Ok(None);
+    }
+    Ok(conn
+        .query_row(
+            "SELECT cut_id FROM agent_move_incoming WHERE agent_id=?1 AND phase='adopting'",
+            [agent],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()?
+        .filter(|cut| marker.arrivals.contains(cut)))
+}
+
+pub(crate) fn home_wait(
+    conn: &Connection,
+    marker: &RestoreMarker,
+    agent: &str,
+) -> rusqlite::Result<Option<FonsoWait>> {
+    Ok(home_waits(conn, marker, Some(agent))?.remove(agent))
+}
+
+fn home_waits(
+    conn: &Connection,
+    marker: &RestoreMarker,
+    agent: Option<&str>,
+) -> rusqlite::Result<BTreeMap<String, FonsoWait>> {
+    if marker.fonsos.is_empty() && marker.arrivals.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let encode = |ids: &BTreeSet<String>| serde_json::to_string(ids).map_err(json_error);
+    conn.prepare_cached("WITH restored_arrivals AS (
+           SELECT i.cut_id,i.agent_id FROM json_each(?2) a JOIN agent_move_incoming i ON i.cut_id=a.value
+            WHERE i.phase='adopting'
+         ), heads(agent_id) AS (
+           SELECT value FROM json_each(?1) UNION SELECT agent_id FROM restored_arrivals
+         ), waits AS (
+           SELECT h.agent_id, CASE
+             WHEN h.agent_id IN (SELECT value FROM json_each(?3))
+               OR e.status IN ('held_elsewhere','archived') THEN 1
+             WHEN e.status='held_here' AND e.epoch>0 AND NOT coalesce(e.moving,0)
+               AND NOT EXISTS(SELECT 1 FROM agent_move_freeze f WHERE f.agent_id=h.agent_id)
+               AND NOT EXISTS(SELECT 1 FROM agent_move_tombstone t WHERE t.agent_id=h.agent_id)
+               AND NOT EXISTS(SELECT 1 FROM agent_move_incoming i WHERE i.agent_id=h.agent_id AND i.phase<>'done'
+                 AND i.cut_id NOT IN (SELECT cut_id FROM restored_arrivals)) THEN 0
+             ELSE 2 END AS wait
+           FROM heads h LEFT JOIN entorhinal_residence e ON e.agent_id=h.agent_id AND e.observed_at_ms>?4
+           WHERE ?5 IS NULL OR h.agent_id=?5
+         ) SELECT agent_id,wait FROM waits WHERE wait<>0")?
+        .query_map(params![encode(&marker.fonsos)?, encode(&marker.arrivals)?, encode(&marker.deleted_fonsos)?, marker.restored_at_ms, agent], |r| {
+            Ok((r.get(0)?, if r.get::<_, i64>(1)? == 1 { FonsoWait::NotHere } else { FonsoWait::Residence }))
+        })?.collect()
+}
+
 pub(crate) fn read(conn: &Connection) -> rusqlite::Result<Option<RestoreMarker>> {
     let value: Option<String> = conn
         .query_row(
@@ -170,11 +266,63 @@ pub(crate) fn read(conn: &Connection) -> rusqlite::Result<Option<RestoreMarker>>
         .transpose()
 }
 
+pub(crate) fn forget_arriving_fonso(
+    tx: &rusqlite::Transaction<'_>,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let Some(mut marker) = read(tx)?.filter(|m| m.fonsos.contains(agent)) else {
+        return Ok(());
+    };
+    marker.fonsos.remove(agent);
+    marker.deleted_fonsos.remove(agent);
+    marker.chats.agents.remove(agent);
+    marker.chats.abort_started.remove(agent);
+    super::folders::forget_head_folder(tx, agent)?;
+    // Drop the restore's sleep claims before installing the claims from the move.
+    tx.execute(
+        "DELETE FROM inbox_move_hold_claim WHERE agent_id=?1 AND claim IN ('replaced','person')",
+        [agent],
+    )?;
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM inbox_move_hold_claim WHERE agent_id=?1)",
+        [agent],
+        |r| r.get::<_, bool>(0),
+    )? {
+        crate::inbox::install_imported_move_hold(tx, agent, now)?;
+    } else {
+        tx.execute(
+            "DELETE FROM inbox_dnd_layer WHERE agent_id=?1 AND layer='move_hold'",
+            [agent],
+        )?;
+    }
+    write(tx, &marker, now)
+}
+
+pub(crate) fn restored_move_chat_recovered(
+    conn: &Connection,
+    cut: &str,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    if let Some(mut marker) = read(conn)?.filter(|m| m.arrivals.contains(cut)) {
+        if marker.chats.agents.get(agent) == Some(&RestoreAbortAnswer::SessionUnknown) {
+            marker.chats.agents.remove(agent);
+            write(conn, &marker, now)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn start(
     conn: &Connection,
     restored: &Restored<'_>,
     fonsos: BTreeSet<String>,
 ) -> rusqlite::Result<()> {
+    let arrivals = crate::restore_check::incoming_cuts(conn)?
+        .into_iter()
+        .map(|(cut, _)| cut)
+        .collect();
     write(
         conn,
         &RestoreMarker {
@@ -190,6 +338,7 @@ pub(super) fn start(
             chats: RestoreChats::default(),
             fonsos,
             deleted_fonsos: BTreeSet::new(),
+            arrivals,
         },
         restored.now,
     )?;

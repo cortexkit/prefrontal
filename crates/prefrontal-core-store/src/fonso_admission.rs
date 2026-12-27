@@ -39,6 +39,17 @@ pub(crate) fn residence_since(
     agent: &str,
     since: i64,
 ) -> rusqlite::Result<Option<FonsoWait>> {
+    match observed_residence_since(conn, agent, since)? {
+        None if entorhinal_residence::not_held_here(conn, agent)? => Ok(Some(FonsoWait::Residence)),
+        wait => Ok(wait),
+    }
+}
+
+pub(crate) fn observed_residence_since(
+    conn: &Connection,
+    agent: &str,
+    since: i64,
+) -> rusqlite::Result<Option<FonsoWait>> {
     let claim = conn
         .query_row(
             "SELECT status,epoch,coalesce(moving,0) FROM entorhinal_residence
@@ -58,11 +69,7 @@ pub(crate) fn residence_since(
         .map(|(status, epoch, moving)| (status.as_str(), *epoch, *moving))
     {
         Some(("held_elsewhere" | "archived", _, _)) => Ok(Some(FonsoWait::NotHere)),
-        Some(("held_here", epoch, false))
-            if epoch > 0 && !entorhinal_residence::not_held_here(conn, agent)? =>
-        {
-            Ok(None)
-        }
+        Some(("held_here", epoch, false)) if epoch > 0 => Ok(None),
         _ => Ok(Some(FonsoWait::Residence)),
     }
 }
@@ -85,6 +92,12 @@ pub(crate) fn wait(conn: &Connection, agent: &str) -> rusqlite::Result<Option<Fo
     if let Some(marker) = restored::read_marker(conn)?.filter(|m| m.fonsos.contains(agent)) {
         if marker.deleted_fonsos.contains(agent) {
             return Ok(Some(FonsoWait::NotHere));
+        }
+        if marker.chats.agents.get(agent) == Some(&RestoreAbortAnswer::SessionUnknown)
+            && restored::adopting_cut(conn, &marker, agent)?.is_some()
+            && restored::home_wait(conn, &marker, agent)?.is_none()
+        {
+            return Ok(Some(FonsoWait::ChatMissing));
         }
         if let Some(wait) = residence_since(conn, agent, marker.restored_at_ms)? {
             return Ok(Some(wait));

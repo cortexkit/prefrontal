@@ -4,7 +4,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use cortexkit_restore::run::HereReply;
 use prefrontal_base::{head_workspace, projects_consumer::SharedProjectsConsumer};
-use prefrontal_core_module::restore::HereNow;
+use prefrontal_core_module::restore::{fonso_refusal_values, HereNow};
 use prefrontal_core_store::{
     agent_identity_replica::Placement, restored::RestoreStep, AlfonsoCoreStore,
 };
@@ -62,7 +62,19 @@ pub(super) fn here(
         ));
     }
     let here = match store.restore_here() {
-        Ok(fonsos) => HereNow::Fonsos(fonsos),
+        Ok(here) => {
+            let (arrived, others): (Vec<_>, Vec<_>) = here
+                .local
+                .into_iter()
+                .partition(|f| here.arrived.contains(&f.id));
+            if !arrived.is_empty() {
+                return result_outcome(json!(HereReply::refused(
+                    prefrontal_core::causes::restore::FONSO_NOT_MADE_HERE.code,
+                    fonso_refusal_values(&arrived),
+                )));
+            }
+            HereNow::Fonsos(others)
+        }
         Err(error) => {
             tracing::warn!(%error, "restore could not read the Fonsos living here");
             HereNow::Unreadable
@@ -89,6 +101,30 @@ pub(super) fn spawn(
                 Err(error) => tracing::warn!(%error, "restore could not finish finding folders"),
             }
             tokio::select! { _ = changed => {}, _ = retry.tick() => {} }
+        }
+    })
+}
+
+pub(super) fn spawn_moves(
+    store: Arc<AlfonsoCoreStore>,
+    receiver: Arc<impl prefrontal_core_module::agent_move::MoveReceiver + 'static>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut retry = tokio::time::interval(Duration::from_secs(5));
+        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            retry.tick().await;
+            match prefrontal_core_module::agent_move::resume_restored_moves(
+                &store,
+                receiver.as_ref(),
+                crate::now_ms() as i64,
+            )
+            .await
+            {
+                Ok(false) => break,
+                Ok(true) => (),
+                Err(error) => tracing::warn!(%error, "restore could not resume installed moves"),
+            }
         }
     })
 }
@@ -120,7 +156,7 @@ async fn refresh(
     let now = crate::now_ms() as i64;
     for head in heads {
         match store
-            .restored_fonso_residence_wait(&head.agent)
+            .restored_fonso_home_wait(&head.agent)
             .map_err(|e| e.to_string())?
         {
             Some(prefrontal_core_store::fonso_admission::FonsoWait::NotHere) => continue,

@@ -583,6 +583,7 @@ impl Follower {
         agents: &[String],
     ) -> Result<(), String> {
         let mut incomplete = None;
+        let mut residence_changed = false;
         for ids in agents.chunks(BATCH_SIZE) {
             // A read already in flight when the computer became kept cannot
             // release an inbox for that verdict.
@@ -591,6 +592,7 @@ impl Follower {
             let applied = self.apply(batch.entries, requested_at_ms);
             if cleared || matches!(applied, Ok(true)) {
                 self.changed.notify_one();
+                residence_changed = true;
             }
             applied?;
             for (agent, error) in batch.gone {
@@ -601,6 +603,14 @@ impl Follower {
                 self.store.set_entorhinal_residence_current(false);
                 incomplete.get_or_insert_with(|| format!("{agent}: {error}"));
             }
+        }
+        if residence_changed
+            && self
+                .store
+                .restored_marker()
+                .is_ok_and(|marker| marker.is_some())
+        {
+            crate::scope_pokes::scope_set_changed();
         }
         incomplete.map_or(Ok(()), Err)
     }

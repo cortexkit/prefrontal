@@ -304,7 +304,7 @@ fn undo(data: &Path, folder: &Path, by_hand: bool) -> Result<Answer, Answer> {
     match super::place::undo_with_lease(data, folder, by_hand, |_| false).map_err(|reason| {
         if reason == Refusal::NoRoom {
             Answer::no_room(
-                sentence_for(reason),
+                sentence_for(&reason),
                 Some(0),
                 fs2::available_space(folder).ok(),
             )
@@ -324,15 +324,19 @@ fn undo(data: &Path, folder: &Path, by_hand: bool) -> Result<Answer, Answer> {
 }
 
 fn refusal(reason: Refusal) -> Answer {
-    let answer = Answer::refused(reason.code(), sentence_for(reason));
-    if reason == Refusal::CutOff {
-        answer.with_causes(
-            &causes::Causes::new(vec![causes::restore::restore_cut_off()])
-                .expect("the restore cause is valid"),
-        )
-    } else {
-        answer
-    }
+    let mut answer = Answer::refused(reason.code(), sentence_for(&reason));
+    let cause = match reason {
+        Refusal::CutOff => causes::restore::restore_cut_off(),
+        Refusal::FonsoNotMadeHere(fonsos) => {
+            answer.extra.insert(
+                "values".into(),
+                serde_json::json!(super::fonso_refusal_values(&fonsos)),
+            );
+            causes::restore::fonso_not_made_here()
+        }
+        _ => return answer,
+    };
+    answer.with_causes(&causes::Causes::new(vec![cause]).expect("the restore cause is valid"))
 }
 
 fn take_over(
@@ -357,17 +361,25 @@ fn take_over(
     }
     let already_placed = !call.is_check()
         && super::place::already_placed(&data, &undo, run, document_sha256).map_err(refusal)?;
+    let old_machine_id = backup_machine_id(handoff);
     let Check {
         here_now,
         comes_back,
         needs_bytes,
         nothing,
-    } = super::check_with_budget(handoff.root(), &handoff.entries, &data, !already_placed)
-        .map_err(refusal)?;
+    } = super::check_with_budget(
+        handoff.root(),
+        &handoff.entries,
+        &data,
+        !already_placed,
+        handoff.this_computer,
+        old_machine_id,
+    )
+    .map_err(refusal)?;
     let rows = here_now.rows();
     if let Some(plan) = plan.filter(|_| !already_placed) {
         plan.may_delete(MODULE_ID, &rows)
-            .map_err(|new| new.answer(sentence_for(Refusal::PlanChanged)))?;
+            .map_err(|new| new.answer(sentence_for(&Refusal::PlanChanged)))?;
     } else if !already_placed && !call.is_check() && !call.replace() && !rows.is_empty() {
         let mut answer = Answer::refused(codes::WOULD_DELETE, "This would delete what is named here for good. To go on, repeat the command with --replace.");
         answer.here_now = rows;
@@ -377,8 +389,13 @@ fn take_over(
         data.parent()
             .and_then(|parent| fs2::available_space(parent).ok())
     };
-    let no_room =
-        |free_bytes| Answer::no_room(sentence_for(Refusal::NoRoom), Some(needs_bytes), free_bytes);
+    let no_room = |free_bytes| {
+        Answer::no_room(
+            sentence_for(&Refusal::NoRoom),
+            Some(needs_bytes),
+            free_bytes,
+        )
+    };
     if !already_placed {
         let free = free_bytes();
         if free.is_some_and(|free| free < needs_bytes) {
@@ -422,11 +439,7 @@ fn take_over(
                         .as_ref()
                         .and_then(|c| c.name.as_deref())
                         .unwrap_or_default(),
-                    old_machine_id: handoff
-                        .computer
-                        .as_ref()
-                        .and_then(|c| c.machine_id.as_deref())
-                        .unwrap_or_default(),
+                    old_machine_id,
                     copied_at_ms: handoff
                         .made_at_ms
                         .and_then(|ms| i64::try_from(ms).ok())
@@ -478,14 +491,33 @@ fn take_over(
 
 fn changed_since_check(plan: Option<&Plan>, handoff: &Handoff, data: &Path) -> Answer {
     let mut answer = refusal(Refusal::PlanChanged);
-    if let Ok(check) = super::check(handoff.root(), &handoff.entries, data) {
-        let rows = check.here_now.rows();
-        if let Some(new) = plan.and_then(|plan| plan.may_delete(MODULE_ID, &rows).err()) {
-            return new.answer(sentence_for(Refusal::PlanChanged));
+    match super::check_with_budget(
+        handoff.root(),
+        &handoff.entries,
+        data,
+        true,
+        handoff.this_computer,
+        backup_machine_id(handoff),
+    ) {
+        Ok(check) => {
+            let rows = check.here_now.rows();
+            if let Some(new) = plan.and_then(|plan| plan.may_delete(MODULE_ID, &rows).err()) {
+                return new.answer(sentence_for(&Refusal::PlanChanged));
+            }
+            answer.here_now = rows;
         }
-        answer.here_now = rows;
+        Err(reason @ Refusal::FonsoNotMadeHere(_)) => return refusal(reason),
+        Err(_) => (),
     }
     answer
+}
+
+fn backup_machine_id(handoff: &Handoff) -> &str {
+    handoff
+        .computer
+        .as_ref()
+        .and_then(|c| c.machine_id.as_deref())
+        .unwrap_or_default()
 }
 
 struct PutToRest;

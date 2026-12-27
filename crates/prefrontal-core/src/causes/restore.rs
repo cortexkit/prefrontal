@@ -7,6 +7,13 @@ define_cause!(
     "A restore stopped while it put the data in place."
 );
 
+define_cause!(
+    FONSO_NOT_MADE_HERE,
+    fonso_not_made_here,
+    "other",
+    "PLACEHOLDER fonso_not_made_here"
+);
+
 pub const WAKE_FONSOS: StaticCauseDefinition = StaticCauseDefinition::new(
     "wake_fonsos",
     "other",

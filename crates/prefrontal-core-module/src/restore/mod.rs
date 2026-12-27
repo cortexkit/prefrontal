@@ -9,7 +9,7 @@ mod place;
 mod tests;
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -26,13 +26,14 @@ use prefrontal_core::causes;
 use prefrontal_core_store::{
     open_obstacle::OpenObstacle, restore_check, AlfonsoCoreStore, CoreStoreError,
 };
+use serde_json::{json, Value};
 
 #[cfg(test)]
 use place::{place, undo};
 pub use prefrontal_core_store::restored::Restored;
 pub use restore_check::{BackupCounts, Fonso};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Refusal {
     InUse,
     UpdateRequired,
@@ -42,10 +43,11 @@ pub enum Refusal {
     PlanChanged,
     CutOff,
     RunUnknown,
+    FonsoNotMadeHere(Vec<Fonso>),
 }
 
 impl Refusal {
-    pub fn code(self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::InUse => codes::IN_USE,
             Self::UpdateRequired => codes::UPDATE_REQUIRED,
@@ -55,8 +57,22 @@ impl Refusal {
             Self::PlanChanged => codes::PLAN_CHANGED,
             Self::CutOff => causes::restore::RESTORE_CUT_OFF.code,
             Self::RunUnknown => codes::RUN_UNKNOWN,
+            Self::FonsoNotMadeHere(_) => causes::restore::FONSO_NOT_MADE_HERE.code,
         }
     }
+}
+
+pub fn fonso_refusal_values(fonsos: &[Fonso]) -> BTreeMap<String, Value> {
+    BTreeMap::from([
+        (
+            "ids".into(),
+            json!(fonsos.iter().map(|f| &f.id).collect::<Vec<_>>()),
+        ),
+        (
+            "names".into(),
+            json!(fonsos.iter().map(|f| &f.name).collect::<Vec<_>>()),
+        ),
+    ])
 }
 
 fn staged_error(error: CoreStoreError) -> Refusal {
@@ -69,7 +85,7 @@ fn staged_error(error: CoreStoreError) -> Refusal {
 }
 
 /// English, for the terminal and the log. The apps word the code themselves.
-pub fn sentence_for(refusal: Refusal) -> &'static str {
+pub fn sentence_for(refusal: &Refusal) -> &'static str {
     match refusal {
         Refusal::InUse => "This part of CortexKit is still running, so nothing was changed.",
         Refusal::UpdateRequired => "The backup was made by a newer version of CortexKit. Update CortexKit on this computer, then try again. Nothing was changed.",
@@ -79,6 +95,7 @@ pub fn sentence_for(refusal: Refusal) -> &'static str {
         Refusal::PlanChanged => "Something on this computer has changed since you confirmed what would be deleted, so nothing was changed. Look at the plan again.",
         Refusal::CutOff => "The restore was cut off while it put the new data in place. Undo it, then start it again.",
         Refusal::RunUnknown => "This restore isn't under way, so nothing was changed.",
+        Refusal::FonsoNotMadeHere(_) => "PLACEHOLDER fonso_not_made_here",
     }
 }
 
@@ -192,8 +209,9 @@ pub fn here(data: &Path) -> HereNow {
     }
 }
 
-pub fn check(handoff: &Path, entries: &[FolderEntry], data: &Path) -> Result<Check, Refusal> {
-    check_with_budget(handoff, entries, data, true)
+#[cfg(test)]
+fn check(handoff: &Path, entries: &[FolderEntry], data: &Path) -> Result<Check, Refusal> {
+    check_with_budget(handoff, entries, data, true, true, "")
 }
 
 fn check_with_budget(
@@ -201,23 +219,30 @@ fn check_with_budget(
     entries: &[FolderEntry],
     data: &Path,
     budget_copy: bool,
+    this_computer: bool,
+    old_machine_id: &str,
 ) -> Result<Check, Refusal> {
     let data = files::canonical_destination(data).map_err(|_| Refusal::NoDestination)?;
-    let mut here_now = here(&data);
     let entries = files::Inventory::read(handoff, entries)?;
     if let Some(archive) = entries.archive() {
         check_archive(archive)?;
     }
-    let (comes_back, living_ids) = entries
+    let (comes_back, local_ids) = entries
         .store()
         .map(backup_info)
         .transpose()?
         .unwrap_or_default();
-    if entries.is_empty() {
-        here_now = HereNow::Fonsos(Vec::new());
-    } else if let HereNow::Fonsos(fonsos) = &mut here_now {
-        fonsos.retain(|fon| !living_ids.contains(&fon.id));
-    }
+    let here_now = if entries.is_empty() {
+        HereNow::Fonsos(Vec::new())
+    } else if budget_copy && entries.store().is_some() {
+        destination(&data, &local_ids, this_computer, old_machine_id)?
+    } else {
+        let mut rows = here(&data);
+        if let HereNow::Fonsos(fonsos) = &mut rows {
+            fonsos.retain(|fon| !local_ids.contains(&fon.id));
+        }
+        rows
+    };
     Ok(Check {
         here_now,
         comes_back,
@@ -228,6 +253,45 @@ fn check_with_budget(
         },
         nothing: entries.is_empty(),
     })
+}
+
+fn destination(
+    data: &Path,
+    local_ids: &HashSet<String>,
+    this_computer: bool,
+    old_machine_id: &str,
+) -> Result<HereNow, Refusal> {
+    let here = match store_here(data) {
+        Ok(Some(path)) => match restore_check::destination_fonsos(&path) {
+            Ok(here) => here,
+            Err(_) => return Ok(HereNow::Unreadable),
+        },
+        Ok(None) => return Ok(HereNow::Fonsos(Vec::new())),
+        Err(()) => return Ok(HereNow::Unreadable),
+    };
+    let repeats_restore =
+        !old_machine_id.is_empty() && here.restored_from.as_deref() == Some(old_machine_id);
+    let mut protected = Vec::new();
+    let mut deleted = Vec::new();
+    for fonso in here.local {
+        let in_backup = local_ids.contains(&fonso.id);
+        let arrived = here.arrived.contains(&fonso.id);
+        let would_overwrite = if this_computer {
+            arrived && !in_backup
+        } else {
+            arrived || (in_backup && !repeats_restore)
+        };
+        if would_overwrite {
+            protected.push(fonso);
+        } else if !in_backup {
+            deleted.push(fonso);
+        }
+    }
+    if protected.is_empty() {
+        Ok(HereNow::Fonsos(deleted))
+    } else {
+        Err(Refusal::FonsoNotMadeHere(protected))
+    }
 }
 
 fn store_here(data: &Path) -> Result<Option<PathBuf>, ()> {
@@ -244,7 +308,7 @@ fn store_here(data: &Path) -> Result<Option<PathBuf>, ()> {
 
 fn backup_info(path: &Path) -> Result<(BackupCounts, HashSet<String>), Refusal> {
     match restore_check::backup(path).map_err(|_| Refusal::FolderUnreadable)? {
-        restore_check::BackupStore::Readable { counts, living_ids } => Ok((counts, living_ids)),
+        restore_check::BackupStore::Readable { counts, local_ids } => Ok((counts, local_ids)),
         restore_check::BackupStore::Newer => Err(Refusal::UpdateRequired),
     }
 }

@@ -507,7 +507,7 @@ fn link_in_handoff_is_refused_without_touching_its_target() {
     assert!(!rig.staged(input.run).exists());
 }
 
-fn minimal_agents(c: &Connection, ids: &[(&str, &str, &str)]) {
+pub(super) fn minimal_agents(c: &Connection, ids: &[(&str, &str, &str)]) {
     c.execute_batch("CREATE TABLE machine_binding(machine_id TEXT PRIMARY KEY, binding_kind TEXT);
                      INSERT INTO machine_binding VALUES ('local-machine', 'local'), ('remote-machine', 'remote');
                      CREATE TABLE agent(agent_id TEXT PRIMARY KEY, name TEXT, residence_machine_id TEXT, terminal_reason TEXT, role TEXT DEFAULT 'head');").unwrap();

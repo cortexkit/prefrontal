@@ -440,6 +440,7 @@ impl AlfonsoCoreStore {
                 tx.execute("DELETE FROM runner_head_binding WHERE agent_id=?1", [agent])?;
                 Some(candidates)
             } else { None };
+            crate::restored::forget_arriving_fonso(&tx, agent, now)?;
             if let Err(collision) = content.apply_import(&tx, &MoveBindingPlan {
                 project_root: &stage.plan.project_root, plan_json: &plan, plan_identity: &stage.plan.identity,
             }, now, archive.as_deref())? { return Ok(Err(IncomingRefusal::Collision(collision))); }
@@ -646,6 +647,7 @@ impl AlfonsoCoreStore {
                 params![agent,epoch,machine,now])? != 1 { return Ok(false); }
             crate::released_here::clear_on_local_live(&tx, &agent)?;
             crate::attribution::record_head(&tx, &agent, now)?;
+            crate::restored::restored_move_chat_recovered(&tx, cut, &agent, now)?;
             tx.execute("UPDATE agent_move_incoming SET phase='done',last_adopt_refusal=NULL WHERE cut_id=?1", [cut])?;
             crate::session_scope::refresh_agent_scope_tx(&tx, &agent, now)?;
             record_reply(&tx,cut,"agent_data.activate",request,reply)?;

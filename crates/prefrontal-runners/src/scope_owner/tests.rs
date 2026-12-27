@@ -928,6 +928,98 @@ async fn an_owner_without_advertised_scope_apply_never_syncs_run_records() {
 
 #[cfg(test)]
 #[tokio::test]
+async fn restored_scopes_wait_for_their_own_fresh_residence_answer() {
+    use prefrontal_core_store::entorhinal_residence::EntorhinalResidence;
+
+    let mut fixture = Fixture::new("restored-scope-residence");
+    fixture.add_head("agent_head", "opencode", "ses_head");
+    fixture.add_head("agent_away", "opencode", "ses_away");
+    fixture.add_head("agent_other", "opencode", "ses_other");
+    fixture.store().reconcile_session_scopes(5, WINDOW).unwrap();
+    fixture.launch("worker-here", "ses_head", Some("broca"));
+    fixture.launch("worker-away", "ses_away", Some("broca"));
+    let marker = json!({
+        "run":"restored-scopes", "old_name":"Backup", "old_machine_id":"old",
+        "copied_at_ms":3, "restored_at_ms":999, "this_computer":false,
+        "done":[], "fonsos":["agent_head","agent_away"]
+    });
+    fixture.sql(
+        "INSERT INTO module_config (key,value_json,updated_at) VALUES('restored',?1,999)",
+        &[&marker.to_string()],
+    );
+    let record = |fixture: &Fixture, agent: &str, status: &str, at| {
+        fixture
+            .store()
+            .record_entorhinal_residence(&EntorhinalResidence {
+                agent_id: agent.into(),
+                status: status.into(),
+                holder: None,
+                holder_box: None,
+                holder_name: None,
+                epoch: 1,
+                observed_at_ms: at,
+            })
+            .unwrap();
+    };
+    record(&fixture, "agent_head", "held_here", 998);
+    let before = fixture.store().list_live_session_scopes().unwrap();
+    assert_eq!(before.len(), 5);
+    let run = insert_run(&fixture, "restored-scope-run", 331_000);
+
+    for now in [1_000, 1_001] {
+        let port = Arc::new(FakePort::default());
+        let owner = fixture.owner(&port).with_scope_apply_supported(true);
+        assert!(matches!(
+            owner.sync_once(now).await,
+            SyncOutcome::Sent { scopes: 1, .. }
+        ));
+        assert_eq!(
+            port.calls()[0].1[0].attributes.agent_id.as_deref(),
+            Some("agent_other")
+        );
+        let change = RunScopeChange::Open(owner.run_record(&run).unwrap());
+        let error = owner
+            .apply_run_scope(owner.next_generation(now), change)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), Some("residence_pending"));
+        assert_eq!(fixture.store().list_live_session_scopes().unwrap(), before);
+        drop(owner);
+        if now == 1_000 {
+            fixture.reopen();
+        }
+    }
+
+    let port = Arc::new(FakePort::default());
+    let owner = fixture.owner(&port).with_scope_apply_supported(true);
+    owner.sync_once(1_002).await;
+    record(&fixture, "agent_head", "held_here", 1_003);
+    assert!(matches!(
+        owner.sync_once(1_003).await,
+        SyncOutcome::Sent { scopes: 3, .. }
+    ));
+    let records = port.calls().pop().unwrap().1;
+    let head = before
+        .iter()
+        .find(|row| row.agent_id.as_deref() == Some("agent_head"))
+        .unwrap();
+    let worker = before
+        .iter()
+        .find(|row| row.task_id.as_deref() == Some("worker-here"))
+        .unwrap();
+    assert!(records
+        .iter()
+        .any(|r| r.scope_ref == head.scope_ref && r.scope_epoch == head.scope_epoch));
+    assert!(records
+        .iter()
+        .any(|r| r.scope_ref == worker.scope_ref && r.scope_epoch == worker.scope_epoch));
+    record(&fixture, "agent_away", "held_elsewhere", 1_004);
+    assert_eq!(owner.sync_once(1_004).await, SyncOutcome::Unchanged);
+    assert_eq!(fixture.store().list_live_session_scopes().unwrap(), before);
+}
+
+#[cfg(test)]
+#[tokio::test]
 async fn head_scope_end_ends_its_runs_in_the_same_sync() {
     let fixture = Fixture::new("head-ends-runs");
     fixture.add_head("agent_head", "opencode", "ses_head");

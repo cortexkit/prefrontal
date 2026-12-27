@@ -229,6 +229,9 @@ pub async fn send_moved_plan(
         None if crate::runner_head::plan_stale(&error) => {
             Ok(MoveAdoption::PlanStale(error.message))
         }
+        None if incoming::session_missing(&error) => {
+            Ok(MoveAdoption::SessionMissing(error.message))
+        }
         None => Err(unavailable(error.message)),
     };
     let baseline = match port.call("session.baseline", json!({})).await {
@@ -454,6 +457,9 @@ impl MoveReceiver for ManagerRuntime {
                 if failure.host_start_refused && crate::runner_head::plan_stale(&failure.error) =>
             {
                 Ok(MoveAdoption::PlanStale(failure.error.message))
+            }
+            Err(failure) if incoming::session_missing(&failure.error) => {
+                Ok(MoveAdoption::SessionMissing(failure.error.message))
             }
             Err(failure) => Err(unavailable(failure.error.message)),
         }

@@ -27,6 +27,7 @@ pub(super) struct Receiver {
     refusal: Mutex<Option<(&'static str, RefusalCode)>>,
     unavailable: AtomicBool,
     lose_adopt: AtomicBool,
+    session_missing: AtomicBool,
     /// How many adoptions find that a module changed its part of the plan.
     stale_plans: AtomicUsize,
     compose_calls: AtomicUsize,
@@ -53,6 +54,7 @@ impl Receiver {
             refusal: Mutex::default(),
             unavailable: AtomicBool::new(false),
             lose_adopt: AtomicBool::new(false),
+            session_missing: AtomicBool::new(false),
             stale_plans: AtomicUsize::new(0),
             compose_calls: AtomicUsize::new(0),
             sent: Mutex::default(),
@@ -143,6 +145,9 @@ impl MoveReceiver for Receiver {
         })
     }
     async fn adopt(&self, binding: &RunnerHeadBinding) -> Result<MoveAdoption, ErrorBody> {
+        if self.session_missing.load(SeqCst) {
+            return Ok(MoveAdoption::SessionMissing("session_unknown".into()));
+        }
         let model_runner = self.model_runner.lock().unwrap().clone();
         if let Some(runner) = model_runner {
             return crate::runner_head_runtime::send_moved_plan(runner.as_ref(), binding).await;

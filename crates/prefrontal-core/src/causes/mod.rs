@@ -72,6 +72,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::fonsos::FONSO_HAS_REPORTS,
         refusals::fonsos::FONSO_MOVED_AWAY,
         refusals::fonsos::FONSO_MOVING,
+        restore::FONSO_NOT_MADE_HERE,
         refusals::fonsos::FONSO_ON_OTHER_COMPUTER,
         refusals::fonsos::FONSO_STILL_STARTING,
         refusals::questions::FORM_INCOMPLETE,

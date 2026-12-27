@@ -327,6 +327,57 @@ fn same_scope_set(left: &[ScopeRecord], right: &[ScopeRecord]) -> bool {
         && left_by_ref == right_by_ref
 }
 
+fn hidden_by_restore(
+    record: &ScopeRecord,
+    holds: &prefrontal_core_store::restored::RestoreScopeHolds,
+    owner: &Principal,
+) -> bool {
+    holds.scopes.contains(&record.scope_ref)
+        || (record.kind == ScopeKind::Head
+            && record
+                .attributes
+                .agent_id
+                .as_ref()
+                .is_some_and(|agent| holds.agents.contains(agent)))
+        || record.parent.as_ref().is_some_and(|parent| {
+            parent.owner == *owner && holds.scopes.contains(&parent.scope_ref)
+        })
+}
+
+fn remove_unconfirmed_restore_scopes(
+    set: &mut Vec<ScopeRecord>,
+    holds: &prefrontal_core_store::restored::RestoreScopeHolds,
+    owner: &Principal,
+) {
+    if holds.agents.is_empty() {
+        return;
+    }
+    let mut hidden = holds.scopes.clone();
+    for record in set
+        .iter()
+        .filter(|record| hidden_by_restore(record, holds, owner))
+    {
+        hidden.insert(record.scope_ref.clone());
+    }
+    // Include children of scopes that exist only in the outgoing set, such as a run.
+    loop {
+        let before = hidden.len();
+        for record in set.iter() {
+            if record
+                .parent
+                .as_ref()
+                .is_some_and(|parent| parent.owner == *owner && hidden.contains(&parent.scope_ref))
+            {
+                hidden.insert(record.scope_ref.clone());
+            }
+        }
+        if hidden.len() == before {
+            break;
+        }
+    }
+    set.retain(|record| !hidden.contains(&record.scope_ref));
+}
+
 /// Where a sync goes: the daemon connection in production.
 #[async_trait]
 pub trait ScopeSyncPort: Send + Sync {
@@ -522,6 +573,7 @@ impl OwnerState {
 #[derive(PartialEq, Eq)]
 pub struct ScopeInputs {
     revision: i64,
+    restore_holds: prefrontal_core_store::restored::RestoreScopeHolds,
     provider: Option<String>,
     rich_ui_carrier: Option<String>,
     rich_ui_catalog_readable: bool,
@@ -875,6 +927,15 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         }
         if let RunScopeChange::Open(record) = &mut change {
             self.decorate_scope(record, None).await?;
+            let pending = || ScopeCallError::Refused {
+                code: "residence_pending".into(),
+                message: "PLACEHOLDER residence_pending".into(),
+                detail: None,
+            };
+            let holds = self.store.restored_scope_holds().map_err(|_| pending())?;
+            if hidden_by_restore(record, &holds, &reserved(&self.core_module_id)) {
+                return Err(pending());
+            }
         } else if let RunScopeChange::End(record) = &change {
             self.scope_metadata_cache
                 .lock()
@@ -1193,6 +1254,11 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         }
         self.synced
             .send_modify(|view| view.unbuildable_runs = unbuildable_runs);
+        remove_unconfirmed_restore_scopes(
+            &mut set,
+            &inputs.restore_holds,
+            &reserved(&self.core_module_id),
+        );
         Ok(set)
     }
 
@@ -1211,6 +1277,10 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
             revision: self
                 .store
                 .scope_input_revision()
+                .map_err(|e| e.to_string())?,
+            restore_holds: self
+                .store
+                .restored_scope_holds()
                 .map_err(|e| e.to_string())?,
             provider: self.consent_client.as_ref().and_then(|c| c.provider()),
             rich_ui_carrier: state.rich_ui_carrier.clone(),

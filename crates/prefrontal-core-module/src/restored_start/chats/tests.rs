@@ -84,6 +84,14 @@ impl Fixture {
                 WHERE agent_id=?1",
                     params![agent, epoch, NEW],
                 )?;
+                if c.execute(
+                    "UPDATE module_config SET value_json=json_insert(
+                       json_set(value_json,'$.fonsos',coalesce(json_extract(value_json,'$.fonsos'),json_array())),
+                       '$.fonsos[#]',?1) WHERE key='restored'",
+                    [agent],
+                )? != 0 {
+                    c.execute("INSERT INTO entorhinal_residence (agent_id,status,holder,epoch,observed_at_ms) VALUES(?1,'held_here','local',1,3)", [agent])?;
+                }
                 Ok(())
             })
             .unwrap();
@@ -439,11 +447,6 @@ async fn woken_restored_fonso_inbox_waits_until_its_chat_can_receive() {
         .store
         .mark_runner_head_adopted(agent, "plan-0", 2)
         .unwrap());
-    f.store.with_board_write_for_test(|conn| {
-        conn.execute("UPDATE module_config SET value_json=json_set(value_json,'$.fonsos',json_array(?1)) WHERE key='restored'", [agent])?;
-        conn.execute("INSERT INTO entorhinal_residence (agent_id,status,holder,epoch,observed_at_ms) VALUES(?1,'held_here','local',1,3)", [agent])?;
-        Ok(())
-    }).unwrap();
     f.store
         .inbox_dnd_set_for(
             &DndLayerKey::MoveHold(agent.into()),

@@ -67,7 +67,9 @@ pub enum MoveAdoption {
     /// holds the plan as the session's pending change, at this generation. The
     /// generation continues the ones the session accepted on the source
     /// computer, so later refreshes from this computer must go above it.
-    Pending { generation: u64 },
+    Pending {
+        generation: u64,
+    },
     /// A runner that already holds the head refused the plan because the
     /// session is frozen under this computer's module's scope from the source
     /// computer, with another ref. Only a runner without `harness.host_start`
@@ -78,12 +80,14 @@ pub enum MoveAdoption {
     /// or texts since the plan was composed. It would refuse the same plan every
     /// time. Holds the runner's message.
     PlanStale(String),
+    SessionMissing(String),
 }
 
 /// What became of the pinned plan that was handed to the runner.
 enum PlanTaken {
     At(i64),
     Stale(String),
+    Missing(String),
 }
 
 /// The frozen scope a runner's `scope_owner_mismatch` refusal names, when that
@@ -116,6 +120,10 @@ pub fn archived_session_gone(error: &subc_protocol::ErrorBody) -> bool {
 
 pub(crate) fn participant_failed(reason: impl Into<String>) -> ErrorBody {
     ErrorBody::new(RefusalCode::ParticipantFailed, reason)
+}
+
+pub(crate) fn session_missing(error: &subc_protocol::ErrorBody) -> bool {
+    error.code == "session_unknown" || archived_session_gone(error)
 }
 
 pub(crate) fn busy(agent: &str, code: &str, reason: impl Into<String>) -> ErrorBody {
@@ -323,28 +331,14 @@ impl ReceiverOp<'_> {
         if stage.step == IncomingStep::Staged {
             self.install(&stage)?;
         }
-        let (binding, resumed) = match self.adopt().await {
-            Ok(result) => result,
-            Err(err) => {
-                self.store
-                    .remember_move_adopt_refusal(self.cut, &err.message)
-                    .map_err(unavailable)?;
-                return Err(busy(self.agent, "runner_adopt_pending", err.message));
-            }
+        let move_ = AdoptingMove {
+            store: self.store,
+            receiver: self.receiver,
+            agent: self.agent,
+            cut: self.cut,
+            now: self.now,
         };
-        let reply = value(EmptyReply::new());
-        if !self
-            .store
-            .finish_move_activation(self.cut, self.request, &reply, self.now)
-            .map_err(unavailable)?
-        {
-            return Err(busy(
-                self.agent,
-                "runner_adopt_pending",
-                "the installed move binding is not ready",
-            ));
-        }
-        self.receiver.activated(&binding).await;
+        let (reply, binding, resumed) = move_.finish(self.request, false).await?;
         drop(head);
         if resumed {
             self.receiver.refreshed_after_restore(&binding).await;
@@ -427,6 +421,117 @@ impl ReceiverOp<'_> {
         }
         Ok(())
     }
+}
+
+struct AdoptingMove<'a> {
+    store: &'a AlfonsoCoreStore,
+    receiver: &'a dyn MoveReceiver,
+    agent: &'a str,
+    cut: &'a str,
+    now: i64,
+}
+
+/// Retry arriving heads whose installed move survived restoration of the store.
+pub async fn resume_restored_moves(
+    store: &AlfonsoCoreStore,
+    receiver: &dyn MoveReceiver,
+    now: i64,
+) -> Result<bool, prefrontal_core_store::CoreStoreError> {
+    use prefrontal_core_store::{fonso_admission::FonsoWait, restored::RestoreStep};
+    let moves = store.restored_adopting_moves()?;
+    if moves.is_empty() {
+        return Ok(false);
+    }
+    if !store
+        .restored_marker()?
+        .is_some_and(|m| m.is_done(RestoreStep::Machine))
+    {
+        return Ok(true);
+    }
+    let mut pending = false;
+    for (cut, agent) in moves {
+        let head = crate::runner_head_refresh::head_lock(&agent).await;
+        match store.restored_fonso_home_wait(&agent)? {
+            Some(FonsoWait::NotHere) => {
+                store.discard_restored_adopting_move(&cut, &agent, now)?;
+                receiver.scope_changed();
+                continue;
+            }
+            Some(_) => {
+                pending = true;
+                continue;
+            }
+            None => (),
+        }
+        if store.restored_head_waits_for_folder(&agent)? {
+            pending = true;
+            continue;
+        }
+        if !store
+            .agent_move_incoming(&cut)?
+            .is_some_and(|stage| stage.step == IncomingStep::Adopting)
+        {
+            continue;
+        }
+        // Import and activate have the same parameters, including sourceCutId.
+        let Some((request, _)) = store.agent_move_reply(&cut, "agent_data.import")? else {
+            pending = true;
+            tracing::warn!(cut, "restored move has no recorded import request");
+            continue;
+        };
+        let move_ = AdoptingMove {
+            store,
+            receiver,
+            agent: &agent,
+            cut: &cut,
+            now,
+        };
+        match move_.finish(&request, true).await {
+            Ok((_, binding, resumed)) => {
+                drop(head);
+                if resumed {
+                    receiver.refreshed_after_restore(&binding).await;
+                }
+            }
+            Err(error) => {
+                pending = true;
+                tracing::warn!(cut, agent, %error.message, "restored move activation is still pending");
+            }
+        }
+    }
+    Ok(pending)
+}
+
+impl AdoptingMove<'_> {
+    async fn finish(
+        &self,
+        request: &Value,
+        restored: bool,
+    ) -> Result<(Value, RunnerHeadBinding, bool), ErrorBody> {
+        let (binding, resumed) = match self.adopt(restored).await {
+            Ok(result) => result,
+            Err(error) => {
+                self.store
+                    .remember_move_adopt_refusal(self.cut, &error.message)
+                    .map_err(unavailable)?;
+                return Err(busy(self.agent, "runner_adopt_pending", error.message));
+            }
+        };
+        let reply = value(EmptyReply::new());
+        if !self
+            .store
+            .finish_move_activation(self.cut, request, &reply, self.now)
+            .map_err(unavailable)?
+        {
+            return Err(busy(
+                self.agent,
+                "runner_adopt_pending",
+                "the installed move binding is not ready",
+            ));
+        }
+        self.receiver.activated(&binding).await;
+        Ok((reply, binding, resumed))
+    }
 
     fn binding(&self) -> Result<RunnerHeadBinding, ErrorBody> {
         self.store
@@ -435,7 +540,7 @@ impl ReceiverOp<'_> {
             .ok_or_else(|| unavailable("the move has no installed runner binding"))
     }
 
-    async fn adopt(&self) -> Result<(RunnerHeadBinding, bool), ErrorBody> {
+    async fn adopt(&self, restored: bool) -> Result<(RunnerHeadBinding, bool), ErrorBody> {
         let mut resumed = self
             .store
             .agent_move_incoming(self.cut)
@@ -490,6 +595,14 @@ impl ReceiverOp<'_> {
                 }
                 match self.take_plan(&binding).await? {
                     PlanTaken::At(generation) => break generation,
+                    PlanTaken::Missing(reason) => {
+                        if restored {
+                            self.store
+                                .record_restored_move_chat_missing(self.cut, self.agent, self.now)
+                                .map_err(unavailable)?;
+                        }
+                        return Err(unavailable(reason));
+                    }
                     PlanTaken::Stale(reason) => {
                         let unpinned = self
                             .store
@@ -534,6 +647,7 @@ impl ReceiverOp<'_> {
                 return runner_generation(generation).map(PlanTaken::At)
             }
             MoveAdoption::PlanStale(reason) => return Ok(PlanTaken::Stale(reason)),
+            MoveAdoption::SessionMissing(reason) => return Ok(PlanTaken::Missing(reason)),
             MoveAdoption::ScopeFrozenElsewhere(frozen) => frozen,
         };
         if !self
@@ -553,6 +667,7 @@ impl ReceiverOp<'_> {
                 runner_generation(generation).map(PlanTaken::At)
             }
             MoveAdoption::PlanStale(reason) => Ok(PlanTaken::Stale(reason)),
+            MoveAdoption::SessionMissing(reason) => Ok(PlanTaken::Missing(reason)),
             MoveAdoption::ScopeFrozenElsewhere(again) => Err(unavailable(format!(
                 "the runner still refused the moved Fonso's session scope after it took over {} (epoch {})",
                 again.scope_ref, again.scope_epoch

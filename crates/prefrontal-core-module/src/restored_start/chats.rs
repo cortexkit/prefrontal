@@ -41,11 +41,7 @@ async fn refresh(store: &AlfonsoCoreStore, runner: &impl Runner) -> Result<bool,
         return Ok(true);
     }
     // Neither an unanswered runner nor a missing project folder delays another chat.
-    let agents = store
-        .restored_chat_agents()?
-        .into_iter()
-        .filter(|agent| marker.fonsos.is_empty() || marker.fonsos.contains(agent))
-        .collect::<Vec<_>>();
+    let agents = store.restored_chat_agents()?;
     let results = futures_util::future::join_all(agents.iter().map(|agent| {
         let run = marker.run.as_str();
         settle_agent(store, runner, run, agent)

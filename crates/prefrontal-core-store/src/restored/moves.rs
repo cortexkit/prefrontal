@@ -1,6 +1,74 @@
-use rusqlite::Transaction;
+use rusqlite::{params, Transaction};
 
-use super::{CutOffKind, PutToRest, Restored};
+use super::{marker, CutOffKind, PutToRest, RestoreAbortAnswer, Restored};
+use crate::{fonso_admission::FonsoWait, AlfonsoCoreStore, CoreStoreError};
+
+impl AlfonsoCoreStore {
+    pub fn restored_adopting_moves(&self) -> Result<Vec<(String, String)>, CoreStoreError> {
+        self.with_read(|conn| {
+            let Some(marker) = marker::read(conn)? else { return Ok(Vec::new()) };
+            if marker.arrivals.is_empty() {
+                return Ok(Vec::new());
+            }
+            let rows = conn.prepare("SELECT cut_id,agent_id FROM agent_move_incoming WHERE phase='adopting' ORDER BY cut_id")?
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows.into_iter().filter(|(cut, _)| marker.arrivals.contains(cut)).collect())
+        })
+    }
+
+    pub fn discard_restored_adopting_move(
+        &self,
+        cut: &str,
+        agent: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction(conn)?;
+            let Some(marker) = marker::read(&tx)? else { return Ok(()) };
+            if marker::adopting_cut(&tx, &marker, agent)?.as_deref() != Some(cut)
+                || marker::home_wait(&tx, &marker, agent)? != Some(FonsoWait::NotHere)
+            {
+                return Ok(());
+            }
+            tx.execute("UPDATE agent_residence SET residence_machine_id=NULL,residence_harness=NULL,
+                        residence_address_json=NULL,residence_epoch=NULL,residence_state=NULL,updated_at_ms=?2
+                        WHERE agent_id=?1 AND residence_state='migrating'
+                          AND EXISTS(SELECT 1 FROM agent_move_incoming_fence f WHERE f.agent_id=?1 AND f.cut_id=?3
+                            AND f.machine_id=agent_residence.residence_machine_id AND f.residence_epoch=agent_residence.residence_epoch)",
+                        params![agent,now,cut])?;
+            tx.execute("DELETE FROM agent_move_incoming_fence WHERE cut_id=?1", [cut])?;
+            tx.execute("DELETE FROM agent_move_incoming WHERE cut_id=?1", [cut])?;
+            super::folders::forget_head_folder(&tx, agent)?;
+            crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
+            tx.commit_at(now)
+        })
+    }
+
+    pub fn record_restored_move_chat_missing(
+        &self,
+        cut: &str,
+        agent: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn_mut(|conn| {
+            let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let Some(mut marker) = marker::read(&tx)? else {
+                return Ok(());
+            };
+            if marker::adopting_cut(&tx, &marker, agent)?.as_deref() == Some(cut)
+                && marker
+                    .chats
+                    .agents
+                    .insert(agent.into(), RestoreAbortAnswer::SessionUnknown)
+                    != Some(RestoreAbortAnswer::SessionUnknown)
+            {
+                marker::write(&tx, &marker, now)?;
+            }
+            tx.commit()
+        })
+    }
+}
 
 pub(super) fn settle(
     tx: &Transaction<'_>,

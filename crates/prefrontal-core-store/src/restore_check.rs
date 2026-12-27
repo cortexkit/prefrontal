@@ -42,6 +42,13 @@ pub struct Fonso {
     pub name: String,
 }
 
+#[derive(Default)]
+pub struct DestinationFonsos {
+    pub local: Vec<Fonso>,
+    pub arrived: HashSet<String>,
+    pub restored_from: Option<String>,
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BackupCounts {
     pub fonsos: Option<u64>,
@@ -53,7 +60,7 @@ pub enum BackupStore {
     Newer,
     Readable {
         counts: BackupCounts,
-        living_ids: HashSet<String>,
+        local_ids: HashSet<String>,
     },
 }
 
@@ -69,10 +76,52 @@ pub fn here(path: &Path) -> rusqlite::Result<Vec<Fonso>> {
     read_here(&conn)
 }
 
+pub fn destination_fonsos(path: &Path) -> rusqlite::Result<DestinationFonsos> {
+    read_destination(&open_here(path)?)
+}
+
 impl AlfonsoCoreStore {
-    pub fn restore_here(&self) -> Result<Vec<Fonso>, CoreStoreError> {
-        self.with_read(read_here)
+    pub fn restore_here(&self) -> Result<DestinationFonsos, CoreStoreError> {
+        self.with_read(read_destination)
     }
+}
+
+fn read_destination(conn: &Connection) -> rusqlite::Result<DestinationFonsos> {
+    let local = read_here(conn)?;
+    let marker = if has_table(conn, "module_config")? {
+        crate::restored::read_marker(conn)?
+    } else {
+        None
+    };
+    let arrived = incoming_cuts(conn)?
+        .into_iter()
+        .filter(|(cut, _)| !marker.as_ref().is_some_and(|m| m.arrivals.contains(cut)))
+        .map(|(_, agent)| agent)
+        .collect();
+    Ok(DestinationFonsos {
+        local,
+        arrived,
+        restored_from: marker.map(|m| m.old_machine_id),
+    })
+}
+
+pub(crate) fn incoming_cuts(conn: &Connection) -> rusqlite::Result<Vec<(String, String)>> {
+    if !has_table(conn, "agent_move_incoming")? {
+        return Ok(Vec::new());
+    }
+    conn.prepare(
+        "SELECT cut_id, agent_id FROM agent_move_incoming WHERE phase IN ('done','adopting')",
+    )?
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect()
+}
+
+fn has_table(conn: &Connection, name: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=?1 AND type='table')",
+        [name],
+        |row| row.get(0),
+    )
 }
 
 fn read_here(conn: &Connection) -> rusqlite::Result<Vec<Fonso>> {
@@ -121,11 +170,7 @@ pub fn has_restored_identity(
     document_sha256: Option<&str>,
 ) -> rusqlite::Result<bool> {
     let conn = open_here(path)?;
-    if !conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='module_config' AND type='table')",
-        [],
-        |row| row.get::<_, bool>(0),
-    )? {
+    if !has_table(&conn, "module_config")? {
         return Ok(false);
     }
     conn.query_row(
@@ -137,14 +182,14 @@ pub fn has_restored_identity(
     )
 }
 
-fn living_ids(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
-    conn.prepare("SELECT agent_id FROM agent WHERE terminal_reason IS NULL")?
+fn local_ids(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
+    conn.prepare(&format!("SELECT a.agent_id {LOCAL_FONSOS}"))?
         .query_map([], |row| row.get(0))?
         .collect()
 }
 
-pub fn staged_living_ids(store: &AlfonsoCoreStore) -> Result<HashSet<String>, CoreStoreError> {
-    store.with_conn(living_ids)
+pub fn staged_local_ids(store: &AlfonsoCoreStore) -> Result<HashSet<String>, CoreStoreError> {
+    store.with_conn(local_ids)
 }
 
 /// Engram's page-db entry is a standalone snapshot, with no WAL to read or create.
@@ -196,7 +241,7 @@ fn inspect_backup(conn: &Connection) -> BackupStore {
                 .ok()
                 .and_then(|count| u64::try_from(count).ok()),
         },
-        living_ids: living_ids(conn).unwrap_or_default(),
+        local_ids: local_ids(conn).unwrap_or_default(),
     }
 }
 

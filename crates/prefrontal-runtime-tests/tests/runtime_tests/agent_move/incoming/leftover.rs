@@ -6,6 +6,10 @@
 use super::carried_content::inbox;
 use super::*;
 use prefrontal_core::rooms::types::{BoardPostInput, RoomIdentity};
+use prefrontal_core_store::{
+    entorhinal_residence::{EntorhinalResidence, RemoteHeadEnd},
+    restored::{Restored, INBOX_FAMILY},
+};
 use rusqlite::params;
 use std::collections::BTreeMap;
 
@@ -257,5 +261,253 @@ async fn head_held_here_answers_advanced_with_a_reason_and_refuses_import() {
             .await
             .unwrap();
         b.sql(undo);
+    }
+}
+
+fn restore_fixture(rig: Rig) -> Rig {
+    rig.store
+        .put_to_rest(
+            &Restored {
+                run: "restore-move-fixture",
+                document_sha256: None,
+                old_name: "Backup",
+                old_machine_id: "backup-machine",
+                copied_at_ms: 10,
+                this_computer: false,
+                here: None,
+                gone_fonsos: &[],
+                now: 15,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    let rig = rig.restart();
+    rig.store.adopt_daemon_machine_id(BOX_B, 16).unwrap();
+    rig
+}
+
+fn fresh_residence(rig: &Rig, here: bool) {
+    let holder = if here {
+        BOX_B
+    } else {
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    };
+    rig.store
+        .record_entorhinal_residence_with_move_state(
+            &EntorhinalResidence {
+                agent_id: AGENT.into(),
+                status: if here { "held_here" } else { "held_elsewhere" }.into(),
+                holder: Some(holder.into()),
+                holder_box: Some(holder.into()),
+                holder_name: None,
+                epoch: if here { 43 } else { 42 },
+                observed_at_ms: if here { 28 } else { 20 },
+            },
+            Some(false),
+        )
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_move_replaces_the_restored_leftover_without_inheriting_its_holds() {
+    for asleep_at_source in [false, true] {
+        let a = Rig::with_machine("source-machine");
+        let b = Rig::with_machine("backup-machine");
+        for (rig, text, at) in [(&b, "backup-board", 5), (&a, "carried-board", 24)] {
+            let post: BoardPostInput = serde_json::from_value(json!({
+                "lane":"status", "kind":"status", "blockId":"status.main", "sendId":"status-1",
+                "props":{"text":text}, "now":at,
+            }))
+            .unwrap();
+            rig.store
+                .board_owner_post(&RoomIdentity::new("pi", "session"), &post)
+                .unwrap();
+        }
+        b.sql("UPDATE runner_head_binding SET native_session='backup-session' WHERE agent_id='head';
+            UPDATE agent_residence SET residence_address_json=json_set(residence_address_json,'$.session','backup-session') WHERE agent_id='head';
+            UPDATE ask_requests SET asker_session_id='backup-session',answered_at=5,answer='backup-answer' WHERE request_id='head-ask'");
+        a.sql("UPDATE ask_requests SET answered_at=24,answer='carried-answer' WHERE request_id='head-ask'");
+        if asleep_at_source {
+            a.sql("INSERT INTO inbox_move_hold_claim(agent_id,claim,until_ms,created_at_ms) VALUES('head','person',NULL,24);
+                INSERT INTO inbox_dnd_layer VALUES('move_hold','head',NULL,24,24);");
+        }
+        inbox(&a, "ordinary", "carried-after-backup", json!({}));
+        let b = restore_fixture(b);
+        let notices = format!(
+            "SELECT count(*) FROM inbox_item WHERE target_id='head' AND family='{INBOX_FAMILY}'"
+        );
+        assert_eq!(count(&b, &notices), 1);
+        let person_claim =
+            "SELECT count(*) FROM inbox_move_hold_claim WHERE agent_id='head' AND claim='person'";
+        assert_eq!(count(&b, person_claim), 1);
+        assert!(b.store.restored_head_waits_for_folder(AGENT).unwrap());
+
+        fresh_residence(&b, false);
+        let retirement = b
+            .store
+            .remote_head_retirements()
+            .unwrap()
+            .into_iter()
+            .find(|head| head.agent_id == AGENT)
+            .unwrap();
+        assert!(b
+            .store
+            .finish_remote_head_retirement(&retirement, Some(RemoteHeadEnd::NotFound), 22)
+            .unwrap());
+        assert!(!b.store.restored_head_waits_for_folder(AGENT).unwrap());
+        assert!(b
+            .store
+            .restored_chat_agents()
+            .unwrap()
+            .iter()
+            .all(|id| id != AGENT));
+
+        let (_, door) = export(&a, CUT).await;
+        let receiver = Receiver::new(&b);
+        assert_eq!(
+            b.call(&door, "agent_data.diverged", &request(CUT))
+                .await
+                .unwrap(),
+            json!({"refs":[{"state":"at_cut"}]})
+        );
+        receive(&b, &door, &receiver, "agent_data.import", CUT)
+            .await
+            .unwrap();
+        fresh_residence(&b, true);
+        receive(&b, &door, &receiver, "agent_data.activate", CUT)
+            .await
+            .unwrap();
+        drop(receiver);
+
+        let check = |rig: &Rig| {
+            let binding = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
+            assert_eq!(binding.native_session, "session");
+            assert!(binding.adopted_at_ms.is_some());
+            assert_eq!(count(rig, "SELECT count(*) FROM board_change_log WHERE agent='head' AND after_value LIKE '%carried-board%'"), 1);
+            assert_eq!(count(rig, "SELECT count(*) FROM board_change_log WHERE agent='head' AND after_value LIKE '%backup-board%'"), 0);
+            assert_eq!(count(rig, "SELECT count(*) FROM ask_requests WHERE request_id='head-ask' AND answer='carried-answer' AND answered_at=24"), 1);
+            assert_eq!(count(rig, "SELECT count(*) FROM inbox_item WHERE target_id='head' AND idempotency_key='carried-after-backup' AND state='pending'"), 1);
+            assert_eq!(count(rig, person_claim), i64::from(asleep_at_source));
+            assert_eq!(count(rig, "SELECT count(*) FROM inbox_dnd_layer WHERE agent_id='head' AND layer='move_hold'"), i64::from(asleep_at_source));
+            assert_eq!(count(rig, "SELECT count(*) FROM inbox_move_hold_claim WHERE agent_id='head' AND claim='replaced'"), 0);
+            assert_eq!(count(rig, &notices), 0);
+            assert!(!rig.store.restored_head_waits_for_folder(AGENT).unwrap());
+            assert_eq!(
+                rig.store.restored_fonso_residence_wait(AGENT).unwrap(),
+                None
+            );
+            assert_eq!(rig.store.fonso_wait(AGENT).unwrap(), None);
+            assert!(rig
+                .store
+                .restored_chat_agents()
+                .unwrap()
+                .iter()
+                .all(|id| id != AGENT));
+            assert!(!rig
+                .store
+                .restored_marker()
+                .unwrap()
+                .unwrap()
+                .fonsos
+                .contains(AGENT));
+        };
+        check(&b);
+        check(&b.restart());
+    }
+}
+
+#[tokio::test]
+async fn restored_adopting_move_finishes_without_an_activate_request() {
+    use prefrontal_core_store::{
+        agent_move::IncomingStep, fonso_admission::FonsoWait, restored::RestoreStep,
+    };
+
+    for held_here in [true, false] {
+        let (a, b) = two_stores();
+        let (_, door) = export(&a, CUT).await;
+        let receiver = Receiver::new(&b);
+        receive(&b, &door, &receiver, "agent_data.import", CUT)
+            .await
+            .unwrap();
+        receiver.unavailable.store(true, SeqCst);
+        assert_eq!(
+            receive(&b, &door, &receiver, "agent_data.activate", CUT)
+                .await
+                .unwrap_err()
+                .code,
+            RefusalCode::Busy
+        );
+        assert_eq!(
+            b.store.agent_move_incoming(CUT).unwrap().unwrap().step,
+            IncomingStep::Adopting
+        );
+        assert!(b
+            .store
+            .agent_move_reply(CUT, "agent_data.activate")
+            .unwrap()
+            .is_none());
+
+        let b = restore_fixture(b);
+        b.store
+            .mark_restore_step_done("restore-move-fixture", RestoreStep::Machine, 17)
+            .unwrap();
+        receiver.unavailable.store(false, SeqCst);
+        let resume = |now| crate::agent_move::resume_restored_moves(&b.store, &receiver, now);
+        assert!(resume(18).await.unwrap());
+        assert!(b.store.agent_move_reserved(AGENT).unwrap());
+        fresh_residence(&b, held_here);
+        if held_here {
+            assert!(resume(29).await.unwrap());
+            assert_eq!(
+                b.store.fonso_wait(AGENT).unwrap(),
+                Some(FonsoWait::Residence)
+            );
+            let folder = b
+                .store
+                .restored_head_folders()
+                .unwrap()
+                .into_iter()
+                .find(|f| f.agent == AGENT)
+                .unwrap();
+            assert!(b
+                .store
+                .bind_restored_head_folder(&folder, receiver.root.to_str().unwrap(), 30)
+                .unwrap());
+            receiver.session_missing.store(true, SeqCst);
+            assert!(resume(31).await.unwrap());
+            assert_eq!(
+                b.store.fonso_wait(AGENT).unwrap(),
+                Some(FonsoWait::ChatMissing)
+            );
+            assert_eq!(count(&b, "SELECT count(*) FROM agent_move_incoming WHERE phase='adopting' AND last_adopt_refusal='session_unknown'"), 1);
+            receiver.session_missing.store(false, SeqCst);
+            assert!(!resume(32).await.unwrap());
+            assert_eq!(
+                b.store.agent_move_incoming(CUT).unwrap().unwrap().step,
+                IncomingStep::Done
+            );
+            assert_eq!(
+                b.store
+                    .agent_move_reply(CUT, "agent_data.activate")
+                    .unwrap()
+                    .unwrap()
+                    .0,
+                request(CUT)
+            );
+            assert!(!b.store.agent_move_reserved(AGENT).unwrap());
+            b.call(&Door::default(), "agent_data.prepare", &request(OTHER_CUT))
+                .await
+                .unwrap();
+        } else {
+            assert!(!resume(29).await.unwrap());
+            assert!(!b.store.agent_move_reserved(AGENT).unwrap());
+            assert!(!b.store.restored_head_waits_for_folder(AGENT).unwrap());
+            assert_eq!(
+                b.call(&door, "agent_data.diverged", &request(OTHER_CUT))
+                    .await
+                    .unwrap(),
+                json!({"refs":[{"state":"at_cut"}]})
+            );
+        }
     }
 }

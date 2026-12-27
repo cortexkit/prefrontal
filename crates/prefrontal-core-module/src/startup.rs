@@ -521,6 +521,12 @@ impl CoreHandler {
             ));
             background_tasks
                 ._handles
+                .push(crate::restored_start::spawn_moves(
+                    Arc::clone(&store),
+                    Arc::clone(&manager),
+                ));
+            background_tasks
+                ._handles
                 .push(crate::restored_start::spawn_chats(
                     Arc::clone(&store),
                     prefrontal_core_module::harness_move_clients::restore_chat_client(Arc::clone(

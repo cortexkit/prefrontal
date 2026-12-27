@@ -1628,6 +1628,12 @@ fn adopt_daemon_machine_id_in(
                 "UPDATE machine_binding SET machine_id=?2 WHERE machine_id=?1 AND binding_kind='local'",
                 params![current, daemon_machine_id],
             )?;
+            // The residence-update trigger removes fences that no longer agree
+            // with their residence. Move the fence first so it survives the rekey.
+            tx.execute(
+                "UPDATE agent_move_incoming_fence SET machine_id=?2 WHERE machine_id=?1",
+                params![current, daemon_machine_id],
+            )?;
             let agents = if identity_cut {
                 agent_identity_replica::rekey_residence_machine(&tx, &current, daemon_machine_id)?
             } else {

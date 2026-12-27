@@ -263,6 +263,11 @@
       ]
     },
     {
+      "code": "fonso_not_made_here",
+      "group": "other",
+      "about": "PLACEHOLDER fonso_not_made_here"
+    },
+    {
       "code": "fonso_on_other_computer",
       "group": "other",
       "about": "The Fonso lives on another computer, which keeps its settings.",

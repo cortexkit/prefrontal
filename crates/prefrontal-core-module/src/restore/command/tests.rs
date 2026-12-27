@@ -50,7 +50,12 @@ impl Rig {
     }
 
     fn reply(&self, phase: Phase, lost: Vec<LostHere>) -> Value {
+        self.reply_for(phase, lost, false)
+    }
+
+    fn reply_for(&self, phase: Phase, lost: Vec<LostHere>, this_computer: bool) -> Value {
         let mut plan = Plan::default();
+        plan.this_computer = this_computer;
         plan.backup.commit_hash = "a".repeat(64);
         plan.modules.push(
             serde_json::from_value(json!({
@@ -298,6 +303,197 @@ fn insert_fonsos(data: &Path, count: i64) {
         CREATE TABLE agent(agent_id TEXT PRIMARY KEY, name TEXT, residence_machine_id TEXT, terminal_reason TEXT, role TEXT);").unwrap();
     c.execute("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)
         INSERT INTO agent SELECT printf('agent-%04d',i), printf('Fonso %d',i), 'local-machine', NULL, 'head' FROM n", [count]).unwrap();
+}
+
+#[test]
+fn restore_refuses_overwriting_a_fonso_that_did_not_start_here() {
+    use super::super::tests::minimal_agents;
+
+    // Phase is absent if the Fonso was made here. Older restore markers did
+    // not record the IDs of moves already present in the restored store.
+    for (case, local, phase, marker, own, refused) in [
+        ("backup has it locally", true, None, None, false, true),
+        ("finished incoming", false, Some("done"), None, false, true),
+        (
+            "incoming with changed home",
+            false,
+            Some("adopting"),
+            None,
+            false,
+            true,
+        ),
+        ("still staging", false, Some("staged"), None, false, false),
+        ("replica only", false, None, None, false, false),
+        (
+            "repeat same backup",
+            true,
+            None,
+            Some(("old-machine", false)),
+            false,
+            false,
+        ),
+        (
+            "repeat with known arrival",
+            true,
+            Some("done"),
+            Some(("old-machine", true)),
+            false,
+            false,
+        ),
+        (
+            "repeat with unknown arrival",
+            true,
+            Some("done"),
+            Some(("old-machine", false)),
+            false,
+            true,
+        ),
+        (
+            "different old computer",
+            true,
+            None,
+            Some(("other-machine", false)),
+            false,
+            true,
+        ),
+        (
+            "own backup can give it back",
+            true,
+            Some("done"),
+            None,
+            true,
+            false,
+        ),
+        (
+            "own backup cannot give it back",
+            false,
+            Some("done"),
+            None,
+            true,
+            true,
+        ),
+    ] {
+        let mut rig = Rig::new();
+        let here = Connection::open(rig.data.join("store.db")).unwrap();
+        let fonsos = [
+            ("agent-z", "Alder", "local-machine"),
+            ("agent-a", "Pine", "local-machine"),
+        ];
+        minimal_agents(&here, &fonsos);
+        if let Some(phase) = phase {
+            here.execute_batch("CREATE TABLE agent_move_incoming(cut_id TEXT PRIMARY KEY, agent_id TEXT, phase TEXT)").unwrap();
+            for (id, _, _) in fonsos {
+                here.execute(
+                    "INSERT INTO agent_move_incoming VALUES (?1,?1,?2)",
+                    [id, phase],
+                )
+                .unwrap();
+            }
+        }
+        if let Some((id, known)) = marker {
+            here.execute_batch("CREATE TABLE module_config(key TEXT PRIMARY KEY, value_json TEXT)")
+                .unwrap();
+            let mut marker = json!({"run":"earlier", "old_name":"Study", "old_machine_id":id,
+                "copied_at_ms":1,"restored_at_ms":2,"this_computer":false,"done":[]});
+            if known {
+                marker["arrivals"] = json!(["agent-a", "agent-z"]);
+            }
+            here.execute(
+                "INSERT INTO module_config VALUES ('restored',?1)",
+                [marker.to_string()],
+            )
+            .unwrap();
+        }
+        drop(here);
+
+        fs::remove_file(rig.folder.join("entry/answer")).unwrap();
+        let source = Connection::open(rig.folder.join("entry/store.db")).unwrap();
+        let machine = if local {
+            "local-machine"
+        } else {
+            "remote-machine"
+        };
+        minimal_agents(
+            &source,
+            &[("agent-a", "Pine", machine), ("agent-z", "Alder", machine)],
+        );
+        source
+            .execute_batch("CREATE TABLE cortexkit_schema_version(namespace TEXT, version INTEGER)")
+            .unwrap();
+        drop(source);
+        let document = rig.folder.join("restore.json");
+        let mut handoff = Handoff::new(
+            MODULE_ID,
+            vec![FolderEntry::new("prefrontal/store", "entry")],
+        )
+        .with_undo(rig.undo.to_string_lossy());
+        handoff.entries[0].to = Some("store.db".into());
+        handoff.entries[0].to_is = Some("file".into());
+        handoff.write(&rig.folder).unwrap();
+        let mut wire: Value = serde_json::from_slice(&fs::read(&document).unwrap()).unwrap();
+        wire["computer"] = json!({"name":"Study", "machine_id":"old-machine"});
+        wire["this_computer"] = json!(own);
+        fs::write(&document, serde_json::to_vec(&wire).unwrap()).unwrap();
+        rig.digest = restore_json_sha256(&rig.folder).unwrap();
+        let before = snapshot(rig.scratch.path());
+
+        let assert_refusal = |answer: Answer| {
+            assert_eq!(answer.result, AnswerResult::Refused, "{case}: {answer:?}");
+            assert_eq!(answer.code, "fonso_not_made_here", "{case}");
+            assert_eq!(
+                answer.extra["values"],
+                json!({"ids":["agent-a","agent-z"],"names":["Pine","Alder"]}),
+                "{case}"
+            );
+            assert!(answer.here_now.is_empty());
+            assert_eq!(snapshot(rig.scratch.path()), before, "{case}");
+        };
+        let check = rig.call("--check");
+        let checked = rig.ask(&check, Some(rig.reply_for(Phase::Check, vec![], own)));
+        if !refused {
+            if local {
+                assert_eq!(
+                    checked.result,
+                    AnswerResult::WouldPlace,
+                    "{case}: {checked:?}"
+                );
+                assert!(checked.here_now.is_empty());
+            } else {
+                assert_eq!(checked.code, codes::PLAN_CHANGED, "{case}: {checked:?}");
+                assert_eq!(
+                    checked.here_now[0].ids.as_deref().unwrap(),
+                    ["agent-a", "agent-z"],
+                    "{case}"
+                );
+            }
+            continue;
+        }
+        assert_refusal(checked);
+        let mut place = check.clone();
+        place.kind = CallKind::TakeOver {
+            folder: rig.folder.clone(),
+            replace: false,
+        };
+        assert_refusal(rig.ask(&place, Some(rig.reply_for(Phase::Place, vec![], own))));
+        for kind in [
+            check.kind,
+            place.kind,
+            CallKind::TakeOver {
+                folder: rig.folder.clone(),
+                replace: true,
+            },
+        ] {
+            let mut call = rig.call("--check");
+            call.kind = kind;
+            call.run = None;
+            assert_refusal(execute(
+                &call,
+                &Progress::default(),
+                async |_| panic!("hand restore"),
+                || Some(rig.data.clone()),
+            ));
+        }
+    }
 }
 
 fn snapshot(root: &Path) -> Vec<(PathBuf, Option<(u64, String)>)> {

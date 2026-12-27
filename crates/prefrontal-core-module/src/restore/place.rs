@@ -93,6 +93,16 @@ fn place_and_exchange<P: PutToRest>(
     {
         return Err(Refusal::NoDestination);
     }
+    let entries = files::Inventory::read(&handoff, input.entries)?;
+    if let Some(backup) = entries.store() {
+        let (_, local) = super::backup_info(backup)?;
+        super::destination(
+            &paths.data,
+            &local,
+            input.this_computer,
+            input.old_machine_id,
+        )?;
+    }
     // Taking the lease does not change the database. When no data exists there
     // is no writer to exclude, and the lease would create a folder.
     let lease = live_exists.then(|| take_lease(&paths.data)).transpose()?;
@@ -102,7 +112,6 @@ fn place_and_exchange<P: PutToRest>(
     if stale {
         fs::remove_dir_all(&staging).map_err(destination_error)?;
     }
-    let entries = files::Inventory::read(&handoff, input.entries)?;
     if entries.is_empty() {
         return Ok(Placed::Nothing);
     }
@@ -131,10 +140,23 @@ fn place_and_exchange<P: PutToRest>(
         )
         .map_err(staged_error)?;
         staging.step(&mut cut, Step::Opened)?;
+        let here_now = if entries.store().is_some() {
+            let local =
+                restore_check::staged_local_ids(&store).map_err(|_| Refusal::FolderUnreadable)?;
+            super::destination(
+                &paths.data,
+                &local,
+                input.this_computer,
+                input.old_machine_id,
+            )?
+        } else {
+            here_now
+        };
+        if matches!(here_now, super::HereNow::Unreadable) != input.allow_unreadable_here {
+            return Err(Refusal::PlanChanged);
+        }
         let mut gone = Vec::new();
         if let super::HereNow::Fonsos(fonsos) = here_now {
-            let living =
-                restore_check::staged_living_ids(&store).map_err(|_| Refusal::FolderUnreadable)?;
             let approved: HashSet<_> = input.gone_fonsos.iter().map(String::as_str).collect();
             let checked_names = input.checked_fonsos.map(|checked| {
                 checked
@@ -142,7 +164,7 @@ fn place_and_exchange<P: PutToRest>(
                     .map(|f| (f.id.as_str(), f.name.as_str()))
                     .collect::<HashMap<_, _>>()
             });
-            for fonso in fonsos.into_iter().filter(|fon| !living.contains(&fon.id)) {
+            for fonso in fonsos {
                 if !approved.contains(fonso.id.as_str())
                     || checked_names.as_ref().is_some_and(|names| {
                         names.get(fonso.id.as_str()) != Some(&fonso.name.as_str())

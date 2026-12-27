@@ -35,7 +35,7 @@ use serde_json::{json, Value};
 
 pub use cortexkit_role_agent_data::SERVICE_ID;
 pub use door::{EngramDoor, MoveDoor, SealedReadError};
-pub use incoming::MoveReceiver;
+pub use incoming::{resume_restored_moves, MoveReceiver};
 pub use source_scope::MoveScopeSync;
 
 // Prefrontal's participant keys data by agent ID, not by a runner session.

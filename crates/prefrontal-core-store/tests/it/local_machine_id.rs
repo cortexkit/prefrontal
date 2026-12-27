@@ -100,6 +100,15 @@ fn daemon_machine_id_rekeys_the_local_row_and_every_reference() {
     assert_ne!(old_id, DAEMON_MACHINE_ID);
     let agent_id = create_resident_agent(&store, &old_id, "rekeyed");
     insert_completed_flip(&db, &agent_id, &old_id);
+    let c = Connection::open(&db).unwrap();
+    c.execute("INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms) VALUES('cut',?1,'[]','none',1)", [&agent_id]).unwrap();
+    c.execute("INSERT INTO agent_move_incoming(cut_id,agent_id,phase,plan_json,plan_identity,project_root,staged_name) VALUES('cut',?1,'adopting','{}','plan','/fixture','stage')", [&agent_id]).unwrap();
+    c.execute(
+        "INSERT INTO agent_move_incoming_fence VALUES(?1,'cut',?2,0)",
+        params![agent_id, old_id],
+    )
+    .unwrap();
+    drop(c);
 
     let adoption = store
         .adopt_daemon_machine_id(DAEMON_MACHINE_ID, 42)
@@ -134,6 +143,14 @@ fn daemon_machine_id_rekeys_the_local_row_and_every_reference() {
     assert_eq!(
         count(
             &db,
+            "SELECT COUNT(*) FROM agent_move_incoming_fence WHERE machine_id=?1",
+            DAEMON_MACHINE_ID
+        ),
+        1
+    );
+    assert_eq!(
+        count(
+            &db,
             "SELECT COUNT(*) FROM residence_flip WHERE destination_machine_id=?1",
             DAEMON_MACHINE_ID
         ),
@@ -143,6 +160,7 @@ fn daemon_machine_id_rekeys_the_local_row_and_every_reference() {
         "SELECT COUNT(*) FROM machine_binding WHERE machine_id=?1",
         "SELECT COUNT(*) FROM agent WHERE residence_machine_id=?1",
         "SELECT COUNT(*) FROM residence_flip WHERE destination_machine_id=?1",
+        "SELECT COUNT(*) FROM agent_move_incoming_fence WHERE machine_id=?1",
     ] {
         assert_eq!(
             count(&db, sql, &old_id),
