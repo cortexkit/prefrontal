@@ -499,9 +499,9 @@ async fn hire_ask_and_its_file_are_read_by_the_head_it_was_routed_to() {
     let file = json!({"attachment": file[0].artifact_id});
 
     let whole = read(SUPERVISOR, json!({})).await.unwrap();
-    assert!(whole.to_string().contains("Should I continue?"), "{whole}");
+    assert!(whole.text.contains("Should I continue?"), "{whole:?}");
     let opened = read(SUPERVISOR, file.clone()).await.unwrap();
-    assert!(opened.to_string().contains("# The plan"), "{opened}");
+    assert!(opened.text.contains("# The plan"), "{opened:?}");
     let seen: Option<i64> = rusqlite::Connection::open(&rig.sqlite_path)
         .unwrap()
         .query_row(
