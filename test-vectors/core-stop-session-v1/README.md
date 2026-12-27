@@ -13,8 +13,8 @@ Recorded from core's real handler by
 - `request.json`: the request, with the runner's `request_id`.
 - `reply.json`: the first reply. Items are sorted by kind, then id:
   - `call`: a waiting `room_wait` call, `stopped`.
-  - `campaign` and `consult`: `could_not_stop`, because pausing consults and
-    campaigns isn't built yet. Their `reason` says so.
+  - `campaign` and `consult`: `paused`, and they can be resumed. When the pause
+    isn't confirmed within eight seconds, `could_not_stop` with a `reason`.
   - `sidekick`: running research, `stopped` (cancelled).
   - `worker`: a running worker, `paused` through the normal worker pause, so
     it stays reviewable and can be resumed.
