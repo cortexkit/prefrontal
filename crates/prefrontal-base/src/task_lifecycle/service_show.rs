@@ -2227,7 +2227,7 @@ impl WorkService {
             if let Some(owner) = delivery_checkout_owner(&plan.tasks, worktree) {
                 let deadline = std::time::Instant::now() + Phase::InventoryRange.budget();
                 let guard = ports
-                    .wait_for_named_worktree_op(owner, deadline, "delivery read")
+                    .wait_for_delivery_read(owner, deadline)
                     .await
                     .map_err(|message| ManagerOpError {
                         code: crate::continue_from::WORKTREE_BUSY,

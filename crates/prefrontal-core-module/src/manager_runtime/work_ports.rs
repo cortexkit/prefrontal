@@ -145,15 +145,14 @@ impl WorktreePort for ManagerRuntime {
             })
     }
 
-    async fn wait_for_named_worktree_op(
+    async fn wait_for_delivery_read(
         &self,
         task_id: &str,
         deadline: Instant,
-        operation: &'static str,
     ) -> Result<WorktreeOpGuard, String> {
         self.checkouts
             .slots()
-            .wait(task_id, deadline, operation)
+            .wait_to_read(task_id, deadline, "delivery read")
             .await
     }
 

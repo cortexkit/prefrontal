@@ -10,6 +10,9 @@ use std::time::Instant;
 pub struct WorktreeOpInfo {
     pub name: &'static str,
     pub started: Instant,
+    /// How many hold the checkout only to read it. Zero stands for the one operation that
+    /// may change it.
+    pub readers: usize,
     pub preservation: Option<Arc<crate::worktree::RetryPreservationControl>>,
 }
 
@@ -32,10 +35,16 @@ impl WorktreeOpGuard {
 
 impl Drop for WorktreeOpGuard {
     fn drop(&mut self) {
-        self.set
-            .lock()
-            .expect("worktree ops poisoned")
-            .remove(&self.task_id);
+        {
+            let mut set = self.set.lock().expect("worktree ops poisoned");
+            match set.get_mut(&self.task_id) {
+                Some(op) if op.readers > 1 => {
+                    op.readers -= 1;
+                    return;
+                }
+                _ => set.remove(&self.task_id),
+            };
+        }
         #[cfg(any(test, feature = "test-support"))]
         crate::worktree::release_signal::notify_worktree_op_release_for_test(&self.task_id);
     }

@@ -56,13 +56,40 @@ impl CheckoutSlots {
             WorktreeOpInfo {
                 name: operation,
                 started: Instant::now(),
+                readers: 0,
                 preservation: None,
             },
         );
-        Some(WorktreeOpGuard {
+        Some(self.guard(task_id))
+    }
+
+    /// Hold the checkout as one of any number of readers, or None while an operation that
+    /// may change it holds the slot.
+    fn claim_read(&self, task_id: &str, operation: &'static str) -> Option<WorktreeOpGuard> {
+        let mut set = self.ops.lock().expect("worktree ops poisoned");
+        match set.get_mut(task_id) {
+            Some(op) if op.readers == 0 => return None,
+            Some(op) => op.readers += 1,
+            None => {
+                set.insert(
+                    task_id.to_string(),
+                    WorktreeOpInfo {
+                        name: operation,
+                        started: Instant::now(),
+                        readers: 1,
+                        preservation: None,
+                    },
+                );
+            }
+        }
+        Some(self.guard(task_id))
+    }
+
+    fn guard(&self, task_id: &str) -> WorktreeOpGuard {
+        WorktreeOpGuard {
             set: Arc::clone(&self.ops),
             task_id: task_id.to_string(),
-        })
+        }
     }
 
     /// Claim the slot under `operation` by `deadline`, or return the busy reason at the deadline.
@@ -73,7 +100,28 @@ impl CheckoutSlots {
         deadline: Instant,
         operation: &'static str,
     ) -> Result<WorktreeOpGuard, String> {
-        if let Some(guard) = self.claim(task_id, operation) {
+        self.wait_with(task_id, deadline, || self.claim(task_id, operation))
+            .await
+    }
+
+    /// As [`Self::wait`], for a reader, which shares the checkout with other readers.
+    pub async fn wait_to_read(
+        &self,
+        task_id: &str,
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<WorktreeOpGuard, String> {
+        self.wait_with(task_id, deadline, || self.claim_read(task_id, operation))
+            .await
+    }
+
+    async fn wait_with(
+        &self,
+        task_id: &str,
+        deadline: Instant,
+        claim: impl Fn() -> Option<WorktreeOpGuard>,
+    ) -> Result<WorktreeOpGuard, String> {
+        if let Some(guard) = claim() {
             return Ok(guard);
         }
         loop {
@@ -83,7 +131,7 @@ impl CheckoutSlots {
             }
             tokio::time::sleep(remaining.min(Duration::from_millis(25))).await;
             if Instant::now() < deadline {
-                if let Some(guard) = self.claim(task_id, operation) {
+                if let Some(guard) = claim() {
                     return Ok(guard);
                 }
             }
@@ -271,6 +319,24 @@ mod tests {
         drop(first);
         assert!(!slots.in_flight("bg_one"));
         assert!(shared.claim("bg_one", "prompt revival").is_some());
+    }
+
+    #[tokio::test]
+    async fn readers_share_a_checkout_and_keep_a_change_out_until_the_last_one() {
+        let slots = CheckoutSlots::new();
+        let read = || slots.wait_to_read("bg_read", Instant::now(), "delivery read");
+        let first = read().await.expect("a free checkout can be read");
+        let second = read()
+            .await
+            .expect("a second read doesn't wait for the first");
+        assert!(slots.claim("bg_read", "worktree removal").is_none());
+        drop(first);
+        assert!(slots.claim("bg_read", "worktree removal").is_none());
+        drop(second);
+        let removal = slots.claim("bg_read", "worktree removal");
+        assert!(removal.is_some());
+        let refused = read().await.err().expect("a removal keeps readers out");
+        assert!(refused.contains("worktree removal"), "{refused}");
     }
 
     #[test]
