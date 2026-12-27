@@ -54,9 +54,8 @@ Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size 
 - A job that compiles Rust: `runon: "linux,6c,12gb"` with `timeout: 7200000`, and `CARGO_BUILD_JOBS=4` before the cargo command. That is enough for the tests of every crate, `prefrontal-core-module` and `prefrontal-runtime-tests` included; more than four compilers side by side run out of memory. Don't ask for more memory: such a job waits 20 to 40 minutes for a free place. Filter to the tests you need, and put all of them into one job.
 - `prefrontal-core-module` needs `--features prefrontal-core-module/fault-seams,prefrontal-core-module/test-support` for its tests; without them the build stops with a `compile_error`.
 - Scripts and TypeScript: `runon: "linux,4c,8gb"`.
-- `cargo check` and `cargo clippy` don't generate code. Checking the whole `ck-prefrontal` binary peaks at about 3.6 GiB, and clippy on `prefrontal-core-module` with `--all-targets` at about 6.2 GiB, so use `runon: "linux,4c"` with no memory size.
+- `cargo check` and `cargo clippy` get the same size and the same `CARGO_BUILD_JOBS=4`: the check of the whole workspace with `--all-targets` passes 9 GB.
 - If a job is stopped for memory, rerun it with the size the error names.
-- For a `prefrontal-core-module` job, pass a tool timeout of at least two hours. A cold build of the module's test programs takes about 30 minutes on 6 vCPUs, and the default deadline stops it before a test runs.
 - Small jobs that don't compile those crates, such as Python or TypeScript checks, can stay at 2c.
 - **Leave a queued job queued, however long it takes, and don't ask about the wait.** Cancelling it loses its place, so cancel only a job whose code no longer matches what you'll deliver, and queue the final code instead. Meanwhile commit what is ready and write your report. If the servers refuse the job after its queue time, queue the same job once more. If that is refused too, deliver, and name the tests and samples that didn't run: the head runs them on the merged branch. Don't fall back to a local build.
 
