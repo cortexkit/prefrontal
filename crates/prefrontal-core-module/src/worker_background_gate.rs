@@ -455,7 +455,7 @@ impl ManagerRuntime {
                     .map(|task| format!("- {}: {}", task.task_id, task.title))
                     .collect::<Vec<_>>()
                     .join("\n");
-                let text = format!("Your final report wasn't accepted: these background commands you started are still running.\n{tasks}\nWait for each one to finish (bash_watch) or stop it (bash_kill), then submit your report again.");
+                let text = format!("Your final report wasn't accepted: these background commands you started are still running.\n{tasks}\nTo wait for them, end your turn: each result reaches you as a message. Stop one you no longer need (bash_kill). Submit your report again when none is left.");
                 ContractCheck::Failed {
                     kind: FAILURE_KIND,
                     nudge_text: text.clone(),

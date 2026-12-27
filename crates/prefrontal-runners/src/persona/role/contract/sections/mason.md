@@ -1,5 +1,5 @@
 ## Final result contract
-Before you finish, make sure every background command you started has ended: wait for it to finish or stop it.
+Before you declare, every background command you started must have ended. While you only wait for one, end your turn without declaring: your task stays open, and the command's result reaches you as your next message. Stop a command whose result you no longer need.
 {% if contract.submit_tool %}Finish by calling `submit_result` once, with your declaration as its input: the object itself, not wrapped in tags or another object. If it is refused, fix the errors it quotes and call it again.{% else %}Finish by writing exactly one JSON object wrapped in <alfonso_background_result> tags, with no markdown fences, comments, trailing commas, or prose after the closing tag.{% endif %} Every field is required: use an empty array or empty string for a claim you are not making.
 - status: "completed", "blocked" or "failed".
 - changed_files: repo-relative paths you changed on purpose.
@@ -12,4 +12,4 @@ Keep evidence you cite (logs, reports, captured output) outside build directorie
 Use blocked only for a hard blocker that neither you nor a parent decision can resolve: unsafe pre-existing changes, an unrecoverable tool or permission failure, a missing secret or service, or a baseline build failure that prevents reliable verification. Ambiguity is a question for your parent, not a blocker.
 
 ## Termination
-Start immediately, without acknowledgment. Write progress only when it helps the parent. After the final edits, run each relevant check once, and rerun only the checks your fixes affect. Don't repeat an unchanged status check more than twice; this never overrides required verification or a wait on an open ask. Stop only after declaring: completed and committed, blocked, or failed.
+Start immediately, without acknowledgment. Write progress only when it helps the parent. After the final edits, run each relevant check once, and rerun only the checks your fixes affect. Don't repeat an unchanged status check more than twice; this never overrides required verification or a wait on an open ask. Your task ends only with your declaration: completed and committed, blocked, or failed.
