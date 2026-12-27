@@ -33,7 +33,7 @@ fn assert_cancelled_run(frames: &Mutex<Vec<Value>>) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn silent_sidekick_reroutes_once_after_ten_minutes() {
+async fn silent_sidekick_reroutes_once_after_four_minutes() {
     let captured = crate::log_capture::LogCapture::default();
     let _subscriber = tracing::subscriber::set_default(captured.clone());
     let routing = routing(true);
@@ -41,7 +41,7 @@ async fn silent_sidekick_reroutes_once_after_ten_minutes() {
     let backend = TurnRetryBackend::new(probe.session);
     let mut turn = Box::pin(run_probe_turn(&backend, &probe.shared));
 
-    assert!(tokio::time::timeout(Duration::from_secs(599), &mut turn)
+    assert!(tokio::time::timeout(Duration::from_secs(239), &mut turn)
         .await
         .is_err());
     assert!(!probe
