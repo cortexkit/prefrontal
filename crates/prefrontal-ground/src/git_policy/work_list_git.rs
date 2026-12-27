@@ -281,15 +281,18 @@ fn probe_at_key(worktree: &TaskWorktree, key: &Key) -> Option<ProbedDeliveryFact
             against_launch_base: false,
         });
     }
+    // The caller drops the answer if the time ran out in here. Any other failure leaves what
+    // the first comparison said.
     let second = worktree_delivery_facts_at_tips(
         worktree,
         &key.launch_base_ref,
         &key.tip,
         &key.launch_base_tip,
-    )?;
+    );
+    let against_launch_base = second.is_some();
     Some(ProbedDeliveryFacts {
-        facts: second,
-        against_launch_base: true,
+        facts: second.unwrap_or(first),
+        against_launch_base,
     })
 }
 
