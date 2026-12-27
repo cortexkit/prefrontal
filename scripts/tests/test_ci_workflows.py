@@ -386,7 +386,7 @@ class CIWorkflows(unittest.TestCase):
         self.assertNotRegex(ci, r"(?m)^\s+- uses: \./")
 
     def test_external_actions_are_immutable(self):
-        for path in (CI, CI.with_name("macos.yml"), CI.with_name("release.yml")):
+        for path in (CI, CI.with_name("macos.yml"), CI.with_name("windows.yml"), CI.with_name("release.yml")):
             uses = re.findall(r"^\s+(?:- )?uses: (\S+)", path.read_text(), re.MULTILINE)
             self.assertTrue(uses)
             for action in uses:
@@ -535,6 +535,23 @@ class MacWorkflow(unittest.TestCase):
         cache = step_using(jobs(CI.with_name("macos.yml").read_text())["rust-macos"], "Swatinem/rust-cache@")
         self.assertNotIn("cache-workspace-crates: true", cache)
         self.assertIn("save-if: ${{ github.ref == 'refs/heads/main' }}", cache)
+
+
+class WindowsWorkflow(unittest.TestCase):
+    def test_every_pushed_version_is_tested_on_both_processors(self):
+        workflow = CI.with_name("windows.yml").read_text()
+        self.assertIn("branches: [main, 'next/**', ", workflow)
+        job = jobs(workflow)["rust-windows"]
+        lower = ("-p prefrontal-ground -p prefrontal-core -p prefrontal-core-store "
+                 "-p prefrontal-process -p cortexkit-cow -p prefrontal-build-slot")
+        lanes = re.findall(r"runner: (\S+)\n\s+packages: (.+)", job)
+        self.assertCountEqual(lanes, [
+            ("windows-2025", lower), ("windows-11-arm", lower),
+            ("windows-2025", "-p prefrontal-base -p prefrontal-runners -p prefrontal-campaign"),
+        ])
+        run = next(step for step in steps(job) if "cargo nextest run" in step)
+        self.assertIn("public-tests.py filter", run)
+        self.assertIn('--no-fail-fast ${{ matrix.packages }} -E "$filter"', run)
 
 
 class ReleaseWorkflow(unittest.TestCase):
