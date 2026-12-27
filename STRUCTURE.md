@@ -28,12 +28,12 @@ tests/{bus,docker,grants}/   bus tests, CI tool versions, bus grants
 
 ## Entry points
 
-- `crates/prefrontal-core-module/src/main.rs` registers the wire ops. `ManagerRuntime` in `manager_runtime.rs` holds the store and core's outbound connections, and dispatches the manager ops. Both are large; search them.
+- `crates/prefrontal-core-module/src/main.rs` registers the wire ops. `ManagerRuntime` in `manager_runtime.rs` holds the store and core's outbound connections. Both are large; search them.
 - `prefrontal-core-module` re-exports the lower crates' modules, so `crate::<module>` paths read the same everywhere. The work and campaign services reach the runtime only through their ports (`task_lifecycle/ports.rs`, `campaign/ports.rs`).
 
 ## Where to add new code
 
-- **Wire op:** a variant of `Op` in `operations.rs` and its row in `operations/<area>.rs`: name, kind, title, who may call it, how far it passes the common checks. The compiler then asks for its arm in `management_request/serve.rs`, or in `management_request/manager.rs` for one of the manager's. The manifest is made from the rows. An op the apps call also gets real-handler samples in `test-vectors/`.
+- **Wire op:** a variant of `Op` in `operations.rs` with a row in `operations/<area>.rs`. The compiler asks for its arm in `management_request/serve.rs` or `manager.rs`; the manifest is made from the rows. An op the apps call also gets real-handler samples in `test-vectors/`.
 - **Head tool:** in Rust, listed in `runner_head_tools.rs`.
 - **Prompt text:** heads use personas installed from the catalog. Worker roles are in `crates/prefrontal-core-module/role_base` with a row in `crates/prefrontal-runners/src/persona/role/inventory/rows`, and code-owned worker contract sections are in `contract/sections` beside `inventory`.
 - **Migration:** the next free number in `crates/prefrontal-core-store/migrations`, tested with a representative fixture database first.
