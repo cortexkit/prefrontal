@@ -62,6 +62,15 @@
           "last_activity_at_ms": 1800000100012,
           "last_turn_failed": {
             "at_ms": 1800000100012,
+            "causes": [
+              {
+                "code": "turn_failed",
+                "group": "other",
+                "values": {
+                  "in_a_row": 2
+                }
+              }
+            ],
             "code": "request_invalid",
             "in_a_row": 2,
             "message": "400: {\"error\":{\"message\":\"The request is invalid.\"}}"

@@ -96,7 +96,10 @@ impl LockRecovery {
         }
     }
 
-    pub fn augment_health(&self, report: &mut subc_client_rs::HealthReport) {
+    pub fn augment_health(
+        &self,
+        report: &mut subc_client_rs::HealthReport,
+    ) -> Option<prefrontal_core::causes::Cause> {
         if let Some(error) = self.failure() {
             report.status = subc_client_rs::HealthStatus::Failing;
             report.summary = Some(LOCK_FAILURE_SUMMARY.into());
@@ -106,7 +109,9 @@ impl LockRecovery {
                 "code": "lock_poisoned", "family": FAMILY, "lock": error.lock.as_str(),
                 "reason": error.to_string(), "recovery": "new_core_process",
             });
+            return Some(prefrontal_core::causes::health::internal_fault());
         }
+        None
     }
 }
 
@@ -264,7 +269,10 @@ mod tests {
         assert_eq!(*recovery.lock(&healthy, LockName::Candidacy).unwrap(), 7);
         assert_eq!(recovery.failure(), Some(&first));
         let mut report = subc_client_rs::HealthReport::ok();
-        recovery.augment_health(&mut report);
+        assert_eq!(
+            recovery.augment_health(&mut report).unwrap().code,
+            "internal_fault"
+        );
         assert_eq!(report.status, subc_client_rs::HealthStatus::Failing);
         assert!(report.detail.unwrap().contains("candidacy"));
         assert_eq!(report.summary.as_deref(), Some(LOCK_FAILURE_SUMMARY));
@@ -288,7 +296,9 @@ mod tests {
         assert_eq!(recovery.failure(), Some(&first));
         assert_eq!(recovery.shutdown_requested().await, first);
         let mut fresh_report = subc_client_rs::HealthReport::ok();
-        LockRecovery::default().augment_health(&mut fresh_report);
+        assert!(LockRecovery::default()
+            .augment_health(&mut fresh_report)
+            .is_none());
         assert_eq!(fresh_report.status, subc_client_rs::HealthStatus::Ok);
     }
 

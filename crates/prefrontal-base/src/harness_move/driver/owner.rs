@@ -2,6 +2,7 @@ use super::{
     super::ports::{CallFailure, CallResult, Refused, AFT_MODULE},
     *,
 };
+use prefrontal_core::causes::{switch, Cause};
 use serde_json::json;
 
 const WARN_INTERVAL: Duration = Duration::from_secs(60);
@@ -30,6 +31,25 @@ fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String 
             format!("{happened}, so nothing moved. {GOES_ON}")
         }
         Path::Abort | Path::Postpoint => format!("{happened}, so the move couldn't finish."),
+    }
+}
+
+pub(super) fn stop_cause(stopped: &SwitchStopped) -> Cause {
+    let Some(module) = stopped
+        .detail
+        .as_ref()
+        .and_then(|d| d["module"].as_str())
+        .filter(|id| !id.is_empty())
+    else {
+        return switch::switch_stopped();
+    };
+    match stopped.code {
+        SwitchStopCode::OwnerUnreachable => switch::switch_part_silent(module),
+        SwitchStopCode::OwnerReplyUnreadable => switch::switch_part_not_understood(module),
+        SwitchStopCode::OwnerRefused
+        | SwitchStopCode::MoveFailed
+        | SwitchStopCode::ViewRejected => switch::switch_part_refused(module),
+        _ => switch::switch_stopped(),
     }
 }
 

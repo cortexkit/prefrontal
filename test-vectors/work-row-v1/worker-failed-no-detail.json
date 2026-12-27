@@ -1,6 +1,12 @@
 {
   "reply": {
     "result": {
+      "causes": [
+        {
+          "code": "task_ended_without_result",
+          "group": "other"
+        }
+      ],
       "endedAtMs": 450,
       "executions": [
         {

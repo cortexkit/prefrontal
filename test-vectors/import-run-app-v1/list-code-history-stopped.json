@@ -78,6 +78,12 @@
                 }
               ],
               "stopped": {
+                "causes": [
+                  {
+                    "code": "import_undo_history_stopped",
+                    "group": "wait"
+                  }
+                ],
                 "code": "invalid_params",
                 "detail": null,
                 "message": "The import stopped while copying this chat's undo history. The Fonso stays, and Try again continues from this step without creating another Fonso.",

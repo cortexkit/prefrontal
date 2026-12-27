@@ -969,6 +969,10 @@ fn record(row: &HarnessSwitch) -> Value {
         if let Some(detail) = &stopped.detail {
             record["stopped"]["detail"] = detail.clone();
         }
+        prefrontal_base::cause_answer::add_to(
+            &mut record["stopped"],
+            [prefrontal_base::harness_move::stopped_cause(stopped)],
+        );
     }
     record
 }

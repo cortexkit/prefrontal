@@ -42,7 +42,8 @@ async fn health_check_adds_only_reconnect_cause_until_both_ready_facts_hold() {
                 detail: detail.map(str::to_owned),
                 metrics: metrics.clone(),
                 summary: summary.clone(),
-            },
+            }
+            .into(),
         ));
         // Keep the independent cached condition constant across the gap.
         handler
@@ -92,8 +93,10 @@ async fn health_check_adds_only_reconnect_cause_until_both_ready_facts_hold() {
             );
             assert_eq!(report.metrics, metrics);
             if status == HealthStatus::Ok {
-                assert!(report.summary.as_ref().is_some_and(|s| !s.is_empty()));
-                assert_ne!(report.summary, summary);
+                assert_eq!(
+                    report.summary.as_deref(),
+                    Some("Reconnecting after an update of the CortexKit service.")
+                );
             } else {
                 assert_eq!(report.summary, summary);
             }
@@ -119,14 +122,16 @@ async fn real_refresher_stall_and_gap_deadline_still_surface() {
     let lifecycle = Lifecycle::default();
     let start = Instant::now();
     // Use the controlled clock to sample the age of the same cached report.
-    let report = || {
+    let assessment = || {
         let elapsed_ms = start.elapsed().as_millis() as i64;
         lifecycle.augment_health(health::cached_report(
-            Some((0, HealthReport::ok())),
+            Some((0, HealthReport::ok().into())),
             elapsed_ms,
         ))
     };
+    let report = || assessment().report;
     assert_eq!(report().status, HealthStatus::Ok);
+    assert!(assessment().causes.for_answer().is_none());
     assert_eq!(
         report().detail,
         None,
@@ -143,16 +148,36 @@ async fn real_refresher_stall_and_gap_deadline_still_surface() {
         Some(health::RECONNECTING_DETAIL)
     );
     assert!(futures_util::poll!(&mut exit).is_pending());
-    let reconnect_summary = report().summary.expect("reconnect summary");
+    assert_eq!(
+        report().summary.as_deref(),
+        Some("Reconnecting after an update of the CortexKit service.")
+    );
+    assert_eq!(
+        assessment().causes.for_answer().unwrap().first().code,
+        "service_reconnecting"
+    );
     advance(Duration::from_millis(1)).await;
     assert_eq!(report().status, HealthStatus::Degraded);
-    assert_ne!(report().summary.expect("stale summary"), reconnect_summary);
+    assert_eq!(
+        report().summary.as_deref(),
+        Some("Its health report has stopped updating.")
+    );
     assert_eq!(
         report().detail.unwrap(),
         format!(
             "health refresher stalled: last report computed 20s ago; {}",
             health::RECONNECTING_DETAIL
         ),
+    );
+    assert_eq!(
+        assessment()
+            .causes
+            .for_answer()
+            .unwrap()
+            .into_iter()
+            .map(|cause| cause.code)
+            .collect::<Vec<_>>(),
+        ["health_outdated", "service_reconnecting"]
     );
 
     advance(Duration::from_millis(9_999)).await;

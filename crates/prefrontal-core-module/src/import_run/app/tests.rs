@@ -1019,6 +1019,51 @@ async fn capture_runs(samples: &mut Samples) {
 }
 
 #[tokio::test]
+async fn causes_baseline_blocked_import() {
+    let f = Fixture::new();
+    let id = text(&f.start(f.params()).await.unwrap(), "importId");
+    let run = f.store.import_run(&id).unwrap().unwrap();
+    let row = run.rows.iter().find(|r| r.role.is_some()).unwrap();
+    let missing: super::view::MissingPersona = Arc::new(|_| false);
+    let view = super::view::row_view(&run.projects, &row.into(), true, &missing);
+    assert_eq!(
+        view["blocked"],
+        json!({
+            "code": "import_head_stopped",
+            "message": "This chat waits for the project's Fonso. Try again on that chat first; this one continues when the Fonso exists.",
+            "causes": [{"code":"import_waits_for_main_fonso", "group":"wait"}]
+        })
+    );
+
+    let mut row = prefrontal_core_store::import_run::ImportRowSnapshot::from(row);
+    row.state = ImportRowState::Failed;
+    row.step = ImportStep::History;
+    row.agent_id = Some("imported-agent".into());
+    let detail = json!({"summary":2003, "causes":[
+        {"code":"not valid","group":"other"},
+        {"code":"copy_needs_refresh","group":"wait"},
+    ]});
+    row.failure = Some(prefrontal_core_store::import_run::ImportFailure {
+        code: "list_mismatch".into(),
+        message: "Previous diagnostic".into(),
+        detail: detail.clone(),
+        retryable: true,
+        retry_keeps_attempt: true,
+        failed_call: Some(OwnerCall::History.as_str().into()),
+    });
+    let view = super::view::row_view(&run.projects, &row, false, &missing);
+    assert_eq!(
+        view["stopped"],
+        json!({
+            "code":"list_mismatch", "retryable":true, "detail":detail,
+            "message":"The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso. If it stops here once more, try again after the next update of CortexKit.",
+            "causes":[{"code":"import_summaries_stopped", "group":"wait"},
+                      {"code":"copy_needs_refresh", "group":"wait", "module":"magic-context"}]
+        })
+    );
+}
+
+#[tokio::test]
 async fn role_shape_reader_import_preserves_detail_on_stopped_rows() {
     use crate::agent_create_reader_tests::role_shape_refusals;
 
@@ -1042,11 +1087,13 @@ async fn role_shape_reader_import_preserves_detail_on_stopped_rows() {
         assert!(row["agentId"].is_null());
         let mut detail = expected["detail"].clone();
         detail["owner_message"] = expected["message"].clone();
-        assert_eq!(row["stopped"]["code"], "invalid_role_shape");
-        assert_eq!(row["stopped"]["detail"], detail);
         assert_eq!(
-            row["stopped"]["message"],
-            "This chat's import stopped (invalid_role_shape)."
+            row["stopped"],
+            json!({
+                "code":"invalid_role_shape", "detail":detail, "retryable":true,
+                "message":"This chat's import stopped (invalid_role_shape).",
+                "causes":[{"code":"import_stopped", "group":"other"}]
+            })
         );
     }
 }

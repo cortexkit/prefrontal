@@ -57,7 +57,8 @@ async fn fleet_status_watch_sets_and_clears_the_last_turn_failure() {
         Some(("model_error", "Fixture error")),
     );
     let set = rig.next(phone, corr).await.notice();
-    let failure = json!({"at_ms":PLACEHOLDER_TIME, "code":"model_error", "message":"Fixture error", "in_a_row":1});
+    let failure = json!({"at_ms":PLACEHOLDER_TIME, "code":"model_error", "message":"Fixture error", "in_a_row":1,
+        "causes":[{"code":"turn_failed", "group":"other", "values":{"in_a_row":1}}]});
     assert_eq!(set["kind"], "changes");
     assert_eq!(
         set["agents"],

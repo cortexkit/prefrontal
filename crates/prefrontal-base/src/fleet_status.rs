@@ -16,8 +16,11 @@
 //! group reads but does not declare); it is logged, recorded for
 //! self-diagnosis and replaced with the fresh value.
 
+use prefrontal_core::causes::turn::turn_failed;
 use prefrontal_core::held_memory::HeldBytes;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use prefrontal_core_store::FleetLastTurnFailure;
+use prefrontal_ground::cause_answer;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock, Weak};
@@ -36,6 +39,14 @@ use tokio::time::Instant;
 use crate::session_activity::SessionActivityTracker;
 
 pub const OP_FLEET_STATUS: &str = "fleet.status";
+
+pub fn last_turn_failure_view(failure: &FleetLastTurnFailure) -> Value {
+    let mut value = json!(failure);
+    if let Ok(count) = u64::try_from(failure.in_a_row) {
+        cause_answer::add_to(&mut value, [turn_failed(count)]);
+    }
+    value
+}
 
 /// The writer re-reads at most once per this interval, so a burst of commits
 /// costs one pass.
@@ -974,7 +985,9 @@ impl FleetView {
                     entry.plan = json!(plans.get(&entry.agent.agent_id));
                 }
                 if let Some(last_turn_failures) = &last_turn_failures {
-                    entry.last_turn_failed = json!(last_turn_failures.get(&entry.agent.agent_id));
+                    entry.last_turn_failed = last_turn_failures
+                        .get(&entry.agent.agent_id)
+                        .map_or(Value::Null, last_turn_failure_view);
                 }
                 next.insert(entry.agent.agent_id.clone(), entry);
             }

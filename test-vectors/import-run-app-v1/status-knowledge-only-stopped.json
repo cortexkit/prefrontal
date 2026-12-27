@@ -21,6 +21,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_project_memories_stopped",
+                  "group": "other"
+                }
+              ],
               "code": "not_found",
               "detail": {
                 "owner_message": "Folder is not in a registered project."

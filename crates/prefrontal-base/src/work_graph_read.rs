@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 
 use crate::agent_details::{bound_session_ref, session_ref, Session};
 use crate::op_error::ManagerOpError;
-use crate::task_lifecycle::failure_reason::app_failure;
+use crate::task_lifecycle::failure_reason::app_failure_state;
 
 pub const OP: &str = "work.graph";
 
@@ -93,6 +93,8 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub causes: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub replaced: Option<Replaced>,
     /// When the step came into being; orders nodes that never started.
     #[serde(skip)]
@@ -122,6 +124,7 @@ impl Node {
             group: None,
             detail: None,
             failure: None,
+            causes: None,
             replaced: None,
             created_at: 0,
             background_task_id: None,
@@ -848,11 +851,13 @@ fn graph_nodes(
             node.ended_at_ms = run.completed_at.or(run.terminalized_at);
             node.background_task_id = Some(run.background_task_id.clone());
             if state == State::Failed {
-                node.failure = Some(app_failure(
+                let (failure, causes) = app_failure_state(
                     run.terminal_reason.as_deref(),
                     run.last_error.as_deref(),
                     run.policy_refusal_json.as_deref(),
-                ));
+                );
+                node.failure = Some(failure);
+                node.causes = causes.map(|causes| json!(causes));
             }
             if state == State::Paused {
                 node.paused_at_ms = run.paused_at;

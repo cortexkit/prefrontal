@@ -50,6 +50,12 @@
           }
         ],
         "stopped": {
+          "causes": [
+            {
+              "code": "switch_check_stalled",
+              "group": "wait"
+            }
+          ],
           "code": "check_failed",
           "detail": {
             "reason": "no_progress"

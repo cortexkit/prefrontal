@@ -1,6 +1,7 @@
+use prefrontal_core::causes::{import, Cause};
 use prefrontal_core_store::import_run::{
-    ImportAdvance, ImportFailure, ImportRefusal, ImportRowState, ImportRun, ImportRunState,
-    ImportStep, WAITED_CHAT_TAKEN_OVER,
+    ImportAdvance, ImportFailure, ImportRefusal, ImportRowSnapshot, ImportRowState, ImportRun,
+    ImportRunState, ImportStep, WAITED_CHAT_TAKEN_OVER,
 };
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde_json::json;
@@ -116,44 +117,67 @@ const RETRY_PERSONA_NOT_READY_MESSAGE: &str = "This Fonso's persona isn't instal
 const OLD_FOLDER_MESSAGE: &str = "This chat can't start in its new folder yet, because the program it runs in still looks for the old one. The Fonso and the chat stay as they are. After an update of CortexKit, use Try again.";
 
 /// Only an unanswered request can be the internet connection's fault.
-fn persona_install_message(reason: Option<&str>) -> &'static str {
+fn persona_install_message(reason: Option<&str>) -> Explanation {
     match reason {
-        None | Some(PREPARE_PENDING) => RETRY_PERSONA_INSTALL_MESSAGE,
-        Some("publisher_trust_required" | "publisher_not_trusted") => UNCONFIRMED_PUBLISHER_MESSAGE,
-        Some("hire_catalog_pick_required" | "pick_invalid" | "review_too_large") => {
-            PERSONA_CHOICES_MESSAGE
-        }
-        Some(_) => REFUSED_PERSONA_INSTALL_MESSAGE,
+        None | Some(PREPARE_PENDING) => (
+            RETRY_PERSONA_INSTALL_MESSAGE,
+            import::import_persona_not_installed,
+        ),
+        Some("publisher_trust_required" | "publisher_not_trusted") => (
+            UNCONFIRMED_PUBLISHER_MESSAGE,
+            import::import_publisher_unconfirmed,
+        ),
+        Some("hire_catalog_pick_required" | "pick_invalid" | "review_too_large") => (
+            PERSONA_CHOICES_MESSAGE,
+            import::import_persona_needs_choices,
+        ),
+        Some(_) => (
+            REFUSED_PERSONA_INSTALL_MESSAGE,
+            import::import_persona_refused,
+        ),
     }
 }
 
-fn retry_message(call: Option<&str>, code: &str, detail: &Value) -> Option<&'static str> {
+type Explanation = (&'static str, fn() -> Cause);
+
+fn retry_message(call: Option<&str>, code: &str, detail: &Value) -> Option<Explanation> {
     match call {
         _ if code == super::identity::PERSONA_INSTALL_FAILED => {
             Some(persona_install_message(detail["reason"].as_str()))
         }
-        _ if code == "persona_not_ready" => Some(RETRY_PERSONA_NOT_READY_MESSAGE),
+        _ if code == "persona_not_ready" => Some((
+            RETRY_PERSONA_NOT_READY_MESSAGE,
+            import::import_persona_missing,
+        )),
         // A chat that is being imported isn't on the move. The harness says this at the
         // first start when the project has another folder than the chat had.
         Some(call) if call == OwnerCall::HostStart.as_str() && code == "session_moving" => {
-            Some(OLD_FOLDER_MESSAGE)
+            Some((OLD_FOLDER_MESSAGE, import::import_old_folder))
         }
-        Some(call) if call == OwnerCall::CodeHistory.as_str() => Some(RETRY_CODE_HISTORY_MESSAGE),
+        Some(call) if call == OwnerCall::CodeHistory.as_str() => Some((
+            RETRY_CODE_HISTORY_MESSAGE,
+            import::import_undo_history_stopped,
+        )),
         Some(call) if call == OwnerCall::History.as_str() && code != "store_unavailable" => {
-            Some(RETRY_HISTORY_MESSAGE)
+            Some((RETRY_HISTORY_MESSAGE, import::import_summaries_stopped))
         }
         _ => None,
     }
 }
 
 /// The refusals of a preparation whose own message is a finished sentence for the person.
+fn owner_cause(code: &str) -> Option<fn() -> Cause> {
+    Some(match code {
+        "conversion_failed" | "conversion_timed_out" => import::import_chat_unreadable,
+        "not_enough_space" => import::import_not_enough_space,
+        "harness_not_installed" => import::import_program_missing,
+        _ => return None,
+    })
+}
+
 fn owner_sentence<'a>(code: &str, detail: &'a Value) -> Option<&'a str> {
-    matches!(
-        code,
-        "conversion_failed" | "conversion_timed_out" | "not_enough_space" | "harness_not_installed"
-    )
-    .then(|| detail["owner_message"].as_str())
-    .flatten()
+    owner_cause(code)?;
+    detail["owner_message"].as_str()
 }
 
 /// Project the retry policy for an app reading a stopped row from any version.
@@ -165,6 +189,7 @@ pub fn failure_view(stopped: &ImportFailure) -> (&str, bool) {
             &stopped.code,
             &stopped.detail,
         )
+        .map(|(message, _)| message)
         .unwrap_or(&stopped.message)
     } else if stopped.message.contains(NEVER_AGAIN) {
         RETIRE_FIRST_MESSAGE
@@ -172,6 +197,34 @@ pub fn failure_view(stopped: &ImportFailure) -> (&str, bool) {
         &stopped.message
     };
     (message, retryable)
+}
+
+/// Explain the stored stop without interpreting any stored sentence.
+pub fn failure_cause(row: &ImportRowSnapshot, stopped: &ImportFailure) -> Cause {
+    let before_create =
+        row.agent_id.is_none() && matches!(row.step, ImportStep::Check | ImportStep::Prepare);
+    let code = stopped.code.as_str();
+    let retryable = retry_disposition(stopped) != Disposition::Final;
+    if row.role.is_none() {
+        import::import_project_memories_stopped()
+    } else if before_create && stopped.detail["code"] == "unproven_version" {
+        import::import_chat_too_new()
+    } else if before_create {
+        owner_cause(code).unwrap_or(import::import_stopped_early)()
+    } else if code == "prepare_mismatch" {
+        import::import_copy_changed()
+    } else if code == super::identity::SUPERVISOR_GONE {
+        import::import_main_fonso_gone()
+    } else if let Some((_, cause)) = retryable
+        .then(|| retry_message(stopped.failed_call.as_deref(), code, &stopped.detail))
+        .flatten()
+    {
+        cause()
+    } else if !retryable && row.agent_id.is_some() {
+        import::import_stopped_for_good()
+    } else {
+        import::import_stopped()
+    }
 }
 
 pub(super) fn failure(
@@ -209,7 +262,9 @@ pub(super) fn failure(
             .to_owned()
     } else if code == super::identity::SUPERVISOR_GONE {
         "This chat was going to join as a hire under the project's Fonso, but that Fonso was retired before the hire was created. Nothing was created for this chat. Import it again to place it under the project's current Fonso.".to_owned()
-    } else if let Some(message) = retry_message(call_name, &code, &detail).filter(|_| retryable) {
+    } else if let Some((message, _)) =
+        retry_message(call_name, &code, &detail).filter(|_| retryable)
+    {
         message.into()
     } else if disposition == Disposition::Final && row.agent_id.is_some() {
         RETIRE_FIRST_MESSAGE.to_owned()

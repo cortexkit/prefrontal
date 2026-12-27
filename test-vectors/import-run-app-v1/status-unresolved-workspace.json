@@ -77,6 +77,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_stopped",
+                  "group": "other"
+                }
+              ],
               "code": "unresolved_workspace",
               "detail": {
                 "owner_message": "project has no resolved workspace"

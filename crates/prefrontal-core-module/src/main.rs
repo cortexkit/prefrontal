@@ -1648,7 +1648,7 @@ fn open_store_read_only(descriptor: &StorageDescriptor) -> Result<SharedStore, M
 
 mod live_upgrade;
 mod module_health;
-use module_health::{augment_foreign_key_scan_health, augment_spawn_route, breaker_health_report};
+use module_health::HealthCache;
 
 #[derive(Clone)]
 struct CoreHandler {
@@ -1694,22 +1694,6 @@ struct CoreHandlerInner {
     phone_watches: Arc<phone_watch::WatchRegistry>,
     tool_call_order: tool_call_order::Ordering,
 }
-
-/// Health answers come from this cache, refreshed once a second by a
-/// dedicated OS thread. Computing the report takes several in-memory locks
-/// that request handlers also hold, and the serve helper's contract forbids
-/// blocking on the health path: when a slow handler held one of those locks,
-/// health.check missed its 5 s deadline and the supervisor restarted a module
-/// that was alive but busy, which made the load worse. A cache that stops
-/// refreshing is itself reported as degraded, so a wedged refresher is visible
-/// without the probe ever waiting on it.
-#[derive(Default)]
-struct HealthCache {
-    latest: std::sync::Mutex<Option<(i64, subc_client_rs::HealthReport)>>,
-    refresher_started: std::sync::atomic::AtomicBool,
-}
-
-const HEALTH_CACHE_REFRESH_MS: u64 = 1_000;
 
 struct CoreState {
     tool_control: session_tool_control::Controls,
@@ -2224,59 +2208,6 @@ impl CoreHandler {
         }
     }
 
-    /// Compute the full report; this may wait on in-memory locks, so it runs
-    /// only on the refresher thread, never on the health.check path.
-    fn compute_health(state: &CoreState) -> subc_client_rs::HealthReport {
-        let mut report = match state.breaker.as_ref() {
-            Some(evidence) => breaker_health_report(evidence),
-            None => state.manager.domain_health(),
-        };
-        prefrontal_core_module::bus::health::augment(
-            &mut report,
-            &state.bus_health,
-            now_ms() as i64,
-        );
-        augment_spawn_route(&mut report);
-        augment_foreign_key_scan_health(&mut report, &state.store);
-        report
-    }
-
-    fn start_health_refresher(&self, state: Arc<CoreState>) {
-        use std::sync::atomic::Ordering;
-        if self
-            .inner
-            .health_cache
-            .refresher_started
-            .swap(true, Ordering::SeqCst)
-        {
-            return;
-        }
-        let inner = Arc::downgrade(&self.inner);
-        let runtime_lag = self.inner.runtime_lag.clone();
-        let spawned = std::thread::Builder::new()
-            .name("core-health".into())
-            .spawn(move || loop {
-                let Some(inner) = inner.upgrade() else { return };
-                let mut report = Self::compute_health(&state);
-                let metrics = report.metrics.get_or_insert_with(|| serde_json::json!({}));
-                metrics["runtimeSchedulingLagMax5mMs"] =
-                    serde_json::json!(runtime_lag.max_lag_5m_ms());
-                inner.dispatch_markers.augment_health(&mut report);
-                if let Ok(mut latest) = inner.health_cache.latest.lock() {
-                    *latest = Some((now_ms() as i64, report));
-                }
-                drop(inner);
-                std::thread::sleep(std::time::Duration::from_millis(HEALTH_CACHE_REFRESH_MS));
-            });
-        if let Err(error) = spawned {
-            eprintln!("[{PREFRONTAL_MODULE_ID}] health refresher thread unavailable: {error}");
-            self.inner
-                .health_cache
-                .refresher_started
-                .store(false, Ordering::SeqCst);
-        }
-    }
-
     fn state(&self) -> Option<Arc<CoreState>> {
         self.inner.state.get().cloned()
     }
@@ -2584,35 +2515,11 @@ impl ModuleHandler for CoreHandler {
     /// is the supervisor's crash budget's concern, and the probe already proves the dispatch path
     /// round-trips. That ok doesn't mean prefrontal can serve: `ready` tells the daemon that.
     async fn health(&self) -> subc_client_rs::HealthReport {
-        let Some(state) = self.state() else {
-            let mut report = prefrontal_core_module::health_report::healthy_report();
-            report.metrics = Some(
-                serde_json::json!({"bus": prefrontal_core_module::bus::health::BusHealth::default().detail(now_ms() as i64)}),
-            );
-            if self.inner.waiting_for_store.load(Ordering::Acquire) {
-                // Say that another program holds the store, so this start waits.
-                live_upgrade::health::raise_to_degraded(&mut report, startup::WAITING_FOR_STORE);
-                report.detail = Some(startup::WAITING_FOR_STORE.into());
-            }
-            return report;
-        };
-        if let Some(evidence) = state.breaker.as_ref() {
-            return self
-                .inner
-                .live_upgrade
-                .augment_health(breaker_health_report(evidence));
-        }
-        self.start_health_refresher(Arc::clone(&state));
-        // try_lock: the refresher holds this lock only to swap in a finished
-        // report, but the health path must never wait on anything.
-        let cached = match self.inner.health_cache.latest.try_lock() {
-            Ok(latest) => latest.clone(),
-            Err(_) => None,
-        };
-        let mut report = live_upgrade::health::cached_report(cached, now_ms() as i64);
-        prefrontal_core_module::lock_recovery::process().augment_health(&mut report);
-        augment_foreign_key_scan_health(&mut report, &state.store);
-        self.inner.live_upgrade.augment_health(report)
+        self.current_health().report
+    }
+
+    async fn health_answer(&self) -> subc_client_rs::HealthAnswer {
+        self.current_health().into()
     }
 
     /// Keep requests running even if their consumer closes its route. The client
@@ -5269,7 +5176,12 @@ mod boot_breaker_serving_tests {
             .get("consults")
             .is_some());
 
-        let health = breaker_health_report(evidence);
+        let assessment = module_health::breaker_health_report(evidence);
+        assert_eq!(
+            assessment.causes.for_answer().unwrap().first().code,
+            "starts_failed"
+        );
+        let health = assessment.report;
         assert_eq!(health.status, subc_client_rs::HealthStatus::Degraded);
         assert!(health
             .detail

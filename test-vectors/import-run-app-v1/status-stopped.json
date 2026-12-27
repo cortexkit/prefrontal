@@ -73,6 +73,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_stopped_for_good",
+                  "group": "other"
+                }
+              ],
               "code": "already_imported",
               "detail": {
                 "agentId": "agent_old",

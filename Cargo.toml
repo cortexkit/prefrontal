@@ -117,21 +117,22 @@ debug = 1
 strip = false
 
 [workspace.dependencies]
+cortexkit-causes = "=0.1.2"
 cortexkit-claustrum-client = "=0.25.0"
 # subc wire-contract crates, pinned to crates.io releases. These used to be path
 # deps on the sibling subconscious checkout, so every commit there rewrote this
 # lock mid-build and blocked worker launches on a dirty Cargo.lock; a release pin
 # moves only when we choose. The real-daemon e2e tests still build the ck-subc
 # binary from ../subconscious separately; that build never touches this lock.
-subc-protocol = "=0.40.14"
-subc-transport = "=0.20.3"
-subc-client-rs = "=0.52.28"
-subc-config = "=0.2.18"
-subc-control = "=0.52.21"
-subc-daemon = "=0.73.1"
+subc-protocol = "=0.40.19"
+subc-transport = "=0.20.4"
+subc-client-rs = "=0.52.35"
+subc-config = "=0.2.19"
+subc-control = "=0.52.28"
+subc-daemon = "=0.77.1"
 # The one launch-nonce reader (`subc_os::launch_nonce()`): every module read of
 # the nonce goes through it, so the pipe the daemon hands over is read once.
-subc-os = "=0.1.91"
+subc-os = "=0.1.95"
 # The tool-provider/v1 wire contract and conformance runner from CortexKit's
 # shared commons repository. These releases include the user-commands wire.
 cortexkit-role-tool-provider = "=0.15.45"

@@ -178,8 +178,12 @@ fn plain_reason(reason: &str) -> &str {
 }
 
 /// The health probe reads only memory; the bus task refreshes store counters off-thread.
-pub fn augment(report: &mut subc_client_rs::HealthReport, health: &SharedHealth, now: i64) {
-    augment_at(report, health, now, Instant::now());
+pub fn augment(
+    report: &mut subc_client_rs::HealthReport,
+    health: &SharedHealth,
+    now: i64,
+) -> crate::cause_answer::HealthCauses {
+    augment_at(report, health, now, Instant::now())
 }
 
 fn augment_at(
@@ -187,7 +191,9 @@ fn augment_at(
     health: &SharedHealth,
     now: i64,
     monotonic_now: Instant,
-) {
+) -> crate::cause_answer::HealthCauses {
+    use prefrontal_core::causes::{health as cause, Cause};
+    let mut causes = crate::cause_answer::HealthCauses::default();
     let snapshot = health.lock().expect("bus health poisoned").clone();
     let metrics = report.metrics.get_or_insert_with(|| json!({}));
     metrics["bus"] = snapshot.detail(now);
@@ -216,7 +222,7 @@ fn augment_at(
     .into_iter()
     .filter(|(_, connection)| connection.unreachable_at(monotonic_now))
     .map(|(name, _)| format!("bus_unreachable ({name}): attempts to reach the message bus have failed for 60 s or more"));
-    let delivery_findings = [
+    let delivery_findings: [(Option<String>, &str, fn() -> Cause); 4] = [
         // Say how long shared-room delivery has been unavailable and that posts may still be pending.
         (
             snapshot
@@ -226,43 +232,51 @@ fn augment_at(
                 .filter(|age| *age > Duration::from_millis(ROOM_CONSUMER_GRACE_MS as u64))
                 .map(|age| format!("room_hub: down for {}s", age.as_secs())),
             "Shared rooms can't reach the other computers, so room posts wait until the link is back.",
+            cause::shared_rooms_unreachable,
         ),
         // Say that room updates are not reaching agents.
         (
             snapshot.room_consumer_finding(now),
             "Room messages aren't being delivered right now.",
+            cause::room_messages_stuck,
         ),
         // Say that wake notifications are not reaching agents.
         (
             snapshot.wake_consumer_finding(now),
             "Agent wake-ups aren't being delivered right now.",
+            cause::wakeups_stuck,
         ),
         // Say that outgoing events are waiting too long to be delivered.
         (
             age_finding,
             "Outgoing updates are queued and sending slowly.",
+            cause::updates_waiting,
         ),
     ];
-    for (finding, summary) in unreachable
+    for (finding, summary, explain) in unreachable
         // Say that the module cannot reach the message bus.
         .map(|finding| {
             (
                 finding,
                 "Can't reach the message bus, so other computers and the apps get no updates.",
+                cause::bus_unreachable as fn() -> Cause,
             )
         })
         .chain(
             delivery_findings
                 .into_iter()
-                .filter_map(|(finding, summary)| finding.map(|finding| (finding, summary))),
+                .filter_map(|(finding, summary, explain)| {
+                    finding.map(|finding| (finding, summary, explain))
+                }),
         )
         // Say that consent responses cannot be processed reliably.
-        .chain(
-            consent
-                .findings(now)
-                .into_iter()
-                .map(|finding| (finding, "Permission requests are being handled slowly.")),
-        )
+        .chain(consent.findings(now).into_iter().map(|finding| {
+            (
+                finding,
+                "Permission requests are being handled slowly.",
+                cause::permission_answers_slow as fn() -> Cause,
+            )
+        }))
     {
         if report.status == subc_client_rs::HealthStatus::Ok {
             report.status = subc_client_rs::HealthStatus::Degraded;
@@ -272,6 +286,7 @@ fn augment_at(
             Some(d) => format!("{d}; {finding}"),
             None => finding,
         });
+        causes.push(explain());
     }
     if snapshot.store.quarantined > 0 || snapshot.store.invalid_live_agents > 0 {
         if report.status == subc_client_rs::HealthStatus::Ok {
@@ -295,7 +310,9 @@ fn augment_at(
             Some(d) => format!("{d}; {finding}"),
             None => finding,
         });
+        causes.push(cause::records_skipped());
     }
+    causes
 }
 #[cfg(test)]
 mod tests {
@@ -592,7 +609,8 @@ mod tests {
             metrics: Some(json!({"existing":1})),
             summary: Some("Module cannot start".into()),
         };
-        augment(&mut report, &health, 10);
+        let causes = augment(&mut report, &health, 10).for_answer().unwrap();
+        assert_eq!(causes.first().code, "records_skipped");
         assert_eq!(report.status, subc_client_rs::HealthStatus::Failing);
         assert!(report.detail.unwrap().starts_with("boot breaker; bus:"));
         assert_eq!(report.metrics.unwrap()["existing"], 1);

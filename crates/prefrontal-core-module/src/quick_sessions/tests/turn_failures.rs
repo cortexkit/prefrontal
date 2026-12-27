@@ -147,7 +147,8 @@ pub(super) async fn sample(
     );
     first.send(Ok(result("r1", FAILED))).unwrap();
     changed(module).await;
-    let mut expected = json!({"at_ms":first_at,"code":"request_invalid", "message":"400: {\"error\":{\"message\":\"The request is invalid.\"}}","in_a_row":1});
+    let mut expected = json!({"at_ms":first_at,"code":"request_invalid", "message":"400: {\"error\":{\"message\":\"The request is invalid.\"}}","in_a_row":1,
+        "causes":[{"code":"turn_failed", "group":"other", "values":{"in_a_row":1}}]});
     assert_eq!(
         listed_failure(&lists(module, route, label).await),
         Some(&expected)
@@ -170,6 +171,7 @@ pub(super) async fn sample(
     let sample = lists(module, route, label).await;
     expected["at_ms"] = json!(second_at);
     expected["in_a_row"] = json!(2);
+    expected["causes"][0]["values"]["in_a_row"] = json!(2);
     assert_eq!(listed_failure(&sample), Some(&expected));
 
     let restarted = Service::new(Arc::clone(&state.store));

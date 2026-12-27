@@ -77,6 +77,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_stopped_for_good",
+                  "group": "other"
+                }
+              ],
               "code": "unsupported",
               "detail": {
                 "code": "opencode_media_blob",

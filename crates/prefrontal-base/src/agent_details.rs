@@ -13,7 +13,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::task_lifecycle::failure_reason::app_failure;
+use crate::task_lifecycle::failure_reason::app_failure_state;
 use crate::{catalog_install::InstalledPackages, op_error::ManagerOpError};
 
 pub const OP: &str = "agent.details";
@@ -233,6 +233,8 @@ struct Work {
     #[serde(skip_serializing_if = "Option::is_none")]
     failure: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    causes: Option<prefrontal_core::causes::Causes>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     activity: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     run_state: Option<crate::work_run_state::RunState>,
@@ -346,16 +348,18 @@ fn work_entry(
         .transpose()
         .map_err(|error| ManagerOpError::store(error.to_string()))?
         .flatten();
-    let failure = task
+    let (failure, causes) = task
         .as_ref()
         .filter(|_| matches!(row.status.as_str(), "error" | "interrupt"))
         .map(|task| {
-            app_failure(
+            let (failure, causes) = app_failure_state(
                 task.terminal_reason.as_deref(),
                 task.last_error.as_deref(),
                 task.progress_json.as_deref(),
-            )
-        });
+            );
+            (Some(failure), causes)
+        })
+        .unwrap_or_default();
     let ended = task
         .as_ref()
         .and_then(crate::llm_runner_consumer::ended_run::for_task);
@@ -386,6 +390,7 @@ fn work_entry(
         prompt,
         status: row.status,
         failure,
+        causes,
         activity: ended.as_ref().map(|ended| ended.activity(now)),
         run_state,
         paused_total_ms,

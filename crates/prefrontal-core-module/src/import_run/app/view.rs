@@ -1,7 +1,9 @@
-use prefrontal_base::import_run::failure_view;
+use prefrontal_base::cause_answer;
+use prefrontal_base::import_run::{failure_cause, failure_view, OwnerCall};
+use prefrontal_core::causes::{import, Causes};
 use prefrontal_core_store::import_run::{
-    FrozenProject, ImportChange, ImportRole, ImportRowSnapshot, ImportRowState, ImportRun,
-    ImportRunState, ImportStep, ImportWatch,
+    FrozenProject, ImportChange, ImportFailure, ImportRole, ImportRowSnapshot, ImportRowState,
+    ImportRun, ImportRunState, ImportStep, ImportWatch,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -123,14 +125,64 @@ pub(super) fn row_view(
         let (message, retryable) = failure_view(stopped);
         view["stopped"] = json!({"code": stopped.code, "message": message,
             "retryable": retryable, "detail": stopped.detail});
+        if let Some(local) = cause_answer::for_answer([failure_cause(row, stopped)]) {
+            let origin = Causes::from_detail(&stopped.detail);
+            let causes = match (origin.as_ref(), refusing_module(row, stopped)) {
+                (Some(origin), Some(module)) => origin.passed_on(local.first().clone(), module),
+                (Some(origin), None) => {
+                    // Some older rows don't say which owner refused. An entry
+                    // that already names its owner can still be passed on.
+                    let entries: Vec<_> = origin.iter().filter(|c| c.module.is_some()).collect();
+                    let named = Causes::from_detail(&json!({"causes":entries}));
+                    Causes::pass_on(
+                        local.first().clone(),
+                        named.as_ref(),
+                        prefrontal_core::MODULE_ID,
+                    )
+                }
+                (None, _) => local,
+            };
+            view["stopped"]["causes"] = json!(causes);
+        }
     }
     if blocked_by_head {
         view["blocked"] = json!({
             "code": "import_head_stopped",
             "message": "This chat waits for the project's Fonso. Try again on that chat first; this one continues when the Fonso exists."
         });
+        cause_answer::add_to(
+            &mut view["blocked"],
+            [import::import_waits_for_main_fonso()],
+        );
     }
     view
+}
+
+fn refusing_module<'a>(row: &'a ImportRowSnapshot, stopped: &ImportFailure) -> Option<&'a str> {
+    use prefrontal_base::runner_bind_identity::THALAMUS_MODULE_ID;
+    use prefrontal_base::scope_record::{AFT, BROCA, MAGIC_CONTEXT};
+    use OwnerCall::*;
+
+    let call = stopped.failed_call.as_deref()?;
+    if [Knowledge, Check, History]
+        .iter()
+        .any(|owner| owner.as_str() == call)
+    {
+        Some(MAGIC_CONTEXT)
+    } else if call == CodeHistory.as_str() {
+        Some(AFT)
+    } else if call == Prepare.as_str() {
+        Some(THALAMUS_MODULE_ID)
+    } else if call == ListSources.as_str() {
+        Some(BROCA)
+    } else if [Install, FirstView, HostStart, SessionAdopt]
+        .iter()
+        .any(|owner| owner.as_str() == call)
+    {
+        row.failed_runner_module.as_deref()
+    } else {
+        None
+    }
 }
 
 pub(super) fn run_view(run: &ImportRun, missing: &MissingPersona) -> Value {

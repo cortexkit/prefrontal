@@ -2680,6 +2680,15 @@
               "state": "active"
             },
             "status": {
+              "causes": [
+                {
+                  "code": "hire_folder_missing",
+                  "group": "not_found",
+                  "values": {
+                    "again": "by_itself"
+                  }
+                }
+              ],
               "code": "folder_missing",
               "retrying": true,
               "state": "failed",
@@ -2715,6 +2724,15 @@
               "state": "active"
             },
             "status": {
+              "causes": [
+                {
+                  "code": "hire_folder_not_approved",
+                  "group": "permission",
+                  "values": {
+                    "again": "by_itself"
+                  }
+                }
+              ],
               "code": "folder_not_approved",
               "retrying": true,
               "state": "failed",
@@ -2750,6 +2768,15 @@
               "state": "active"
             },
             "status": {
+              "causes": [
+                {
+                  "code": "hire_folder_left_project",
+                  "group": "settings",
+                  "values": {
+                    "again": "by_itself"
+                  }
+                }
+              ],
               "code": "placement_root_changed",
               "retrying": true,
               "state": "failed",
@@ -2785,6 +2812,15 @@
               "state": "active"
             },
             "status": {
+              "causes": [
+                {
+                  "code": "hire_model_not_offered",
+                  "group": "not_found",
+                  "values": {
+                    "again": "by_itself"
+                  }
+                }
+              ],
               "code": "model_not_offered",
               "retrying": true,
               "state": "failed",
@@ -2813,6 +2849,15 @@
             },
             "seat": "workspace_head",
             "status": {
+              "causes": [
+                {
+                  "code": "hire_workspace_without_folder",
+                  "group": "settings",
+                  "values": {
+                    "again": "by_itself"
+                  }
+                }
+              ],
               "code": "workspace_root_unset",
               "retrying": true,
               "state": "failed",
@@ -2844,6 +2889,15 @@
             },
             "seat": "workspace_head",
             "status": {
+              "causes": [
+                {
+                  "code": "hire_workspace_folder_not_approved",
+                  "group": "permission",
+                  "values": {
+                    "again": "by_itself"
+                  }
+                }
+              ],
               "code": "workspace_root_not_approved",
               "retrying": true,
               "state": "failed",
@@ -2875,6 +2929,15 @@
             },
             "seat": "workspace_head",
             "status": {
+              "causes": [
+                {
+                  "code": "hire_workspace_folder_elsewhere",
+                  "group": "not_found",
+                  "values": {
+                    "again": "by_itself"
+                  }
+                }
+              ],
               "code": "workspace_root_not_on_this_computer",
               "retrying": true,
               "state": "failed",

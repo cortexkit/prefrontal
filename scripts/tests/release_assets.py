@@ -96,11 +96,11 @@ class ReleaseAssets(unittest.TestCase):
             self.assertEqual(zipped.read(NOTICES), NOTICE_BYTES)
         assets.verify_target(self.args("linux-x64"))
 
-    def build_fixture(self, *, reported=f"{BINARY} {VERSION} {REVISION}", manifest_fields=None):
-        self.write_program(reported=reported, manifest_fields=manifest_fields)
+    def build_fixture(self, *, reported=f"{BINARY} {VERSION} {REVISION}", manifest_fields=None, causes=None):
+        self.write_program(reported=reported, manifest_fields=manifest_fields, causes=causes)
         self.pack("linux-x64")
 
-    def write_program(self, *, reported=f"{BINARY} {VERSION} {REVISION}", manifest_fields=None):
+    def write_program(self, *, reported=f"{BINARY} {VERSION} {REVISION}", manifest_fields=None, causes=None):
         executable = self.source / BINARY
         manifest = {
             "module_id": "prefrontal", "module_version": VERSION,
@@ -108,6 +108,8 @@ class ReleaseAssets(unittest.TestCase):
         }
         if manifest_fields:
             manifest.update(manifest_fields)
+        if causes is None:
+            causes = assets.causes_bytes()
         executable.write_text(f'''#!/usr/bin/env python3
 import pathlib, sys
 assert pathlib.Path(sys.argv[0]).name == "ck-prefrontal"
@@ -115,10 +117,18 @@ if sys.argv[1] == "--version":
     print({reported!r})
 elif sys.argv[1] == "--manifest":
     print({json.dumps(manifest)!r})
+elif sys.argv[1] == "--causes":
+    sys.stdout.buffer.write({causes!r})
 else:
     sys.exit(2)
 ''', encoding="utf-8")
         executable.chmod(0o755)
+
+    def test_verify_refuses_a_noncanonical_cause_list_before_checksumming(self):
+        self.build_fixture(causes=assets.causes_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "--causes does not match the reviewed release list"):
+            assets.verify_target(self.args("linux-x64"))
+        self.assertFalse((self.built / "ck-prefrontal-linux-x64.zip.sha256").exists())
 
     def write_app(self, changes=None, *, folders=None):
         """Write a macOS ZIP laid out as by the shared step. Changes map a name to its (mode, bytes), or to None."""
@@ -315,11 +325,14 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
     def test_windows_verifies_the_archived_exe_before_writing_the_checksum(self):
         contents = windows_image("windows-x64", direct=("KERNEL32.dll",), delay=("ucrtbase.dll",))
         with patch.object(assets, "probe") as probe:
-            def read_packaged_binary(executable, flag):
+            def read_packaged_binary(executable, flag, *, raw=False):
                 self.assertEqual(executable.name, WINDOWS_BINARY)
                 self.assertEqual(executable.read_bytes(), contents)
                 if flag == "--version":
                     return f"ck-prefrontal {VERSION} {REVISION}"
+                if flag == "--causes":
+                    self.assertTrue(raw)
+                    return assets.causes_bytes()
                 self.assertEqual(flag, "--manifest")
                 return json.dumps({"module_id": "prefrontal", "module_version": VERSION,
                                    "provenance": {"build_git_sha": REVISION}})
@@ -328,7 +341,7 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
             # Windows ZIP entries need not have a Unix type or executable bit.
             archive = self.write_member("windows-x64", WINDOWS_BINARY, data=contents)
             assets.verify_target(self.args("windows-x64"))
-            self.assertEqual([call.args[1] for call in probe.call_args_list], ["--version", "--manifest"])
+            self.assertEqual([call.args[1] for call in probe.call_args_list], ["--version", "--manifest", "--causes"])
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertEqual(archive.with_suffix(".zip.sha256").read_bytes(), f"{digest}  {archive.name}\n".encode())
 
@@ -668,6 +681,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.write_fixture(crate / "src/agent_identity_replica.rs",
                            'c.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=9;")?;\n')
         self.write_fixture(assets.PAGE_SOURCE, "# Guide\n\nIt does one thing.\n")
+        self.write_fixture(assets.CAUSES_SOURCE, assets.causes_bytes().decode("utf-8"))
 
     def assemble(self, output, *, dry_run=False):
         assets.assemble(argparse.Namespace(directory=self.built, output=output, version=VERSION,
@@ -686,7 +700,8 @@ Version needs section '.gnu.version_r' contains 1 entry:
         expected = {f"{BINARY}-{target}.zip{suffix}" for target in TARGETS for suffix in ("", ".sha256")}
         page = release / assets.PAGE
         self.assertEqual({p.name for p in release.iterdir()},
-                         expected | {assets.PAGE, f"{assets.PAGE}.sha256", "release-manifest.json"})
+                         expected | {assets.PAGE, f"{assets.PAGE}.sha256", assets.CAUSES,
+                                     f"{assets.CAUSES}.sha256", "release-manifest.json"})
         self.assertEqual(page.read_bytes(), (self.root / assets.PAGE_SOURCE).read_bytes())
         self.assertEqual((release / f"{assets.PAGE}.sha256").read_bytes(), assets.checksum(page))
         for name in expected:
@@ -697,6 +712,9 @@ Version needs section '.gnu.version_r' contains 1 entry:
         executable.chmod(0o755)
         reported = subprocess.check_output([str(executable), "--version"], text=True)
         self.assertIn(published["binaries"][BINARY]["reports"], reported)
+        listing = release / assets.CAUSES
+        self.assertEqual(listing.read_bytes(), subprocess.check_output([str(executable), "--causes"]))
+        self.assertEqual((release / f"{assets.CAUSES}.sha256").read_bytes(), assets.checksum(listing))
 
     def test_checkout_store_format_declarations_can_be_read(self):
         self.assertEqual(set(assets.store_formats(assets.ROOT)),

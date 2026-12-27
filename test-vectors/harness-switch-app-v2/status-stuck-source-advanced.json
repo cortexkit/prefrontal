@@ -50,6 +50,12 @@
           }
         ],
         "stopped": {
+          "causes": [
+            {
+              "code": "switch_stopped",
+              "group": "other"
+            }
+          ],
           "code": "source_advanced",
           "message": "The move to another harness stopped before it finished."
         },

@@ -79,6 +79,7 @@ pub mod catalog_generation;
 pub mod catalog_github_skill;
 pub mod catalog_skill;
 pub mod catalog_version;
+pub mod cause_answer;
 pub mod changed_text;
 pub mod clock;
 pub mod command_deadline;

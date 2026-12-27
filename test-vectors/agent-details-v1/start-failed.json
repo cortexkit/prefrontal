@@ -17,6 +17,15 @@
       "runningCounts": {},
       "start_folder": "/work/hire-app/project",
       "status": {
+        "causes": [
+          {
+            "code": "hire_chat_not_started",
+            "group": "other",
+            "values": {
+              "again": "by_itself"
+            }
+          }
+        ],
         "code": "start_failed",
         "detail": "It needs team-rules, which isn't answering right now.",
         "retrying": true,

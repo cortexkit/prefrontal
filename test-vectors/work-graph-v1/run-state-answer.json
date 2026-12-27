@@ -169,6 +169,12 @@
           "state": "done"
         },
         {
+          "causes": [
+            {
+              "code": "task_run_failed",
+              "group": "other"
+            }
+          ],
           "detail": "relaunched",
           "endedAtMs": 1800000024500,
           "failure": "Its model run ended with an error. provider code server_error; HTTP 500",
@@ -225,7 +231,7 @@
       ],
       "state": "running",
       "title": "Split the routing config loader into a reusable crate",
-      "version": "6f33928fbc3478180080d9ee"
+      "version": "13dcd7761b02207c125384ee"
     }
   },
   "request": {

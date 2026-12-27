@@ -1,10 +1,15 @@
 //! Why a worker failed, in words: the detail in the notice to its head, and the
 //! text the apps show for it.
 
+use cortexkit_role_routing::errors::RefusalCode;
+use prefrontal_core::causes::{task, Cause, Causes};
 use prefrontal_core::manager::provider_policy::{ProviderPolicyRefusal, PROVIDER_POLICY_REFUSAL};
+use prefrontal_ground::cause_answer;
 
 use crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED;
-use crate::routing_cooldown::{no_route_cause, routing_refusal_summary, ROUTING_LAUNCH_REFUSED};
+use crate::routing_cooldown::{
+    no_route_cause, routing_refusal_summary, v1_select_refusal, ROUTING_LAUNCH_REFUSED,
+};
 use crate::task_lifecycle::work_recovery_items::notice_failure_detail;
 use crate::worker_liveness::{parse_host_rate_limit_text, PROVIDER_QUOTA_EXHAUSTED};
 
@@ -125,6 +130,66 @@ pub fn app_failure(
     }
 }
 
+pub fn app_failure_state(
+    terminal_reason: Option<&str>,
+    last_error: Option<&str>,
+    progress_json: Option<&str>,
+) -> (String, Option<Causes>) {
+    (
+        app_failure(terminal_reason, last_error, progress_json),
+        cause_answer::for_answer([failure_cause(
+            terminal_reason.unwrap_or_default(),
+            last_error,
+            progress_json,
+        )]),
+    )
+}
+
+fn failure_cause(code: &str, last_error: Option<&str>, progress_json: Option<&str>) -> Cause {
+    match code {
+        PROVIDER_POLICY_REFUSAL => {
+            let refusal = ProviderPolicyRefusal::from_progress(progress_json);
+            task::task_refused_by_provider(refusal.as_ref().and_then(|r| name(&r.provider)))
+        }
+        PROVIDER_QUOTA_EXHAUSTED => task::task_account_used_up(),
+        "quota_model_move" => task::task_went_on_elsewhere(),
+        ROUTING_LAUNCH_REFUSED | "account_selection_final" | "no_route" => {
+            let refusal = last_error
+                .and_then(v1_select_refusal)
+                .filter(|refusal| refusal.code == RefusalCode::NoRoute);
+            match refusal
+                .as_ref()
+                .and_then(|r| r.detail.get("reason")?.as_str())
+            {
+                Some("all_inadequate" | "missing_capability" | "context_too_small") => {
+                    task::no_model_fits()
+                }
+                Some("quota_or_cooldown" | "concurrency_full") => task::no_model_free(),
+                Some("accounts_blocked") => task::no_account_usable(),
+                Some("harness_unavailable") => task::no_program_fits(),
+                _ => task::no_model_available(),
+            }
+        }
+        SPENDING_PLACEMENT_CHANGED => task::task_cost_changed(),
+        "routing_launch_changed" => task::task_changed_at_start(),
+        "session_error" => task::task_run_failed(),
+        "initial_prompt_failed"
+        | "initial_prompt_undeliverable"
+        | "initial_prompt_undelivered"
+        | "plan_baseline_unconfirmed" => task::task_never_started(),
+        "follow_up_prompt_undelivered" => task::task_next_message_lost(),
+        "zombie_start" => task::task_never_answered(),
+        "runner_unavailable" | "runner_capability_missing" => task::task_program_unreachable(),
+        "run_paused" => task::task_stayed_paused(),
+        "prompt_delivery_refused" => task::task_refused_by_program(),
+        "worktree_prepare_failed" | "worktree_create_failed" => task::task_folder_failed(),
+        "internal_doc_input_refused" => task::task_files_not_copied(),
+        "host_interrupted" => task::task_stopped_from_outside(),
+        "work_execution_reconciled_error_without_delivery" => task::task_ended_without_result(),
+        _ => task::task_failed(),
+    }
+}
+
 fn known_cause(
     code: &str,
     last_error: Option<&str>,
@@ -189,6 +254,92 @@ mod tests {
     use super::*;
 
     #[test]
+    fn causes_baseline_task_failure_sentences() {
+        let expected = [
+            (
+                "provider_policy_refusal",
+                "The model's provider refused the request under its usage rules.",
+            ),
+            ("provider_quota_exhausted", "Its account ran out of quota."),
+            (
+                "quota_model_move",
+                "Its account ran out of quota, so the work went on with another model.",
+            ),
+            ("routing_launch_refused", "No model was available for it."),
+            ("account_selection_final", "No model was available for it."),
+            (
+                "spending_placement_changed",
+                "Its spending approval no longer fits. Start it again to check the current cost.",
+            ),
+            ("no_route", "No model was available for it."),
+            (
+                "routing_launch_changed",
+                "The launch was changed while its model was being chosen.",
+            ),
+            ("session_error", "Its model run ended with an error."),
+            (
+                "initial_prompt_failed",
+                "It never started, because its first instructions didn't arrive.",
+            ),
+            (
+                "initial_prompt_undeliverable",
+                "It never started, because its first instructions didn't arrive.",
+            ),
+            (
+                "initial_prompt_undelivered",
+                "It never started, because its first instructions didn't arrive.",
+            ),
+            (
+                "plan_baseline_unconfirmed",
+                "It never started, because its first instructions didn't arrive.",
+            ),
+            (
+                "follow_up_prompt_undelivered",
+                "It didn't go on, because its next instructions didn't arrive.",
+            ),
+            ("zombie_start", "It started but never answered."),
+            (
+                "runner_unavailable",
+                "The program that runs it couldn't be reached.",
+            ),
+            (
+                "runner_capability_missing",
+                "The program that runs it couldn't be reached.",
+            ),
+            ("run_paused", "Its run was paused and didn't go on."),
+            (
+                "prompt_delivery_refused",
+                "The program that runs it refused the run.",
+            ),
+            (
+                "worktree_prepare_failed",
+                "Its copy of the project couldn't be prepared.",
+            ),
+            (
+                "worktree_create_failed",
+                "Its copy of the project couldn't be prepared.",
+            ),
+            (
+                "internal_doc_input_refused",
+                "The files it needs couldn't be copied.",
+            ),
+            ("host_interrupted", "Its run was stopped from outside."),
+            (
+                "work_execution_reconciled_error_without_delivery",
+                "It ended with an error and delivered nothing.",
+            ),
+        ];
+        assert_eq!(FAILURE_SENTENCES.len(), expected.len());
+        for (code, text) in expected {
+            assert_eq!(app_failure(Some(code), None, None), text, "{code}");
+        }
+        assert_eq!(
+            app_failure(Some("future_code"), None, None),
+            "It ended with an error."
+        );
+    }
+
+    #[test]
     fn every_sentence_is_plain() {
         for sentence in FAILURE_SENTENCES
             .iter()
@@ -197,6 +348,67 @@ mod tests {
         {
             assert!(sentence.ends_with('.'), "{sentence}");
             assert!(!sentence.contains('_'), "{sentence}");
+        }
+    }
+
+    #[test]
+    fn causes_cover_every_task_failure_sentence_and_unknown_reason() {
+        let expected = [
+            ("provider_policy_refusal", "task_refused_by_provider"),
+            ("provider_quota_exhausted", "task_account_used_up"),
+            ("quota_model_move", "task_went_on_elsewhere"),
+            ("routing_launch_refused", "no_model_available"),
+            ("account_selection_final", "no_model_available"),
+            ("spending_placement_changed", "task_cost_changed"),
+            ("no_route", "no_model_available"),
+            ("routing_launch_changed", "task_changed_at_start"),
+            ("session_error", "task_run_failed"),
+            ("initial_prompt_failed", "task_never_started"),
+            ("initial_prompt_undeliverable", "task_never_started"),
+            ("initial_prompt_undelivered", "task_never_started"),
+            ("plan_baseline_unconfirmed", "task_never_started"),
+            ("follow_up_prompt_undelivered", "task_next_message_lost"),
+            ("zombie_start", "task_never_answered"),
+            ("runner_unavailable", "task_program_unreachable"),
+            ("runner_capability_missing", "task_program_unreachable"),
+            ("run_paused", "task_stayed_paused"),
+            ("prompt_delivery_refused", "task_refused_by_program"),
+            ("worktree_prepare_failed", "task_folder_failed"),
+            ("worktree_create_failed", "task_folder_failed"),
+            ("internal_doc_input_refused", "task_files_not_copied"),
+            ("host_interrupted", "task_stopped_from_outside"),
+            (
+                "work_execution_reconciled_error_without_delivery",
+                "task_ended_without_result",
+            ),
+        ];
+        assert_eq!(expected.len(), FAILURE_SENTENCES.len());
+        for (code, cause) in expected.into_iter().chain([("future_code", "task_failed")]) {
+            let (_, causes) = app_failure_state(Some(code), None, None);
+            assert_eq!(causes.unwrap().first().code, cause, "{code}");
+        }
+    }
+
+    #[test]
+    fn causes_use_routing_refusal_reasons_not_messages() {
+        for (reason, cause) in [
+            ("all_inadequate", "no_model_fits"),
+            ("missing_capability", "no_model_fits"),
+            ("context_too_small", "no_model_fits"),
+            ("quota_or_cooldown", "no_model_free"),
+            ("concurrency_full", "no_model_free"),
+            ("accounts_blocked", "no_account_usable"),
+            ("harness_unavailable", "no_program_fits"),
+            ("no_available_model", "no_model_available"),
+            ("future_reason", "no_model_available"),
+        ] {
+            let refusal = serde_json::from_value(serde_json::json!({
+                "code":"no_route", "message":"The words can change.", "detail":{"reason":reason},
+            }))
+            .unwrap();
+            let stored = crate::routing_cooldown::v1_select_refusal_error(&refusal);
+            let (_, causes) = app_failure_state(Some(ROUTING_LAUNCH_REFUSED), Some(&stored), None);
+            assert_eq!(causes.unwrap().first().code, cause, "{reason}");
         }
     }
 

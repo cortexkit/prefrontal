@@ -17,6 +17,7 @@ mod abort;
 mod forward;
 mod hold;
 mod notices;
+pub use notices::stopped_cause;
 mod owner;
 mod postpoint;
 mod sealed;

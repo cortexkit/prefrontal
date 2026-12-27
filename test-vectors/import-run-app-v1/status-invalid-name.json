@@ -77,6 +77,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_stopped",
+                  "group": "other"
+                }
+              ],
               "code": "invalid_name",
               "detail": {
                 "owner_message": "private owner text"

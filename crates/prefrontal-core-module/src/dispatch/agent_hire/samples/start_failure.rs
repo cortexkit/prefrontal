@@ -95,7 +95,8 @@ async fn a_deferred_start_says_which_module_held_it_until_it_fails_otherwise() {
         now = sample_runner::resume_deferred(f.manager(), &checks, runner, &mut retries, now)
             .await
             .expect("the start is tried again");
-        let mut expected = json!({"state":"failed","code":code,"text":text,"retrying":true});
+        let mut expected = json!({"state":"failed","code":code,"text":text,"retrying":true,
+            "causes":[{"code":"hire_chat_not_started", "group":"other", "values":{"again":"by_itself"}}]});
         if let Some(detail) = detail {
             expected["detail"] = json!(detail);
         }
@@ -138,7 +139,8 @@ async fn a_failed_direct_start_shows_in_the_fleet_and_in_the_details() {
     let failed = hire("failed", RunnerReply::CapabilityUnserved).await;
     let agent = failed["agent_id"].as_str().unwrap();
     let expected = json!({"state":"failed","code":"start_failed","retrying":true,"detail":UNSERVED,
-        "text":format!("Couldn't start its chat. {UNSERVED} CortexKit tries again by itself.")});
+        "text":format!("Couldn't start its chat. {UNSERVED} CortexKit tries again by itself."),
+        "causes":[{"code":"hire_chat_not_started", "group":"other", "values":{"again":"by_itself"}}]});
 
     let view = f.manager().fleet_view();
     view.refresh_now().await;

@@ -19,6 +19,7 @@ pub mod agent_addressing;
 pub mod ask;
 pub mod attestation;
 pub mod campaign;
+pub mod causes;
 pub mod consult;
 mod directory_key;
 mod json_error_place;

@@ -15,6 +15,12 @@
           "state": "done"
         },
         {
+          "causes": [
+            {
+              "code": "task_failed",
+              "group": "other"
+            }
+          ],
           "detail": "relaunched",
           "endedAtMs": 1800000005000,
           "failure": "It ended with an error.",
@@ -68,7 +74,7 @@
       ],
       "state": "running",
       "title": "Review the revised loader",
-      "version": "6b6b7154e2692e76d5995a94"
+      "version": "e379249fa13dd7841e51b179"
     }
   },
   "request": {

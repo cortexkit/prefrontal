@@ -66,6 +66,12 @@
           }
         ],
         "stopped": {
+          "causes": [
+            {
+              "code": "switch_stopped",
+              "group": "other"
+            }
+          ],
           "code": "cancelled",
           "message": "The person cancelled the move to another harness."
         },

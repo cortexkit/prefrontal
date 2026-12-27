@@ -76,6 +76,20 @@ fn manifest_prints_the_registration_manifest_offline() {
     assert!(manifest.get("operation_kinds").is_none(), "{manifest}");
 }
 
+#[test]
+fn causes_print_the_reviewed_list_offline() {
+    let scratch = prefrontal_test_support::ScratchDir::new("cli-causes");
+    let output = run(scratch.path(), &["--causes".to_string()]);
+    let reviewed: prefrontal_core::causes::CauseList = serde_json::from_slice(include_bytes!(
+        "../../../../test-vectors/causes-prefrontal-v1/causes.json"
+    ))
+    .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, reviewed.to_json().as_bytes());
+    assert!(output.stderr.is_empty());
+    home_is_untouched(scratch.path(), "--causes");
+}
+
 /// The end-to-end tests start this same program and call the diagnostic
 /// operations, so it must be built with the `test-support` feature.
 #[test]

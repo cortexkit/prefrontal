@@ -50,6 +50,12 @@
           }
         ],
         "stopped": {
+          "causes": [
+            {
+              "code": "switch_stopped",
+              "group": "other"
+            }
+          ],
           "code": "check_failed",
           "detail": {
             "obstacles": [

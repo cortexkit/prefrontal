@@ -22,6 +22,8 @@ pub struct ImportRowSnapshot {
     pub supervisor_agent_id: Option<String>,
     pub waiting_on: Option<String>,
     pub failure: Option<ImportFailure>,
+    /// The runner bound to a stopped row, for attributing its refusal.
+    pub failed_runner_module: Option<String>,
     pub name_override: Option<String>,
     pub tag_override: Option<String>,
     /// Only for a finished project row.
@@ -70,6 +72,11 @@ impl From<&ImportRow> for ImportRowSnapshot {
             supervisor_agent_id: row.supervisor_agent_id.clone(),
             waiting_on: row.waiting_on.clone(),
             failure: row.failure.clone(),
+            failed_runner_module: row
+                .failure
+                .as_ref()
+                .and(row.binding.as_ref())
+                .map(|binding| binding.runner_module.clone()),
             name_override: row.name_override.clone(),
             tag_override: row.tag_override.clone(),
             brought: Brought::of(row),

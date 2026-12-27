@@ -139,9 +139,40 @@ impl ManagerRuntime {
         *current = snap;
     }
 
+    /// Domain health for the daemon prober: ok unless a gauge crosses a stuck threshold.
+    /// Distills the `status()` surface: a reply through the real dispatch path already
+    /// proves liveness, so this only has to flag the WEDGED-BUT-ANSWERING states the
+    /// prober cannot see from a round-trip: a handler stuck on one request, a completing
+    /// backlog the recovery pass is not draining, or a deep unsettled-intent queue.
+    /// Store read errors report degraded (a health probe must not mask a dying store).
+    pub fn domain_health(&self) -> subc_client_rs::HealthReport {
+        self.domain_health_assessment().report
+    }
+
+    pub fn domain_health_assessment(&self) -> crate::health_report::HealthAssessment {
+        let mut assessment = self.domain_health_assessment_at(now_ms());
+        if let Some(cause) = self.cadence_panics.augment_health(&mut assessment.report) {
+            assessment.causes.push(cause);
+        }
+        if let Some(cause) = crate::lock_recovery::process().augment_health(&mut assessment.report)
+        {
+            assessment.causes.prioritize(cause);
+        }
+        assessment
+    }
+
     /// `domain_health` against an explicit clock. The probe path uses the wall clock; tests
     /// inject one so snapshot-age and per-intent-age rendering are falsifiable without sleep.
     pub fn domain_health_at(&self, now: i64) -> subc_client_rs::HealthReport {
+        self.domain_health_assessment_at(now).report
+    }
+
+    pub(super) fn domain_health_assessment_at(
+        &self,
+        now: i64,
+    ) -> crate::health_report::HealthAssessment {
+        use prefrontal_base::cause_answer::HealthCauses;
+        use prefrontal_core::causes::{health, Cause};
         use subc_client_rs::{HealthReport, HealthStatus};
         const COMPLETING_BACKLOG: usize = 5;
 
@@ -360,6 +391,44 @@ impl ManagerRuntime {
         metrics["worktreePreservationExhausted"] = json!(worktree_preservation_exhausted);
         metrics["push_seals"] = self.push_auth.push_seals();
 
+        // Keep all the findings in the same priority order as the summary,
+        // even though the operator detail names only the highest one.
+        let findings: [(bool, fn() -> Cause); 9] = [
+            (snap.store_error.is_some(), health::own_store_unreadable),
+            (overdue.is_some(), health::request_slow),
+            (
+                worktree_preservation_failure_detail.is_some(),
+                health::task_folder_unsaved,
+            ),
+            (!parked_flows.is_empty(), health::automation_conflict),
+            (
+                !wake_probe_failures.is_empty(),
+                health::chat_state_unreadable,
+            ),
+            (
+                snap.computed_at != 0 && !owner_held_past_bound.is_empty(),
+                health::no_program_for_messages,
+            ),
+            (
+                snap.computed_at != 0 && critical_past_floor > 0,
+                health::messages_waiting,
+            ),
+            (
+                snap.computed_at != 0 && snap.memory_store_divergence_active > 0,
+                health::work_records_differ,
+            ),
+            (
+                snap.computed_at != 0 && snap.completing > COMPLETING_BACKLOG,
+                health::finished_work_waiting,
+            ),
+        ];
+        let mut causes = HealthCauses::default();
+        for (present, cause) in findings {
+            if present {
+                causes.push(cause());
+            }
+        }
+
         // Use the same priority order for the operator detail and the plain summary.
         let mut summary = crate::health_report::HEALTHY_SUMMARY;
         let detail = if let Some(err) = snap.store_error {
@@ -508,6 +577,7 @@ impl ManagerRuntime {
         let detail = if snap.computed_at != 0 && snapshot_age_ms > HEALTH_SNAPSHOT_STALE_MS {
             // Say that the saved-state health information is no longer current.
             summary = "Its saved health snapshot is out of date.";
+            causes.prioritize(health::health_outdated());
             let marker = format!("STALE-SNAPSHOT({}):", human_duration(snapshot_age_ms));
             Some(match detail {
                 Some(inner) => format!("{marker} {inner}"),
@@ -520,7 +590,7 @@ impl ManagerRuntime {
             detail
         };
 
-        HealthReport {
+        let report = HealthReport {
             status: if detail.is_some() {
                 HealthStatus::Degraded
             } else {
@@ -530,6 +600,7 @@ impl ManagerRuntime {
             metrics: Some(metrics),
             summary: None,
         }
-        .with_summary(Some(summary.into()))
+        .with_summary(Some(summary.into()));
+        crate::health_report::HealthAssessment { report, causes }
     }
 }

@@ -27,6 +27,8 @@ NOTICES = "THIRD-PARTY-NOTICES.md"
 # the page that matches the installed version.
 PAGE = "module-prefrontal.md"
 PAGE_SOURCE = Path("docs/module/prefrontal.md")
+CAUSES = "causes-prefrontal.json"
+CAUSES_SOURCE = Path("test-vectors/causes-prefrontal-v1/causes.json")
 WINDOWS_TARGETS = tuple(windows_pe.MACHINES)
 MACOS_TARGET = "darwin-arm64"
 # The shared macos-module-app step makes the macOS ZIP. This script packs the others.
@@ -141,8 +143,23 @@ def regular_member(member):
     return not member.external_attr & special and (dos_only or stat.S_ISREG(mode))
 
 
-def probe(path, flag):
-    return subprocess.check_output([str(path), flag], encoding="utf-8", timeout=15).strip()
+def probe(path, flag, *, raw=False):
+    result = subprocess.check_output([str(path), flag], encoding=None if raw else "utf-8", timeout=15)
+    return result if raw else result.strip()
+
+
+def causes_bytes(root=ROOT):
+    listing = json.loads((root / CAUSES_SOURCE).read_bytes())
+    if listing["schema"] != "cortexkit.causes/v1" or listing["owner"] != "prefrontal":
+        raise ValueError(f"{CAUSES_SOURCE}: expected the Prefrontal cause list")
+    codes = [cause["code"] for cause in listing["causes"]]
+    if not codes or sorted(set(codes)) != codes:
+        raise ValueError(f"{CAUSES_SOURCE}: expected nonempty, sorted, unique cause codes")
+    # Match the cause library's canonical order for definitions and their values.
+    for cause in listing["causes"]:
+        if "values" in cause:
+            cause["values"].sort(key=lambda value: value["name"])
+    return (json.dumps(listing, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 def check_glibc(args):
@@ -208,6 +225,9 @@ def check_binary(executable, version, revision, *, label=None):
     stamped = manifest.get("provenance", {}).get("build_git_sha")
     if stamped != revision:
         raise ValueError(f"{label}: --manifest provenance reports {stamped!r}, expected {revision}")
+    reported_causes = probe(executable, "--causes", raw=True)
+    if reported_causes != causes_bytes():
+        raise ValueError(f"{label}: --causes does not match the reviewed release list")
     print(f"{label}: {reported}")
 
 
@@ -291,6 +311,7 @@ def store_formats(root):
 
 def assemble(args, *, root=ROOT):
     floor = core_floor(root, dry_run=args.dry_run)
+    causes = causes_bytes(root)
     # ck setup looks for reports in --version, not in --manifest.
     manifest = {"binaries": {BINARY: {"reports": args.version}}, "stores": store_formats(root)}
     if floor is not None:
@@ -321,6 +342,9 @@ def assemble(args, *, root=ROOT):
     if not page.read_text(encoding="utf-8").strip():
         raise ValueError(f"{PAGE_SOURCE}: the module page is empty")
     page.with_name(f"{PAGE}.sha256").write_bytes(checksum(page))
+    listing = args.output / CAUSES
+    listing.write_bytes(causes)
+    listing.with_name(f"{CAUSES}.sha256").write_bytes(checksum(listing))
     (args.output / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Verified {len(archives)} ZIPs and sidecars; prepared {len(list(args.output.iterdir()))} files in {args.output}")
 

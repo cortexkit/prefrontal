@@ -1211,6 +1211,103 @@ async fn a_refused_memory_step_can_be_tried_again_with_the_same_request() {
 }
 
 #[test]
+fn causes_baseline_import_stops() {
+    use ImportStep::*;
+    use OwnerCall as Call;
+
+    let fixture = Fixture::new(|_| None, None);
+    fixture.start(vec![fixture.project(0, "opencode2", false)]);
+    let run = fixture.run();
+    let mut row = find_row(&run, "head0").clone();
+    let cases = [
+        (Prepare, None, "unsupported", json!({"code":"unproven_version"}), false, true,
+            "This chat comes from a version of its program that CortexKit can't read yet. Nothing was created for it. After an update of CortexKit, Try again checks it again."),
+        (Prepare, None, "conversion_failed", json!({"owner_message":"The converter couldn't read this chat."}), false, true,
+            "The converter couldn't read this chat."),
+        (Prepare, None, "conversion_timed_out", json!({"owner_message":"The conversion took too long."}), false, true,
+            "The conversion took too long."),
+        (Prepare, None, "not_enough_space", json!({"owner_message":"Free some space first."}), false, true,
+            "Free some space first."),
+        (Prepare, None, "harness_not_installed", json!({"owner_message":"Install the program first."}), false, true,
+            "Install the program first."),
+        (Check, None, "unknown_check_error", Value::Null, false, true,
+            "The import stopped before a Fonso was created. Nothing was created for this chat, and Try again checks it again."),
+        (Install, None, "prepare_mismatch", Value::Null, true, false,
+            "The chat didn't match the copy checked for this import, so the import stopped. Trying again won't help."),
+        (Create, None, "import_supervisor_gone", Value::Null, false, false,
+            "This chat was going to join as a hire under the project's Fonso, but that Fonso was retired before the hire was created. Nothing was created for this chat. Import it again to place it under the project's current Fonso."),
+        (Create, None, "persona_install_failed", Value::Null, false, true,
+            "This Fonso's persona couldn't be installed, so nothing was created for this chat yet. Use Try again. If it stops here once more, check the internet connection."),
+        (Create, None, "persona_install_failed", json!({"reason":"publisher_trust_required"}), false, true,
+            "This Fonso's persona brings skills from a publisher that you haven't confirmed yet, so nothing was created for this chat. Install the persona on the Catalog page, where you can look at them and confirm, then use Try again."),
+        (Create, None, "persona_install_failed", json!({"reason":"pick_invalid"}), false, true,
+            "This Fonso's persona asks you to choose options, which an import can't show, so nothing was created for this chat. Install the persona on the Catalog page first, then use Try again."),
+        (Create, None, "persona_install_failed", json!({"reason":"other_refusal"}), false, true,
+            "A part of CortexKit refused this Fonso's persona, so nothing was created for this chat yet. Use Try again. If it stops here once more, update CortexKit, or install the persona on the Catalog page, which says what is wrong with it."),
+        (Adopt, Some(Call::HostStart), "persona_not_ready", Value::Null, true, true,
+            "This Fonso's persona isn't installed on this computer. Install it on the Packages page, then use Try again. The Fonso and the chat stay as they are."),
+        (Adopt, Some(Call::HostStart), "session_moving", Value::Null, true, true,
+            "This chat can't start in its new folder yet, because the program it runs in still looks for the old one. The Fonso and the chat stay as they are. After an update of CortexKit, use Try again."),
+        (CodeHistory, Some(Call::CodeHistory), "invalid_params", Value::Null, true, true,
+            "The import stopped while copying this chat's undo history. The Fonso stays, and Try again continues from this step without creating another Fonso."),
+        (History, Some(Call::History), "list_mismatch", json!({"summary":2003}), true, true,
+            "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso. If it stops here once more, try again after the next update of CortexKit."),
+        (Install, Some(Call::Install), "invalid_params", Value::Null, true, false,
+            "The import stopped after this chat's Fonso was created. The Fonso stays. To bring this chat over again, retire that Fonso, then start a new import."),
+        (Install, None, "future_code", Value::Null, true, true,
+            "This chat's import stopped (future_code)."),
+    ];
+    let causes = [
+        "import_chat_too_new",
+        "import_chat_unreadable",
+        "import_chat_unreadable",
+        "import_not_enough_space",
+        "import_program_missing",
+        "import_stopped_early",
+        "import_copy_changed",
+        "import_main_fonso_gone",
+        "import_persona_not_installed",
+        "import_publisher_unconfirmed",
+        "import_persona_needs_choices",
+        "import_persona_refused",
+        "import_persona_missing",
+        "import_old_folder",
+        "import_undo_history_stopped",
+        "import_summaries_stopped",
+        "import_stopped_for_good",
+        "import_stopped",
+    ];
+    assert_eq!(cases.len(), causes.len());
+    for ((step, call, code, detail, created, retryable, expected), cause) in
+        cases.into_iter().zip(causes)
+    {
+        row.step = step;
+        row.agent_id = created.then(|| "agent-imported".into());
+        let call = call.map(|call| call.as_str());
+        let stop = policy::failure(
+            &row,
+            call,
+            code.into(),
+            detail.clone(),
+            policy::disposition(call, code),
+            false,
+        );
+        assert_eq!(stop.code, code);
+        assert_eq!(stop.detail, detail);
+        assert_eq!(
+            policy::failure_cause(&(&row).into(), &stop).code,
+            cause,
+            "{step:?}: {code}"
+        );
+        assert_eq!(
+            policy::failure_view(&stop),
+            (expected, retryable),
+            "{step:?}: {code}"
+        );
+    }
+}
+
+#[test]
 fn retry_tag_override_requires_a_create_name_or_tag_stop() {
     use ImportStep::{Create, Install};
     for (step, code, name, refusal) in [

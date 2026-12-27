@@ -1,6 +1,17 @@
 {
   "reply": {
     "result": {
+      "causes": [
+        {
+          "code": "task_refused_by_provider",
+          "group": "provider",
+          "values": {
+            "provider": {
+              "id": "openai"
+            }
+          }
+        }
+      ],
       "endedAtMs": 350,
       "executions": [
         {

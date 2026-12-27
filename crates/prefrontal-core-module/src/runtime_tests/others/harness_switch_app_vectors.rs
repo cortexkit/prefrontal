@@ -84,7 +84,22 @@ impl Samples {
                 continue;
             }
             if !replaced.contains(&name) {
-                assert_eq!(self.0.get(name), Some(&bytes), "{name}");
+                let mut reply: Value = serde_json::from_str(&self.0[name]).unwrap();
+                for frame in reply["replies"].as_array_mut().unwrap() {
+                    // This set was captured before switch stops carried causes.
+                    if let Some(stop) = frame
+                        .get_mut("switch")
+                        .and_then(|row| row.get_mut("stopped"))
+                        .and_then(Value::as_object_mut)
+                    {
+                        stop.remove("causes");
+                    }
+                }
+                assert_eq!(
+                    format!("{}\n", serde_json::to_string_pretty(&reply).unwrap()),
+                    bytes,
+                    "{name}"
+                );
             }
             names.push(name);
         }
@@ -636,6 +651,15 @@ fn capture_stopped(samples: &mut Samples) {
                     .unwrap());
             }
         }
+        let expected_detail = (stopped == SwitchStopCode::CheckFailed).then(|| json!({
+            "obstacles":[{"code":"history_changed","count":1},{"code":"history_changed","count":2}]
+        }));
+        let mut expected = json!({"code":stopped.as_str(), "message":STOPPED,
+            "causes":[{"code":"switch_stopped", "group":"other"}]});
+        if let Some(detail) = expected_detail {
+            expected["detail"] = detail;
+        }
+        assert_eq!(read_status(store)["switch"]["stopped"], expected);
         samples.status(case, store);
     }
 }

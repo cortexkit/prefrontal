@@ -325,10 +325,13 @@ impl CadencePanicLedger {
     /// Report every pass that has ever panicked under `cadencePassPanics`, and
     /// degrade the report while any pass is in a panic streak, naming the pass
     /// with the longest streak.
-    pub fn augment_health(&self, report: &mut subc_client_rs::HealthReport) {
+    pub fn augment_health(
+        &self,
+        report: &mut subc_client_rs::HealthReport,
+    ) -> Option<prefrontal_core::causes::Cause> {
         let passes = self.snapshot();
         if passes.is_empty() {
-            return;
+            return None;
         }
         let rows = passes
             .iter()
@@ -348,9 +351,7 @@ impl CadencePanicLedger {
         metrics["cadencePassPanics"] = serde_json::Value::Object(rows);
         let streaking = passes.iter().filter(|(_, panics)| panics.consecutive > 0);
         let streak_count = streaking.clone().count();
-        let Some((pass, panics)) = streaking.max_by_key(|(_, panics)| panics.consecutive) else {
-            return;
-        };
+        let (pass, panics) = streaking.max_by_key(|(_, panics)| panics.consecutive)?;
         let line = format!(
             "cadence pass {pass} panicked on its last {} run(s) ({streak_count} pass(es) panicking): {}",
             panics.consecutive, panics.last_message
@@ -364,6 +365,7 @@ impl CadencePanicLedger {
             Some(detail) => format!("{detail}; {line}"),
             None => line,
         });
+        Some(prefrontal_core::causes::health::background_work_failing())
     }
 }
 
@@ -1205,7 +1207,10 @@ mod tests {
             }
         );
         let mut report = subc_client_rs::HealthReport::ok();
-        ledger.augment_health(&mut report);
+        assert_eq!(
+            ledger.augment_health(&mut report).unwrap().code,
+            "background_work_failing"
+        );
         assert_eq!(report.status, subc_client_rs::HealthStatus::Degraded);
         let detail = report
             .detail
@@ -1226,7 +1231,7 @@ mod tests {
             Some(7)
         );
         let mut recovered = subc_client_rs::HealthReport::ok();
-        ledger.augment_health(&mut recovered);
+        assert!(ledger.augment_health(&mut recovered).is_none());
         assert_eq!(recovered.status, subc_client_rs::HealthStatus::Ok);
         assert_eq!(recovered.detail, None);
         let row = &recovered.metrics.as_ref().unwrap()["cadencePassPanics"]["status_sweep"];

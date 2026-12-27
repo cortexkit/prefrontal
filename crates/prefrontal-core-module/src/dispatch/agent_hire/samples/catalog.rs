@@ -1429,7 +1429,8 @@ const PERSONA_RETRACTED: &str =
 
 fn persona_retracted_status() -> Value {
     json!({"state":"failed","code":"persona_retracted","retrying":false,"detail":PERSONA_RETRACTED,
-        "text":format!("Couldn't start its chat. {PERSONA_RETRACTED} Retire this Fonso and hire it again.")})
+        "text":format!("Couldn't start its chat. {PERSONA_RETRACTED} Retire this Fonso and hire it again."),
+        "causes":[{"code":"hire_chat_not_started", "group":"other", "values":{"again":"no"}}]})
 }
 
 #[tokio::test]

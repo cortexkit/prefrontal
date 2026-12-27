@@ -57,6 +57,12 @@
           }
         ],
         "stopped": {
+          "causes": [
+            {
+              "code": "switch_summary_stalled",
+              "group": "wait"
+            }
+          ],
           "code": "wrap_up_stalled",
           "detail": {
             "reason": "no_progress"

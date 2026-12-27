@@ -77,6 +77,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_summaries_stopped",
+                  "group": "wait"
+                }
+              ],
               "code": "invalid_params",
               "detail": null,
               "message": "The import stopped while copying this chat's summaries. The Fonso stays, and Try again continues from this step without creating another Fonso. If it stops here once more, try again after the next update of CortexKit.",

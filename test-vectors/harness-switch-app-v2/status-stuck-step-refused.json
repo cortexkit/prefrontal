@@ -50,6 +50,17 @@
           }
         ],
         "stopped": {
+          "causes": [
+            {
+              "code": "switch_part_refused",
+              "group": "other",
+              "values": {
+                "module": {
+                  "id": "magic-context"
+                }
+              }
+            }
+          ],
           "code": "owner_refused",
           "detail": {
             "call": "move_run",

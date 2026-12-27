@@ -407,6 +407,12 @@
           }
         ],
         "stopped": {
+          "causes": [
+            {
+              "code": "import_stopped",
+              "group": "other"
+            }
+          ],
           "code": "name_conflict",
           "detail": {
             "holder": "agent_existing",
@@ -494,6 +500,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_stopped",
+                  "group": "other"
+                }
+              ],
               "code": "name_conflict",
               "detail": {
                 "holder": "agent_existing",

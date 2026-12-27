@@ -19,7 +19,7 @@ use serde_json::Value;
 use crate::agent_registry_ops::{validate_avatar_shape, RegistryOpError};
 
 pub use driver::Driver;
-pub use policy::{failure_view, retry_row};
+pub use policy::{failure_cause, failure_view, retry_row};
 
 pub trait Sources: Send + Sync {
     fn now_ms(&self) -> i64;

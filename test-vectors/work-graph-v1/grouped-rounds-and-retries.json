@@ -127,6 +127,12 @@
           "state": "done"
         },
         {
+          "causes": [
+            {
+              "code": "task_failed",
+              "group": "other"
+            }
+          ],
           "detail": "relaunched",
           "endedAtMs": 1800000093200,
           "failure": "It ended with an error.",
@@ -174,7 +180,7 @@
       ],
       "state": "running",
       "title": "Render delegated work as a tree",
-      "version": "892486b7dfd4dce98dcb796c"
+      "version": "385c32a502cd86acb72fab15"
     }
   },
   "request": {

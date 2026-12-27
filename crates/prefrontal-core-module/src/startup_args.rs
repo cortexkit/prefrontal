@@ -48,6 +48,11 @@ pub const CLI_OPTIONS: &[CliOption] = &[
         description: "Print the manifest sent to the daemon at registration, as JSON.",
     },
     CliOption {
+        flag: "--causes",
+        value: None,
+        description: "Print the list of cause codes as JSON.",
+    },
+    CliOption {
         flag: "--remove-idle-build-output",
         value: Some("<store.db> [--dry-run]"),
         description: "Prune idle worktree build output once with the store opened read-only.",
@@ -81,6 +86,7 @@ pub enum StartupMode {
     Version,
     PrintManifest,
     Manifest,
+    Causes,
     CheckConfig,
     /// `--remove-idle-build-output <store.db> [--dry-run]`: apply the idle-worktree build-output
     /// rule once with the store opened read-only, for use while the running prefrontal holds
@@ -181,6 +187,12 @@ pub fn parse_startup_mode(args: impl IntoIterator<Item = OsString>) -> Result<St
     }
     if args.iter().any(|arg| arg == "--print-manifest") {
         return Err("--print-manifest must be used without other arguments".into());
+    }
+    if args.as_slice() == [OsString::from("--causes")] {
+        return Ok(StartupMode::Causes);
+    }
+    if args.iter().any(|arg| arg == "--causes") {
+        return Err("--causes must be used without other arguments".into());
     }
     if args
         .first()
@@ -330,6 +342,7 @@ mod tests {
             "--check-config",
             "--print-manifest",
             "--manifest",
+            "--causes",
             "--remove-idle-build-output",
             "--dry-run",
             "--help",
@@ -373,6 +386,11 @@ mod tests {
             StartupMode::PrintManifest
         );
         assert!(parse_startup_mode(args(&["--print-manifest", "--subc=x"])).is_err());
+        assert_eq!(
+            parse_startup_mode(args(&["--causes"])).unwrap(),
+            StartupMode::Causes
+        );
+        assert!(parse_startup_mode(args(&["--causes", "--subc=x"])).is_err());
         assert_eq!(
             parse_startup_mode(args(&["--remove-idle-build-output", "store.db"])).unwrap(),
             StartupMode::RemoveIdleBuildOutput {

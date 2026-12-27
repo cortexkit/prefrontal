@@ -116,7 +116,8 @@ impl Service {
             value["last_activity_at_ms"] = json!(at);
         }
         if let Some(failure) = &row.last_turn_failed {
-            value["last_turn_failed"] = json!(failure);
+            value["last_turn_failed"] =
+                prefrontal_base::fleet_status::last_turn_failure_view(failure);
         }
     }
 }

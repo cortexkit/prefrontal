@@ -4757,19 +4757,6 @@ impl ManagerRuntime {
     }
 
     /// The observable assertion surface.
-    /// Domain health for the daemon prober: ok unless a gauge crosses a stuck threshold.
-    /// Distills the `status()` surface: a reply through the real dispatch path already
-    /// proves liveness, so this only has to flag the WEDGED-BUT-ANSWERING states the
-    /// prober cannot see from a round-trip: a handler stuck on one request, a completing
-    /// backlog the recovery pass is not draining, or a deep unsettled-intent queue.
-    /// Store read errors report degraded (a health probe must not mask a dying store).
-    pub fn domain_health(&self) -> subc_client_rs::HealthReport {
-        let mut report = self.domain_health_at(now_ms());
-        self.cadence_panics.augment_health(&mut report);
-        crate::lock_recovery::process().augment_health(&mut report);
-        report
-    }
-
     pub fn status(&self) -> Result<Value, ManagerOpError> {
         let obs = self
             .core_ctx

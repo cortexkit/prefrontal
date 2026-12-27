@@ -1,5 +1,6 @@
 use super::*;
 use crate::harness_move::{ports::CallResult, start::harness_title};
+use prefrontal_core::causes::{switch, Cause};
 
 macro_rules! done_text {
     () => {
@@ -85,6 +86,137 @@ fn pause_texts(code: &str) -> PauseTexts {
         person: person.into(),
         alfonso: alfonso.into(),
         action,
+    }
+}
+
+pub fn stopped_cause(stopped: &SwitchStopped) -> Cause {
+    match stopped.stall() {
+        Some(AppSwitchStall::WrapUp) => switch::switch_summary_stalled(),
+        Some(AppSwitchStall::Seal) => switch::switch_saving_stalled(),
+        Some(AppSwitchStall::Check) => switch::switch_check_stalled(),
+        Some(AppSwitchStall::TurnTooLong) => switch::switch_turn_too_long(),
+        Some(AppSwitchStall::TurnPaused) => match stopped
+            .detail
+            .as_ref()
+            .and_then(|d| d["runner_reason"].as_str())
+        {
+            Some("account_limit") => switch::switch_turn_waits_for_limit(),
+            Some("spend_limit") => switch::switch_turn_waits_for_spending(),
+            Some("auth_required" | "account_changed") => switch::switch_turn_waits_for_sign_in(),
+            _ => switch::switch_turn_paused(),
+        },
+        Some(AppSwitchStall::GivenUp) | None => super::owner::stop_cause(stopped),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn causes_cover_switch_stops_and_require_an_owner_for_owner_failures() {
+    use serde_json::json;
+    use SwitchStopCode::*;
+
+    let general = "switch_stopped";
+    for (code, detail, expected) in [
+        (Cancelled, None, general),
+        (WrapUpFailed, None, general),
+        (MemoryNotReady, None, general),
+        (TranslateRefused, None, general),
+        (ImportRefused, None, general),
+        (CheckFailed, None, general),
+        (SourceReceived, None, general),
+        (DestinationConflict, None, general),
+        (TimedOut, None, general),
+        (AbortUnconfirmed, None, general),
+        (MoveFailed, None, general),
+        (SourceAdvanced, None, general),
+        (ViewRejected, None, general),
+        (FreezeRefused, None, general),
+        (SealedHistoryMismatch, None, general),
+        (SealedHistoryUnavailable, None, general),
+        (WrapUpStalled, None, "switch_summary_stalled"),
+        (SealStalled, None, "switch_saving_stalled"),
+        (
+            CheckFailed,
+            Some(json!({"reason":"no_progress"})),
+            "switch_check_stalled",
+        ),
+        (
+            FreezeRefused,
+            Some(json!({"reason":"turn_too_long"})),
+            "switch_turn_too_long",
+        ),
+        (
+            FreezeRefused,
+            Some(json!({"reason":"turn_paused", "runner_reason":"future_reason"})),
+            "switch_turn_paused",
+        ),
+        (
+            FreezeRefused,
+            Some(json!({"reason":"turn_paused", "runner_reason":"account_limit"})),
+            "switch_turn_waits_for_limit",
+        ),
+        (
+            FreezeRefused,
+            Some(json!({"reason":"turn_paused", "runner_reason":"spend_limit"})),
+            "switch_turn_waits_for_spending",
+        ),
+        (
+            FreezeRefused,
+            Some(json!({"reason":"turn_paused", "runner_reason":"auth_required"})),
+            "switch_turn_waits_for_sign_in",
+        ),
+        (
+            FreezeRefused,
+            Some(json!({"reason":"turn_paused", "runner_reason":"account_changed"})),
+            "switch_turn_waits_for_sign_in",
+        ),
+        (
+            OwnerRefused,
+            Some(json!({"module":"magic-context"})),
+            "switch_part_refused",
+        ),
+        (
+            MoveFailed,
+            Some(json!({"module":"magic-context"})),
+            "switch_part_refused",
+        ),
+        (
+            ViewRejected,
+            Some(json!({"module":"magic-context"})),
+            "switch_part_refused",
+        ),
+        (
+            OwnerUnreachable,
+            Some(json!({"module":"magic-context"})),
+            "switch_part_silent",
+        ),
+        (
+            OwnerReplyUnreadable,
+            Some(json!({"module":"magic-context"})),
+            "switch_part_not_understood",
+        ),
+        (OwnerRefused, None, general),
+        (OwnerUnreachable, None, general),
+        (OwnerReplyUnreadable, None, general),
+    ] {
+        let module = detail
+            .as_ref()
+            .and_then(|d| d["module"].as_str())
+            .map(str::to_owned);
+        let stop = SwitchStopped {
+            code,
+            detail,
+            message: "No parsing of the sentence".into(),
+        };
+        let cause = stopped_cause(&stop);
+        assert_eq!(cause.code, expected, "{stop:?}");
+        if let Some(module) = module {
+            assert_eq!(
+                cause.to_json_value()["values"]["module"],
+                json!({"id":module})
+            );
+            assert!(cause.module.is_none());
+        }
     }
 }
 

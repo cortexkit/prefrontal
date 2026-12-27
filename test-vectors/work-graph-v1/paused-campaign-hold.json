@@ -171,6 +171,12 @@
           "state": "done"
         },
         {
+          "causes": [
+            {
+              "code": "task_run_failed",
+              "group": "other"
+            }
+          ],
           "detail": "relaunched",
           "endedAtMs": 1800000024500,
           "failure": "Its model run ended with an error. provider code server_error; HTTP 500",
@@ -232,7 +238,7 @@
       "pausedReason": "Waiting for the routing fix",
       "state": "paused",
       "title": "Split the routing config loader into a reusable crate",
-      "version": "b3d893e5d3e8602d6f83c797"
+      "version": "86e215612bf8079c1d98df80"
     }
   },
   "request": {

@@ -69,6 +69,12 @@
               }
             ],
             "stopped": {
+              "causes": [
+                {
+                  "code": "import_publisher_unconfirmed",
+                  "group": "permission"
+                }
+              ],
               "code": "persona_install_failed",
               "detail": {
                 "package": "@cortexkit/persona-swe-head",
