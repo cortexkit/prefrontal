@@ -131,8 +131,10 @@ fn unknown_members_of_a_spending_pause_or_of_an_error_change_nothing() {
 
     let ended = |error: Value| {
         let status = decode_run_status_reply_for_test(json!({"state": "error", "error": error}));
-        let result: LlmRunnerRunResult =
-            serde_json::from_value(json!({"state": "error", "error": error})).unwrap();
+        let result: LlmRunnerRunResult = serde_json::from_value(
+            json!({"run_id": "example-run", "state": "error", "error": error}),
+        )
+        .unwrap();
         (
             map_status_snapshot(&status, false),
             result.state,
