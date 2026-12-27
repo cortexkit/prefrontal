@@ -811,7 +811,7 @@ mod wait_eta_tests {
     fn a_bare_id_names_what_the_item_waits_on() {
         for (given, stored) in [
             ("ask_0123456789abcdef", "ask:ask_0123456789abcdef"),
-            ("wi_43c49510", "work:wi_43c49510"),
+            ("wi_1234abcd", "work:wi_1234abcd"),
             ("bg_0e36118d", "work:bg_0e36118d"),
             ("art_1234abcd", "artifact:art_1234abcd"),
             ("ask:ask_0123456789abcdef", "ask:ask_0123456789abcdef"),
