@@ -548,7 +548,7 @@
   {
     "path": "test-vectors/hire-app-v1/samples.json",
     "category": "execution-id",
-    "sha256": "0012346ab0c18a46485ee7aac37148177b4e8fd423040345a5340a30f99f0b04",
+    "sha256": "ee3aff87b6331ed739dda6aa935bc4a5e660f9327feb57f6f9e4be1726baf34a",
     "reason": "The catalog-hire samples replay Entorhinal's published catalog-review vectors, which use its synthetic agent ids (agent_5f…); prefrontal keeps those ids so the two sample sets line up."
   },
   {
