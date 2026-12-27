@@ -16,7 +16,7 @@ fn asked<'a>(hooks: &'a HookList, allowed: Option<&'a HookList>) -> Asked<'a> {
     }
 }
 
-const COUNTS: &str = "It counts for all your Fonsos on example-mac and for the work they hand out, until you remove it on the Permissions page.";
+const COUNTS: &str = "This permission is for all your Fonsos on example-mac and for the work they hand out, until you revoke it on the Permissions page.";
 
 #[test]
 fn each_entry_has_its_sentence() {
@@ -47,15 +47,15 @@ fn each_entry_has_its_sentence() {
         ),
         (
             json!({"hook":"post_tool","ops":["replace_structured"]}),
-            "Can see what tools return and change it before the model or a program sees it",
+            "Can read what tools return and change it before the model or a program sees it",
         ),
         (
             json!({"hook":"post_tool","ops":["append"],"tools":["read","bash"]}),
-            "Can see what tools return and add text to it (only bash and read)",
+            "Can read what tools return and add text to it (only bash and read)",
         ),
         (
             json!({"hook":"post_tool","ops":[],"tools":["a","b","c","d","e"]}),
-            "Can see what tools return (only a, b, c, d and e)",
+            "Can read what tools return (only a, b, c, d and e)",
         ),
         (
             json!({"hook":"post_assistant","ops":["append"]}),
@@ -128,7 +128,7 @@ fn the_filing_asks_for_the_device_check_and_names_every_tool() {
     let tools: Vec<_> = (1..=12).map(|index| format!("tool_{index:02}")).collect();
     let hooks = list(json!([{"hook":"post_tool","ops":["replace"],"tools":tools}]));
     let filing = asked(&hooks, None).filing();
-    let sentence = "Can see what tools return and change it before the model or a program sees it (only 12 tools)";
+    let sentence = "Can read what tools return and change it before the model or a program sees it (only 12 tools)";
     assert!(filing["prompt"].as_str().unwrap().starts_with(sentence));
     assert_eq!(
         filing["title"],

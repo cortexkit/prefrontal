@@ -24,19 +24,26 @@ pub fn value(status: &CatalogHireStartStatus) -> Value {
             }
             value
         }
-        CatalogHireStartStatus::StartFailed { failure, retrying } => {
+        CatalogHireStartStatus::StartFailed {
+            failure,
+            retrying,
+            harness,
+        } => {
             let mut value = json!({"state":"failed", "code":failure.code, "retrying":retrying,
                 "text":format!("{} {}", reason(failure), advice(&failure.code, *retrying))});
             if let Some(detail) = &failure.detail {
                 value["detail"] = json!(detail);
             }
-            cause_answer::add_to(&mut value, [start_cause(&failure.code, *retrying)]);
+            cause_answer::add_to(
+                &mut value,
+                [start_cause(&failure.code, *retrying, harness.as_deref())],
+            );
             value
         }
     }
 }
 
-pub fn start_cause(code: &str, retrying: bool) -> Cause {
+pub fn start_cause(code: &str, retrying: bool, harness: Option<&str>) -> Cause {
     match code {
         // The stored detail is prose; it does not carry a module id.
         "note_failed" => hire::hire_first_message_unsent(None, retrying),
@@ -44,9 +51,11 @@ pub fn start_cause(code: &str, retrying: bool) -> Cause {
         "folder_missing" => hire::hire_folder_missing(retrying),
         "folder_not_approved" => hire::hire_folder_not_approved(retrying),
         "placement_root_changed" => hire::hire_folder_left_project(retrying),
-        "runner_unavailable" => hire::hire_program_unreachable(retrying),
-        "runner_busy" => hire::hire_program_busy(retrying),
-        "runner_unsupported" | "harness_not_supported" => hire::hire_program_too_old(retrying),
+        "runner_unavailable" => hire::hire_program_unreachable(retrying, harness),
+        "runner_busy" => hire::hire_program_busy(retrying, harness),
+        "runner_unsupported" | "harness_not_supported" => {
+            hire::hire_program_too_old(retrying, harness)
+        }
         "persona_not_ready" => hire::hire_persona_not_ready(retrying),
         "rootless_workspace_unavailable" => hire::hire_own_folder_unavailable(retrying),
         "workspace_root_unset" => hire::hire_workspace_without_folder(retrying),
@@ -192,6 +201,9 @@ mod tests {
             "hire_chat_not_started",
         ]) {
             for retrying in [false, true] {
+                let program = expected_cause
+                    .starts_with("hire_program_")
+                    .then_some("opencode");
                 let advice = match (code, retrying) {
                     ("model_not_offered", true) => "CortexKit tries again by itself. If the model is gone for good, retire this Fonso and hire it with another one.",
                     ("runner_unsupported" | "harness_not_supported", false) => "Update it, then retire this Fonso and hire it again.",
@@ -204,13 +216,15 @@ mod tests {
                         detail: None,
                     },
                     retrying,
+                    harness: program.map(str::to_owned),
                 });
                 let causes = actual.as_object_mut().unwrap().remove("causes").unwrap();
                 assert_eq!(causes[0]["code"], expected_cause, "{code}");
-                assert_eq!(
-                    causes[0]["values"],
-                    json!({"again": if retrying { "by_itself" } else { "no" }})
-                );
+                let mut facts = json!({"again": if retrying { "by_itself" } else { "no" }});
+                if let Some(program) = program {
+                    facts["program"] = json!({"id":program});
+                }
+                assert_eq!(causes[0]["values"], facts);
                 assert_eq!(
                     actual,
                     json!({"state":"failed", "code":code, "retrying":retrying,
@@ -228,6 +242,7 @@ mod tests {
                 detail: detail.map(str::to_owned),
             },
             retrying,
+            harness: None,
         })["text"]
             .clone()
     }

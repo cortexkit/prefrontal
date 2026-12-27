@@ -1,0 +1,523 @@
+{
+  "method": "consent.request",
+  "params": {
+    "dedup_key": "module-hooks:key-guard",
+    "default": "deny",
+    "facts": [
+      {
+        "label": "Module",
+        "value": "key-guard"
+      },
+      {
+        "label": "Program",
+        "value": "/Applications/key-guard"
+      },
+      {
+        "label": "Tool calls that it can change",
+        "value": "bash, edit, fetch, list, read, write"
+      },
+      {
+        "label": "Tool calls that it can stop",
+        "value": "bash, edit, fetch, list, read, write"
+      },
+      {
+        "label": "Tool calls that it can ask you about",
+        "value": "bash, edit, fetch, list, read, write"
+      },
+      {
+        "label": "Tools whose results it can see",
+        "value": "bash, edit, fetch, list, read, write"
+      },
+      {
+        "label": "Tools to whose results it can add text",
+        "value": "bash, edit, fetch, list, read, write"
+      },
+      {
+        "label": "Tools whose results it can change",
+        "value": "bash, edit, fetch, list, read, write"
+      }
+    ],
+    "kind": "consent",
+    "late_execution": "execute",
+    "material_damage": true,
+    "no_answer": "Until you answer, key-guard does only what you allowed before.",
+    "on_expiry": "deny",
+    "options": [
+      {
+        "effect": "grant",
+        "id": "allow",
+        "label": "Allow"
+      },
+      {
+        "effect": "decline",
+        "id": "deny",
+        "label": "Don’t allow"
+      }
+    ],
+    "prompt": "Can read your messages.\nNew: Can read your messages and add text to them.\nCan read your messages and change them before the model sees them.\nNew: Can change a tool call before it runs. Only for bash and edit.\nNew: Can change a tool call before it runs. Only for 6 tools.\nNew: Can stop a tool call before it runs. Only for 6 tools.\nNew: Can ask you before a tool call runs. Only for 6 tools.\nNew: Can see what tools return. Only for 6 tools.\nNew: Can see what tools return and add text to it. Only for 6 tools.\nNew: Can see what tools return and change it before the model or a program sees it. Only for 6 tools.\nNew: Can read the model’s answers.\nNew: Can read the model’s answers and add text to them.\nIt counts for all your Fonsos on example-mac and for the work they hand out, until you remove it on the Permissions page.\nIf it isn’t running, your messages can’t be sent.\nNew: If it isn’t running, these tool calls don’t run.\nNew: If it isn’t running, the model doesn’t get what these tools return.",
+    "require_presence": true,
+    "scope": {
+      "hooks": [
+        {
+          "hook": "pre_user",
+          "on_unavailable": "refuse",
+          "ops": []
+        },
+        {
+          "hook": "pre_user",
+          "on_unavailable": "refuse",
+          "ops": [
+            "append"
+          ]
+        },
+        {
+          "hook": "pre_user",
+          "on_unavailable": "refuse",
+          "ops": [
+            "replace"
+          ]
+        },
+        {
+          "hook": "pre_tool",
+          "on_unavailable": "refuse",
+          "ops": [],
+          "phase": "mutate",
+          "tools": [
+            "bash",
+            "edit"
+          ]
+        },
+        {
+          "hook": "pre_tool",
+          "on_unavailable": "refuse",
+          "ops": [],
+          "phase": "mutate",
+          "tools": [
+            "bash",
+            "edit",
+            "fetch",
+            "list",
+            "read",
+            "write"
+          ]
+        },
+        {
+          "hook": "pre_tool",
+          "on_unavailable": "refuse",
+          "ops": [],
+          "phase": "validate",
+          "tools": [
+            "bash",
+            "edit",
+            "fetch",
+            "list",
+            "read",
+            "write"
+          ]
+        },
+        {
+          "hook": "pre_tool",
+          "on_unavailable": "refuse",
+          "ops": [],
+          "phase": "approve",
+          "tools": [
+            "bash",
+            "edit",
+            "fetch",
+            "list",
+            "read",
+            "write"
+          ]
+        },
+        {
+          "hook": "post_tool",
+          "on_unavailable": "refuse",
+          "ops": [],
+          "tools": [
+            "bash",
+            "edit",
+            "fetch",
+            "list",
+            "read",
+            "write"
+          ]
+        },
+        {
+          "hook": "post_tool",
+          "on_unavailable": "refuse",
+          "ops": [
+            "append"
+          ],
+          "tools": [
+            "bash",
+            "edit",
+            "fetch",
+            "list",
+            "read",
+            "write"
+          ]
+        },
+        {
+          "hook": "post_tool",
+          "on_unavailable": "refuse",
+          "ops": [
+            "replace"
+          ],
+          "tools": [
+            "bash",
+            "edit",
+            "fetch",
+            "list",
+            "read",
+            "write"
+          ]
+        },
+        {
+          "hook": "post_assistant",
+          "on_unavailable": "pass",
+          "ops": []
+        },
+        {
+          "hook": "post_assistant",
+          "on_unavailable": "pass",
+          "ops": [
+            "append"
+          ]
+        }
+      ],
+      "module_id": "key-guard",
+      "operation": "module_hooks.allow"
+    },
+    "target": {
+      "kind": "module",
+      "label": "key-guard"
+    },
+    "title": "Allow “key-guard” to do more in your chats on example-mac?",
+    "urgency": "normal",
+    "words": {
+      "facts": [
+        {
+          "label": {
+            "code": "module"
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "program"
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "hook_tools",
+            "values": {
+              "what": "call_change"
+            }
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "hook_tools",
+            "values": {
+              "what": "call_stop"
+            }
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "hook_tools",
+            "values": {
+              "what": "call_ask"
+            }
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "hook_tools",
+            "values": {
+              "what": "result_read"
+            }
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "hook_tools",
+            "values": {
+              "what": "result_add"
+            }
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "hook_tools",
+            "values": {
+              "what": "result_change"
+            }
+          },
+          "value": "as_written"
+        }
+      ],
+      "no_answer": {
+        "code": "module_as_before_until_answer",
+        "values": {
+          "module": {
+            "id": "key-guard",
+            "name": "key-guard"
+          }
+        }
+      },
+      "options": {
+        "allow": {
+          "label": {
+            "code": "allow"
+          }
+        },
+        "deny": {
+          "label": {
+            "code": "do_not_allow"
+          }
+        }
+      },
+      "prompt": {
+        "join": "lines",
+        "of": [
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_message_read"
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_message_add"
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_message_change"
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_call_change"
+              },
+              {
+                "code": "hook_only_tools",
+                "values": {
+                  "tools": {
+                    "names": [
+                      "bash",
+                      "edit"
+                    ],
+                    "total": 2
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_call_change"
+              },
+              {
+                "code": "hook_only_count",
+                "values": {
+                  "count": 6
+                }
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_call_stop"
+              },
+              {
+                "code": "hook_only_count",
+                "values": {
+                  "count": 6
+                }
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_call_ask"
+              },
+              {
+                "code": "hook_only_count",
+                "values": {
+                  "count": 6
+                }
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_result_read"
+              },
+              {
+                "code": "hook_only_count",
+                "values": {
+                  "count": 6
+                }
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_result_add"
+              },
+              {
+                "code": "hook_only_count",
+                "values": {
+                  "count": 6
+                }
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_result_change"
+              },
+              {
+                "code": "hook_only_count",
+                "values": {
+                  "count": 6
+                }
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_answer_read"
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_answer_add"
+              }
+            ]
+          },
+          {
+            "code": "hook_until_removed",
+            "values": {
+              "on": {
+                "id": "10000000000000000000000000000000",
+                "name": "example-mac"
+              }
+            }
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_waits_messages"
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_waits_calls"
+              }
+            ]
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_new"
+              },
+              {
+                "code": "hook_waits_results"
+              }
+            ]
+          }
+        ]
+      },
+      "target": {
+        "label": "as_written"
+      },
+      "title": {
+        "code": "allow_module_more",
+        "values": {
+          "module": {
+            "id": "key-guard",
+            "name": "key-guard"
+          },
+          "on": {
+            "id": "10000000000000000000000000000000",
+            "name": "example-mac"
+          }
+        }
+      }
+    }
+  }
+}

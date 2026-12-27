@@ -578,15 +578,20 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// The flow id, agent and generation of every row that `generation_conflict`
-    /// parked, without the versions that `flow_instances` joins to each row.
-    pub fn parked_flow_instances(&self) -> Result<Vec<(String, String, i64)>, CoreStoreError> {
+    /// The id, agent, generation and display name of each parked automation.
+    pub fn parked_flow_instances(
+        &self,
+    ) -> Result<Vec<(String, String, i64, String)>, CoreStoreError> {
         self.with_read(|conn| {
             conn.prepare_cached(
                 "SELECT flow_id,agent_id,generation FROM flow_instance
                  WHERE last_error='generation_conflict' ORDER BY package,agent_id",
             )?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .query_map([], |r| {
+                let id: String = r.get(0)?;
+                let name = crate::inbox::flow_name::flow_name(conn, &id, None)?;
+                Ok((id, r.get(1)?, r.get(2)?, name))
+            })?
             .collect()
         })
     }

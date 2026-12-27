@@ -45,6 +45,7 @@ const NEEDED: [&str; 3] = [
     "card-no-answer/v1",
     CAP_CONSENT_NO_EXPIRY_V1,
 ];
+const CARD_WORDS: &str = "card-words/v1";
 
 const SCOPE: &str = "module_hooks";
 const ALLOW_ID: &str = "module-hooks:allow:";
@@ -314,18 +315,34 @@ impl Pass<'_> {
             return Err(format!("Approvals doesn't declare {missing}"));
         }
         let program = self.known.path(module).await?;
-        let filing = Asked {
+        let asked = Asked {
             module,
             computer: self.computer,
             program: program.as_deref(),
             hooks,
             allowed,
+        };
+        let with_words = if declared.iter().any(|capability| capability == CARD_WORDS) {
+            self.store
+                .get_local_machine_binding()
+                .ok()
+                .flatten()
+                .and_then(|binding| asked.filing_with_words(&binding.machine_id))
+        } else {
+            None
+        };
+        let reply = match with_words {
+            Some(filing) => match self.call("consent.request", filing).await {
+                Err(error) if error.code == "elicitation_invalid_request" => {
+                    // This is a refusal of the request, not an unknown transport outcome.
+                    tracing::warn!(module, code = %error.code, "Approvals refused the card with words; filing in English only");
+                    self.call("consent.request", asked.filing()).await
+                }
+                reply => reply,
+            },
+            None => self.call("consent.request", asked.filing()).await,
         }
-        .filing();
-        let reply = self
-            .call("consent.request", filing)
-            .await
-            .map_err(|error| error.message)?;
+        .map_err(|error| error.message)?;
         reply["elicitation_id"]
             .as_str()
             .filter(|id| !id.is_empty())

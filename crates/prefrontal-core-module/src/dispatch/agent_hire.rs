@@ -88,9 +88,38 @@ where
                     value["model"] = json!({"id": model});
                 }
             }
-            Some("harness_not_supported") => {
+            Some(
+                "harness_not_supported"
+                | "runner_unavailable"
+                | "runner_busy"
+                | "runner_unsupported",
+            ) => {
                 if let Some(program) = params["harness"].as_str() {
                     value["program"] = json!({"id": program});
+                }
+            }
+            Some(
+                "review_changed"
+                | "review_expired"
+                | "review_incomplete"
+                | "review_replaced"
+                | "hire_catalog_prepare_pending"
+                | "hire_persona_changed"
+                | "hire_persona_attachment_mismatch",
+            ) => {
+                if let Some(proposer) = params["proposal"]
+                    .as_str()
+                    .and_then(|ask| store.hire_ask_proposer(ask).ok().flatten())
+                {
+                    let name = store
+                        .get_agent_row(&proposer)
+                        .ok()
+                        .flatten()
+                        .map(|agent| agent.name);
+                    value["by"] = match name {
+                        Some(name) => json!({"id": proposer, "name": name}),
+                        None => json!({"id": proposer}),
+                    };
                 }
             }
             Some("purpose_too_long") => {

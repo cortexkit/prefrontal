@@ -1423,10 +1423,19 @@ async fn second_generation_conflict_parks_without_retry_and_publishes_health_sna
     let row = f.row(&a);
     assert_eq!(row.last_error.as_deref(), Some("generation_conflict"));
     assert_eq!(row.marker.as_ref().map(|m| m.generation), Some(2));
+    let title = r#"INSERT INTO flow_package(package,version,code_hash,manifest_json,registered_at_ms)
+        VALUES (?1,1,printf('%064d',0),'{"title":"Nightly wake"}',1)
+        ON CONFLICT(package,version) DO UPDATE SET
+          manifest_json=json_set(flow_package.manifest_json,'$.title','Nightly wake')"#;
+    f.r.store
+        .with_board_write_for_test(|conn| conn.execute(title, [&row.package]).map(|_| ()))
+        .unwrap();
+    f.r.refresh_health().unwrap();
     assert_eq!(
         f.r.health_snapshot(),
         vec![ParkedInstance {
             flow_id: row.flow_id,
+            name: "Nightly wake".into(),
             agent_id: a.clone(),
             generation: 2,
             reason: "generation_conflict".into()

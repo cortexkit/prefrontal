@@ -20,6 +20,7 @@ const GUARD: &str = "key-guard";
 /// the person's answers.
 struct Approvals {
     declares: Mutex<Vec<&'static str>>,
+    refuse_words: Mutex<bool>,
     cards: Mutex<Vec<Value>>,
     answered: tokio::sync::Notify,
     calls: Mutex<Vec<Value>>,
@@ -29,6 +30,7 @@ impl Approvals {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             declares: Mutex::new(["consent/v1"].into_iter().chain(NEEDED).collect()),
+            refuse_words: Mutex::default(),
             cards: Mutex::default(),
             answered: tokio::sync::Notify::default(),
             calls: Mutex::default(),
@@ -92,6 +94,12 @@ impl ConsentTransport for Approvals {
         }
         let mut cards = self.cards.lock().unwrap();
         if body["method"] == "consent.request" {
+            if params.get("words").is_some() && *self.refuse_words.lock().unwrap() {
+                return Err(ErrorBody::new(
+                    "elicitation_invalid_request",
+                    "words_incomplete",
+                ));
+            }
             let same = cards.iter().position(|card| {
                 card["state"] == "pending" && card["dedup_key"] == params["dedup_key"]
             });
@@ -162,6 +170,13 @@ impl Computer {
     fn restart(&mut self) {
         self.state = State::default();
         self.client = ConsentClient::new(self.store.clone(), self.approvals.clone()).unwrap();
+    }
+
+    fn offer_card_words(&self) {
+        self.store
+            .adopt_daemon_machine_id("10000000000000000000000000000000", 1)
+            .unwrap();
+        self.approvals.declares.lock().unwrap().push(CARD_WORDS);
     }
 
     /// Whether all plans have to be composed again.

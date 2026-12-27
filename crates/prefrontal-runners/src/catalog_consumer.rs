@@ -24,6 +24,7 @@ use subc_protocol::{BindIdentity, Principal, RouteTarget};
 use tokio::sync::Mutex;
 
 mod available;
+pub(crate) mod card_section;
 mod installed_flows;
 mod role_gate;
 mod update_check;
@@ -222,13 +223,9 @@ pub(crate) fn store_error(error: impl std::fmt::Display) -> CatalogRefusal {
     }
 }
 
-fn skill_card_line(pin: &CatalogPin, skill: &InstalledSkill) -> String {
-    let mut line = pin.install_card_line("Skill", &skill.summary);
-    if !skill.script_paths.is_empty() {
-        line.push_str("\n  Runs scripts: ");
-        line.push_str(&skill.script_paths.join(", "));
-    }
-    line
+fn skill_card_line(pin: &CatalogPin, skill: &InstalledSkill) -> card_section::ReviewLine {
+    card_section::ReviewLine::package(pin, &skill.summary, card_section::PackageLine::Skill)
+        .scripts(&skill.script_paths)
 }
 
 impl CatalogConsumer {
@@ -610,7 +607,10 @@ impl CatalogConsumer {
                     });
                     match result {
                         Ok(Some(section)) => {
-                            skill_lines.insert(pin.name.as_str(), section);
+                            skill_lines.insert(
+                                pin.name.as_str(),
+                                card_section::ReviewLine::github(section),
+                            );
                         }
                         Ok(None) => {}
                         Err(refusal) => {
@@ -699,7 +699,16 @@ impl CatalogConsumer {
                 .collect();
             lines.extend(skill_lines.into_values());
             lines.extend(role_lines);
-            let mut reply = json!({"ok": true, "card_section": lines.join("\n")});
+            let accepts_words = params["accepts"].as_array().is_some_and(|accepts| {
+                accepts
+                    .iter()
+                    .any(|name| name.as_str() == Some("card.words"))
+            });
+            let (section, words) = card_section::section(lines, accepts_words);
+            let mut reply = json!({"ok": true, "card_section": section});
+            if let Some(words) = words {
+                reply["card_section_words"] = json!(words);
+            }
             let package_asks = update_check::package_asks(
                 &pins,
                 &present,

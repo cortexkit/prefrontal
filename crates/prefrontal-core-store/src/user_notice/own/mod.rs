@@ -9,11 +9,13 @@ mod changes;
 mod fonsos;
 mod imports;
 mod messages;
+mod rooms;
 mod system;
 pub use changes::*;
 pub use fonsos::*;
 pub use imports::*;
 pub use messages::*;
+pub(crate) use rooms::*;
 pub use system::*;
 
 #[cfg(any(test, feature = "test-support"))]

@@ -141,14 +141,10 @@ pub const HIRE_PROGRAM_BUSY: StaticCauseDefinition = StaticCauseDefinition::new(
     "wait",
     "The program in which the Fonso's chat runs is busy.",
 )
-.with_values(&[StaticValueSpec::choice("again", &["by_itself", "no"])]);
+.with_values(PROGRAM_VALUES);
 
-pub fn hire_program_busy(retrying: bool) -> Cause {
-    let cause = super::make(HIRE_PROGRAM_BUSY);
-    cause.with_value(
-        "again",
-        Value::choice(if retrying { "by_itself" } else { "no" }),
-    )
+pub fn hire_program_busy(retrying: bool, program: Option<&str>) -> Cause {
+    with_program(HIRE_PROGRAM_BUSY, retrying, program)
 }
 
 pub const HIRE_PROGRAM_TOO_OLD: StaticCauseDefinition = StaticCauseDefinition::new(
@@ -156,14 +152,10 @@ pub const HIRE_PROGRAM_TOO_OLD: StaticCauseDefinition = StaticCauseDefinition::n
     "update",
     "The program in which the Fonso's chat should run can't start new chats.",
 )
-.with_values(&[StaticValueSpec::choice("again", &["by_itself", "no"])]);
+.with_values(PROGRAM_VALUES);
 
-pub fn hire_program_too_old(retrying: bool) -> Cause {
-    let cause = super::make(HIRE_PROGRAM_TOO_OLD);
-    cause.with_value(
-        "again",
-        Value::choice(if retrying { "by_itself" } else { "no" }),
-    )
+pub fn hire_program_too_old(retrying: bool, program: Option<&str>) -> Cause {
+    with_program(HIRE_PROGRAM_TOO_OLD, retrying, program)
 }
 
 pub const HIRE_PROGRAM_UNREACHABLE: StaticCauseDefinition = StaticCauseDefinition::new(
@@ -171,14 +163,26 @@ pub const HIRE_PROGRAM_UNREACHABLE: StaticCauseDefinition = StaticCauseDefinitio
     "connection",
     "The program in which the Fonso's chat runs doesn't answer.",
 )
-.with_values(&[StaticValueSpec::choice("again", &["by_itself", "no"])]);
+.with_values(PROGRAM_VALUES);
 
-pub fn hire_program_unreachable(retrying: bool) -> Cause {
-    let cause = super::make(HIRE_PROGRAM_UNREACHABLE);
-    cause.with_value(
+pub fn hire_program_unreachable(retrying: bool, program: Option<&str>) -> Cause {
+    with_program(HIRE_PROGRAM_UNREACHABLE, retrying, program)
+}
+
+const PROGRAM_VALUES: &[StaticValueSpec] = &[
+    StaticValueSpec::choice("again", &["by_itself", "no"]),
+    StaticValueSpec::thing("program", "program").optional(),
+];
+
+fn with_program(definition: StaticCauseDefinition, retrying: bool, program: Option<&str>) -> Cause {
+    let cause = super::make(definition).with_value(
         "again",
         Value::choice(if retrying { "by_itself" } else { "no" }),
-    )
+    );
+    match program.filter(|program| !program.is_empty()) {
+        Some(program) => cause.with_value("program", Value::thing(program)),
+        None => cause,
+    }
 }
 
 pub const HIRE_WORKSPACE_FOLDER_ELSEWHERE: StaticCauseDefinition = StaticCauseDefinition::new(

@@ -172,7 +172,7 @@ impl ManagerRuntime {
         now: i64,
     ) -> crate::health_report::HealthAssessment {
         use prefrontal_base::cause_answer::HealthCauses;
-        use prefrontal_core::causes::{health, Cause};
+        use prefrontal_core::causes::{health, phrases::Names};
         use subc_client_rs::{HealthReport, HealthStatus};
         const COMPLETING_BACKLOG: usize = 5;
 
@@ -393,40 +393,32 @@ impl ManagerRuntime {
 
         // Keep all the findings in the same priority order as the summary,
         // even though the operator detail names only the highest one.
-        let findings: [(bool, fn() -> Cause); 9] = [
-            (snap.store_error.is_some(), health::own_store_unreadable),
-            (overdue.is_some(), health::request_slow),
-            (
-                worktree_preservation_failure_detail.is_some(),
-                health::task_folder_unsaved,
-            ),
-            (!parked_flows.is_empty(), health::automation_conflict),
-            (
-                !wake_probe_failures.is_empty(),
-                health::chat_state_unreadable,
-            ),
-            (
-                snap.computed_at != 0 && !owner_held_past_bound.is_empty(),
-                health::no_program_for_messages,
-            ),
-            (
-                snap.computed_at != 0 && critical_past_floor > 0,
-                health::messages_waiting,
-            ),
-            (
-                snap.computed_at != 0 && snap.memory_store_divergence_active > 0,
-                health::work_records_differ,
-            ),
-            (
-                snap.computed_at != 0 && snap.completing > COMPLETING_BACKLOG,
-                health::finished_work_waiting,
-            ),
+        let findings = [
+            snap.store_error
+                .is_some()
+                .then(health::own_store_unreadable),
+            overdue.is_some().then(health::request_slow),
+            worktree_preservation_failure_detail
+                .is_some()
+                .then(health::task_folder_unsaved),
+            (!parked_flows.is_empty()).then(|| {
+                let names: std::collections::BTreeSet<_> =
+                    parked_flows.iter().map(|flow| &flow.name).collect();
+                let total = names.len();
+                health::automation_conflict(Some(&Names::new(names, total)))
+            }),
+            (!wake_probe_failures.is_empty()).then(health::chat_state_unreadable),
+            (snap.computed_at != 0 && !owner_held_past_bound.is_empty())
+                .then(health::no_program_for_messages),
+            (snap.computed_at != 0 && critical_past_floor > 0).then(health::messages_waiting),
+            (snap.computed_at != 0 && snap.memory_store_divergence_active > 0)
+                .then(health::work_records_differ),
+            (snap.computed_at != 0 && snap.completing > COMPLETING_BACKLOG)
+                .then(health::finished_work_waiting),
         ];
         let mut causes = HealthCauses::default();
-        for (present, cause) in findings {
-            if present {
-                causes.push(cause());
-            }
+        for cause in findings.into_iter().flatten() {
+            causes.push(cause);
         }
 
         // Use the same priority order for the operator detail and the plain summary.

@@ -17,6 +17,7 @@ pub enum CatalogHireStartStatus {
         failure: HireFailure,
         /// Core tries the start again without anyone asking for it.
         retrying: bool,
+        harness: Option<String>,
     },
     /// Its persona needs a module that the person hasn't allowed in chats. Holds
     /// what [`AlfonsoCoreStore::hold_head_for_module`] saved.
@@ -40,7 +41,7 @@ pub(crate) const START_STATUS_INPUTS: &[&str] = &[
 /// send its first message (step E). A chat that someone started another way
 /// settles a failed start.
 const FAILED_DIRECT_STARTS: &str =
-    "SELECT listed.value,h.request_key,h.reply_json FROM json_each(?1) listed
+    "SELECT listed.value,h.request_key,h.reply_json,json_extract(h.params_json,'$.harness') FROM json_each(?1) listed
     CROSS JOIN hire_requests h ON h.request_key=(SELECT request_key FROM hire_requests
         WHERE agent_id=listed.value ORDER BY created_at_ms DESC,request_key DESC LIMIT 1)
     WHERE h.state='failed'
@@ -54,7 +55,9 @@ const MODULE_HOLDS: &str = "SELECT listed.value,r.module_hold FROM json_each(?1)
 
 fn deferred_starts_sql(detail: &str) -> String {
     format!(
-        "SELECT listed.value,last_error,{detail},{DEFERRED_START_RESUMES} FROM json_each(?1) listed
+        "SELECT listed.value,last_error,{detail},{DEFERRED_START_RESUMES},
+           (SELECT json_extract(h.params_json,'$.harness') FROM hire_requests h WHERE h.request_key=d.request_key)
+         FROM json_each(?1) listed
          CROSS JOIN catalog_hire_deferred_start d ON d.agent_id=listed.value
          WHERE state IN ('waiting','failed')"
     )
@@ -164,6 +167,7 @@ pub(crate) fn start_statuses(
                         detail: row.get(2)?,
                     },
                     retrying: row.get(3)?,
+                    harness: row.get(4)?,
                 },
                 None => CatalogHireStartStatus::WaitingForPersona,
             };
@@ -175,10 +179,10 @@ pub(crate) fn start_statuses(
     let failed = conn
         .prepare_cached(FAILED_DIRECT_STARTS)?
         .query_map([undecided(&decided)?], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
         })?
-        .collect::<rusqlite::Result<Vec<(String, String, String)>>>()?;
-    for (agent, key, reply) in failed {
+        .collect::<rusqlite::Result<Vec<(String, String, String, Option<String>)>>>()?;
+    for (agent, key, reply, harness) in failed {
         // One unreadable reply must not hide the whole fleet.
         let status = match serde_json::from_str::<HireReply>(&reply) {
             Ok(reply) => {
@@ -188,6 +192,7 @@ pub(crate) fn start_statuses(
                         Some(CatalogHireStartStatus::StartFailed {
                             failure: HireFailure { code, detail },
                             retrying,
+                            harness,
                         })
                     }
                     _ => None,

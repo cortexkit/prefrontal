@@ -68,13 +68,15 @@ pub const HIRE_INSTALL_CHANGED: StaticCauseDefinition = StaticCauseDefinition::n
     "hire_install_changed",
     "input",
     "What the persona installs changed after the hire was approved.",
-);
+)
+.with_values(HIRE_PROPOSER);
 
 pub const HIRE_INSTALL_EXPIRED: StaticCauseDefinition = StaticCauseDefinition::new(
     "hire_install_expired",
     "input",
     "The list of what the persona installs couldn't be made in time, or got too old.",
-);
+)
+.with_values(HIRE_PROPOSER);
 
 pub const HIRE_INSTALL_REFUSED: StaticCauseDefinition = StaticCauseDefinition::new(
     "hire_install_refused",
@@ -86,7 +88,10 @@ pub const HIRE_PERSONA_CHANGED: StaticCauseDefinition = StaticCauseDefinition::n
     "hire_persona_changed",
     "input",
     "The persona was updated after the hire was proposed, so the card isn't true any more.",
-);
+)
+.with_values(HIRE_PROPOSER);
+
+const HIRE_PROPOSER: &[StaticValueSpec] = &[StaticValueSpec::thing("by", "fonso").optional()];
 
 pub const HIRE_PERSONA_NOT_ALLOWED: StaticCauseDefinition = StaticCauseDefinition::new(
     "hire_persona_not_allowed",

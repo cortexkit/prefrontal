@@ -136,7 +136,7 @@ pub fn known(policy: &HookPolicy, module: &str) -> Option<Problem> {
         "{} {}",
         sentence(reason, module, &runners.join(", ")),
         if foreign.may_hold_up_chats() {
-            "New chats wait until that changes, or until you turn the module off or remove it on the Permissions page. Chats that already run go on as they are."
+            "New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are."
         } else {
             "Your chats go on without this module."
         }

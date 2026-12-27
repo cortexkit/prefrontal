@@ -1294,11 +1294,12 @@ fn causes_baseline_import_stops() {
         );
         assert_eq!(stop.code, code);
         assert_eq!(stop.detail, detail);
-        assert_eq!(
-            policy::failure_cause(&(&row).into(), &stop).code,
-            cause,
-            "{step:?}: {code}"
-        );
+        let actual = policy::failure_cause(&(&row).into(), &stop);
+        assert_eq!(actual.code, cause, "{step:?}: {code}");
+        if code == "harness_not_installed" {
+            let actual = serde_json::to_value(actual).unwrap();
+            assert_eq!(actual["values"]["program"], json!({"id":"opencode2"}));
+        }
         assert_eq!(
             policy::failure_view(&stop),
             (expected, retryable),

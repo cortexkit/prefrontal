@@ -297,7 +297,7 @@ async fn catalog_consumer_v1_vectors_match_hashes_and_decode_core_types() {
         ),
         (
             "README.md",
-            "773d7c53c4651f2285bbad0f1b3c33c62311086f35a86ff55d0a11498defd109",
+            "5838bf1a86d05d35d3b2c8560c905c7bb3a06fa4aa4c1f645b4cd3d68c81fcd0",
         ),
     ];
     let sums = include_str!("../../../test-vectors/catalog-consumer-v1/SHA256SUMS");
@@ -436,7 +436,7 @@ fn skill_card_line_lists_scripts_in_manifest_order() {
         forked_from: None,
     };
     assert_eq!(
-        skill_card_line(&pin, &skill),
+        card_section::section(vec![skill_card_line(&pin, &skill)], false).0,
         "Skill @example/hello 1.0.0: Greeting skill for a new agent\n  Runs scripts: scripts/z.js, scripts/a.js"
     );
 }

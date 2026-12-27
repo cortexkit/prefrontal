@@ -56,6 +56,61 @@ pub(super) fn other_computer() -> Thing {
     Thing::new("computer-b", "Laptop")
 }
 
+pub fn room_notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
+    use RoomRepairWhy::*;
+
+    let room = "Design review";
+    let repair = |repair: RoomRepairNotice| repair.for_room(room).content();
+    vec![
+        ("only-here", repair(RoomRepairNotice::OnlyHere)),
+        (
+            "copy-removed",
+            repair(RoomRepairNotice::Removed(Incomplete)),
+        ),
+        (
+            "still-damaged",
+            repair(RoomRepairNotice::StillDamaged {
+                why: Gap,
+                carried: false,
+            }),
+        ),
+        (
+            "partly-rebuilt",
+            repair(RoomRepairNotice::PartlyRebuilt {
+                why: Unreadable,
+                carried: true,
+                back: 1_234,
+                before: Some(2_345),
+            }),
+        ),
+        (
+            "partly-rebuilt-before-unknown",
+            repair(RoomRepairNotice::PartlyRebuilt {
+                why: NotReceived,
+                carried: false,
+                back: 1,
+                before: None,
+            }),
+        ),
+        ("rebuilt", repair(RoomRepairNotice::Rebuilt)),
+        ("identity", RoomIncidentNotice::Identity.content()),
+        ("not-allowed", RoomIncidentNotice::NotAllowed.content()),
+        ("stuck", RoomIncidentNotice::Stuck.content()),
+        (
+            "holds-posts",
+            RoomIncidentNotice::HoldsPosts(room.into()).content(),
+        ),
+        (
+            "damaged",
+            RoomIncidentNotice::Damaged(room.into()).content(),
+        ),
+        (
+            "gets-nothing",
+            RoomIncidentNotice::GetsNothing(room.into()).content(),
+        ),
+    ]
+}
+
 pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
     let refusal = Some("The runner is shutting down.");
     let stopped = ModuleGoneHow::Stopped;

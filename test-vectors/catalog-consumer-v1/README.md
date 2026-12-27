@@ -14,6 +14,10 @@ installing flows is not required to pin the request shape.
 - `prefetch.json`: the exact `catalog_consumer.prefetch` params captured for
   each declared capability and its accepted `{"ready":true}` reply. Each
   consumer's `packages` array contains only its declared kind.
+- `card-words.json`: a check that opts into `card.words`. The new
+  `card_section_words` contains Prefrontal's phrases alongside the English
+  installation lines. `catalog_check_words_are_opt_in_and_cover_all_our_install_lines`
+  writes this sample when `CATALOG_CARD_WORDS_SAMPLE` names the output file.
 
 In both files, `requests` records the fake consumer module, its declared
 capability, the method passed to the route, and the params passed with it. The
@@ -27,5 +31,5 @@ Regenerate from the repository root:
 ENTO_WRITE_SERVED_VECTORS=1 cargo test --workspace --all-targets --locked served_vectors::catalog_consumer_v1_requests_match_published_files
 ```
 
-`SHA256SUMS` records the checksums of these two JSON files and this README;
+`SHA256SUMS` records the checksums of the JSON files and this README;
 recompute it after regeneration so consumers can verify their copies.

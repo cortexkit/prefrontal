@@ -47,6 +47,14 @@ fn a_cleared_room_fault_resolves_each_alert_episode_without_stacking() {
         });
         let rows = alerts(&store);
         assert_eq!(rows.len(), episode);
+        let open = &rows[0];
+        let words = open.person_words().unwrap();
+        assert_eq!(
+            words["title"],
+            serde_json::json!({"code":"room_holds_posts","values":{"room":"room-a"}})
+        );
+        assert_eq!(words["body"]["code"], "room_holds_posts_more");
+        assert!(words.get("resolution").is_none());
         assert_eq!(
             rows.iter().filter(|row| row.resolved_at.is_none()).count(),
             1
@@ -54,7 +62,17 @@ fn a_cleared_room_fault_resolves_each_alert_episode_without_stacking() {
         write(&store, |tx| {
             clear_incident(tx, "room-a", "residence", at + 2)
         });
-        assert!(alerts(&store).iter().all(|row| row.state == "resolved"));
+        for row in alerts(&store) {
+            assert_eq!(row.state, "resolved");
+            assert_eq!(
+                row.resolution.as_deref(),
+                Some("Messages are flowing again.")
+            );
+            assert_eq!(
+                row.person_words().unwrap()["resolution"]["code"],
+                "room_flows_again"
+            );
+        }
     }
     assert_eq!(
         alerts(&store)

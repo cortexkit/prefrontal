@@ -1,0 +1,138 @@
+{
+  "method": "consent.request",
+  "params": {
+    "dedup_key": "module-hooks:key-guard",
+    "default": "deny",
+    "facts": [
+      {
+        "label": "Module",
+        "value": "key-guard"
+      },
+      {
+        "label": "Program",
+        "value": "/Applications/key-guard"
+      }
+    ],
+    "kind": "consent",
+    "late_execution": "execute",
+    "material_damage": true,
+    "no_answer": "Until you answer, key-guard isn’t used in any chat.",
+    "on_expiry": "deny",
+    "options": [
+      {
+        "effect": "grant",
+        "id": "allow",
+        "label": "Allow"
+      },
+      {
+        "effect": "decline",
+        "id": "deny",
+        "label": "Don’t allow"
+      }
+    ],
+    "prompt": "Can read your messages and change them before the model sees them.\nIt counts for all your Fonsos on example-mac and for the work they hand out, until you remove it on the Permissions page.\nIf it isn’t running, your messages can’t be sent.",
+    "require_presence": true,
+    "scope": {
+      "hooks": [
+        {
+          "hook": "pre_user",
+          "on_unavailable": "refuse",
+          "ops": [
+            "replace"
+          ]
+        }
+      ],
+      "module_id": "key-guard",
+      "operation": "module_hooks.allow"
+    },
+    "target": {
+      "kind": "module",
+      "label": "key-guard"
+    },
+    "title": "Allow “key-guard” in your chats on example-mac?",
+    "urgency": "normal",
+    "words": {
+      "facts": [
+        {
+          "label": {
+            "code": "module"
+          },
+          "value": "as_written"
+        },
+        {
+          "label": {
+            "code": "program"
+          },
+          "value": "as_written"
+        }
+      ],
+      "no_answer": {
+        "code": "module_unused_until_answer",
+        "values": {
+          "module": {
+            "id": "key-guard",
+            "name": "key-guard"
+          }
+        }
+      },
+      "options": {
+        "allow": {
+          "label": {
+            "code": "allow"
+          }
+        },
+        "deny": {
+          "label": {
+            "code": "do_not_allow"
+          }
+        }
+      },
+      "prompt": {
+        "join": "lines",
+        "of": [
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_message_change"
+              }
+            ]
+          },
+          {
+            "code": "hook_until_removed",
+            "values": {
+              "on": {
+                "id": "10000000000000000000000000000000",
+                "name": "example-mac"
+              }
+            }
+          },
+          {
+            "join": "sentences",
+            "of": [
+              {
+                "code": "hook_waits_messages"
+              }
+            ]
+          }
+        ]
+      },
+      "target": {
+        "label": "as_written"
+      },
+      "title": {
+        "code": "allow_module",
+        "values": {
+          "module": {
+            "id": "key-guard",
+            "name": "key-guard"
+          },
+          "on": {
+            "id": "10000000000000000000000000000000",
+            "name": "example-mac"
+          }
+        }
+      }
+    }
+  }
+}

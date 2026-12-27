@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use prefrontal_core::causes::phrases::{self as p, Names, Text, Thing};
 use serde_json::{json, Value};
 
 use super::list::{Hook, HookEntry, HookList, OnUnavailable, Op, Phase};
@@ -25,58 +26,108 @@ pub struct Asked<'a> {
     pub allowed: Option<&'a HookList>,
 }
 
-fn work_sentence(entry: &HookEntry) -> &'static str {
+fn work_sentence(
+    entry: &HookEntry,
+) -> (
+    &'static str,
+    fn() -> Text,
+    Option<(&'static str, &'static str)>,
+) {
     let any = |ops: &[Op]| ops.iter().any(|op| entry.ops.contains(op));
     match (entry.hook, entry.phase) {
-        (Hook::PreUser, _) if any(&[Op::Replace]) => {
-            "Can read your messages and change them before the model sees them"
-        }
-        (Hook::PreUser, _) if any(&[Op::Prepend, Op::Append]) => {
-            "Can read your messages and add text to them"
-        }
-        (Hook::PreUser, _) => "Can read your messages",
-        (Hook::PreTool, Some(Phase::Validate)) => "Can stop a tool call before it runs",
-        (Hook::PreTool, Some(Phase::Approve)) => "Can ask you before a tool call runs",
-        (Hook::PreTool, _) => "Can change a tool call before it runs",
-        (Hook::PostTool, _) if any(&[Op::Replace, Op::ReplaceStructured]) => {
-            "Can see what tools return and change it before the model or a program sees it"
-        }
-        (Hook::PostTool, _) if any(&[Op::Prepend, Op::Append]) => {
-            "Can see what tools return and add text to it"
-        }
-        (Hook::PostTool, _) => "Can see what tools return",
-        (Hook::PostAssistant, _) if any(&[Op::Prepend, Op::Append]) => {
-            "Can read the model's answers and add text to them"
-        }
-        (Hook::PostAssistant, _) => "Can read the model's answers",
+        (Hook::PreUser, _) if any(&[Op::Replace]) => (
+            "Can read your messages and change them before the model sees them",
+            p::hook_message_change,
+            None,
+        ),
+        (Hook::PreUser, _) if any(&[Op::Prepend, Op::Append]) => (
+            "Can read your messages and add text to them",
+            p::hook_message_add,
+            None,
+        ),
+        (Hook::PreUser, _) => ("Can read your messages", p::hook_message_read, None),
+        (Hook::PreTool, Some(Phase::Validate)) => (
+            "Can stop a tool call before it runs",
+            p::hook_call_stop,
+            Some(("call_stop", "Tool calls that it can stop")),
+        ),
+        (Hook::PreTool, Some(Phase::Approve)) => (
+            "Can ask you before a tool call runs",
+            p::hook_call_ask,
+            Some(("call_ask", "Tool calls that it can ask you about")),
+        ),
+        (Hook::PreTool, _) => (
+            "Can change a tool call before it runs",
+            p::hook_call_change,
+            Some(("call_change", "Tool calls that it can change")),
+        ),
+        (Hook::PostTool, _) if any(&[Op::Replace, Op::ReplaceStructured]) => (
+            "Can read what tools return and change it before the model or a program sees it",
+            p::hook_result_change,
+            Some((
+                "result_change",
+                "Tools whose results it can read and change",
+            )),
+        ),
+        (Hook::PostTool, _) if any(&[Op::Prepend, Op::Append]) => (
+            "Can read what tools return and add text to it",
+            p::hook_result_add,
+            Some((
+                "result_add",
+                "Tools whose results it can read and add text to",
+            )),
+        ),
+        (Hook::PostTool, _) => (
+            "Can read what tools return",
+            p::hook_result_read,
+            Some(("result_read", "Tools whose results it can read")),
+        ),
+        (Hook::PostAssistant, _) if any(&[Op::Prepend, Op::Append]) => (
+            "Can read the model's answers and add text to them",
+            p::hook_answer_add,
+            None,
+        ),
+        (Hook::PostAssistant, _) => ("Can read the model's answers", p::hook_answer_read, None),
     }
 }
 
 fn tools_suffix(tools: &BTreeSet<String>) -> String {
-    if tools.len() > TOOLS_NAMED {
+    if tools.is_empty() || tools.len() > TOOLS_NAMED {
         return format!(" (only {} tools)", tools.len());
     }
-    let names: Vec<_> = tools.iter().map(String::as_str).collect();
-    let named = match names.as_slice() {
-        [] => return " (only 0 tools)".into(),
+    format!(
+        " (only {})",
+        names_english(&tools.iter().map(String::as_str).collect::<Vec<_>>())
+    )
+}
+
+fn names_english(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
         [name] => (*name).to_owned(),
         [first @ .., last] => format!("{} and {last}", first.join(", ")),
-    };
-    format!(" (only {named})")
+    }
 }
 
 fn work_line(entry: &HookEntry) -> String {
     let tools = entry.tools.as_ref().map(tools_suffix).unwrap_or_default();
-    format!("{}{tools}", work_sentence(entry))
+    format!("{}{tools}", work_sentence(entry).0)
 }
 
-fn wait_line(hook: Hook) -> Option<&'static str> {
+fn wait_line(hook: Hook) -> Option<(&'static str, fn() -> Text)> {
     match hook {
-        Hook::PreUser => Some("If it isn't running, your messages can't be sent."),
-        Hook::PreTool => Some("If it isn't running, these tool calls don't run."),
-        Hook::PostTool => {
-            Some("If it isn't running, the model doesn't get what these tools return.")
-        }
+        Hook::PreUser => Some((
+            "If it isn't running, your messages can't be sent.",
+            p::hook_waits_messages,
+        )),
+        Hook::PreTool => Some((
+            "If it isn't running, these tool calls don't run.",
+            p::hook_waits_calls,
+        )),
+        Hook::PostTool => Some((
+            "If it isn't running, the model doesn't get what these tools return.",
+            p::hook_waits_results,
+        )),
         Hook::PostAssistant => None,
     }
 }
@@ -126,6 +177,25 @@ pub fn denied_more_label(module: &str) -> String {
     format!("{module} may not do more in your chats than you allowed before")
 }
 
+#[derive(PartialEq)]
+struct Part(String, Text);
+
+impl Part {
+    fn new(english: impl Into<String>, words: Text) -> Self {
+        Self(english.into(), words)
+    }
+
+    fn join(join: &str, separator: &str, parts: Vec<Self>) -> Self {
+        let (english, words): (Vec<_>, Vec<_>) = parts.into_iter().map(|Self(a, b)| (a, b)).unzip();
+        Self(english.join(separator), Text::joined(join, words))
+    }
+
+    fn line(new: bool, parts: impl IntoIterator<Item = Self>) -> Self {
+        let prefix = new.then(|| Self::new("New:", p::hook_new()));
+        Self::join("sentences", " ", prefix.into_iter().chain(parts).collect())
+    }
+}
+
 impl Asked<'_> {
     pub fn title(&self) -> String {
         let (module, computer) = (self.module, self.computer);
@@ -148,14 +218,14 @@ impl Asked<'_> {
             push_once(&mut lines, marked(&work_line(entry), new));
         }
         lines.push(format!(
-            "It counts for all your Fonsos on {} and for the work they hand out, until you remove it on the Permissions page.",
+            "This permission is for all your Fonsos on {} and for the work they hand out, until you revoke it on the Permissions page.",
             self.computer
         ));
         for hook in [Hook::PreUser, Hook::PreTool, Hook::PostTool] {
             if !waits_for(self.hooks, hook) {
                 continue;
             }
-            if let Some(line) = wait_line(hook) {
+            if let Some((line, _)) = wait_line(hook) {
                 let new = self.allowed.is_some_and(|yes| !waits_for(yes, hook));
                 lines.push(marked(line, new));
             }
@@ -215,6 +285,143 @@ impl Asked<'_> {
             "scope": {"operation": "module_hooks.allow", "module_id": module, "hooks": hooks},
             "dedup_key": format!("module-hooks:{module}"),
         })
+    }
+
+    /// Returns no translated filing when the whole card cannot be represented.
+    /// The English-only filing stays available for older Approvals providers.
+    pub fn filing_with_words(&self, computer_id: &str) -> Option<Value> {
+        let module = Thing::new(self.module, self.module);
+        let on = Thing::new(computer_id, self.computer);
+        // Never allow a shortened name to hide information about the permission.
+        if module.name() != self.module || on.name() != self.computer {
+            return None;
+        }
+        let (module_name, computer) = (module.name(), on.name());
+        let (title, no_answer) = if self.allowed.is_some() {
+            (
+                Part::new(
+                    format!("Allow “{module_name}” to do more in your chats on {computer}?"),
+                    p::allow_module_more(&module, &on),
+                ),
+                Part::new(
+                    format!("Until you answer, {module_name} does only what you allowed before."),
+                    p::module_as_before_until_answer(&module),
+                ),
+            )
+        } else {
+            (
+                Part::new(
+                    format!("Allow “{module_name}” in your chats on {computer}?"),
+                    p::allow_module(&module, &on),
+                ),
+                Part::new(
+                    format!("Until you answer, {module_name} isn’t used in any chat."),
+                    p::module_unused_until_answer(&module),
+                ),
+            )
+        };
+        let mut lines = Vec::new();
+        let mut facts = vec![(
+            Part::new("Module", p::module()),
+            Part::new(module_name, Text::AsWritten),
+        )];
+        if let Some(program) = self.program {
+            facts.push((
+                Part::new("Program", p::program()),
+                Part::new(program, Text::AsWritten),
+            ));
+        }
+        for entry in self.hooks.entries() {
+            let (sentence, phrase, label) = work_sentence(entry);
+            let mut parts = vec![Part::new(
+                format!("{}.", sentence.replace('\'', "’")),
+                phrase(),
+            )];
+            if let Some(tools) = &entry.tools {
+                if tools.is_empty() || tools.len() > TOOLS_NAMED {
+                    if !tools.is_empty() {
+                        let (kind, label) = label?;
+                        let fact = (
+                            Part::new(label, p::hook_tools(kind)),
+                            Part::new(
+                                tools
+                                    .iter()
+                                    .map(String::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(", "),
+                                Text::AsWritten,
+                            ),
+                        );
+                        if !facts.contains(&fact) {
+                            facts.push(fact);
+                        }
+                    }
+                    let count = tools.len() as u64;
+                    parts.push(Part::new(
+                        format!("Only for {} tools.", p::forms::count(count)),
+                        p::hook_only_count(count),
+                    ));
+                } else {
+                    let names = Names::new(tools, tools.len());
+                    if !names.names.iter().eq(tools) {
+                        return None;
+                    }
+                    parts.push(Part::new(
+                        format!("Only for {}.", p::forms::names(&names)),
+                        p::hook_only_tools(&names),
+                    ));
+                }
+            }
+            let new = self.allowed.is_some_and(|yes| !yes.covers_work(entry));
+            let line = Part::line(new, parts);
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+        lines.push(Part::new(format!("This permission is for all your Fonsos on {computer} and for the work they hand out, until you revoke it on the Permissions page."), p::hook_until_removed(&on)));
+        for hook in [Hook::PreUser, Hook::PreTool, Hook::PostTool] {
+            if waits_for(self.hooks, hook) {
+                if let Some((line, phrase)) = wait_line(hook) {
+                    let new = self.allowed.is_some_and(|yes| !waits_for(yes, hook));
+                    lines.push(Part::line(
+                        new,
+                        [Part::new(line.replace('\'', "’"), phrase())],
+                    ));
+                }
+            }
+        }
+        let prompt = Part::join("lines", "\n", lines);
+        let allow = Part::new("Allow", p::allow());
+        let deny = Part::new("Don’t allow", p::do_not_allow());
+        for part in [&title, &prompt, &no_answer, &allow, &deny]
+            .into_iter()
+            .chain(facts.iter().flat_map(|(label, value)| [label, value]))
+        {
+            part.1.check().ok()?;
+        }
+        let words = json!({
+            "title": title.1,
+            "prompt": prompt.1,
+            "no_answer": no_answer.1,
+            "target": {"label": Text::AsWritten},
+            "facts": facts.iter().map(|(label, value)| json!({"label": label.1, "value": value.1})).collect::<Vec<_>>(),
+            "options": {(ALLOW): {"label": allow.1}, (DENY): {"label": deny.1}},
+        });
+        if serde_json::to_vec(&words).ok()?.len() > 262_144 {
+            return None;
+        }
+        let mut filing = self.filing();
+        filing["title"] = json!(title.0);
+        filing["prompt"] = json!(prompt.0);
+        filing["no_answer"] = json!(no_answer.0);
+        filing["options"][0]["label"] = json!(allow.0);
+        filing["options"][1]["label"] = json!(deny.0);
+        filing["facts"] = json!(facts
+            .into_iter()
+            .map(|(label, value)| json!({"label": label.0, "value": value.0}))
+            .collect::<Vec<_>>());
+        filing["words"] = words;
+        Some(filing)
     }
 }
 

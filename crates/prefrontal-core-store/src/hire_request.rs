@@ -6,8 +6,8 @@ use crate::agent_configuration::{
 };
 use crate::ask::hire_decision::{accept_edited_hire_ask_conn, hire_action_placement_allowed_conn};
 pub use crate::ask::hire_decision::{
-    validate_catalog_hire_selections, CatalogHireSelections, HireDecision, HireDecisionAction,
-    HIRE_DECISION_MAX_ATTEMPTS,
+    validate_catalog_hire_selections, CatalogHireSelections, HireAskWords, HireDecision,
+    HireDecisionAction, HIRE_DECISION_MAX_ATTEMPTS,
 };
 use crate::import_run::FrozenAvatar;
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};

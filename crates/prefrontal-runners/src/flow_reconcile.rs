@@ -99,6 +99,8 @@ pub struct QueuedFlow {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ParkedInstance {
     pub flow_id: String,
+    #[serde(skip)]
+    pub name: String,
     pub agent_id: String,
     pub generation: i64,
     pub reason: String,
@@ -708,8 +710,9 @@ impl FlowReconciler {
             .parked_flow_instances()
             .map_err(error)?
             .into_iter()
-            .map(|(flow_id, agent_id, generation)| ParkedInstance {
+            .map(|(flow_id, agent_id, generation, name)| ParkedInstance {
                 flow_id,
+                name,
                 agent_id,
                 generation,
                 reason: "generation_conflict".into(),

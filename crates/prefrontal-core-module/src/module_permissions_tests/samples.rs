@@ -157,6 +157,50 @@ async fn module_hooks_permission_samples_match_the_code() {
         "filing-masking.json",
         &filing(&fresh.approvals.filings()[0]),
     );
+    fresh.offer_card_words();
+    fresh.pass(guard_more.to_vec()).await;
+    assert_eq!(
+        fresh.approvals.filings().len(),
+        1,
+        "an unchanged open card must not ring again"
+    );
+
+    let translated = Computer::new("module-permissions-samples-words");
+    translated.offer_card_words();
+    translated.pass(guard_first.to_vec()).await;
+    let first = &translated.approvals.filings()[0];
+    assert_eq!(first["words"]["title"]["code"], "allow_module");
+    record("filing-masking-words.json", &filing(first));
+    translated.approvals.answer(card::ALLOW, true);
+    let tools = ["bash", "edit", "fetch", "list", "read", "write"];
+    let all = json!([
+        {"hook":"pre_user","ops":[]},
+        {"hook":"pre_user","ops":["append"]},
+        {"hook":"pre_user","ops":["replace"]},
+        {"hook":"pre_tool","phase":"validate","tools":tools},
+        {"hook":"pre_tool","phase":"approve","tools":tools},
+        {"hook":"pre_tool","phase":"mutate","tools":tools},
+        {"hook":"pre_tool","phase":"mutate","tools":["bash","edit"]},
+        {"hook":"post_tool","ops":["replace"],"tools":tools},
+        {"hook":"post_tool","ops":["append"],"tools":tools},
+        {"hook":"post_tool","ops":[],"tools":tools},
+        {"hook":"post_assistant","ops":["append"]},
+        {"hook":"post_assistant","ops":[]},
+    ]);
+    translated.pass(vec![listed(GUARD, all)]).await;
+    let more = &translated.approvals.filings()[1];
+    assert_eq!(more["words"]["title"]["code"], "allow_module_more");
+    record("filing-more-words.json", &filing(more));
+
+    let refuses = Computer::new("module-permissions-samples-words-refused");
+    refuses.offer_card_words();
+    *refuses.approvals.refuse_words.lock().unwrap() = true;
+    refuses.pass(guard_more.to_vec()).await;
+    let attempts = refuses.approvals.filings();
+    assert_eq!(attempts.len(), 2);
+    assert!(attempts[0].get("words").is_some());
+    assert_eq!(attempts[1], fresh.approvals.filings()[0]);
+    assert_eq!(refuses.approvals.open().len(), 1);
 
     computer.approvals.answer(card::ALLOW, true);
     let both = [listed(GUARD, masks_keys()), listed(COUNTER, counts_words())];

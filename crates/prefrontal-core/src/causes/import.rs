@@ -43,7 +43,19 @@ define_cause!(
     "update",
     "A part of CortexKit refused to install the persona. Nothing was created yet."
 );
-define_cause!(IMPORT_PROGRAM_MISSING, import_program_missing, "not_found", "The program that the chat comes from isn't installed here, and it's needed to read the chat. Nothing was created.");
+pub const IMPORT_PROGRAM_MISSING: StaticCauseDefinition = StaticCauseDefinition::new(
+    "import_program_missing",
+    "not_found",
+    "The program that the chat comes from isn't installed here, and it's needed to read the chat. Nothing was created.",
+).with_values(&[StaticValueSpec::thing("program", "program").optional()]);
+
+pub fn import_program_missing(program: Option<&str>) -> Cause {
+    let cause = super::make(IMPORT_PROGRAM_MISSING);
+    match program.filter(|program| !program.is_empty()) {
+        Some(program) => cause.with_value("program", Value::thing(program)),
+        None => cause,
+    }
+}
 define_cause!(IMPORT_PUBLISHER_UNCONFIRMED, import_publisher_unconfirmed, "permission", "The persona brings skills of a publisher that the person hasn't confirmed. Nothing was created yet.");
 define_cause!(
     IMPORT_STOPPED,
@@ -72,3 +84,4 @@ define_cause!(
     "The chat waits for the project's main Fonso, whose own import stopped."
 );
 define_cause!(IMPORT_PROJECT_MEMORIES_STOPPED, import_project_memories_stopped, "other", "The project's memories and notes couldn't be brought over. There is no chat in this row. The cause of the part that keeps them follows if it gave one.");
+use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, Value};

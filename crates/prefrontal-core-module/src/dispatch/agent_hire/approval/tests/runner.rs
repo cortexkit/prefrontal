@@ -1014,6 +1014,34 @@ async fn replacement_prepare_caps_the_backoff_and_still_files_a_card() {
         "2.0.0"
     );
     assert!(wire(&store, &replacement)["answer"].is_null());
+    let row = wire(&store, &replacement);
+    let name = row["hireDecision"]["name"].as_str().unwrap();
+    assert_eq!(
+        row["question"],
+        format!("Hire {name} although what the persona installs has changed?")
+    );
+    assert_eq!(
+        row["words"],
+        json!({
+            "question":{"code":"hire_again_approve","values":{"name":name}},
+            "why_it_matters":{"code":"hire_changed"},
+        })
+    );
+    let bytes = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({
+            "question":row["question"], "whyItMatters":row["whyItMatters"],
+            "options":row["options"], "words":row["words"],
+        }))
+        .unwrap()
+    );
+    if let Some(output) = std::env::var_os("HIRE_REPLACEMENT_WORDS_SAMPLE") {
+        std::fs::write(output, bytes).unwrap();
+    } else {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-vectors/hire-app-v1/replacement-words.json");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
+    }
     assert_eq!(
         file_replacements(&store, &relay, &mut retries, || at + 600_000).await,
         None

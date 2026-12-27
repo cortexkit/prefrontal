@@ -256,18 +256,44 @@ async fn file_catalog_hire_replacement(
         &decision.proposer,
     );
     crate::runner_head_tool_runtime::hire_tool::append_start_folder(&mut context, &params);
+    let Some(name) = params["name"].as_str() else {
+        return discard();
+    };
+    let (question, why_it_matters, words) = replacement_question(name);
     let Ok(input) = serde_json::from_value(
         json!({"recipientKind":"user", "askerSessionID":session,
-            "question":"Approve this hire with the persona's updated catalog install?", "context":context,
-            "whyItMatters":"The persona's catalog install changed after the first approval, so the hire waits for a new one.", "options":[{"label":"Approve"},{"label":"Decline"}], "askedAt":now()}),
+            "question":question, "context":context,
+            "whyItMatters":why_it_matters, "options":[{"label":"Approve"},{"label":"Decline"}], "askedAt":now()}),
     ) else {
         return discard();
     };
-    if let Err(error) = store.file_hire_replacement(decision, &input, params) {
+    if let Err(error) = store.file_hire_replacement(decision, &input, params, words) {
         tracing::warn!(ask_id = %decision.ask_id, %error, "could not file replacement catalog hire card");
         return false;
     }
     true
+}
+
+pub(super) fn replacement_question(
+    name: &str,
+) -> (
+    String,
+    &'static str,
+    prefrontal_core_store::hire_request::HireAskWords,
+) {
+    use prefrontal_core::causes::phrases as p;
+    use prefrontal_core_store::hire_request::HireAskWords;
+
+    let name = p::clean(name, 400);
+    (
+        format!("Hire {name} although what the persona installs has changed?"),
+        "What the persona installs changed after your first yes, so the hire waits for a new one.",
+        HireAskWords {
+            question: p::hire_again_approve(&name),
+            context: None,
+            why_it_matters: Some(p::hire_changed()),
+        },
+    )
 }
 
 enum CatalogHireRetry {

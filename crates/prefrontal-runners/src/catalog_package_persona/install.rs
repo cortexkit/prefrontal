@@ -90,7 +90,7 @@ pub fn revision_capabilities(
 #[derive(Debug)]
 pub(crate) struct StagedPersonas {
     pub roots: Vec<InstalledPersona>,
-    pub review_lines: BTreeMap<String, String>,
+    pub review_lines: BTreeMap<String, crate::catalog_consumer::card_section::ReviewLine>,
 }
 
 pub(crate) async fn stage(
@@ -115,14 +115,15 @@ pub(crate) async fn stage(
     let mut review_lines = BTreeMap::new();
     let mut staged = Vec::new();
     for (name, package) in &personas {
+        use crate::catalog_consumer::card_section::{PackageLine, ReviewLine};
         let kind = if is_root(pins[name]) {
-            "Persona"
+            PackageLine::Persona
         } else {
-            "Persona dependency"
+            PackageLine::PersonaNeeded
         };
         review_lines.insert(
             (*name).to_owned(),
-            package.pin.install_card_line(kind, &package.summary),
+            ReviewLine::package(&package.pin, &package.summary, kind),
         );
     }
     'root: for &head in personas.keys().filter(|name| is_root(pins[*name])) {

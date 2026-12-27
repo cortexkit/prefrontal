@@ -1,6 +1,24 @@
 use super::*;
 
 phrases! {
+    allow() => "button",
+        "Yes to the module.",
+        [];
+
+    allow_module(module: &Thing, on: &Thing) => "title",
+        "The question whether a module that somebody else made may look into the person's chats.",
+        [
+            Spec::thing("module", "module") => Some(module.value()),
+            Spec::thing("on", "computer") => Some(on.value())
+        ];
+
+    allow_module_more(module: &Thing, on: &Thing) => "title",
+        "The same question when the module already has a yes and now wants to do more.",
+        [
+            Spec::thing("module", "module") => Some(module.value()),
+            Spec::thing("on", "computer") => Some(on.value())
+        ];
+
     change_given_up(fonso: &Thing, from: &Thing) => "title",
         "The change of a Fonso to another program was given up before anything moved. One of the `change_…` texts stands below and says why.",
         [
@@ -92,6 +110,10 @@ phrases! {
         [
             Spec::new("fonsos", ValueType::Names).optional() => fonsos.map(|item| item.value())
         ];
+
+    do_not_allow() => "button",
+        "No to the module.",
+        [];
 
     fonso_chat_not_started(fonso: &Thing) => "title",
         "The first message that starts a Fonso's chat was refused. It's tried again in an hour, or when the model or the folder changes.",
@@ -266,6 +288,152 @@ phrases! {
             Spec::new("fonsos", ValueType::Names) => Some(fonsos.value())
         ];
 
+    hire_again_approve(name: &str) => "title",
+        "The persona's installation changed after the first yes, so the hire needs another one.",
+        [
+            Spec::new("name", ValueType::Name) => Some(Value::name(name))
+        ];
+
+    hire_changed() => "sentence",
+        "Why the question comes a second time.",
+        [];
+
+    hire_fonso(name: &str) => "title",
+        "The question in a list; the page behind it has the facts.",
+        [
+            Spec::new("name", ValueType::Name) => Some(Value::name(name))
+        ];
+
+    hire_lives_on(on: &Thing) => "sentence",
+        "The computer on which it will live.",
+        [
+            Spec::thing("on", "computer") => Some(on.value())
+        ];
+
+    hire_model(model: &Thing) => "sentence",
+        "Its model.",
+        [
+            Spec::thing("model", "model") => Some(model.value())
+        ];
+
+    hire_persona(persona: &str) => "sentence",
+        "The persona of the proposed Fonso.",
+        [
+            Spec::new("persona", ValueType::Name) => Some(Value::name(persona))
+        ];
+
+    hire_program(program: &Thing) => "sentence",
+        "The program that its chat runs in.",
+        [
+            Spec::thing("program", "program") => Some(program.value())
+        ];
+
+    hire_purpose() => "label",
+        "What the new Fonso is for; the Fonso's own words follow.",
+        [];
+
+    hire_starts_in(folder: &str) => "sentence",
+        "The folder in which its chat starts.",
+        [
+            Spec::new("folder", ValueType::Name) => Some(Value::name(folder))
+        ];
+
+    hire_tag(tag: &str) => "sentence",
+        "The short word by which other Fonsos address it.",
+        [
+            Spec::new("tag", ValueType::Name) => Some(Value::name(tag))
+        ];
+
+    hire_workspace_head(name: &str) => "title",
+        "The same for the Fonso that leads a workspace.",
+        [
+            Spec::new("name", ValueType::Name) => Some(Value::name(name))
+        ];
+
+    hook_answer_add() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_answer_read() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_call_ask() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_call_change() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_call_stop() => "sentence",
+        "What the module may do. A tool call is one step of a Fonso, such as a command or a changed file.",
+        [];
+
+    hook_message_add() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_message_change() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_message_read() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_new() => "sentence",
+        "Stands before a line that the last yes doesn't cover, on a card for more.",
+        [];
+
+    hook_only_count(count: u64) => "sentence",
+        "The same with more than five tools; their names stand in a fact of the card.",
+        [
+            Spec::new("count", ValueType::Count) => Some(Value::count(count))
+        ];
+
+    hook_only_tools(tools: &Names) => "sentence",
+        "After one of the lines about tool calls or results: it holds for these tools only, at most five.",
+        [
+            Spec::new("tools", ValueType::Names) => Some(tools.value())
+        ];
+
+    hook_result_add() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_result_change() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_result_read() => "sentence",
+        "What the module may do.",
+        [];
+
+    hook_tools(what: &str) => "label",
+        "Label of a list of more than five tool names, for the line that says `hook_only_count`.",
+        [
+            Spec::choice("what", &["call_stop", "call_ask", "call_change", "result_change", "result_add", "result_read"]) => Some(Value::choice(what))
+        ];
+
+    hook_until_removed(on: &Thing) => "sentence",
+        "How far the yes goes. Always on the card.",
+        [
+            Spec::thing("on", "computer") => Some(on.value())
+        ];
+
+    hook_waits_calls() => "sentence",
+        "What happens while the module isn't running.",
+        [];
+
+    hook_waits_messages() => "sentence",
+        "What happens while the module isn't running.",
+        [];
+
+    hook_waits_results() => "sentence",
+        "What happens while the module isn't running.",
+        [];
+
     import_brought_nothing(chats: u64) => "title",
         "An import ended, and nothing came over. `chats` is 0 when only memories and notes of projects were to come.",
         [
@@ -330,6 +498,34 @@ phrases! {
             Spec::choice("again", &["yes", "no"]) => Some(Value::choice(again))
         ];
 
+    install_persona(name: &str, version: &str) => "label",
+        "A persona that is installed.",
+        [
+            Spec::new("name", ValueType::Name) => Some(Value::name(name)),
+            Spec::new("version", ValueType::Name) => Some(Value::name(version))
+        ];
+
+    install_persona_needed(name: &str, version: &str) => "label",
+        "A persona that another one builds on, installed with it.",
+        [
+            Spec::new("name", ValueType::Name) => Some(Value::name(name)),
+            Spec::new("version", ValueType::Name) => Some(Value::name(version))
+        ];
+
+    install_role(name: &str, version: &str) => "label",
+        "A role for workers that is installed.",
+        [
+            Spec::new("name", ValueType::Name) => Some(Value::name(name)),
+            Spec::new("version", ValueType::Name) => Some(Value::name(version))
+        ];
+
+    install_skill(name: &str, version: &str) => "label",
+        "A skill that is installed.",
+        [
+            Spec::new("name", ValueType::Name) => Some(Value::name(name)),
+            Spec::new("version", ValueType::Name) => Some(Value::name(version))
+        ];
+
     message_delivered_late(fonso: &Thing) => "title",
         "A message that was reported as not delivered did arrive.",
         [
@@ -370,6 +566,22 @@ phrases! {
             Spec::new("waited", ValueType::Duration) => Some(Value::duration(waited))
         ];
 
+    module() => "label",
+        "Label of the module's name on the card.",
+        [];
+
+    module_as_before_until_answer(module: &Thing) => "sentence",
+        "What holds while a card for more is open.",
+        [
+            Spec::thing("module", "module") => Some(module.value())
+        ];
+
+    module_unused_until_answer(module: &Thing) => "sentence",
+        "What holds while the card is open.",
+        [
+            Spec::thing("module", "module") => Some(module.value())
+        ];
+
     move_unconfirmed(fonso: &Thing, to: Option<&Thing>) => "title",
         "A Fonso runs on the other computer, but that one hasn't confirmed within an hour that it has all of its data. The copy here stays.",
         [
@@ -379,6 +591,10 @@ phrases! {
 
     move_unconfirmed_more() => "sentence",
         "The text below the title of `move_unconfirmed`.",
+        [];
+
+    program() => "label",
+        "Label of the path of the module's program.",
         [];
 
     program_takes_no_messages(module: &Thing) => "title",
@@ -403,6 +619,135 @@ phrases! {
         [
             Spec::new("from", ValueType::Time) => Some(Value::time(from)),
             Spec::new("to", ValueType::Time) => Some(Value::time(to))
+        ];
+
+    retire_fonso(fonso: &Thing) => "title",
+        "The question whether a hired Fonso is retired for good.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
+    retire_means() => "sentence",
+        "What a yes to retiring does.",
+        [];
+
+    room_copy_removed(room: &str) => "title",
+        "This computer's copy of a shared room couldn't be rebuilt and is gone from this computer. The other computers keep theirs. `room_why` follows.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_flows_again() => "sentence",
+        "What the notice says once the trouble is over.",
+        [];
+
+    room_gets_nothing(room: &str) => "title",
+        "A shared room gets nothing from the other computers any more.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_holds_posts(room: &str) => "title",
+        "Posts of a shared room wait, because it isn't known on which computer a member lives.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_holds_posts_more() => "sentence",
+        "The text below the title of `room_holds_posts`.",
+        [];
+
+    room_only_here(room: &str) => "title",
+        "A damaged shared room was cut off from the other computers and goes on here, whole.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_only_here_more() => "sentence",
+        "The text below the title of `room_only_here`.",
+        [];
+
+    room_partly_rebuilt(room: &str) => "title",
+        "The repair brought back only a part. `room_why` stands before the body's sentence.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_partly_rebuilt_more(back: u64, before: Option<u64>) => "sentence",
+        "The text below the title of `room_partly_rebuilt`.",
+        [
+            Spec::new("back", ValueType::Count) => Some(Value::count(back)),
+            Spec::new("before", ValueType::Count).optional() => before.map(|before| Value::count(before))
+        ];
+
+    room_paused_damaged(room: &str) => "title",
+        "One message of a shared room can't be read, and the ones behind it wait.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_paused_damaged_more() => "sentence",
+        "The text below the title of `room_paused_damaged`.",
+        [];
+
+    room_posts_carried() => "sentence",
+        "Stands before `room_why` when this computer's own posts were passed on first.",
+        [];
+
+    room_rebuilt(room: &str) => "title",
+        "This computer's copy of a shared room was damaged and is whole again.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_rebuilt_more() => "sentence",
+        "The text below the title of `room_rebuilt`.",
+        [];
+
+    room_still_damaged(room: &str) => "title",
+        "The repair of this computer's copy failed and changed nothing. `room_why` stands before the body's sentence.",
+        [
+            Spec::new("room", ValueType::Name) => Some(Value::name(room))
+        ];
+
+    room_still_damaged_more() => "sentence",
+        "The text below the title of `room_still_damaged`.",
+        [];
+
+    room_why(why: &str) => "sentence",
+        "Why the repair of a room's copy failed.",
+        [
+            Spec::choice("why", &["incomplete", "gap", "unreadable", "not_received"]) => Some(Value::choice(why))
+        ];
+
+    rooms_not_allowed() => "title",
+        "This computer has no permission for the rooms that the computers share.",
+        [];
+
+    rooms_not_allowed_more() => "sentence",
+        "The text below the title of `rooms_not_allowed`.",
+        [];
+
+    rooms_paused_identity() => "title",
+        "The shared rooms know this computer under another identity, so they don't take part here.",
+        [];
+
+    rooms_paused_identity_more() => "sentence",
+        "The text below the title of `rooms_paused_identity`.",
+        [];
+
+    rooms_stuck() => "title",
+        "The next post to send was written by another computer, so nothing goes out.",
+        [];
+
+    rooms_stuck_more() => "sentence",
+        "The text below the title of `rooms_stuck`.",
+        [];
+
+    runs_scripts(scripts: &Names) => "sentence",
+        "The scripts that a skill brings along and that a Fonso may run.",
+        [
+            Spec::new("scripts", ValueType::Names) => Some(scripts.value())
         ];
 
     spend_limit_too_little_left(limit: Money, period: &str) => "title",

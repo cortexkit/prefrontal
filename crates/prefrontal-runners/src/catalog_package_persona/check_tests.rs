@@ -868,6 +868,74 @@ async fn catalog_checks_render_skill_summaries() {
 }
 
 #[tokio::test]
+async fn catalog_check_words_are_opt_in_and_cover_all_our_install_lines() {
+    let mut head = persona("@t/head", "@t/base");
+    head.pin.root = true;
+    let mut packages = [
+        root_persona("@t/base"),
+        head,
+        pack(
+            PackageKind::Skill,
+            "@t/skill",
+            json!({
+                "entry":"SKILL.md", "audience":"developer", "scripts":[
+                    {"path":"scripts/a.sh","runs_with":"bash"},
+                    {"path":"scripts/b.sh","runs_with":"bash"}
+                ]
+            }),
+            &[
+                ("SKILL.md", b"# Skill"),
+                ("scripts/a.sh", b"true"),
+                ("scripts/b.sh", b"true"),
+            ],
+        ),
+        pack(
+            PackageKind::Role,
+            "@t/role",
+            json!({"prompt":PROMPT,"implements":"prefrontal/worker.swe@1","capabilities":["code.read/v1","code.edit/v1"]}),
+            &[(PROMPT, b"Help with the work.")],
+        ),
+    ];
+    packages[3].pin.root = true;
+    let pins: Vec<_> = packages.iter().map(|package| &package.pin).collect();
+    let root = root();
+    let (reader, _) = check_reader(root.path(), &packages);
+    let params = json!({"plan_id":"plan:words", "packages":pins});
+    let legacy = check_params(&reader, params.clone()).await;
+    let legacy_section = "Persona dependency @t/base 1.2.3: Test package\nPersona @t/head 1.2.3: Test package\nSkill @t/skill 1.2.3: Test package\n  Runs scripts: scripts/a.sh, scripts/b.sh\nRole @t/role 1.2.3: Test package";
+    assert_eq!(legacy, json!({"ok":true, "card_section":legacy_section}));
+    let mut params = params;
+    params["accepts"] = json!(["card.words"]);
+    let reply = check_params(&reader, params.clone()).await;
+    assert_eq!(reply["ok"], true, "{reply}");
+    let words: prefrontal_core::causes::phrases::Text =
+        serde_json::from_value(reply["card_section_words"].clone()).unwrap();
+    prefrontal_core::causes::list().allows_text(&words).unwrap();
+    let sample = json!({"request":{"method":CHECK_OP,"params":params},"reply":reply});
+    let recorded = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/catalog-consumer-v1/card-words.json");
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&sample).unwrap());
+    if let Some(output) = std::env::var_os("CATALOG_CARD_WORDS_SAMPLE") {
+        std::fs::write(output, &bytes).unwrap();
+    } else {
+        assert_eq!(std::fs::read_to_string(recorded).unwrap(), bytes);
+    }
+
+    use crate::catalog_consumer::card_section::{section, PackageLine, ReviewLine};
+    let long = "x".repeat(401);
+    let make_long = || ReviewLine::package(pins[0], &long, PackageLine::PersonaNeeded);
+    assert_eq!(
+        section(vec![make_long()], true),
+        section(vec![make_long()], false)
+    );
+    let github = || ReviewLine::github("GitHub skill text".into());
+    assert_eq!(
+        section(vec![github()], true),
+        ("GitHub skill text".into(), None)
+    );
+}
+
+#[tokio::test]
 async fn install_check_preserves_first_package_refusal_before_persona_staging() {
     let packages = [
         persona("@t/bad-persona", "no-base"),

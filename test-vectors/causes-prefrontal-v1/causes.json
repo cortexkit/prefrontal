@@ -45,7 +45,14 @@
     {
       "code": "automation_conflict",
       "group": "defect",
-      "about": "Two versions of an automation contradict each other, so it is paused."
+      "about": "Two versions of an automation contradict each other, so it is paused.",
+      "values": [
+        {
+          "name": "automations",
+          "type": "names",
+          "optional": true
+        }
+      ]
     },
     {
       "code": "automation_needs_own_change",
@@ -385,12 +392,28 @@
     {
       "code": "hire_install_changed",
       "group": "input",
-      "about": "What the persona installs changed after the hire was approved."
+      "about": "What the persona installs changed after the hire was approved.",
+      "values": [
+        {
+          "name": "by",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
     },
     {
       "code": "hire_install_expired",
       "group": "input",
-      "about": "The list of what the persona installs couldn't be made in time, or got too old."
+      "about": "The list of what the persona installs couldn't be made in time, or got too old.",
+      "values": [
+        {
+          "name": "by",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
     },
     {
       "code": "hire_install_refused",
@@ -430,7 +453,15 @@
     {
       "code": "hire_persona_changed",
       "group": "input",
-      "about": "The persona was updated after the hire was proposed, so the card isn't true any more."
+      "about": "The persona was updated after the hire was proposed, so the card isn't true any more.",
+      "values": [
+        {
+          "name": "by",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
     },
     {
       "code": "hire_persona_not_allowed",
@@ -469,6 +500,12 @@
             "by_itself",
             "no"
           ]
+        },
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program",
+          "optional": true
         }
       ]
     },
@@ -484,6 +521,12 @@
             "by_itself",
             "no"
           ]
+        },
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program",
+          "optional": true
         }
       ]
     },
@@ -499,6 +542,12 @@
             "by_itself",
             "no"
           ]
+        },
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program",
+          "optional": true
         }
       ]
     },
@@ -625,7 +674,15 @@
     {
       "code": "import_program_missing",
       "group": "not_found",
-      "about": "The program that the chat comes from isn't installed here, and it's needed to read the chat. Nothing was created."
+      "about": "The program that the chat comes from isn't installed here, and it's needed to read the chat. Nothing was created.",
+      "values": [
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program",
+          "optional": true
+        }
+      ]
     },
     {
       "code": "import_project_memories_stopped",
@@ -1761,6 +1818,45 @@
   ],
   "phrases": [
     {
+      "code": "allow",
+      "as": "button",
+      "about": "Yes to the module."
+    },
+    {
+      "code": "allow_module",
+      "as": "title",
+      "about": "The question whether a module that somebody else made may look into the person's chats.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        },
+        {
+          "name": "on",
+          "type": "thing",
+          "of": "computer"
+        }
+      ]
+    },
+    {
+      "code": "allow_module_more",
+      "as": "title",
+      "about": "The same question when the module already has a yes and now wants to do more.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        },
+        {
+          "name": "on",
+          "type": "thing",
+          "of": "computer"
+        }
+      ]
+    },
+    {
       "code": "change_given_up",
       "as": "title",
       "about": "The change of a Fonso to another program was given up before anything moved. One of the `change_…` texts stands below and says why.",
@@ -2007,6 +2103,11 @@
           "optional": true
         }
       ]
+    },
+    {
+      "code": "do_not_allow",
+      "as": "button",
+      "about": "No to the module."
     },
     {
       "code": "fonso_chat_not_started",
@@ -2354,6 +2455,246 @@
       ]
     },
     {
+      "code": "hire_again_approve",
+      "as": "title",
+      "about": "The persona's installation changed after the first yes, so the hire needs another one.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "hire_changed",
+      "as": "sentence",
+      "about": "Why the question comes a second time."
+    },
+    {
+      "code": "hire_fonso",
+      "as": "title",
+      "about": "The question in a list; the page behind it has the facts.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "hire_lives_on",
+      "as": "sentence",
+      "about": "The computer on which it will live.",
+      "values": [
+        {
+          "name": "on",
+          "type": "thing",
+          "of": "computer"
+        }
+      ]
+    },
+    {
+      "code": "hire_model",
+      "as": "sentence",
+      "about": "Its model.",
+      "values": [
+        {
+          "name": "model",
+          "type": "thing",
+          "of": "model"
+        }
+      ]
+    },
+    {
+      "code": "hire_persona",
+      "as": "sentence",
+      "about": "The persona of the proposed Fonso.",
+      "values": [
+        {
+          "name": "persona",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "hire_program",
+      "as": "sentence",
+      "about": "The program that its chat runs in.",
+      "values": [
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program"
+        }
+      ]
+    },
+    {
+      "code": "hire_purpose",
+      "as": "label",
+      "about": "What the new Fonso is for; the Fonso's own words follow."
+    },
+    {
+      "code": "hire_starts_in",
+      "as": "sentence",
+      "about": "The folder in which its chat starts.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "hire_tag",
+      "as": "sentence",
+      "about": "The short word by which other Fonsos address it.",
+      "values": [
+        {
+          "name": "tag",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "hire_workspace_head",
+      "as": "title",
+      "about": "The same for the Fonso that leads a workspace.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "hook_answer_add",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_answer_read",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_call_ask",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_call_change",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_call_stop",
+      "as": "sentence",
+      "about": "What the module may do. A tool call is one step of a Fonso, such as a command or a changed file."
+    },
+    {
+      "code": "hook_message_add",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_message_change",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_message_read",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_new",
+      "as": "sentence",
+      "about": "Stands before a line that the last yes doesn't cover, on a card for more."
+    },
+    {
+      "code": "hook_only_count",
+      "as": "sentence",
+      "about": "The same with more than five tools; their names stand in a fact of the card.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "hook_only_tools",
+      "as": "sentence",
+      "about": "After one of the lines about tool calls or results: it holds for these tools only, at most five.",
+      "values": [
+        {
+          "name": "tools",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "hook_result_add",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_result_change",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_result_read",
+      "as": "sentence",
+      "about": "What the module may do."
+    },
+    {
+      "code": "hook_tools",
+      "as": "label",
+      "about": "Label of a list of more than five tool names, for the line that says `hook_only_count`.",
+      "values": [
+        {
+          "name": "what",
+          "type": "choice",
+          "options": [
+            "call_stop",
+            "call_ask",
+            "call_change",
+            "result_change",
+            "result_add",
+            "result_read"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "hook_until_removed",
+      "as": "sentence",
+      "about": "How far the yes goes. Always on the card.",
+      "values": [
+        {
+          "name": "on",
+          "type": "thing",
+          "of": "computer"
+        }
+      ]
+    },
+    {
+      "code": "hook_waits_calls",
+      "as": "sentence",
+      "about": "What happens while the module isn't running."
+    },
+    {
+      "code": "hook_waits_messages",
+      "as": "sentence",
+      "about": "What happens while the module isn't running."
+    },
+    {
+      "code": "hook_waits_results",
+      "as": "sentence",
+      "about": "What happens while the module isn't running."
+    },
+    {
       "code": "import_brought_nothing",
       "as": "title",
       "about": "An import ended, and nothing came over. `chats` is 0 when only memories and notes of projects were to come.",
@@ -2483,6 +2824,66 @@
       ]
     },
     {
+      "code": "install_persona",
+      "as": "label",
+      "about": "A persona that is installed.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name"
+        },
+        {
+          "name": "version",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "install_persona_needed",
+      "as": "label",
+      "about": "A persona that another one builds on, installed with it.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name"
+        },
+        {
+          "name": "version",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "install_role",
+      "as": "label",
+      "about": "A role for workers that is installed.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name"
+        },
+        {
+          "name": "version",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "install_skill",
+      "as": "label",
+      "about": "A skill that is installed.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name"
+        },
+        {
+          "name": "version",
+          "type": "name"
+        }
+      ]
+    },
+    {
       "code": "message_delivered_late",
       "as": "title",
       "about": "A message that was reported as not delivered did arrive.",
@@ -2578,6 +2979,35 @@
       ]
     },
     {
+      "code": "module",
+      "as": "label",
+      "about": "Label of the module's name on the card."
+    },
+    {
+      "code": "module_as_before_until_answer",
+      "as": "sentence",
+      "about": "What holds while a card for more is open.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
+      "code": "module_unused_until_answer",
+      "as": "sentence",
+      "about": "What holds while the card is open.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
       "code": "move_unconfirmed",
       "as": "title",
       "about": "A Fonso runs on the other computer, but that one hasn't confirmed within an hour that it has all of its data. The copy here stays.",
@@ -2599,6 +3029,11 @@
       "code": "move_unconfirmed_more",
       "as": "sentence",
       "about": "The text below the title of `move_unconfirmed`."
+    },
+    {
+      "code": "program",
+      "as": "label",
+      "about": "Label of the path of the module's program."
     },
     {
       "code": "program_takes_no_messages",
@@ -2644,6 +3079,220 @@
         {
           "name": "to",
           "type": "time"
+        }
+      ]
+    },
+    {
+      "code": "retire_fonso",
+      "as": "title",
+      "about": "The question whether a hired Fonso is retired for good.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "retire_means",
+      "as": "sentence",
+      "about": "What a yes to retiring does."
+    },
+    {
+      "code": "room_copy_removed",
+      "as": "title",
+      "about": "This computer's copy of a shared room couldn't be rebuilt and is gone from this computer. The other computers keep theirs. `room_why` follows.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_flows_again",
+      "as": "sentence",
+      "about": "What the notice says once the trouble is over."
+    },
+    {
+      "code": "room_gets_nothing",
+      "as": "title",
+      "about": "A shared room gets nothing from the other computers any more.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_holds_posts",
+      "as": "title",
+      "about": "Posts of a shared room wait, because it isn't known on which computer a member lives.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_holds_posts_more",
+      "as": "sentence",
+      "about": "The text below the title of `room_holds_posts`."
+    },
+    {
+      "code": "room_only_here",
+      "as": "title",
+      "about": "A damaged shared room was cut off from the other computers and goes on here, whole.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_only_here_more",
+      "as": "sentence",
+      "about": "The text below the title of `room_only_here`."
+    },
+    {
+      "code": "room_partly_rebuilt",
+      "as": "title",
+      "about": "The repair brought back only a part. `room_why` stands before the body's sentence.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_partly_rebuilt_more",
+      "as": "sentence",
+      "about": "The text below the title of `room_partly_rebuilt`.",
+      "values": [
+        {
+          "name": "back",
+          "type": "count"
+        },
+        {
+          "name": "before",
+          "type": "count",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "room_paused_damaged",
+      "as": "title",
+      "about": "One message of a shared room can't be read, and the ones behind it wait.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_paused_damaged_more",
+      "as": "sentence",
+      "about": "The text below the title of `room_paused_damaged`."
+    },
+    {
+      "code": "room_posts_carried",
+      "as": "sentence",
+      "about": "Stands before `room_why` when this computer's own posts were passed on first."
+    },
+    {
+      "code": "room_rebuilt",
+      "as": "title",
+      "about": "This computer's copy of a shared room was damaged and is whole again.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_rebuilt_more",
+      "as": "sentence",
+      "about": "The text below the title of `room_rebuilt`."
+    },
+    {
+      "code": "room_still_damaged",
+      "as": "title",
+      "about": "The repair of this computer's copy failed and changed nothing. `room_why` stands before the body's sentence.",
+      "values": [
+        {
+          "name": "room",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "room_still_damaged_more",
+      "as": "sentence",
+      "about": "The text below the title of `room_still_damaged`."
+    },
+    {
+      "code": "room_why",
+      "as": "sentence",
+      "about": "Why the repair of a room's copy failed.",
+      "values": [
+        {
+          "name": "why",
+          "type": "choice",
+          "options": [
+            "incomplete",
+            "gap",
+            "unreadable",
+            "not_received"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "rooms_not_allowed",
+      "as": "title",
+      "about": "This computer has no permission for the rooms that the computers share."
+    },
+    {
+      "code": "rooms_not_allowed_more",
+      "as": "sentence",
+      "about": "The text below the title of `rooms_not_allowed`."
+    },
+    {
+      "code": "rooms_paused_identity",
+      "as": "title",
+      "about": "The shared rooms know this computer under another identity, so they don't take part here."
+    },
+    {
+      "code": "rooms_paused_identity_more",
+      "as": "sentence",
+      "about": "The text below the title of `rooms_paused_identity`."
+    },
+    {
+      "code": "rooms_stuck",
+      "as": "title",
+      "about": "The next post to send was written by another computer, so nothing goes out."
+    },
+    {
+      "code": "rooms_stuck_more",
+      "as": "sentence",
+      "about": "The text below the title of `rooms_stuck`."
+    },
+    {
+      "code": "runs_scripts",
+      "as": "sentence",
+      "about": "The scripts that a skill brings along and that a Fonso may run.",
+      "values": [
+        {
+          "name": "scripts",
+          "type": "names"
         }
       ]
     },

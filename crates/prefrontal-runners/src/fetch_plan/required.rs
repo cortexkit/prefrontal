@@ -104,10 +104,10 @@ impl UnservedReason {
     /// persona needs.
     fn allowed_module_sentence(self, module: &str) -> String {
         match self {
-            Self::HookNotRun | Self::RunnerHasNoHooks => format!("You allowed the module {module} in your chats, but the program that runs this chat is too old for it. The chat waits until that program is updated, or until you turn the module off or remove it on the Permissions page."),
-            Self::AnswerUnusable => format!("You allowed the module {module} in your chats, but its description of what it does there is faulty. The chat waits until you install another version of the module, or until you turn it off or remove it on the Permissions page."),
-            Self::RunnerLacksGroup => format!("You allowed the module {module} in your chats, but it needs something that the program running this chat can't do. The chat waits until you update that program or the module, or until you turn the module off or remove it on the Permissions page."),
-            _ => format!("You allowed the module {module} in your chats, and it doesn't answer right now. The chat waits until it runs, or until you turn it off or remove it on the Permissions page."),
+            Self::HookNotRun | Self::RunnerHasNoHooks => format!("You allowed the module {module} in your chats, but the program that runs this chat is too old for it. The chat waits until that program is updated, or until you turn the module off or revoke its permission on the Permissions page."),
+            Self::AnswerUnusable => format!("You allowed the module {module} in your chats, but its description of what it does there is faulty. The chat waits until you install another version of the module, or until you turn it off or revoke its permission on the Permissions page."),
+            Self::RunnerLacksGroup => format!("You allowed the module {module} in your chats, but it needs something that the program running this chat can't do. The chat waits until you update that program or the module, or until you turn the module off or revoke its permission on the Permissions page."),
+            _ => format!("You allowed the module {module} in your chats, and it doesn't answer right now. The chat waits until it runs, or until you turn it off or revoke its permission on the Permissions page."),
         }
     }
 }
@@ -214,10 +214,10 @@ impl Unserved {
     pub fn not_started(&self) -> String {
         let module = self.module.as_deref().unwrap_or_default();
         match self.reason {
-            Some(UnservedReason::HookNotRun | UnservedReason::RunnerHasNoHooks) => format!("This session didn't start. The module {module} is allowed in chats, but the program that runs this session is too old for it. Update that program, or turn the module off or remove it on the Permissions page."),
-            Some(UnservedReason::AnswerUnusable) => format!("This session didn't start. The module {module} is allowed in chats, but its description of what it does there is faulty. Install another version of the module, or turn it off or remove it on the Permissions page."),
-            Some(UnservedReason::RunnerLacksGroup) => format!("This session didn't start. The module {module} is allowed in chats, but it needs something that the program running this session can't do. Update that program or the module, or turn the module off or remove it on the Permissions page."),
-            _ => format!("This session didn't start. The module {module} is allowed in chats, and it doesn't answer right now. Start the session again when the module runs, or turn the module off or remove it on the Permissions page."),
+            Some(UnservedReason::HookNotRun | UnservedReason::RunnerHasNoHooks) => format!("This session didn't start. The module {module} is allowed in chats, but the program that runs this session is too old for it. Update that program, or turn the module off or revoke its permission on the Permissions page."),
+            Some(UnservedReason::AnswerUnusable) => format!("This session didn't start. The module {module} is allowed in chats, but its description of what it does there is faulty. Install another version of the module, or turn it off or revoke its permission on the Permissions page."),
+            Some(UnservedReason::RunnerLacksGroup) => format!("This session didn't start. The module {module} is allowed in chats, but it needs something that the program running this session can't do. Update that program or the module, or turn the module off or revoke its permission on the Permissions page."),
+            _ => format!("This session didn't start. The module {module} is allowed in chats, and it doesn't answer right now. Start the session again when the module runs, or turn the module off or revoke its permission on the Permissions page."),
         }
     }
 

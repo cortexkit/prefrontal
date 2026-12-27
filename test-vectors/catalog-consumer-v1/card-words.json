@@ -1,0 +1,137 @@
+{
+  "reply": {
+    "card_section": "Persona @t/base 1.2.3, which another one builds on: Test package\nPersona @t/head 1.2.3: Test package\nSkill @t/skill 1.2.3: Test package\nRuns scripts: scripts/a.sh and scripts/b.sh\nRole for workers @t/role 1.2.3: Test package",
+    "card_section_words": {
+      "join": "lines",
+      "of": [
+        {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "install_persona_needed",
+              "module": "prefrontal",
+              "values": {
+                "name": "@t/base",
+                "version": "1.2.3"
+              }
+            },
+            {
+              "written": "Test package"
+            }
+          ]
+        },
+        {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "install_persona",
+              "module": "prefrontal",
+              "values": {
+                "name": "@t/head",
+                "version": "1.2.3"
+              }
+            },
+            {
+              "written": "Test package"
+            }
+          ]
+        },
+        {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "install_skill",
+              "module": "prefrontal",
+              "values": {
+                "name": "@t/skill",
+                "version": "1.2.3"
+              }
+            },
+            {
+              "written": "Test package"
+            }
+          ]
+        },
+        {
+          "code": "runs_scripts",
+          "module": "prefrontal",
+          "values": {
+            "scripts": {
+              "names": [
+                "scripts/a.sh",
+                "scripts/b.sh"
+              ],
+              "total": 2
+            }
+          }
+        },
+        {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "install_role",
+              "module": "prefrontal",
+              "values": {
+                "name": "@t/role",
+                "version": "1.2.3"
+              }
+            },
+            {
+              "written": "Test package"
+            }
+          ]
+        }
+      ]
+    },
+    "ok": true
+  },
+  "request": {
+    "method": "catalog_consumer.check",
+    "params": {
+      "accepts": [
+        "card.words"
+      ],
+      "packages": [
+        {
+          "archive_sha256": "fdab6cda64c12d7b7473210f318992c5cdb459fa837b8db67761df0076c5a437",
+          "kind": "persona",
+          "manifest_sha256": "daa094db7189cb0b1db54a9ee2bf8326411dc38f4e40db2d81966ed108288339",
+          "name": "@t/base",
+          "publisher": null,
+          "publisher_fingerprint": "",
+          "version": "1.2.3"
+        },
+        {
+          "archive_sha256": "fc5da08c9b5acb464b0e9267903c77de51d423644cdcdd5af72c2602ea73eefb",
+          "kind": "persona",
+          "manifest_sha256": "2c92e40db7f7c8b76bed528463d214b2852617cd8b2d8205b44654578b2547d0",
+          "name": "@t/head",
+          "publisher": null,
+          "publisher_fingerprint": "",
+          "root": true,
+          "version": "1.2.3"
+        },
+        {
+          "archive_sha256": "d0e35305e50a3ad43095c948e8f144f274102284ef3de461ce552610a7a7c80f",
+          "kind": "skill",
+          "manifest_sha256": "ec384f6a6884fac2c524dabca7124b9a2fe40e6994ea91b2bdaa1ac40054fbbf",
+          "name": "@t/skill",
+          "publisher": null,
+          "publisher_fingerprint": "",
+          "version": "1.2.3"
+        },
+        {
+          "archive_sha256": "6aa7d9f5dec0aa4e9f7cbc243c7cdde10bfe538bf26a2aaf0107c85070e34945",
+          "kind": "role",
+          "manifest_sha256": "8538e2978b013b54797242e1acb0b1ca4bd232da2b095ea24ed769fc4ff8dc4e",
+          "name": "@t/role",
+          "publisher": null,
+          "publisher_fingerprint": "",
+          "root": true,
+          "version": "1.2.3"
+        }
+      ],
+      "plan_id": "plan:words"
+    }
+  }
+}

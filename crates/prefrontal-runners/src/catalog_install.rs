@@ -346,7 +346,7 @@ struct RoleEntry {
 
 struct CheckedRoles {
     by_contract: BTreeMap<String, RoleEntry>,
-    card_lines: Vec<String>,
+    card_lines: Vec<crate::catalog_consumer::card_section::ReviewLine>,
 }
 
 async fn verify_roles(
@@ -409,7 +409,8 @@ async fn verify_roles(
                 detail: json!({"field": "body.implements", "contract": contract.id}),
             }));
         }
-        card_lines.push(pin.install_card_line("Role", &role.summary));
+        use crate::catalog_consumer::card_section::{PackageLine, ReviewLine};
+        card_lines.push(ReviewLine::package(pin, &role.summary, PackageLine::Role));
     }
     Ok(CheckedRoles {
         by_contract,
@@ -421,7 +422,7 @@ pub(crate) async fn check_roles(
     pins: &[CatalogPin],
     present: &BTreeSet<&str>,
     reads: &PackageReads<'_>,
-) -> Result<Vec<String>, CatalogRefusal> {
+) -> Result<Vec<crate::catalog_consumer::card_section::ReviewLine>, CatalogRefusal> {
     Ok(verify_roles(pins, present, reads, false).await?.card_lines)
 }
 

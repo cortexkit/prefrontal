@@ -35,6 +35,7 @@ fn english(
             .join(match join.as_str() {
                 "paragraphs" => "\n\n",
                 "sentences" => " ",
+                "lines" => "\n",
                 other => panic!("unknown join {other}"),
             }),
         Text::Phrase(phrase) => {
@@ -119,6 +120,7 @@ fn the_reviewed_english_renders_every_notice_variant_word_for_word() {
 fn cases() -> Vec<UserNoticeContent> {
     let mut cases = notice_cases()
         .into_iter()
+        .chain(room_notice_cases())
         .map(|(_, notice)| notice)
         .collect::<Vec<_>>();
     cases.extend(
@@ -385,4 +387,186 @@ fn cases() -> Vec<UserNoticeContent> {
         }
     }
     cases
+}
+
+#[test]
+fn shared_room_notice_samples_match_english_and_the_recorded_bytes() {
+    let bundle = bundle();
+    let list = list();
+    let samples: Vec<_> = room_notice_cases()
+        .into_iter()
+        .map(|(key, content)| {
+            let mut words: serde_json::Value =
+                serde_json::from_str(content.words_json.as_deref().unwrap()).unwrap();
+            let mut row = serde_json::json!({"title":content.title,"severity":content.severity});
+            if let Some(body) = content.body {
+                row["body"] = body.into();
+            }
+            if key == "holds-posts" {
+                let (resolution, text) = room_resolution();
+                row["resolution"] = resolution.into();
+                words["resolution"] = serde_json::to_value(text).unwrap();
+            }
+            check_fields(&bundle, &list, &row, &words);
+            row["words"] = words;
+            serde_json::json!({"case":key,"notice":row})
+        })
+        .collect();
+    let bytes = format!("{}\n", serde_json::to_string_pretty(&samples).unwrap());
+    if let Some(output) = std::env::var_os("PREFRONTAL_ROOM_NOTICE_SAMPLE") {
+        std::fs::write(output, bytes).unwrap();
+    } else {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-vectors/notice-words-v1/rooms.json");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), bytes);
+    }
+}
+
+fn check_fields(
+    bundle: &FluentBundle<FluentResource>,
+    list: &CauseList,
+    row: &serde_json::Value,
+    words: &serde_json::Value,
+) {
+    for (field, text) in words.as_object().unwrap() {
+        let text: Text = serde_json::from_value(text.clone()).unwrap();
+        list.allows_text(&text).unwrap();
+        let member = if field == "why_it_matters" {
+            "whyItMatters"
+        } else {
+            field
+        };
+        let wire = row[member]
+            .as_str()
+            .unwrap_or_else(|| panic!("missing English {member}: {row}"));
+        assert_eq!(
+            english(bundle, list, &text, wire),
+            wire,
+            "{field}: {text:?}"
+        );
+    }
+}
+
+#[test]
+fn recorded_approval_and_room_words_render_every_reviewed_phrase() {
+    use serde_json::{json, Value};
+    use std::collections::BTreeSet;
+
+    fn codes(text: &Value, seen: &mut BTreeSet<String>) {
+        match text {
+            Value::Object(object) => {
+                if let Some(code) = object.get("code").and_then(Value::as_str) {
+                    seen.insert(code.to_owned());
+                }
+                for member in object.values() {
+                    codes(member, seen);
+                }
+            }
+            Value::Array(values) => values.iter().for_each(|text| codes(text, seen)),
+            _ => (),
+        }
+    }
+
+    let vectors = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors");
+    let sample = |path| -> Value {
+        serde_json::from_slice(&std::fs::read(vectors.join(path)).unwrap()).unwrap()
+    };
+    let bundle = bundle();
+    let list = list();
+    let mut seen = BTreeSet::new();
+    for file in ["filing-masking-words.json", "filing-more-words.json"] {
+        let value = sample(format!("module-hooks-permission-v1/{file}"));
+        let card = &value["params"];
+        let words = &card["words"];
+        check_fields(
+            &bundle,
+            &list,
+            card,
+            &json!({"title":words["title"],"prompt":words["prompt"],"no_answer":words["no_answer"]}),
+        );
+        check_fields(&bundle, &list, &card["target"], &words["target"]);
+        let facts = card["facts"].as_array().unwrap();
+        assert_eq!(facts.len(), words["facts"].as_array().unwrap().len());
+        for (index, fact) in facts.iter().enumerate() {
+            check_fields(&bundle, &list, fact, &words["facts"][index]);
+        }
+        let options = card["options"].as_array().unwrap();
+        assert_eq!(options.len(), words["options"].as_object().unwrap().len());
+        for option in options {
+            check_fields(
+                &bundle,
+                &list,
+                option,
+                &words["options"][option["id"].as_str().unwrap()],
+            );
+        }
+        codes(words, &mut seen);
+    }
+
+    let catalog = sample("catalog-consumer-v1/card-words.json".into());
+    let reply = &catalog["reply"];
+    check_fields(
+        &bundle,
+        &list,
+        reply,
+        &json!({"card_section":reply["card_section_words"]}),
+    );
+    codes(&reply["card_section_words"], &mut seen);
+
+    fn check_asks(
+        bundle: &FluentBundle<FluentResource>,
+        list: &CauseList,
+        value: &Value,
+        seen: &mut BTreeSet<String>,
+    ) {
+        match value {
+            Value::Object(_) if value["question"].is_string() && value["words"].is_object() => {
+                check_fields(bundle, list, value, &value["words"]);
+                codes(&value["words"], seen);
+            }
+            Value::Object(values) => values
+                .values()
+                .for_each(|member| check_asks(bundle, list, member, seen)),
+            Value::Array(values) => values
+                .iter()
+                .for_each(|member| check_asks(bundle, list, member, seen)),
+            _ => (),
+        }
+    }
+    for path in [
+        "hire-app-v1/samples.json",
+        "hire-app-v1/replacement-words.json",
+    ] {
+        check_asks(&bundle, &list, &sample(path.into()), &mut seen);
+    }
+    let rooms = sample("notice-words-v1/rooms.json".into());
+    for room in rooms.as_array().unwrap() {
+        let notice = &room["notice"];
+        check_fields(&bundle, &list, notice, &notice["words"]);
+        codes(&notice["words"], &mut seen);
+    }
+    let expected = list
+        .phrases
+        .iter()
+        .filter_map(|definition| {
+            let code = definition.code.as_str();
+            (["hire_", "hook_", "retire_", "install_", "room_", "rooms_"]
+                .into_iter()
+                .any(|prefix| code.starts_with(prefix))
+                || matches!(
+                    code,
+                    "allow"
+                        | "allow_module"
+                        | "allow_module_more"
+                        | "do_not_allow"
+                        | "module"
+                        | "program"
+                        | "module_as_before_until_answer"
+                        | "module_unused_until_answer"
+                        | "runs_scripts"
+                ))
+            .then(|| code.to_owned())
+        })
+        .collect::<BTreeSet<_>>();
+    assert_eq!(seen, expected);
 }

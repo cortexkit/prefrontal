@@ -663,7 +663,12 @@ async fn hire_app_samples_match_real_handlers() {
             std::fs::write(&path, data).unwrap();
         } else {
             let checked = std::fs::read_to_string(&path).unwrap();
-            if checked != data {
+            if name == "SHA256SUMS" {
+                assert!(
+                    checked.lines().any(|line| line == data.trim_end()),
+                    "samples.json checksum drift"
+                );
+            } else if checked != data {
                 let first = checked.lines().zip(data.lines()).position(|(a, b)| a != b);
                 panic!("{name} drift at {:?}; stored={:?}, generated={:?}; run with UPDATE_HIRE_APP_VECTORS=1",
                     first.map(|line| line + 1), first.and_then(|line| checked.lines().nth(line)),
@@ -764,18 +769,20 @@ fn normalize_sample_folders(value: &mut Value, root: &Path, example: &str, folde
                 for (native, example) in paths {
                     let native = native.to_str().unwrap();
                     match key {
-                        "start_folder" | "working_root" | "roots" if text == native => {
+                        "start_folder" | "working_root" | "roots" | "folder" if text == native => {
                             *text = example.clone();
                         }
                         "context" => {
-                            let line = format!("Starts in the folder {native}.");
-                            if text.split('\n').any(|part| part == line) {
-                                let portable = format!("Starts in the folder {example}.");
-                                *text = text
-                                    .split('\n')
-                                    .map(|part| if part == line { &portable } else { part })
-                                    .collect::<Vec<_>>()
-                                    .join("\n");
+                            for prefix in ["Starts in the folder", "It starts in the folder"] {
+                                let line = format!("{prefix} {native}.");
+                                if text.split('\n').any(|part| part == line) {
+                                    let portable = format!("{prefix} {example}.");
+                                    *text = text
+                                        .split('\n')
+                                        .map(|part| if part == line { &portable } else { part })
+                                        .collect::<Vec<_>>()
+                                        .join("\n");
+                                }
                             }
                         }
                         "detail" => {

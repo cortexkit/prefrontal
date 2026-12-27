@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{framed_room_effect_id, repair};
+use crate::user_notice::own::{room_resolution, write_room_notice, RoomIncidentNotice};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 #[cfg(test)]
@@ -30,11 +31,10 @@ impl ComputerFault {
     pub(super) fn raise(self, tx: &Connection, now: i64) -> rusqlite::Result<()> {
         raise(tx, COMPUTER_SCOPE, self.kind(), now, || {
             Ok(match self {
-                Self::BoxIdentity => "Shared rooms on this computer are paused: its identity doesn't match the one the shared rooms know",
-                Self::HubNotGranted => "This computer isn't allowed into the shared rooms hub, so its shared rooms get no messages from other computers",
-                Self::OutboxOrigin => "Shared-room messages are stuck on this computer: the next one to send was written by another computer",
-            }
-            .into())
+                Self::BoxIdentity => RoomIncidentNotice::Identity,
+                Self::HubNotGranted => RoomIncidentNotice::NotAllowed,
+                Self::OutboxOrigin => RoomIncidentNotice::Stuck,
+            })
         })
     }
 
@@ -76,12 +76,14 @@ pub(super) fn clear_incident(
 }
 
 fn resolve_notice(tx: &Connection, key: &str, now: i64) -> rusqlite::Result<()> {
-    let resolution = "Messages are flowing again.";
+    let (resolution, words) = room_resolution();
+    let words = serde_json::to_string(&words).map_err(|_| rusqlite::Error::InvalidQuery)?;
     tx.execute(
         "UPDATE user_notice SET resolved_at=?2, resolution=?3,
+         words_json=json_set(words_json,'$.resolution',json(?4)),
          state=CASE WHEN state='dismissed' THEN state ELSE 'resolved' END
          WHERE sender_kind='module' AND sender_id='prefrontal' AND key=?1 AND resolved_at IS NULL",
-        params![key, now, resolution],
+        params![key, now, resolution, words],
     )?;
     Ok(())
 }
@@ -105,9 +107,9 @@ pub(super) fn raise_incident(
             .optional()?
             .unwrap_or_else(|| room_id.to_owned());
         Ok(match fault {
-            "residence" => format!("Room \"{room_title}\" is holding messages: for 10 minutes it could not tell which computer some members are on"),
-            "damaged" => format!("Room \"{room_title}\" is paused on a damaged message from another computer"),
-            _ => format!("Room \"{room_title}\" stopped receiving messages from other computers"),
+            "residence" => RoomIncidentNotice::HoldsPosts(room_title),
+            "damaged" => RoomIncidentNotice::Damaged(room_title),
+            _ => RoomIncidentNotice::GetsNothing(room_title),
         })
     })
 }
@@ -117,7 +119,7 @@ fn raise(
     room_id: &str,
     fault: &str,
     now: i64,
-    title: impl FnOnce() -> rusqlite::Result<String>,
+    notice: impl FnOnce() -> rusqlite::Result<RoomIncidentNotice>,
 ) -> rusqlite::Result<()> {
     let incident = tx
         .query_row(
@@ -129,13 +131,7 @@ fn raise(
         )
         .optional()?;
     if let Some(incident) = incident {
-        tx.execute(
-            "INSERT INTO user_notice(sender_kind,sender_id,key,requested_severity,delivered_severity,
-               rate_limit_mark,title,created_at,updated_at)
-             VALUES ('module','prefrontal',?1,'attention','attention','none',?3,?2,?2)
-             ON CONFLICT(sender_kind,sender_id,key) WHERE key IS NOT NULL DO NOTHING",
-            params![key(room_id, fault, incident), now, title()?],
-        )?;
+        write_room_notice(tx, Some(key(room_id, fault, incident)), notice()?, now)?;
         tracing::warn!(
             room_id,
             fault,

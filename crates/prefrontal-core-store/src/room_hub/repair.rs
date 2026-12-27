@@ -3,6 +3,7 @@ use serde::Serialize;
 
 use super::{inbox, incidents::clear_incident};
 use crate::agent_registry::LocalMachineIdSource;
+use crate::user_notice::own::{write_room_notice, RoomRepairNotice, RoomRepairWhy};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 #[cfg(test)]
@@ -144,7 +145,7 @@ impl AlfonsoCoreStore {
                     [room],
                 )?;
                 super::reseed::finish(&tx, room)?;
-                notice(&tx, now, &format!("Room \"{title}\" was repaired: it now lives only on this computer, with all its history. Your other computers stop receiving its new posts."))?;
+                write_room_notice(&tx, None, RoomRepairNotice::OnlyHere.for_room(&title), now)?;
                 HubRepairDisposition::KeptLocal
             };
             tx.commit()?;
@@ -281,7 +282,7 @@ impl AlfonsoCoreStore {
                     row.get::<_, bool>(6)?, row.get::<_, bool>(7)?, row.get::<_, Option<i64>>(8)?)),
             ).optional()?;
             let Some((title, fault, replay_through, live_through, received, room_exists, blocked, queued, posts_before)) = state else {
-                return Ok(Some((None, false)));
+                return Ok(Some((false, false)));
             };
             let carried_read: Option<Option<String>> = tx.query_row(
                 "SELECT read_event_id FROM room_hub_reseed WHERE room_id=?1 AND carrying",
@@ -294,15 +295,15 @@ impl AlfonsoCoreStore {
                 && (head == 0 || (head <= replay_through && replay_through < live_through));
             let why = if lost {
                 discard_copy(&tx, room)?;
-                Some("the hub no longer has all the messages needed to rebuild it")
+                Some(RoomRepairWhy::Incomplete)
             } else if fault.is_some() {
-                Some("the shared history has a gap, or another computer claims the same room")
+                Some(RoomRepairWhy::Gap)
             } else if blocked {
-                Some("a message in the shared history couldn't be opened or saved")
+                Some(RoomRepairWhy::Unreadable)
             } else if replay_through < head.max(live_through) || queued {
                 return Ok(None);
             } else if !room_exists || received != replay_through {
-                Some("the shared history it received was incomplete or unreadable")
+                Some(RoomRepairWhy::NotReceived)
             } else {
                 None
             };
@@ -330,53 +331,40 @@ impl AlfonsoCoreStore {
                 }
                 tx.execute("UPDATE room_hub_subject SET repair_from_current_hub=0 WHERE room_id=?1", [room])?;
             }
-            let text = match (why, carried_read.is_some()) {
-                (Some(why), _) if lost => Some(removed_text(&title, why)),
+            let notice = match (why, carried_read.is_some()) {
+                (Some(why), _) if lost || !room_exists => Some(RoomRepairNotice::Removed(why)),
                 (Some(why), carried) => {
                     // The repair discarded this computer's copy before the
                     // replay that just failed, so say what the replay brought
                     // back instead of assuming the old copy is still here.
                     let rebuilt = copy_posts(&tx, room)?;
-                    Some(if !room_exists {
-                        removed_text(&title, why)
-                    } else if posts_before.is_some_and(|before| rebuilt >= before) {
-                        if carried {
-                            format!("The posts of room \"{title}\" that only this computer had are carried over to the new hub, but this computer's copy of the room couldn't be rebuilt from the new hub: {why}. Its messages here are unchanged.")
-                        } else {
-                            format!("The copy of room \"{title}\" on this computer is still damaged: {why}. Its messages here are unchanged.")
-                        }
+                    Some(if posts_before.is_some_and(|before| rebuilt >= before) {
+                        RoomRepairNotice::StillDamaged { why, carried }
                     } else {
                         // A repair started before the count was recorded has
                         // no count; it is not reported as unchanged either.
-                        let back = match posts_before {
-                            Some(before) => format!("{rebuilt} of its {before} posts are back on this computer"),
-                            None => format!("{rebuilt} of its posts are back on this computer; how many it had before isn't known"),
-                        };
-                        if carried {
-                            format!("The posts of room \"{title}\" that only this computer had are carried over to the new hub, but this computer's copy of the room was only partly rebuilt from the new hub: {why}. {back}.")
-                        } else {
-                            format!("The copy of room \"{title}\" on this computer was only partly rebuilt: {why}. {back}. Its other messages are no longer readable here.")
-                        }
+                        RoomRepairNotice::PartlyRebuilt { why, carried, back: rebuilt, before: posts_before }
                     })
                 }
-                (None, false) => Some(format!("The copy of room \"{title}\" on this computer was rebuilt from the shared history.")),
+                (None, false) => Some(RoomRepairNotice::Rebuilt),
                 (None, true) => None,
             };
-            if let Some(text) = &text {
-                notice(&tx, now, text)?;
+            let notified = notice.is_some();
+            if let Some(notice) = notice {
+                write_room_notice(&tx, None, notice.for_room(&title), now)?;
             }
             tx.execute("UPDATE room_hub_repair SET active=0,original_fault=NULL WHERE room_id=?1", [room])?;
             super::reseed::finish(&tx, room)?;
             tx.commit()?;
-            Ok(Some((text, lost)))
+            Ok(Some((notified, lost)))
         })?;
-        if let Some((text, lost)) = &result {
+        if let Some((notified, lost)) = &result {
             if *lost {
                 self.evict_cached_room_snapshot(room);
             }
             // The person reads the notice. Its text has the room's title, so the line only
             // says that there is one.
-            if text.is_some() {
+            if *notified {
                 tracing::info!(
                     room_id = room,
                     posts_lost = *lost,
@@ -444,10 +432,6 @@ fn copy_posts(tx: &Connection, room: &str) -> rusqlite::Result<i64> {
     )
 }
 
-fn removed_text(title: &str, why: &str) -> String {
-    format!("The copy of room \"{title}\" on this computer couldn't be rebuilt, so it was removed: {why}.")
-}
-
 fn discard_copy(tx: &Connection, room: &str) -> rusqlite::Result<()> {
     // Keep previously emitted effect ids and the operator's audit log. They
     // are evidence of deliveries and actions, not part of the rebuilt room.
@@ -466,16 +450,6 @@ fn discard_copy(tx: &Connection, room: &str) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE room_wake_read_revision SET revision=revision+1 WHERE singleton=1",
         [],
-    )?;
-    Ok(())
-}
-
-fn notice(tx: &Connection, now: i64, text: &str) -> rusqlite::Result<()> {
-    tx.execute(
-        "INSERT INTO user_notice(sender_kind,sender_id,requested_severity,delivered_severity,
-            rate_limit_mark,title,created_at,updated_at)
-         VALUES ('module','prefrontal','attention','attention','none',?1,?2,?2)",
-        params![text, now],
     )?;
     Ok(())
 }

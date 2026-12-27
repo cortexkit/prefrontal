@@ -94,7 +94,9 @@ fn status(store: &AlfonsoCoreStore) -> Option<(String, bool)> {
         assert_eq!(row.start_status, status);
     }
     status.map(|status| match status {
-        CatalogHireStartStatus::StartFailed { failure, retrying } => (failure.code, retrying),
+        CatalogHireStartStatus::StartFailed {
+            failure, retrying, ..
+        } => (failure.code, retrying),
         CatalogHireStartStatus::WaitingForPersona => ("waiting".into(), true),
         CatalogHireStartStatus::WaitsForModule(hold) => {
             panic!("no Fonso here is held for a module: {hold}")
@@ -394,6 +396,7 @@ fn the_first_kind_that_knows_an_agent_decides_for_it() {
     let failed = |code: &str| CatalogHireStartStatus::StartFailed {
         failure: code.into(),
         retrying: false,
+        harness: None,
     };
     let expected = BTreeMap::from([
         ("deferred".to_owned(), failed("runner_busy")),

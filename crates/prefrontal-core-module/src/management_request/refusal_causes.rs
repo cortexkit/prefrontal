@@ -203,7 +203,11 @@ fn decorate_result(operation: &str, body: &[u8]) -> Option<Vec<u8>> {
         && error["state"] == "failed"
         && matches!(error["step"].as_str(), Some("d" | "e"))
     {
-        let cause = prefrontal_base::agent_hire::start_status::start_cause(code, false);
+        let cause = prefrontal_base::agent_hire::start_status::start_cause(
+            code,
+            false,
+            error["program"]["id"].as_str(),
+        );
         error["causes"] = serde_json::to_value(cause_answer::for_answer([cause])?).ok()?;
     } else if error["detail"].is_object() {
         let mut detail = error["detail"].clone();

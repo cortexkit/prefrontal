@@ -9,15 +9,18 @@ use prefrontal_base::agent_hire::{
 use prefrontal_base::head_directory::HeadDirectory;
 use prefrontal_base::runner_head::ModelRef;
 use prefrontal_core::ask::types::{AskOption, RecordAskInput};
+use prefrontal_core::causes::phrases::{self as p, Text, Thing};
 use prefrontal_core_store::agent_configuration::ConfigurationChange;
 use prefrontal_core_store::hire_request::{
-    HireDecisionAction, HirePlacement, INVALID_START_FOLDER, START_FOLDER_MESSAGE,
+    HireAskWords, HireDecisionAction, HirePlacement, INVALID_START_FOLDER, START_FOLDER_MESSAGE,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use crate::{codemode_head_runtime::ProgramReply, CoreState, RouteContext};
+
+pub(crate) const RETIRE_CONTEXT: &str = "Retiring is permanent. The Fonso’s chat is deleted, its work stops and its questions close, so save what you still need from the chat first.";
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
@@ -86,7 +89,7 @@ pub(crate) async fn execute(
     let input =
         serde_json::from_value::<Input>(args.clone()).map_err(|_| refusal("invalid_params"))?;
     let mut configuration_titles = None;
-    let (action, reason, context, attachment) = match input {
+    let (action, reason, context, context_words, attachment) = match input {
         Input::List => {
             let hires = state
                 .store
@@ -295,9 +298,29 @@ pub(crate) async fn execute(
                     }
                 }
             };
-            let mut context = hire_context(&params, &persona_label, &catalog_sections);
-            append_hire_computer(&mut context, &state.store, &head.agent_id);
-            append_start_folder(&mut context, &params);
+            let computer = hire_computer(&state.store, &head.agent_id);
+            let localized =
+                if catalog_sections.is_empty() && configuration.is_none() && attachment.is_none() {
+                    let persona = match &selected {
+                        Resolved::Local { package, .. } => package.title.as_str(),
+                        Resolved::Catalog(_) => persona_label.trim_end_matches(" from the catalog"),
+                    };
+                    localized_hire_context(&params, persona, computer.as_ref())
+                } else {
+                    None
+                };
+            let (mut context, context_words) = match localized {
+                Some((context, words)) => (context, Some(words)),
+                None => {
+                    let mut context = hire_context(&params, &persona_label, &catalog_sections);
+                    if let Some(computer) = computer {
+                        context.push('\n');
+                        context.push_str(&computer_line(&computer.name));
+                    }
+                    append_start_folder(&mut context, &params);
+                    (context, None)
+                }
+            };
             if let Some(configuration) = configuration {
                 if configuration_titles.is_none() && !configuration.is_empty() {
                     // Freeze display names on the card now; reading an ask only reads
@@ -323,50 +346,19 @@ pub(crate) async fn execute(
                 HireDecisionAction::Hire { params },
                 reason,
                 context,
+                context_words,
                 attachment,
             )
         }
-        Input::Retire { agent_id, reason } => {
-            let context = format!(
-                "Retiring is permanent. The Fonso's chat is deleted, its work stops and its \
-                 questions close, so save what you still need from the chat first. Agent id: \
-                 {agent_id}."
-            );
-            (
-                HireDecisionAction::Retire { agent_id },
-                reason,
-                context,
-                None,
-            )
-        }
-    };
-    let question = match &action {
-        HireDecisionAction::Hire { params } if params["placement"]["role"] == "workspace_head" => {
-            format!(
-                "Hire a new workspace head named {}?",
-                params["name"].as_str().unwrap_or_default()
-            )
-        }
-        HireDecisionAction::Hire { params } => format!(
-            "Hire a new Fonso named {}?",
-            params["name"].as_str().unwrap_or_default()
+        Input::Retire { agent_id, reason } => (
+            HireDecisionAction::Retire { agent_id },
+            reason,
+            RETIRE_CONTEXT.into(),
+            Some(p::retire_means()),
+            None,
         ),
-        HireDecisionAction::Retire { agent_id } => {
-            let name = state
-                .store
-                .with_agent_registry_read(|read| read.resolve_agent(agent_id))
-                .ok()
-                .and_then(Result::ok)
-                .and_then(|agent| match agent {
-                    prefrontal_core_store::agent_registry::ResolveAgent::Live(row) => {
-                        Some(row.name)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| agent_id.clone());
-            format!("Retire the hired Fonso {name}?")
-        }
     };
+    let (question, question_words) = hire_question(&state.store, &action);
     let options = ["Approve", "Decline"]
         .into_iter()
         .map(|label| AskOption {
@@ -391,6 +383,11 @@ pub(crate) async fn execute(
                 .as_ref()
                 .map(|(id, digest)| (id.as_str(), digest.as_str())),
             configuration_titles,
+            Some(HireAskWords {
+                question: question_words,
+                context: context_words,
+                why_it_matters: None,
+            }),
         )
         .map_err(storage)?
         .map_err(refusal)?;
@@ -401,6 +398,46 @@ pub(crate) async fn execute(
         request.request_id
     );
     Ok(ProgramReply::rendered(text, result))
+}
+
+pub(crate) fn hire_question(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    action: &HireDecisionAction,
+) -> (String, Text) {
+    match action {
+        HireDecisionAction::Hire { params } if params["placement"]["role"] == "workspace_head" => {
+            let name = p::clean(params["name"].as_str().unwrap_or_default(), 400);
+            (
+                format!("Hire a new workspace head named {name}?"),
+                p::hire_workspace_head(&name),
+            )
+        }
+        HireDecisionAction::Hire { params } => {
+            let name = p::clean(params["name"].as_str().unwrap_or_default(), 400);
+            (
+                format!("Hire a new Fonso named {name}?"),
+                p::hire_fonso(&name),
+            )
+        }
+        HireDecisionAction::Retire { agent_id } => {
+            let name = store
+                .with_agent_registry_read(|read| read.resolve_agent(agent_id))
+                .ok()
+                .and_then(Result::ok)
+                .and_then(|agent| match agent {
+                    prefrontal_core_store::agent_registry::ResolveAgent::Live(row) => {
+                        Some(row.name)
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| agent_id.clone());
+            let fonso = Thing::new(agent_id, &name);
+            (
+                format!("Retire the hired Fonso {}?", fonso.name()),
+                p::retire_fonso(&fonso),
+            )
+        }
+    }
 }
 
 /// One line per Alfonso the head proposed or supervises, so the model reads
@@ -436,17 +473,36 @@ pub(crate) fn append_hire_computer(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     proposer: &str,
 ) {
-    match store.entorhinal_residence(proposer) {
-        Ok(Some(claim)) => {
-            if let Some(name) = claim.local_computer_name() {
-                context.push_str(&format!(
-                    "\nThe new Fonso lives on {name}, the computer of the Fonso that proposes it."
-                ));
-            }
-        }
-        Ok(None) => (),
-        Err(error) => tracing::warn!(%error, "could not read the hire proposer's computer"),
+    if let Some(computer) = hire_computer(store, proposer) {
+        context.push('\n');
+        context.push_str(&computer_line(&computer.name));
     }
+}
+
+pub(crate) struct HireComputer {
+    pub id: Option<String>,
+    pub name: String,
+}
+
+fn hire_computer(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    proposer: &str,
+) -> Option<HireComputer> {
+    match store.entorhinal_residence(proposer) {
+        Ok(Some(claim)) => Some(HireComputer {
+            id: claim.holding_computer().map(|computer| computer.id),
+            name: claim.local_computer_name()?.to_owned(),
+        }),
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the hire proposer's computer");
+            None
+        }
+    }
+}
+
+fn computer_line(name: &str) -> String {
+    format!("The new Fonso lives on {name}, the computer of the Fonso that proposes it.")
 }
 
 pub(crate) fn append_start_folder(context: &mut String, params: &Value) {
@@ -458,19 +514,7 @@ pub(crate) fn append_start_folder(context: &mut String, params: &Value) {
 /// The ask's context for a person deciding on a hire, one fact per sentence.
 fn hire_context(params: &Value, persona: &str, catalog_sections: &str) -> String {
     let text = |field: &str| params[field].as_str().unwrap_or_default().to_owned();
-    let model = match params.get("model") {
-        Some(Value::Object(model)) => [
-            model.get("provider"),
-            model.get("model"),
-            model.get("variant"),
-        ]
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect::<Vec<_>>()
-        .join("/"),
-        _ => String::new(),
-    };
+    let model = hire_model_display(params);
     if !catalog_sections.is_empty() {
         return format!(
             "Purpose: {} Tag: {}.\nPersona: {}.\n{}\nHarness: {}. Model: {}.",
@@ -490,6 +534,72 @@ fn hire_context(params: &Value, persona: &str, catalog_sections: &str) -> String
         text("harness"),
         model
     )
+}
+
+fn hire_model_display(params: &Value) -> String {
+    match params.get("model") {
+        Some(Value::Object(model)) => [
+            model.get("provider"),
+            model.get("model"),
+            model.get("variant"),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect::<Vec<_>>()
+        .join("/"),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn localized_hire_context(
+    params: &Value,
+    persona: &str,
+    computer: Option<&HireComputer>,
+) -> Option<(String, Text)> {
+    let purpose = params["purpose"].as_str()?;
+    let tag = params["tag"].as_str()?;
+    if [purpose, tag, persona]
+        .into_iter()
+        .any(|part| p::clean(part, 400) != part)
+    {
+        return None;
+    }
+    let harness = params["harness"].as_str()?;
+    let program = Thing::new(harness, harness);
+    let model_name = hire_model_display(params);
+    let model_id = params["model"]["model"].as_str().unwrap_or(&model_name);
+    let model = Thing::new(model_id, &model_name);
+    let mut parts = vec![
+        (
+            format!("Purpose: {purpose}"),
+            Text::joined("sentences", vec![p::hire_purpose(), Text::written(purpose)]),
+        ),
+        (format!("Tag: {tag}."), p::hire_tag(tag)),
+        (format!("Persona: {persona}."), p::hire_persona(persona)),
+        (
+            format!("Program: {}.", program.name()),
+            p::hire_program(&program),
+        ),
+        (format!("Model: {}.", model.name()), p::hire_model(&model)),
+    ];
+    if let Some(computer) = computer {
+        let on = Thing::new(computer.id.as_deref()?, &computer.name);
+        parts.push((computer_line(on.name()), p::hire_lives_on(&on)));
+    }
+    if let Some(folder) = params["start_folder"].as_str() {
+        if p::clean(folder, 400) != folder {
+            return None;
+        }
+        parts.push((
+            format!("It starts in the folder {folder}."),
+            p::hire_starts_in(folder),
+        ));
+    }
+    let (english, words): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+    let words = Text::joined("lines", words);
+    words.check().ok()?;
+    Some((english.join("\n"), words))
 }
 
 #[cfg(test)]

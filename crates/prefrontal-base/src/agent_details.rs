@@ -952,6 +952,7 @@ pub fn build(
     let asks: Vec<Value> = asks.into_iter().map(|row| {
         let mut value=serde_json::json!({"askId":row.ask_id,"question":row.question,"outcome":row.outcome,"closedAtMs":row.closed_at_ms});
         if let Some(answer)=row.answer { value["answer"]=Value::String(answer); }
+        if let Some(question)=row.question_words { value["words"]=serde_json::json!({"question":question}); }
         value
     }).collect();
     let statuses: Vec<Value> = store

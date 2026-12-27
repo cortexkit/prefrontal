@@ -1,3 +1,12 @@
+# Yes to the module.
+allow = Allow
+
+# The question whether a module that somebody else made may look into the person's chats.
+allow_module = Allow “{ $module }” in your chats on { $on }?
+
+# The same question when the module already has a yes and now wants to do more.
+allow_module_more = Allow “{ $module }” to do more in your chats on { $on }?
+
 # The change of a Fonso to another program was given up before anything moved. One of the `change_…` texts stands below and says why.
 change_given_up = { $fonso } stays on { $from }.
 
@@ -96,6 +105,9 @@ chat_module_gone_needed_more = { $fonsos ->
         [one] { $fonsos } needs it, and can’t use the tools that it checks until it’s back.
        *[other] These Fonsos need it, and can’t use the tools that it checks until it’s back: { $fonsos }.
     } Your other chats go on without it.
+
+# No to the module.
+do_not_allow = Don’t allow
 
 # The first message that starts a Fonso's chat was refused. It's tried again in an hour, or when the model or the folder changes.
 fonso_chat_not_started = { $fonso }’s chat didn’t start.
@@ -212,6 +224,103 @@ fonsos_reported_elsewhere_more = That’s no normal move, so none of their chats
 # Second paragraph below `records_set_back`: these Fonsos joined after the time to which the records were set back, so their chats aren't known here.
 fonsos_without_chat = { $fonsos } can’t answer, because they joined after that time. Retire them and hire them again.
 
+# The persona's installation changed after the first yes, so the hire needs another one.
+hire_again_approve = Hire { $name } although what the persona installs has changed?
+
+# Why the question comes a second time.
+hire_changed = What the persona installs changed after your first yes, so the hire waits for a new one.
+
+# The question in a list; the page behind it has the facts.
+hire_fonso = Hire a new Fonso named { $name }?
+
+# The computer on which it will live.
+hire_lives_on = The new Fonso lives on { $on }, the computer of the Fonso that proposes it.
+
+# Its model.
+hire_model = Model: { $model }.
+
+# The persona of the proposed Fonso.
+hire_persona = Persona: { $persona }.
+
+# The program that its chat runs in.
+hire_program = Program: { $program }.
+
+# What the new Fonso is for; the Fonso's own words follow.
+hire_purpose = Purpose:
+
+# The folder in which its chat starts.
+hire_starts_in = It starts in the folder { $folder }.
+
+# The short word by which other Fonsos address it.
+hire_tag = Tag: { $tag }.
+
+# The same for the Fonso that leads a workspace.
+hire_workspace_head = Hire a new workspace head named { $name }?
+
+# What the module may do.
+hook_answer_add = Can read the model’s answers and add text to them.
+
+# What the module may do.
+hook_answer_read = Can read the model’s answers.
+
+# What the module may do.
+hook_call_ask = Can ask you before a tool call runs.
+
+# What the module may do.
+hook_call_change = Can change a tool call before it runs.
+
+# What the module may do. A tool call is one step of a Fonso, such as a command or a changed file.
+hook_call_stop = Can stop a tool call before it runs.
+
+# What the module may do.
+hook_message_add = Can read your messages and add text to them.
+
+# What the module may do.
+hook_message_change = Can read your messages and change them before the model sees them.
+
+# What the module may do.
+hook_message_read = Can read your messages.
+
+# Stands before a line that the last yes doesn't cover, on a card for more.
+hook_new = New:
+
+# The same with more than five tools; their names stand in a fact of the card.
+hook_only_count = Only for { $count } tools.
+
+# After one of the lines about tool calls or results: it holds for these tools only, at most five.
+hook_only_tools = Only for { $tools }.
+
+# What the module may do.
+hook_result_add = Can read what tools return and add text to it.
+
+# What the module may do.
+hook_result_change = Can read what tools return and change it before the model or a program sees it.
+
+# What the module may do.
+hook_result_read = Can read what tools return.
+
+# Label of a list of more than five tool names, for the line that says `hook_only_count`.
+hook_tools = { $what ->
+        [call_stop] Tool calls that it can stop
+        [call_ask] Tool calls that it can ask you about
+        [call_change] Tool calls that it can change
+        [result_change] Tools whose results it can read and change
+        [result_add] Tools whose results it can read and add text to
+       *[result_read] Tools whose results it can read
+    }
+
+# How far the yes goes. Always on the card.
+hook_until_removed = This permission is for all your Fonsos on { $on } and for the work they hand out, until you revoke it on the Permissions page.
+
+# What happens while the module isn't running.
+hook_waits_calls = If it isn’t running, these tool calls don’t run.
+
+# What happens while the module isn't running.
+hook_waits_messages = If it isn’t running, your messages can’t be sent.
+
+# What happens while the module isn't running.
+hook_waits_results = If it isn’t running, the model doesn’t get what these tools return.
+
 # An import ended, and nothing came over. `chats` is 0 when only memories and notes of projects were to come.
 import_brought_nothing = { $chats ->
         [0] The memories and notes of your projects couldn’t be brought over.
@@ -290,6 +399,18 @@ import_see_why = { $again ->
        *[no] See in the import why.
     }
 
+# A persona that is installed.
+install_persona = Persona { $name } { $version }:
+
+# A persona that another one builds on, installed with it.
+install_persona_needed = Persona { $name } { $version }, which another one builds on:
+
+# A role for workers that is installed.
+install_role = Role for workers { $name } { $version }:
+
+# A skill that is installed.
+install_skill = Skill { $name } { $version }:
+
 # A message that was reported as not delivered did arrive.
 message_delivered_late = Your message to { $fonso } did arrive after all.
 
@@ -332,6 +453,15 @@ message_not_delivered_offline = { $fonso } lives on { $to ->
        *[other] { $to }
     } is on.
 
+# Label of the module's name on the card.
+module = Module
+
+# What holds while a card for more is open.
+module_as_before_until_answer = Until you answer, { $module } does only what you allowed before.
+
+# What holds while the card is open.
+module_unused_until_answer = Until you answer, { $module } isn’t used in any chat.
+
 # A Fonso runs on the other computer, but that one hasn't confirmed within an hour that it has all of its data. The copy here stays.
 move_unconfirmed = { $fonso }’s move to { $to ->
         [missing] another computer
@@ -346,6 +476,9 @@ move_unconfirmed_more = It runs there, but that computer hasn’t confirmed yet 
        *[other] The copy on { $computer } stays as it is.
     }
 
+# Label of the path of the module's program.
+program = Program
+
 # The program that runs the chats of these Fonsos has taken no message for some time. The messages are kept.
 program_takes_no_messages = Messages aren’t reaching { $module }.
 
@@ -357,6 +490,145 @@ records_set_back = { -cortexkit }’s records are from an earlier time.
 
 # The text below the title of `records_set_back`.
 records_set_back_more = What happened between { $from } and { $to } is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.
+
+# The question whether a hired Fonso is retired for good.
+retire_fonso = Retire the hired Fonso { $fonso }?
+
+# What a yes to retiring does.
+retire_means = Retiring is permanent. The Fonso’s chat is deleted, its work stops and its questions close, so save what you still need from the chat first.
+
+# This computer's copy of a shared room couldn't be rebuilt and is gone from this computer. The other computers keep theirs. `room_why` follows.
+room_copy_removed = { $computer ->
+        [here] This computer’s copy of room “{ $room }” was removed, because it couldn’t be rebuilt.
+        [unnamed] A computer’s copy of room “{ $room }” was removed, because it couldn’t be rebuilt.
+       *[other] { $computer }’s copy of room “{ $room }” was removed, because it couldn’t be rebuilt.
+    }
+
+# What the notice says once the trouble is over.
+room_flows_again = Messages are flowing again.
+
+# A shared room gets nothing from the other computers any more.
+room_gets_nothing = { $computer ->
+        [here] Room “{ $room }” gets no messages from your other computers any more.
+        [unnamed] Room “{ $room }” on one computer gets no messages from your other computers any more.
+       *[other] Room “{ $room }” on { $computer } gets no messages from your other computers any more.
+    }
+
+# Posts of a shared room wait, because it isn't known on which computer a member lives.
+room_holds_posts = Room “{ $room }” holds messages back.
+
+# The text below the title of `room_holds_posts`.
+room_holds_posts_more = For ten minutes it couldn’t tell on which computer some of its members are. The messages go out as soon as it knows.
+
+# A damaged shared room was cut off from the other computers and goes on here, whole.
+room_only_here = { $computer ->
+        [here] Room “{ $room }” lives only on this computer now, with all its history.
+        [unnamed] Room “{ $room }” lives only on one computer now, with all its history.
+       *[other] Room “{ $room }” lives only on { $computer } now, with all its history.
+    }
+
+# The text below the title of `room_only_here`.
+room_only_here_more = Your other computers don’t get its new posts any more.
+
+# The repair brought back only a part. `room_why` stands before the body's sentence.
+room_partly_rebuilt = { $computer ->
+        [here] This computer’s copy of room “{ $room }” was only partly rebuilt.
+        [unnamed] A computer’s copy of room “{ $room }” was only partly rebuilt.
+       *[other] { $computer }’s copy of room “{ $room }” was only partly rebuilt.
+    }
+
+# The text below the title of `room_partly_rebuilt`.
+room_partly_rebuilt_more = { $computer ->
+        [here] { $before ->
+            [missing] Posts back here: { $back }. The others can’t be read on this computer any more.
+           *[other] Posts back here: { $back } of { $before }. The others can’t be read on this computer any more.
+        }
+        [unnamed] { $before ->
+            [missing] Posts back there: { $back }. The others can’t be read on that computer any more.
+           *[other] Posts back there: { $back } of { $before }. The others can’t be read on that computer any more.
+        }
+       *[other] { $before ->
+            [missing] Posts back on { $computer }: { $back }. The others can’t be read on { $computer } any more.
+           *[other] Posts back on { $computer }: { $back } of { $before }. The others can’t be read on { $computer } any more.
+        }
+    }
+
+# One message of a shared room can't be read, and the ones behind it wait.
+room_paused_damaged = Room “{ $room }” is paused.
+
+# The text below the title of `room_paused_damaged`.
+room_paused_damaged_more = A message from another computer is damaged, and the ones after it wait.
+
+# Stands before `room_why` when this computer's own posts were passed on first.
+room_posts_carried = { $computer ->
+        [here] The posts that only this computer had are with your other computers now.
+        [unnamed] The posts that only that computer had are with your other computers now.
+       *[other] The posts that only { $computer } had are with your other computers now.
+    }
+
+# This computer's copy of a shared room was damaged and is whole again.
+room_rebuilt = { $computer ->
+        [here] This computer’s copy of room “{ $room }” was rebuilt.
+        [unnamed] A computer’s copy of room “{ $room }” was rebuilt.
+       *[other] { $computer }’s copy of room “{ $room }” was rebuilt.
+    }
+
+# The text below the title of `room_rebuilt`.
+room_rebuilt_more = It has all the posts that your computers share.
+
+# The repair of this computer's copy failed and changed nothing. `room_why` stands before the body's sentence.
+room_still_damaged = { $computer ->
+        [here] This computer’s copy of room “{ $room }” is still damaged.
+        [unnamed] A computer’s copy of room “{ $room }” is still damaged.
+       *[other] { $computer }’s copy of room “{ $room }” is still damaged.
+    }
+
+# The text below the title of `room_still_damaged`.
+room_still_damaged_more = { $computer ->
+        [here] Its messages here are unchanged.
+        [unnamed] Its messages there are unchanged.
+       *[other] Its messages on { $computer } are unchanged.
+    }
+
+# Why the repair of a room's copy failed.
+room_why = { $why -> [incomplete] The other computers no longer have all the messages that are needed for it. [gap] The shared history has a gap, or another computer claims the same room. [unreadable] A message in the shared history couldn’t be opened or saved. *[not_received] The shared history arrived incomplete or unreadable. }
+
+# This computer has no permission for the rooms that the computers share.
+rooms_not_allowed = { $computer ->
+        [here] This computer isn’t allowed into the rooms that your computers share.
+        [unnamed] One of your computers isn’t allowed into the rooms that they share.
+       *[other] { $computer } isn’t allowed into the rooms that your computers share.
+    }
+
+# The text below the title of `rooms_not_allowed`.
+rooms_not_allowed_more = Its shared rooms get no messages from the others.
+
+# The shared rooms know this computer under another identity, so they don't take part here.
+rooms_paused_identity = { $computer ->
+        [here] Rooms that your computers share are paused on this computer.
+        [unnamed] Rooms that your computers share are paused on one computer.
+       *[other] Rooms that your computers share are paused on { $computer }.
+    }
+
+# The text below the title of `rooms_paused_identity`.
+rooms_paused_identity_more = { $computer ->
+        [here] This computer’s identity isn’t the one that the rooms know.
+        [unnamed] That computer’s identity isn’t the one that the rooms know.
+       *[other] { $computer }’s identity isn’t the one that the rooms know.
+    }
+
+# The next post to send was written by another computer, so nothing goes out.
+rooms_stuck = { $computer ->
+        [here] Messages in shared rooms don’t leave this computer.
+        [unnamed] Messages in shared rooms don’t leave one of your computers.
+       *[other] Messages in shared rooms don’t leave { $computer }.
+    }
+
+# The text below the title of `rooms_stuck`.
+rooms_stuck_more = The next one to send was written by another computer.
+
+# The scripts that a skill brings along and that a Fonso may run.
+runs_scripts = Runs scripts: { $scripts }
 
 # The next paid step can cost more than what a spend limit has left. It goes on by itself when there is room.
 spend_limit_too_little_left = Your spending limit of { $limit } { $period ->

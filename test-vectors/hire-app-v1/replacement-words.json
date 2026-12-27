@@ -1,0 +1,23 @@
+{
+  "options": [
+    {
+      "label": "Approve"
+    },
+    {
+      "label": "Decline"
+    }
+  ],
+  "question": "Approve hiring New hire with the persona’s updated installation?",
+  "whyItMatters": "What the persona installs changed after your first yes, so the hire waits for a new one.",
+  "words": {
+    "question": {
+      "code": "hire_again_approve",
+      "values": {
+        "name": "New hire"
+      }
+    },
+    "why_it_matters": {
+      "code": "hire_changed"
+    }
+  }
+}

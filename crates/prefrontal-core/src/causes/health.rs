@@ -1,11 +1,19 @@
 use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, Value, ValueType};
 
-define_cause!(
-    AUTOMATION_CONFLICT,
-    automation_conflict,
+pub const AUTOMATION_CONFLICT: StaticCauseDefinition = StaticCauseDefinition::new(
+    "automation_conflict",
     "defect",
-    "Two versions of an automation contradict each other, so it is paused."
-);
+    "Two versions of an automation contradict each other, so it is paused.",
+)
+.with_values(&[StaticValueSpec::new("automations", ValueType::Names).optional()]);
+
+pub fn automation_conflict(automations: Option<&super::phrases::Names>) -> Cause {
+    let cause = super::make(AUTOMATION_CONFLICT);
+    match automations {
+        Some(names) => cause.with_value("automations", names.value()),
+        None => cause,
+    }
+}
 define_cause!(BACKGROUND_WORK_FAILING, background_work_failing, "defect", "A task that runs again and again in the background fails each time. It is tried again by itself and can recover.");
 define_cause!(
     BUS_UNREACHABLE,

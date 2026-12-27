@@ -1679,6 +1679,7 @@ fn execution_run_ids_value(value: Option<&serde_json::Value>) -> Vec<String> {
 pub struct ClosedAskRow {
     pub ask_id: String,
     pub question: String,
+    pub question_words: Option<prefrontal_core::causes::phrases::Text>,
     pub outcome: String,
     pub answer: Option<String>,
     pub closed_at_ms: i64,
@@ -2279,6 +2280,9 @@ impl AlfonsoCoreStore {
                         Ok(ClosedAskRow {
                             ask_id: row.get(0)?,
                             question: row.get(1)?,
+                            question_words: row
+                                .get::<_, Option<String>>(5)?
+                                .and_then(|words| serde_json::from_str(&words).ok()),
                             outcome: row.get(2)?,
                             answer: row.get(3)?,
                             closed_at_ms: row.get(4)?,

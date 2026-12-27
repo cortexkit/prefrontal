@@ -1,0 +1,267 @@
+[
+  {
+    "case": "only-here",
+    "notice": {
+      "body": "Your other computers don’t get its new posts any more.",
+      "severity": "attention",
+      "title": "Room “Design review” lives only on this computer now, with all its history.",
+      "words": {
+        "body": {
+          "code": "room_only_here_more"
+        },
+        "title": {
+          "code": "room_only_here",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "copy-removed",
+    "notice": {
+      "body": "The other computers no longer have all the messages that are needed for it.",
+      "severity": "attention",
+      "title": "This computer’s copy of room “Design review” was removed, because it couldn’t be rebuilt.",
+      "words": {
+        "body": {
+          "code": "room_why",
+          "values": {
+            "why": "incomplete"
+          }
+        },
+        "title": {
+          "code": "room_copy_removed",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "still-damaged",
+    "notice": {
+      "body": "The shared history has a gap, or another computer claims the same room. Its messages here are unchanged.",
+      "severity": "attention",
+      "title": "This computer’s copy of room “Design review” is still damaged.",
+      "words": {
+        "body": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "room_why",
+              "values": {
+                "why": "gap"
+              }
+            },
+            {
+              "code": "room_still_damaged_more"
+            }
+          ]
+        },
+        "title": {
+          "code": "room_still_damaged",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "partly-rebuilt",
+    "notice": {
+      "body": "The posts that only this computer had are with your other computers now. A message in the shared history couldn’t be opened or saved. 1,234 of its 2,345 posts are back here. The others can’t be read on this computer any more.",
+      "severity": "attention",
+      "title": "This computer’s copy of room “Design review” was only partly rebuilt.",
+      "words": {
+        "body": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "room_posts_carried"
+            },
+            {
+              "code": "room_why",
+              "values": {
+                "why": "unreadable"
+              }
+            },
+            {
+              "code": "room_partly_rebuilt_more",
+              "values": {
+                "back": 1234,
+                "before": 2345
+              }
+            }
+          ]
+        },
+        "title": {
+          "code": "room_partly_rebuilt",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "partly-rebuilt-before-unknown",
+    "notice": {
+      "body": "The shared history arrived incomplete or unreadable. 1 of its posts are back here. The others can’t be read on this computer any more.",
+      "severity": "attention",
+      "title": "This computer’s copy of room “Design review” was only partly rebuilt.",
+      "words": {
+        "body": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "room_why",
+              "values": {
+                "why": "not_received"
+              }
+            },
+            {
+              "code": "room_partly_rebuilt_more",
+              "values": {
+                "back": 1
+              }
+            }
+          ]
+        },
+        "title": {
+          "code": "room_partly_rebuilt",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "rebuilt",
+    "notice": {
+      "body": "It has all the posts that your computers share.",
+      "severity": "attention",
+      "title": "This computer’s copy of room “Design review” was rebuilt.",
+      "words": {
+        "body": {
+          "code": "room_rebuilt_more"
+        },
+        "title": {
+          "code": "room_rebuilt",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "identity",
+    "notice": {
+      "body": "This computer’s identity isn’t the one that the rooms know.",
+      "severity": "attention",
+      "title": "Rooms that your computers share are paused on this computer.",
+      "words": {
+        "body": {
+          "code": "rooms_paused_identity_more"
+        },
+        "title": {
+          "code": "rooms_paused_identity"
+        }
+      }
+    }
+  },
+  {
+    "case": "not-allowed",
+    "notice": {
+      "body": "Its shared rooms get no messages from the others.",
+      "severity": "attention",
+      "title": "This computer isn’t allowed into the rooms that your computers share.",
+      "words": {
+        "body": {
+          "code": "rooms_not_allowed_more"
+        },
+        "title": {
+          "code": "rooms_not_allowed"
+        }
+      }
+    }
+  },
+  {
+    "case": "stuck",
+    "notice": {
+      "body": "The next one to send was written by another computer.",
+      "severity": "attention",
+      "title": "Messages in shared rooms don’t leave this computer.",
+      "words": {
+        "body": {
+          "code": "rooms_stuck_more"
+        },
+        "title": {
+          "code": "rooms_stuck"
+        }
+      }
+    }
+  },
+  {
+    "case": "holds-posts",
+    "notice": {
+      "body": "For ten minutes it couldn’t tell on which computer some of its members are. The messages go out as soon as it knows.",
+      "resolution": "Messages are flowing again.",
+      "severity": "attention",
+      "title": "Room “Design review” holds messages back.",
+      "words": {
+        "body": {
+          "code": "room_holds_posts_more"
+        },
+        "resolution": {
+          "code": "room_flows_again"
+        },
+        "title": {
+          "code": "room_holds_posts",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "damaged",
+    "notice": {
+      "body": "A message from another computer is damaged, and the ones after it wait.",
+      "severity": "attention",
+      "title": "Room “Design review” is paused.",
+      "words": {
+        "body": {
+          "code": "room_paused_damaged_more"
+        },
+        "title": {
+          "code": "room_paused_damaged",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "gets-nothing",
+    "notice": {
+      "severity": "attention",
+      "title": "Room “Design review” gets no messages from your other computers any more.",
+      "words": {
+        "title": {
+          "code": "room_gets_nothing",
+          "values": {
+            "room": "Design review"
+          }
+        }
+      }
+    }
+  }
+]

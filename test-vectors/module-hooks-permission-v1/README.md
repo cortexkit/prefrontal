@@ -9,6 +9,7 @@ ids are invented: `key-guard` takes keys out of messages and tool results, and
 | --- | --- |
 | `filing-masking.json` | The call to Approvals that files the card for `key-guard`. It is filed on Prefrontal's own route, without an agent. A yes needs `presence: "verified"`. |
 | `filing-more.json` | The same for a new version. The person already allowed it to change messages, so what is new begins with "New:". |
+| `filing-masking-words.json`, `filing-more-words.json` | New filings with `words` when Approvals declares `card-words/v1`. The first asks to mask messages; the second covers the full range of permissions, including named and counted tool lists. The English-only recordings above are unchanged. |
 | `permissions-list.json` | `permissions.list` with both rows: `key-guard` is allowed, `word-counter` isn't (`effect: "deny"`). |
 | `permissions-list-problem.json` | The same rows after an update of `key-guard` whose list of hooks can't be read. Its row has a `problem`. |
 | `permissions-revoke-allowed.json` | The yes is removed. |

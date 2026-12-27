@@ -166,17 +166,17 @@ fn retry_message(call: Option<&str>, code: &str, detail: &Value) -> Option<Expla
 }
 
 /// The refusals of a preparation whose own message is a finished sentence for the person.
-fn owner_cause(code: &str) -> Option<fn() -> Cause> {
+fn owner_cause(code: &str, program: Option<&str>) -> Option<Cause> {
     Some(match code {
-        "conversion_failed" | "conversion_timed_out" => import::import_chat_unreadable,
-        "not_enough_space" => import::import_not_enough_space,
-        "harness_not_installed" => import::import_program_missing,
+        "conversion_failed" | "conversion_timed_out" => import::import_chat_unreadable(),
+        "not_enough_space" => import::import_not_enough_space(),
+        "harness_not_installed" => import::import_program_missing(program),
         _ => return None,
     })
 }
 
 fn owner_sentence<'a>(code: &str, detail: &'a Value) -> Option<&'a str> {
-    owner_cause(code)?;
+    owner_cause(code, None)?;
     detail["owner_message"].as_str()
 }
 
@@ -210,7 +210,8 @@ pub fn failure_cause(row: &ImportRowSnapshot, stopped: &ImportFailure) -> Cause 
     } else if before_create && stopped.detail["code"] == "unproven_version" {
         import::import_chat_too_new()
     } else if before_create {
-        owner_cause(code).unwrap_or(import::import_stopped_early)()
+        owner_cause(code, row.chat.as_ref().map(|chat| chat.harness.as_str()))
+            .unwrap_or_else(import::import_stopped_early)
     } else if code == "prepare_mismatch" {
         import::import_copy_changed()
     } else if code == super::identity::SUPERVISOR_GONE {

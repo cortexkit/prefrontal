@@ -98,9 +98,10 @@ fn shared_repair_terminates_when_its_subject_history_is_gone() {
         let notices = store
             .list_user_notices_for_sender("module", "prefrontal", 10)
             .unwrap();
-        assert!(notices.iter().any(|notice| notice.title.starts_with(
-            "The copy of room \"rm_a_expired\" on this computer couldn't be rebuilt, so it was removed:"
-        )));
+        assert!(notices.iter().any(|notice| {
+            notice.title == "This computer’s copy of room “rm_a_expired” was removed, because it couldn’t be rebuilt."
+                && notice.person_words().unwrap()["body"]["values"]["why"] == "incomplete"
+        }));
         assert_eq!(store.hub_room_next_repair().unwrap().unwrap().room_id, next);
     }
 }
@@ -213,17 +214,16 @@ fn posts(store: &AlfonsoCoreStore, room: &str) -> i64 {
 }
 
 /// The notice `hub_room_finish_repair` posted at `at`.
-fn finish_notice(store: &AlfonsoCoreStore, at: i64) -> String {
+fn finish_notice(store: &AlfonsoCoreStore, at: i64) -> crate::UserNotice {
     store
         .list_user_notices_for_sender("module", "prefrontal", 10)
         .unwrap()
         .into_iter()
         .find(|notice| notice.created_at == at)
         .expect("repair completion must notify the operator")
-        .title
 }
 
-const GAP_WHY: &str = "the shared history has a gap, or another computer claims the same room";
+const GAP_WHY: &str = "The shared history has a gap, or another computer claims the same room.";
 const UNCHANGED: &str = "Its messages here are unchanged";
 
 /// The hub's copy of a subject has lost its oldest deliveries (for example to
@@ -302,19 +302,27 @@ fn shared_repair_does_not_claim_missing_messages_are_unchanged() {
     let finished = finish_notice(&store, 20_003);
     let removed = old_events - events();
     assert!(
-        !(finished.contains(UNCHANGED) && removed > 0),
-        "repair removed {removed} of {old_events} messages (room rows left: {}), but the notice says: {finished}",
+        !(finished.body.as_deref().unwrap().contains(UNCHANGED) && removed > 0),
+        "repair removed {removed} of {old_events} messages (room rows left: {}), but the notice says: {finished:?}",
         rooms(),
     );
     assert_eq!(rooms(), 0);
-    assert_eq!(finished, removed_text(room, GAP_WHY));
+    assert_eq!(
+        finished.person_words().unwrap()["title"]["code"],
+        "room_copy_removed"
+    );
+    assert_eq!(finished.body.as_deref(), Some(GAP_WHY));
 }
 
 /// The live copy holds the create and two posts, then gaps. The repair's
 /// replay applies the create and the first post, then gaps where the hub lost
 /// the second: the rebuilt copy has one post of two. With `full`, the replay
 /// brings both posts back before it gaps, so the copy is as it was.
-fn repair_that_gaps_after_replaying(label: &str, room: &str, full: bool) -> (String, i64) {
+fn repair_that_gaps_after_replaying(
+    label: &str,
+    room: &str,
+    full: bool,
+) -> (crate::UserNotice, i64) {
     let (_dir, store) = repair_fixture(label);
     let chair = RoomIdentity::new("opencode", "channel-owner");
     let live = [
@@ -364,15 +372,11 @@ fn shared_repair_reports_a_copy_it_rebuilt_only_in_part() {
     let room = "rm_repair_partial";
     let (finished, rebuilt) = repair_that_gaps_after_replaying("hub-repair-partial", room, false);
     assert_eq!(rebuilt, 1);
-    assert!(
-        !finished.contains(UNCHANGED),
-        "the replay rebuilt 1 of 2 posts, but the notice says: {finished}"
+    assert_eq!(
+        finished.person_words().unwrap()["title"]["code"],
+        "room_partly_rebuilt"
     );
-    assert_ne!(finished, removed_text(room, GAP_WHY));
-    assert!(
-        finished.contains("1 of its 2 posts are back on this computer"),
-        "the notice must say how much came back: {finished}"
-    );
+    assert_eq!(finished.body.unwrap(), format!("{GAP_WHY} Posts back here: 1 of 2. The others can’t be read on this computer any more."));
 }
 
 #[test]
@@ -381,7 +385,8 @@ fn shared_repair_that_rebuilt_every_post_still_reports_them_unchanged() {
     let (finished, rebuilt) = repair_that_gaps_after_replaying("hub-repair-full", room, true);
     assert_eq!(rebuilt, 2);
     assert_eq!(
-        finished,
-        format!("The copy of room \"{room}\" on this computer is still damaged: {GAP_WHY}. {UNCHANGED}.")
+        finished.title,
+        format!("This computer’s copy of room “{room}” is still damaged.")
     );
+    assert_eq!(finished.body.unwrap(), format!("{GAP_WHY} {UNCHANGED}."));
 }

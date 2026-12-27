@@ -3,9 +3,12 @@
 
 use super::hire_cases::{hiree, params, Hired, PairedDesktopHire};
 use super::*;
+use crate::runner_head_tool_runtime::hire_tool::{
+    hire_question, localized_hire_context, HireComputer, RETIRE_CONTEXT,
+};
 use prefrontal_base::agent_registry_ops::ApprovedHire;
 use prefrontal_core::ask::store::AskStore;
-use prefrontal_core_store::hire_request::HireDecisionAction;
+use prefrontal_core_store::hire_request::{HireAskWords, HireDecisionAction};
 
 pub(super) async fn capture(
     module: &mut ModuleHarness,
@@ -168,10 +171,26 @@ pub(super) async fn collect(f: &Fixture, hired: Hired, samples: &mut Samples) {
 }
 
 fn record_ask(f: &Fixture, id: &str, head: &str, session: &str, action: &HireDecisionAction) {
-    f.store().record_hire_decision(head, &serde_json::from_value(json!({
-        "requestID":id, "recipientKind":"user", "askerSessionID":session, "question":QUESTION,
-        "context":CONTEXT,"whyItMatters":WHY,"options":[{"label":"Approve"},{"label":"Decline"}], "askedAt":AT
-    })).unwrap(), action).unwrap().unwrap();
+    let (question, question_words) = hire_question(f.store(), action);
+    let (context, context_words) = match action {
+        HireDecisionAction::Hire { params } => localized_hire_context(
+            params,
+            "Workspace coordinator",
+            Some(&HireComputer {
+                id: Some("computer-a".into()),
+                name: "Studio".into(),
+            }),
+        )
+        .unwrap(),
+        HireDecisionAction::Retire { .. } => (
+            RETIRE_CONTEXT.into(),
+            prefrontal_core::causes::phrases::retire_means(),
+        ),
+    };
+    f.store().record_hire_decision_with_artifact(head, &serde_json::from_value(json!({
+        "requestID":id, "recipientKind":"user", "askerSessionID":session, "question":question,
+        "context":context,"whyItMatters":WHY,"options":[{"label":"Approve"},{"label":"Decline"}], "askedAt":AT
+    })).unwrap(), action, None, None, Some(HireAskWords { question: question_words, context: Some(context_words), why_it_matters: None })).unwrap().unwrap();
 }
 
 async fn collect_asks(
@@ -211,6 +230,10 @@ async fn collect_asks(
         notice["changed"][0]["row"]["hireDecision"]["action"],
         "hire"
     );
+    assert_eq!(
+        notice["changed"][0]["row"]["words"]["question"]["code"],
+        "hire_fonso"
+    );
     record(samples, "ask-watch-hire-proposal", watch, notice);
     module.cancel_request(phone, corr).await;
 
@@ -226,6 +249,9 @@ async fn collect_asks(
     .await;
     let open = open["result"].as_array().unwrap();
     assert_eq!(open.len(), 2);
+    assert!(open
+        .iter()
+        .all(|row| row["words"].is_object() && row["words"].get("why_it_matters").is_none()));
     let hire_card = open
         .iter()
         .find(|row| row["requestID"] == "ask-hire-started")
@@ -296,6 +322,19 @@ async fn collect_asks(
         approve_and_read(f, module, desktop, samples, name, ask, resolution, runner).await;
     }
 
+    let details = request("agent.details", json!({"agentId":hired.head}));
+    let corr = module
+        .send_request(desktop, serde_json::to_vec(&details).unwrap())
+        .await;
+    let reply: Value =
+        serde_json::from_slice(&module.read_reply(desktop, corr).await.body).unwrap();
+    let closed = reply["result"]["closedAsks"].as_array().unwrap();
+    let hire = closed
+        .iter()
+        .find(|row| row["askId"] == "ask-hire-started")
+        .unwrap();
+    assert_eq!(hire["words"]["question"]["code"], "hire_fonso");
+
     let ordinary = f
         .store()
         .record(
@@ -317,8 +356,43 @@ async fn collect_asks(
     .await;
     assert!(get["result"].is_object());
     assert!(get["result"].get("hireDecision").is_none());
+    assert!(get["result"].get("words").is_none());
 
     collect_declines(f, module, desktop, samples, &hired.head, &session, &action).await;
+
+    let mut workspace_params = match action {
+        HireDecisionAction::Hire { params } => params,
+        _ => unreachable!(),
+    };
+    workspace_params["placement"] = json!({"role":"workspace_head", "workspace_id":WORKSPACE, "reports_to":hired.workspace_head});
+    let workspace_session = f
+        .store()
+        .runner_head_binding(&hired.workspace_head)
+        .unwrap()
+        .unwrap()
+        .native_session;
+    record_ask(
+        f,
+        "ask-hire-workspace-head",
+        &hired.workspace_head,
+        &workspace_session,
+        &HireDecisionAction::Hire {
+            params: workspace_params,
+        },
+    );
+    let workspace_ask = capture(
+        module,
+        desktop,
+        samples,
+        "ask-hire-workspace-head",
+        "ask.get",
+        json!({"requestID":"ask-hire-workspace-head"}),
+    )
+    .await;
+    assert_eq!(
+        workspace_ask["result"]["words"]["question"]["code"],
+        "hire_workspace_head"
+    );
 }
 
 async fn collect_declines(

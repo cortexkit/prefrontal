@@ -1,3 +1,4 @@
+use prefrontal_core::causes::phrases::Text;
 use serde_json::Value;
 
 use crate::hire_request::{HireReply, CATALOG_HIRE_RECOVERY_PENDING, REVIEW_CHANGED};
@@ -143,13 +144,38 @@ struct FrozenAction {
     /// `params` so approval and `agent.hire` never compare or run them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     configuration_titles: Option<Vec<Option<String>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    words: Option<HireAskWords>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct HireAskWords {
+    pub question: Text,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<Text>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub why_it_matters: Option<Text>,
+}
+
+impl HireAskWords {
+    fn checked(mut self) -> Option<Self> {
+        self.question.check().ok()?;
+        self.context = self.context.filter(|text| text.check().is_ok());
+        self.why_it_matters = self.why_it_matters.filter(|text| text.check().is_ok());
+        Some(self)
+    }
+}
+
+pub(super) struct WireProposal {
+    pub decision: Value,
+    pub words: Option<HireAskWords>,
 }
 
 pub(super) fn wire_proposals(
     conn: &Connection,
     requests: &[AskRequest],
     include_titles: bool,
-) -> rusqlite::Result<std::collections::HashMap<String, serde_json::Value>> {
+) -> rusqlite::Result<std::collections::HashMap<String, WireProposal>> {
     let ids: Vec<_> = requests
         .iter()
         .filter(|ask| ask.purpose == AskPurpose::HireDecision)
@@ -169,6 +195,7 @@ pub(super) fn wire_proposals(
             action,
             name,
             configuration_titles,
+            words,
         } = serde_json::from_str(&raw).map_err(json_err)?;
         let mut projection = match action {
             HireDecisionAction::Hire { params } => {
@@ -227,7 +254,13 @@ pub(super) fn wire_proposals(
         if let Some(reply) = row.get::<_, Option<String>>(3)? {
             projection["reply"] = reply.into();
         }
-        Ok((row.get(0)?, projection))
+        Ok((
+            row.get(0)?,
+            WireProposal {
+                decision: projection,
+                words,
+            },
+        ))
     })?;
     rows.collect()
 }
@@ -460,7 +493,7 @@ impl AlfonsoCoreStore {
         input: &RecordAskInput,
         action: &HireDecisionAction,
     ) -> Result<Result<AskRequest, &'static str>, AskStoreError> {
-        self.record_hire_decision_with_artifact(proposer, input, action, None, None)
+        self.record_hire_decision_with_artifact(proposer, input, action, None, None, None)
     }
 
     pub fn record_hire_decision_with_artifact(
@@ -470,6 +503,7 @@ impl AlfonsoCoreStore {
         action: &HireDecisionAction,
         artifact: Option<(&str, &str)>,
         configuration_titles: Option<Vec<Option<String>>>,
+        words: Option<HireAskWords>,
     ) -> Result<Result<AskRequest, &'static str>, AskStoreError> {
         let configuration_titles =
             configuration_titles.filter(|titles| titles.iter().any(Option::is_some));
@@ -515,6 +549,7 @@ impl AlfonsoCoreStore {
                 action: action.clone(),
                 name,
                 configuration_titles,
+                words: words.and_then(HireAskWords::checked),
             };
             tx.execute("INSERT INTO hire_decisions(ask_id,proposer,action_json) VALUES(?1,?2,?3)",
                  params![ask.request_id, proposer, serde_json::to_string(&frozen).map_err(json_err)?])?;
@@ -536,6 +571,16 @@ impl AlfonsoCoreStore {
                 params![ask, sha256],
                 |r| r.get(0),
             )
+        })
+    }
+
+    pub fn hire_ask_proposer(&self, ask: &str) -> Result<Option<String>, crate::CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT proposer FROM hire_decisions WHERE ask_id=?1 AND json_extract(action_json,'$.action')='hire'",
+                [ask],
+                |row| row.get(0),
+            ).optional()
         })
     }
 
@@ -585,6 +630,7 @@ impl AlfonsoCoreStore {
         decision: &HireDecision,
         input: &RecordAskInput,
         params: Value,
+        words: HireAskWords,
     ) -> Result<(), AskStoreError> {
         self.with_ask_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
@@ -601,6 +647,7 @@ impl AlfonsoCoreStore {
                 action: HireDecisionAction::Hire { params },
                 name: None,
                 configuration_titles: None,
+                words: words.checked(),
             };
             tx.execute("INSERT INTO hire_decisions(ask_id,proposer,action_json) VALUES(?1,?2,?3)",
                 params![ask.request_id, decision.proposer, serde_json::to_string(&frozen).map_err(json_err)?])?;
