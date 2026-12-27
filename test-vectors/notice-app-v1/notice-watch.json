@@ -165,7 +165,7 @@
             "notices": [
               {
                 "attachments": null,
-                "body": null,
+                "body": "It made no progress for 1 minute, and Head didn’t fix it after two alerts. Ask Head about it.",
                 "createdAt": 1700000000000,
                 "id": 2,
                 "key": "exec:task:fixture",
@@ -181,8 +181,30 @@
                 "senderName": "system",
                 "severity": "attention",
                 "state": "unread",
-                "title": "fixture",
-                "updatedAt": 1700000000000
+                "title": "A worker of Head is stuck.",
+                "updatedAt": 1700000000000,
+                "words": {
+                  "body": {
+                    "code": "work_stuck_more",
+                    "values": {
+                      "fonso": {
+                        "id": "head",
+                        "name": "Head"
+                      },
+                      "stuck": 60000
+                    }
+                  },
+                  "title": {
+                    "code": "work_stuck",
+                    "values": {
+                      "fonso": {
+                        "id": "head",
+                        "name": "Head"
+                      },
+                      "kind": "worker"
+                    }
+                  }
+                }
               }
             ]
           },
@@ -230,7 +252,7 @@
             "notices": [
               {
                 "attachments": null,
-                "body": null,
+                "body": "It made no progress for 1 minute, and Head didn’t fix it after two alerts. Ask Head about it.",
                 "createdAt": 1700000000000,
                 "id": 2,
                 "key": "exec:task:fixture",
@@ -246,8 +268,30 @@
                 "senderName": "system",
                 "severity": "attention",
                 "state": "unread",
-                "title": "fixture",
-                "updatedAt": 1700000000000
+                "title": "A worker of Head is stuck.",
+                "updatedAt": 1700000000000,
+                "words": {
+                  "body": {
+                    "code": "work_stuck_more",
+                    "values": {
+                      "fonso": {
+                        "id": "head",
+                        "name": "Head"
+                      },
+                      "stuck": 60000
+                    }
+                  },
+                  "title": {
+                    "code": "work_stuck",
+                    "values": {
+                      "fonso": {
+                        "id": "head",
+                        "name": "Head"
+                      },
+                      "kind": "worker"
+                    }
+                  }
+                }
               }
             ]
           },

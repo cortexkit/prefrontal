@@ -52,8 +52,13 @@
         "stopped": {
           "causes": [
             {
-              "code": "switch_stopped",
-              "group": "other"
+              "code": "switch_part_refused",
+              "group": "other",
+              "values": {
+                "module": {
+                  "id": "magic-context"
+                }
+              }
             }
           ],
           "code": "check_failed",

@@ -1107,7 +1107,7 @@
       "senderName": "system",
       "severity": "attention",
       "state": "unread",
-      "title": "CortexKit’s records were set back.",
+      "title": "CortexKit’s records are from an earlier time.",
       "updatedAt": 1798365600025,
       "words": {
         "body": {
@@ -1145,7 +1145,7 @@
     "case": "spend-limit-too-little-left",
     "row": {
       "attachments": null,
-      "body": "It counts all paid work. $1.10 is left, and $3.90 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at 27 Dec, 10:10.",
+      "body": "It counts all paid work. $1.10 is left, and $3.90 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or when the limit resets (27 Dec, 10:10).",
       "createdAt": 1798365600026,
       "id": 27,
       "key": "fixture:spend-limit-too-little-left",
@@ -1160,7 +1160,7 @@
       "senderName": "system",
       "severity": "attention",
       "state": "unread",
-      "title": "The next step can cost more than your spend limit of $5.00 a day has left.",
+      "title": "Your spending limit of $5.00 a day may not be enough for the next step.",
       "updatedAt": 1798365600026,
       "words": {
         "body": {
@@ -1195,7 +1195,7 @@
     "case": "spend-limit-used-up",
     "row": {
       "attachments": null,
-      "body": "It counts what the Fonso Mara spends. $5.00 is used or held for running work. Paid work is refused until 27 Dec, 10:10, or until you raise the limit.",
+      "body": "It counts what the Fonso Mara spends. $5.00 is used or held for running work. Paid work is refused until you raise the limit or it resets (27 Dec, 10:10).",
       "createdAt": 1798365600027,
       "id": 28,
       "key": "fixture:spend-limit-used-up",
@@ -1210,7 +1210,7 @@
       "senderName": "system",
       "severity": "attention",
       "state": "unread",
-      "title": "Your spend limit of $5.00 a month is used up.",
+      "title": "Your spending limit of $5.00 a month is used up.",
       "updatedAt": 1798365600027,
       "words": {
         "body": {

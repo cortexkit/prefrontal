@@ -49,7 +49,7 @@ async fn resumes_and_retries_the_only_knowledge_row_after_reopening_the_store() 
         stopped.rows[0].failure.as_ref().unwrap().message,
         "The project's memories and notes couldn't be brought over."
     );
-    assert_eq!(fixture.notice(1).unwrap(), "Import stopped. The project's memories and notes couldn't be brought over. Open the import to see why.");
+    assert_eq!(fixture.notice(1).unwrap(), "The memories and notes of your projects couldn’t be brought over. See in the import what stopped it, and try again.");
     retry_row(
         &fixture.store,
         RUN,
@@ -76,8 +76,8 @@ async fn resumes_and_retries_the_only_knowledge_row_after_reopening_the_store() 
 #[tokio::test]
 async fn knowledge_only_notices_count_projects_when_several_are_selected() {
     for (number_failed, expected_state, notice) in [
-        (0, ImportRunState::Done, "Import finished. The memories and notes of 2 projects came over."),
-        (1, ImportRunState::Stopped, "Import stopped. The memories and notes of 1 of 2 projects couldn't be brought over. Open the import to see why."),
+        (0, ImportRunState::Done, "The memories and notes of your projects are here. Every Fonso of these projects can use them."),
+        (1, ImportRunState::Stopped, "The memories and notes of 1 of 2 projects came over. See in the import what stopped the others, and try them again."),
     ] {
         let fixture = Fixture::new(
             move |req| {
@@ -117,7 +117,7 @@ async fn an_import_that_ends_mixed_counts_the_chats_and_names_the_rest() {
     assert_eq!(
         fixture.notice(1).as_deref(),
         Some(
-            "Import finished. 2 of 3 chats are here. The memories and notes of one project couldn't be brought over. Open the import to see why, and to try again. A long chat can take a few minutes to show all its messages."
+            "2 of 3 chats came over. The memories and notes of one project couldn’t be brought over. See in the import what stopped the others, and try them again. A long chat can take a few minutes to show all its messages."
         )
     );
 }
