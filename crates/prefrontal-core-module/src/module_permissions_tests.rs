@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use prefrontal_core_store::module_hook_permission::HookAnswer;
 use serde_json::json;
 use subc_protocol::scope::ScopeStamp;
 
@@ -565,6 +564,11 @@ async fn a_removed_yes_brings_no_card_until_its_no_is_removed_too() {
             "scope_label": "Can read your messages and add text to them.",
             "granted_at_ms": 11_000, "source": "person", "card_ref": "el_1",
             "removal_note": "From now on, your Fonsos see your messages and results without it.",
+            "words": {
+                "subject_label": {"code": "your_chats"},
+                "scope_label": {"join": "sentences", "of": [{"code": "hook_message_add"}]},
+                "removal_note": {"code": "hook_removed_changes"},
+            },
         }])
     );
     assert_eq!(rows(json!({"agent_id":"agent-a"})), json!([]));
@@ -583,7 +587,7 @@ async fn a_removed_yes_brings_no_card_until_its_no_is_removed_too() {
     assert_eq!(denied[0]["effect"], "deny");
     assert_eq!(
         denied[0]["scope_label"],
-        "key-guard may not work in your chats"
+        "key-guard may not work in your chats."
     );
     assert_ne!(denied[0]["id"], grants[0]["id"]);
     assert!(denied[0].get("removal_note").is_none());

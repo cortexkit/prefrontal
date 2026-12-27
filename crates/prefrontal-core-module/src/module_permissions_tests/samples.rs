@@ -251,3 +251,88 @@ async fn module_hooks_permission_samples_match_the_code() {
     );
     check_bytes("SHA256SUMS", &sums);
 }
+
+/// One invented row for each phrase that a row of ours can have, for the apps and for
+/// whoever translates them.
+#[test]
+fn permission_row_words_match_the_recorded_rows() {
+    use crate::fetch_plan::required::UnservedReason as Reason;
+
+    let answer = |hooks: &Value| HookAnswer {
+        hooks: hooks.to_string(),
+        at_ms: 1_798_365_600_000,
+        card_id: Some("el_example".into()),
+    };
+    let many = ["bash", "edit", "fetch", "list", "read", "write"];
+    let mut rows = Vec::new();
+    for (module, hooks) in [
+        ("key-guard", masks_keys()),
+        (
+            "notes-helper",
+            json!([{"hook":"pre_user","ops":["append"]}]),
+        ),
+        ("diary", json!([{"hook":"pre_user","ops":[]}])),
+        (
+            "command-check",
+            json!([
+                {"hook":"pre_tool","phase":"validate","tools":["bash","edit"]},
+                {"hook":"pre_tool","phase":"approve","tools":many},
+            ]),
+        ),
+        (
+            "path-fixer",
+            json!([
+                {"hook":"pre_tool","phase":"mutate","tools":["bash"]},
+                {"hook":"post_tool","ops":["append"]},
+            ]),
+        ),
+        ("log-reader", json!([{"hook":"post_tool","ops":[]}])),
+        (
+            "footnotes",
+            json!([{"hook":"post_assistant","ops":["append"]}]),
+        ),
+        (COUNTER, counts_words()),
+    ] {
+        let list = HookList::read(&hooks).unwrap();
+        rows.push(allowed_row(module, &answer(&hooks), &list, None));
+    }
+    let hooks = masks_messages();
+    let list = HookList::read(&hooks).unwrap();
+    let programs = [
+        "Model Runner".to_owned(),
+        "Third-Party Harnesses".to_owned(),
+    ];
+    for (reason, runners, holds_up) in [
+        (Reason::AnswerUnusable, &programs[..0], true),
+        (Reason::DeclarationRefused, &programs[..0], false),
+        (Reason::NotAnswering, &programs[..0], true),
+        (Reason::RunnerLacksGroup, &programs[..1], false),
+        (Reason::HookNotRun, &programs[..], true),
+        (Reason::RunnerHasNoHooks, &programs[1..], false),
+    ] {
+        let problem = problems::problem(reason, GUARD, runners, holds_up);
+        rows.push(allowed_row(GUARD, &answer(&hooks), &list, Some(problem)));
+    }
+    rows.push(denied_row(COUNTER, &answer(&hooks), false));
+    rows.push(denied_row(GUARD, &answer(&hooks), true));
+    for row in &rows {
+        assert!(row.get("words").is_some(), "{row}");
+    }
+
+    let recorded = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/prefrontal-permission-words-v1");
+    let bytes = format!(
+        "{}\n",
+        serde_json::to_string_pretty(&json!({"grants": rows})).unwrap()
+    );
+    let sum = format!("{:x}  list.json\n", Sha256::digest(&bytes));
+    if std::env::var_os("UPDATE_PERMISSION_WORDS_VECTORS").is_some() {
+        std::fs::create_dir_all(&recorded).unwrap();
+        std::fs::write(recorded.join("list.json"), &bytes).unwrap();
+        std::fs::write(recorded.join("SHA256SUMS"), &sum).unwrap();
+        return;
+    }
+    let read = |name: &str| std::fs::read_to_string(recorded.join(name)).unwrap();
+    assert_eq!(read("list.json"), bytes);
+    assert_eq!(read("SHA256SUMS"), sum);
+}

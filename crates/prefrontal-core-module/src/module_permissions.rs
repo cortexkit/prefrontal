@@ -12,7 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use prefrontal_core_store::module_hook_permission::ModuleHookPermission;
+use prefrontal_core::causes::phrases::{self, Text};
+use prefrontal_core_store::module_hook_permission::{HookAnswer, ModuleHookPermission};
 use prefrontal_core_store::user_notice::own::{ModuleGoneHow, Thing};
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde_json::{json, Value};
@@ -657,6 +658,87 @@ impl ManagerRuntime {
     }
 }
 
+/// A row's texts for an app that speaks another language. An app shows a row whole in
+/// one language, so a row that lacks the words of one of its texts gets none.
+struct RowWords(Option<serde_json::Map<String, Value>>);
+
+impl RowWords {
+    /// What the contract gives the words of one row.
+    const MAX_BYTES: usize = 1024;
+
+    fn new(scope_label: Option<Text>) -> Self {
+        let mut row = Self(Some(serde_json::Map::new()));
+        row.add("subject_label", Some(phrases::your_chats()));
+        row.add("scope_label", scope_label);
+        row
+    }
+
+    fn add(&mut self, text: &str, words: Option<Text>) {
+        match (&mut self.0, words) {
+            (Some(row), Some(words)) => {
+                row.insert(text.to_owned(), json!(words));
+            }
+            _ => self.0 = None,
+        }
+    }
+
+    fn put_on(self, row: &mut Value) {
+        let words = self.0.map(Value::Object);
+        if let Some(words) = words.filter(|words| words.to_string().len() <= Self::MAX_BYTES) {
+            row["words"] = words;
+        }
+    }
+}
+
+fn grant_row(id: &str, module: &str, label: &str, answer: &HookAnswer) -> Value {
+    let mut grant = json!({
+        "id": format!("{id}{module}"),
+        "holder": {"kind": "installed_module", "module_id": module, "label": module},
+        "module": prefrontal_core::MODULE_ID,
+        "subject_label": "Your chats",
+        "scope": SCOPE,
+        "scope_label": label,
+        "granted_at_ms": answer.at_ms,
+        "source": "person",
+    });
+    if let Some(card) = &answer.card_id {
+        grant["card_ref"] = json!(card);
+    }
+    grant
+}
+
+fn allowed_row(
+    module: &str,
+    yes: &HookAnswer,
+    hooks: &HookList,
+    problem: Option<problems::Problem>,
+) -> Value {
+    let (label, words) = card::allowed_label(hooks);
+    let mut row = grant_row(ALLOW_ID, module, &label, yes);
+    let mut words = RowWords::new(words);
+    if let Some((note, note_words)) = card::removal_note(hooks) {
+        row["removal_note"] = json!(note);
+        words.add("removal_note", note_words);
+    }
+    if let Some(problem) = problem {
+        row["problem"] = json!({"reason": problem.reason.as_str(), "text": problem.text});
+        words.add("problem", problem.words);
+    }
+    words.put_on(&mut row);
+    row
+}
+
+fn denied_row(module: &str, no: &HookAnswer, allowed_before: bool) -> Value {
+    let (label, words) = match allowed_before {
+        false => card::denied_label(module),
+        true => card::denied_more_label(module),
+    };
+    let mut row = grant_row(DENY_ID, module, &label, no);
+    row["effect"] = json!("deny");
+    RowWords::new(words).put_on(&mut row);
+    row
+}
+
 /// The answers as rows of the Permissions page. What is wrong with a module
 /// comes from the last comparison and the last plans: nothing is asked here.
 fn list(store: &AlfonsoCoreStore, state: &State, params: &Value) -> Result<Value, ErrorBody> {
@@ -668,50 +750,20 @@ fn list(store: &AlfonsoCoreStore, state: &State, params: &Value) -> Result<Value
     let mut incomplete = false;
     for row in store.module_hook_permissions().map_err(unavailable)? {
         let module = &row.module_id;
-        let grant = |id: &str, label: String, at_ms: i64, card: Option<&String>| {
-            let mut grant = json!({
-                "id": format!("{id}{module}"),
-                "holder": {"kind": "installed_module", "module_id": module, "label": module},
-                "module": prefrontal_core::MODULE_ID,
-                "subject_label": "Your chats",
-                "scope": SCOPE,
-                "scope_label": label,
-                "granted_at_ms": at_ms,
-                "source": "person",
-            });
-            if let Some(card) = card {
-                grant["card_ref"] = json!(card);
-            }
-            grant
-        };
         if let Some(yes) = &row.allowed {
             let hooks = serde_json::from_str(&yes.hooks).ok();
             match hooks.and_then(|hooks| HookList::read(&hooks).ok()) {
                 Some(hooks) => {
-                    let label = card::allowed_label(&hooks);
-                    let mut allowed = grant(ALLOW_ID, label, yes.at_ms, yes.card_id.as_ref());
-                    if let Some(note) = card::removal_note(&hooks) {
-                        allowed["removal_note"] = json!(note);
-                    }
                     let known = state.known.lock().expect("module permissions poisoned");
-                    if let Some(problem) = problems::known(&known.policy, module) {
-                        allowed["problem"] =
-                            json!({"reason": problem.reason.as_str(), "text": problem.text});
-                    }
-                    grants.push(allowed);
+                    let problem = problems::known(&known.policy, module);
+                    grants.push(allowed_row(module, yes, &hooks, problem));
                 }
                 // Plans don't use it either, so nothing is hidden that applies.
                 None => incomplete = true,
             }
         }
         if let Some(no) = &row.declined {
-            let label = match row.allowed {
-                None => card::denied_label(module),
-                Some(_) => card::denied_more_label(module),
-            };
-            let mut denied = grant(DENY_ID, label, no.at_ms, no.card_id.as_ref());
-            denied["effect"] = json!("deny");
-            grants.push(denied);
+            grants.push(denied_row(module, no, row.allowed.is_some()));
         }
     }
     let mut reply = json!({"grants": grants});

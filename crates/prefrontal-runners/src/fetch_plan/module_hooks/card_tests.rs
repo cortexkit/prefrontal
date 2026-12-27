@@ -157,19 +157,45 @@ fn the_permissions_page_reads_the_same_sentences() {
         {"hook":"pre_user","ops":["replace"]},
         {"hook":"pre_tool","phase":"validate","tools":["bash"]},
     ]));
+    let (label, words) = allowed_label(&hooks);
     assert_eq!(
-        allowed_label(&hooks),
-        "Can read your messages and change them before the model sees them. Can stop a tool call before it runs (only bash)."
+        label,
+        "Can read your messages and change them before the model sees them. Can stop a tool call before it runs. Only for bash."
     );
+    let words = json!(words.unwrap());
+    let codes: Vec<_> = words["of"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|part| &part["code"])
+        .collect();
     assert_eq!(
-        denied_label("key-guard"),
-        "key-guard may not work in your chats"
+        codes,
+        ["hook_message_change", "hook_call_stop", "hook_only_tools"]
     );
+    let (label, words) = denied_label("key-guard");
+    assert_eq!(label, "key-guard may not work in your chats.");
+    assert_eq!(json!(words.unwrap())["code"], "module_denied");
+}
+
+/// A name that an app would get shortened must not stand for a permission.
+#[test]
+fn a_row_with_a_tool_name_that_does_not_fit_stays_in_english() {
+    let long = "t".repeat(401);
+    let hooks = list(json!([{"hook":"pre_tool","phase":"validate","tools":[long]}]));
+    let (label, words) = allowed_label(&hooks);
+    assert!(label.contains(&long), "{label}");
+    assert_eq!(words, None);
 }
 
 #[test]
 fn a_removal_says_what_is_missing_from_then_on() {
-    let note = |hooks: serde_json::Value| removal_note(&HookList::read(&hooks).unwrap());
+    let note = |hooks: serde_json::Value| {
+        removal_note(&HookList::read(&hooks).unwrap()).map(|(note, words)| {
+            assert!(words.is_some(), "{note}");
+            note
+        })
+    };
     let message = json!({"hook":"pre_user","ops":["append"]});
     let result = json!({"hook":"post_tool","ops":["replace_structured"]});
     let check = json!({"hook":"pre_tool","phase":"validate","ops":[]});
@@ -181,16 +207,16 @@ fn a_removal_says_what_is_missing_from_then_on() {
     for changes in [json!([message]), json!([result])] {
         assert_eq!(
             note(changes),
-            Some("From now on, your Fonsos see your messages and results without it.")
+            Some("From now on, your Fonsos see your messages and results without it.".into())
         );
     }
     assert_eq!(
         note(json!([check, reads[0]])),
-        Some("From now on, your Fonsos' tool calls run without its check.")
+        Some("From now on, your Fonsos’ tool calls run without its check.".into())
     );
     assert_eq!(
         note(json!([result, check])),
-        Some("From now on, your Fonsos' tool calls run without its check, and they see your messages and results without it.")
+        Some("From now on, your Fonsos’ tool calls run without its check, and they see your messages and results without it.".into())
     );
     assert_eq!(note(json!(reads)), None);
 }

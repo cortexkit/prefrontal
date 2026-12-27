@@ -406,6 +406,18 @@ phrases! {
             Spec::new("tools", ValueType::Names) => Some(tools.value())
         ];
 
+    hook_removed_both() => "sentence",
+        "After the person took the permission back, below the row on the Permissions page.",
+        [];
+
+    hook_removed_changes() => "sentence",
+        "The same when the module only changed what the Fonsos see.",
+        [];
+
+    hook_removed_checks() => "sentence",
+        "The same when the module only checked tool calls.",
+        [];
+
     hook_result_add() => "sentence",
         "What the module may do.",
         [];
@@ -578,8 +590,67 @@ phrases! {
         "Label of the module's name on the card.",
         [];
 
+    module_answer_faulty(module: &Thing) => "sentence",
+        "Why an allowed module isn't used, below its row on the Permissions page.",
+        [
+            Spec::thing("module", "module") => Some(module.value())
+        ];
+
     module_as_before_until_answer(module: &Thing) => "sentence",
         "What holds while a card for more is open.",
+        [
+            Spec::thing("module", "module") => Some(module.value())
+        ];
+
+    module_chats_go_on() => "sentence",
+        "What that means for the chats when they don't need the module. Follows one of the reasons.",
+        [];
+
+    module_chats_wait() => "sentence",
+        "What that means for the chats when they need the module. Follows one of the reasons.",
+        [];
+
+    module_denied(module: &Thing) => "sentence",
+        "A row on the Permissions page: the person said no to the module.",
+        [
+            Spec::thing("module", "module") => Some(module.value())
+        ];
+
+    module_denied_more(module: &Thing) => "sentence",
+        "The same when an earlier yes still stands and the person said no to more.",
+        [
+            Spec::thing("module", "module") => Some(module.value())
+        ];
+
+    module_needs_newer(module: &Thing, programs: &Names) => "sentence",
+        "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+        [
+            Spec::thing("module", "module") => Some(module.value()),
+            Spec::new("programs", ValueType::Names) => Some(programs.value())
+        ];
+
+    module_not_answering(module: &Thing) => "sentence",
+        "Why an allowed module isn't used.",
+        [
+            Spec::thing("module", "module") => Some(module.value())
+        ];
+
+    module_not_supported(module: &Thing, programs: &Names) => "sentence",
+        "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+        [
+            Spec::thing("module", "module") => Some(module.value()),
+            Spec::new("programs", ValueType::Names) => Some(programs.value())
+        ];
+
+    module_program_too_old(module: &Thing, programs: &Names) => "sentence",
+        "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+        [
+            Spec::thing("module", "module") => Some(module.value()),
+            Spec::new("programs", ValueType::Names) => Some(programs.value())
+        ];
+
+    module_refused_to_say(module: &Thing) => "sentence",
+        "Why an allowed module isn't used.",
         [
             Spec::thing("module", "module") => Some(module.value())
         ];
@@ -841,4 +912,8 @@ phrases! {
             Spec::new("since", ValueType::Time) => Some(Value::time(since)),
             Spec::new("next", ValueType::Time) => Some(Value::time(next))
         ];
+
+    your_chats() => "label",
+        "Heading of a row on the Permissions page: the permission is about the person's chats.",
+        [];
 }

@@ -13,7 +13,9 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 
 /// Only a room's newest events are read. The hub number is stored behind the
 /// event's body, so reading it for a room's whole history would load every post.
-const NEWEST_EVENTS: i64 = 5_000;
+/// With 5,000 events the read took 1.2 s on a cold disk. No room gets 1,000
+/// events between two self-checks, so a new one is seen all the same.
+const NEWEST_EVENTS: i64 = 1_000;
 
 /// The copied history up to the switch to the hub is numbered on its own.
 const SHARED_NUMBERING_SQL: &str = "SELECT r.room_id,r.title,s.numbering_json,count(e.seq),

@@ -12,6 +12,8 @@ use std::{
     time::Instant,
 };
 
+use prefrontal_core::causes::phrases::{self as p, Names, Text, Thing};
+
 use super::policy::{HookPolicy, Presence};
 use crate::fetch_plan::required::UnservedReason;
 
@@ -111,11 +113,13 @@ pub fn forget_others(policy: &HookPolicy, installed: Option<&BTreeSet<String>>) 
 }
 
 /// What keeps an allowed module out of plans.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Problem {
     pub reason: UnservedReason,
     /// What the person reads.
     pub text: String,
+    /// The same for an app that speaks another language.
+    pub words: Option<Text>,
 }
 
 /// What is known to be wrong with `module`. `None` when it isn't running: then
@@ -132,16 +136,37 @@ pub fn known(policy: &HookPolicy, module: &str) -> Option<Problem> {
     } else {
         return None;
     };
-    let text = format!(
-        "{} {}",
-        sentence(reason, module, &runners.join(", ")),
-        if foreign.may_hold_up_chats() {
-            "New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are."
-        } else {
-            "Your chats go on without this module."
-        }
-    );
-    Some(Problem { reason, text })
+    Some(problem(
+        reason,
+        module,
+        &runners,
+        foreign.may_hold_up_chats(),
+    ))
+}
+
+/// What the person reads about `module`, and what it means for the chats.
+pub fn problem(
+    reason: UnservedReason,
+    module: &str,
+    runners: &[String],
+    holds_up_chats: bool,
+) -> Problem {
+    let (why, why_words) = sentence(reason, module, runners);
+    let (then, then_words) = if holds_up_chats {
+        ("New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are.", p::module_chats_wait())
+    } else {
+        (
+            "Your chats go on without this module.",
+            p::module_chats_go_on(),
+        )
+    };
+    let words = Text::joined("sentences", vec![why_words, then_words]);
+    let words = words.check().is_ok().then_some(words);
+    Problem {
+        reason,
+        text: format!("{why} {then}"),
+        words,
+    }
 }
 
 /// The newest outcome, and the runners that had the same one.
@@ -168,13 +193,17 @@ fn runner_name(module_id: &str) -> String {
     .to_owned()
 }
 
-fn sentence(reason: UnservedReason, module: &str, runners: &str) -> String {
+fn sentence(reason: UnservedReason, module: &str, runners: &[String]) -> (String, Text) {
+    let on = Names::new(runners, runners.len());
+    let runners = p::forms::names(&on);
+    let thing = Thing::new(module, module);
+    let module = thing.name();
     match reason {
-        UnservedReason::AnswerUnusable => format!("The module {module} runs, but its description of what it does in chats is faulty. Another version of the module can change that."),
-        UnservedReason::DeclarationRefused => format!("The module {module} runs, but refused to say what it does in chats."),
-        UnservedReason::RunnerLacksGroup => format!("The module {module} needs something that {runners} can't do. A newer version of {runners} or of the module can change that."),
-        UnservedReason::HookNotRun => format!("{runners} is too old for what the module {module} does in chats. An update of {runners} can change that."),
-        UnservedReason::RunnerHasNoHooks => format!("{runners} can't work with modules like {module}. An update of {runners} can change that."),
-        _ => format!("The module {module} runs, but didn't answer when a chat last asked what it does."),
+        UnservedReason::AnswerUnusable => (format!("The module {module} runs, but its description of what it does in chats is faulty. Another version of the module can change that."), p::module_answer_faulty(&thing)),
+        UnservedReason::DeclarationRefused => (format!("The module {module} runs, but refused to say what it does in chats."), p::module_refused_to_say(&thing)),
+        UnservedReason::RunnerLacksGroup => (format!("The module {module} needs something that {runners} can’t do. A newer version of {runners} or of the module can change that."), p::module_needs_newer(&thing, &on)),
+        UnservedReason::HookNotRun => (format!("What the module {module} does in chats needs a newer version of {runners}."), p::module_program_too_old(&thing, &on)),
+        UnservedReason::RunnerHasNoHooks => (format!("{runners} can’t work with modules like {module}. An update of {runners} can change that."), p::module_not_supported(&thing, &on)),
+        _ => (format!("The module {module} runs, but didn’t answer when a chat last asked what it does."), p::module_not_answering(&thing)),
     }
 }

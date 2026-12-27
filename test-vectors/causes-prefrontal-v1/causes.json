@@ -2671,6 +2671,21 @@
       ]
     },
     {
+      "code": "hook_removed_both",
+      "as": "sentence",
+      "about": "After the person took the permission back, below the row on the Permissions page."
+    },
+    {
+      "code": "hook_removed_changes",
+      "as": "sentence",
+      "about": "The same when the module only changed what the Fonsos see."
+    },
+    {
+      "code": "hook_removed_checks",
+      "as": "sentence",
+      "about": "The same when the module only checked tool calls."
+    },
+    {
       "code": "hook_result_add",
       "as": "sentence",
       "about": "What the module may do."
@@ -3021,9 +3036,127 @@
       "about": "Label of the module's name on the card."
     },
     {
+      "code": "module_answer_faulty",
+      "as": "sentence",
+      "about": "Why an allowed module isn't used, below its row on the Permissions page.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
       "code": "module_as_before_until_answer",
       "as": "sentence",
       "about": "What holds while a card for more is open.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
+      "code": "module_chats_go_on",
+      "as": "sentence",
+      "about": "What that means for the chats when they don't need the module. Follows one of the reasons."
+    },
+    {
+      "code": "module_chats_wait",
+      "as": "sentence",
+      "about": "What that means for the chats when they need the module. Follows one of the reasons."
+    },
+    {
+      "code": "module_denied",
+      "as": "sentence",
+      "about": "A row on the Permissions page: the person said no to the module.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
+      "code": "module_denied_more",
+      "as": "sentence",
+      "about": "The same when an earlier yes still stands and the person said no to more.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
+      "code": "module_needs_newer",
+      "as": "sentence",
+      "about": "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        },
+        {
+          "name": "programs",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "module_not_answering",
+      "as": "sentence",
+      "about": "Why an allowed module isn't used.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        }
+      ]
+    },
+    {
+      "code": "module_not_supported",
+      "as": "sentence",
+      "about": "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        },
+        {
+          "name": "programs",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "module_program_too_old",
+      "as": "sentence",
+      "about": "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        },
+        {
+          "name": "programs",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "module_refused_to_say",
+      "as": "sentence",
+      "about": "Why an allowed module isn't used.",
       "values": [
         {
           "name": "module",
@@ -3551,6 +3684,11 @@
           "type": "time"
         }
       ]
+    },
+    {
+      "code": "your_chats",
+      "as": "label",
+      "about": "Heading of a row on the Permissions page: the permission is about the person's chats."
     }
   ]
 }

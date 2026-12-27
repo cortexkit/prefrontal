@@ -144,37 +144,61 @@ fn push_once(lines: &mut Vec<String>, line: String) {
     }
 }
 
-/// What the module may do, as one text for the Permissions page.
-pub fn allowed_label(hooks: &HookList) -> String {
-    let mut lines = Vec::new();
+/// What the module may do, as one text for the Permissions page. Without words when
+/// a tool's name would have to be shortened for them.
+pub fn allowed_label(hooks: &HookList) -> (String, Option<Text>) {
+    let mut works = Vec::new();
     for entry in hooks.entries() {
-        push_once(&mut lines, work_line(entry));
+        let Some(work) = work_parts(entry) else {
+            let mut lines = Vec::new();
+            for entry in hooks.entries() {
+                push_once(&mut lines, work_line(entry));
+            }
+            return (lines.join(". ") + ".", None);
+        };
+        if !works.contains(&work) {
+            works.push(work);
+        }
     }
-    lines.join(". ") + "."
+    Part::join("sentences", " ", works.into_iter().flatten().collect()).with_words()
 }
 
 /// What changes when the person takes this yes back, or `None` when it covered
 /// only reading and what is done with the model's answers.
-pub fn removal_note(hooks: &HookList) -> Option<&'static str> {
+pub fn removal_note(hooks: &HookList) -> Option<(String, Option<Text>)> {
     let changes = hooks
         .entries()
         .any(|entry| matches!(entry.hook, Hook::PreUser | Hook::PostTool) && !entry.ops.is_empty());
     let checks = hooks.entries().any(|entry| entry.hook == Hook::PreTool);
-    match (checks, changes) {
-        (true, true) => Some("From now on, your Fonsos' tool calls run without its check, and they see your messages and results without it."),
-        (false, true) => Some("From now on, your Fonsos see your messages and results without it."),
-        (true, false) => Some("From now on, your Fonsos' tool calls run without its check."),
-        (false, false) => None,
-    }
+    let note = match (checks, changes) {
+        (true, true) => Part::new("From now on, your Fonsos’ tool calls run without its check, and they see your messages and results without it.", p::hook_removed_both()),
+        (false, true) => Part::new("From now on, your Fonsos see your messages and results without it.", p::hook_removed_changes()),
+        (true, false) => Part::new("From now on, your Fonsos’ tool calls run without its check.", p::hook_removed_checks()),
+        (false, false) => return None,
+    };
+    Some(note.with_words())
 }
 
-pub fn denied_label(module: &str) -> String {
-    format!("{module} may not work in your chats")
+pub fn denied_label(module: &str) -> (String, Option<Text>) {
+    let module = Thing::new(module, module);
+    Part::new(
+        format!("{} may not work in your chats.", module.name()),
+        p::module_denied(&module),
+    )
+    .with_words()
 }
 
 /// The label of a no to more, while the last yes still stands.
-pub fn denied_more_label(module: &str) -> String {
-    format!("{module} may not do more in your chats than you allowed before")
+pub fn denied_more_label(module: &str) -> (String, Option<Text>) {
+    let module = Thing::new(module, module);
+    Part::new(
+        format!(
+            "{} may not do more in your chats than you allowed before.",
+            module.name()
+        ),
+        p::module_denied_more(&module),
+    )
+    .with_words()
 }
 
 #[derive(PartialEq)]
@@ -190,10 +214,46 @@ impl Part {
         Self(english.join(separator), Text::joined(join, words))
     }
 
+    /// Its words only when an app can take them.
+    fn with_words(self) -> (String, Option<Text>) {
+        let Self(english, words) = self;
+        let words = words.check().is_ok().then_some(words);
+        (english, words)
+    }
+
     fn line(new: bool, parts: impl IntoIterator<Item = Self>) -> Self {
         let prefix = new.then(|| Self::new("New:", p::hook_new()));
         Self::join("sentences", " ", prefix.into_iter().chain(parts).collect())
     }
+}
+
+/// What the module may do with one hook, and for which tools. `None` when a tool's
+/// name would have to be shortened, which could hide what is allowed.
+fn work_parts(entry: &HookEntry) -> Option<Vec<Part>> {
+    let (sentence, phrase, _) = work_sentence(entry);
+    let mut parts = vec![Part::new(
+        format!("{}.", sentence.replace('\'', "’")),
+        phrase(),
+    )];
+    if let Some(tools) = &entry.tools {
+        if tools.is_empty() || tools.len() > TOOLS_NAMED {
+            let count = tools.len() as u64;
+            parts.push(Part::new(
+                format!("Only for {} tools.", p::forms::count(count)),
+                p::hook_only_count(count),
+            ));
+        } else {
+            let names = Names::new(tools, tools.len());
+            if !names.names.iter().eq(tools) {
+                return None;
+            }
+            parts.push(Part::new(
+                format!("Only for {}.", p::forms::names(&names)),
+                p::hook_only_tools(&names),
+            ));
+        }
+    }
+    Some(parts)
 }
 
 impl Asked<'_> {
@@ -332,46 +392,18 @@ impl Asked<'_> {
             ));
         }
         for entry in self.hooks.entries() {
-            let (sentence, phrase, label) = work_sentence(entry);
-            let mut parts = vec![Part::new(
-                format!("{}.", sentence.replace('\'', "’")),
-                phrase(),
-            )];
-            if let Some(tools) = &entry.tools {
-                if tools.is_empty() || tools.len() > TOOLS_NAMED {
-                    if !tools.is_empty() {
-                        let (kind, label) = label?;
-                        let fact = (
-                            Part::new(label, p::hook_tools(kind)),
-                            Part::new(
-                                tools
-                                    .iter()
-                                    .map(String::as_str)
-                                    .collect::<Vec<_>>()
-                                    .join(", "),
-                                Text::AsWritten,
-                            ),
-                        );
-                        if !facts.contains(&fact) {
-                            facts.push(fact);
-                        }
-                    }
-                    let count = tools.len() as u64;
-                    parts.push(Part::new(
-                        format!("Only for {} tools.", p::forms::count(count)),
-                        p::hook_only_count(count),
-                    ));
-                } else {
-                    let names = Names::new(tools, tools.len());
-                    if !names.names.iter().eq(tools) {
-                        return None;
-                    }
-                    parts.push(Part::new(
-                        format!("Only for {}.", p::forms::names(&names)),
-                        p::hook_only_tools(&names),
-                    ));
+            if let Some(tools) = entry.tools.as_ref().filter(|t| t.len() > TOOLS_NAMED) {
+                let (kind, label) = work_sentence(entry).2?;
+                let names: Vec<_> = tools.iter().map(String::as_str).collect();
+                let fact = (
+                    Part::new(label, p::hook_tools(kind)),
+                    Part::new(names.join(", "), Text::AsWritten),
+                );
+                if !facts.contains(&fact) {
+                    facts.push(fact);
                 }
             }
+            let parts = work_parts(entry)?;
             let new = self.allowed.is_some_and(|yes| !yes.covers_work(entry));
             let line = Part::line(new, parts);
             if !lines.contains(&line) {

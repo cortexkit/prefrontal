@@ -1,0 +1,679 @@
+{
+  "grants": [
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:allow:key-guard",
+      "module": "prefrontal",
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and change them before the model sees them. Can read what tools return and change it before the model or a program sees it.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_change"
+            },
+            {
+              "code": "hook_result_change"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "notes-helper",
+        "module_id": "notes-helper"
+      },
+      "id": "module-hooks:allow:notes-helper",
+      "module": "prefrontal",
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and add text to them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_add"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "diary",
+        "module_id": "diary"
+      },
+      "id": "module-hooks:allow:diary",
+      "module": "prefrontal",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_read"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "command-check",
+        "module_id": "command-check"
+      },
+      "id": "module-hooks:allow:command-check",
+      "module": "prefrontal",
+      "removal_note": "From now on, your Fonsos’ tool calls run without its check.",
+      "scope": "module_hooks",
+      "scope_label": "Can stop a tool call before it runs. Only for bash and edit. Can ask you before a tool call runs. Only for 6 tools.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "removal_note": {
+          "code": "hook_removed_checks"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_call_stop"
+            },
+            {
+              "code": "hook_only_tools",
+              "values": {
+                "tools": {
+                  "names": [
+                    "bash",
+                    "edit"
+                  ],
+                  "total": 2
+                }
+              }
+            },
+            {
+              "code": "hook_call_ask"
+            },
+            {
+              "code": "hook_only_count",
+              "values": {
+                "count": 6
+              }
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "path-fixer",
+        "module_id": "path-fixer"
+      },
+      "id": "module-hooks:allow:path-fixer",
+      "module": "prefrontal",
+      "removal_note": "From now on, your Fonsos’ tool calls run without its check, and they see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can change a tool call before it runs. Only for bash. Can read what tools return and add text to it.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "removal_note": {
+          "code": "hook_removed_both"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_call_change"
+            },
+            {
+              "code": "hook_only_tools",
+              "values": {
+                "tools": {
+                  "names": [
+                    "bash"
+                  ],
+                  "total": 1
+                }
+              }
+            },
+            {
+              "code": "hook_result_add"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "log-reader",
+        "module_id": "log-reader"
+      },
+      "id": "module-hooks:allow:log-reader",
+      "module": "prefrontal",
+      "scope": "module_hooks",
+      "scope_label": "Can read what tools return.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_result_read"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "footnotes",
+        "module_id": "footnotes"
+      },
+      "id": "module-hooks:allow:footnotes",
+      "module": "prefrontal",
+      "scope": "module_hooks",
+      "scope_label": "Can read the model’s answers and add text to them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_answer_add"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "word-counter",
+        "module_id": "word-counter"
+      },
+      "id": "module-hooks:allow:word-counter",
+      "module": "prefrontal",
+      "scope": "module_hooks",
+      "scope_label": "Can read the model’s answers.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_answer_read"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:allow:key-guard",
+      "module": "prefrontal",
+      "problem": {
+        "reason": "answer_unusable",
+        "text": "The module key-guard runs, but its description of what it does in chats is faulty. Another version of the module can change that. New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are."
+      },
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and change them before the model sees them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "problem": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "module_answer_faulty",
+              "values": {
+                "module": {
+                  "id": "key-guard",
+                  "name": "key-guard"
+                }
+              }
+            },
+            {
+              "code": "module_chats_wait"
+            }
+          ]
+        },
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_change"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:allow:key-guard",
+      "module": "prefrontal",
+      "problem": {
+        "reason": "declaration_refused",
+        "text": "The module key-guard runs, but refused to say what it does in chats. Your chats go on without this module."
+      },
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and change them before the model sees them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "problem": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "module_refused_to_say",
+              "values": {
+                "module": {
+                  "id": "key-guard",
+                  "name": "key-guard"
+                }
+              }
+            },
+            {
+              "code": "module_chats_go_on"
+            }
+          ]
+        },
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_change"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:allow:key-guard",
+      "module": "prefrontal",
+      "problem": {
+        "reason": "not_answering",
+        "text": "The module key-guard runs, but didn’t answer when a chat last asked what it does. New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are."
+      },
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and change them before the model sees them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "problem": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "module_not_answering",
+              "values": {
+                "module": {
+                  "id": "key-guard",
+                  "name": "key-guard"
+                }
+              }
+            },
+            {
+              "code": "module_chats_wait"
+            }
+          ]
+        },
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_change"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:allow:key-guard",
+      "module": "prefrontal",
+      "problem": {
+        "reason": "runner_lacks_group",
+        "text": "The module key-guard needs something that Model Runner can’t do. A newer version of Model Runner or of the module can change that. Your chats go on without this module."
+      },
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and change them before the model sees them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "problem": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "module_needs_newer",
+              "values": {
+                "module": {
+                  "id": "key-guard",
+                  "name": "key-guard"
+                },
+                "programs": {
+                  "names": [
+                    "Model Runner"
+                  ],
+                  "total": 1
+                }
+              }
+            },
+            {
+              "code": "module_chats_go_on"
+            }
+          ]
+        },
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_change"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:allow:key-guard",
+      "module": "prefrontal",
+      "problem": {
+        "reason": "hook_not_run",
+        "text": "What the module key-guard does in chats needs a newer version of Model Runner and Third-Party Harnesses. New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are."
+      },
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and change them before the model sees them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "problem": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "module_program_too_old",
+              "values": {
+                "module": {
+                  "id": "key-guard",
+                  "name": "key-guard"
+                },
+                "programs": {
+                  "names": [
+                    "Model Runner",
+                    "Third-Party Harnesses"
+                  ],
+                  "total": 2
+                }
+              }
+            },
+            {
+              "code": "module_chats_wait"
+            }
+          ]
+        },
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_change"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:allow:key-guard",
+      "module": "prefrontal",
+      "problem": {
+        "reason": "runner_has_no_hooks",
+        "text": "Third-Party Harnesses can’t work with modules like key-guard. An update of Third-Party Harnesses can change that. Your chats go on without this module."
+      },
+      "removal_note": "From now on, your Fonsos see your messages and results without it.",
+      "scope": "module_hooks",
+      "scope_label": "Can read your messages and change them before the model sees them.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "problem": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "module_not_supported",
+              "values": {
+                "module": {
+                  "id": "key-guard",
+                  "name": "key-guard"
+                },
+                "programs": {
+                  "names": [
+                    "Third-Party Harnesses"
+                  ],
+                  "total": 1
+                }
+              }
+            },
+            {
+              "code": "module_chats_go_on"
+            }
+          ]
+        },
+        "removal_note": {
+          "code": "hook_removed_changes"
+        },
+        "scope_label": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "hook_message_change"
+            }
+          ]
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "effect": "deny",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "word-counter",
+        "module_id": "word-counter"
+      },
+      "id": "module-hooks:deny:word-counter",
+      "module": "prefrontal",
+      "scope": "module_hooks",
+      "scope_label": "word-counter may not work in your chats.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "scope_label": {
+          "code": "module_denied",
+          "values": {
+            "module": {
+              "id": "word-counter",
+              "name": "word-counter"
+            }
+          }
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    },
+    {
+      "card_ref": "el_example",
+      "effect": "deny",
+      "granted_at_ms": 1798365600000,
+      "holder": {
+        "kind": "installed_module",
+        "label": "key-guard",
+        "module_id": "key-guard"
+      },
+      "id": "module-hooks:deny:key-guard",
+      "module": "prefrontal",
+      "scope": "module_hooks",
+      "scope_label": "key-guard may not do more in your chats than you allowed before.",
+      "source": "person",
+      "subject_label": "Your chats",
+      "words": {
+        "scope_label": {
+          "code": "module_denied_more",
+          "values": {
+            "module": {
+              "id": "key-guard",
+              "name": "key-guard"
+            }
+          }
+        },
+        "subject_label": {
+          "code": "your_chats"
+        }
+      }
+    }
+  ]
+}

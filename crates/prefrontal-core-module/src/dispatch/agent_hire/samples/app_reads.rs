@@ -686,5 +686,23 @@ pub(super) async fn collect_paired_desktop(
         tools.iter().any(|row| row["tag"] == "code.read/v1"),
         "{listed}"
     );
+    // On a base, what comes from it is listed apart from what may be added.
+    let on_base = capture(
+        &mut module,
+        desktop,
+        samples,
+        "configuration-new-persona-on-base-paired-desktop",
+        "agent.configuration",
+        json!({"newPersona": true, "extends": PREVIEW_PERSONA}),
+    )
+    .await;
+    let has = |lists: &Value, tag: &str| {
+        let rows = lists["capabilities"].as_array().unwrap();
+        rows.iter().any(|row| row["tag"] == tag)
+    };
+    let lists = &on_base["result"];
+    assert!(has(lists, "code.read/v1"), "{lists}");
+    assert!(!has(&lists["other"], "code.read/v1"), "{lists}");
+    assert!(has(&lists["other"], "code.search/v1"), "{lists}");
     module.shutdown().await;
 }

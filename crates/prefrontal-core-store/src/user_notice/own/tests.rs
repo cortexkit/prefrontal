@@ -546,25 +546,34 @@ fn recorded_approval_and_room_words_render_every_reviewed_phrase() {
         check_fields(&bundle, &list, notice, &notice["words"]);
         codes(&notice["words"], &mut seen);
     }
+    let rows = sample("prefrontal-permission-words-v1/list.json".into());
+    for row in rows["grants"].as_array().unwrap() {
+        let mut texts = row.clone();
+        if let Some(problem) = row.get("problem") {
+            texts["problem"] = problem["text"].clone();
+        }
+        check_fields(&bundle, &list, &texts, &row["words"]);
+        codes(&row["words"], &mut seen);
+    }
     let expected = list
         .phrases
         .iter()
         .filter_map(|definition| {
             let code = definition.code.as_str();
-            (["hire_", "hook_", "retire_", "install_", "room_", "rooms_"]
-                .into_iter()
-                .any(|prefix| code.starts_with(prefix))
+            ([
+                "hire_", "hook_", "install_", "module", "retire_", "room_", "rooms_",
+            ]
+            .into_iter()
+            .any(|prefix| code.starts_with(prefix))
                 || matches!(
                     code,
                     "allow"
                         | "allow_module"
                         | "allow_module_more"
                         | "do_not_allow"
-                        | "module"
                         | "program"
-                        | "module_as_before_until_answer"
-                        | "module_unused_until_answer"
                         | "runs_scripts"
+                        | "your_chats"
                 ))
             .then(|| code.to_owned())
         })

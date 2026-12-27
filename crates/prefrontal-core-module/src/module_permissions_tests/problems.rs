@@ -117,6 +117,7 @@ async fn the_row_of_a_module_whose_list_cannot_be_read_has_a_problem() {
     assert_eq!(computer.problem().as_deref(), Some("answer_unusable"));
     let mut row = computer.rows().remove(0);
     row.as_object_mut().unwrap().remove("problem");
+    row["words"].as_object_mut().unwrap().remove("problem");
     assert_eq!([row], plain[..], "nothing else on the row changes");
 
     // How a module works says nothing while it doesn't run.
