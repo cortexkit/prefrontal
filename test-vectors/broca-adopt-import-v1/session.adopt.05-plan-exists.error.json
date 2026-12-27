@@ -1,0 +1,1 @@
+{"code":"plan_drift","message":"the session froze plan 76a128c6b02479dd930cb3e68fdee4628ba38537f0631908d086f06a9451b950; this send carries plan d7dffb855cf804b60ec4c4a17d8c3d389eaa0ea843408dadd7af40f0ebd181fe","detail":{"frozen":"76a128c6b02479dd930cb3e68fdee4628ba38537f0631908d086f06a9451b950","sent":"d7dffb855cf804b60ec4c4a17d8c3d389eaa0ea843408dadd7af40f0ebd181fe"}}

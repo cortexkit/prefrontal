@@ -79,6 +79,7 @@ enum ImportReply {
     OwnerReserved,
     Refused,
     MoveModelMismatch,
+    Recorded(&'static str),
 }
 
 impl Fixture {
@@ -511,6 +512,9 @@ impl RunnerHeadPort for Owner {
                             "sealing disagreement",
                         ))
                     }
+                    ImportReply::Recorded(error) => {
+                        return Err(serde_json::from_str(error).unwrap())
+                    }
                     ImportReply::OwnerReserved => {
                         let first =
                             prefrontal_core_store::runner_head_typed::PreparedFirstSend::new(
@@ -782,6 +786,81 @@ async fn broca_adopt_import_does_not_repeat_a_move_model_mismatch() {
         f.script.lock().unwrap().import_ops,
         [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT]
     );
+}
+
+/// Model Runner's own answers to a first plan on an imported chat.
+#[tokio::test]
+async fn broca_adopt_import_replays_the_recorded_answers() {
+    macro_rules! sample {
+        ($name:literal) => {
+            include_str!(concat!(
+                "../../../../../test-vectors/broca-adopt-import-v1/",
+                $name
+            ))
+        };
+    }
+    let read = |text: &str| serde_json::from_str::<Value>(text).unwrap();
+    let describe = read(sample!("role.describe.00-capabilities.reply.json"));
+    assert!(crate::runner_head::declares_group(
+        &describe["result"],
+        ADOPT_IMPORT_GROUP
+    ));
+    for (request, reply) in [
+        (
+            sample!("session.adopt.03-accepted.request.json"),
+            sample!("session.adopt.03-accepted.reply.json"),
+        ),
+        (
+            sample!("session.adopt.04-repeated.request.json"),
+            sample!("session.adopt.04-repeated.reply.json"),
+        ),
+    ] {
+        let identity =
+            crate::fetch_plan::plan::plan_identity(&read(request)["params"]["plan"]).unwrap();
+        crate::runner_head::check_applied(OP_SESSION_ADOPT, &read(reply)["result"], &identity)
+            .unwrap();
+    }
+
+    let asked = [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT];
+    let baseline = [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT, OP_SESSION_BASELINE];
+    for (answer, tried_again, calls) in [
+        (
+            sample!("session.adopt.01-other-owner.error.json"),
+            Some(true),
+            &asked[..],
+        ),
+        (
+            sample!("session.adopt.02-other-model.error.json"),
+            Some(false),
+            &asked[..],
+        ),
+        (
+            sample!("session.adopt.05-plan-exists.error.json"),
+            None,
+            &baseline[..],
+        ),
+    ] {
+        let f = Fixture::new(
+            "broca",
+            Script {
+                import_group: true,
+                import_reply: ImportReply::Recorded(answer),
+                ..Default::default()
+            },
+        );
+        f.driver().0.run(RUN).await.unwrap();
+        assert_eq!(
+            f.store.import_run(RUN).unwrap().unwrap().state,
+            ImportRunState::Done,
+            "{answer}"
+        );
+        assert_eq!(f.live().adopted_at_ms, None, "{answer}");
+        assert_eq!(f.script.lock().unwrap().import_ops, calls, "{answer}");
+        if let Some(tried_again) = tried_again {
+            let waiting = f.store.imported_chats_awaiting_adoption(All).unwrap();
+            assert_eq!(!waiting.is_empty(), tried_again, "{answer}");
+        }
+    }
 }
 
 #[tokio::test]
