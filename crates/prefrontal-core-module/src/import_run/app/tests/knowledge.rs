@@ -105,7 +105,7 @@ async fn capture_knowledge_only(samples: &mut Samples) {
         .unwrap();
     assert_eq!(
         notice.title,
-        "Import finished. The project's memories and notes came over."
+        "The memories and notes of your projects are here."
     );
 }
 

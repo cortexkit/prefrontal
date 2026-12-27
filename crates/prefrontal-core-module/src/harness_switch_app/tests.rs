@@ -265,7 +265,11 @@ async fn start_refuses_when_only_aft_copy_session_is_missing() {
     };
     assert_eq!(
         detail,
-        json!({"missing": [{"module": "aft", "operation": "agent_data.copy_session"}], "retryable": false})
+        json!({
+            "missing": [{"module": "aft", "operation": "agent_data.copy_session"}],
+            "module": {"id": "aft"},
+            "retryable": false
+        })
     );
     assert_no_switch_or_hold(store);
 }
@@ -879,6 +883,14 @@ async fn switch_targets_offer_exactly_the_harnesses_the_start_accepts() {
             assert_eq!(entry["offered"], started.is_ok(), "{what}");
             if let Err(Refusal(code, detail)) = started {
                 assert_eq!(entry["reason"], code, "{what}");
+                // The start's own refusal also names the Fonso and the program. The list
+                // doesn't: the app asked about this Fonso, and each entry is a program.
+                let detail = detail.and_then(|mut detail| {
+                    let facts = detail.as_object_mut()?;
+                    facts.remove("fonso");
+                    facts.remove("program");
+                    (!facts.is_empty()).then_some(detail)
+                });
                 assert_eq!(entry.get("detail"), detail.as_ref(), "{what}");
             } else {
                 assert!(entry.get("reason").is_none() && entry.get("detail").is_none());

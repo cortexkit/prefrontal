@@ -961,7 +961,7 @@ async fn folder_approval_refusal_on_a_repeat_returns_the_item_to_the_inbox() {
         .expect("a repeat refusal reports the folder hold immediately");
     assert!(notice
         .title
-        .ends_with(" waits until you approve its folder"));
+        .ends_with(" waits until you approve its folder."));
     assert!(notice.resolved_at.is_none());
     assert!(f
         .store

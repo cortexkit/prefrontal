@@ -10810,7 +10810,7 @@ async fn finalized_cleanup_reclaims_a_husk_and_clears_prior_error() {
         std::thread::current().id()
     ));
     let repo = dir.join("repo");
-    let root = dir.join("worktrees");
+    let root = PathBuf::from(rt.core_ctx.worktrees.lock().unwrap().root.clone().unwrap());
     std::fs::create_dir_all(&repo).unwrap();
     let run = |cwd: &std::path::Path, args: &[&str]| {
         let output = std::process::Command::new("git")

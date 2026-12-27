@@ -361,7 +361,10 @@ async fn a_parked_worker_is_paused_and_only_its_fonso_can_resume_it() {
             refused["message"],
             "Only its Fonso can start this worker again. Ask it in its chat."
         );
-        assert!(refused["detail"].is_null(), "{refused}");
+        assert_eq!(
+            refused["detail"],
+            json!({"causes":[{"code":"worker_waits_for_fonso","group":"permission","started":"no"}]})
+        );
     }
 }
 

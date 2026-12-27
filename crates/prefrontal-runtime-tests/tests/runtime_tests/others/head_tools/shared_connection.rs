@@ -27,7 +27,7 @@ use subc_transport::{authenticate_server, read_frame, write_frame};
 
 /// A provider that refuses every route open with a non-retryable code.
 const REFUSING: &str = "refusing";
-/// A provider whose route open makes the daemon drop the whole connection.
+/// A provider whose first route open makes the daemon drop the whole connection.
 const DROPPING: &str = "dropping";
 /// A provider whose route open makes the daemon first close every route it
 /// opened earlier on the same connection, as subc does when it ends a route.
@@ -51,6 +51,7 @@ struct Opened {
 #[derive(Default)]
 struct Seen {
     connections: AtomicUsize,
+    dropped: AtomicBool,
     catalog_reads: AtomicUsize,
     catalog_watches: AtomicUsize,
     catalog_response: Mutex<Option<Value>>,
@@ -181,7 +182,7 @@ async fn serve_connection(
                     FrameType::Error,
                     &ErrorBody::new("head_bind_refused", "the provider refused this head"),
                 ),
-                DROPPING => return,
+                DROPPING if !seen.dropped.swap(true, Ordering::SeqCst) => return,
                 _ => {
                     if module == CLOSING {
                         for channel in std::mem::take(&mut routes) {
@@ -658,7 +659,7 @@ async fn a_codemode_runs_held_parent_route_survives_another_heads_refused_call()
 }
 
 #[tokio::test]
-async fn a_transport_failure_on_a_head_call_drops_the_connection_and_reopens() {
+async fn a_head_call_that_was_not_sent_yet_survives_a_lost_connection() {
     let daemon = Daemon::start().await;
     let plex = plex();
     daemon.call(&plex, SERVING).await.unwrap();
@@ -666,39 +667,27 @@ async fn a_transport_failure_on_a_head_call_drops_the_connection_and_reopens() {
     let first = daemon.seen.opened("ses_plex", SERVING);
     assert_eq!(first.len(), 1);
 
-    let lost = daemon.call(&other(), DROPPING).await.unwrap_err();
-    assert!(
-        !lost.contains("head_bind_refused"),
-        "the daemon dropped the connection; no provider answered: {lost}"
+    // The connection ends before the call's route is open, so nothing was sent and the
+    // client opens the route again on a new connection.
+    daemon.call(&other(), DROPPING).await.unwrap();
+    let dropping = daemon.seen.opened("ses_other", DROPPING);
+    assert_eq!(dropping.len(), 1);
+    assert_ne!(
+        dropping[0].connection, first[0].connection,
+        "on a new connection"
     );
     assert!(
-        daemon
-            .current()
-            .await
-            .is_none_or(|current| !Arc::ptr_eq(&current, &connected)),
-        "a transport failure must drop the shared connection"
+        Arc::ptr_eq(
+            &daemon.current().await.expect("still connected"),
+            &connected
+        ),
+        "the other heads keep their shared connection"
     );
 
     daemon.call(&plex, SERVING).await.unwrap();
     let reopened = daemon.seen.opened("ses_plex", SERVING);
     assert_eq!(reopened.len(), 2, "the head's route opens again");
-    assert_ne!(
-        reopened[1].connection, first[0].connection,
-        "on a new connection"
-    );
-    assert!(!Arc::ptr_eq(
-        &daemon.current().await.expect("connected again"),
-        &connected
-    ));
-    assert_eq!(
-        daemon.logged(),
-        [
-            opened_line("ses_plex", SERVING, first[0].channel),
-            closed_line("ses_plex", SERVING, first[0].channel, "consumer_dropped")
-                + " trigger_session=ses_other trigger_provider=dropping",
-            opened_line("ses_plex", SERVING, reopened[1].channel),
-        ]
-    );
+    assert_eq!(reopened[1].connection, dropping[0].connection);
 }
 
 #[tokio::test]
