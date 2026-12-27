@@ -1,7 +1,8 @@
 # Quick sessions, v1
 
 These samples cover the owning computer's quick-session operations, the
-agentless daemon scope, and the attribution fact the Spending Tracker reads.
+session's record at the CortexKit service, which names no Fonso, and the
+attribution fact the Spending Tracker reads.
 The recorder uses the serving handlers with fixture providers in place of the
 daemon and runners; it does not open a chat or change a live store.
 
@@ -37,7 +38,7 @@ daemon and runners; it does not open a chat or change a live store.
 - `watch.json` shows a change, a reconnect, and a deletion.
 - `delete.json` shows the deletion reply.
 - `attribution.json` shows the spending attribution read.
-- `scope-stamp.json` shows the head scope without an agent.
+- `scope-stamp.json` shows that record as it is stamped on a call: without a Fonso.
 
 Every watch starts with `{version, changed: []}`. Subscribe first, then list
 the owning computer's sessions. If a previously known row is missing from that

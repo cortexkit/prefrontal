@@ -73,7 +73,8 @@ async fn quiet_consult_owner_reuses_the_empty_late_verdict_page() {
             .unwrap(),
         None
     );
-    let expected = rt.store.connection_access_call_count() - before;
+    // The owner also asks once whether another computer replaced this one.
+    let expected = rt.store.connection_access_call_count() - before + 1;
 
     let before = rt.store.connection_access_call_count();
     assert_eq!(

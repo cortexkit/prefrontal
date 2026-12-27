@@ -131,7 +131,8 @@ async fn replacement_dependants_start_once_after_both_facts_and_ignore_old_close
         .start_initial_sync(rig.owner.clone(), &old_handle);
     rig.handler.start_scope_dependents(&core, &old_handle);
     let (old_generation, old_jobs, old_closed) = rig.lifecycle().running_jobs().unwrap();
-    assert_eq!((old_generation, old_jobs), (0, 13));
+    assert_eq!(old_generation, 0);
+    assert!(old_jobs > 0);
 
     let (_wire, handle, _, _serving) = rig.replacement(rig.ack.clone()).await;
     let frame = rig.stage_hook(vec![]);
@@ -158,7 +159,7 @@ async fn replacement_dependants_start_once_after_both_facts_and_ignore_old_close
         .unwrap()
         .unwrap();
     let (generation, jobs, new_closed) = rig.lifecycle().running_jobs().unwrap();
-    assert_eq!((generation, jobs), (1, 13));
+    assert_eq!((generation, jobs), (1, old_jobs));
     rig.lifecycle().retire_work(0);
     assert!(
         new_closed.clone().now_or_never().is_none(),

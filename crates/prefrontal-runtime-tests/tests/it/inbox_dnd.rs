@@ -402,6 +402,9 @@ fn unrelated_manifest_families_remain_dnd_held_by_name() {
             "worktree_retention_notice",
             "spec_caller_notice",
             "spend_limit_reached",
+            // Both tell what stopped on this computer; nothing waits for an answer.
+            "computer_replacement_summary",
+            "computer_restored",
             // Work that never reached a release was finished half a day ago or more.
             "unshipped_work",
             "room_board_proposal",

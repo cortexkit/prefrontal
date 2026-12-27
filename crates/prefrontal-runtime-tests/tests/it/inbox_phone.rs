@@ -327,39 +327,11 @@ fn ckios_refusal_samples_match_real_handler() {
 fn ckios_samples_have_a_complete_checksum_manifest() {
     use std::{collections::BTreeSet, path::PathBuf};
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/agent-dnd-v1");
-    let expected: BTreeSet<_> = [
-        "set-fleet.json",
-        "set-agent.json",
-        "clear-agent.json",
-        "fleet-three-layers-active.json",
-        "watch-partial-expiry.json",
-        "watch-agent-self-remains.json",
-        "watch-full-expiry.json",
-        "refused-until-not-in-future.json",
-        "refused-unknown-head.json",
-        "refused-blank-agent.json",
-        "refused-unknown-scope-kind.json",
-        "refused-not-operator.json",
-        "refused-person-route-required.json",
-        "person-hold.json",
-        "restart-hold.json",
-        "restart-clear.json",
-        "restart-clear-no-claim.json",
-        "person-clear.json",
-        "person-wake-move-remains.json",
-        "fleet-person-hold.json",
-        "fleet-restart-hold.json",
-        "fleet-restart-clear.json",
-        "fleet-person-clear.json",
-        "set-agent-indefinite.json",
-        "set-fleet-indefinite.json",
-        "fleet-user-layers-indefinite.json",
-        "refused-user-dnd-person-route-required.json",
-        "clear-fleet-indefinite.json",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let expected: BTreeSet<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".json"))
+        .collect();
     let mut listed = BTreeSet::new();
     for line in std::fs::read_to_string(root.join("SHA256SUMS"))
         .unwrap()

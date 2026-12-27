@@ -482,11 +482,33 @@ async fn hire_ask_supervisor_actions_admit_only_the_routed_recipient() {
 #[tokio::test]
 async fn hire_ask_and_its_file_are_read_by_the_head_it_was_routed_to() {
     let rig = Rig::new(true);
-    let mut extra = question();
-    extra["attachments"] = json!([{
-        "title": "Plan", "mime": "text/markdown", "contentB64": "IyBUaGUgcGxhbg==",
-    }]);
-    rig.file(ASK, extra).await;
+    let store = &rig.state.store;
+    let plan = prefrontal_core_module::artifacts_v2::create_artifact(
+        json!({"kind":"file","title":"Plan","mime":"text/markdown","size":10,"bytes_b64":"IyBUaGUgcGxhbg=="}),
+        store,
+        &prefrontal_core_module::artifacts_v2::ArtifactCaller {
+            agent_id: HIRE.into(),
+            project_id: Some("project_fixture".into()),
+        },
+    )
+    .unwrap();
+    let plan = plan["artifact_id"].as_str().unwrap();
+    let input = json!({
+        "requestID":ASK,"recipientKind":"user","askerSessionID":"ses_parent",
+        "question":"Should I continue?","askedAt":1_001,
+    });
+    store
+        .record_with_head_routing(
+            AskPurpose::General,
+            &serde_json::from_value(input).unwrap(),
+            &[],
+            &[plan.into()],
+            4,
+            None,
+            Some(HIRE),
+            &prefrontal_core_store::FilingHead::Inherited,
+        )
+        .unwrap();
     let read = |agent: &str, extra: Value| {
         let mut args = json!({"action":"read","id":ASK});
         args.as_object_mut()
@@ -495,8 +517,7 @@ async fn hire_ask_and_its_file_are_read_by_the_head_it_was_routed_to() {
         let (state, route) = (rig.state.clone(), rig.route(agent));
         async move { execute(&state, &route, "ask", &args, 2_000).await }
     };
-    let file = rig.state.store.ask_artifact_pointers(ASK).unwrap();
-    let file = json!({"attachment": file[0].artifact_id});
+    let file = json!({"attachment": plan});
 
     let whole = read(SUPERVISOR, json!({})).await.unwrap();
     assert!(whole.text.contains("Should I continue?"), "{whole:?}");

@@ -190,6 +190,7 @@ const NOTICE_FAMILIES: &[&str] = &[
     prefrontal_core_store::unshipped_work_notices::INBOX_FAMILY,
     prefrontal_core_store::store_set_back::INBOX_FAMILY,
     prefrontal_core_store::restored::INBOX_FAMILY,
+    prefrontal_core_store::replaced_computer::SUMMARY_FAMILY,
 ];
 
 #[test]
