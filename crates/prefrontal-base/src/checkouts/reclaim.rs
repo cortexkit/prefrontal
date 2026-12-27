@@ -500,8 +500,15 @@ pub fn prefilter_disk_reclaim_candidate(
         ordinary
     } {
         Ok(admission) => admission,
-        // A task that still owns its checkout is not a failed removal attempt.
-        Err(crate::worktree_reclaim::ReclaimRefusal::TaskIsLive) => return None,
+        // These checkouts stay on purpose: their task still runs or may be resumed, the
+        // pool or the finalizer looks after them, or they are too new. No removal failed.
+        Err(
+            crate::worktree_reclaim::ReclaimRefusal::TaskIsLive
+            | crate::worktree_reclaim::ReclaimRefusal::ResumeRetention
+            | crate::worktree_reclaim::ReclaimRefusal::PoolSlot
+            | crate::worktree_reclaim::ReclaimRefusal::FinalizeOwnsCleanup
+            | crate::worktree_reclaim::ReclaimRefusal::TooYoung,
+        ) => return None,
         Err(refusal) => {
             log_disk_truth_refusal(
                 &candidate,
