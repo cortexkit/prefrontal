@@ -80,12 +80,12 @@ fn manifest_prints_the_registration_manifest_offline() {
 fn causes_print_the_reviewed_list_offline() {
     let scratch = prefrontal_test_support::ScratchDir::new("cli-causes");
     let output = run(scratch.path(), &["--causes".to_string()]);
-    let reviewed: prefrontal_core::causes::CauseList = serde_json::from_slice(include_bytes!(
-        "../../../../test-vectors/causes-prefrontal-v1/causes.json"
-    ))
-    .unwrap();
+    let reviewed = include_bytes!("../../../../test-vectors/causes-prefrontal-v1/causes.json");
     assert!(output.status.success(), "{output:?}");
-    assert_eq!(output.stdout, reviewed.to_json().as_bytes());
+    assert!(
+        output.stdout == reviewed,
+        "--causes differs from the reviewed file"
+    );
     assert!(output.stderr.is_empty());
     home_is_untouched(scratch.path(), "--causes");
 }

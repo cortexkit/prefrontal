@@ -149,17 +149,14 @@ def probe(path, flag, *, raw=False):
 
 
 def causes_bytes(root=ROOT):
-    listing = json.loads((root / CAUSES_SOURCE).read_bytes())
+    reviewed = (root / CAUSES_SOURCE).read_bytes()
+    listing = json.loads(reviewed)
     if listing["schema"] != "cortexkit.causes/v1" or listing["owner"] != "prefrontal":
         raise ValueError(f"{CAUSES_SOURCE}: expected the Prefrontal cause list")
     codes = [cause["code"] for cause in listing["causes"]]
     if not codes or sorted(set(codes)) != codes:
         raise ValueError(f"{CAUSES_SOURCE}: expected nonempty, sorted, unique cause codes")
-    # Match the cause library's canonical order for definitions and their values.
-    for cause in listing["causes"]:
-        if "values" in cause:
-            cause["values"].sort(key=lambda value: value["name"])
-    return (json.dumps(listing, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return reviewed
 
 
 def check_glibc(args):

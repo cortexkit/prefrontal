@@ -296,19 +296,21 @@ pub fn list() -> CauseList {
 mod tests {
     use super::*;
 
+    /// `--causes` prints the reviewed file, byte for byte: the packaging step ships that
+    /// file beside the program and refuses a program that prints anything else.
     #[test]
     fn causes_list_matches_the_reviewed_contract() {
-        let reviewed: CauseList = serde_json::from_str(include_str!(
-            "../../../../test-vectors/causes-prefrontal-v1/causes.json"
-        ))
-        .unwrap();
+        let reviewed = include_str!("../../../../test-vectors/causes-prefrontal-v1/causes.json");
         let list = list();
         list.check().unwrap();
-        assert_eq!(list, reviewed);
+        assert!(
+            list.to_json() == reviewed,
+            "the cause list differs from the reviewed file"
+        );
         let mut phrases: serde_json::Value =
             serde_json::from_str(include_str!("phrases/phrases.json")).unwrap();
         let expected = phrases["phrases"].as_array_mut().unwrap();
-        // The printer canonicalizes the order; the reviewed file keeps its original order.
+        // The printer sorts by name; the source file of the phrases keeps its own order.
         expected.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
         for phrase in expected.iter_mut() {
             if let Some(values) = phrase
@@ -318,7 +320,7 @@ mod tests {
                 values.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
             }
         }
-        let printed: serde_json::Value = serde_json::from_str(&list.to_json()).unwrap();
+        let printed: serde_json::Value = serde_json::from_str(reviewed).unwrap();
         assert_eq!(printed["phrases"], phrases["phrases"]);
     }
 }
