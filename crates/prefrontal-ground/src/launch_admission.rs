@@ -556,26 +556,34 @@ pub async fn folder_approval_lost(
     directory: &str,
     expected_project: &str,
 ) -> bool {
-    let answer = tokio::time::timeout(
-        Duration::from_secs(2),
-        consumer.resolve_admission(directory, None),
-    )
-    .await;
+    consumer
+        .check_head_delivery(directory, |answer| {
+            decide_folder_approval(answer, directory, expected_project)
+        })
+        .await
+}
+
+fn decide_folder_approval(
+    answer: ProjectAdmission,
+    directory: &str,
+    expected_project: &str,
+) -> Option<bool> {
     match answer {
-        Ok(ProjectAdmission::NotAProject { gone }) => gone == Some(false),
-        Ok(ProjectAdmission::Resolved {
+        ProjectAdmission::NotAProject { gone } => (gone == Some(false)).then_some(true),
+        ProjectAdmission::Resolved {
             project_id,
             scope,
             gone,
             ..
-        }) => {
+        } => {
             let query = scope.canonical_root.as_deref().unwrap_or(directory);
             let root = folder_approval_root(&scope, query);
-            if let Some(record) = folder_root_record(&scope, query) {
+            let record = folder_root_record(&scope, query);
+            if let Some(record) = record {
                 match record.identity {
                     // The registry marks approvals unapproved when it cannot read the disk.
-                    Some(RootIdentity::Unverifiable) => return false,
-                    Some(RootIdentity::Replaced | RootIdentity::Unbound) => return true,
+                    Some(RootIdentity::Unverifiable) => return None,
+                    Some(RootIdentity::Replaced | RootIdentity::Unbound) => return Some(true),
                     _ => {}
                 }
                 if record
@@ -583,13 +591,21 @@ pub async fn folder_approval_lost(
                     .as_ref()
                     .is_some_and(|approval| approval.state == "unapproved")
                 {
-                    return true;
+                    return Some(true);
                 }
             }
-            gone == Some(false)
-                && (project_id != expected_project || !root_paths_equal(root, query))
+            if gone != Some(false) {
+                return None;
+            }
+            if project_id != expected_project || !root_paths_equal(root, query) {
+                return Some(true);
+            }
+            record
+                .and_then(|record| record.approval.as_ref())
+                .filter(|approval| approval.state == "approved")
+                .map(|_| false)
         }
-        _ => false,
+        ProjectAdmission::Unavailable { .. } => None,
     }
 }
 

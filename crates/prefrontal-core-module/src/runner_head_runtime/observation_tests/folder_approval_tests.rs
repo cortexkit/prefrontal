@@ -250,16 +250,28 @@ async fn check_folder_deliveries(
 
     let send =
         |id| manager.runner_head_send(&binding.agent_id, json!({"send_id":id,"prompt":"hello"}));
-    set(root_reply(&binding, "unverifiable", "unapproved"));
-    send("unverifiable").await.unwrap();
     implicit["result"]["gone"] = json!(true);
-    set(implicit);
-    send("gone").await.unwrap();
-    set(json!({"error":{"code":"target_unavailable"}}));
-    send("unreachable").await.unwrap();
-    set(json!({"result":{"gone":"not-readable"}}));
-    send("unreadable").await.unwrap();
+    for (id, reply) in [
+        (
+            "unverifiable",
+            root_reply(&binding, "unverifiable", "unapproved"),
+        ),
+        ("gone", implicit),
+        (
+            "unreachable",
+            json!({"error":{"code":"target_unavailable"}}),
+        ),
+        ("unreadable", json!({"result":{"gone":"not-readable"}})),
+    ] {
+        set(reply);
+        refresh_agent_placement(store, &shared).await.unwrap();
+        let calls = projects.queries.lock().unwrap().len();
+        send(id).await.unwrap();
+        assert_eq!(projects.queries.lock().unwrap().len(), calls + 1);
+    }
     *projects.answer.lock().unwrap() = None;
+    refresh_agent_placement(store, &shared).await.unwrap();
+    let calls = projects.queries.lock().unwrap().len();
     let started = std::time::Instant::now();
     tokio::time::timeout(std::time::Duration::from_secs(3), send("timeout"))
         .await
@@ -269,7 +281,16 @@ async fn check_folder_deliveries(
         "folder resolve timeout through inbox send rig: {:?}",
         started.elapsed()
     );
-    assert_eq!(daemon.sends().len(), 6);
+    assert_eq!(projects.queries.lock().unwrap().len(), calls + 1);
+    send("during-outage").await.unwrap();
+    assert_eq!(projects.queries.lock().unwrap().len(), calls + 1);
+    set(root_reply(&binding, "bound", "unapproved"));
+    refresh_agent_placement(store, &shared).await.unwrap();
+    for id in ["after-change", "still-unapproved"] {
+        assert_eq!(send(id).await.unwrap_err().code, FOLDER_NOT_APPROVED);
+    }
+    assert_eq!(projects.queries.lock().unwrap().len(), calls + 3);
+    assert_eq!(daemon.sends().len(), 7);
     assert!(projects
         .queries
         .lock()
@@ -315,7 +336,7 @@ async fn check_folder_deliveries(
         )
         .await
         .unwrap();
-    assert_eq!(daemon.sends().len(), 7);
+    assert_eq!(daemon.sends().len(), 8);
     assert_eq!(projects.queries.lock().unwrap().len(), calls);
     assert!(clear_current_scope_owner(&owner));
 }

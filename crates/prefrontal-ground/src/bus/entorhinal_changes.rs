@@ -3,6 +3,7 @@
 use cortexkit_bus_nats::{NatsConnection, NatsRegisterWatchChange};
 use cortexkit_bus_trait::{Register, RegisterEntry, RegisterUpdate, WatchEvent};
 use futures_util::{Stream, StreamExt};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
@@ -13,6 +14,7 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct Refresh {
     changed: Arc<Notify>,
+    revision: AtomicU64,
     pub live: watch::Sender<bool>,
 }
 
@@ -20,6 +22,7 @@ impl Default for Refresh {
     fn default() -> Self {
         Self {
             changed: Arc::default(),
+            revision: AtomicU64::default(),
             live: watch::channel(false).0,
         }
     }
@@ -28,6 +31,15 @@ impl Default for Refresh {
 impl Refresh {
     pub fn changed(&self) -> Arc<Notify> {
         Arc::clone(&self.changed)
+    }
+
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    fn signal(&self) {
+        self.revision.fetch_add(1, Ordering::Release);
+        self.changed.notify_one();
     }
 
     /// Cadence changes interrupt an existing backstop sleep, including on loss
@@ -135,11 +147,11 @@ impl Changes {
 
     fn established(&self, entries: &[RegisterEntry]) {
         self.lost();
-        self.registry.changed.notify_one();
-        self.profile.changed.notify_one();
+        self.registry.signal();
+        self.profile.signal();
         self.agent_waiting.notify_one();
         // A receipt recorded while the watch was down has no live update.
-        self.project_removal.changed.notify_one();
+        self.project_removal.signal();
         let mut snapshot = CatalogMarkers::default();
         for entry in entries {
             if let Some(marker) = snapshot.get_mut(&entry.key) {
@@ -150,8 +162,8 @@ impl Changes {
         if previous.as_ref() != Some(&snapshot) {
             *previous = Some(snapshot);
             // The first snapshot closes the gap between the startup read and the watch.
-            self.catalog_install.changed.notify_one();
-            self.catalog_installed.changed.notify_one();
+            self.catalog_install.signal();
+            self.catalog_installed.signal();
         }
     }
 
@@ -189,7 +201,7 @@ impl Changes {
                 changed
             });
             if changed {
-                refresh.changed.notify_one();
+                refresh.signal();
             }
         }
     }

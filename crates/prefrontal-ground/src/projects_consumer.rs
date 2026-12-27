@@ -1165,7 +1165,10 @@ struct StampCacheState {
     /// Fingerprint of the last project census seen, so only a census that
     /// differs from it clears the cache.
     census: Option<u64>,
+    delivery: delivery_backoff::DeliveryBackoff,
 }
+
+mod delivery_backoff;
 
 /// Successful stamps keyed by the origin's canonical query (the validated,
 /// canonicalized path the registry is asked about, never the raw bind
@@ -1224,6 +1227,7 @@ impl StampCacheState {
         self.order.clear();
         self.stamp_flights.clear();
         self.admission_flights.clear();
+        self.delivery.clear();
         self.epoch = self.epoch.wrapping_add(1);
     }
 }
@@ -1534,6 +1538,7 @@ pub fn spawn_agent_placement_refresh(
     refresh: Arc<crate::bus::entorhinal_changes::Refresh>,
     closed: impl Future<Output = ()> + Send + 'static,
 ) -> tokio::task::JoinHandle<()> {
+    projects.stamps.lock().delivery.follow(refresh.clone());
     tokio::spawn(async move {
         tokio::pin!(closed);
         loop {
@@ -1739,6 +1744,10 @@ pub trait ProjectsConsumer: Send + Sync {
 
     /// Whether the consumer is currently connected to a live registry.
     fn is_connected(&self) -> bool;
+
+    fn connection_generation(&self) -> u64 {
+        u64::from(self.is_connected())
+    }
 }
 
 /// A no-op consumer for the disabled-registry default. Every method returns
@@ -1819,6 +1828,7 @@ pub struct LazyProjectsConsumer {
     /// True once the registry module has answered a request, false again after
     /// a request that got no answer drops the connection.
     connected: AtomicBool,
+    connection_generation: std::sync::atomic::AtomicU64,
     /// The registry's absent verdict. Plugin clients retry a refused bind
     /// every few seconds and several route surfaces bind at once, so without
     /// this memory each bind would spend most of its budget on a resolve known
@@ -1856,6 +1866,7 @@ impl LazyProjectsConsumer {
             dialer,
             client: LazyClient::new(),
             connected: AtomicBool::new(false),
+            connection_generation: Default::default(),
             decode_reported: AtomicBool::new(false),
             presence: PeerPresence::new(
                 PROJECTS_MODULE_ID,
@@ -1996,6 +2007,7 @@ impl LazyProjectsConsumer {
     fn note_registry_answered(&self) {
         self.presence.note_answered();
         if !self.connected.swap(true, Ordering::Relaxed) {
+            self.connection_generation.fetch_add(1, Ordering::Release);
             (self.log)(&format!(
                 "[{PREFRONTAL_MODULE_ID}] projects registry reached: module {PROJECTS_MODULE_ID} answered"
             ));
@@ -2326,6 +2338,10 @@ impl ProjectsConsumer for LazyProjectsConsumer {
 
     fn is_connected(&self) -> bool {
         self.connected.load(Ordering::Relaxed)
+    }
+
+    fn connection_generation(&self) -> u64 {
+        self.connection_generation.load(Ordering::Acquire)
     }
 }
 

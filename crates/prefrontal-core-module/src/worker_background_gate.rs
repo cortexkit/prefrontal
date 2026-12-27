@@ -16,6 +16,7 @@ const OP: &str = "scope.background_tasks";
 const OWNER: &str = prefrontal_core::MODULE_ID;
 const TIMEOUT: Duration = Duration::from_secs(3);
 const MEMO_TTL: Duration = Duration::from_secs(60);
+const RUNNING_MEMO_TTL: Duration = Duration::from_secs(5);
 const LOG_INTERVAL: Duration = Duration::from_secs(600);
 const PROGRESS_KEY: &str = "scopeBackgroundCompletion";
 const FAILURE_KIND: &str = "background_commands_running";
@@ -242,8 +243,12 @@ impl BackgroundCompletion {
             .get_or_init(|| async {
                 loaded = true;
                 let outcome = load.await;
+                let ttl = match &outcome {
+                    Ok(running) if !running.is_empty() => RUNNING_MEMO_TTL,
+                    _ => MEMO_TTL,
+                };
                 MemoEntry {
-                    expires_at: Instant::now() + MEMO_TTL,
+                    expires_at: Instant::now() + ttl,
                     outcome,
                 }
             })
@@ -492,7 +497,7 @@ mod tests {
 
     struct Port {
         modules: Result<Vec<Value>, String>,
-        reply: Result<Value, String>,
+        reply: Mutex<Result<Value, String>>,
         calls: Mutex<Vec<(String, Value)>>,
         catalog_delay: Duration,
         call_delay: Duration,
@@ -504,7 +509,7 @@ mod tests {
                 modules: Ok(vec![
                     json!({"module_id":"command-inventory", "capabilities":{"provides":[CAPABILITY]}}),
                 ]),
-                reply,
+                reply: Mutex::new(reply),
                 calls: Default::default(),
                 catalog_delay: Duration::ZERO,
                 call_delay: Duration::ZERO,
@@ -521,7 +526,7 @@ mod tests {
         async fn call(&self, provider: &str, request: Value) -> Result<Value, String> {
             self.calls.lock().unwrap().push((provider.into(), request));
             tokio::time::sleep(self.call_delay).await;
-            self.reply.clone()
+            self.reply.lock().unwrap().clone()
         }
     }
 
@@ -899,14 +904,10 @@ PATH="${PATH#*:}" exec git "$@"
     }
 
     #[tokio::test(start_paused = true)]
-    async fn background_gate_memoizes_by_report_and_run_for_sixty_seconds() {
-        for (reply, has_running) in [
-            (ok(json!({"complete":true, "running":[]})), false),
-            (
-                ok(json!({"complete":false, "reason":"store_read_failed"})),
-                false,
-            ),
-            (running(), true),
+    async fn background_gate_memoizes_empty_or_missing_inventory_for_sixty_seconds() {
+        for reply in [
+            empty(),
+            ok(json!({"complete":false, "reason":"store_read_failed"})),
         ] {
             let (rt, port) = fixture(Port::new(Ok(reply)));
             let first_report = messages(1);
@@ -917,13 +918,7 @@ PATH="${PATH#*:}" exec git "$@"
                     &first_report,
                 )
             };
-            let assert_outcome = |check| {
-                if has_running {
-                    refused(check);
-                } else {
-                    assert!(matches!(check, ContractCheck::Satisfied));
-                }
-            };
+            let assert_outcome = |check| assert!(matches!(check, ContractCheck::Satisfied));
 
             let (first, concurrent) = tokio::join!(check_first_report(), check_first_report());
             assert_outcome(first);
@@ -960,6 +955,43 @@ PATH="${PATH#*:}" exec git "$@"
             assert_outcome(check_first_report().await);
             assert_eq!(port.calls.lock().unwrap().len(), 4);
         }
+    }
+
+    fn empty() -> Value {
+        ok(json!({"complete":true, "running":[]}))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn background_gate_rechecks_same_report_after_running_inventory_expires() {
+        let (rt, port) = fixture(Port::new(Ok(running())));
+        let report = messages(1);
+        let check = || {
+            rt.work
+                .check_finalization_contract(rt.work_context().ports, "session", &report)
+        };
+
+        refused(check().await);
+        let progress_after_first_refusal =
+            rt.store.get_task("worker").unwrap().unwrap().progress_json;
+
+        tokio::time::advance(Duration::from_secs(4)).await;
+        refused(check().await);
+        assert_eq!(port.calls.lock().unwrap().len(), 1);
+
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let (first, concurrent) = tokio::join!(check(), check());
+        refused(first);
+        refused(concurrent);
+        assert_eq!(port.calls.lock().unwrap().len(), 2);
+        assert_eq!(
+            rt.store.get_task("worker").unwrap().unwrap().progress_json,
+            progress_after_first_refusal,
+        );
+
+        *port.reply.lock().unwrap() = Ok(empty());
+        tokio::time::advance(Duration::from_secs(5)).await;
+        assert!(matches!(check().await, ContractCheck::Satisfied));
+        assert_eq!(port.calls.lock().unwrap().len(), 3);
     }
 
     #[tokio::test(start_paused = true)]

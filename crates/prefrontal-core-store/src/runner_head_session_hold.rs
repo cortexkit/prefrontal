@@ -137,7 +137,7 @@ impl AlfonsoCoreStore {
 
     pub fn runner_head_wanted_holds(&self) -> Result<Vec<Wanted>, CoreStoreError> {
         self.with_read(|conn| {
-            let sql = wanted_sql("");
+            let sql = roster_sql();
             let mut query = conn.prepare_cached(&sql)?;
             let rows = query.query_map([], read_wanted)?;
             rows.collect()
@@ -146,7 +146,10 @@ impl AlfonsoCoreStore {
 
     pub fn runner_head_wanted_hold(&self, agent: &str) -> Result<Option<Wanted>, CoreStoreError> {
         self.with_read(|conn| {
-            let sql = wanted_sql("AND b.agent_id=?1");
+            let sql = wanted_sql(
+                "",
+                "b.agent_id=?1 AND (c.agent_id IS NOT NULL OR EXISTS (SELECT 1 FROM runner_head_session_hold s WHERE s.agent_id=b.agent_id))",
+            );
             conn.prepare_cached(&sql)?
                 .query_row([agent], read_wanted)
                 .optional()
@@ -237,17 +240,62 @@ impl AlfonsoCoreStore {
     }
 }
 
-fn wanted_sql(filter: &str) -> String {
+fn roster_sql() -> String {
+    // Keep agents with a saved runner hold in the roster after the person's claim is removed,
+    // so the watcher can still tell the runner to lift the hold.
+    // CROSS JOIN makes SQLite resolve bindings by candidate instead of scanning the fleet.
+    format!(
+        "WITH candidate AS (
+             SELECT agent_id FROM inbox_move_hold_claim WHERE claim='person'
+             UNION SELECT agent_id FROM runner_head_session_hold
+         ) {}",
+        wanted_sql("candidate CROSS JOIN ", "b.agent_id=candidate.agent_id")
+    )
+}
+
+fn wanted_sql(source: &str, predicate: &str) -> String {
     format!("SELECT b.agent_id,b.runner_module,b.harness,b.native_session,b.project_root,
                     c.agent_id IS NOT NULL,c.until_ms
-             FROM ({}) b LEFT JOIN inbox_move_hold_claim c ON c.agent_id=b.agent_id AND c.claim='person'
-             WHERE (c.agent_id IS NOT NULL OR EXISTS (SELECT 1 FROM runner_head_session_hold s WHERE s.agent_id=b.agent_id))
-             {filter}", crate::runner_head::LIVE_RUNNER_HEAD_SUMMARY_SQL)
+              FROM {source}({}) b LEFT JOIN inbox_move_hold_claim c ON c.agent_id=b.agent_id AND c.claim='person'
+              WHERE {predicate}", crate::runner_head::LIVE_RUNNER_HEAD_SUMMARY_SQL)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_hold_roster_does_not_visit_unrelated_bindings() {
+        let dir = crate::ScratchDir::new("session-hold-roster");
+        let descriptor = crate::dev_descriptor(
+            "session-hold-roster",
+            dir.join("store.db").to_string_lossy(),
+        );
+        let store = crate::open_migrated_for_tests(&descriptor).unwrap();
+        store.with_conn(|conn| conn.execute_batch(
+            "WITH RECURSIVE seq(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM seq WHERE id<512)
+             INSERT INTO runner_head_binding (agent_id,runner_module,harness,native_session,project_root,
+                 model_json,plan_json,plan_identity,host_started_at_ms,adopted_at_ms,created_at_ms,updated_at_ms)
+             SELECT 'head-'||id,'thalamus-harness','opencode2','ses-'||id,'/fixture','{}','{}','plan',1,2,1,2 FROM seq;
+             INSERT INTO inbox_move_hold_claim(agent_id,claim,until_ms,created_at_ms)
+             SELECT agent_id,'restart',30,3 FROM runner_head_binding;",
+        )).unwrap();
+        store
+            .with_read(|conn| {
+                let sql = roster_sql();
+                let plan = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map([], |row| row.get::<_, String>(3))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                let mut statement = conn.prepare(&sql)?;
+                assert!(statement.query([])?.next()?.is_none());
+                let steps = statement.get_status(rusqlite::StatementStatus::VmStep);
+                eprintln!("Sleep roster: {steps} VM steps; {}", plan.join("; "));
+                assert!(steps < 100, "untouched fleet took {steps} steps: {plan:?}");
+                Ok(())
+            })
+            .unwrap();
+    }
 
     #[test]
     fn session_hold_migration_rehearses_existing_chat_and_claims() {
@@ -303,6 +351,20 @@ mod tests {
         assert!(store
             .record_runner_head_hold(&wanted.chat, &evidence)
             .unwrap());
+        assert_eq!(
+            store.runner_head_wanted_holds().unwrap(),
+            vec![wanted.clone()]
+        );
+        store
+            .inbox_dnd_clear_for(&hold, 5, MoveHoldOwner::Person)
+            .unwrap();
+        assert_eq!(
+            store.runner_head_wanted_holds().unwrap(),
+            vec![Wanted {
+                chat: wanted.chat.clone(),
+                person_claim: None,
+            }],
+        );
         assert_eq!(
             store
                 .runner_head_hold_evidence(&wanted.chat)
