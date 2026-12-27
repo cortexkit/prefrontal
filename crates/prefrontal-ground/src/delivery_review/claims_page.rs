@@ -28,11 +28,15 @@ impl ClaimsSource<'_> {
 
     pub(super) fn omitted(self, paths_selected: bool) -> String {
         let notice = if paths_selected {
-            "A read with `paths` leaves out the worker's claims. Read them with"
+            "A read with `paths` leaves out the worker's claims."
         } else {
-            "The worker's claims didn't fit in this reply. Read them with"
+            "The worker's claims didn't fit in this reply."
         };
-        format!("{notice}: {}", self.call(0))
+        // Without this a reader takes offset 0 for the page it has just read.
+        format!(
+            "{notice} With `offset`, the same call shows the claims from their beginning instead of the diff: {}",
+            self.call(0)
+        )
     }
 }
 
