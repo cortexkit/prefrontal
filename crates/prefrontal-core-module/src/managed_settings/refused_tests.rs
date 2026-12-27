@@ -171,7 +171,7 @@ impl Started {
     async fn findings(&self) -> Vec<Value> {
         let reply = self
             .manager()
-            .dispatch("diagnostics.findings", json!({}))
+            .diagnostics_findings_op(json!({}))
             .await
             .unwrap();
         reply["findings"]

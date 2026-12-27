@@ -17,8 +17,7 @@ pub(super) async fn oneshot(mut request: Request<'_>) -> HandlerOutcome {
     handle_llm_oneshot(ctx, envelope.params, Arc::clone(&state.manager), project).await
 }
 
-// Persona operations need the bound session or attested operator route;
-// generic manager dispatch has neither and refuses them.
+// Persona flow changes need the bound session or attested operator route.
 pub(super) async fn persona_flows(mut request: Request<'_>) -> HandlerOutcome {
     if let Err(refusal) = prepare_data(&mut request).await {
         return refusal;
@@ -483,7 +482,7 @@ pub(super) async fn user_command(mut request: Request<'_>) -> HandlerOutcome {
     }
 }
 
-pub(super) async fn manager(mut request: Request<'_>) -> HandlerOutcome {
+pub(super) async fn manager(op: Op, mut request: Request<'_>) -> HandlerOutcome {
     if let Err(refusal) = prepare_data(&mut request).await {
         return refusal;
     }
@@ -495,7 +494,7 @@ pub(super) async fn manager(mut request: Request<'_>) -> HandlerOutcome {
         work_actor,
         ..
     } = request;
-    if envelope.method == prefrontal_core_module::scope_owner::describe_agent::OP
+    if op == Op::ScopeDescribeAgent
         && !operator_app_authority::operator_route(route_context.as_ref())
     {
         return error_outcome(
@@ -507,7 +506,7 @@ pub(super) async fn manager(mut request: Request<'_>) -> HandlerOutcome {
         return refusal;
     }
     let mut manager_params = envelope.params;
-    if matches!(envelope.method.as_str(), "work.settle" | "work.rescore") {
+    if matches!(op, Op::WorkSettle | Op::WorkRescore) {
         if let Some(object) = manager_params.as_object_mut() {
             stamp_transport_caller_identity(
                 object,
@@ -520,7 +519,7 @@ pub(super) async fn manager(mut request: Request<'_>) -> HandlerOutcome {
     match authority::dispatch_manager(
         &state,
         route_context.as_ref(),
-        &envelope.method,
+        op,
         manager_params,
         work_actor,
     )

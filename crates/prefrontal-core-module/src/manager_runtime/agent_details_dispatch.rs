@@ -2,45 +2,40 @@ use super::ManagerRuntime;
 use crate::{agent_details, op_error::ManagerOpError, worker_roles};
 use serde_json::Value;
 
-pub(super) fn handles(method: &str) -> bool {
-    agent_details::handles(method) || method == worker_roles::OP
-}
-
 impl ManagerRuntime {
-    pub(super) async fn dispatch_agent_details_read(
-        &self,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
-        match method {
-            agent_details::OP => {
-                let harnesses = self
-                    .agent_details_runner_harnesses
-                    .get(|| self.work_view_now_ms(), self.daemon_catalog_modules())
-                    .await;
-                agent_details::build(
-                    &self.store,
-                    params,
-                    self.work_view_now_ms(),
-                    &harnesses,
-                    &self.installed_packages(),
-                )
-            }
-            agent_details::WORK_ROW_OP => {
-                agent_details::build_work_row(&self.store, params, self.work_view_now_ms())
-            }
-            crate::agent_persona::CHOICES_OP => crate::agent_persona::choices(
-                &self.store,
-                &crate::catalog_blob::BlobCache::for_database(&self.core_ctx.sqlite_path),
-                &self.installed_packages(),
-                params,
-            ),
-            worker_roles::OP => {
-                worker_roles::read(&self.store, self.persona.catalog_consumer(), params)
-            }
-            agent_details::OPEN_WORK_OP => agent_details::build_open_work(&self.store, params),
-            _ => Err(ManagerOpError::unknown(method)),
-        }
+    pub async fn agent_details_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+        let harnesses = self
+            .agent_details_runner_harnesses
+            .get(|| self.work_view_now_ms(), self.daemon_catalog_modules())
+            .await;
+        agent_details::build(
+            &self.store,
+            params,
+            self.work_view_now_ms(),
+            &harnesses,
+            &self.installed_packages(),
+        )
+    }
+
+    pub fn work_row_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+        agent_details::build_work_row(&self.store, params, self.work_view_now_ms())
+    }
+
+    pub fn agent_persona_choices_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+        crate::agent_persona::choices(
+            &self.store,
+            &crate::catalog_blob::BlobCache::for_database(&self.core_ctx.sqlite_path),
+            &self.installed_packages(),
+            params,
+        )
+    }
+
+    pub fn worker_roles_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+        worker_roles::read(&self.store, self.persona.catalog_consumer(), params)
+    }
+
+    pub fn agent_open_work_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+        agent_details::build_open_work(&self.store, params)
     }
 }
 

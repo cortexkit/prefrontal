@@ -171,15 +171,11 @@ impl Rig {
             .unwrap();
         self.rt.store.link_execution(&item.id, READY).unwrap();
         async move {
-            self.rt
-                .dispatch(
-                    "manager.retry_queued_launch",
-                    json!({
-                        "parentSessionId": "parent",
-                        "callerDirectory": self.fixture.home,
-                        "workItemId": item.id,
-                    }),
-                )
+            self.rt.retry_queued_launch_op(json!({
+                "parentSessionId": "parent",
+                "callerDirectory": self.fixture.home,
+                "workItemId": item.id,
+            }))
                 .await
                 .unwrap()
         }

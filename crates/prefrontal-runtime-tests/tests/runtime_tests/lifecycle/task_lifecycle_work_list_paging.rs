@@ -76,7 +76,7 @@ async fn list(runtime: &Arc<ManagerRuntime>, filters: &Value, after: Option<&str
     if let Some(after) = after {
         params["after"] = json!(after);
     }
-    runtime.dispatch("work.list_scoped", params).await.unwrap()
+    runtime.work_list_scoped_op(params).await.unwrap()
 }
 
 #[tokio::test]
@@ -134,11 +134,8 @@ async fn waiting_status_and_list_follow_launch_owner_across_host_and_session_cha
         UPDATE agent SET residence_machine_id='host-b',residence_address_json=json_set(residence_address_json,'$.session','new-owner')
         WHERE agent_id='paging-head';").unwrap();
     let page = runtime
-        .dispatch(
-            "work.list_scoped",
-            json!({"callerDirectory":"/project",
-        "callerSessionID":"new-owner","waiting":true}),
-        )
+        .work_list_scoped_op(json!({"callerDirectory":"/project",
+            "callerSessionID":"new-owner","waiting":true}))
         .await
         .unwrap();
     let entries = page["entries"].as_array().unwrap();
@@ -188,11 +185,8 @@ async fn waiting_status_and_list_do_not_share_counts_between_agents_in_one_root(
         ("second-head", "second-owner", "wi_second"),
     ] {
         let page = runtime
-            .dispatch(
-                "work.list_scoped",
-                json!({"callerDirectory":"/project",
-            "callerSessionID":session,"waiting":true}),
-            )
+            .work_list_scoped_op(json!({"callerDirectory":"/project",
+                    "callerSessionID":session,"waiting":true}))
             .await
             .unwrap();
         assert_eq!(page["entries"].as_array().unwrap().len(), 1);
@@ -313,8 +307,7 @@ async fn default_work_list_pages_only_open_items_and_asks() {
     assert_eq!(status("wi_page_0057"), "error");
     assert!(entries.iter().all(|row| row["id"] != "wi_legacy_settled"));
     let mismatched = runtime
-        .dispatch(
-            "work.list_scoped",
+        .work_list_scoped_op(
             json!({"callerDirectory":"/project","callerSessionID":"owner","after":after}),
         )
         .await
@@ -551,10 +544,7 @@ async fn list_paging_never_returns_or_renders_full_execution_history() {
         2
     );
     let invalid = runtime
-        .dispatch(
-            "work.list_scoped",
-            json!({"callerDirectory":"/project","after":"not-a-cursor"}),
-        )
+        .work_list_scoped_op(json!({"callerDirectory":"/project","after":"not-a-cursor"}))
         .await
         .unwrap_err();
     assert_eq!(invalid.code, "invalid_request");

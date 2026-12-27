@@ -27,7 +27,12 @@ pub(super) async fn worker_control(work: &Work<'_>, action: &str) -> Result<Stri
         ]);
         params["idempotencyKey"] = json!(work.key);
         params["campaignOnly"] = json!(true);
-        let reply = work.call(&format!("athena.{action}"), params).await?;
+        let op = if action == "pause" {
+            Op::AthenaPause
+        } else {
+            Op::AthenaResume
+        };
+        let reply = work.call(op, params).await?;
         return Ok(reply["rendered_text"]
             .as_str()
             .unwrap_or("Core sent no description of the result; check the campaign with work show.")
@@ -54,7 +59,12 @@ pub(super) async fn worker_control(work: &Work<'_>, action: &str) -> Result<Stri
         (field, opt(work.arg(field))),
     ]);
     params["idempotencyKey"] = json!(work.key);
-    let reply = work.call(&format!("manager.{action}"), params).await?;
+    let op = if action == "pause" {
+        Op::ManagerPause
+    } else {
+        Op::ManagerResume
+    };
+    let reply = work.call(op, params).await?;
     if reply["ok"] == false {
         let code = reply["code"]
             .as_str()
@@ -94,7 +104,7 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
     if let Some(research) = research_handle(&id).filter(|research| !research.starts_with("bg_")) {
         let reply = work
             .call(
-                "gather.cancel",
+                Op::GatherCancel,
                 work.mutation(vec![
                     ("requestId", json!(format!("sk_{research}"))),
                     ("id", json!(id)),
@@ -139,7 +149,7 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
         // consult row is still live; the consult cancellation decides whether
         // the consult itself is terminal and runs its normal teardown.
         match work
-            .call("athena.cancel", work.mutation(vec![("consultId", json!(target))]))
+            .call(Op::AthenaCancel, work.mutation(vec![("consultId", json!(target))]))
             .await
         {
             Ok(reply) => match reply["state"].as_str() {
@@ -190,7 +200,7 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
         (Some(item_id), Some(_)) => {
             let closure = work
                 .call(
-                    "work.cancel_campaign_item",
+                    Op::WorkCancelCampaignItem,
                     work.mutation(vec![("itemID", json!(item_id))]),
                 )
                 .await?;
@@ -250,7 +260,7 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
         }
         match work
             .call(
-                "manager.cancel",
+                Op::ManagerCancel,
                 work.mutation(vec![
                     ("backgroundTaskId", json!(task)),
                     ("reason", json!(reason)),
@@ -292,7 +302,7 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
 
 async fn current_execution(work: &Work<'_>, item_id: &str) -> Result<Option<String>, ErrorBody> {
     let value = work
-        .call("work.executions", json!({"workItemID": item_id}))
+        .call(Op::WorkExecutions, json!({"workItemID": item_id}))
         .await?;
     Ok(value.as_array().and_then(|ids| {
         // The store returns executions in oldest-first order.
@@ -385,7 +395,7 @@ async fn prompt_parked_ask(
             .to_owned();
         let reply = work
             .call(
-                "manager.prompt",
+                Op::ManagerPrompt,
                 json!({"backgroundTaskId": target, "prompt": answer, "callerSession": session}),
             )
             .await?;
@@ -421,7 +431,7 @@ async fn prompt_parked_ask(
         }
         let observed = super::ask_wake::observe_campaign_ask(work, target).await;
         let reply = work
-            .call_with_observed_ask("ask.prompt_campaign", params, observed.as_ref())
+            .call_with_observed_ask(Op::AskPromptCampaign, params, observed.as_ref())
             .await?;
         if reply["handled"] == true {
             if !reply["specStart"].is_null() {
@@ -438,7 +448,7 @@ async fn prompt_parked_ask(
         return Ok(None);
     }
     let ask = work
-        .call("ask.get_active_for_task", json!({"taskID": target}))
+        .call(Op::AskGetActiveForTask, json!({"taskID": target}))
         .await?;
     let text = prompt
         .and_then(Value::as_str)
@@ -561,7 +571,7 @@ async fn prompt_parked_ask(
         } else {
             params["answers"] = answer;
         }
-        work.call("ask.persist_answer", params)
+        work.call(Op::AskPersistAnswer, params)
     };
     if ask["answerKind"] == "form" {
         let Some(answers) = answers else {
@@ -927,7 +937,7 @@ async fn steer(
         Some(text) => text.to_owned(),
         None => {
             work.module_text(
-                "work.render_prompt",
+                Op::WorkRenderPrompt,
                 json!({"view": "continuation", "description": task.description}),
             )
             .await?
@@ -985,7 +995,7 @@ async fn steer(
     }
     let reply = work
         .call(
-            "manager.prompt",
+            Op::ManagerPrompt,
             defined(vec![
                 ("backgroundTaskId", json!(target)),
                 ("prompt", json!(framed_answer.as_deref().unwrap_or(&text))),
@@ -1043,7 +1053,7 @@ async fn steer(
             view[field] = reply[field].clone();
         }
     }
-    let rendered = work.module_text("work.render_prompt", view).await?;
+    let rendered = work.module_text(Op::WorkRenderPrompt, view).await?;
     let mut rendered = match hydration_notice {
         Some(notice) => format!("{rendered}\n{notice}"),
         None => rendered,
@@ -1175,7 +1185,7 @@ pub(super) async fn wait(work: &Work<'_>) -> Result<String, ErrorBody> {
     if work.ids.is_empty() {
         let value = work
             .call(
-                "manager.list_tasks_for_parent",
+                Op::ManagerListTasksForParent,
                 json!({"parentSessionId": work.session(), "status": "active"}),
             )
             .await?;
@@ -1260,7 +1270,7 @@ async fn visibility(
         if let Some(research) = research_handle(id) {
             facts.push(
                 work.call(
-                    "gather.wait_status",
+                    Op::GatherWaitStatus,
                     json!({"requestId": format!("sk_{research}"), "id": id, "callerSession": work.session()}),
                 )
                 .await?,
@@ -1337,7 +1347,7 @@ async fn render_wait(
     if let Some(continuation) = continuation {
         input["continuation"] = continuation.clone();
     }
-    Ok((elapsed, work.call("work.render_wait", input).await?))
+    Ok((elapsed, work.call(Op::WorkRenderWait, input).await?))
 }
 
 async fn wait_for(

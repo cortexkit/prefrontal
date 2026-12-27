@@ -3854,18 +3854,15 @@ pub(crate) mod runtime_behavior_tests {
             .project_root
             .join(".cortexkit/prefrontal/drafts");
         let error = runtime
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "refire with an invalid caller kind",
-                    "callerKind": "subagent",
-                    "callerProviderId": "provider",
-                    "callerDirectory": runtime.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "refire with an invalid caller kind",
+                "callerKind": "subagent",
+                "callerProviderId": "provider",
+                "callerDirectory": runtime.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": "ct_missing_source"
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": "ct_missing_source"
+            }))
             .await
             .expect_err("invalid refire params must fail before assembly");
         assert_eq!(error.code, "invalid_request");
@@ -17852,10 +17849,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         )
         .unwrap();
         let reply = rt
-            .dispatch(
-                "manager.prompt",
-                json!({"backgroundTaskId": id, "prompt": "owner scope ruling"}),
-            )
+            .prompt_request_op(json!({"backgroundTaskId": id, "prompt": "owner scope ruling"}))
             .await
             .unwrap();
         assert_eq!(reply["ok"], false);
@@ -17919,10 +17913,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         };
         let ask = AskStore::record(rt.store.as_ref(), &input).unwrap();
         let reply = rt
-            .dispatch(
-                "manager.prompt",
-                json!({"backgroundTaskId": id, "prompt": "owner ruling"}),
-            )
+            .prompt_request_op(json!({"backgroundTaskId": id, "prompt": "owner ruling"}))
             .await
             .unwrap();
         assert_eq!(reply["code"], "awaiting_campaign_answer");
@@ -17952,7 +17943,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             .join("campaign-prompt-dispatch-repo");
         let (slice, snapshot) = seed_folded_spec_dispatch(&rt, id, &repo);
         let reply = rt
-            .dispatch("manager.prompt", json!({"backgroundTaskId": id}))
+            .prompt_request_op(json!({"backgroundTaskId": id}))
             .await
             .unwrap();
         assert_eq!(reply["code"], "campaign_prompt_not_accepted");
@@ -17964,7 +17955,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             .campaign
             .spec_dispatch_check_allowed(rt.campaign_ports(), &snapshot, &item, &check)
             .unwrap());
-        let reply = rt.dispatch("manager.prompt", json!({"backgroundTaskId": id, "prompt": "Dispatch anyway accepting the named drift"})).await.unwrap();
+        let reply = rt.prompt_request_op(json!({"backgroundTaskId": id, "prompt": "Dispatch anyway accepting the named drift"})).await.unwrap();
         assert_eq!(reply["code"], "awaiting_campaign_answer");
         assert_eq!(reply["ask_id"], format!("spec-dispatch-check-{slice}-0"));
         assert_eq!(reply["phase"], "dispatch");
@@ -17994,10 +17985,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         conn.execute("UPDATE consult SET phase='done' WHERE consult_id=?1", [id])
             .unwrap();
         let reply = rt
-            .dispatch(
-                "manager.prompt",
-                json!({"backgroundTaskId": id, "prompt": "owner ruling"}),
-            )
+            .prompt_request_op(json!({"backgroundTaskId": id, "prompt": "owner ruling"}))
             .await
             .unwrap();
         assert_eq!(reply["code"], "campaign_terminal");
@@ -24465,7 +24453,7 @@ Read the following references.
         let unblock = |caller: &str| {
             let params = json!({"id": slice, "callerSessionID": caller});
             let rt = Arc::clone(&rt);
-            async move { rt.dispatch("work.unblock", params).await.unwrap() }
+            async move { rt.work_unblock_op(params).unwrap() }
         };
         for caller in [OLD_SESSION, OTHER_HEAD_SESSION] {
             assert_eq!(
@@ -24506,8 +24494,7 @@ Read the following references.
             let rt = Arc::clone(&rt);
             let caller = caller.to_string();
             async move {
-                rt.dispatch("work.unblock", json!({"id": id, "callerSessionID": caller}))
-                    .await
+                rt.work_unblock_op(json!({"id": id, "callerSessionID": caller}))
                     .unwrap()
             }
         };
@@ -42715,20 +42702,17 @@ Read the following references.
             .unwrap();
 
         let receipt = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerSession": "parent",
-                    "callerProviderId": "provider",
-                    "callerDirectory": f.home,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerSession": "parent",
+                "callerProviderId": "provider",
+                "callerDirectory": f.home,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id,
-                    "mode": "mint_only"
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id,
+                "mode": "mint_only"
+            }))
             .await
             .expect("a mint-only refire of a campaign run in a named root fires");
         let refire_id = receipt["consultId"].as_str().unwrap().to_string();
@@ -43169,7 +43153,7 @@ Read the following references.
         if let Some(file) = file {
             params[field] = json!(file);
         }
-        let receipt = rt.dispatch("athena.consult", params).await?;
+        let receipt = rt.athena_consult_op(params).await?;
         Ok(receipt)
     }
 
@@ -44743,16 +44727,13 @@ Read the following references.
         assert_ne!(new_commit, source_commit);
 
         let receipt = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "", "callerKind": "primary", "callerSession": "parent",
-                    "callerProviderId": "provider", "callerDirectory": f.home,
+            .athena_consult_op(json!({
+                "prompt": "", "callerKind": "primary", "callerSession": "parent",
+                "callerProviderId": "provider", "callerDirectory": f.home,
 
-                    "availableModels": ["mock/model"], "refire": source,
-                    "mode": "mint_only", "integrationRef": "work/next"
-                }),
-            )
+                "availableModels": ["mock/model"], "refire": source,
+                "mode": "mint_only", "integrationRef": "work/next"
+            }))
             .await
             .expect("a refire naming its own integration_ref fires");
         let id = receipt["consultId"].as_str().unwrap().to_string();
@@ -44905,15 +44886,12 @@ Read the following references.
         .unwrap();
         let before = consult_count(&rt);
         let error = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "", "callerKind": "primary", "callerSession": "parent",
-                    "callerProviderId": "provider", "callerDirectory": f.home,
-                    "availableModels": ["mock/model"], "refire": source,
-                    "roundsCap": 1, "rulings": rulings
-                }),
-            )
+            .athena_consult_op(json!({
+                "prompt": "", "callerKind": "primary", "callerSession": "parent",
+                "callerProviderId": "provider", "callerDirectory": f.home,
+                "availableModels": ["mock/model"], "refire": source,
+                "roundsCap": 1, "rulings": rulings
+            }))
             .await
             .unwrap_err();
         assert_eq!(
@@ -44948,7 +44926,7 @@ Read the following references.
             "refire": source_id,
             "rulings": rulings
         });
-        let receipt = rt.dispatch("athena.consult", params).await?;
+        let receipt = rt.athena_consult_op(params).await?;
         Ok(receipt["consultId"].as_str().unwrap().to_string())
     }
 
@@ -49047,18 +49025,15 @@ mod athena_v2_driver_tests {
         drop(conn);
 
         let error = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": rt.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": rt.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id
+            }))
             .await
             .unwrap_err();
         assert_eq!(error.code, "spec_refire_live_successor_exists");
@@ -49108,18 +49083,15 @@ mod athena_v2_driver_tests {
         .unwrap();
         drop(conn);
         let error = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": rt.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": rt.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id
+            }))
             .await
             .unwrap_err();
         assert_eq!(error.code, "spec_refire_source_not_terminal");
@@ -49162,19 +49134,16 @@ mod athena_v2_driver_tests {
         drop(conn);
 
         let result = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": rt.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": rt.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id,
-                    "mode": "mint_only"
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id,
+                "mode": "mint_only"
+            }))
             .await;
         let receipt = result.expect("a folded failed source fires without a stored planning route");
         assert!(receipt["consultId"]
@@ -49313,7 +49282,7 @@ mod athena_v2_driver_tests {
         };
 
         let carried = rt
-            .dispatch("athena.consult", refire(None))
+            .athena_consult_op(refire(None))
             .await
             .expect("a mint-only refire of a settled validation-only fold fires");
         let carried_id = carried["consultId"].as_str().unwrap().to_string();
@@ -49360,7 +49329,7 @@ mod athena_v2_driver_tests {
         // A carried branch that is only behind its upstream fast-forwards before
         // the refire fires, and the reply names both commits.
         let forwarded = rt
-            .dispatch("athena.consult", refire(None))
+            .athena_consult_op(refire(None))
             .await
             .expect("refire fast-forwards a carried integration branch behind its upstream");
         let forwarded_id = forwarded["consultId"].as_str().unwrap().to_string();
@@ -49387,7 +49356,7 @@ mod athena_v2_driver_tests {
         drop(conn);
         configure_carried_upstream(&["branch", "--unset-upstream", "campaign/carried"]);
         let supplied = rt
-            .dispatch("athena.consult", refire(Some("campaign/supplied")))
+            .athena_consult_op(refire(Some("campaign/supplied")))
             .await
             .expect("an explicit integration_ref fires the same refire");
         let supplied_id = supplied["consultId"].as_str().unwrap().to_string();
@@ -49409,7 +49378,7 @@ mod athena_v2_driver_tests {
         .unwrap();
         drop(conn);
         let deleted = rt
-            .dispatch("athena.consult", refire(Some("campaign/deleted")))
+            .athena_consult_op(refire(Some("campaign/deleted")))
             .await
             .expect_err("a ref that does not resolve must refuse the refire");
         assert_eq!(deleted.code, "integration_ref_not_found");
@@ -49546,7 +49515,7 @@ mod athena_v2_driver_tests {
         };
 
         let kept = rt
-            .dispatch("athena.consult", refire(None))
+            .athena_consult_op(refire(None))
             .await
             .expect("a mint-only refire of a settled validation-only fold fires");
         let kept_id = kept["consultId"].as_str().unwrap().to_string();
@@ -49579,7 +49548,7 @@ mod athena_v2_driver_tests {
         .unwrap();
         drop(conn);
         let supplied = rt
-            .dispatch("athena.consult", refire(Some("campaign/supplied")))
+            .athena_consult_op(refire(Some("campaign/supplied")))
             .await
             .expect("a refire naming its own integration_ref fires");
         let supplied_id = supplied["consultId"].as_str().unwrap().to_string();
@@ -49633,10 +49602,10 @@ mod athena_v2_driver_tests {
             ],
         );
         let refire = || {
-            rt.dispatch("athena.consult", json!({
+            rt.athena_consult_op(json!({
             "prompt": "", "callerKind": "primary", "callerSession": "parent", "callerProviderId": "provider",
             "callerDirectory": repo, "availableModels": ["mock/model"], "refire": source_id, "mode": "mint_only"
-        }))
+                    }))
         };
         let receipt = refire()
             .await
@@ -49731,7 +49700,7 @@ mod athena_v2_driver_tests {
             // before calling the manager's Athena dispatch.
             params["mode"] = json!("mint_only");
         }
-        let receipt = rt.dispatch("athena.consult", params).await.unwrap();
+        let receipt = rt.athena_consult_op(params).await.unwrap();
         let id = receipt["consultId"].as_str().unwrap();
         let successor = rt.store.get_consult(id).unwrap().unwrap();
         assert_eq!(
@@ -49801,15 +49770,12 @@ mod athena_v2_driver_tests {
         )
         .unwrap();
         let receipt = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "", "callerKind": "primary", "callerSession": "parent",
-                    "callerProviderId": "provider", "callerDirectory": repo,
-                    "availableModels": ["mock/model"], "refire": "ct_refire_evidence_pin_source",
-                    "prompt_file": file,
-                }),
-            )
+            .athena_consult_op(json!({
+                "prompt": "", "callerKind": "primary", "callerSession": "parent",
+                "callerProviderId": "provider", "callerDirectory": repo,
+                "availableModels": ["mock/model"], "refire": "ct_refire_evidence_pin_source",
+                "prompt_file": file,
+            }))
             .await
             .unwrap();
         let id = receipt["consultId"].as_str().unwrap();
@@ -49866,19 +49832,16 @@ mod athena_v2_driver_tests {
             .unwrap();
 
         let outcome = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": rt.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": rt.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id,
-                    "mode": "mint_only"
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id,
+                "mode": "mint_only"
+            }))
             .await;
         match outcome {
             Ok(_) => {}
@@ -49935,19 +49898,16 @@ mod athena_v2_driver_tests {
             .unwrap();
 
         let result = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": rt.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": rt.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id,
-                    "mode": "mint_only"
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id,
+                "mode": "mint_only"
+            }))
             .await;
         assert!(
             result.is_ok(),
@@ -50064,18 +50024,15 @@ mod athena_v2_driver_tests {
         .unwrap();
 
         let error = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": rt.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": rt.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id
+            }))
             .await
             .unwrap_err();
         assert_eq!(error.code, "spec_refire_requires_folded_spec");
@@ -50109,18 +50066,15 @@ mod athena_v2_driver_tests {
         .unwrap();
         drop(conn);
         let error = rt
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": rt.core_ctx.project_root,
+            .athena_consult_op(json!({
+                "prompt": "",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": rt.core_ctx.project_root,
 
-                    "availableModels": ["mock/model"],
-                    "refire": source_id
-                }),
-            )
+                "availableModels": ["mock/model"],
+                "refire": source_id
+            }))
             .await
             .unwrap_err();
         assert!(error.message.contains("folded spec document"));

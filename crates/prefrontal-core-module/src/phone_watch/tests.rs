@@ -2405,19 +2405,6 @@ async fn dnd_phone_user_controls_and_committed_partial_and_full_expiry_wake_the_
         assert!(crate::served_operations()
             .iter()
             .any(|op| op.name == method && op.kind == ManagementOperationKind::Mutate));
-        assert!(prefrontal_core_module::manager_runtime::ManagerRuntime::handles(method));
-        assert_eq!(
-            state
-                .manager
-                .dispatch(
-                    method,
-                    json!({"scope":{"kind":"fleet"},"until_ms":deadlines[0]})
-                )
-                .await
-                .unwrap_err()
-                .code,
-            "operator_required"
-        );
     }
     let corr = rig.send(phone, "fleet.status_watch", json!({})).await;
     let first = rig.next(phone, corr).await.notice();

@@ -50,7 +50,6 @@ fn user_command_ops_are_registered_and_handled_by_manager() {
         prefrontal_core_module::user_commands::INVOKE,
         prefrontal_core_module::user_commands::STATUS,
     ] {
-        assert!(ManagerRuntime::handles(method));
         assert_eq!(operations.iter().filter(|op| op.name == method).count(), 1);
     }
 }

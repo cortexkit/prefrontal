@@ -395,7 +395,6 @@ async fn head_reader_board_rejects_invalid_params_and_route_less_dispatch() {
             "head_reader_board_invalid_params"
         );
     }
-    assert!(ManagerRuntime::handles(BOARD));
     assert_eq!(
         f.runtime
             .head_reader_op(BOARD, params(CALL), Some(AppRoute::Phone))
@@ -404,10 +403,9 @@ async fn head_reader_board_rejects_invalid_params_and_route_less_dispatch() {
             .code,
         "head_reader_board_principal_required"
     );
-    let runtime = Arc::new(f.runtime);
     assert_eq!(
-        runtime
-            .dispatch(BOARD, params(CALL))
+        f.runtime
+            .head_reader_board(params(CALL), None)
             .await
             .unwrap_err()
             .code,

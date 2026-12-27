@@ -97,9 +97,6 @@ async fn writes_census_returns_scoped_pending_credits() {
 }
 #[test]
 fn census_parameters_and_registration() {
-    assert!(crate::manager_runtime::ManagerRuntime::handles(
-        "diagnostics.writes_census"
-    ));
     assert!(parameters(&serde_json::json!({})).is_ok());
     for params in [
         serde_json::json!({"window_minutes":0}),

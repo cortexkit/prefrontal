@@ -2,6 +2,7 @@
 use super::*;
 use operations::{Op, Through};
 
+pub(crate) mod manager;
 mod module_services;
 mod people;
 mod runner_heads;
@@ -117,16 +118,27 @@ impl Request<'_> {
             .as_ref()
             .filter(|_| prefrontal_campaign::campaign::scaffolding::diagnostics_enabled())
         {
-            return match prefrontal_base::heap_future::heap_future(|| {
-                core_op(
-                    &self.state,
-                    route,
-                    &self.envelope.method,
-                    self.envelope.params,
-                )
-            })
-            .await
-            {
+            let method = &self.envelope.method;
+            let result = if let Some(op) = Op::from_name(method) {
+                prefrontal_base::heap_future::heap_future(|| {
+                    core_op(&self.state, route, op, self.envelope.params)
+                })
+                .await
+            } else {
+                // Older end-to-end fixtures still call store operations that
+                // have no management row. The shipped surface does not admit them.
+                let result = prefrontal_base::heap_future::heap_future(|| {
+                    codemode_head_runtime::op(&self.state, route, method, self.envelope.params)
+                })
+                .await;
+                if method.starts_with("work.") {
+                    if let Ok(value) = &result {
+                        prefrontal_core_module::forwarding_provider::tool_display::note_work(value);
+                    }
+                }
+                result
+            };
+            return match result {
                 Ok(result) => result_outcome(result),
                 Err(error) => error_body_outcome(error),
             };

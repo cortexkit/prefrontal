@@ -499,7 +499,21 @@ operations! {
     WorkResolveAlias => work::WORK_RESOLVE_ALIAS,
     WorkShowComposite => work::WORK_SHOW_COMPOSITE,
     WorkUnblock => work::WORK_UNBLOCK,
+    AskGetActiveForTask => tool::ASK_GET_ACTIVE_FOR_TASK,
+    AskPromptCampaign => tool::ASK_PROMPT_CAMPAIGN,
+    GatherCancel => tool::GATHER_CANCEL,
+    GatherWaitStatus => tool::GATHER_WAIT_STATUS,
+    WorkCampaignView => tool::WORK_CAMPAIGN_VIEW,
+    WorkCancelCampaignItem => tool::WORK_CANCEL_CAMPAIGN_ITEM,
+    WorkGet => tool::WORK_GET,
+    WorkRearmSlice => tool::WORK_REARM_SLICE,
+    WorkRenderPrompt => tool::WORK_RENDER_PROMPT,
+    WorkRenderWait => tool::WORK_RENDER_WAIT,
+    WorkSetStatus => tool::WORK_SET_STATUS,
+    WorkStampMerged => tool::WORK_STAMP_MERGED,
 }
+
+mod tool;
 
 impl Op {
     pub(crate) fn from_name(name: &str) -> Option<Self> {

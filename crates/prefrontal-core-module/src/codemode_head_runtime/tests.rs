@@ -2170,7 +2170,7 @@ async fn program_work_run_replay_launches_once() {
         "{replay}"
     );
     assert_eq!(f.state.store.executions(&item).unwrap(), vec![task]);
-    let listed = core_op(&f.state, &f.head, "work.list_scoped", json!({"callerSessionID":"ses_caller","callerDirectory":f.head.route_origin_path,"all":true})).await.unwrap();
+    let listed = core_op(&f.state, &f.head, crate::operations::Op::WorkListScoped, json!({"callerSessionID":"ses_caller","callerDirectory":f.head.route_origin_path,"all":true})).await.unwrap();
     assert_eq!(listed["entries"].as_array().unwrap().len(), 1, "{listed}");
     module.shutdown().await;
 }
@@ -3468,7 +3468,7 @@ async fn program_room_and_work_reads_match_the_plugin_op_path() {
     let value = core_op(
         &f.state,
         &f.head,
-        "work.list_scoped",
+        crate::operations::Op::WorkListScoped,
         json!({"callerSessionID":"ses_caller","callerDirectory":f.head.route_origin_path}),
     )
     .await
@@ -3477,7 +3477,7 @@ async fn program_room_and_work_reads_match_the_plugin_op_path() {
         core_op(
             &f.state,
             &f.head,
-            "work.render_scoped_list",
+            crate::operations::Op::WorkRenderScopedList,
             json!({"value":value,"now_ms":now}),
         )
         .await
@@ -3507,7 +3507,7 @@ async fn program_room_and_work_reads_match_the_plugin_op_path() {
     let value = core_op(
         &f.state,
         &f.head,
-        "work.show_composite",
+        crate::operations::Op::WorkShowComposite,
         json!({"id":item.id,"callerSessionID":"ses_caller","callerDirectory":f.head.route_origin_path}),
     )
     .await
@@ -3516,7 +3516,7 @@ async fn program_room_and_work_reads_match_the_plugin_op_path() {
         core_op(
             &f.state,
             &f.head,
-            "work.render_show",
+            crate::operations::Op::WorkRenderShow,
             json!({"value":value,"now_ms":now}),
         )
         .await
@@ -3652,13 +3652,23 @@ async fn head_operations_keep_the_bound_research_caller() {
         now,
     );
     let params = json!({"requestId": request, "id": format!("wi_{request}"), "callerSession": "other-session"});
-    let status = core_op(&f.state, &f.head, OP_GATHER_WAIT_STATUS, params.clone())
-        .await
-        .unwrap();
+    let status = core_op(
+        &f.state,
+        &f.head,
+        crate::operations::Op::GatherWaitStatus,
+        params.clone(),
+    )
+    .await
+    .unwrap();
     assert_eq!(status["kind"], "forbidden", "{status}");
-    let refused = core_op(&f.state, &f.head, OP_GATHER_CANCEL, params.clone())
-        .await
-        .unwrap_err();
+    let refused = core_op(
+        &f.state,
+        &f.head,
+        crate::operations::Op::GatherCancel,
+        params.clone(),
+    )
+    .await
+    .unwrap_err();
     assert_eq!(refused.code, "forbidden");
     assert_eq!(
         prefrontal_core_module::sidekick_test_fixtures::owned_sidekick_item(

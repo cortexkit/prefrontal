@@ -7,11 +7,18 @@ async fn run_inbox_pass_is_refused_with_diagnostics_disabled() {
     let (handler, _) = bind_identity_tests::initialized_handler_at();
     let state = handler.state().unwrap();
     let op = "manager.run_inbox_pass";
-    assert!(ManagerRuntime::handles(op));
     assert!(served_operations().iter().any(|row| row.name == op));
     // Unit tests run without PREFRONTAL_CORE_DIAGNOSTICS, as a production daemon does.
     assert!(std::env::var("PREFRONTAL_CORE_DIAGNOSTICS").is_err());
-    let error = state.manager.dispatch(op, json!({})).await.unwrap_err();
+    let error = management_request::manager::serve(
+        &state.manager,
+        None,
+        operations::Op::ManagerRunInboxPass,
+        json!({}),
+    )
+    .await
+    .expect("manager operation")
+    .unwrap_err();
     assert!(error.message.contains("diagnostic-only"), "{error:?}");
 }
 

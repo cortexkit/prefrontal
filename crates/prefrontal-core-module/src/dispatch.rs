@@ -3704,22 +3704,6 @@ mod work_graph {
             }
         }
 
-        /// The manager runtime answers `work.show_composite` and `work.list_scoped` for
-        /// the `work` tool, so this router has no arm for them.
-        #[test]
-        fn work_show_and_list_route_to_the_manager_runtime() {
-            let store = fresh_store("work-routed-elsewhere.db");
-            for method in ["work.show_composite", "work.list_scoped"] {
-                assert!(
-                    prefrontal_core_module::manager_runtime::ManagerRuntime::handles(method),
-                    "{method} must be served by the manager runtime"
-                );
-                let refused =
-                    dispatch(method.trim_start_matches("work."), json!({}), &store).unwrap_err();
-                assert_eq!(refused.code, "unknown_method", "{method}");
-            }
-        }
-
         mod campaign_wall_waits_tests;
         mod delivery_snapshot_tests;
 

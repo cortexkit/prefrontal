@@ -3109,11 +3109,7 @@ async fn scoped_execution_aliases_resolve_reported_store_shapes() {
             rt.store.set_status(item, WorkItemStatus::Done).unwrap();
         }
         let resolved = rt
-            .dispatch(
-                "work.resolve_alias",
-                json!({"id": execution, "callerDirectory": root}),
-            )
-            .await
+            .work_resolve_alias_op(json!({"id": execution, "callerDirectory": root}))
             .unwrap();
         assert_eq!(resolved["workItemId"], item, "{execution}: {resolved}");
         assert_eq!(rt.store.get_item(item).unwrap().unwrap().id, item);
@@ -3121,7 +3117,7 @@ async fn scoped_execution_aliases_resolve_reported_store_shapes() {
             rt.store.executions(item).unwrap(),
             vec![execution.to_string()]
         );
-        let invisible = rt.dispatch("work.resolve_alias", json!({"id": execution, "callerDirectory": rt.core_ctx.project_root.join("unrelated")})).await.unwrap_err();
+        let invisible = rt.work_resolve_alias_op(json!({"id": execution, "callerDirectory": rt.core_ctx.project_root.join("unrelated")})).unwrap_err();
         assert_eq!(
             invisible.code, "work_item_not_visible",
             "{execution}: {invisible:?}"
@@ -3166,27 +3162,17 @@ async fn scoped_item_aliases_keep_visibility_and_unknown_execution_refusals() {
         .unwrap();
     rt.store.link_execution(&item.id, "bg_visibility").unwrap();
     let reply = rt
-        .dispatch(
-            "work.resolve_alias",
-            json!({"id": item.id, "callerDirectory": rt.core_ctx.project_root}),
-        )
-        .await
+        .work_resolve_alias_op(json!({"id": item.id, "callerDirectory": rt.core_ctx.project_root}))
         .unwrap();
     assert_eq!(reply["workItemId"], item.id);
     let invisible = rt
-        .dispatch(
-            "work.resolve_alias",
-            json!({"id": item.id, "callerDirectory": "/unrelated"}),
-        )
-        .await
+        .work_resolve_alias_op(json!({"id": item.id, "callerDirectory": "/unrelated"}))
         .unwrap_err();
     assert_eq!(invisible.code, "work_item_not_visible");
     let unknown = rt
-        .dispatch(
-            "work.resolve_alias",
+        .work_resolve_alias_op(
             json!({"id": "bg_missing", "callerDirectory": rt.core_ctx.project_root}),
         )
-        .await
         .unwrap_err();
     assert_eq!(unknown.code, "not_found");
 }
@@ -3247,11 +3233,7 @@ async fn campaign_slice_resolves_from_its_id_execution_and_printed_hint_forms() 
     let printed = format!("wi_{campaign}_0_s12");
     for id in [slice.as_str(), execution, printed.as_str()] {
         let resolved = rt
-            .dispatch(
-                "work.resolve_alias",
-                json!({"id": id, "callerDirectory": rt.core_ctx.project_root}),
-            )
-            .await
+            .work_resolve_alias_op(json!({"id": id, "callerDirectory": rt.core_ctx.project_root}))
             .unwrap_or_else(|error| panic!("{id}: {error:?}"));
         assert_eq!(resolved["workItemId"], slice, "{id}: {resolved}");
         let shown = rt
@@ -3263,24 +3245,18 @@ async fn campaign_slice_resolves_from_its_id_execution_and_printed_hint_forms() 
         assert_eq!(shown["item"]["id"], slice, "{id}");
         // The extra spelling must not widen visibility beyond the campaign's project.
         let foreign = rt
-            .dispatch(
-                "work.resolve_alias",
-                json!({"id": id, "callerDirectory": "/unrelated"}),
-            )
-            .await
+            .work_resolve_alias_op(json!({"id": id, "callerDirectory": "/unrelated"}))
             .unwrap_err();
         assert_eq!(foreign.code, "work_item_not_visible", "{id}: {foreign:?}");
     }
     // The verifier's id differs only by its role suffix and must not be confused with the slice.
     let verifier = rt
-        .dispatch(
-            "work.resolve_alias",
+        .work_resolve_alias_op(
             json!({"id": format!("{printed}v"), "callerDirectory": rt.core_ctx.project_root}),
         )
-        .await
         .unwrap();
     assert_eq!(verifier["workItemId"], format!("{slice}v"));
-    let missing = rt.dispatch("work.resolve_alias", json!({"id": format!("wi_{campaign}_0_s13"), "callerDirectory": rt.core_ctx.project_root})).await.unwrap_err();
+    let missing = rt.work_resolve_alias_op(json!({"id": format!("wi_{campaign}_0_s13"), "callerDirectory": rt.core_ctx.project_root})).unwrap_err();
     assert_eq!(missing.code, "not_found");
 }
 
@@ -3573,10 +3549,13 @@ async fn steer_to_a_never_started_execution_refuses_without_replaying_preflight(
             format!("work({{action: \"run\", id: {:?}}})", item.id)
         );
         for instruction in [true, false] {
-            let reply = rt.dispatch("manager.prompt", json!({
+            let reply = rt
+                .prompt_request_op(json!({
                     "backgroundTaskId":"bg_never_started", "prompt":"continue", "steerOnly":true,
                     "instructionSupplied":instruction, "idempotencyKey":"never-started-steer",
-                })).await.unwrap();
+                }))
+                .await
+                .unwrap();
             assert_eq!(reply["ok"], false, "{reply}");
             assert_eq!(reply["code"], "execution_never_started", "{reply}");
             assert!(reply["error"].as_str().unwrap().contains("never started"));
@@ -3787,14 +3766,12 @@ async fn head_not_held_retained_item_is_visible_for_same_head_retry() {
     input.description = Some("original brief".into());
     input.run_defaults = Some(json!({"iq":50, "allow_paths":paths}));
     let item = rt.store.create_item(&input).unwrap();
-    let resolved = rt.dispatch("work.resolve_alias", json!({"id":item.id, "callerDirectory":rt.core_ctx.project_root, "callerSessionID":"parent"})).await.unwrap();
+    let resolved = rt.work_resolve_alias_op(json!({"id":item.id, "callerDirectory":rt.core_ctx.project_root, "callerSessionID":"parent"})).unwrap();
     assert_eq!(resolved["workItemId"], item.id);
     let foreign = rt
-        .dispatch(
-            "work.resolve_alias",
+        .work_resolve_alias_op(
             json!({"id":item.id, "callerDirectory":sibling.path(), "callerSessionID":"parent"}),
         )
-        .await
         .unwrap_err();
     assert_eq!(foreign.code, "work_item_not_visible");
     let reply = rt.launch(json!({"backgroundTaskId":"bg_refused_retry", "providerId":"prov", "parentSessionId":"parent",
@@ -5069,11 +5046,7 @@ async fn project_cap_five_launches_queue_fifo_and_finish_promotes_next() {
         let reply = rt.launch(json!({"backgroundTaskId":id,"providerId":"prov","parentSessionId":"parent","agent":"mason","directory":repo,"base":"HEAD","model":format!("mock/model-{n}"),"prompt":format!("brief {n}"),"initialPrompt":{"parts":[{"type":"text","text":format!("brief {n}")}]},"launchIdempotencyKey":id,"workItemId":format!("wi_cap_{n}"),"workItemCreate":{"id":format!("wi_cap_{n}"),"type":"task","title":format!("cap {n}")}})).await.unwrap();
         let task = rt.store.get_task(&id).unwrap().unwrap();
         let resolved = rt
-            .dispatch(
-                "work.resolve_alias",
-                json!({"id":id,"callerDirectory":repo}),
-            )
-            .await
+            .work_resolve_alias_op(json!({"id":id,"callerDirectory":repo}))
             .unwrap();
         assert_eq!(
             resolved["workItemId"],
@@ -6506,7 +6479,7 @@ async fn resolve_outcome_after_launch_reply_timeout_returns_the_recorded_task() 
         "workItemId":"wi_receipt_committed", "launchIdempotencyKey":"receipt-timeout-committed",
         "workItemCreate":{"id":"wi_receipt_committed", "type":"task", "title":"Receipt timeout", "description":"Original brief"}
     });
-    let reply = rt.dispatch("manager.launch", params.clone()).await.unwrap();
+    let reply = rt.launch(params.clone()).await.unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(
         reply["state"], "queued",
@@ -6514,7 +6487,7 @@ async fn resolve_outcome_after_launch_reply_timeout_returns_the_recorded_task() 
     );
     hold_launch_reply_past_caller_deadline(reply).await;
 
-    let receipt = rt.dispatch("manager.adopt_operator_launch", json!({
+    let receipt = rt.adopt_operator_launch_op(json!({
             "parentSessionId":"parent", "launchIdempotencyKey":"receipt-timeout-committed", "resolveOutcome":true
         })).await.unwrap();
     assert_eq!(receipt["outcome"], "created");
@@ -6529,7 +6502,7 @@ async fn resolve_outcome_after_launch_reply_timeout_returns_the_recorded_task() 
     retry["backgroundTaskId"] = json!("bg_receipt_duplicate_proposal");
     retry["workItemId"] = json!("wi_receipt_duplicate_proposal");
     retry["workItemCreate"]["id"] = json!("wi_receipt_duplicate_proposal");
-    let adopted = rt.dispatch("manager.launch", retry).await.unwrap();
+    let adopted = rt.launch(retry).await.unwrap();
     assert_eq!(adopted["adopted"], true);
     assert_eq!(adopted["backgroundTaskId"], "bg_receipt_committed");
     assert_eq!(adopted["workItemId"], "wi_receipt_committed");
@@ -6559,12 +6532,12 @@ async fn resolve_outcome_after_launch_reply_timeout_reports_not_created_and_retr
         "workItemId":"wi_receipt_not_committed", "launchIdempotencyKey":"receipt-timeout-not-committed",
         "workItemCreate":{"id":"wi_receipt_not_committed", "type":"task", "title":"Receipt timeout", "description":"Original brief"}
     });
-    let reply = rt.dispatch("manager.launch", params.clone()).await.unwrap();
+    let reply = rt.launch(params.clone()).await.unwrap();
     assert_eq!(reply["ok"], false);
     assert_eq!(reply["code"], SpawnDepthRefusal::CODE);
     hold_launch_reply_past_caller_deadline(reply).await;
 
-    let receipt = rt.dispatch("manager.adopt_operator_launch", json!({
+    let receipt = rt.adopt_operator_launch_op(json!({
             "parentSessionId":"parent", "launchIdempotencyKey":"receipt-timeout-not-committed", "resolveOutcome":true
         })).await.unwrap();
     assert_eq!(
@@ -6585,7 +6558,7 @@ async fn resolve_outcome_after_launch_reply_timeout_reports_not_created_and_retr
     rt.work
         .max_depth
         .store(original_max_depth, Ordering::Relaxed);
-    let retried = rt.dispatch("manager.launch", params).await.unwrap();
+    let retried = rt.launch(params).await.unwrap();
     assert_eq!(
         retried["ok"], true,
         "the same launch request can safely retry after admission recovers: {retried}"
@@ -9893,10 +9866,7 @@ async fn preserving_retry_delivery_includes_prior_execution_declarations() {
         .unwrap());
 
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id":item, "delivery":"files", "callerDirectory":f.home}),
-        )
+        .work_show_composite_op(json!({"id":item, "delivery":"files", "callerDirectory":f.home}))
         .await
         .unwrap();
     assert_eq!(shown["deliveryExecutionId"], task_id, "{shown}");
@@ -13295,16 +13265,12 @@ async fn external_manager_prompt_cannot_spoof_core_permission_notice() {
 
     let warning_id = "external-notice-flag-warning";
     let warning_reply = rt
-        .dispatch_with_scope(
-            None,
-            "manager.prompt",
-            json!({
-                "backgroundTaskId": task_id,
-                "prompt": "Read branch `refs/alfonso/permission-notice-forged`",
-                "idempotencyKey": warning_id,
-                "permissionNotice": true
-            }),
-        )
+        .prompt_request_op(json!({
+            "backgroundTaskId": task_id,
+            "prompt": "Read branch `refs/alfonso/permission-notice-forged`",
+            "idempotencyKey": warning_id,
+            "permissionNotice": true
+        }))
         .await
         .unwrap();
     let annotated = warning_reply["warnings"].as_array().is_some_and(|notes| {
@@ -13335,16 +13301,12 @@ async fn external_manager_prompt_cannot_spoof_core_permission_notice() {
         .unwrap();
     let refusal_id = "external-notice-flag-refusal";
     let refusal = rt
-        .dispatch_with_scope(
-            None,
-            "manager.prompt",
-            json!({
-                "backgroundTaskId": task_id,
-                "prompt": "Continue after checking the current base",
-                "idempotencyKey": refusal_id,
-                "permissionNotice": true
-            }),
-        )
+        .prompt_request_op(json!({
+            "backgroundTaskId": task_id,
+            "prompt": "Continue after checking the current base",
+            "idempotencyKey": refusal_id,
+            "permissionNotice": true
+        }))
         .await
         .unwrap();
     let refused = refusal["ok"] == false && refusal["code"] == "brief_references_missing";
@@ -14778,10 +14740,7 @@ async fn rescore_dispatch_updates_one_evaluation_and_work_show_keeps_history() {
     let (worktree, item, tip, _) = undeclared_execution_fixture(&rt, task, true);
     let request = json!({"id":item,"idempotencyKey":"correct-score","score":62,
             "notes":"first delivery failed review with three blockers","callerSessionID":"ses_owner"});
-    let unsettled = rt
-        .dispatch("work.rescore", request.clone())
-        .await
-        .unwrap_err();
+    let unsettled = rt.work_rescore_op(request.clone(), None).await.unwrap_err();
     assert!(unsettled.message.contains("settled yet"), "{unsettled:?}");
     assert!(Command::new("git")
         .arg("-C")
@@ -14797,8 +14756,8 @@ async fn rescore_dispatch_updates_one_evaluation_and_work_show_keeps_history() {
         .claim(task, "worktree preparation/readiness or removal")
         .unwrap();
     let head = score_report_head(&rt, "head-scorer", "medium");
-    rt.dispatch_with_scope(Some(&head), "work.settle", json!({"id":item,"idempotency_key":"settle-before-rescore","merged_ref":tip,
-            "work_quality":80,"notes":"initial review","callerSessionID":"ses_owner","evaluatorSessionId":"ses_other","scorer_agent_id":"spoof"})).await.unwrap();
+    rt.work_settle_as(json!({"id":item,"idempotency_key":"settle-before-rescore","merged_ref":tip,
+            "work_quality":80,"notes":"initial review","callerSessionID":"ses_owner","evaluatorSessionId":"ses_other","scorer_agent_id":"spoof"}), head.attributes.agent_id.clone()).await.unwrap();
     assert_eq!(
         recorded_scorer(&rt, task),
         (
@@ -14809,20 +14768,20 @@ async fn rescore_dispatch_updates_one_evaluation_and_work_show_keeps_history() {
     let mut foreign = request.clone();
     foreign["callerSessionID"] = json!("ses_other");
     assert_eq!(
-        rt.dispatch("work.rescore", foreign).await.unwrap_err().code,
+        rt.work_rescore_op(foreign, None).await.unwrap_err().code,
         "permission_denied"
     );
     for invalid in [json!(-1), json!(101), json!(62.5), Value::Null] {
         let mut bad = request.clone();
         bad["score"] = invalid;
         assert_eq!(
-            rt.dispatch("work.rescore", bad).await.unwrap_err().code,
+            rt.work_rescore_op(bad, None).await.unwrap_err().code,
             "invalid_request"
         );
     }
     score_report_head(&rt, "head-scorer", "high");
     let correction = rt
-        .dispatch_with_scope(Some(&head), "work.rescore", request.clone())
+        .work_rescore_op(request.clone(), head.attributes.agent_id.clone())
         .await
         .unwrap();
     assert_eq!(correction["oldScore"], 80);
@@ -14830,7 +14789,7 @@ async fn rescore_dispatch_updates_one_evaluation_and_work_show_keeps_history() {
     // A replay after another selection change must not change who scored it.
     score_report_head(&rt, "head-scorer", "low");
     assert_eq!(
-        rt.dispatch_with_scope(Some(&head), "work.rescore", request)
+        rt.work_rescore_op(request, head.attributes.agent_id.clone())
             .await
             .unwrap(),
         correction
@@ -14856,16 +14815,13 @@ async fn rescore_dispatch_updates_one_evaluation_and_work_show_keeps_history() {
         .unwrap();
     assert_eq!(count, 1);
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id":item,"callerDirectory":worktree.repo_root}),
-        )
+        .work_show_composite_op(json!({"id":item,"callerDirectory":worktree.repo_root}))
         .await
         .unwrap();
     assert_eq!(shown["settledDelivery"]["workQuality"], 62);
     assert_eq!(shown["scoreCorrections"], json!([correction]));
     let rendered = rt
-        .dispatch("work.render_show", json!({"value":shown,"now_ms":now_ms()}))
+        .work_render_show_op(json!({"value":shown,"now_ms":now_ms()}))
         .await
         .unwrap();
     let text = rendered["rendered_text"].as_str().unwrap();
@@ -15807,19 +15763,6 @@ fn drain_pass_polls_within_a_bounded_stack() {
 }
 
 #[test]
-fn request_dispatch_polls_within_a_bounded_stack() {
-    // Every manager op request runs beneath the dispatch_with_scope and dispatch
-    // frames. An unknown op returns at once, but entering dispatch still reserves its
-    // whole frame (507 KB with every op future built inline).
-    let rt = runtime();
-    let reply = poll_within_stack_budget(
-        160 * 1024,
-        rt.dispatch_with_scope(None, "manager.no_such_op", json!({})),
-    );
-    assert!(reply.is_err());
-}
-
-#[test]
 fn broca_status_poll_polls_within_a_bounded_stack() {
     // The status sweep's per-session poll and the Broca terminal handler nest beneath
     // the slow sweep and, in the management sweep op, beneath a request. Inline child
@@ -16390,10 +16333,7 @@ async fn show_git_timeout_preserves_item_and_names_omitted_facts() {
         install_show_read_stall(&rt, Phase::Git, std::time::Duration::from_secs(4));
     let started = std::time::Instant::now();
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id": item_id, "callerDirectory": directory}),
-        )
+        .work_show_composite_op(json!({"id": item_id, "callerDirectory": directory}))
         .await
         .unwrap();
     entered.await.expect("git dependency was reached");
@@ -16408,10 +16348,7 @@ async fn show_git_timeout_preserves_item_and_names_omitted_facts() {
         json!(["git facts and worktree activity exceeded 2s"])
     );
     let text = rt
-        .dispatch(
-            "work.render_show",
-            json!({"value": shown, "now_ms": now_ms()}),
-        )
+        .work_render_show_op(json!({"value": shown, "now_ms": now_ms()}))
         .await
         .unwrap();
     assert!(
@@ -16438,8 +16375,7 @@ async fn show_delivery_timeout_preserves_item_and_names_omitted_package() {
     let (entered, release) =
         install_show_read_stall(&rt, Phase::Delivery, std::time::Duration::from_secs(12));
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "full"}),
         )
         .await
@@ -16507,12 +16443,9 @@ fn show_files_fixture(rt: &ManagerRuntime, task_id: &str) -> (TaskWorktree, Stri
 }
 
 async fn render_files_show(rt: &Arc<ManagerRuntime>, shown: Value) -> String {
-    rt.dispatch(
-        "work.render_show",
-        json!({"value": shown, "now_ms": now_ms(), "delivery": "files"}),
-    )
-    .await
-    .unwrap()["rendered_text"]
+    rt.work_render_show_op(json!({"value": shown, "now_ms": now_ms(), "delivery": "files"}))
+        .await
+        .unwrap()["rendered_text"]
         .as_str()
         .unwrap()
         .to_string()
@@ -16540,8 +16473,7 @@ async fn archive_snapshot_show_keeps_frozen_body() {
     let (worktree, item) = internal_docs_delivery_fixture(&rt, "bg_archive_show");
     archive_snapshot_reader_fixture(&rt, &item);
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id":item,"callerDirectory":worktree.repo_root,"delivery":"full"}),
         )
         .await
@@ -16681,7 +16613,7 @@ async fn settle_scripts_copies_frozen_executable_and_warns_only_authored_ignored
         if mode != "summary" {
             request["delivery"] = json!(mode);
         }
-        let shown = rt.dispatch("work.show_composite", request).await.unwrap();
+        let shown = rt.work_show_composite_op(request).await.unwrap();
         let review = shown["deliveryReview"].as_str().unwrap();
         if mode == "summary" {
             assert!(review.contains(r#"internal docs: 3 files · 47 bytes · 1 carried · 2 not carried · 0 blocking. Use delivery="files" or paths=["<dir>/"] to list"#), "{review}");
@@ -16756,7 +16688,7 @@ async fn settle_with_fifty_thousand_ignored_files_returns_bounded_success_and_sh
         if mode != "summary" {
             request["delivery"] = json!(mode);
         }
-        let shown = rt.dispatch("work.show_composite", request).await.unwrap();
+        let shown = rt.work_show_composite_op(request).await.unwrap();
         let encoded = serde_json::to_vec(&shown).unwrap();
         assert!(
             encoded.len() <= crate::delivery_review::TOOL_REPLY_BYTE_LIMIT,
@@ -16888,7 +16820,7 @@ async fn show_internal_docs_summarizes_default_and_renders_frozen_report_for_ful
         if mode != "summary" {
             params["delivery"] = json!(mode);
         }
-        let shown = rt.dispatch("work.show_composite", params).await.unwrap();
+        let shown = rt.work_show_composite_op(params).await.unwrap();
         let review = shown["deliveryReview"].as_str().unwrap();
         if mode == "summary" {
             assert!(
@@ -17072,7 +17004,7 @@ async fn follow_up_delivery_recaptures_internal_docs_for_show_and_settle() {
         if mode != "summary" {
             request["delivery"] = json!(mode);
         }
-        let shown = rt.dispatch("work.show_composite", request).await.unwrap();
+        let shown = rt.work_show_composite_op(request).await.unwrap();
         let review = shown["deliveryReview"].as_str().unwrap();
         if mode == "summary" {
             assert!(
@@ -17268,8 +17200,7 @@ async fn follow_up_delivery_includes_prior_declared_commits_in_show_and_settle()
         }
         for mode in ["full", "files"] {
             let shown = rt
-                .dispatch(
-                    "work.show_composite",
+                .work_show_composite_op(
                     json!({"id":item, "delivery":mode, "callerDirectory":worktree.repo_root}),
                 )
                 .await
@@ -17383,8 +17314,7 @@ async fn settle_internal_docs_rescues_findings_from_oversized_directory_and_show
     let log_row = format!("{log} · 16777216 bytes · not stored with the delivery (file over 1 MiB); settle copies it from the worktree while the worktree exists");
     for mode in ["files", "full"] {
         let shown = rt
-            .dispatch(
-                "work.show_composite",
+            .work_show_composite_op(
                 json!({"id":item, "callerDirectory":worktree.repo_root, "delivery":mode}),
             )
             .await
@@ -18284,8 +18214,7 @@ async fn settle_internal_docs_skips_symlinks_and_special_files() {
     }
 
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item, "callerDirectory": worktree.repo_root, "delivery": "files"}),
         )
         .await
@@ -18529,11 +18458,7 @@ async fn settle_and_disposal_fast_forward_internal_docs_from_launch_hashes() {
             "{mode}: {reply}"
         );
         let rendered = rt
-            .dispatch(
-                "work.render_value",
-                json!({"value":reply, "label":"settled"}),
-            )
-            .await
+            .work_render_value_op(json!({"value":reply, "label":"settled"}))
             .unwrap();
         assert!(
             rendered["rendered_text"]
@@ -18589,11 +18514,7 @@ async fn settle_internal_docs_keeps_both_and_work_show_names_the_suffixed_file()
             "{settled}"
         );
         let rendered = rt
-            .dispatch(
-                "work.render_value",
-                json!({"value":settled.clone(), "label":"settled"}),
-            )
-            .await
+            .work_render_value_op(json!({"value":settled.clone(), "label":"settled"}))
             .unwrap();
         assert!(
             rendered["rendered_text"]
@@ -18612,8 +18533,7 @@ async fn settle_internal_docs_keeps_both_and_work_show_names_the_suffixed_file()
             b"new report"
         );
         let shown = rt
-            .dispatch(
-                "work.show_composite",
+            .work_show_composite_op(
                 json!({"id": item, "callerDirectory": worktree.repo_root, "delivery": "files"}),
             )
             .await
@@ -18647,7 +18567,7 @@ async fn show_files_during_reclaim_is_busy_then_checks_the_surviving_root() {
     std::fs::remove_file(&link).unwrap();
     assert!(checkout.is_dir());
     let busy = rt
-        .dispatch("work.show_composite", request.clone())
+        .work_show_composite_op(request.clone())
         .await
         .unwrap_err();
     assert_eq!(busy.code, "worktree_busy", "{busy:?}");
@@ -18657,10 +18577,7 @@ async fn show_files_during_reclaim_is_busy_then_checks_the_surviving_root() {
     assert!(removed.removed, "{removed:?}");
     assert!(!checkout.exists());
     drop(reclaim);
-    let shown = rt
-        .dispatch("work.show_composite", request.clone())
-        .await
-        .unwrap();
+    let shown = rt.work_show_composite_op(request.clone()).await.unwrap();
     assert!(shown["deliveryReview"].is_string(), "{shown}");
 
     // After the worker checkout is removed, show must still reject a changed root token.
@@ -18672,10 +18589,7 @@ async fn show_files_during_reclaim_is_busy_then_checks_the_surviving_root() {
         "0"
     };
     std::fs::write(token, replacement.repeat(64)).unwrap();
-    let refused = rt
-        .dispatch("work.show_composite", request)
-        .await
-        .unwrap_err();
+    let refused = rt.work_show_composite_op(request).await.unwrap_err();
     assert_eq!(refused.code, "root_replaced", "{refused:?}");
 }
 
@@ -18692,7 +18606,7 @@ async fn show_files_holds_the_reclaim_slot_until_a_detached_inventory_read_finis
     );
     let request = json!({"id": item, "callerDirectory": worktree.repo_root, "delivery": "files"});
     let reader = Arc::clone(&rt);
-    let show = tokio::spawn(async move { reader.dispatch("work.show_composite", request).await });
+    let show = tokio::spawn(async move { reader.work_show_composite_op(request).await });
     entered.await.expect("worktree inventory was reached");
     assert!(
         rt.checkouts
@@ -18797,7 +18711,7 @@ async fn show_historical_delivery_fences_the_captured_checkout_owner() {
     rt.work_settle_op(json!({"id": item, "idempotency_key": "captured-owner", "git_effect_policy": "accept_unintegrated", "notes": "keep delivery", "work_quality": 90})).await.unwrap();
     let request = json!({"id": earlier, "callerDirectory": root, "delivery": "files"});
     let busy = rt
-        .dispatch("work.show_composite", request.clone())
+        .work_show_composite_op(request.clone())
         .await
         .unwrap_err();
     assert_eq!(busy.code, "worktree_busy", "{busy:?}");
@@ -18820,7 +18734,7 @@ async fn show_historical_delivery_fences_the_captured_checkout_owner() {
     };
     update(earlier, &serde_json::to_string(&captured).unwrap());
     let duplicate = rt
-        .dispatch("work.show_composite", request.clone())
+        .work_show_composite_op(request.clone())
         .await
         .unwrap_err();
     assert_eq!(
@@ -18832,7 +18746,7 @@ async fn show_historical_delivery_fences_the_captured_checkout_owner() {
     reassigned.branch.push_str("-other-run");
     update(owner, &serde_json::to_string(&reassigned).unwrap());
     let unmatched = rt
-        .dispatch("work.show_composite", request.clone())
+        .work_show_composite_op(request.clone())
         .await
         .unwrap_err();
     assert_eq!(
@@ -18856,7 +18770,7 @@ async fn show_historical_delivery_fences_the_captured_checkout_owner() {
         );
         let mut request = request.clone();
         request["delivery"] = json!(mode);
-        let shown = rt.dispatch("work.show_composite", request).await.unwrap();
+        let shown = rt.work_show_composite_op(request).await.unwrap();
         assert!(path.exists());
         assert_eq!(shown["deliveryExecutionId"], earlier, "{shown}");
         let review = shown["deliveryReview"].as_str().unwrap();
@@ -18894,7 +18808,7 @@ async fn settle_internal_docs_missing_oversized_file_refuses_until_left_out() {
             if mode != "summary" {
                 params["delivery"] = json!(mode);
             }
-            let shown = rt.dispatch("work.show_composite", params).await.unwrap();
+            let shown = rt.work_show_composite_op(params).await.unwrap();
             let review = shown["deliveryReview"].as_str().unwrap();
             if mode == "summary" {
                 assert!(review.contains("internal docs: 2 files · 1.0 MB · 1 carried · 1 copied from the worktree at settle · 0 not carried · 0 blocking."), "{review}");
@@ -19028,11 +18942,7 @@ async fn settle_scratch_build_rollup_carries_doc_without_reclaim_hold() {
     let task = rt.store.get_task(task_id).unwrap().unwrap();
     assert!(crate::internal_docs::reclaim_hold(task.worktree_json.as_deref()).is_none());
     let rendered = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value": settled, "label": "settled"}),
-        )
-        .await
+        .work_render_value_op(json!({"value": settled, "label": "settled"}))
         .unwrap();
     assert_scratch_build_reply(rendered["rendered_text"].as_str().unwrap());
     assert_eq!(
@@ -19061,8 +18971,7 @@ async fn discard_and_reject_scratch_build_rollup_carries_doc() {
         assert_eq!(reply["internalDocsRollup"]["carriedCount"], 1);
         assert_scratch_build_reply(reply["notes"].as_str().unwrap());
         let rendered = rt
-            .dispatch("work.render_value", json!({"value": reply, "label": label}))
-            .await
+            .work_render_value_op(json!({"value": reply, "label": label}))
             .unwrap();
         assert_scratch_build_reply(rendered["rendered_text"].as_str().unwrap());
         assert_eq!(
@@ -19110,11 +19019,7 @@ async fn settle_scratch_build_with_real_uncarried_doc_releases_doc_and_rolls_up(
     );
     assert_scratch_build_reply(notes);
     let rendered = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value": settled, "label": "settled"}),
-        )
-        .await
+        .work_render_value_op(json!({"value": settled, "label": "settled"}))
         .unwrap();
     assert!(rendered["rendered_text"].as_str().unwrap().contains(path));
     let task = rt.store.get_task(task_id).unwrap().unwrap();
@@ -19162,11 +19067,7 @@ async fn settle_carries_oversized_file_before_reclaiming_the_worktree() {
         assert!(notes.contains(expected), "{notes}");
     }
     let mutation_reply = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value": settled, "label": "settled"}),
-        )
-        .await
+        .work_render_value_op(json!({"value": settled, "label": "settled"}))
         .unwrap();
     for expected in [path, "carried from the worktree"] {
         assert!(
@@ -19179,18 +19080,14 @@ async fn settle_carries_oversized_file_before_reclaiming_the_worktree() {
     assert_eq!(retry["notes"], settled["notes"]);
     assert_ne!(retry["worktreeReclaim"]["outcome"], "held", "{retry}");
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item, "callerDirectory": worktree.repo_root, "files": [path]}),
         )
         .await
         .unwrap();
     assert_ne!(shown["worktreeReclaim"]["outcome"], "held", "{shown}");
     let shown = rt
-        .dispatch(
-            "work.render_show",
-            json!({"value": shown, "now_ms": now_ms()}),
-        )
+        .work_render_show_op(json!({"value": shown, "now_ms": now_ms()}))
         .await
         .unwrap();
     assert!(
@@ -19356,8 +19253,7 @@ async fn settle_internal_docs_legacy_cap_refusal_can_be_left_out() {
             policy_digest: "legacy-doc-capture".into(), built_at_ms: now_ms(),
         }).unwrap();
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item, "callerDirectory": worktree.repo_root, "delivery": "files"}),
         )
         .await
@@ -19424,11 +19320,7 @@ async fn discard_and_reject_carry_internal_docs_before_reclaim() {
         assert_eq!(reply["worktreeRemovalScheduled"], true, "{reply}");
         assert_eq!(reply["internalDocsRollup"]["carriedCount"], 2, "{reply}");
         let rendered = rt
-            .dispatch(
-                "work.render_value",
-                json!({"value": reply, "label": outcome}),
-            )
-            .await
+            .work_render_value_op(json!({"value": reply, "label": outcome}))
             .unwrap();
         let rendered = rendered["rendered_text"].as_str().unwrap();
         assert!(
@@ -19468,11 +19360,7 @@ async fn discard_cancelled_missing_checkout_has_no_internal_docs_warning() {
         .unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
     let rendered = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value": reply, "label": "discard"}),
-        )
-        .await
+        .work_render_value_op(json!({"value": reply, "label": "discard"}))
         .unwrap();
     let text = rendered["rendered_text"].as_str().unwrap();
     assert!(
@@ -19502,11 +19390,7 @@ async fn discard_internal_docs_existing_checkout_capture_failure_reported_once()
         json!({"ok": true, "notes": docs.settlement_notes(None), "internalDocsRollup": docs.settlement_display_rollup(task_id)}),
     );
     let rendered = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value": reply, "label": "discard"}),
-        )
-        .await
+        .work_render_value_op(json!({"value": reply, "label": "discard"}))
         .unwrap();
     let text = rendered["rendered_text"].as_str().unwrap();
     assert_eq!(
@@ -19873,8 +19757,7 @@ async fn show_broken_git_link_keeps_file_inventory_without_checkout_git_facts() 
     break_checkout_git_link(&worktree);
     for delivery in ["files", "full"] {
         let shown = rt
-            .dispatch(
-                "work.show_composite",
+            .work_show_composite_op(
                 json!({"id": item, "callerDirectory": worktree.repo_root, "delivery": delivery}),
             )
             .await
@@ -20043,11 +19926,7 @@ async fn assert_disposal_skips_invalid_capture(outcome: &str) {
         "{reply}"
     );
     let rendered = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value": reply, "label": outcome}),
-        )
-        .await
+        .work_render_value_op(json!({"value": reply, "label": outcome}))
         .unwrap();
     assert!(
         rendered["rendered_text"]
@@ -20329,12 +20208,9 @@ async fn assert_show_held_delivery(committed: bool) {
         &["files"][..]
     } {
         let shown = rt
-            .dispatch(
-                "work.show_composite",
-                json!({
-                    "id": item.id, "callerDirectory": worktree.repo_root, "delivery": mode,
-                }),
-            )
+            .work_show_composite_op(json!({
+                "id": item.id, "callerDirectory": worktree.repo_root, "delivery": mode,
+            }))
             .await
             .unwrap();
         assert!(
@@ -20346,12 +20222,9 @@ async fn assert_show_held_delivery(committed: bool) {
             "{shown}"
         );
         let rendered = rt
-            .dispatch(
-                "work.render_show",
-                json!({
-                    "value": shown, "now_ms": now_ms(), "delivery": mode, "transcript": 0,
-                }),
-            )
+            .work_render_show_op(json!({
+                "value": shown, "now_ms": now_ms(), "delivery": mode, "transcript": 0,
+            }))
             .await
             .unwrap();
         let text = rendered["rendered_text"].as_str().unwrap();
@@ -20403,8 +20276,7 @@ async fn show_files_slow_git_facts_keeps_full_inventory_and_checkout_coordinates
     let (entered, release) =
         install_show_read_stall(&rt, Phase::Git, std::time::Duration::from_secs(4));
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "files"}),
         )
         .await
@@ -20439,8 +20311,7 @@ async fn show_files_inventory_timeout_keeps_coordinates_completed_paths_and_exac
         std::time::Duration::from_secs(4),
     );
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "files"}),
         )
         .await
@@ -20496,8 +20367,7 @@ async fn show_files_worktree_inventory_timeout_keeps_committed_paths_and_status_
         std::time::Duration::from_secs(4),
     );
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "files"}),
         )
         .await
@@ -20546,8 +20416,7 @@ async fn show_files_zero_commit_delivery_lists_all_twenty_two_uncommitted_paths(
         .parent_directory
         .unwrap();
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "files"}),
         )
         .await
@@ -20611,8 +20480,7 @@ async fn show_files_phase_timings_with_twenty_two_dirty_paths_under_process_loca
     // Full mode also measures the optional patch package while retaining the
     // same independent inventory used by files mode and timeout fallbacks.
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "full"}),
         )
         .await
@@ -20639,10 +20507,7 @@ async fn show_transcript_timeout_renders_partial_header_and_unavailable_reason()
         install_show_read_stall(&rt, Phase::Transcript, std::time::Duration::from_secs(4));
     let shown = json!({"item": {"id": "wi_slow_transcript", "title": "slow transcript", "status": "open"}, "executions": [{"backgroundTaskId": "bg_slow", "sessionId": "ses_slow", "state": "completed"}]});
     let text = rt
-        .dispatch(
-            "work.render_show",
-            json!({"value": shown, "transcript": 8, "now_ms": now_ms()}),
-        )
+        .work_render_show_op(json!({"value": shown, "transcript": 8, "now_ms": now_ms()}))
         .await
         .unwrap();
     entered.await.expect("transcript dependency was reached");
@@ -20700,8 +20565,7 @@ async fn consecutive_shows_reuse_one_read_only_store() {
     let rt = runtime();
     for _ in 0..3 {
         let _ = rt
-            .dispatch(
-                "work.show_composite",
+            .work_show_composite_op(
                 json!({"id": "wi_unread", "callerDirectory": rt.core_ctx.project_root}),
             )
             .await;
@@ -20722,8 +20586,7 @@ async fn show_store_timeout_does_not_fabricate_item_or_actions() {
     let (entered, release) =
         install_show_read_stall(&rt, Phase::Store, std::time::Duration::from_secs(15));
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": "wi_unread", "callerDirectory": rt.core_ctx.project_root}),
         )
         .await
@@ -20815,10 +20678,7 @@ async fn show_composite_reports_per_execution_facts_and_resolves_a_raw_execution
     .unwrap();
 
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id": task_id, "callerDirectory": directory}),
-        )
+        .work_show_composite_op(json!({"id": task_id, "callerDirectory": directory}))
         .await
         .unwrap();
     assert_eq!(
@@ -20855,10 +20715,7 @@ async fn show_composite_reports_per_execution_facts_and_resolves_a_raw_execution
     assert_eq!(shown["waiting_on_you"]["blockingRow"], "ask_show_facts");
 
     let missing = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id": "bg_show_unowned", "callerDirectory": directory}),
-        )
+        .work_show_composite_op(json!({"id": "bg_show_unowned", "callerDirectory": directory}))
         .await
         .unwrap_err();
     assert_eq!(missing.code, "not_found");
@@ -20870,8 +20727,7 @@ async fn show_composite_reports_per_execution_facts_and_resolves_a_raw_execution
 
     // With a delivery requested the composite is still whole; the package rides beside it.
     let reviewed = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "full"}),
         )
         .await
@@ -20911,15 +20767,12 @@ async fn show_pending_ask_preserves_stored_context_for_item_and_execution() {
     AskStore::record(rt.store.as_ref(), &input).unwrap();
     for id in [item_id.as_str(), task_id] {
         let shown = rt
-            .dispatch(
-                "work.show_composite",
-                json!({"id":id,"callerDirectory":directory}),
-            )
+            .work_show_composite_op(json!({"id":id,"callerDirectory":directory}))
             .await
             .unwrap();
         assert_eq!(shown["executions"][0]["pendingAsk"]["context"], context);
         let rendered = rt
-            .dispatch("work.render_show", json!({"value":shown,"now_ms":5_000}))
+            .work_render_show_op(json!({"value":shown,"now_ms":5_000}))
             .await
             .unwrap();
         let text = rendered["rendered_text"].as_str().unwrap();
@@ -22152,8 +22005,7 @@ async fn work_show_uses_store_reclaim_timestamp_for_missing_checkout() {
     );
 
     let shown = rt
-        .dispatch(
-            "work.show_composite",
+        .work_show_composite_op(
             json!({"id": item_id, "callerDirectory": directory, "delivery": "full"}),
         )
         .await
@@ -29816,11 +29668,7 @@ async fn campaign_slice_settles_by_its_wi_id_and_its_printed_hint_form() {
     let mut resolved = Vec::new();
     for id in [printed, slice.clone()] {
         let reply = rt
-            .dispatch(
-                "work.resolve_alias",
-                json!({"id": id, "callerDirectory": root}),
-            )
-            .await
+            .work_resolve_alias_op(json!({"id": id, "callerDirectory": root}))
             .unwrap_or_else(|error| panic!("{id}: {error:?}"));
         resolved.push(reply["workItemId"].as_str().unwrap().to_string());
     }
@@ -29955,7 +29803,7 @@ async fn a_switched_head_restamps_its_finished_campaign() {
             "{caller}"
         );
         assert_eq!(
-            rt.dispatch("work.rescore", rescore(caller))
+            rt.work_rescore_op(rescore(caller), None)
                 .await
                 .unwrap_err()
                 .code,
@@ -29964,7 +29812,7 @@ async fn a_switched_head_restamps_its_finished_campaign() {
         );
     }
     assert_eq!(
-        rt.dispatch("work.rescore", rescore(NEW_SESSION))
+        rt.work_rescore_op(rescore(NEW_SESSION), None)
             .await
             .unwrap()["newScore"],
         62
@@ -30031,7 +29879,7 @@ async fn a_switched_head_corrects_standalone_work_it_owns() {
             "{caller}"
         );
         assert_eq!(
-            rt.dispatch("work.rescore", rescore(caller))
+            rt.work_rescore_op(rescore(caller), None)
                 .await
                 .unwrap_err()
                 .code,
@@ -30040,7 +29888,7 @@ async fn a_switched_head_corrects_standalone_work_it_owns() {
         );
     }
     assert_eq!(
-        rt.dispatch("work.rescore", rescore(NEW_SESSION))
+        rt.work_rescore_op(rescore(NEW_SESSION), None)
             .await
             .unwrap()["newScore"],
         62
@@ -30764,11 +30612,7 @@ async fn settle_renders_twenty_five_later_edits_once() {
         .unwrap();
     assert_eq!(settled["mergedWithChanges"], json!(paths));
     let rendered = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value":settled,"label":"settled"}),
-        )
-        .await
+        .work_render_value_op(json!({"value":settled,"label":"settled"}))
         .unwrap();
     let text = rendered["rendered_text"].as_str().unwrap();
     for (i, path) in paths.iter().enumerate() {
@@ -30784,11 +30628,8 @@ async fn settle_renders_twenty_five_later_edits_once() {
     );
     assert!(text.contains(&format!("work show id={item}")), "{text}");
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id":item,"delivery":"files",
-            "callerDirectory":worktree.repo_root}),
-        )
+        .work_show_composite_op(json!({"id":item,"delivery":"files",
+    "callerDirectory":worktree.repo_root}))
         .await
         .unwrap();
     let review = shown["deliveryReview"].as_str().unwrap();
@@ -30822,11 +30663,7 @@ async fn settle_accepts_an_unchanged_integration_rename() {
         assert!(record.left_out.is_empty());
         assert!(record.merged_with_changes.is_empty());
         let rendered = rt
-            .dispatch(
-                "work.render_value",
-                json!({"value":settled,"label":"settled"}),
-            )
-            .await
+            .work_render_value_op(json!({"value":settled,"label":"settled"}))
             .unwrap();
         let text = rendered["rendered_text"].as_str().unwrap();
         assert_eq!(
@@ -31412,11 +31249,7 @@ async fn restamp_accepts_a_large_comparison_by_id_and_its_receipt_says_so_first(
     assert_eq!(record.left_out, omitted);
 
     let rendered = rt
-        .dispatch(
-            "work.render_value",
-            json!({"value": corrected, "label": "restamped"}),
-        )
-        .await
+        .work_render_value_op(json!({"value": corrected, "label": "restamped"}))
         .unwrap();
     let text = rendered["rendered_text"].as_str().unwrap();
     assert!(text.starts_with("work restamp succeeded.\n"), "{text}");
@@ -31697,10 +31530,7 @@ async fn work_restamp_unintegrated_to_merged_preserves_receipt_and_round_trip_hi
             tip
         );
         let shown = rt
-            .dispatch(
-                "work.show_composite",
-                json!({"id":item,"callerDirectory":worktree.repo_root}),
-            )
+            .work_show_composite_op(json!({"id":item,"callerDirectory":worktree.repo_root}))
             .await
             .unwrap();
         assert_eq!(
@@ -31712,7 +31542,7 @@ async fn work_restamp_unintegrated_to_merged_preserves_receipt_and_round_trip_hi
             ])
         );
         let rendered = rt
-            .dispatch("work.render_show", json!({"value":shown,"now_ms":now_ms()}))
+            .work_render_show_op(json!({"value":shown,"now_ms":now_ms()}))
             .await
             .unwrap();
         let text = rendered["rendered_text"].as_str().unwrap();
@@ -31871,16 +31701,13 @@ async fn work_restamp_unintegrated_clears_diagnostics_preserves_receipt_score_an
         corrected["correction"]
     );
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id":item,"callerDirectory":worktree.repo_root}),
-        )
+        .work_show_composite_op(json!({"id":item,"callerDirectory":worktree.repo_root}))
         .await
         .unwrap();
     assert_eq!(shown["settledDelivery"]["workQuality"], 81);
     assert_eq!(shown["stampCorrections"][0], corrected["correction"]);
     let rendered = rt
-        .dispatch("work.render_show", json!({"value":shown,"now_ms":now}))
+        .work_render_show_op(json!({"value":shown,"now_ms":now}))
         .await
         .unwrap();
     let text = rendered["rendered_text"].as_str().unwrap();
@@ -31990,10 +31817,7 @@ async fn work_restamp_partial_squash_preserves_score_receipt_and_checks_every_un
         tip
     );
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id":item,"callerDirectory":worktree.repo_root}),
-        )
+        .work_show_composite_op(json!({"id":item,"callerDirectory":worktree.repo_root}))
         .await
         .unwrap();
     assert_eq!(shown["stampCorrections"][0], corrected["correction"]);
@@ -32163,10 +31987,7 @@ async fn work_restamp_left_out_directory_records_omissions_and_refuses_contained
         .message
         .contains("idempotency key belongs to another restamp"));
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id":item,"callerDirectory":worktree.repo_root}),
-        )
+        .work_show_composite_op(json!({"id":item,"callerDirectory":worktree.repo_root}))
         .await
         .unwrap();
     assert_eq!(shown["stampCorrections"][0], corrected["correction"]);
@@ -35183,12 +35004,9 @@ async fn work_show_without_integration_branch_renders_diff_from_recorded_dispatc
         )
         .unwrap();
     let shown = runtime
-        .dispatch(
-            "work.show_composite",
-            json!({
-                "id": item_id, "callerDirectory": runtime.core_ctx.project_root, "delivery": "full"
-            }),
-        )
+        .work_show_composite_op(json!({
+            "id": item_id, "callerDirectory": runtime.core_ctx.project_root, "delivery": "full"
+        }))
         .await
         .unwrap();
     let review = shown["deliveryReview"].as_str().unwrap();
@@ -35687,9 +35505,7 @@ async fn rejected_finished_worker_records_rejection_score_once() {
         .start(&[crate::activity_ledger::CAPABILITY.into()], sender.clone());
     let head = score_report_head(&rt, "head-rejector", "medium");
     let result = rt
-        .dispatch_with_scope(
-            Some(&head),
-            "manager.discard",
+        .discard_as(
             json!({
                 "backgroundTaskId":"bg_rejected_activity",
                 "outcome":"rejected",
@@ -35697,6 +35513,7 @@ async fn rejected_finished_worker_records_rejection_score_once() {
                 "notes":"reviewed and rejected",
                 "evaluatorSessionId":"ses_reviewer",
             }),
+            head.attributes.agent_id.clone(),
         )
         .await
         .unwrap();
@@ -50169,11 +49986,7 @@ async fn a_worker_question_takes_its_answer_by_its_own_id_and_is_read_by_an_id_t
     );
     let suggested = named("work(action=\"show\", id=\"");
     let resolved = rt
-        .dispatch(
-            "work.resolve_alias",
-            json!({"id":suggested,"callerDirectory":"/repo/parent-route"}),
-        )
-        .await
+        .work_resolve_alias_op(json!({"id":suggested,"callerDirectory":"/repo/parent-route"}))
         .unwrap();
     assert_eq!(
         resolved["workItemId"], item.id,
@@ -52473,10 +52286,7 @@ async fn work_show_reads_and_renders_the_latest_broca_model_step() {
     );
 
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id": item, "callerDirectory": rt.core_ctx.project_root}),
-        )
+        .work_show_composite_op(json!({"id": item, "callerDirectory": rt.core_ctx.project_root}))
         .await
         .unwrap();
     assert_eq!(
@@ -52544,10 +52354,7 @@ async fn broca_service_tier_real_refusal_retries_standard_and_work_show_reports_
     assert_eq!(state.service_tier_chosen.as_deref(), Some("standard"));
     script_broca_status(&rt, json!({"run_id":"tier-run","state":"active"}));
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id":item,"callerDirectory":rt.core_ctx.project_root}),
-        )
+        .work_show_composite_op(json!({"id":item,"callerDirectory":rt.core_ctx.project_root}))
         .await
         .unwrap();
     assert_eq!(
@@ -52593,8 +52400,7 @@ async fn work_show_reports_latest_ended_run_and_preserves_age_across_reads() {
         script_broca_status(&rt, json!({"run_id":run_id, "state":state}));
         for _ in 0..2 {
             let shown = rt
-                .dispatch(
-                    "work.show_composite",
+                .work_show_composite_op(
                     json!({"id":item,"callerDirectory":rt.core_ctx.project_root}),
                 )
                 .await
@@ -52625,10 +52431,7 @@ async fn work_show_reports_latest_ended_run_and_preserves_age_across_reads() {
         }
         script_broca_status(&rt, json!({"run_id":run_id,"state":"active"}));
         let shown = rt
-            .dispatch(
-                "work.show_composite",
-                json!({"id":item,"callerDirectory":rt.core_ctx.project_root}),
-            )
+            .work_show_composite_op(json!({"id":item,"callerDirectory":rt.core_ctx.project_root}))
             .await
             .unwrap();
         assert!(shown["executions"][0].get("brocaRunEnded").is_none());
@@ -52681,10 +52484,7 @@ async fn work_show_permission_wait_follows_the_run_not_the_open_card() {
             json!({"run_id":run_id,"state":if active { "active" } else { "completed" }}),
         );
         let shown = rt
-            .dispatch(
-                "work.show_composite",
-                json!({"id":item,"callerDirectory":rt.core_ctx.project_root}),
-            )
+            .work_show_composite_op(json!({"id":item,"callerDirectory":rt.core_ctx.project_root}))
             .await
             .unwrap();
         if active {
@@ -52737,10 +52537,7 @@ async fn work_show_active_broca_without_a_step_never_says_idle_since() {
     script_broca_status(&rt, json!({"run_id":run_id,"state":"active"}));
 
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id": item, "callerDirectory": rt.core_ctx.project_root}),
-        )
+        .work_show_composite_op(json!({"id": item, "callerDirectory": rt.core_ctx.project_root}))
         .await
         .unwrap();
     assert_eq!(
@@ -52786,10 +52583,7 @@ async fn work_show_status_timeout_keeps_the_header_available() {
         .store(1_100, std::sync::atomic::Ordering::SeqCst);
 
     let shown = rt
-        .dispatch(
-            "work.show_composite",
-            json!({"id": item, "callerDirectory": rt.core_ctx.project_root}),
-        )
+        .work_show_composite_op(json!({"id": item, "callerDirectory": rt.core_ctx.project_root}))
         .await
         .unwrap();
     assert_eq!(shown["item"]["title"], "header survives status timeout");
@@ -52854,12 +52648,9 @@ async fn work_show_does_not_read_status_for_a_finished_broca_task() {
         json!({"run_id":run_id,"state":"active","step":{"step_id":9}}),
     );
 
-    rt.dispatch(
-        "work.show_composite",
-        json!({"id": item, "callerDirectory": rt.core_ctx.project_root}),
-    )
-    .await
-    .unwrap();
+    rt.work_show_composite_op(json!({"id": item, "callerDirectory": rt.core_ctx.project_root}))
+        .await
+        .unwrap();
     assert_eq!(
         rt.work
             .llm_runner_work_show_status_reads
@@ -68969,7 +68760,7 @@ async fn reclone_at_same_path_refuses_old_execution_git_effects() {
                 if effect == "failed show git facts" {
                     rusqlite::Connection::open(&runtime.core_ctx.sqlite_path).unwrap().execute("UPDATE manager_task SET task_state='error',status_snapshot='error' WHERE background_task_id='bg_second_root_binding'", []).unwrap();
                 }
-                let shown = runtime.dispatch("work.show_composite", json!({"id": item, "callerDirectory": runtime.core_ctx.project_root})).await.unwrap();
+                let shown = runtime.work_show_composite_op(json!({"id": item, "callerDirectory": runtime.core_ctx.project_root})).await.unwrap();
                 let execution = &shown["executions"][0];
                 assert!(execution.get("lastCommit").is_none() && execution.get("worktreeActivity").is_none() && execution.get("branchCommits").is_none(), "unverified git facts must be omitted: {shown}");
                 let reason = execution["gitFactsUnavailable"].as_str().expect("named per-task omission").to_string();

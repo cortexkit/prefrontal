@@ -11362,10 +11362,7 @@ async fn idle_mason_paused_or_own_open_ask_does_not_notify() {
         .unwrap());
     paused.recover_idle_masons(3_000_000, None).await;
     assert!(idle_mason_notices(&paused).is_empty());
-    let findings = paused
-        .dispatch("diagnostics.findings", json!({}))
-        .await
-        .unwrap();
+    let findings = paused.diagnostics_findings_op(json!({})).await.unwrap();
     assert!(!findings.to_string().contains("idle_masons"), "{findings}");
     let (asking, _) = idle_mason_fixture();
     record_worker_parent_wait_ask(
@@ -19187,10 +19184,7 @@ async fn held_worker_ask_protects_liveness_until_ack_not_just_answer() {
             Some("running")
         );
     }
-    let findings = rt
-        .dispatch("diagnostics.findings", json!({}))
-        .await
-        .unwrap();
+    let findings = rt.diagnostics_findings_op(json!({})).await.unwrap();
     assert!(
         !findings["findings"]
             .as_array()
@@ -19229,10 +19223,7 @@ async fn held_worker_ask_protects_liveness_until_ack_not_just_answer() {
             vec![unconditional_sweep_message("Done.", 3_000, true)],
         );
     rt.recover_idle_masons(now, None).await;
-    let findings = rt
-        .dispatch("diagnostics.findings", json!({}))
-        .await
-        .unwrap();
+    let findings = rt.diagnostics_findings_op(json!({})).await.unwrap();
     assert!(
         findings["findings"]
             .as_array()

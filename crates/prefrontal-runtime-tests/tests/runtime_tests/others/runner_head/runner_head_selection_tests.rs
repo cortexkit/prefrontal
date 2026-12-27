@@ -298,9 +298,6 @@ fn selection_fixture() -> (
 async fn head_selection_set_model_stores_refreshes_immediately_once_and_reads_back() {
     let (runtime, backend, params, _dir) = selection_fixture();
     let id = params["agent_id"].as_str().unwrap();
-    assert!(crate::manager_runtime::ManagerRuntime::handles(
-        OP_SET_MODEL
-    ));
     let result = runtime
         .runner_head_set_model_using(params.clone(), true, &backend)
         .await
@@ -1093,7 +1090,6 @@ mod vectors {
             Ok(json!({"accepted_generation":2,"pending":{"generation":2,"policy":"immediately"},"run_in_progress":false,"applies_from_next_run":true})),
         ]);
         let params = json!({"agent_id":HEAD});
-        assert!(crate::manager_runtime::ManagerRuntime::handles(OP_FLUSH));
         let reply = runtime.runner_head_flush_using(params.clone(), true, &backend).await.unwrap();
         assert_eq!(reply, json!({"agent_id":HEAD,"generation":2,"applied_generation":0,"outcome":"accepted","run_in_progress":false,"applies_from_next_run":true}));
         let calls = backend.base.calls.lock().unwrap();
@@ -1236,7 +1232,6 @@ mod vectors {
         assert_eq!(runtime.runner_head_pending_changes(params, false).await.unwrap_err().code, "operator_required");
         assert_eq!(runtime.runner_head_pending_changes(json!({"agent_id":PLUGIN_HEAD}), true).await.unwrap_err().code, "runner_head_not_runner_head");
         assert!(backend.base.calls.lock().unwrap().is_empty());
-        assert!(crate::manager_runtime::ManagerRuntime::handles(OP_PENDING_CHANGES));
         flush_batch::capture_batch_vectors(&mut vectors).await;
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/runner-head-flush-v1");
         let destination = std::env::var_os("UPDATE_RUNNER_HEAD_FLUSH_VECTORS");

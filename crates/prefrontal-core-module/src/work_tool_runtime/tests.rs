@@ -1682,7 +1682,7 @@ mod sidekick_ids {
         let error = core_op(
             &state,
             &route,
-            "work.resolve_alias",
+            crate::operations::Op::WorkResolveAlias,
             json!({"id":alias, "callerDirectory":route.route_origin_path}),
         )
         .await

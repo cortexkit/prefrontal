@@ -138,7 +138,6 @@ fn persona_active_revision_returns_pointers_and_refuses_invalid_requests() {
         })
         .unwrap();
     assert!(handles(OP_ACTIVE_REVISION));
-    assert!(ManagerRuntime::handles(OP_ACTIVE_REVISION));
     let result = runtime.dispatch_persona(
         OP_ACTIVE_REVISION,
         json!({"targets":["agent:missing", "agent:one"]}),
@@ -197,17 +196,14 @@ fn persona_ops_reach_their_dispatch_arms() {
         .contains("not a persona wire op"));
 }
 
-#[tokio::test]
-async fn direct_generic_dispatch_preserves_each_operation_family_error_namespace() {
+#[test]
+fn missing_actor_preserves_each_operation_family_error_namespace() {
     // An absent identity is `unauthenticated` for every family: the catalog's closed
     // `persona_unauthorized` code names a PRESENT identity without authority, so a
     // caller can tell "bind a session" from "this session may not do that".
     let (runtime, _store) = runtime("direct_dispatch");
     for op in [OP_CHECK, OP_ACTIVE_REVISION] {
-        let result = runtime
-            .dispatch(op, json!({}))
-            .await
-            .expect("persona arm returns an envelope result, not a transport error");
+        let result = runtime.dispatch_persona(op, json!({}), None);
         assert_eq!(error_code(&result), codes::UNAUTHENTICATED, "`{op}`");
     }
 }

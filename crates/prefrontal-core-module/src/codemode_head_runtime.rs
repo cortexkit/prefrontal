@@ -854,24 +854,30 @@ pub(super) async fn work(
         let visible = core_op(
             state,
             route,
-            "gather.wait_status",
+            crate::operations::Op::GatherWaitStatus,
             json!({"requestId":request_id,"id":id,"callerSession":route.session,"show":true}),
         )
         .await?;
-        return Ok(ProgramReply::text(text(core_op(state, route, "work.render_wait", json!({"task_ids":[id],"visible":[visible],"offset":args.get("offset").cloned().unwrap_or(json!(0)),"timeout_ms":0,"wait_started_at_ms":now,"now_ms":now})).await?)?));
+        return Ok(ProgramReply::text(text(core_op(state, route, crate::operations::Op::WorkRenderWait, json!({"task_ids":[id],"visible":[visible],"offset":args.get("offset").cloned().unwrap_or(json!(0)),"timeout_ms":0,"wait_started_at_ms":now,"now_ms":now})).await?)?));
     }
     if let Some(id) = id.filter(|id| action == "show" && id.starts_with("ct_")) {
         if !crate::authority::can_read_consult(state, route, id)? {
             // What `work.campaign_view` answers for an id that doesn't exist.
             return Err(ErrorBody::new("not_found", format!("no campaign {id}")));
         }
-        let value = core_op(state, route, "work.campaign_view", params).await?;
+        let value = core_op(
+            state,
+            route,
+            crate::operations::Op::WorkCampaignView,
+            params,
+        )
+        .await?;
         let structured = value.clone();
         let mut rendered = text(
             core_op(
                 state,
                 route,
-                "work.render_show",
+                crate::operations::Op::WorkRenderShow,
                 json!({"value":value,"now_ms":now}),
             )
             .await?,
@@ -908,7 +914,8 @@ pub(super) async fn work(
                 params[field] = value.clone();
             }
         }
-        let mut value = core_op(state, route, "work.list_scoped", params).await?;
+        let mut value =
+            core_op(state, route, crate::operations::Op::WorkListScoped, params).await?;
         if id.is_none() && args["waiting"] != true && args.get("after").is_none() {
             if let Some(stamp) = head_stamp(route) {
                 let manager = state.manager.clone();
@@ -942,7 +949,7 @@ pub(super) async fn work(
                 core_op(
                     state,
                     route,
-                    "work.render_scoped_list",
+                    crate::operations::Op::WorkRenderScopedList,
                     json!({"value":value,"now_ms":now}),
                 )
                 .await?,

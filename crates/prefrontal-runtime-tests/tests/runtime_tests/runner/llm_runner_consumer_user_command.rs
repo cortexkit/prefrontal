@@ -449,14 +449,6 @@ async fn unsupported_targets_and_runner_groups_are_typed_and_never_invoke() {
             .code,
         "unauthorized_caller"
     );
-    assert_eq!(
-        runtime
-            .dispatch(INVOKE, request("lin_legacy"))
-            .await
-            .unwrap_err()
-            .code,
-        "unauthorized_caller"
-    );
 }
 
 #[tokio::test]

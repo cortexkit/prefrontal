@@ -77,7 +77,6 @@ async fn request(module: &mut ModuleHarness, route: RouteHandle, params: Value) 
 async fn work_score_report_vectors_match_real_serving_handler() {
     let (handler, _) = super::bind_identity_tests::session_state_fixture("opencode", true).await;
     seed_scores(&handler.state().unwrap().store);
-    assert!(ManagerRuntime::handles(OP));
     let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == OP)

@@ -5167,11 +5167,7 @@ mod boot_breaker_serving_tests {
             directory.clone(),
         ));
         assert!(manager
-            .dispatch(
-                "athena.list_consults",
-                json!({"callerSession": "breaker-test"}),
-            )
-            .await
+            .athena_list_consults_op(json!({"callerSession": "breaker-test"}))
             .unwrap()
             .get("consults")
             .is_some());

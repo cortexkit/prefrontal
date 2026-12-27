@@ -210,7 +210,7 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | WorkRenderValue
         | WorkResolveAlias
         | WorkShowComposite
-        | WorkUnblock => heap_future(|| runtime::manager(request)).await,
+        | WorkUnblock => heap_future(|| runtime::manager(op, request)).await,
         ManagerLaunch
         | ManagerDiscard
         | ManagerCancel
@@ -228,12 +228,25 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | AthenaCancelView
         | AthenaConsult
         | AthenaGetConsult
-        | AthenaRenderView => heap_future(|| runtime::manager(request)).await,
+        | AthenaRenderView => heap_future(|| runtime::manager(op, request)).await,
         #[cfg(feature = "test-support")]
         ManagerStatus | ManagerTaskState | ManagerGateEval | ManagerRunSweep
         | ManagerRunInboxPass | ManagerForceState | ManagerGetIntent => {
-            heap_future(|| runtime::manager(request)).await
+            heap_future(|| runtime::manager(op, request)).await
         }
+        // These rows are unpublished, so only core's tools can reach them.
+        AskGetActiveForTask
+        | AskPromptCampaign
+        | GatherCancel
+        | GatherWaitStatus
+        | WorkCampaignView
+        | WorkCancelCampaignItem
+        | WorkGet
+        | WorkRearmSlice
+        | WorkRenderPrompt
+        | WorkRenderWait
+        | WorkSetStatus
+        | WorkStampMerged => request.unknown().await,
 
         // Store-backed operations and compatibility paths.
         RoomsCreate | RoomsInvite | RoomsJoin | RoomsLeave | RoomsRemove | RoomsPost

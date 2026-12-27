@@ -7413,13 +7413,10 @@ async fn assert_permission_mason_prompt(active: bool, receipts: &[PermissionStee
         rt.work.set_llm_runner_consumer_for_test(consumer.clone());
         let text = "Skip the refused glob and continue using files in your worktree.";
         let reply = rt
-            .dispatch(
-                "manager.prompt",
-                json!({
-                    "backgroundTaskId":"bg_permission_mason", "prompt":text,
-                    "steerOnly":true, "idempotencyKey":"permission-new-turn",
-                }),
-            )
+            .prompt_request_op(json!({
+                "backgroundTaskId":"bg_permission_mason", "prompt":text,
+                "steerOnly":true, "idempotencyKey":"permission-new-turn",
+            }))
             .await
             .unwrap();
         let sends = wire.sends.lock().unwrap().clone();

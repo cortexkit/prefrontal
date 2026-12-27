@@ -206,7 +206,7 @@ async fn work_list_campaigns_leave_empty_head_reply_identical() {
     let legacy_value = core_op(
         &f.state,
         &f.head,
-        "work.list_scoped",
+        crate::operations::Op::WorkListScoped,
         json!({
             "callerSessionID": f.head.session,
             "callerSession": f.head.session,

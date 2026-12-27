@@ -1,6 +1,5 @@
 use crate::flow_owner_notice::dispatch;
 use crate::flow_owner_notice::Request;
-use crate::flow_owner_notice::OP;
 use crate::flow_sinks::SinkError;
 use prefrontal_core_store::AlfonsoCoreStore;
 use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
@@ -460,8 +459,6 @@ fn owner_notice_requires_the_verified_basal_principal() {
             "flow_owner_notice_principal_refused"
         );
     }
-    // The bus is the only path in; there is no direct management op any more.
-    assert!(!crate::manager_runtime::ManagerRuntime::handles(OP));
     assert_eq!(count(&conn, "wake_fire"), 0);
     assert_eq!(count(&conn, "flow_sink_receipt"), 0);
 }

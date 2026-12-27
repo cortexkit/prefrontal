@@ -7,7 +7,7 @@ use prefrontal_core_module::{
         install_enumeration, workspace_prompt_path, WorkspacePromptRefusal,
     },
     projects_consumer::{DisabledProjectsConsumer, SharedProjectsConsumer},
-    workspace_document::{self, OP},
+    workspace_document,
 };
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -68,7 +68,6 @@ async fn all_states_preserve_core_document_and_read_current_file() {
             .unwrap()["state"],
         "no_file"
     );
-    assert!(prefrontal_core_module::manager_runtime::ManagerRuntime::handles(OP));
 }
 
 #[tokio::test]

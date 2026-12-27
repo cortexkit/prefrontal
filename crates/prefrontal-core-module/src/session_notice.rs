@@ -1134,7 +1134,7 @@ impl ManagerRuntime {
         }
     }
 
-    pub(crate) async fn answer_tool_permission(
+    pub async fn answer_tool_permission(
         &self,
         stamp: Option<&ScopeStamp>,
         params: Value,

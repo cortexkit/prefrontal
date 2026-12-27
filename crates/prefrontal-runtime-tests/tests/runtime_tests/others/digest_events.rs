@@ -122,6 +122,5 @@ fn events_get_returns_stored_body_digest_and_publication_time() {
         result["digest"],
         format!("{:x}", Sha256::digest(stored_bytes))
     );
-    assert!(crate::manager_runtime::ManagerRuntime::handles(OP));
     crate::carrier_ops::check(Some(&basal()), Some(&scope("flow_a")), &[], OP, &request()).unwrap();
 }

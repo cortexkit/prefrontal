@@ -241,10 +241,7 @@ async fn review_task_cancel_evicts_spawn_pin_and_served_cache() {
         e.project.clone(),
     ));
     let cancelled = rt
-        .dispatch(
-            "manager.cancel",
-            json!({"backgroundTaskId":"bg_review_cancel","reason":"audit cleanup"}),
-        )
+        .cancel_op(json!({"backgroundTaskId":"bg_review_cancel","reason":"audit cleanup"}))
         .await
         .unwrap();
     let task = store.get_task("bg_review_cancel").unwrap().unwrap();

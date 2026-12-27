@@ -47,7 +47,6 @@ fn callosum() -> subc_protocol::Principal {
 async fn work_graph_admission_refuses_every_non_operator_route() {
     let (handler, _) = super::bind_identity_tests::session_state_fixture("opencode", true).await;
     fx::seed_live_consult(&handler.state().unwrap().store).unwrap();
-    assert!(ManagerRuntime::handles("work.graph"));
     let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == "work.graph")

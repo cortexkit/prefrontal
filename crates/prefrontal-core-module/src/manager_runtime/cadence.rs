@@ -22,7 +22,7 @@ use std::sync::Arc;
 impl ManagerRuntime {
     /// Let an end-to-end test run one status sweep and the recovery drains without
     /// waiting for their timers. Production runs these on independent cadences.
-    pub(super) async fn run_sweep_op(self: &Arc<Self>) -> Result<Value, ManagerOpError> {
+    pub async fn run_sweep_op(self: &Arc<Self>) -> Result<Value, ManagerOpError> {
         self.run_status_sweep().await?;
         let now = now_ms();
         self.checkouts

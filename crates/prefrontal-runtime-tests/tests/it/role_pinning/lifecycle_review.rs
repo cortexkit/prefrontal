@@ -490,10 +490,7 @@ async fn discarded_session_releases_material_and_captured_context() {
     );
     assert_eq!(
         runtime
-            .dispatch(
-                "manager.discard",
-                json!({"backgroundTaskId":"retired-task"})
-            )
+            .discard_op(json!({"backgroundTaskId":"retired-task"}))
             .await
             .unwrap()["ok"],
         true

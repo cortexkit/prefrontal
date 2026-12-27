@@ -809,7 +809,6 @@ mod fresh_start {
     use crate::runner_head::RunnerHeadPort;
     use crate::runner_head::StartFailure;
     use crate::runner_head::OP_HOST_START;
-    use crate::runner_head::OP_LOCATE;
     use crate::runner_head::OP_SESSION_ADOPT;
     use crate::runner_head::OP_SESSION_SEND;
     use crate::runtime_tests::others::runner_head::describe;
@@ -837,7 +836,6 @@ mod fresh_start {
         use crate::runner_head::core_send_request;
         use crate::runner_head::PrepareRequest;
         use crate::runner_head::RunnerHeadPort;
-        use crate::runner_head::OP_SET_MODEL;
         use crate::runner_head_runtime::RunnerHeadPlanTarget;
         use crate::runner_head_runtime::RunnerHeadStartBackend;
         use crate::runtime_tests::others::runner_head::describe;
@@ -1832,8 +1830,7 @@ mod fresh_start {
             .unwrap();
         assert_eq!(
             runtime
-                .dispatch(OP_LOCATE, json!({"agent_id": agent_id}))
-                .await
+                .runner_head_locate_op(json!({"agent_id": agent_id}))
                 .unwrap(),
             json!({"runner_module":"thalamus-harness", "harness":"opencode2",
                 "session":"ses_operator_chosen", "residence_epoch":3})
@@ -1857,8 +1854,7 @@ mod fresh_start {
             .unwrap();
         assert_eq!(
             runtime
-                .dispatch(OP_LOCATE, json!({"agent_id":agent_id}))
-                .await
+                .runner_head_locate_op(json!({"agent_id":agent_id}))
                 .unwrap_err()
                 .code,
             "not_on_runner"
@@ -1872,8 +1868,7 @@ mod fresh_start {
             .unwrap();
         assert_eq!(
             runtime
-                .dispatch(OP_LOCATE, json!({"agent_id":agent_id}))
-                .await
+                .runner_head_locate_op(json!({"agent_id":agent_id}))
                 .unwrap(),
             json!({"runner_module":"replacement-runner", "harness":"opencode2",
                 "session":"ses_moved", "residence_epoch":4})
@@ -1886,16 +1881,14 @@ mod fresh_start {
         let runtime = Arc::new(runtime);
         assert_eq!(
             runtime
-                .dispatch(OP_LOCATE, json!({"agent_id":params["agent_id"]}))
-                .await
+                .runner_head_locate_op(json!({"agent_id":params["agent_id"]}))
                 .unwrap_err()
                 .code,
             "not_on_runner"
         );
         assert_eq!(
             runtime
-                .dispatch(OP_LOCATE, json!({"agent_id":"agent_missing"}))
-                .await
+                .runner_head_locate_op(json!({"agent_id":"agent_missing"}))
                 .unwrap_err()
                 .code,
             "no_head"
@@ -1924,8 +1917,7 @@ mod fresh_start {
         // not on a runner, not as an unknown agent.
         assert_eq!(
             runtime
-                .dispatch(OP_LOCATE, json!({"agent_id":hiree.agent_id}))
-                .await
+                .runner_head_locate_op(json!({"agent_id":hiree.agent_id}))
                 .unwrap_err()
                 .code,
             "not_on_runner"

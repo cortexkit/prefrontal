@@ -60,15 +60,6 @@ async fn workspace_document_wire_admission_and_retryable_errors() {
         advertised[0].kind,
         subc_protocol::manifest::ManagementOperationKind::Query
     );
-    let manager = &handler.state().unwrap().manager;
-    assert_eq!(
-        manager
-            .dispatch(OP, json!({"workspace_id":"missing"}))
-            .await
-            .unwrap_err()
-            .code,
-        "unauthorized_caller"
-    );
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
     for (i, harness, session, principal, management) in [
         (

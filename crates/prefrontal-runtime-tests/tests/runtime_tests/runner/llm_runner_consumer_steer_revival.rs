@@ -189,12 +189,9 @@ async fn specimen(next: Continuation, resume_before_cut: bool, evidence: SteerEv
     ];
     for (id, text) in texts {
         let result = runtime
-            .dispatch(
-                "manager.prompt",
-                json!({
-                    "backgroundTaskId":"cut-worker", "prompt":text, "idempotencyKey":id
-                }),
-            )
+            .prompt_request_op(json!({
+                "backgroundTaskId":"cut-worker", "prompt":text, "idempotencyKey":id
+            }))
             .await
             .unwrap();
         assert_eq!(result["ok"], true, "{result}");
@@ -219,10 +216,7 @@ async fn specimen(next: Continuation, resume_before_cut: bool, evidence: SteerEv
         );
     }
     runtime
-        .dispatch(
-            "manager.pause",
-            json!({"backgroundTaskId":"cut-worker", "callerSessionID":"head"}),
-        )
+        .pause_worker_op(json!({"backgroundTaskId":"cut-worker", "callerSessionID":"head"}))
         .await
         .unwrap();
     if !resume_before_cut {
@@ -233,9 +227,9 @@ async fn specimen(next: Continuation, resume_before_cut: bool, evidence: SteerEv
             store
                 .end_task_pause("cut-worker", "external_cancel", now_ms())
                 .unwrap();
-            runtime.dispatch("manager.prompt", json!({"backgroundTaskId":"cut-worker", "prompt":"report only; do not edit", "idempotencyKey":"later-owner-prompt"})).await.unwrap()
+            runtime.prompt_request_op(json!({"backgroundTaskId":"cut-worker", "prompt":"report only; do not edit", "idempotencyKey":"later-owner-prompt"})).await.unwrap()
         } else {
-            runtime.dispatch("manager.resume", json!({"backgroundTaskId":"cut-worker", "callerSessionID":"head", "prompt":"report only; do not edit"})).await.unwrap()
+            runtime.resume_worker_op(json!({"backgroundTaskId":"cut-worker", "callerSessionID":"head", "prompt":"report only; do not edit"})).await.unwrap()
         };
         if matches!(next, Continuation::Resume) && !resume_before_cut && !refusal && !landed {
             assert_eq!(
@@ -455,8 +449,7 @@ async fn interrupted_recovery_replays_admitted_steers_once_in_the_next_turn() {
     ];
     for (id, text) in steers {
         let result = runtime
-            .dispatch(
-                "manager.prompt",
+            .prompt_request_op(
                 json!({"backgroundTaskId":"cut-worker", "prompt":text, "idempotencyKey":id}),
             )
             .await

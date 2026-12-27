@@ -115,7 +115,7 @@ async fn start(
     if let Some(evidence) = args.get("evidence") {
         params["evidence"] = evidence.clone();
     }
-    let result = crate::core_op(state, route, "athena.consult", params).await?;
+    let result = crate::core_op(state, route, crate::operations::Op::AthenaConsult, params).await?;
     let text = render_athena_start(&result);
     Ok(if text.starts_with("Error:") {
         tool_refusal(&text, "invalid_argument")
@@ -137,8 +137,13 @@ async fn show(
     if !crate::authority::can_read_consult(state, route, id)? {
         return Ok(ProgramReply::text(athena_render::render_not_found(id)));
     }
-    let detail = match crate::core_op(state, route, "athena.get_consult", json!({"consultId": id}))
-        .await
+    let detail = match crate::core_op(
+        state,
+        route,
+        crate::operations::Op::AthenaGetConsult,
+        json!({"consultId": id}),
+    )
+    .await
     {
         Ok(detail) => detail,
         Err(error)
@@ -177,8 +182,7 @@ async fn view(
     consult_id: Option<&str>,
     now: i64,
 ) -> Result<ProgramReply, ErrorBody> {
-    let manager =
-        |method: &'static str, params: Value| crate::core_op(state, route, method, params);
+    let manager = |op, params| crate::core_op(state, route, op, params);
     if let Some(id) = consult_id {
         // Specs have ct_ ids too; only the stored kind tells them apart.
         let kind = state.store.get_consult_kind(id).map_err(|error| {
@@ -200,13 +204,19 @@ async fn view(
         }
     }
     let reply = match action {
-        "cancel" => manager("athena.cancel_view", json!({"consultId": consult_id})).await?,
+        "cancel" => {
+            manager(
+                crate::operations::Op::AthenaCancelView,
+                json!({"consultId": consult_id}),
+            )
+            .await?
+        }
         "pause" | "resume" => {
             manager(
                 if action == "pause" {
-                    "athena.pause"
+                    crate::operations::Op::AthenaPause
                 } else {
-                    "athena.resume"
+                    crate::operations::Op::AthenaResume
                 },
                 json!({"consultId":consult_id,"callerSessionID":route.session}),
             )
@@ -214,7 +224,7 @@ async fn view(
         }
         _ => {
             manager(
-                "athena.render_view",
+                crate::operations::Op::AthenaRenderView,
                 json!({
                     "operation": "list",
                     "callerSession": route.session,

@@ -481,7 +481,6 @@ async fn runner_head_refresh_chat_gateway_only_accepts_self_refetch_and_no_overr
 
 #[test]
 fn chat_deliver_is_advertised_as_a_module_mutation_not_an_app_operation() {
-    assert!(ManagerRuntime::handles(OP));
     assert_eq!(
         served_operations()
             .into_iter()

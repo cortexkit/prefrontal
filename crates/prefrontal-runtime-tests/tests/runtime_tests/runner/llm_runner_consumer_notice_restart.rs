@@ -343,7 +343,7 @@ async fn send_answer_or_owner_prompt(
             );
         }
         "owner-prompt" => {
-            let reply = runtime.dispatch("manager.prompt", json!({
+            let reply = runtime.prompt_request_op(json!({
                 "backgroundTaskId": TASK, "prompt": "continue the work", "idempotencyKey": "owner-contract"
             })).await.unwrap();
             assert!(reply.get("error").is_none(), "{reply}");
@@ -682,14 +682,11 @@ async fn mason_each_idle_send_kind_offers_submit_result_in_the_new_run() {
 async fn mason_revived_by_an_owner_prompt_is_told_about_submit_result() {
     let (runtime, wire) = contract_fixture(true);
     let reply = runtime
-        .dispatch(
-            "manager.prompt",
-            json!({
-                "backgroundTaskId": TASK,
-                "prompt": "one more thing",
-                "idempotencyKey": "owner-revival"
-            }),
-        )
+        .prompt_request_op(json!({
+            "backgroundTaskId": TASK,
+            "prompt": "one more thing",
+            "idempotencyKey": "owner-revival"
+        }))
         .await
         .unwrap();
     assert!(reply.get("error").is_none(), "{reply}");
@@ -711,14 +708,11 @@ async fn mason_revived_by_an_owner_prompt_is_told_about_submit_result() {
 async fn mason_revived_without_the_submit_contract_is_told_to_write_the_tag_block() {
     let (runtime, wire) = contract_fixture(false);
     let reply = runtime
-        .dispatch(
-            "manager.prompt",
-            json!({
-                "backgroundTaskId": TASK,
-                "prompt": "one more thing",
-                "idempotencyKey": "owner-revival-legacy"
-            }),
-        )
+        .prompt_request_op(json!({
+            "backgroundTaskId": TASK,
+            "prompt": "one more thing",
+            "idempotencyKey": "owner-revival-legacy"
+        }))
         .await
         .unwrap();
     assert!(reply.get("error").is_none(), "{reply}");

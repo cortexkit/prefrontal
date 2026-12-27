@@ -325,7 +325,7 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
                 if !task["queue"].is_null() {
                     let queued = work
                         .call(
-                            "manager.retry_queued_launch",
+                            Op::ManagerRetryQueuedLaunch,
                             json!({"parentSessionId": session, "callerDirectory": directory, "workItemId": item_id}),
                         )
                         .await?;
@@ -422,7 +422,7 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
             if let Some(value) = continue_from {
                 params["continueFrom"] = value.clone();
             }
-            let value = work.call("work.rearm_slice", params).await?;
+            let value = work.call(Op::WorkRearmSlice, params).await?;
             let restored = value["restoredItemIds"]
                 .as_array()
                 .map(|ids| {
@@ -769,7 +769,7 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
             params["proposedBackgroundTaskId"] = json!(background_task_id);
             params["notBefore"] = json!(launch_started_ms);
         }
-        work.call("manager.adopt_operator_launch", params)
+        work.call(Op::ManagerAdoptOperatorLaunch, params)
     };
     let render_adoption = |value: Value, title: String| async move {
         let Some(item_id) = value["workItemId"].as_str().map(str::to_owned) else {
@@ -910,9 +910,9 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
             // only an open graph item, never a fabricated failed execution.
             let mut kept = retry.clone();
             if kept.is_none() {
-                kept = match work.call("work.get", json!({"id": item_id})).await {
+                kept = match work.call(Op::WorkGet, json!({"id": item_id})).await {
                     Ok(item) if !item.is_null() => Some(item),
-                    Ok(_) => match work.call("work.create", work_item).await {
+                    Ok(_) => match work.call(Op::WorkCreate, work_item).await {
                         Ok(item) => Some(item),
                         Err(error) => {
                             retention = format!(
@@ -1027,7 +1027,7 @@ pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
     {
         params["retryAddenda"] = json!(addenda);
     }
-    let reply = match work.call("manager.launch", params).await {
+    let reply = match work.call(Op::ManagerLaunch, params).await {
         Ok(reply) => reply,
         Err(error) if error.code == "continue_from_refused" => return Err(error),
         Err(error) if error.code == "head_not_registered" => {

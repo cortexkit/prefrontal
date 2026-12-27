@@ -112,12 +112,15 @@ mod spec_refire_receipt_tests {
             })
             .unwrap();
 
-        let receipt = rt.dispatch("athena.consult", json!({
-            "prompt": "", "refire": source_id, "mode": "mint_only",
-            "callerKind": "primary", "callerSession": "parent", "callerProviderId": "provider",
-            "callerDirectory": root,
-            "availableModels": ["mock/classifier", "mock/member"],
-        })).await.unwrap();
+        let receipt = rt
+            .athena_consult_op(json!({
+                "prompt": "", "refire": source_id, "mode": "mint_only",
+                "callerKind": "primary", "callerSession": "parent", "callerProviderId": "provider",
+                "callerDirectory": root,
+                "availableModels": ["mock/classifier", "mock/member"],
+            }))
+            .await
+            .unwrap();
         assert_eq!(receipt["includeEntries"], 1);
         assert_eq!(receipt["includedFiles"], 13);
         let line = receipt["evidenceInForce"].as_str().unwrap();

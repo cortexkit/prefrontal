@@ -2072,9 +2072,6 @@ fn dispatch_real_op_context_does_not_mark_nearby_member_as_an_op() {
     std::fs::write(root.join("ops.rs"), "const OP: &str = \"work.graph\";\n").unwrap();
     std::fs::write(root.join("Theme.swift"), "enum Theme { case system }\n").unwrap();
     commit_fixture(&root);
-    assert!(crate::manager_runtime::ManagerRuntime::handles(
-        "work.graph"
-    ));
     let notes = validate_dispatch(
         &root,
         "HEAD",
@@ -2126,7 +2123,6 @@ fn dispatch_registered_wire_ops_still_resolve() {
     std::fs::write(root.join("ops.rs"), source).unwrap();
     commit_fixture(&root);
     for op in ops {
-        assert!(crate::manager_runtime::ManagerRuntime::handles(op), "{op}");
         assert_eq!(
             classify(op, true, false, true, &BTreeSet::new(), false),
             ReferenceKind::WireOp,

@@ -6,6 +6,8 @@ use std::time::Duration;
 use subc_client_rs::test_support::{ModuleHarness, OperatorAnswer, OperatorRefusal};
 use subc_protocol::Principal;
 
+mod tool_replies;
+
 const PROJECT: &str = "fixture-project";
 
 fn omitted(method: &str) -> Option<&'static str> {
@@ -141,6 +143,9 @@ async fn every_operations_wire_reply() {
     let rows: BTreeMap<_, _> = operations::Op::ALL
         .iter()
         .map(|op| (op.row().name, op.row()))
+        // Unpublished manager operations still have a diagnostic wire path.
+        // Closed tool-only rows are covered by the tool recording instead.
+        .filter(|(_, row)| row.published || matches!(row.terminal, operations::Terminal::Served))
         .collect();
     let mut replies = BTreeMap::<&str, BTreeMap<String, [Vec<&str>; 3]>>::new();
     let mut caller_count = 0;

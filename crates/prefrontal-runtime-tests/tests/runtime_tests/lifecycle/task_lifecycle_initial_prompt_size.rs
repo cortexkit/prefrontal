@@ -564,9 +564,7 @@ fn steer_within(stack: usize) {
                         .unwrap();
                     assert_eq!(reply["state"], "running", "{reply}");
                     let steered = rt
-                        .dispatch_with_scope(
-                            None,
-                            "manager.prompt",
+                        .prompt_request_op(
                             json!({"backgroundTaskId": id, "prompt": "Look at the failing test first.",
                                 "idempotencyKey": "steer-stack"}),
                         )

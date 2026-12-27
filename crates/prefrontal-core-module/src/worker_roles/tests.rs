@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
-use futures_util::{poll, FutureExt};
+use futures_util::poll;
 use prefrontal_base::bus::entorhinal_changes::Refresh;
 use prefrontal_core_store::agent_configuration::{ApplyAgentConfiguration, ConfigurationActor};
 use prefrontal_test_support::ScratchDir;
@@ -130,18 +130,13 @@ fn revoke(generation: &mut Value, pin: &CatalogPin) {
 
 fn answer(rt: &Arc<ManagerRuntime>, wire: &Wire, request: Value) -> Value {
     let reads_before = wire.calls.load(Ordering::Relaxed);
-    let result = rt
-        .dispatch(OP, request)
-        .now_or_never()
-        .expect("a role query must not wait for a catalog read")
-        .unwrap();
+    let result = rt.worker_roles_op(request).unwrap();
     assert_eq!(wire.calls.load(Ordering::Relaxed), reads_before);
     result
 }
 
 #[tokio::test]
 async fn worker_roles_vectors_match_real_handler() {
-    assert!(ManagerRuntime::handles(OP));
     let rt = runtime();
     rt.store
         .register_inbox_test_head(AGENT, "opencode", "ses_worker_roles")
@@ -282,7 +277,7 @@ async fn worker_roles_refuses_unknown_and_foreign_agent_ids() {
     let foreign = rt.store.get_agent_row(FOREIGN).unwrap().unwrap();
     assert_eq!(foreign.residence.unwrap().machine_id, MACHINE);
     for id in [FOREIGN, "agent_00000003"] {
-        let refusal = rt.dispatch(OP, json!({"agent_id": id})).await.unwrap_err();
+        let refusal = rt.worker_roles_op(json!({"agent_id": id})).unwrap_err();
         assert_eq!(refusal.code, "agent_not_found");
         assert_eq!(refusal.message, "No agent has this id on this computer.");
     }

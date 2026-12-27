@@ -26,7 +26,7 @@ fn nonblank(work: &Work<'_>, name: &str) -> bool {
 }
 
 async fn render_value(work: &Work<'_>, value: Value, label: &str) -> Result<String, ErrorBody> {
-    work.module_text("work.render_value", json!({"value": value, "label": label}))
+    work.module_text(Op::WorkRenderValue, json!({"value": value, "label": label}))
         .await
 }
 
@@ -108,7 +108,7 @@ pub(super) async fn settle(work: &Work<'_>) -> Result<String, ErrorBody> {
     };
     let value = work
         .call(
-            "work.settle",
+            Op::WorkSettle,
             work.mutation(vec![
                 ("id", json!(target)),
                 ("workQuality", score.map(Value::from).unwrap_or(Value::Null)),
@@ -137,7 +137,7 @@ pub(super) async fn settle(work: &Work<'_>) -> Result<String, ErrorBody> {
 /// Resolve the item, refuse an unknown target, then run the mutation and render it.
 async fn stamp_item(
     work: &Work<'_>,
-    method: &str,
+    op: Op,
     entries: impl FnOnce(&str) -> Vec<(&'static str, Value)>,
     label: &str,
 ) -> Result<String, ErrorBody> {
@@ -146,7 +146,7 @@ async fn stamp_item(
         return Ok(format!("Error: unknown work item {id}."));
     };
     let item_id = item["id"].as_str().unwrap_or_default();
-    let value = work.call(method, work.mutation(entries(item_id))).await?;
+    let value = work.call(op, work.mutation(entries(item_id))).await?;
     render_value(work, value, label).await
 }
 
@@ -157,7 +157,7 @@ pub(super) async fn stamp(work: &Work<'_>) -> Result<String, ErrorBody> {
     let merged = opt(work.arg("merged_ref"));
     stamp_item(
         work,
-        "work.stamp_merged",
+        Op::WorkStampMerged,
         |item| vec![("itemId", json!(item)), ("ref", merged)],
         "stamped",
     )
@@ -168,7 +168,7 @@ pub(super) async fn restamp(work: &Work<'_>) -> Result<String, ErrorBody> {
     if work.arg("commit_map").is_some() {
         let value = work
             .call(
-                "work.restamp",
+                Op::WorkRestamp,
                 work.mutation(vec![
                     ("root", opt(work.arg("root"))),
                     ("commit_map", opt(work.arg("commit_map"))),
@@ -213,7 +213,7 @@ pub(super) async fn restamp(work: &Work<'_>) -> Result<String, ErrorBody> {
         }
         let value = work
             .call(
-                "work.restamp",
+                Op::WorkRestamp,
                 work.mutation(vec![
                     ("id", json!(id)),
                     ("merged_ref", merged),
@@ -229,7 +229,7 @@ pub(super) async fn restamp(work: &Work<'_>) -> Result<String, ErrorBody> {
     }
     stamp_item(
         work,
-        "work.restamp",
+        Op::WorkRestamp,
         |item| {
             vec![
                 ("id", json!(item)),
@@ -265,7 +265,7 @@ pub(super) async fn rescore(work: &Work<'_>) -> Result<String, ErrorBody> {
     let session = work.session().to_owned();
     stamp_item(
         work,
-        "work.rescore",
+        Op::WorkRescore,
         |item| {
             vec![
                 ("id", json!(item)),
@@ -313,7 +313,7 @@ async fn discard_execution(
             return Ok(format!("Error: no execution found for {id}."));
         }
         work.call(
-            "work.set_status",
+            Op::WorkSetStatus,
             work.mutation(vec![
                 ("id", json!(item_id)),
                 ("status", json!("cancelled")),
@@ -326,7 +326,7 @@ async fn discard_execution(
     };
     let value = work
         .call(
-            "manager.discard",
+            Op::ManagerDiscard,
             work.mutation(vec![
                 ("backgroundTaskId", json!(last)),
                 ("outcome", json!(outcome)),
@@ -371,7 +371,7 @@ pub(super) async fn integrate(work: &Work<'_>) -> Result<String, ErrorBody> {
     }
     let result = work
         .call(
-            "work.integrate",
+            Op::WorkIntegrate,
             work.surface(vec![("id", json!(id)), ("integration_ref", json!(branch))]),
         )
         .await?;
@@ -385,7 +385,7 @@ pub(super) async fn integrate(work: &Work<'_>) -> Result<String, ErrorBody> {
 /// Core composes every unblock reply, refusals included.
 pub(super) async fn unblock(work: &Work<'_>) -> Result<String, ErrorBody> {
     let id = work.id.clone().unwrap_or_default();
-    work.module_text("work.unblock", work.surface(vec![("id", json!(id))]))
+    work.module_text(Op::WorkUnblock, work.surface(vec![("id", json!(id))]))
         .await
 }
 
@@ -522,7 +522,7 @@ async fn start_spec(work: &Work<'_>, mut params: Value) -> Result<String, ErrorB
         crate::runner_head_tool_runtime::athena::caller_provider_id(work.route)
     );
     params["availableModels"] = json!(available_models);
-    let mut result = work.call("athena.consult", params).await?;
+    let mut result = work.call(Op::AthenaConsult, params).await?;
     if result.is_object() {
         result["kind"] = json!("spec");
     }

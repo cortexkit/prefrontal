@@ -51,7 +51,6 @@ fn post() -> Value {
 async fn module_notice_admission_and_direct_dispatch_refuse_spoofing() {
     let f = Fixture::new();
     for method in [POST, RESOLVE] {
-        assert!(ManagerRuntime::handles(method));
         for principal in [
             None,
             Some("reserved:basal"),
@@ -83,7 +82,11 @@ async fn module_notice_admission_and_direct_dispatch_refuse_spoofing() {
             f.dir.path().to_path_buf(),
         ));
         assert_eq!(
-            runtime.dispatch(method, spoof).await.unwrap_err().code,
+            runtime
+                .dispatch_module_notice(None, method, spoof)
+                .await
+                .unwrap_err()
+                .code,
             "notice.module_principal_refused"
         );
     }

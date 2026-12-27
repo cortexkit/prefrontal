@@ -16,6 +16,7 @@ use prefrontal_core_module::call_keepalive::Keepalive;
 use subc_protocol::ErrorBody;
 
 use crate::codemode_head_runtime::ProgramReply;
+use crate::operations::Op;
 
 pub(super) mod ask_wake;
 mod control;
@@ -252,42 +253,41 @@ impl<'a> Work<'a> {
     }
 
     /// Call a core operation as this head, on whichever surface serves it.
-    pub async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
-        self.call_with_observed_ask(method, params, None).await
+    pub async fn call(&self, op: Op, params: Value) -> Result<Value, ErrorBody> {
+        self.call_with_observed_ask(op, params, None).await
     }
 
     async fn call_with_observed_ask(
         &self,
-        method: &str,
+        op: Op,
         params: Value,
         observed: Option<&ask_wake::ObservedAskWake>,
     ) -> Result<Value, ErrorBody> {
         #[cfg(test)]
         if let Some(stub) = &self.call_stub {
-            if let Some(reply) = stub(method, params.clone()) {
+            if let Some(reply) = stub(op.row().name, params.clone()) {
                 return reply;
             }
         }
         #[cfg(test)]
         assert!(
             !self.state.store.writer_is_held_for_test(),
-            "work routing call {method} ran inside the store writer"
+            "work routing call {} ran inside the store writer",
+            op.row().name
         );
         // Work actions can have several nested dispatches. Keep their futures
         // out of the stack frames that also poll the keepalive scope.
         let dispatch = heap_future(|| {
-            crate::dispatch::core_op_with_observed_ask(
-                self.state, self.route, method, params, observed,
-            )
+            crate::dispatch::core_op_with_observed_ask(self.state, self.route, op, params, observed)
         });
         let result = if matches!(
-            method,
-            "manager.launch"
-                | "manager.prompt"
-                | "athena.consult"
-                | "work.settle"
-                | "work.restamp"
-                | "work.integrate"
+            op,
+            Op::ManagerLaunch
+                | Op::ManagerPrompt
+                | Op::AthenaConsult
+                | Op::WorkSettle
+                | Op::WorkRestamp
+                | Op::WorkIntegrate
         ) {
             prefrontal_core_module::call_keepalive::with_work_sender(
                 self.keepalive.clone(),
@@ -319,15 +319,15 @@ impl<'a> Work<'a> {
     }
 
     /// Call an operation that renders its own reply text.
-    pub async fn module_text(&self, method: &str, params: Value) -> Result<String, ErrorBody> {
-        let reply = self.call(method, params).await?;
+    pub async fn module_text(&self, op: Op, params: Value) -> Result<String, ErrorBody> {
+        let reply = self.call(op, params).await?;
         reply["rendered_text"]
             .as_str()
             .map(str::to_owned)
             .ok_or_else(|| {
                 ErrorBody::new(
                     "invalid_tool_result",
-                    format!("{method} did not return rendered_text"),
+                    format!("{} did not return rendered_text", op.row().name),
                 )
             })
     }
@@ -336,7 +336,7 @@ impl<'a> Work<'a> {
     pub async fn campaign(&self, target: &str) -> Result<Option<Value>, ErrorBody> {
         match self
             .call(
-                "work.campaign_view",
+                Op::WorkCampaignView,
                 self.surface(vec![("id", json!(target))]),
             )
             .await
@@ -356,7 +356,7 @@ impl<'a> Work<'a> {
         }
         let resolved = match self
             .call(
-                "work.resolve_alias",
+                Op::WorkResolveAlias,
                 self.surface(vec![("id", json!(target))]),
             )
             .await
@@ -373,7 +373,7 @@ impl<'a> Work<'a> {
         };
         let item = match resolved["workItemId"].as_str() {
             Some(id) => {
-                let item = self.call("work.get", json!({"id": id})).await?;
+                let item = self.call(Op::WorkGet, json!({"id": id})).await?;
                 // A successful alias lookup proves the id exists; a missing item
                 // read is a backend inconsistency, not an unknown id.
                 if item.is_null() {
@@ -401,7 +401,7 @@ impl<'a> Work<'a> {
         };
         let id = item["id"].as_str().unwrap_or(target);
         let value = self
-            .call("work.executions", json!({"workItemID": id}))
+            .call(Op::WorkExecutions, json!({"workItemID": id}))
             .await?;
         Ok(value
             .as_array()
@@ -412,7 +412,7 @@ impl<'a> Work<'a> {
     }
 
     pub async fn task(&self, id: &str) -> Result<Value, ErrorBody> {
-        self.call("manager.get_task", json!({"backgroundTaskId": id}))
+        self.call(Op::ManagerGetTask, json!({"backgroundTaskId": id}))
             .await
     }
 

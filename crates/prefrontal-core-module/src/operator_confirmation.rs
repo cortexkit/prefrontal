@@ -1677,14 +1677,7 @@ mod tests {
             call(&mut module, phone, "store.vacuum", json!({})).await["result"]["ok"],
             true
         );
-        assert_eq!(
-            state
-                .manager
-                .dispatch_with_scope(None, "store.vacuum", json!({}))
-                .await
-                .unwrap()["ok"],
-            true
-        );
+        assert_eq!(state.manager.store_vacuum_op().unwrap()["ok"], true);
         assert_eq!(module.confirm_requests().count(), 0);
         module.shutdown().await;
     }

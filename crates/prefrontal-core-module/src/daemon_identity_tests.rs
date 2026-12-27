@@ -366,11 +366,6 @@ fn manifest_advertises_owner_notice_only_with_its_mutating_operation() {
     assert!(!served_operations()
         .iter()
         .any(|operation| operation.name == prefrontal_core_module::flow_owner_notice::OP));
-    assert!(
-        !prefrontal_core_module::manager_runtime::ManagerRuntime::handles(
-            prefrontal_core_module::flow_owner_notice::OP
-        )
-    );
 }
 
 #[test]
@@ -401,7 +396,6 @@ fn flow_notice_capability_mutations_and_manager_registration() {
         prefrontal_core_module::flow_notice::SEND,
         prefrontal_core_module::flow_notice::RESOLVE,
     ] {
-        assert!(ManagerRuntime::handles(method));
         assert_eq!(
             served_operations()
                 .iter()

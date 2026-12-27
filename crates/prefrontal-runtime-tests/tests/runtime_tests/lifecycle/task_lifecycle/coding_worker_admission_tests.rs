@@ -22,7 +22,7 @@ async fn coding_worker_admission_reaches_manager_launch_and_retry_entries() {
         .register_inbox_test_head(agent_id, "opencode", "parent")
         .unwrap();
     let mut launch = mason_pin_launch_params(&project.home);
-    let admitted = rt.dispatch("manager.launch", launch.clone()).await.unwrap();
+    let admitted = rt.launch(launch.clone()).await.unwrap();
     assert_eq!(admitted["state"], "queued", "{admitted}");
     let queued = admitted["backgroundTaskId"].as_str().unwrap();
     assert!(rt.store.get_task(queued).unwrap().is_some());
@@ -41,8 +41,7 @@ async fn coding_worker_admission_reaches_manager_launch_and_retry_entries() {
     ] {
         launch["agent"] = json!(worker);
         launch["workload"] = json!(workload);
-        let error = rt
-            .dispatch("manager.launch", launch.clone())
+        let error = rt.launch(launch.clone())
             .await
             .unwrap_err();
         assert_eq!(error.code, "workspace_head_no_coding_workers", "{error:?}");
@@ -56,13 +55,9 @@ async fn coding_worker_admission_reaches_manager_launch_and_retry_entries() {
         ))
         .unwrap();
     rt.store.link_execution(&item.id, queued).unwrap();
-    let error = rt
-        .dispatch(
-            "manager.retry_queued_launch",
-            json!({
-                "parentSessionId":"parent", "callerDirectory":project.home, "workItemId":item.id,
-            }),
-        )
+    let error = rt.retry_queued_launch_op(json!({
+        "parentSessionId":"parent", "callerDirectory":project.home, "workItemId":item.id,
+    }))
         .await
         .unwrap_err();
     assert_eq!(error.code, "workspace_head_no_coding_workers", "{error:?}");
@@ -150,7 +145,7 @@ async fn worker_role_acceptance_mason_dispatches_for_both_callers_and_harnesses(
             let consumer = Arc::new(wire).attach(&rt, &scratch);
             assert_eq!(check_install(&consumer, &[pin]).await.unwrap()["ok"], true);
             let follower = tokio::spawn(async move { consumer.follow_install_roles(&Default::default()).await });
-            let reply = rt.dispatch("manager.launch", launch).await.unwrap_or_else(|error| panic!("{harness} (Alfonso={alfonso}): {error:?}"));
+            let reply = rt.launch(launch).await.unwrap_or_else(|error| panic!("{harness} (Alfonso={alfonso}): {error:?}"));
             assert_eq!(reply["state"], "queued", "{harness} (Alfonso={alfonso}): {reply}");
             let task = rt.store.get_task(reply["backgroundTaskId"].as_str().unwrap()).unwrap().unwrap();
             assert_eq!(task.worker_role.as_ref().unwrap().id, "@example/mason-parity@1.0.0");
@@ -227,7 +222,7 @@ async fn mason_launch_refuses_unread_roles_before_recording_or_routing() {
     let params = mason_pin_launch_params(&project.home);
 
     let before = tokio::time::Instant::now();
-    let refused = rt.dispatch("manager.launch", params.clone()).await.unwrap();
+    let refused = rt.launch(params.clone()).await.unwrap();
     assert_eq!(refused["code"], "catalog_roles_unavailable", "{refused}");
     assert_eq!(refused["retryable"], true);
     assert_eq!(refused["retry_after_ms"], 5000);
@@ -238,7 +233,7 @@ async fn mason_launch_refuses_unread_roles_before_recording_or_routing() {
     let follow = tokio::spawn(async move {
         consumer.follow_install_roles(&Default::default()).await;
     });
-    let ready = rt.dispatch("manager.launch", params.clone()).await.unwrap();
+    let ready = rt.launch(params.clone()).await.unwrap();
     assert_eq!(ready["state"], "queued", "{ready}");
     let task = rt.store.get_task("bg_mason_pin").unwrap().unwrap();
     assert_eq!(json!(task.worker_role), json!({"id":"builtin:mason","digest":null,"source":"builtin","agent_id":null}));
@@ -257,7 +252,7 @@ async fn mason_launch_refuses_unread_roles_before_recording_or_routing() {
     let mut params = params;
     params["backgroundTaskId"] = json!("bg_unread_persona");
     let before = tokio::time::Instant::now();
-    let refused = rt.dispatch("manager.launch", params).await.unwrap();
+    let refused = rt.launch(params).await.unwrap();
     assert_eq!(refused["code"], "catalog_roles_unavailable", "{refused}");
     assert_eq!(refused["retry_after_ms"], 5000);
     assert!(before.elapsed() >= Duration::from_secs(10));

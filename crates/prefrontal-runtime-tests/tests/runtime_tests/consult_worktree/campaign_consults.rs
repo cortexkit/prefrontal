@@ -177,16 +177,13 @@ pub mod runtime_behavior_tests {
     async fn empty_catalog_creation_refuses_typed_error_without_consult_row() {
         let runtime = runtime();
         let error = runtime
-            .dispatch(
-                "athena.consult",
-                json!({
-                    "prompt": "check the empty catalog guard",
-                    "callerKind": "primary",
-                    "callerProviderId": "provider",
-                    "callerDirectory": runtime.core_ctx.project_root,
-                            "availableModels": []
-                }),
-            )
+            .athena_consult_op(json!({
+                "prompt": "check the empty catalog guard",
+                "callerKind": "primary",
+                "callerProviderId": "provider",
+                "callerDirectory": runtime.core_ctx.project_root,
+                        "availableModels": []
+            }))
             .await
             .expect_err("an empty model catalog must be refused before minting");
         assert_eq!(error.code, "invalid_request");
@@ -5805,10 +5802,7 @@ pub mod runtime_behavior_tests {
             "child display must stay on the reader"
         );
         let full_reads = rt.store.full_campaign_and_snapshot_reads_for_test()[1];
-        let value = rt
-            .dispatch("athena.get_consult", json!({"consultId":id}))
-            .await
-            .unwrap();
+        let value = rt.athena_get_consult_op(json!({"consultId":id})).unwrap();
         assert_eq!(value["partitionChildren"], json!(expected));
         assert_eq!(
             rt.store.full_campaign_and_snapshot_reads_for_test()[1] - full_reads,
@@ -5820,10 +5814,7 @@ pub mod runtime_behavior_tests {
             [&successor],
         )
         .expect("simulate incomplete child binding");
-        let value = rt
-            .dispatch("athena.get_consult", json!({"consultId":id}))
-            .await
-            .unwrap();
+        let value = rt.athena_get_consult_op(json!({"consultId":id})).unwrap();
         assert!(
             value.get("partitionChildren").is_none(),
             "a broken binding must not produce a partial child list"

@@ -2,42 +2,23 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
-use super::{memory_report, ManagerRuntime};
+use super::ManagerRuntime;
 use crate::clock::now_ms;
 use crate::diagnostics_findings::{self, Inputs};
 use crate::op_error::ManagerOpError;
 
-const WRITES_CENSUS: &str = "diagnostics.writes_census";
-
-/// The operations that report on this process itself.
-pub(super) fn handles(method: &str) -> bool {
-    matches!(
-        method,
-        WRITES_CENSUS | diagnostics_findings::OP | memory_report::OP
-    )
-}
-
 impl ManagerRuntime {
-    pub(super) async fn diagnostics_op(
+    pub async fn diagnostics_writes_census_op(
         self: &Arc<Self>,
-        method: &str,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
-        match method {
-            WRITES_CENSUS => {
-                crate::diagnostics_writes::writes_census(Arc::clone(&self.store), params).await
-            }
-            // A request reaches the report only after its route was checked, and
-            // this dispatch has none.
-            memory_report::OP => Err(memory_report::refused()),
-            _ => self.diagnostics_findings_op(params).await,
-        }
+        crate::diagnostics_writes::writes_census(Arc::clone(&self.store), params).await
     }
 
     /// Serve `diagnostics.findings` for an already-admitted caller.
     ///
     /// The process health probe adds bus and lock details to the domain report.
-    pub(super) async fn diagnostics_findings_op(
+    pub async fn diagnostics_findings_op(
         self: &Arc<Self>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {

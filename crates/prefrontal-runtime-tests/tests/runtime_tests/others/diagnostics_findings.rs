@@ -18,7 +18,6 @@ use crate::diagnostics_findings::MAX_WINDOW_MS;
 use crate::diagnostics_findings::OP;
 use crate::diagnostics_findings::REPLY_BUDGET_BYTES;
 use crate::diagnostics_findings::STRANDED_INBOX_AGE_MS;
-use crate::manager_runtime::ManagerRuntime;
 use crate::session_activity::SessionActivityTracker;
 use prefrontal_core_store::diagnostics::StrandedInboxRow;
 use prefrontal_core_store::AlfonsoCoreStore;
@@ -1011,14 +1010,6 @@ fn infrastructure_reasons_are_recognised_with_their_causes() {
     for work_failure in ["completed", "cancelled", "stalled", "user_error", ""] {
         assert!(!is_infrastructure_reason(work_failure), "{work_failure}");
     }
-}
-
-/// The runtime serves the op, so a caller reaching it through the manager path
-/// always has a handler.
-#[test]
-fn the_runtime_serves_the_op() {
-    assert!(ManagerRuntime::handles(OP));
-    assert_eq!(OP, "diagnostics.findings");
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use super::{served_operations, ManagerRuntime};
+use super::served_operations;
 use subc_protocol::manifest::ManagementOperationKind;
 
 #[test]
@@ -17,7 +17,6 @@ fn flow_board_operations_have_exact_kinds_and_manager_handles() {
             .collect::<Vec<_>>();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].kind, kind);
-        assert!(ManagerRuntime::handles(name));
     }
     let flow_ops = crate::operations::flow_operations();
     for name in ["board.waits_on_me", "board.reports_check_in"] {

@@ -23,14 +23,11 @@ fn head_reader_board_is_advertised_once_as_a_manager_query() {
         rows[0].kind,
         subc_protocol::manifest::ManagementOperationKind::Query
     );
-    assert!(super::ManagerRuntime::handles(
-        prefrontal_core_module::head_reader::BOARD
-    ));
 }
 
 #[test]
 fn persona_flows_are_advertised_once_and_dispatched_by_manager() {
-    use super::{served_operations, ManagementOperationKind, ManagerRuntime};
+    use super::{served_operations, ManagementOperationKind};
     use prefrontal_core_module::persona_flows_ops::{OP_LIST, OP_OVERRIDE};
     for (name, kind) in [
         (OP_LIST, ManagementOperationKind::Query),
@@ -42,6 +39,5 @@ fn persona_flows_are_advertised_once_and_dispatched_by_manager() {
             .collect::<Vec<_>>();
         assert_eq!(rows.len(), 1, "{name}");
         assert_eq!(rows[0].kind, kind);
-        assert!(ManagerRuntime::handles(name));
     }
 }

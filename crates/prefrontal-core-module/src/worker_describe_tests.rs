@@ -175,7 +175,6 @@ async fn request(
 
 #[tokio::test]
 async fn worker_describe_admission_and_query_registration() {
-    assert!(ManagerRuntime::handles(OP));
     let rows: Vec<_> = served_operations()
         .into_iter()
         .filter(|row| row.name == OP)
@@ -191,8 +190,7 @@ async fn worker_describe_admission_and_query_registration() {
     let manager = &handler.state().unwrap().manager;
     assert_eq!(
         manager
-            .dispatch(OP, json!({"scope_ref":"unknown"}))
-            .await
+            .dispatch_worker_describe(None, json!({"scope_ref":"unknown"}))
             .unwrap_err()
             .code,
         "unauthorized_caller"

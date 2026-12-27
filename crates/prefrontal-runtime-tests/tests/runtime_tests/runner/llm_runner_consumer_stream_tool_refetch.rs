@@ -285,13 +285,6 @@ fn refetch_all_counts_heads_workers_and_skips_then_dedups_by_catalog() {
             scratch.path().to_owned(),
         ));
         let params = json!({"provider":"aft"});
-        let error = runtime
-            .dispatch(crate::runner_head_refresh::OP_REFETCH_ALL, params.clone())
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, "not_permitted");
-        assert!(daemon.refreshes().is_empty());
-
         let claim = RefetchClaim::acquire("broca", "broca", "fleet-worker", "aft").unwrap();
         let first = runtime
             .runner_head_refetch_all(params.clone())

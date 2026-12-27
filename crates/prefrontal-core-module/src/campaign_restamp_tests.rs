@@ -205,7 +205,7 @@ impl Fixture {
         args.as_object_mut()
             .unwrap()
             .extend(options.as_object().unwrap().clone());
-        self.runtime.dispatch("work.restamp", args).await
+        self.runtime.work_restamp_op(args).await
     }
 
     async fn restamp_slice(
@@ -467,11 +467,7 @@ async fn commit_map_restamp_requires_registration_of_the_exact_git_root() {
             registered.to_str().unwrap().into(),
         )));
         let error = fixture
-            .runtime
-            .dispatch(
-                "work.restamp",
-                json!({"root": root, "commit_map": map, "notes": "release scrub", "callerSessionID": "owner"}),
-            )
+            .runtime.work_restamp_op(json!({"root": root, "commit_map": map, "notes": "release scrub", "callerSessionID": "owner"}))
             .await
             .unwrap_err();
         assert_eq!(error.code, "restamp_root_not_registered", "{root:?}");
@@ -515,11 +511,7 @@ async fn commit_map_restamp_leaves_ten_unnamed_settlements_untouched() {
     std::fs::write(&path, format!("old new\n{} {new}\n", fixture.release)).unwrap();
 
     let result = fixture
-        .runtime
-        .dispatch(
-            "work.restamp",
-            json!({"root": repo, "commit_map": path, "notes": "release scrub", "callerSessionID": "owner"}),
-        )
+        .runtime.work_restamp_op(json!({"root": repo, "commit_map": path, "notes": "release scrub", "callerSessionID": "owner"}))
         .await
         .unwrap();
     assert_eq!(fixture.stamp("wi_named").as_deref(), Some(new.as_str()));
@@ -586,7 +578,7 @@ async fn commit_map_restamp_prefers_rewritten_main_over_retained_old_commits() {
     });
     let result = fixture
         .runtime
-        .dispatch("work.restamp", request.clone())
+        .work_restamp_op(request.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -598,11 +590,7 @@ async fn commit_map_restamp_prefers_rewritten_main_over_retained_old_commits() {
     }
 
     let versions = settlements.map(|(id, _)| fixture.version(id));
-    let retry = fixture
-        .runtime
-        .dispatch("work.restamp", request)
-        .await
-        .unwrap();
+    let retry = fixture.runtime.work_restamp_op(request).await.unwrap();
     assert_eq!(retry["restamped"]["count"], 0);
     assert_eq!(
         retry["alreadyCurrent"],
@@ -689,7 +677,7 @@ async fn commit_map_restamp_corrects_owned_settlements_without_delivery_checks()
     std::fs::write(&path, format!("{contents}invalid trailing row\n")).unwrap();
     assert!(fixture
         .runtime
-        .dispatch("work.restamp", request.clone())
+        .work_restamp_op(request.clone())
         .await
         .is_err());
     fixture.assert_unchanged();
@@ -703,7 +691,7 @@ async fn commit_map_restamp_corrects_owned_settlements_without_delivery_checks()
     let digest = format!("{:x}", Sha256::digest(contents));
     let result = fixture
         .runtime
-        .dispatch("work.restamp", request.clone())
+        .work_restamp_op(request.clone())
         .await
         .unwrap();
     assert_eq!(
@@ -790,11 +778,7 @@ async fn commit_map_restamp_corrects_owned_settlements_without_delivery_checks()
         "wi_unreachable",
     ];
     let versions = ids.map(|id| fixture.version(id));
-    let retry = fixture
-        .runtime
-        .dispatch("work.restamp", request)
-        .await
-        .unwrap();
+    let retry = fixture.runtime.work_restamp_op(request).await.unwrap();
     assert_eq!(retry["alreadyCurrent"], json!({"count": 6, "ids": ids}));
     assert_eq!(
         retry["notInMap"],
@@ -1330,10 +1314,10 @@ async fn a_failed_score_correction_is_a_store_error_whatever_its_text_says() {
     )
     .unwrap();
     let rescore = |caller: &str| {
-        fixture.runtime.dispatch(
-            "work.rescore",
+        fixture.runtime.work_rescore_op(
             json!({"id": "wi_scored", "idempotencyKey": "correct-score", "score": 62,
-                "notes": "a defect turned up later", "callerSessionID": caller}),
+            "notes": "a defect turned up later", "callerSessionID": caller}),
+            None,
         )
     };
     let refusal = rescore("other-head").await.unwrap_err();

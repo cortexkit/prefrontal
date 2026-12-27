@@ -111,7 +111,6 @@ async fn scope_owner_describe_agent_returns_the_daemon_stamp_only_to_operators()
     scope_owner::set_current_scope_owner(Arc::clone(&owner));
     let _registered = RegisteredOwner(owner);
 
-    assert!(ManagerRuntime::handles(OP));
     let advertised: Vec<_> = served_operations()
         .into_iter()
         .filter(|op| op.name == OP)

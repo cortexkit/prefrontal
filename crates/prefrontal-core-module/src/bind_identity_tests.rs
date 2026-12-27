@@ -14,7 +14,6 @@ fn writes_census_is_a_manager_query() {
         census.kind,
         subc_protocol::manifest::ManagementOperationKind::Query
     ));
-    assert!(prefrontal_core_module::manager_runtime::ManagerRuntime::handles(&census.name));
 }
 use super::*;
 use prefrontal_core::rooms::store::RoomStore;
@@ -667,7 +666,6 @@ fn harness_delivery_receipt_has_its_kind_and_manager_handle() {
         .collect::<Vec<_>>();
     assert_eq!(matches.len(), 1);
     assert_eq!(matches[0].kind, ManagementOperationKind::Mutate);
-    assert!(ManagerRuntime::handles(name));
 }
 
 #[test]
@@ -676,7 +674,6 @@ fn codemode_scope_operations_are_manager_mutations() {
         prefrontal_core_module::codemode_scope::OPEN,
         prefrontal_core_module::codemode_scope::CLOSE,
     ] {
-        assert!(ManagerRuntime::handles(name));
         let matches: Vec<_> = served_operations()
             .into_iter()
             .filter(|op| op.name == name)
@@ -698,7 +695,6 @@ fn athena_pause_controls_are_manager_mutations() {
             .collect();
         assert_eq!(operations.len(), 1);
         assert_eq!(operations[0].kind, ManagementOperationKind::Mutate);
-        assert!(ManagerRuntime::handles(name));
     }
 }
 
@@ -1490,7 +1486,6 @@ fn activate_empty_identity_registry(handler: &CoreHandler, root: &Path) {
 
 #[tokio::test]
 async fn attribution_read_admits_only_operator_and_unscoped_astrocyte_and_validates_cursors() {
-    assert!(ManagerRuntime::handles("attribution.read"));
     assert_eq!(
         served_operations()
             .iter()

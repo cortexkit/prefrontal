@@ -1,0 +1,88 @@
+ask.get_active_for_task	head	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.get_active_for_task	worker	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.persist_answer	head	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.persist_answer	worker	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.prompt_campaign	head	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.prompt_campaign	worker	{"code":"invalid_request","message":"missing string param 'taskID'"}
+athena.cancel	head	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.cancel	worker	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.cancel_view	head	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.cancel_view	worker	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.consult	head	{"code":"invalid_request","message":"invalid athena.consult params: missing field `prompt`"}
+athena.consult	worker	{"code":"invalid_request","message":"invalid athena.consult params: missing field `prompt`"}
+athena.get_consult	head	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.get_consult	worker	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.pause	head	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.pause	worker	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.render_view	head	{"code":"invalid_request","message":"missing string param 'operation'"}
+athena.render_view	worker	{"code":"invalid_request","message":"missing string param 'operation'"}
+athena.resume	head	{"code":"invalid_request","message":"missing string param 'consultId'"}
+athena.resume	worker	{"code":"invalid_request","message":"missing string param 'consultId'"}
+gather.cancel	head	{"code":"invalid_request","message":"gather.cancel requires a valid sidekick research handle"}
+gather.cancel	worker	{"code":"invalid_request","message":"gather.cancel requires a valid sidekick research handle"}
+gather.wait_status	head	{"code":"invalid_request","message":"gather.wait_status requires a valid requestId"}
+gather.wait_status	worker	{"code":"invalid_request","message":"gather.wait_status requires a valid requestId"}
+manager.adopt_operator_launch	head	{"code":"invalid_request","message":"missing string param 'parentSessionId'"}
+manager.adopt_operator_launch	worker	{"code":"invalid_request","message":"missing string param 'parentSessionId'"}
+manager.cancel	head	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.cancel	worker	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.discard	head	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.discard	worker	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.get_task	head	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.get_task	worker	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.launch	head	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.launch	worker	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.list_tasks_for_parent	head	{"code":"invalid_request","message":"missing string param 'parentSessionId'"}
+manager.list_tasks_for_parent	worker	{"code":"invalid_request","message":"missing string param 'parentSessionId'"}
+manager.pause	head	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.pause	worker	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.prompt	head	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.prompt	worker	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.resume	head	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.resume	worker	{"code":"invalid_request","message":"missing string param 'backgroundTaskId'"}
+manager.retry_queued_launch	head	{"code":"invalid_request","message":"missing string param 'parentSessionId'"}
+manager.retry_queued_launch	worker	{"code":"invalid_request","message":"missing string param 'parentSessionId'"}
+work.campaign_view	head	{"code":"invalid_request","message":"work.campaign_view requires id"}
+work.campaign_view	worker	{"code":"invalid_request","message":"work.campaign_view requires id"}
+work.cancel_campaign_item	head	{"code":"invalid_request","message":"missing string param 'itemID'"}
+work.cancel_campaign_item	worker	{"code":"invalid_request","message":"missing string param 'itemID'"}
+work.create	head	{"code":"invalid_request","message":"work.create params: missing field `type`"}
+work.create	worker	{"code":"invalid_request","message":"work.create params: missing field `type`"}
+work.executions	head	{"code":"invalid_request","message":"missing string param 'workItemID'"}
+work.executions	worker	{"code":"invalid_request","message":"missing string param 'workItemID'"}
+work.get	head	{"code":"invalid_request","message":"missing string param 'id'"}
+work.get	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+work.integrate	head	{"code":"invalid_request","message":"integrate requires a campaign id"}
+work.integrate	worker	{"code":"invalid_request","message":"integrate requires a campaign id"}
+work.list_scoped	head	{"code":"caller_scope_required","message":"work.list_scoped requires callerDirectory (or a resolvable callerSessionID)"}
+work.list_scoped	worker	{"code":"caller_scope_required","message":"work.list_scoped requires callerDirectory (or a resolvable callerSessionID)"}
+work.rearm_slice	head	{"code":"invalid_request","message":"work.rearm_slice requires an item id or alias"}
+work.rearm_slice	worker	{"code":"invalid_request","message":"work.rearm_slice requires an item id or alias"}
+work.render_prompt	head	{"code":"invalid_request","message":"work.render_prompt view '' is unknown"}
+work.render_prompt	worker	{"code":"invalid_request","message":"work.render_prompt view '' is unknown"}
+work.render_scoped_list	head	{"code":"invalid_request","message":"work.render_scoped_list requires object value"}
+work.render_scoped_list	worker	{"code":"invalid_request","message":"work.render_scoped_list requires object value"}
+work.render_show	head	{"code":"invalid_request","message":"work.render_show requires integer now_ms"}
+work.render_show	worker	{"code":"invalid_request","message":"work.render_show requires integer now_ms"}
+work.render_value	head	{"result":{"rendered_text":"result: none"}}
+work.render_value	worker	{"result":{"rendered_text":"result: none"}}
+work.render_wait	head	{"code":"invalid_request","message":"work.render_wait requires task_ids array"}
+work.render_wait	worker	{"code":"invalid_request","message":"work.render_wait requires task_ids array"}
+work.rescore	head	{"code":"invalid_request","message":"missing string param 'id'"}
+work.rescore	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+work.resolve_alias	head	{"code":"caller_scope_required","message":"work.resolve_alias requires callerDirectory (or a resolvable callerSessionID)"}
+work.resolve_alias	worker	{"code":"caller_scope_required","message":"work.resolve_alias requires callerDirectory (or a resolvable callerSessionID)"}
+work.restamp	head	{"code":"invalid_request","message":"invalid_request: missing string param 'work_id'\nReview work(action=\"show\", id=...) and correct the request or repository state before retrying restamp."}
+work.restamp	worker	{"code":"invalid_request","message":"invalid_request: missing string param 'work_id'\nReview work(action=\"show\", id=...) and correct the request or repository state before retrying restamp."}
+work.set_status	head	{"code":"invalid_request","message":"missing string param 'id'"}
+work.set_status	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+work.settle	head	{"code":"invalid_request","message":"invalid_request: missing string param 'work_id'\nReview work(action=\"show\", id=...) and correct the request or repository state before retrying settle."}
+work.settle	worker	{"code":"invalid_request","message":"invalid_request: missing string param 'work_id'\nReview work(action=\"show\", id=...) and correct the request or repository state before retrying settle."}
+work.show_composite	head	{"code":"caller_scope_required","message":"work.show_composite requires callerDirectory (or a resolvable callerSessionID)"}
+work.show_composite	worker	{"code":"caller_scope_required","message":"work.show_composite requires callerDirectory (or a resolvable callerSessionID)"}
+work.stamp_merged	head	{"code":"invalid_request","message":"work.stamp_merged params: missing field `itemId`"}
+work.stamp_merged	worker	{"code":"invalid_request","message":"work.stamp_merged params: missing field `itemId`"}
+work.unblock	head	{"code":"invalid_request","message":"unblock requires a campaign slice id"}
+work.unblock	worker	{"code":"invalid_request","message":"unblock requires a campaign slice id"}
+work.score_report	head	{"code":"operator_carrier_required","message":"Only your Alfonso app on this computer or your paired phone can read the score report."}
+work.score_report	worker	{"code":"operator_carrier_required","message":"Only your Alfonso app on this computer or your paired phone can read the score report."}

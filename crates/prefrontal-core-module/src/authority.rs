@@ -15,8 +15,8 @@ use subc_protocol::{
 };
 
 use super::{
-    operator_app_authority::operator_route, session_state_carriers, CoreState, RouteContext,
-    RouteSurface,
+    operations::Op, operator_app_authority::operator_route, session_state_carriers, CoreState,
+    RouteContext, RouteSurface,
 };
 
 // The request handler validates the live scope before calling registry dispatch.
@@ -204,23 +204,24 @@ pub(super) enum WorkActor {
 pub(super) async fn dispatch_manager(
     state: &CoreState,
     route: Option<&RouteContext>,
-    method: &str,
+    op: Op,
     params: Value,
     actor: Option<WorkActor>,
 ) -> Result<Value, prefrontal_core_module::op_error::ManagerOpError> {
-    if method == "attribution.read" {
+    if op == Op::AttributionRead {
         let principal = route
             .filter(|route| route.surface == RouteSurface::Management && route.scope.is_none())
             .and_then(|route| route.carrier.as_ref());
         return state.manager.attribution_read(params, principal);
     }
-    if method == prefrontal_base::worker_describe::OP {
+    if op == Op::WorkerDescribe {
         let principal = route
             .filter(|route| route.surface == RouteSurface::Management)
             .and_then(|route| route.carrier.as_ref());
         return state.manager.dispatch_worker_describe(principal, params);
     }
-    if let Some(actor) = actor.filter(|_| method == "manager.resume") {
+    let method = op.row().name;
+    if let Some(actor) = actor.filter(|_| op == Op::ManagerResume) {
         let id = params["backgroundTaskId"]
             .as_str()
             .expect("admitted worker id");
@@ -244,13 +245,20 @@ pub(super) async fn dispatch_manager(
         }
         return state.manager.resume_admitted_worker(params).await;
     }
-    state
-        .manager
-        .dispatch_with_scope(route.and_then(|route| route.scope.as_ref()), method, params)
-        .await
+    prefrontal_base::heap_future::heap_future(|| {
+        crate::management_request::manager::serve(
+            &state.manager,
+            route.and_then(|route| route.scope.as_ref()),
+            op,
+            params,
+        )
+    })
+    .await
+    .unwrap_or_else(|| Err(ManagerOpError::unknown(method)))
 }
 
-pub(super) fn tool_mutation<'a>(method: &str, params: &'a Value) -> Option<WorkControlTarget<'a>> {
+pub(super) fn tool_mutation<'a>(op: Op, params: &'a Value) -> Option<WorkControlTarget<'a>> {
+    use Op::*;
     let classify = |id: &'a str| {
         if id.starts_with("bg_") {
             WorkControlTarget::Task(id)
@@ -260,17 +268,16 @@ pub(super) fn tool_mutation<'a>(method: &str, params: &'a Value) -> Option<WorkC
             WorkControlTarget::Item(id)
         }
     };
-    match method {
-        "manager.cancel" | "manager.discard" => params["backgroundTaskId"].as_str().map(classify),
-        "work.settle" | "work.restamp" | "work.rescore" => params["id"].as_str().map(classify),
-        "work.cancel_campaign_item" => params["itemID"].as_str().map(WorkControlTarget::Item),
-        "work.stamp_merged" => params["itemId"].as_str().map(WorkControlTarget::Item),
-        "work.integrate" => params["id"].as_str().map(WorkControlTarget::Campaign),
-        "work.set_status" if params["unexecutedOnly"] == true => {
+    match op {
+        ManagerCancel | ManagerDiscard => params["backgroundTaskId"].as_str().map(classify),
+        WorkSettle | WorkRestamp | WorkRescore => params["id"].as_str().map(classify),
+        WorkCancelCampaignItem => params["itemID"].as_str().map(WorkControlTarget::Item),
+        WorkStampMerged => params["itemId"].as_str().map(WorkControlTarget::Item),
+        WorkIntegrate => params["id"].as_str().map(WorkControlTarget::Campaign),
+        WorkSetStatus if params["unexecutedOnly"] == true => {
             params["id"].as_str().map(WorkControlTarget::Item)
         }
-        "athena.cancel" | "athena.cancel_view" | "athena.pause" | "athena.resume" => params
-            ["consultId"]
+        AthenaCancel | AthenaCancelView | AthenaPause | AthenaResume => params["consultId"]
             .as_str()
             .map(WorkControlTarget::Campaign),
         _ => None,

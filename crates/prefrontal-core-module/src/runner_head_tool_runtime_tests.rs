@@ -4891,7 +4891,6 @@ async fn runner_head_operator_gate(method: &str, params: Value) {
         assert_eq!(reply.header.ty, FrameType::Error, "{body}");
         assert_eq!(body["code"], expected, "{body}");
     }
-    assert!(ManagerRuntime::handles(method));
 }
 
 fn probe_real_table_counts(f: &Fixture) -> Vec<(String, i64)> {

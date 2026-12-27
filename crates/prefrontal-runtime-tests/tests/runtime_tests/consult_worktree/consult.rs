@@ -2697,11 +2697,8 @@ async fn consult_slow_freeze_replies_quickly_and_other_ops_remain_responsive() {
     intake_entered.await.unwrap();
 
     let list_runtime = runtime.clone();
-    let list_consults = tokio::spawn(async move {
-        list_runtime
-            .dispatch("athena.list_consults", json!({}))
-            .await
-    });
+    let list_consults =
+        tokio::spawn(async move { list_runtime.athena_list_consults_op(json!({})) });
     let list_replied_while_intake_was_held =
         task_finishes_during_cooperative_turns(&list_consults).await;
 
@@ -2781,8 +2778,7 @@ async fn consult_deferred_refused_include_fails_by_name() {
         .unwrap()
         .contains("/etc/hosts"));
     let view = runtime
-        .dispatch("athena.get_consult", json!({ "consultId": id }))
-        .await
+        .athena_get_consult_op(json!({ "consultId": id }))
         .unwrap();
     assert!(view.to_string().contains("/etc/hosts"));
 }
@@ -4198,10 +4194,7 @@ async fn athena_consult_refuses_removed_inputs_without_minting() {
     ] {
         let mut params = valid.clone();
         params[key] = value;
-        let error = runtime
-            .dispatch("athena.consult", params)
-            .await
-            .expect_err(key);
+        let error = runtime.athena_consult_op(params).await.expect_err(key);
         assert_eq!(error.code, "invalid_request", "{key}");
         assert!(error.message.contains(key), "{key}: {error:?}");
     }
@@ -4213,7 +4206,7 @@ async fn athena_consult_refuses_removed_inputs_without_minting() {
         .unwrap();
     assert_eq!(rows, 0);
 
-    let control_ack = runtime.dispatch("athena.consult", valid).await.unwrap();
+    let control_ack = runtime.athena_consult_op(valid).await.unwrap();
     let control_id = control_ack["consultId"].as_str().unwrap();
     let control = runtime.store.get_consult(control_id).unwrap().unwrap();
     assert_eq!(control.selection_mode, "class_policy");

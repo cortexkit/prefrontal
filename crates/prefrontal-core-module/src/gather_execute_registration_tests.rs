@@ -18,5 +18,4 @@ fn digest_delivered_event_and_get_query_are_registered_once() {
         operations[0].kind,
         subc_protocol::manifest::ManagementOperationKind::Query
     ));
-    assert!(ManagerRuntime::handles("events_get"));
 }

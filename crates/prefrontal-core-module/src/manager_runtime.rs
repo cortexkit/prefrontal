@@ -15,7 +15,7 @@ use crate::consult::service_items::is_consult_owned_clarification_ask;
 pub use crate::gather_evidence::service_items::gather_wire_session;
 use crate::gather_evidence::service_items::lineage_usage;
 use crate::worktree_runtime::timing as worktree_timing;
-use crate::{athena_render, flow_reconcile::FlowReconciler, work_view_render};
+use crate::{athena_render, flow_reconcile::FlowReconciler};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 mod activity_ledger;
 mod agent_details_dispatch;
@@ -53,6 +53,7 @@ mod managed_config;
 pub mod memory_report;
 #[cfg(test)]
 mod narrow_routing_tests;
+mod operation_methods;
 mod owned_control;
 mod persona_dispatch;
 mod phone_transcript;
@@ -3710,7 +3711,7 @@ impl ManagerRuntime {
         })
     }
 
-    fn harness_capabilities_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn harness_capabilities_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         let session_id =
             crate::harness_controls::session_id(&params).map_err(|error| ManagerOpError {
                 code: error.code,
@@ -3781,104 +3782,11 @@ impl ManagerRuntime {
     }
 
     /// Run a full rebuild only on an explicit maintenance-window request.
-    fn store_vacuum_op(&self) -> Result<Value, ManagerOpError> {
+    pub fn store_vacuum_op(&self) -> Result<Value, ManagerOpError> {
         self.store
             .vacuum()
             .map_err(|error| ManagerOpError::store(error.to_string()))?;
         Ok(json!({ "ok": true }))
-    }
-
-    /// True if `method` is a manager-domain op this runtime serves (the async path,
-    /// routed BEFORE the sync store dispatch).
-    pub fn handles(method: &str) -> bool {
-        if crate::inbox::phone::handles(method)
-            || crate::head_reader::handles(method)
-            || agent_details_dispatch::handles(method)
-            || method == crate::workspace_document::OP
-            || method == crate::window_check::OP
-            || method == crate::agent_registry_ops::OP_SET_PERSONA
-            || method == crate::runner_head::OP_SET_MODEL
-            || method == crate::runner_head::OP_FLUSH
-            || method == crate::runner_head::OP_PENDING_CHANGES
-            || method == crate::runner_head::OP_LOCATE
-            || method == crate::runner_head_refresh::OP_REFETCH_ALL
-            || method == "attribution.read"
-            || findings_op::handles(method)
-        {
-            return true;
-        }
-        if crate::codemode_scope::handles(method) || crate::harness_delivery_ops::handles(method) {
-            return true;
-        }
-        if work_view_render::handles(method)
-            || method == crate::inbox::chat::OP
-            || crate::persona_flows_ops::handles(method)
-            || crate::flow_sinks::handles_board(method)
-            || crate::flow_notice::handles(method)
-            || crate::module_notice::handles(method)
-            || method == crate::digest_events::OP
-            || method == crate::flow_wait_resolve::OP
-            || method == crate::work_unsettled::OP
-            || method == crate::work_status::OP
-        {
-            return true;
-        }
-        matches!(
-            method,
-            crate::runner_head::OP_START
-                | crate::runner_head::OP_FRESH_SESSION
-                | crate::runner_head::OP_IMPORT_HISTORY
-                | crate::runner_head::OP_INSTALL_VIEW
-                | crate::harness_controls::OP_CAPABILITIES
-                | "manager.status"
-                | "athena.consult"
-                | "athena.list_consults"
-                | "athena.get_consult"
-                | "athena.cancel"
-                | "athena.pause"
-                | "athena.resume"
-                | athena_render::OP_RENDER_VIEW
-                | athena_render::OP_CANCEL_VIEW
-                | "observe.recent_runs"
-                | "manager.launch"
-                | "manager.adopt_operator_launch"
-                | "manager.retry_queued_launch"
-                | "work.resolve_alias"
-                | "work.list_scoped"
-                | "work.show_composite"
-                | "store.vacuum"
-                | "manager.get_task"
-                | "manager.list_tasks_for_parent"
-                | "work.settle"
-                | "work.restamp"
-                | "work.rescore"
-                | "work.integrate"
-                | "work.unblock"
-                | "manager.discard"
-                | "manager.cancel"
-                | "manager.pause"
-                | "manager.resume"
-                | "manager.prompt"
-                | "manager.gate_eval"
-                | "manager.get_intent"
-                | "manager.run_sweep"
-                | "manager.run_inbox_pass"
-                | "manager.task_state"
-                | "manager.force_state"
-                | "llm.oneshot"
-                | crate::session_notice::auth::OP
-                | crate::scope_owner::describe_agent::OP
-                | prefrontal_base::worker_describe::OP
-                | "work.graph"
-                | crate::work_score_report::OP
-                | crate::peer_thread::OP
-                | crate::presence_delivery::OP
-                | prefrontal_base::awaited_work::approvals::READ
-                | prefrontal_base::awaited_work::approvals::WATCH
-                | crate::page_bundle::OP
-                | crate::user_commands::INVOKE
-                | crate::user_commands::STATUS
-        ) || crate::persona::wire::handles(method)
     }
 
     pub fn session_service(&self) -> crate::entorhinal_sessions::SubcSessionService {
@@ -4066,12 +3974,8 @@ impl ManagerRuntime {
         )
     }
 
-    /// Dispatch one persona wire op with the transport-derived authenticated
-    /// session identity (the route BIND identity; never a param). The wire
-    /// skeleton routes persona ops here BEFORE the generic manager branch so
-    /// the actor context survives; persona ops reached through the generic
-    /// [`ManagerRuntime::dispatch`] carry no identity and are rejected with
-    /// the `unauthenticated` envelope.
+    /// Dispatch a persona wire operation with the authenticated route identity,
+    /// never a caller-supplied parameter. An absent actor is unauthenticated.
     pub fn dispatch_persona(
         &self,
         method: &str,
@@ -4159,7 +4063,7 @@ impl ManagerRuntime {
         self.dispatch_persona_with_facts(method, params, actor, project_root, tool_catalog, None)
     }
 
-    async fn athena_render_view_op(
+    pub async fn athena_render_view_op(
         self: &Arc<Self>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
@@ -4212,7 +4116,7 @@ impl ManagerRuntime {
         })
     }
 
-    async fn athena_cancel_view_op(
+    pub async fn athena_cancel_view_op(
         self: &Arc<Self>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
@@ -4241,329 +4145,12 @@ impl ManagerRuntime {
         }
     }
 
-    /// Dispatch one manager op. Returns the JSON `result` value, or an error string
-    /// the caller maps to an Error frame.
-    pub async fn dispatch(
-        self: &Arc<Self>,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
-        if prefrontal_base::awaited_work::approvals::handles(method) {
-            return Err(ManagerOpError {
-                code: prefrontal_base::awaited_work::approvals::OPERATOR_REQUIRED,
-                message: "Only Alfonso Desktop on this computer, or an app or phone paired with it, can read waiting approvals.".into(),
-            });
-        }
-        if method == crate::inbox::chat::OP {
-            return Err(ManagerOpError {
-                code: "not_permitted",
-                message: crate::inbox::chat::not_permitted().message,
-            });
-        }
-        if method == crate::agent_registry_ops::OP_SET_PERSONA {
-            return Err(ManagerOpError {
-                code: "operator_required",
-                message: "agent.set_persona needs an operator route, such as the desktop or a local operator script. Nothing changed.".into(),
-            });
-        }
-        if method == crate::window_check::OP {
-            return Err(ManagerOpError {
-                code: crate::window_check::OPERATOR_REQUIRED,
-                message: crate::window_check::OPERATOR_REFUSAL.into(),
-            });
-        }
-        if method == "attribution.read" {
-            return self.attribution_read(params, None);
-        }
-        if method == crate::runner_head::OP_LOCATE {
-            return self
-                .runner_head_locate(params)
-                .map_err(|error| ManagerOpError {
-                    code: match error.code.as_str() {
-                        "invalid_params" => "invalid_params",
-                        "no_head" => "no_head",
-                        "not_on_runner" => "not_on_runner",
-                        _ => "runner_head_store",
-                    },
-                    message: error.message,
-                });
-        }
-        if method == crate::head_reader::BOARD {
-            return self
-                .head_reader_board(params, None)
-                .await
-                .map_err(|error| ManagerOpError {
-                    code: "head_reader_board_principal_required",
-                    message: error.message,
-                });
-        }
-        if crate::head_reader::handles(method) {
-            return Err(ManagerOpError {
-                code: "head_reader_operator_required",
-                message: crate::head_reader::refusal_text("head_reader_operator_required").into(),
-            });
-        }
-        if crate::inbox::phone::handles(method) {
-            return crate::inbox::phone::dispatch(method, params, &self.store, false, now_ms());
-        }
-        if crate::module_notice::handles(method) {
-            return self
-                .dispatch_module_notice(None, method, params)
-                .await
-                .map_err(|e| ManagerOpError {
-                    code: "notice.module_principal_refused",
-                    message: e.message,
-                });
-        }
-        if method == crate::session_notice::auth::OP {
-            return self.dispatch_session_notice(None, params).await;
-        }
-        if crate::flow_notice::handles(method)
-            || method == crate::work_unsettled::OP
-            || crate::flow_sinks::handles_board(method)
-        {
-            // These ops admit only the principal the daemon attested for the
-            // calling route. Internal dispatch has no route, so it passes no
-            // principal and they refuse, whatever the request body claims.
-            return heap_future(|| self.dispatch_flow_sink(None, method, params))
-                .await
-                .map_err(|e| ManagerOpError {
-                    code: e.code,
-                    message: e.message,
-                });
-        }
-        // Every request polls its op beneath this frame. Ops with large futures are built
-        // through heap_future so the frame holds a box for them rather than a stack slot
-        // sized like each of them.
-        let result = match method {
-            crate::runner_head_refresh::OP_REFETCH_ALL => Err(ManagerOpError {
-                code: "not_permitted",
-                message: crate::runner_head_refresh::tool_refetch::OPERATOR_REFUSAL.into(),
-            }),
-            crate::flow_wait_resolve::OP => Err(ManagerOpError {
-                code: "sink_principal_refused",
-                message: "sink_principal_refused".into(),
-            }),
-            crate::digest_events::OP => self.dispatch_events_get(None, None, params),
-            crate::harness_delivery_ops::RECEIPT => self
-                .dispatch_harness_delivery(None, method, params)
-                .map_err(|error| ManagerOpError {
-                    code: "unauthorized_caller",
-                    message: error.message,
-                }),
-            crate::codemode_scope::OPEN | crate::codemode_scope::CLOSE => {
-                heap_future(|| self.dispatch_codemode_scope(None, method, params))
-                    .await
-                    .map_err(|error| ManagerOpError {
-                        code: crate::carrier_ops::NOT_PERMITTED,
-                        message: error.message,
-                    })
-            }
-            _ if findings_op::handles(method) => self.diagnostics_op(method, params).await,
-            crate::harness_controls::OP_CAPABILITIES => self.harness_capabilities_op(params),
-            "manager.launch" => heap_future(|| self.launch(params)).await,
-            "manager.adopt_operator_launch" => {
-                heap_future(|| self.adopt_operator_launch_op(params)).await
-            }
-            "manager.retry_queued_launch" => {
-                heap_future(|| {
-                    self.work
-                        .retry_queued_launch(self.owned_work_ports(), params)
-                })
-                .await
-            }
-            work_view_render::OP_RENDER_SHOW => {
-                self.work
-                    .task_lifecycle_work_render_show(self.owned_work_ports(), params)
-                    .await
-            }
-            work_view_render::OP_RENDER_SCOPED_LIST | work_view_render::OP_RENDER_VALUE => {
-                work_view_render::dispatch(method, &params).map_err(|error| ManagerOpError {
-                    code: error.code,
-                    message: error.message,
-                })
-            }
-            "work.list_scoped" => {
-                let runtime = Arc::clone(self);
-                tokio::task::spawn_blocking(move || {
-                    runtime.work_surface_op("work.list_scoped", params)
-                })
-                .await
-                .map_err(|error| ManagerOpError::store(error.to_string()))?
-            }
-            "work.show_composite" => {
-                heap_future(|| {
-                    self.work
-                        .task_lifecycle_show_composite(self.owned_work_ports(), params)
-                })
-                .await
-            }
-            "work.resolve_alias" => self.work_surface_op(method, params),
-            "store.vacuum" => self.store_vacuum_op(),
-            "manager.get_task" => self.get_task_op(params),
-            "manager.list_tasks_for_parent" => self.list_tasks_for_parent_op(params),
-            "work.settle" => heap_future(|| self.work_settle_op(params)).await,
-            "work.restamp" => heap_future(|| self.work_restamp_op(params)).await,
-            "work.rescore" => heap_future(|| self.work_rescore_op(params, None)).await,
-            "work.integrate" => self.work_integrate_op_scoped(params).await,
-            "work.unblock" => self
-                .campaign
-                .work_unblock_op(self.owned_campaign_ports(), params),
-            "manager.discard" => heap_future(|| self.discard_op(params)).await,
-            "manager.cancel" => heap_future(|| self.cancel_op(params)).await,
-            "manager.pause" => {
-                heap_future(|| self.work.pause_worker_op(self.work_context(), params)).await
-            }
-            "manager.resume" => {
-                heap_future(|| {
-                    self.work
-                        .resume_worker_op(self.owned_work_context(), params)
-                })
-                .await
-            }
-            // Core-authored permission notices skip brief checks because their text is system content.
-            // Strip the `permissionNotice` wire field so owners cannot bypass reference notes or refusals.
-            "manager.prompt" => {
-                let mut params = params;
-                if let Some(object) = params.as_object_mut() {
-                    object.remove("permissionNotice");
-                }
-                heap_future(|| self.prompt_op(params)).await
-            }
-            method if agent_details_dispatch::handles(method) => {
-                self.dispatch_agent_details_read(method, params).await
-            }
-            crate::scope_owner::describe_agent::OP => {
-                crate::scope_owner::describe_agent::describe_agent(&self.store, params).await
-            }
-            "work.graph" => self.work_graph_op(params, None),
-            crate::work_score_report::OP => {
-                crate::work_score_report::build(Arc::clone(&self.store), params).await
-            }
-            crate::peer_thread::OP => crate::peer_thread::build(&self.store, params),
-            crate::presence_delivery::OP => crate::presence_delivery::build(&self.store, params),
-            crate::page_bundle::OP => self
-                .page_bundle_op(params)
-                .await
-                .map_err(crate::page_bundle::op_error),
-            crate::user_commands::INVOKE | crate::user_commands::STATUS => self
-                .work
-                .session_user_command_op(method, params, None)
-                .await
-                .map_err(|error| ManagerOpError {
-                    code: "unauthorized_caller",
-                    message: error.message,
-                }),
-            "llm.oneshot" => Err(ManagerOpError::invalid(
-                "llm.oneshot must be served as a held-open stream",
-            )),
-            "athena.consult" => {
-                let lane_id = opt_str(&params, "lane");
-                let caller_session = opt_str(&params, "callerSession");
-                let caller_harness =
-                    opt_str(&params, "callerHarness").unwrap_or_else(|| "opencode".to_string());
-                let result = heap_future(|| {
-                    self.campaign
-                        .athena_consult_op(self.owned_campaign_ports(), params)
-                })
-                .await?;
-                if let (Some(lane_id), Some(caller_session), Some(consult_id)) = (
-                    lane_id,
-                    caller_session,
-                    result
-                        .get("consultID")
-                        .or_else(|| result.get("consultId"))
-                        .and_then(Value::as_str),
-                ) {
-                    self.store
-                        .attach_board_lane(
-                            &RoomIdentity::new(caller_harness, caller_session),
-                            &lane_id,
-                            consult_id,
-                            now_ms(),
-                        )
-                        .map_err(|error| ManagerOpError::store(error.to_string()))?;
-                }
-                Ok(result)
-            }
-            "athena.list_consults" => self.campaign.consult.list_query(self.as_ref(), params),
-            "athena.get_consult" => self.campaign.consult.get_query(self.as_ref(), params),
-            athena_render::OP_RENDER_VIEW => self.athena_render_view_op(params).await,
-            athena_render::OP_CANCEL_VIEW => {
-                heap_future(|| self.athena_cancel_view_op(params)).await
-            }
-            crate::workspace_document::OP => Err(crate::workspace_document::unauthorized()),
-            prefrontal_base::worker_describe::OP => {
-                Err(prefrontal_base::worker_describe::unauthorized())
-            }
-            // Persona ops reached WITHOUT the authenticated route intercept:
-            // direct dispatch carries no transport identity, so the arm
-            // rejects with the `unauthenticated` envelope (returned as a
-            // result value, per the persona wire error contract).
-            // Every op `persona::wire::handles` claims takes this arm, so none
-            // of them falls through to `unknown`.
-            persona_op if crate::persona::wire::handles(persona_op) => {
-                Ok(self.dispatch_persona(persona_op, params, None))
-            }
-            method if crate::persona_flows_ops::handles(method) => {
-                // No transport actor is available on direct manager dispatch.
-                Err(ManagerOpError {
-                    code: "unauthenticated",
-                    message: "route identity required".into(),
-                })
-            }
-            "athena.cancel" => {
-                heap_future(|| {
-                    self.campaign
-                        .athena_cancel_op(self.owned_campaign_ports(), params)
-                })
-                .await
-            }
-            "athena.pause" => {
-                heap_future(|| {
-                    self.campaign
-                        .pause_consult_op(self.owned_campaign_ports(), params)
-                })
-                .await
-            }
-            "athena.resume" => {
-                heap_future(|| {
-                    self.campaign
-                        .resume_consult_op(self.owned_campaign_ports(), params)
-                })
-                .await
-            }
-            "observe.recent_runs" => self.observe_recent_runs_op(params),
-            // DIAGNOSTIC-ONLY (gated): reject on a production daemon.
-            method if crate::diagnostic_ops::handles(method) && !diagnostics_enabled() => Err(
-                ManagerOpError::invalid(&format!("{method} is diagnostic-only (disabled)")),
-            ),
-            "manager.status" => self.status(),
-            "manager.task_state" => self.task_state_op(params),
-            "manager.gate_eval" => heap_future(|| self.gate_eval_op(params)).await,
-            "manager.run_sweep" => heap_future(|| self.run_sweep_op()).await,
-            // Diagnostics only: one inbox scheduler pass now, so a test can drive inbox
-            // delivery without waiting for the recovery cadence.
-            "manager.run_inbox_pass" => {
-                let inbox_rows = self.run_inbox_scheduler_pass().await;
-                Ok(json!({ "inboxRows": inbox_rows }))
-            }
-            "manager.force_state" => self.force_state_op(params),
-            "manager.get_intent" => self.get_intent_op(params),
-            other => Err(ManagerOpError::unknown(other)),
-        };
-        self.recheck_queued_notices_after_mutation(method, None)
-            .await;
-        result
-    }
-
     /// Serve `work.status` for an already-admitted owner.
     ///
-    /// The scope arrived through `dispatch_with_scope`, so the owner is the
-    /// daemon-stamped flow's agent or the head route's own agent, never a
-    /// caller-supplied field. The state of each item comes from the same
+    /// The scope identifies the daemon-stamped flow's agent or the head
+    /// route's own agent, not a caller-supplied field. The state of each item comes from the same
     /// predicates `work show` and the idle-mason watchdog use.
-    fn work_status_op(
+    pub fn work_status_op(
         &self,
         scope: Option<&subc_protocol::scope::ScopeStamp>,
         params: Value,
@@ -4642,37 +4229,6 @@ impl ManagerRuntime {
         request_hash: &[u8; 32],
     ) -> Result<Value, subc_protocol::ErrorBody> {
         crate::inbox::chat::deliver(&self.store, gateway, params, request_hash, now_ms())
-    }
-
-    /// Dispatch transport requests without dropping their scope before relay
-    /// admission. Internal callers with no incoming stamp still use `dispatch`.
-    pub async fn dispatch_with_scope(
-        self: &Arc<Self>,
-        scope: Option<&subc_protocol::scope::ScopeStamp>,
-        method: &str,
-        params: Value,
-    ) -> Result<Value, ManagerOpError> {
-        if method == "manager.prompt"
-            && params["backgroundTaskId"]
-                .as_str()
-                .is_some_and(|id| id.starts_with("acc_"))
-        {
-            return self.answer_tool_permission(scope, params).await;
-        }
-        let scorer = || {
-            scope
-                .filter(|stamp| stamp.kind == subc_protocol::scope::ScopeKind::Head)
-                .and_then(|stamp| stamp.attributes.agent_id.clone())
-        };
-        match method {
-            crate::work_status::OP => self.work_status_op(scope, params),
-            "work.settle" => heap_future(|| self.work_settle_as(params, scorer())).await,
-            "work.rescore" => heap_future(|| self.work_rescore_op(params, scorer())).await,
-            "manager.discard" => heap_future(|| self.discard_as(params, scorer())).await,
-            // A request's whole op runs beneath this frame and the transport handler's; building
-            // dispatch through heap_future keeps its large future out of both frames.
-            _ => heap_future(|| self.dispatch(method, params)).await,
-        }
     }
 
     /// check of whether basal is registered when it computes a tool surface.
@@ -4846,7 +4402,7 @@ impl ManagerRuntime {
         }))
     }
 
-    fn observe_recent_runs_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn observe_recent_runs_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         let (before, limit) = parse_page_params(&params, "observe")?;
         let kind = params.get("kind").and_then(Value::as_str);
         if kind.is_some_and(|kind| !matches!(kind, "gather" | "oneshot")) {
@@ -4922,13 +4478,13 @@ impl ManagerRuntime {
 
     /// Diagnostic seam (e2e): read a task's persisted state + the in-flight slot count for
     /// its model, so a test can assert canonical-state + slot-release after recovery/crash.
-    fn task_state_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn task_state_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work.task_lifecycle_task_state_op(params)
     }
 
     /// Diagnostic seam (e2e): read a durable effect-intent row by id so tests can assert the
     /// dispatcher settled the intended row, not just that a downstream side effect happened.
-    fn get_intent_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub fn get_intent_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         let effect_id = req_str(&params, "effectId")?;
         let intent = self
             .store
@@ -5224,7 +4780,7 @@ impl ManagerRuntime {
     /// clock maturity gate so the completion path is deterministically testable over the
     /// wire. `reason` defaults to Idle. Not part of the production cadence (that is
     /// controlled by `spawn_cadence`).
-    async fn gate_eval_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub async fn gate_eval_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         self.work
             .task_lifecycle_gate_eval_op(self.work_context().ports, params)
             .await
@@ -10140,27 +9696,6 @@ pub(crate) mod tests {
         assert_eq!(recorder.model_fact_calls.lock().unwrap().len(), 2);
     }
 
-    /// `ManagerRuntime::handles` claims every persona wire op, so generic
-    /// dispatch must answer each one, without a transport identity, with the
-    /// persona `unauthenticated` envelope rather than an `unknown` op error.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn direct_dispatch_rejects_every_persona_wire_op_as_unauthenticated() {
-        let runtime =
-            runtime_with_cooldown_recorder(Arc::new(FakeRouteCooldownRecorder::default()));
-        for op in crate::persona::wire::OPERATIONS {
-            assert!(ManagerRuntime::handles(op), "{op} is claimed");
-            let reply = runtime
-                .dispatch(op, json!({}))
-                .await
-                .unwrap_or_else(|error| panic!("{op} direct dispatch failed: {error:?}"));
-            assert_eq!(
-                reply["error"]["code"],
-                crate::persona::wire::codes::UNAUTHENTICATED,
-                "{op}: {reply}"
-            );
-        }
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn persona_module_catalog_is_empty_until_fetched_and_tracks_generation() {
         fn render(modules: std::collections::BTreeMap<String, bool>) -> String {
@@ -11127,32 +10662,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn handles_only_manager_ops() {
-        assert!(ManagerRuntime::handles("manager.launch"));
-        assert!(!ManagerRuntime::handles("athena.campaign_raw"));
-        assert!(!ManagerRuntime::handles("athena.resolve_campaign_decision"));
-        assert!(!ManagerRuntime::handles("campaign.evidence_query"));
-        assert!(ManagerRuntime::handles("work.settle"));
-        assert!(ManagerRuntime::handles("work.restamp"));
-        assert!(ManagerRuntime::handles("work.rescore"));
-        assert!(ManagerRuntime::handles(
-            work_view_render::OP_RENDER_SCOPED_LIST
-        ));
-        assert!(ManagerRuntime::handles(work_view_render::OP_RENDER_SHOW));
-        assert!(ManagerRuntime::handles(work_view_render::OP_RENDER_VALUE));
-        assert!(!ManagerRuntime::handles("work.create"));
-        assert!(!ManagerRuntime::handles("manager.unknown"));
-        // The council ops were retired with the host council stack; nothing may still route them.
-        for retired in [
-            "council.prepare_prompt",
-            "council.finalize",
-            "council.launch_members",
-        ] {
-            assert!(!ManagerRuntime::handles(retired), "{retired}");
-        }
-    }
-
     #[derive(Debug, serde::Deserialize)]
     struct DisplayReadContractFixture {
         #[serde(rename = "_provenance")]
@@ -11461,27 +10970,6 @@ pub(crate) mod tests {
                 part_type: DisplayPartType::Text,
             })]
         );
-    }
-
-    #[tokio::test]
-    async fn unknown_manager_op_reports_unknown_method() {
-        let rt = runtime();
-        let err = rt
-            .dispatch("manager.frobnicate", json!({}))
-            .await
-            .err()
-            .unwrap();
-        assert_eq!(err.code, "unknown_method");
-    }
-
-    #[tokio::test]
-    async fn spec_v2_operations_are_not_handled_or_dispatched() {
-        let rt = runtime();
-        for operation in ["work.spec_command", "spec.v2.control", "spec.v2.status"] {
-            assert!(!ManagerRuntime::handles(operation), "{operation}");
-            let error = rt.dispatch(operation, json!({})).await.unwrap_err();
-            assert_eq!(error.code, "unknown_method", "{operation}");
-        }
     }
 
     #[test]
@@ -13153,7 +12641,6 @@ async fn peer_delivery_failures_leave_the_inbox_item_pending() {
 }
 
 use crate::campaign::SLOW_SWEEP_MS;
-use prefrontal_campaign::campaign::scaffolding::diagnostics_enabled;
 #[cfg(test)]
 use prefrontal_campaign::campaign::scaffolding::sha256_bytes;
 use prefrontal_campaign::consult::query_items::parse_page_params;

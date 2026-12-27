@@ -27,7 +27,7 @@ impl ManagerRuntime {
         self.work_settle_as(params, None).await
     }
 
-    pub(super) async fn work_settle_as(
+    pub async fn work_settle_as(
         &self,
         params: Value,
         scorer_agent_id: Option<String>,
@@ -68,7 +68,7 @@ impl ManagerRuntime {
         Ok(result)
     }
 
-    pub(super) async fn work_rescore_op(
+    pub async fn work_rescore_op(
         &self,
         params: Value,
         scorer_agent_id: Option<String>,
@@ -103,7 +103,7 @@ impl ManagerRuntime {
         self.discard_as(params, None).await
     }
 
-    pub(super) async fn discard_as(
+    pub async fn discard_as(
         &self,
         params: Value,
         scorer_agent_id: Option<String>,
@@ -126,7 +126,7 @@ impl ManagerRuntime {
             })
     }
 
-    pub(super) async fn work_integrate_op_scoped(
+    pub async fn work_integrate_op_scoped(
         self: &Arc<Self>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
