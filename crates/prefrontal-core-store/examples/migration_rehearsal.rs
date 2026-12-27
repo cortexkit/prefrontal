@@ -64,14 +64,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as i64;
-    let passes: [(&str, BootPass); 7] = [
-        ("inbox_adopt_group_a", |store, now| {
-            let report = store.inbox_adopt_group_a(now)?;
-            Ok(format!(
-                "adopted={} unresolved={}",
-                report.adopted, report.unresolved
-            ))
-        }),
+    let passes: [(&str, BootPass); 5] = [
         ("inbox_adopt_group_b", |store, now| {
             let report = store.inbox_adopt_group_b(now)?;
             Ok(format!(
@@ -91,13 +84,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(format!(
                 "adopted={} unresolved={}",
                 report.adopted, report.unresolved
-            ))
-        }),
-        ("inbox_adopt_group_e", |store, now| {
-            let report = store.inbox_adopt_group_e(now)?;
-            Ok(format!(
-                "adopted={} unresolved={} retired={}",
-                report.adopted, report.unresolved, report.retired
             ))
         }),
         ("inbox_adopt_group_f", |store, now| {

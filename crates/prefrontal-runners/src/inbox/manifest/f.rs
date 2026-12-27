@@ -11,7 +11,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::spend_limit_notices::AlfonsoCoreStore::record_spend_limit_delivery"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{budget_owner, cursor}",
         currentness: "historical crossing; remains informative after the limit resets",
         principal: "core",
@@ -33,7 +32,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::unshipped_work_notices::AlfonsoCoreStore::tell_unshipped_work"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{agent_id, settled commits: [work_item_id, merged_ref]}",
         currentness: "store: inbox::claim::current, UnshippedWork; every listed commit is still unreleased and still the one its item settled on",
         principal: "core",
@@ -55,7 +53,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::store_set_back::AlfonsoCoreStore::report_results_missing_since"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{the store's time before the gap, call id or module and work key}",
         currentness: "none: the result stays missing until its receiver looks for it",
         principal: "core",
@@ -77,7 +74,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::owned_execution_stall::AlfonsoCoreStore::finish_owned_execution_stall_scan"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{kind, execution_id, stalled_since, movement_at, notice_count, moving} or {paused, execution_id, paused_at, last_reminded_at}",
         currentness: "store: the execution is still listed running and has not moved since the alert; pause reminders require the same open, nonterminal pause episode",
         principal: "core",
@@ -99,7 +95,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::sidekick_progress::post_spend_pause_if_due"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{sidekick request, task position, spend-pause episode}",
         currentness: "store: at least one group in the open task still has this spend-pause episode",
         principal: "core",
@@ -124,7 +119,6 @@ pub const ROWS: &[FamilyRow] = &[
         ],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{task_id, prompt_attempt}",
         currentness: "historical delivery refusal; remains informative after a later retry",
         principal: "core",
@@ -160,16 +154,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "'notify_parent'",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=notify_parent, stall notice)",
-                unit_key: "(task id, run id, stall episode)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the task and its liveness state",
-                content: "the stall notice with open ask ids",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{task_id, run_id, stall_episode}",
         currentness: "store: the run is still stalled and not paused (legacy recheck: effects::recheck_worker_stall_notice)",
         principal: "core",
@@ -191,7 +175,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["notify::worker_call"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{task_id, client id or minted send id}",
         currentness: "store: the notice is not withdrawn and no later edition with the same key replaced it",
         principal: "core",
@@ -213,7 +196,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["AlfonsoCoreStore::worker_escape_record"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{request_id}",
         currentness: "store: the escape request is still pending (closing it withdraws the item)",
         principal: "core",
@@ -240,16 +222,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "WorkService::send_revival_generation_outcome_wake",
                 "\"notify_parent\"",
             ),
-        ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=notify_parent, still-dead revival outcome)",
-                unit_key: "(task id, armed-at)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the revival record",
-                content: "the revival failure notice",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
         ],
         identity: "{task_id, armed_at_ms}",
         currentness: "store: the revival outcome is still dead and unnotified",
@@ -297,16 +269,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"notify_parent\"",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=notify_parent, deterministic per refusal)",
-                unit_key: "(task id, refusal kind, attempt)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the queued source send and its notified flag",
-                content: "the refusal notice",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{task_id, refusal_kind, attempt}",
         currentness: "store: the task is still refused or waiting for that cause",
         principal: "core",
@@ -336,16 +298,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"notify_parent\"",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=notify_parent) and the parked hold record",
-                unit_key: "the stable notice identity on the hold record",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the parked hold record (restart redrives from it)",
-                content: "the actionable substrate warning",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{task_id, notice_id}",
         currentness: "store: the worker is still parked with that notice identity",
         principal: "core",
@@ -374,16 +326,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "WorkService::mint_undeclared_idle_finalize_nudge",
                 "\"prompt_session\"",
             ),
-        ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=prompt_session to the worker session)",
-                unit_key: "(task id, run id, assistant stop message id)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the run",
-                content: "the request to emit the result declaration",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
         ],
         identity: "{task_id, run_id, message_id}",
         currentness: "store: the run is idle without a declared result",
@@ -420,8 +362,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "'prompt_session'",
             ),
         ],
-        sources: &[
-        ],
         identity: "none: the shared legacy planner composes other families' fires",
         currentness: "none",
         principal: "core",
@@ -456,16 +396,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"renudge_parent\"",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=notify_parent, deterministic follow-up)",
-                unit_key: "the original intent's effect id",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the original settled-undelivered intent",
-                content: "the follow-up text",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{original_effect_id}",
         currentness: "store: the original notice's source is still current",
         principal: "core",
@@ -487,16 +417,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &[],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=prompt_session, rung-2 board nudge)",
-                unit_key: "the claimed board nudge id",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the board nudge claim",
-                content: "the corrective prompt",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{agent_id, nudge_id}",
         currentness: "store: the head is still idle with no newer user message since the nudge was claimed",
         principal: "core",
@@ -525,16 +445,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "ManagerRuntime::maybe_nudge_reasoning_only_stop",
                 "\"prompt_session\"",
             ),
-        ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=prompt_session, reasoning-only stop correction)",
-                unit_key: "the reserved nudge (session, assistant message)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the nudge reservation",
-                content: "the corrective prompt",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
         ],
         identity: "{session_id, message_id}",
         currentness: "store: the stop is still the session's latest disposition",
@@ -565,16 +475,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"notify_parent\"",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=notify_parent, deterministic per retention)",
-                unit_key: "(task id, retention kind)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the retained checkout state",
-                content: "the retention notice",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{task_id, run_id, retention_kind}",
         currentness: "store: the worktree is still retained for that reason",
         principal: "core",
@@ -604,7 +504,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "family_f::post(\"worktree_include_copy_notice\")",
             ),
         ],
-        sources: &[],
         identity: "{task_id}",
         currentness: "store: a launch's completed hydration reported a failed copy",
         principal: "core",
@@ -656,16 +555,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "ensure_spec_owner_notice_tx",
                 "'notify_parent'",
             ),
-        ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=notify_parent to the campaign caller)",
-                unit_key: "the deterministic notice id (campaign, subject, revision)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the campaign, spec and work-graph state",
-                content: "the notice text",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
         ],
         identity: "{campaign_id, subject, revision}",
         currentness: "store: the campaign or slice is still in the state the notice reports",

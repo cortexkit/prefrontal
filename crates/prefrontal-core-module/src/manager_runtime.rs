@@ -6576,13 +6576,6 @@ impl ManagerRuntime {
                 eprintln!("[inbox] adopted room notice settlement failed: {error}");
                 0
             }
-        } + match self.store.inbox_reconcile_adopted_group_e(now_ms()) {
-            Ok(changed) => changed,
-            Err(error) => {
-                failed = true;
-                eprintln!("[inbox] adopted group (e) notice settlement failed: {error}");
-                0
-            }
         };
         let scheduler = Arc::new(scheduler);
         let (scheduled, pass_deadline, due, schedule_failed) = crate::inbox_account_gate::run_pass(

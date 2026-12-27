@@ -1,6 +1,4 @@
-//! Group (a) of the move to the inbox: the core producers that tell a parent
-//! that delegated work ended, and the upgrade step that adopts the notices
-//! they left behind as legacy effect intents.
+//! Core notices that tell a parent that delegated work ended.
 //!
 //! Producers insert their item inside the transaction that records the end of
 //! the work, through [`insert_core_notice_tx`]. An inbox policy outcome never
@@ -13,13 +11,6 @@
 //! - a parent that resolves to no registered agent is handled the same way;
 //! - a core family holding more than [`super::INBOX_PENDING_LIMIT`] pending
 //!   items for one target is not refused; crossing the limit records an alarm.
-//!
-//! Adoption runs once at module start, before the inbox scheduler. Each
-//! unsettled legacy notice becomes at most one item; one whose target cannot
-//! be resolved, or whose insert is refused, stays with the effect path. A notice the effect path
-//! may already have handed to a host becomes `unconfirmed` and keeps its
-//! `effect_id`, so it is never sent twice; [`reconcile_adopted_tx`] then
-//! follows the legacy intent until it settles.
 
 use cortexkit_role_agent_inbox::{
     errors::Refusal,
@@ -238,7 +229,7 @@ pub(crate) fn insert_core_notice_timed_tx(
     due: Option<i64>,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
-    insert_core_notice_with_options(tx, target, notice, due, false, now)
+    insert_core_notice_with_options(tx, target, notice, due, now)
 }
 
 /// [`insert_core_notice_tx`] for a producer whose transaction is already open
@@ -249,18 +240,7 @@ pub(crate) fn insert_core_notice_conn(
     notice: &CoreNotice,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
-    insert_core_notice_with_options(conn, target, notice, None, false, now)
-}
-
-/// Custody can outlive a worker. Preserve the legacy unit even after target
-/// terminalization so its original receipt, not a fresh send, settles it.
-pub(crate) fn insert_adopted_core_notice_tx(
-    tx: &Transaction<'_>,
-    target: &InboxTarget,
-    notice: &CoreNotice,
-    now: i64,
-) -> rusqlite::Result<CoreNoticeOutcome> {
-    insert_core_notice_with_options(tx, target, notice, None, true, now)
+    insert_core_notice_with_options(conn, target, notice, None, now)
 }
 
 fn insert_core_notice_with_options(
@@ -268,7 +248,6 @@ fn insert_core_notice_with_options(
     target: &InboxTarget,
     notice: &CoreNotice,
     due: Option<i64>,
-    legacy: bool,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
     // Display references are part of the durable notice's equality hash, not
@@ -285,11 +264,8 @@ fn insert_core_notice_with_options(
     let (mut wire, excerpt) = bounded_notice_with_options(notice, data, due);
     wire.replace_key.clone_from(&notice.replace_key);
     wire.attention = notice.attention;
-    let mut context = InboxContext::core(notice.family, notice.attention)
+    let context = InboxContext::core(notice.family, notice.attention)
         .with_source(notice.source.clone(), false);
-    if legacy {
-        context = context.for_legacy_adoption();
-    }
     // Only core may post a core template.
     let catalog = notice
         .template
@@ -672,132 +648,9 @@ pub struct AdoptionReport {
     pub retired: usize,
 }
 
-/// Adopt every unsettled legacy worker completion notice. Its unit is one
-/// intent, `notify-{task_id}-r{run}` (or the older `notify-{task_id}`), and
-/// it becomes exactly one item: a rerun finds the item by its
-/// `legacy_effect_id` and adopts nothing.
-///
-/// Every unsettled status means the notice may already be in a host's
-/// custody (`sent_pending` after a dispatch, `outcome_unknown`, a Pi
-/// `not_sent` awaiting its own redrive), so the item is `unconfirmed`: never
-/// pushed by the inbox, readable by the head, and settled by
-/// [`reconcile_adopted_tx`] when the legacy intent settles. The intent stays
-/// with the effect path, which keeps redriving it.
-fn adopt_worker_completions_tx(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<AdoptionReport> {
-    let rows = tx
-        .prepare(
-            "SELECT e.effect_id, e.task_id, COALESCE(e.target_session,''), e.payload_json,
-                    COALESCE(t.started_at, t.time_created)
-             FROM effect_intent e JOIN manager_task t ON t.background_task_id = e.task_id
-             WHERE (e.effect_id = 'notify-' || e.task_id OR e.effect_id LIKE 'notify-' || e.task_id || '-r%')
-               AND e.status IN ('sent_pending','outcome_unknown','not_sent','waiting_on_run')
-               AND NOT EXISTS (SELECT 1 FROM inbox_item i WHERE i.legacy_effect_id = e.effect_id)
-             ORDER BY e.created_at, e.effect_id",
-        )?
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut report = AdoptionReport::default();
-    for (effect_id, task_id, parent_session, payload_json, current_run) in rows {
-        let run = effect_id
-            .strip_prefix(&format!("notify-{task_id}-r"))
-            .and_then(|run| run.parse::<i64>().ok())
-            .unwrap_or(current_run);
-        let notice = legacy_prompt_notice(
-            WORKER_COMPLETION,
-            WORKER_COMPLETION_TEMPLATE,
-            format!("{WORKER_COMPLETION}:{task_id}:{run}"),
-            &payload_json,
-            format!("work(\"show\", id={task_id})"),
-            worker_completion_source(&task_id, run),
-        );
-        let target = match resolve_worker_parent_tx(tx, &task_id, &parent_session)? {
-            Ok(target) => target,
-            Err(unresolved) => {
-                tracing::warn!(
-                    effect_id,
-                    task_id,
-                    reason = unresolved.as_str(),
-                    "legacy worker completion left with the effect path: its parent has no inbox target"
-                );
-                alarm_tx(
-                    tx,
-                    &format!("{WORKER_COMPLETION}_adoption_{}", unresolved.as_str()),
-                    None,
-                    now,
-                )?;
-                report.unresolved += 1;
-                continue;
-            }
-        };
-        if let CoreNoticeOutcome::Inserted { item_id, .. } =
-            insert_core_notice_tx(tx, &target, &notice, now)?
-        {
-            tx.execute(
-                "UPDATE inbox_item SET state='unconfirmed', legacy_effect_id=?2, notice_state='unnamed'
-                 WHERE item_id=?1 AND state='pending'",
-                params![item_id, effect_id],
-            )?;
-            report.adopted += 1;
-        }
-    }
-    Ok(report)
-}
-
-/// Adopt every unsettled legacy consult completion notice
-/// (`notify-consult-{consult_id}`), as for worker completions.
-fn adopt_consult_completions_tx(
-    tx: &Transaction<'_>,
-    now: i64,
-) -> rusqlite::Result<AdoptionReport> {
-    let rows = tx
-        .prepare(
-            "SELECT e.effect_id, e.task_id, COALESCE(e.target_session,''), e.payload_json
-             FROM effect_intent e JOIN consult c ON c.consult_id = e.task_id
-             WHERE e.effect_id = 'notify-consult-' || e.task_id
-               AND NOT EXISTS (SELECT 1 FROM campaign WHERE campaign_id = e.task_id)
-               AND e.status IN ('sent_pending','outcome_unknown','not_sent','waiting_on_run')
-               AND NOT EXISTS (SELECT 1 FROM inbox_item i WHERE i.legacy_effect_id = e.effect_id)
-             ORDER BY e.created_at, e.effect_id",
-        )?
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut report = AdoptionReport::default();
-    for (effect_id, consult_id, session, payload_json) in rows {
-        let notice = consult_notice(&consult_id, "legacy", &payload_json);
-        match insert_for_session_tx(tx, None, &session, &notice, now)? {
-            CoreNoticeOutcome::Inserted { item_id, .. } => {
-                tx.execute(
-                    "UPDATE inbox_item SET state='unconfirmed', legacy_effect_id=?2, notice_state='unnamed'
-                     WHERE item_id=?1 AND state='pending'",
-                    params![item_id, effect_id],
-                )?;
-                report.adopted += 1;
-            }
-            CoreNoticeOutcome::Unresolved { .. } => report.unresolved += 1,
-            CoreNoticeOutcome::Refused { .. } => {}
-        }
-    }
-    Ok(report)
-}
-
 /// A consult's completion notice for its caller, from the payload the
-/// consult terminal transaction built. `attempt` scopes the key: the phase
-/// epoch the terminal transition moved to, or `legacy` for an adoption.
+/// consult terminal transaction built. The notice key includes the phase epoch
+/// so each terminal transition gets its own notice.
 fn consult_notice(consult_id: &str, attempt: &str, payload_json: &str) -> CoreNotice {
     let payload = serde_json::from_str::<Value>(payload_json).unwrap_or(Value::Null);
     let path = payload["path"].as_str().map(str::to_owned);
@@ -946,47 +799,6 @@ pub(crate) fn campaign_notice_matches_tx(
     Ok(stored
         .and_then(|stored| serde_json::from_str::<Value>(&stored).ok())
         .is_some_and(|stored| stored == expected))
-}
-
-/// Adopt every unsettled legacy campaign notice: approval asks and report
-/// publications, by their notice ids.
-fn adopt_campaign_notices_tx(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<AdoptionReport> {
-    let rows = tx
-        .prepare(
-            "SELECT e.effect_id, c.campaign_id, COALESCE(e.target_session,''), e.payload_json
-             FROM effect_intent e JOIN campaign c
-               ON e.effect_id LIKE 'notify-approval-' || c.campaign_id || '-r%'
-               OR (e.task_id = c.campaign_id AND e.effect_id LIKE 'notify-consult-' || c.campaign_id || '%')
-             WHERE e.status IN ('sent_pending','outcome_unknown','not_sent','waiting_on_run')
-               AND NOT EXISTS (SELECT 1 FROM inbox_item i WHERE i.legacy_effect_id = e.effect_id)
-             ORDER BY e.created_at, e.effect_id",
-        )?
-        .query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut report = AdoptionReport::default();
-    for (effect_id, campaign_id, session, payload_json) in rows {
-        let notice = campaign_notice(&campaign_id, &effect_id, &payload_json);
-        match insert_for_session_tx(tx, None, &session, &notice, now)? {
-            CoreNoticeOutcome::Inserted { item_id, .. } => {
-                tx.execute(
-                    "UPDATE inbox_item SET state='unconfirmed', legacy_effect_id=?2, notice_state='unnamed'
-                     WHERE item_id=?1 AND state='pending'",
-                    params![item_id, effect_id],
-                )?;
-                report.adopted += 1;
-            }
-            CoreNoticeOutcome::Unresolved { .. } => report.unresolved += 1,
-            CoreNoticeOutcome::Refused { .. } => {}
-        }
-    }
-    Ok(report)
 }
 
 /// How a legacy intent's current row settles the item adopted from it.
@@ -1180,29 +992,6 @@ impl AlfonsoCoreStore {
                 params![family, idempotency_key],
                 |row| row.get(0),
             )
-        })
-    }
-
-    /// Module-start upgrade step for group (a): adopt the families' unsettled
-    /// legacy notices, then settle what has already settled. Run before the
-    /// inbox scheduler starts.
-    pub fn inbox_adopt_group_a(&self, now: i64) -> Result<AdoptionReport, CoreStoreError> {
-        self.with_conn(|c| {
-            let tx = crate::board_generations::transaction_with_behavior(
-                c,
-                TransactionBehavior::Immediate,
-            )?;
-            let workers = adopt_worker_completions_tx(&tx, now)?;
-            let consults = adopt_consult_completions_tx(&tx, now)?;
-            let campaigns = adopt_campaign_notices_tx(&tx, now)?;
-            let report = AdoptionReport {
-                adopted: workers.adopted + consults.adopted + campaigns.adopted,
-                unresolved: workers.unresolved + consults.unresolved + campaigns.unresolved,
-                retired: 0,
-            };
-            reconcile_adopted_tx(&tx, now)?;
-            tx.commit_input()?;
-            Ok(report)
         })
     }
 

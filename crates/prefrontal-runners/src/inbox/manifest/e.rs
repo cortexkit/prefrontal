@@ -1,26 +1,7 @@
 //! Group (e) rows: flow digests, flow owner notices, flow-template expiry,
 //! external events and late results, schedules.
-//!
-//! Most of these families post legacy wake fires through store functions the
-//! gate does not enumerate (only `enqueue_wake_fire` itself is a token), so
-//! their rows list no call site; the shared planner that delivers their fires
-//! is the `wake_planner` row in group (f).
 
 use super::*;
-
-/// A wake fire that was never claimed, or was claimed with its intent.
-const fn wake_fire_source(source: &'static str, unit_key: &'static str) -> LegacySource {
-    LegacySource {
-        source,
-        unit_key,
-        supersedes:
-            "unclaimed fires; a claimed shared intent only when no unmoved fire remains on it",
-        keeps: "the producer's own record (sink receipt, schedule, relay record, registration)",
-        content: "the fire's body",
-        custody: "fire stamped with an effect_id whose intent is sent_pending, outcome_unknown \
-                  or in Pi plugin custody",
-    }
-}
 
 pub const ROWS: &[FamilyRow] = &[
     FamilyRow {
@@ -30,7 +11,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["runner_head_refresh: a recomposed head plan changed a fixed member"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{agent_id, native_session, fixed_member}",
         currentness: "the owner was refused a plan change for a fixed session member",
         principal: "core",
@@ -52,10 +32,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["flow_sinks (sink.digest), committed by the store with the sink receipt"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[wake_fire_source(
-            "wake_fire(source_kind=Flow) from sink.digest",
-            "(flow_id, input key); a replace_key edition replaces the undelivered one",
-        )],
         identity: "{flow_id, flow_version, input_key}",
         currentness: "store: the fire's edition is still the newest for its replace key",
         principal: "the flow's attested owner",
@@ -81,10 +57,6 @@ pub const ROWS: &[FamilyRow] = &[
         ],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[wake_fire_source(
-            "wake_fire(source_kind=Flow) from flow.owner_notice",
-            "(flow_id, health replace key); the latest pending health edition",
-        )],
         identity: "{flow_id, notice_id} for health; {notice_id} for move notices",
         currentness: "store: only the latest health edition per flow; one move notice per receipt",
         principal: "core",
@@ -106,10 +78,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::flow_templates::notify_expired"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[wake_fire_source(
-            "wake_fire(source_kind=Flow) for an expired watch (Piggyback action and cap)",
-            "(template instance id, notice sequence)",
-        )],
         identity: "{instance_id, notice_seq}",
         currentness: "store: the instance is still expiry_notified at that notice sequence",
         principal: "core",
@@ -131,10 +99,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::relay_record::late_results::apply_late_results"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[wake_fire_source(
-            "wake_fire(source_kind=ExternalEvent), including late tool and provider results",
-            "(relay record id, entry); replay-deduplicated by input key",
-        )],
         identity: "{relay_record_id, entry_id}",
         currentness: "store: the relay record entry is closed with that result",
         principal: "core",
@@ -159,10 +123,6 @@ pub const ROWS: &[FamilyRow] = &[
         ],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[wake_fire_source(
-            "wake_fire(source_kind=Schedule), one due occurrence",
-            "(schedule id, due time); a changed edition supersedes the undelivered one",
-        )],
         identity: "{schedule_id, due_at_ms, content hash}",
         currentness: "store: the schedule still exists with that occurrence's edition",
         principal: "the schedule's attested owner",

@@ -1,5 +1,4 @@
-//! Operational notices and their legacy upgrade. An effect already in host
-//! custody remains owned by that effect; adoption never sends a second copy.
+//! Operational notices, including recovery of parked workers.
 
 use super::adopt_a::{
     core_notice_key_sql, insert_for_resolved_session_tx, resolve_consult_notice_target_tx,
@@ -181,18 +180,6 @@ fn notice_tx(
     })
 }
 
-pub(crate) fn post_tx(
-    tx: &Transaction<'_>,
-    family: &'static str,
-    key: &str,
-    task: Option<&str>,
-    session: &str,
-    payload: &Value,
-    now: i64,
-) -> rusqlite::Result<CoreNoticeOutcome> {
-    post_with_origin_tx(tx, family, key, task, session, payload, None, now)
-}
-
 /// The identity of the notice about a failed campaign and its report.
 pub fn spec_failure_notice_key(campaign_id: &str) -> String {
     format!("notify-consult-{campaign_id}")
@@ -290,53 +277,22 @@ fn log_already_posted(key: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn notice_with_origin_tx(
-    c: &Connection,
-    family: &'static str,
-    key: &str,
-    task: Option<&str>,
-    session: &str,
-    payload: &Value,
-    legacy_created: Option<i64>,
-) -> rusqlite::Result<CoreNotice> {
-    let mut notice = notice_tx(c, family, key, task, session, payload)?;
-    if let Some(created) = legacy_created {
-        notice.source["legacy_created_at_ms"] = json!(created);
-        if notice.source["run"]
-            .as_i64()
-            .is_some_and(|run| created < run)
-        {
-            // An old task-only effect key must not consume a later run's
-            // native idempotency key when the previous run is no longer stored.
-            notice.idempotency_key = format!("{family}:legacy:{key}");
-            notice.source["run"] = json!(-1);
-        }
-    }
-    Ok(notice)
-}
-
-#[allow(clippy::too_many_arguments)]
-fn post_with_origin_tx(
+pub(crate) fn post_tx(
     tx: &Transaction<'_>,
     family: &'static str,
     key: &str,
     task: Option<&str>,
     session: &str,
     payload: &Value,
-    legacy_created: Option<i64>,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
-    let mut notice =
-        notice_with_origin_tx(tx, family, key, task, session, payload, legacy_created)?;
+    let mut notice = notice_tx(tx, family, key, task, session, payload)?;
     // Reclaim or a retried launch can rediscover a problem with different
     // details. The first item for the notice's identity already owns delivery.
-    if legacy_created.is_none()
-        && matches!(
-            family,
-            "worktree_retention_notice" | "worktree_include_copy_notice"
-        )
-    {
+    if matches!(
+        family,
+        "worktree_retention_notice" | "worktree_include_copy_notice"
+    ) {
         if let Some(item) = existing_notice(tx, &notice)? {
             return Ok(CoreNoticeOutcome::Inserted {
                 item_id: item.item_id,
@@ -345,11 +301,8 @@ fn post_with_origin_tx(
             });
         }
     }
-    // Boot adoption has no execution identity line. A parked-notice redrive
-    // may add one, but the original item remains authoritative in every state,
-    // even after its idempotency receipt has been pruned.
-    if legacy_created.is_none()
-        && family == "broca_worker_notice"
+    // Reuse the parked notice even after its idempotency receipt is pruned.
+    if family == "broca_worker_notice"
         && matches!(
             payload["broca_notice"].as_str(),
             Some("host_crash" | "fleet_interruption_limit")
@@ -385,18 +338,9 @@ fn post_with_origin_tx(
             notice.replace_key = Some(format!("{prefix}:{id}"));
         }
     }
-    let custody:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM effect_intent WHERE effect_id=?1 AND (?2 IS NULL OR ?3=1 OR created_at>=COALESCE((SELECT COALESCE(started_at,time_created) FROM manager_task WHERE background_task_id=?2),0)) AND (status IN ('sent_pending','outcome_unknown','waiting_on_run') OR (status='terminal' AND error_code='undelivered_reconcile_exhausted') OR (status='not_sent' AND (transport LIKE 'pi_%' OR owner_provider LIKE 'pi-plugin:%' OR host_queued_at IS NOT NULL))))",params![key,task,legacy_created.is_some()],|r|r.get(0))?;
     if family == "worker_finalize_nudge" {
         if let Some(task) = task {
-            let target = InboxTarget::Worker(task.into());
-            let outcome = if legacy_created.is_some()
-                && (custody || super::claim::terminal_for(tx, &target, family)?)
-            {
-                super::adopt_a::insert_adopted_core_notice_tx(tx, &target, &notice, now)?
-            } else {
-                insert_core_notice_tx(tx, &target, &notice, now)?
-            };
-            return finish_post(tx, outcome, key, legacy_created.is_some(), custody, now);
+            return insert_core_notice_tx(tx, &InboxTarget::Worker(task.into()), &notice, now);
         }
     }
     let target = match (family, payload["campaign_id"].as_str()) {
@@ -405,49 +349,7 @@ fn post_with_origin_tx(
         }
         _ => resolve_session_target_tx(tx, task, session)?,
     };
-    let outcome = if legacy_created.is_some() {
-        match target {
-            Ok(target) if custody || super::claim::terminal_for(tx, &target, family)? => {
-                super::adopt_a::insert_adopted_core_notice_tx(tx, &target, &notice, now)?
-            }
-            Ok(target) => insert_core_notice_tx(tx, &target, &notice, now)?,
-            Err(_) => insert_for_resolved_session_tx(tx, target, session, &notice, now)?,
-        }
-    } else {
-        insert_for_resolved_session_tx(tx, target, session, &notice, now)?
-    };
-    finish_post(tx, outcome, key, legacy_created.is_some(), custody, now)
-}
-
-fn finish_post(
-    tx: &Transaction<'_>,
-    outcome: CoreNoticeOutcome,
-    key: &str,
-    legacy: bool,
-    custody: bool,
-    now: i64,
-) -> rusqlite::Result<CoreNoticeOutcome> {
-    if let CoreNoticeOutcome::Inserted {
-        item_id, target, ..
-    } = &outcome
-    {
-        if custody {
-            adoption_custody(tx, item_id, key)?;
-        } else if legacy
-            && super::claim::terminal_for(
-                tx,
-                target,
-                load_item(tx, item_id)?
-                    .as_ref()
-                    .map(|item| item.family.as_str())
-                    .unwrap_or(""),
-            )?
-        {
-            let item = load_item(tx, item_id)?.expect("inserted item exists");
-            attempt::retire(tx, &item, "target_terminal", now)?;
-        }
-    }
-    Ok(outcome)
+    insert_for_resolved_session_tx(tx, target, session, &notice, now)
 }
 
 fn stall_key_current(progress: &Value, task: &str, key: &str) -> bool {
@@ -835,194 +737,16 @@ impl AlfonsoCoreStore {
     }
 }
 
-/// Only unfinished effects are candidates. Completed and pruned notices never
-/// enter adoption, regardless of a target's read or acknowledgement cursor.
-pub const GROUP_F_EFFECTS_SQL: &str = "SELECT e.effect_id,e.task_id,e.target_session,e.payload_json,e.status,e.effect_type,e.created_at
-    FROM effect_intent e INDEXED BY effect_intent_group_f_open WHERE e.status IN ('not_sent','sent_pending','outcome_unknown','waiting_on_run')
-      AND NOT EXISTS(SELECT 1 FROM inbox_item i WHERE i.legacy_effect_id=e.effect_id)
-    ORDER BY e.created_at,e.effect_id";
-
-fn effect_family(key: &str, payload: &Value) -> Option<&'static str> {
-    if key.starts_with("worker-stall-") || payload.get("worker_stall").is_some() {
-        Some("worker_stall_notice")
-    } else if key.starts_with("revival-generation-") {
-        Some("revival_notice")
-    } else if [
-        "retry-preservation-failed-",
-        "slot-prompt-refused-",
-        "slot-prompt-retrying-",
-        "substrate-wait-",
-    ]
-    .iter()
-    .any(|p| key.starts_with(p))
-    {
-        Some("launch_refusal_notice")
-    } else if payload.get("broca_notice").is_some() {
-        Some("broca_worker_notice")
-    } else if key.starts_with("undeclared-idle-finalize-") {
-        Some("worker_finalize_nudge")
-    } else if key.starts_with("undelivered-notice-") {
-        Some("undelivered_notice_followup")
-    } else if key.starts_with("board-rung2-") {
-        Some("board_correction_nudge")
-    } else if key.starts_with("reasoning-stop-") {
-        Some("reasoning_stop_nudge")
-    } else if [
-        "worktree-kept-",
-        "worktree-head-mismatch-",
-        "worktree-cancel-preservation-",
-        "worktree-untracked-retained-",
-        "worktree-preservation-exhausted-",
-    ]
-    .iter()
-    .any(|p| key.starts_with(p))
-    {
-        Some("worktree_retention_notice")
-    } else if key.starts_with("notify-spec-")
-        || key.starts_with("notify-slice-exhausted-")
-        || key.starts_with("notify-epic-failure-")
-        || key.starts_with("notify-owner-loop-")
-        || payload.get("campaign_id").is_some()
-        || key.starts_with("notify-consult-")
-    {
-        Some("spec_caller_notice")
-    } else {
-        None
-    }
-}
-
 fn already_adopted(c: &Connection, family: &str, key: &str) -> rusqlite::Result<bool> {
     c.query_row("SELECT EXISTS(SELECT 1 FROM inbox_item WHERE json_extract(source_json,'$.key')=?1 AND family=?2)",params![key,family],|r|r.get(0))
 }
 
-fn adoption_custody(tx: &Transaction<'_>, item: &str, effect: &str) -> rusqlite::Result<()> {
-    tx.execute("UPDATE inbox_item SET state='unconfirmed',legacy_effect_id=?2,notice_state='unnamed' WHERE item_id=?1",params![item,effect])?;
-    Ok(())
-}
-
-fn without_execution_identity<'a>(text: &'a str, task: Option<&str>) -> &'a str {
-    let Some((first, body)) = text.split_once('\n') else {
-        return text;
-    };
-    let Some(task) = task else { return text };
-    if first == format!("Execution {task}")
-        || (first.starts_with("Work ") && first.ends_with(&format!(" — execution {task}")))
-    {
-        body
-    } else {
-        text
-    }
-}
-
-fn retire_legacy_conflict(
-    tx: &Transaction<'_>,
-    notice: &CoreNotice,
-    effect: &str,
-    now: i64,
-) -> rusqlite::Result<bool> {
-    if notice.family != "broca_worker_notice" {
-        return Ok(false);
-    }
-    let Some(item) = existing_notice(tx, notice)? else {
-        return Ok(false);
-    };
-    let (mut wire, _) = adopt_a::bounded_notice(notice);
-    wire.replace_key.clone_from(&notice.replace_key);
-    wire.attention = notice.attention;
-    let encoded = |value: &_| {
-        serde_json::to_value(value)
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
-    };
-    if encoded(&item.notice)? == encoded(&wire)? {
-        return Ok(false);
-    }
-    // Superseding the legacy intent is the same handled marker used by the
-    // other adoption families. Never attach it to or change the existing item.
-    tx.execute("UPDATE effect_intent SET status='superseded',settled_at=?2,next_reconcile_at=NULL,terminal_reason='inbox_adopted' WHERE effect_id=?1", params![effect, now])?;
-    let task = notice.source["task_id"].as_str();
-    let existing_payload = &item.source["payload"];
-    let text = legacy_payload_text(&existing_payload.to_string());
-    let rendering_only = existing_payload["broca_notice"]
-        == notice.source["payload"]["broca_notice"]
-        && without_execution_identity(&text, task)
-            == without_execution_identity(&notice.text, task);
-    if rendering_only {
-        log_already_posted(&notice.idempotency_key);
-    } else {
-        tracing::warn!(key = %notice.idempotency_key, effect, reason = "inbox_adopted", "legacy notice conflicts with an existing inbox item; retiring the legacy intent");
-    }
-    Ok(true)
-}
-
 impl AlfonsoCoreStore {
-    /// Adopt operational legacy sources before the scheduler starts. Every
-    /// write transaction contains at most 200 source units; a rerun is a no-op.
+    /// Recover parked notices that do not yet have an inbox item.
     pub fn inbox_adopt_group_f(&self, now: i64) -> Result<AdoptionReport, CoreStoreError> {
         let mut report = AdoptionReport::default();
-        let effects: Vec<(
-            String,
-            Option<String>,
-            Option<String>,
-            String,
-            String,
-            String,
-            i64,
-        )> = self.with_conn(|c| {
-            c.prepare(GROUP_F_EFFECTS_SQL)?
-                .query_map([], |r| {
-                    Ok((
-                        r.get(0)?,
-                        r.get(1)?,
-                        r.get(2)?,
-                        r.get(3)?,
-                        r.get(4)?,
-                        r.get(5)?,
-                        r.get(6)?,
-                    ))
-                })?
-                .collect::<rusqlite::Result<Vec<_>>>()
-        })?;
-        for chunk in effects.chunks(200) {
-            self.with_conn(|c| {
-                let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-                for (key,task,session,raw,_status,effect_type,created_at) in chunk {
-                    let is_prompt = matches!(effect_type.as_str(), "prompt_session");
-                    if !is_prompt && effect_type != "notify_parent" { continue; }
-                    let payload: Value = serde_json::from_str(raw).unwrap_or(Value::Null);
-                    let Some(family) = effect_family(key,&payload) else { continue; };
-                    if is_prompt != matches!(family,"worker_finalize_nudge"|"board_correction_nudge"|"reasoning_stop_nudge") { continue; }
-                    if family == "spec_caller_notice" && !(key.starts_with("notify-spec-") || key.starts_with("notify-slice-") || key.starts_with("notify-epic-failure-") || key.starts_with("notify-owner-loop-")) {
-                        let id=payload["campaign_id"].as_str().or(task.as_deref()).unwrap_or("");
-                        let spec: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM consult WHERE consult_id=?1 AND consult_kind='spec')",[id],|r|r.get(0))?;
-                        if !spec { continue; }
-                    }
-                    // Wake-fire effects are handled by the source-specific adoption paths.
-                    let has_fires: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM wake_fire WHERE effect_id=?1)",[key],|r|r.get(0))?;
-                    if has_fires { continue; }
-                    if family == "broca_worker_notice" {
-                        let notice = notice_with_origin_tx(&tx, family, key, task.as_deref(), session.as_deref().unwrap_or(""), &payload, Some(*created_at))?;
-                        if retire_legacy_conflict(&tx, &notice, key, now)? {
-                            report.retired += 1;
-                            continue;
-                        }
-                    }
-                    if already_adopted(&tx,family,key)? { continue; }
-                    match post_with_origin_tx(&tx,family,key,task.as_deref(),session.as_deref().unwrap_or(""),&payload,Some(*created_at),now)? {
-                        CoreNoticeOutcome::Inserted {item_id,..} => {
-                            if load_item(&tx,&item_id)?.is_some_and(|item|item.state!=cortexkit_role_agent_inbox::read::ItemState::Unconfirmed) {
-                                tx.execute("UPDATE effect_intent SET status='superseded',settled_at=?2,next_reconcile_at=NULL,terminal_reason='inbox_adopted' WHERE effect_id=?1",params![key,now])?;
-                            } else { adoption_custody(&tx,&item_id,key)?; }
-                            report.adopted += 1;
-                        }
-                        CoreNoticeOutcome::Unresolved {..} => report.unresolved += 1,
-                        CoreNoticeOutcome::Refused {..} => {}
-                    }
-                }
-                tx.commit()
-            })?;
-        }
-        // A crash can leave the parked source committed before the old effect
-        // was recorded. Its stable notice identity is the adoption unit too.
+        // Parking and posting share a transaction, but a policy refusal can
+        // commit the hold without a notice. Retry it at start.
         let mut after = String::new();
         loop {
             let holds: Vec<(String, Option<String>, String)> = self.with_read(|c| {

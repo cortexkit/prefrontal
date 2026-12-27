@@ -1,5 +1,4 @@
-//! Operational-family cutover: unfinished legacy units are adopted once;
-//! completed history never becomes a new delivery when a read cursor lags.
+//! Operational notice delivery and interrupted worker recovery.
 
 use cortexkit_role_agent_inbox::read::ItemState;
 use prefrontal_core::manager::store::ManagerTaskStore;
@@ -48,30 +47,6 @@ impl Fixture {
             .map(|id| self.store.inbox_get(&id.unwrap()).unwrap().unwrap())
             .collect()
     }
-    fn effect(&self, key: &str, status: &str, mut payload: serde_json::Value) {
-        if let Some(parts) = payload
-            .get_mut("parts")
-            .and_then(serde_json::Value::as_array_mut)
-        {
-            for part in parts {
-                if let Some(text) = part["text"]
-                    .as_str()
-                    .filter(|text| !text.starts_with("<system-reminder>"))
-                {
-                    part["text"] = json!(format!("<system-reminder>\n{text}\n</system-reminder>"));
-                }
-            }
-        }
-        self.conn.execute("INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,transport,payload_json,status,created_at) VALUES(?1,CASE WHEN ?1 LIKE 'board-rung2-%' OR ?1 LIKE 'reasoning-stop-%' OR ?1 LIKE 'notify-spec-%' OR ?1 LIKE 'notify-consult-%' THEN NULL ELSE 'worker' END,CASE WHEN ?1 LIKE 'undeclared-idle-finalize-%' OR ?1 LIKE 'board-rung2-%' OR ?1 LIKE 'reasoning-stop-%' THEN 'prompt_session' ELSE 'notify_parent' END,CASE WHEN ?1 LIKE 'undeclared-idle-finalize-%' THEN 'worker-session' ELSE 'session' END,CASE WHEN ?1 LIKE 'undeclared-idle-finalize-%' THEN 'substrate:broca' ELSE 'provider' END,1,CASE WHEN ?1 LIKE 'undeclared-idle-finalize-%' THEN 'in_process' ELSE 'live_server' END,?2,?3,500)",params![key,payload.to_string(),status]).unwrap();
-        if key.starts_with("slot-prompt-refused-") {
-            self.conn
-                .execute(
-                    "UPDATE manager_task SET last_error=?1 WHERE background_task_id='worker'",
-                    [legacy_payload_text(&payload.to_string())],
-                )
-                .unwrap();
-        }
-    }
     fn claim(&self, ids: Vec<String>) -> ClaimedInbox {
         match self
             .store
@@ -98,132 +73,6 @@ impl Fixture {
                 self.store.get_task("worker")
             ),
         }
-    }
-}
-
-/// Persist the old claim's exact durable shape without retaining its planner:
-/// the effect owns a frozen payload and each linked fire is stamped delivered
-/// and acked together. These stamps alone are not a host delivery receipt.
-pub(super) fn legacy_claim(
-    conn: &Connection,
-    input: &prefrontal_core_store::wake_delivery::ClaimWakeDeliveryInput,
-) {
-    let tx = conn.unchecked_transaction().unwrap();
-    tx.execute("INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,transport,payload_json,status,next_reconcile_at,created_at) VALUES(?1,NULL,'prompt_session',?2,?3,?4,?5,?6,'sent_pending',?7,?8)",params![input.effect_id,input.target_session,input.owner_provider,input.intent_epoch,input.transport,input.payload_json,input.claimed_at+30_000,input.claimed_at]).unwrap();
-    for fire in &input.fire_ids {
-        assert_eq!(tx.execute("UPDATE wake_fire SET delivered_at=?2,acked_at=?2,effect_id=?3,payload_hash=?4,last_delivery_skip_reason=NULL,last_delivery_skip_at=NULL WHERE fire_id=?1 AND delivered_at IS NULL AND acked_at IS NULL AND superseded_at IS NULL",params![fire,input.claimed_at,input.effect_id,input.payload_hash]).unwrap(),1);
-    }
-    tx.commit().unwrap();
-}
-
-#[test]
-fn every_effect_family_is_adopted_once_and_custody_follows_legacy_settlement() {
-    let cases = [
-        (
-            "worker-stall-worker-100-1",
-            "worker_stall_notice",
-            json!({"worker_stall":["silent"]}),
-        ),
-        ("revival-generation-worker-100", "revival_notice", json!({})),
-        (
-            "slot-prompt-refused-attempt",
-            "launch_refusal_notice",
-            json!({}),
-        ),
-        (
-            "broca-notice-worker-100",
-            "broca_worker_notice",
-            json!({"broca_notice":"interrupted"}),
-        ),
-        (
-            "undeclared-idle-finalize-worker-100",
-            "worker_finalize_nudge",
-            json!({}),
-        ),
-        (
-            "undelivered-notice-old",
-            "undelivered_notice_followup",
-            json!({}),
-        ),
-        ("board-rung2-session-1", "board_correction_nudge", json!({})),
-        ("reasoning-stop-message", "reasoning_stop_nudge", json!({})),
-        (
-            "worktree-kept-worker",
-            "worktree_retention_notice",
-            json!({}),
-        ),
-        (
-            "notify-spec-campaign-r1",
-            "spec_caller_notice",
-            json!({"campaign_id":"campaign"}),
-        ),
-    ];
-    for harness in ["opencode", "pi"] {
-        let f = Fixture::new(harness);
-        for (key, _, mut payload) in cases.clone() {
-            payload["parts"] = json!([{"type":"text","text":format!("legacy {key}")}]);
-            f.effect(key, "sent_pending", payload);
-        }
-        assert_eq!(
-            f.store.inbox_adopt_group_f(NOW).unwrap().adopted,
-            cases.len()
-        );
-        assert_eq!(f.store.inbox_adopt_group_f(NOW + 1).unwrap().adopted, 0);
-        for (key, family, _) in &cases {
-            let item = f.items().into_iter().find(|i| i.family == *family).unwrap();
-            assert_eq!(item.state, ItemState::Unconfirmed);
-            assert_eq!(item.legacy_effect_id.as_deref(), Some(*key));
-        }
-        f.conn
-            .execute(
-                "UPDATE effect_intent SET status='completed',settled_at=?1",
-                [NOW + 2],
-            )
-            .unwrap();
-        f.store.inbox_reconcile_adopted_group_a(NOW + 3).unwrap();
-        assert!(f.items().iter().all(|i| i.state == ItemState::Landed));
-        assert!(f.items().iter().all(|i| i.notice_state == "named"));
-    }
-}
-
-#[test]
-fn delivered_history_with_a_lagging_cursor_never_replays_on_first_delivery() {
-    for harness in ["opencode", "pi"] {
-        let f = Fixture::new(harness);
-        let tx = f.conn.unchecked_transaction().unwrap();
-        for n in 0..2_000 {
-            tx.execute("INSERT INTO effect_intent(effect_id,effect_type,target_session,owner_provider,intent_epoch,payload_json,status,settled_at,created_at) VALUES(?1,'notify_parent','session','provider',1,?2,'completed',20,10)",params![format!("slot-prompt-refused-old-{n}"),json!({"parts":[{"type":"text","text":"old delivered history"}]}).to_string()]).unwrap();
-        }
-        tx.commit().unwrap();
-        for n in 0..3 {
-            f.effect(
-                &format!("slot-prompt-refused-unseen-{n}"),
-                "not_sent",
-                json!({"parts":[{"type":"text","text":format!("never delivered {n}")}]}),
-            );
-        }
-        assert_eq!(f.store.inbox_adopt_group_f(NOW).unwrap().adopted, 3);
-        let items = f.items();
-        // Refusals for one task deliberately replace the old pending edition.
-        let pending = items
-            .iter()
-            .filter(|i| i.state == ItemState::Pending)
-            .map(|i| i.item_id.clone())
-            .collect();
-        let claimed = f.claim(pending);
-        assert!(claimed
-            .items
-            .iter()
-            .all(|i| !serde_json::to_string(&i.notice)
-                .unwrap()
-                .contains("old delivered history")));
-        assert!(claimed
-            .items
-            .iter()
-            .all(|i| serde_json::to_string(&i.notice)
-                .unwrap()
-                .contains("never delivered")));
-        assert_eq!(items.len(), 3, "completed history is not adopted at all");
     }
 }
 
@@ -289,33 +138,12 @@ async fn operational_notices_land_and_only_corrections_expire_after_a_newer_head
 }
 
 #[test]
-fn pi_not_sent_custody_and_a_parked_hold_without_an_effect_are_each_adopted_once() {
+fn a_parked_hold_without_a_notice_is_recovered_once() {
     let f = Fixture::new("pi");
-    f.effect(
-        "slot-prompt-refused-custody",
-        "not_sent",
-        json!({"parts":[{"type":"text","text":"in Pi custody"}]}),
-    );
-    f.conn.execute("UPDATE effect_intent SET transport='pi_plugin',owner_provider='pi-plugin:session' WHERE effect_id='slot-prompt-refused-custody'",[]).unwrap();
     f.conn.execute("UPDATE manager_task SET task_state='detached_running',recovery_state='detached',progress_json=?1 WHERE background_task_id='worker'",[json!({"hostCrashHold":{"noticeId":"host-crash-worker-run-1","noticeKind":"host_crash","runStartedAt":100,"runId":"run-1","message":"Worker parked.","evidence":"host reboot"}}).to_string()]).unwrap();
-    assert_eq!(f.store.inbox_adopt_group_f(NOW).unwrap().adopted, 2);
+    assert_eq!(f.store.inbox_adopt_group_f(NOW).unwrap().adopted, 1);
     assert_eq!(f.store.inbox_adopt_group_f(NOW + 1).unwrap().adopted, 0);
     let items = f.items();
-    let custody = items
-        .iter()
-        .find(|i| i.family == "launch_refusal_notice")
-        .unwrap();
-    assert_eq!(custody.state, ItemState::Unconfirmed);
-    assert_eq!(
-        f.conn
-            .query_row::<String, _, _>(
-                "SELECT status FROM effect_intent WHERE effect_id='slot-prompt-refused-custody'",
-                [],
-                |r| r.get(0)
-            )
-            .unwrap(),
-        "not_sent"
-    );
     let parked = items
         .iter()
         .find(|i| i.family == "broca_worker_notice")
@@ -324,19 +152,12 @@ fn pi_not_sent_custody_and_a_parked_hold_without_an_effect_are_each_adopted_once
     assert!(serde_json::to_string(&parked.notice)
         .unwrap()
         .contains("Worker parked."));
-    f.conn.execute("UPDATE effect_intent SET status='superseded' WHERE effect_id='slot-prompt-refused-custody'",[]).unwrap();
-    f.store.inbox_reconcile_adopted_group_a(NOW + 2).unwrap();
-    assert_eq!(
-        f.store.inbox_get(&custody.item_id).unwrap().unwrap().state,
-        ItemState::Pending
-    );
 }
 
 #[test]
 fn operational_adoption_queries_seek_open_work_and_source_identity_indexes() {
     let f = Fixture::new("opencode");
     for (sql,parameters,expected) in [
-        (GROUP_F_EFFECTS_SQL,Vec::<&dyn rusqlite::ToSql>::new(),"effect_intent_group_f_open"),
         (GROUP_F_HOLDS_SQL,vec![&"" as &dyn rusqlite::ToSql],"manager_task_group_f_hold"),
         ("SELECT item_id FROM inbox_item WHERE json_extract(source_json,'$.key')=?1 AND family=?2",vec![&"source",&"worker_stall_notice"],"inbox_item_source_key"),
     ] {
@@ -598,17 +419,23 @@ fn stall_currentness_keeps_actionable_long_calls_but_not_build_backpressure() {
 }
 
 #[test]
-fn adoption_does_not_let_an_old_task_only_key_consume_the_next_runs_notice() {
+fn a_new_run_can_post_a_notice_with_the_same_source_key() {
     let f = Fixture::new("opencode");
+    let CoreNoticeOutcome::Inserted { item_id: old, .. } = f
+        .store
+        .inbox_group_f_notice(
+            "worktree_retention_notice",
+            "worktree-kept-worker",
+            Some("worker"),
+            "session",
+            &json!({"worker_run":100,"parts":[{"type":"text","text":"previous run retention"}]}),
+            NOW,
+        )
+        .unwrap()
+    else {
+        panic!("first run notice refused");
+    };
     f.conn.execute("UPDATE manager_task SET started_at=2000,worktree_json='{}' WHERE background_task_id='worker'",[]).unwrap();
-    f.effect(
-        "worktree-kept-worker",
-        "sent_pending",
-        json!({"parts":[{"type":"text","text":"previous run retention"}]}),
-    );
-    assert_eq!(f.store.inbox_adopt_group_f(NOW).unwrap().adopted, 1);
-    let old = f.items().pop().unwrap();
-    assert_eq!(old.state, ItemState::Unconfirmed);
     let CoreNoticeOutcome::Inserted { item_id, .. } = f
         .store
         .inbox_group_f_notice(
@@ -623,7 +450,7 @@ fn adoption_does_not_let_an_old_task_only_key_consume_the_next_runs_notice() {
     else {
         panic!("new run notice refused");
     };
-    assert_ne!(item_id, old.item_id);
+    assert_ne!(item_id, old);
     assert_eq!(
         f.store.inbox_get(&item_id).unwrap().unwrap().state,
         ItemState::Pending
@@ -635,44 +462,7 @@ fn adoption_does_not_let_an_old_task_only_key_consume_the_next_runs_notice() {
     assert!(!serde_json::to_string(&claimed.items[0].notice)
         .unwrap()
         .contains("previous run retention"));
-    f.conn.execute("UPDATE effect_intent SET status='completed',settled_at=?1 WHERE effect_id='worktree-kept-worker'",[NOW+2]).unwrap();
-    f.store.inbox_reconcile_adopted_group_a(NOW + 3).unwrap();
-    assert_eq!(
-        f.store.inbox_get(&old.item_id).unwrap().unwrap().state,
-        ItemState::Landed
-    );
-    assert_eq!(
-        f.store.inbox_get(&item_id).unwrap().unwrap().state,
-        ItemState::InFlight
-    );
 }
-
-#[test]
-fn custody_is_adopted_after_worker_terminalization_and_an_unsent_return_retires_it() {
-    let f = Fixture::new("opencode");
-    f.conn.execute("UPDATE manager_task SET task_state='completed',recovery_state='terminal',finalized_at=?1 WHERE background_task_id='worker'",[NOW-1]).unwrap();
-    f.effect(
-        "undeclared-idle-finalize-worker-message",
-        "sent_pending",
-        json!({"parts":[{"type":"text","text":"legacy finalizer"}]}),
-    );
-    assert_eq!(f.store.inbox_adopt_group_f(NOW).unwrap().adopted, 1);
-    let item = f.items().pop().unwrap();
-    assert_eq!(item.state, ItemState::Unconfirmed);
-    assert_eq!(item.target, InboxTarget::Worker("worker".into()));
-    f.conn.execute("UPDATE effect_intent SET status='superseded',settled_at=?1 WHERE effect_id='undeclared-idle-finalize-worker-message'",[NOW+1]).unwrap();
-    f.store.inbox_reconcile_adopted_group_a(NOW + 2).unwrap();
-    assert_eq!(
-        f.store
-            .inbox_get(&item.item_id)
-            .unwrap()
-            .unwrap()
-            .retired_reason
-            .as_deref(),
-        Some("target_terminal")
-    );
-}
-
 #[test]
 fn correction_replace_keys_follow_the_agent_across_residence_sessions() {
     for family in ["board_correction_nudge", "reasoning_stop_nudge"] {
@@ -734,7 +524,6 @@ fn a_spec_notice_already_owned_by_campaign_adoption_is_not_filed_again() {
     let key = "notify-consult-campaign";
     let payload =
         json!({"campaign_id":"campaign","parts":[{"type":"text","text":"legacy spec body"}]});
-    f.effect(key, "sent_pending", payload.clone());
     let notice = campaign_notice("campaign", key, &payload.to_string());
     let CoreNoticeOutcome::Inserted { item_id, .. } = f
         .store
@@ -761,5 +550,4 @@ fn a_spec_notice_already_owned_by_campaign_adoption_is_not_filed_again() {
         f.store.inbox_get(&item_id).unwrap().unwrap().family,
         "campaign_notice"
     );
-    assert_eq!(f.store.inbox_adopt_group_f(NOW + 2).unwrap().adopted, 0);
 }

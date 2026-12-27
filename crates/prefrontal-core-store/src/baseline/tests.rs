@@ -817,7 +817,7 @@ fn retiring_report_and_audit_schema_preserves_campaign_relations() {
     store
         .with_read(|conn| {
             assert_eq!(campaign_row(conn), before, "live rows and table root must survive");
-            assert_eq!(recorded_versions(conn).unwrap().get("dead_store_tables"), Some(&5));
+            assert_eq!(recorded_versions(conn).unwrap().get("dead_store_tables"), Some(&6));
             let remaining: i64 = conn.query_row(
                 "SELECT count(*) FROM sqlite_schema WHERE name IN
                  ('campaign_report_manifest','campaign_report_retained_index',
@@ -1164,6 +1164,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("dead_store_tables", 3),
             ("dead_store_tables", 4),
             ("dead_store_tables", 5),
+            ("dead_store_tables", 6),
             ("flow_packages", 10),
             ("flow_template_instance_optional_expiry", 1),
             ("flows", 20),

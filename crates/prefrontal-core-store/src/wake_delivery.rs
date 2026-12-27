@@ -2421,10 +2421,22 @@ mod tests {
         };
         let expired = schedule(10);
         let expired_fire = store.enqueue_wake_fire(&expired).unwrap();
-        assert_eq!(store.inbox_adopt_group_e(cutoff - 1).unwrap().adopted, 1);
         let at_cutoff = schedule(20);
-        store.enqueue_wake_fire(&at_cutoff).unwrap();
-        assert_eq!(store.inbox_adopt_group_e(cutoff).unwrap().adopted, 1);
+        let boundary_fire = store.enqueue_wake_fire(&at_cutoff).unwrap();
+        store
+            .with_conn(|c| {
+                for (id, when) in [
+                    (&expired_fire.fire_id, cutoff - 1),
+                    (&boundary_fire.fire_id, cutoff),
+                ] {
+                    c.execute(
+                        "UPDATE wake_fire SET superseded_at=?2 WHERE fire_id=?1",
+                        params![id, when],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
 
         let pending = fire(&agent);
         store.enqueue_wake_fire(&pending).unwrap();

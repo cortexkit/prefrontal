@@ -822,17 +822,9 @@ fn adoption_covers_each_legacy_room_unit_once_and_settles_through_the_intent() {
     );
     assert_eq!(items[0].state, ItemState::Pending);
     assert_eq!(items[1].state, ItemState::Unconfirmed);
-    // Custody: a sent_pending room intent is adopted as unconfirmed.
-    f.conn.execute("INSERT INTO effect_intent(effect_id,effect_type,target_session,owner_provider,intent_epoch,transport,payload_json,status,created_at) VALUES('room:room-a:9:opencode:session-a','prompt_session','session-a','provider',0,'live_server','{\"parts\":[{\"type\":\"text\",\"text\":\"<system-reminder>\\nLifecycle\\n</system-reminder>\"}]}','sent_pending',1)", []).unwrap();
-    let before_post = f.items("room_post").len();
-    let before_life = f.items("room_lifecycle").len();
-    let third = f.store.inbox_adopt_group_d(NOW + 2).unwrap();
-    assert_eq!(third.adopted, 1, "third adopt {third:?} before_post={before_post} before_life={before_life} after_post={:?} after_life={:?}", f.items("room_post"), f.items("room_lifecycle"));
-    let lifecycle = f.items("room_lifecycle").pop().unwrap();
-    assert_eq!(lifecycle.state, ItemState::Unconfirmed);
     f.store
         .settle_intent(
-            "room:room-a:9:opencode:session-a",
+            "room:room-a:2:opencode:session-a",
             0,
             &prefrontal_core::effects::types::IntentOutcome::Completed {
                 result_json: "{}".into(),
@@ -841,7 +833,7 @@ fn adoption_covers_each_legacy_room_unit_once_and_settles_through_the_intent() {
         )
         .unwrap();
     f.store.inbox_reconcile_adopted_group_d(NOW + 4).unwrap();
-    let settled = f.store.inbox_get(&lifecycle.item_id).unwrap().unwrap();
+    let settled = f.store.inbox_get(&items[1].item_id).unwrap().unwrap();
     assert_eq!(settled.state, ItemState::Landed);
     assert_eq!(settled.notice_state, "named");
 }
@@ -1167,20 +1159,6 @@ fn room_lookup_and_adoption_queries_use_indexes() {
                 "{name} expands JSON per row: {lines:?}"
             );
         }
-    }
-    // The lifecycle read joins the intent to its seat invitation, its fires
-    // and its adopted item: every leg must seek an index, never scan.
-    let lines = plan(&f.conn, ROOM_LIFECYCLE_INTENTS_SQL);
-    eprintln!("plan lifecycle intents: {lines:?}");
-    for line in &lines {
-        assert!(
-            !line.starts_with("SCAN"),
-            "lifecycle intents scan a table: {lines:?}"
-        );
-        assert!(
-            !line.contains("VIRTUAL TABLE"),
-            "lifecycle intents expand JSON per row: {lines:?}"
-        );
     }
     let pending = plan(&f.conn, ROOM_PENDING_EXISTS_SQL);
     assert!(

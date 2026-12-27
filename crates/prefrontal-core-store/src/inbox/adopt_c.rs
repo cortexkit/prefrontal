@@ -1,6 +1,4 @@
-//! Peer ingress and upgrade adoption. A legacy effect_intent that may already
-//! be queued in the host keeps its frozen prompt; its adopted inbox item waits
-//! for that effect's receipt instead of sending a second copy.
+//! Peer inbox admission, landing and recovery of queued and direct deliveries.
 
 use super::{item::insert_tx, AdoptionReport, InboxContext, InboxTarget, InboxTemplate};
 use crate::{AlfonsoCoreStore, CoreStoreError};
@@ -146,7 +144,6 @@ pub(crate) fn insert_unit(
     messages: Vec<Value>,
     created: i64,
     delivery_expiry: Option<i64>,
-    effect: Option<&str>,
     now: i64,
 ) -> rusqlite::Result<Option<String>> {
     let ids: Vec<String> = messages
@@ -189,11 +186,6 @@ pub(crate) fn insert_unit(
         "sent_at_ms":created,"wake_policy":{"source_kind":"peer_message","source_key":principal},
         "currentness":{"kind":"peer","recipient_agent_id":agent,"message_ids":ids}});
     let context = InboxContext::peer(principal, source);
-    let context = if effect.is_some() {
-        context.for_legacy_adoption()
-    } else {
-        context
-    };
     let mut slots = serde_json::Map::new();
     slots.insert("messages".into(), json!(messages));
     let mut notice = Notice::new(
@@ -214,9 +206,7 @@ pub(crate) fn insert_unit(
         }
     }
     notice.expires_at_ms = Some(expiry.max(0) as u64);
-    // Keep a legacy batch of peer messages as one inbox item even when its
-    // bodies exceed the notice limit. The inbox read action exposes the full text; the
-    // notice carries excerpts instead.
+    // The inbox read action exposes full bodies; carry excerpts in the notice.
     while cortexkit_role_agent_inbox::post::check_notice_len(&notice).is_err() {
         let Content::Template(content) = &mut notice.content else {
             unreachable!()
@@ -263,12 +253,7 @@ pub(crate) fn insert_unit(
         principals: &[principal],
     }];
     match insert_tx(conn, &context, &target, &notice, &catalog, now)? {
-        Ok(reply) => {
-            if let (Some(id), Some(effect)) = (&reply.item_id, effect) {
-                conn.execute("UPDATE inbox_item SET legacy_effect_id=?2 WHERE item_id=?1 AND state='unconfirmed'",params![id,effect])?;
-            }
-            Ok(reply.item_id)
-        }
+        Ok(reply) => Ok(reply.item_id),
         Err(error) => {
             tracing::error!(
                 agent,
@@ -321,7 +306,6 @@ pub(crate) fn record_delivery_conn(
         vec![message],
         created.unwrap_or(now),
         expiry,
-        None,
         now,
     )
 }
@@ -385,55 +369,16 @@ pub(crate) fn settle_landed_conn(conn: &Connection, item: &str, now: i64) -> rus
 /// large backlog never holds the store's write lock for the whole pass.
 const ADOPTION_CHUNK: usize = 200;
 
-/// Retire up to `?2` peer fires the legacy path already finished. The legacy
-/// claim (`claim_wake_delivery`) stamps `delivered_at` and `acked_at`
-/// together and records a `sent_pending` effect; the send is finished once
-/// that effect settles or is pruned after settling. Such a fire is never
-/// adopted, and retiring it keeps later boots from reading it again. The
-/// status list is the effect path's unsettled set; any other status, or no
-/// row because retention pruned the settled effect, means the send is done.
-pub const PEER_RETIRE_DELIVERED_SQL: &str =
-    "UPDATE wake_fire SET superseded_at=?1 WHERE fire_id IN (
-        SELECT f.fire_id FROM wake_fire f
-        WHERE f.source_kind='peer_message' AND f.superseded_at IS NULL
-          AND (f.delivered_at IS NOT NULL OR f.acked_at IS NOT NULL)
-          AND NOT EXISTS(SELECT 1 FROM effect_intent e WHERE e.effect_id=f.effect_id
-              AND e.status IN ('not_sent','sent_pending','outcome_unknown','waiting_on_run'))
-        LIMIT ?2)";
-
-/// The open peer fires, one row per adoption unit: an undelivered fire alone,
-/// or every fire one legacy effect claimed together.
-pub const PEER_FIRE_GROUPS_SQL: &str =
-    "SELECT agent_id,COALESCE(effect_id,input_key),effect_id FROM wake_fire
-    WHERE source_kind='peer_message' AND superseded_at IS NULL
-    GROUP BY agent_id,COALESCE(effect_id,input_key),effect_id ORDER BY min(created_at)";
-
-/// The open fires of one adoption unit.
-pub const PEER_GROUP_FIRES_SQL: &str =
-    "SELECT input_key,source_key,machine_value_json,created_at FROM wake_fire
-    WHERE agent_id=?1 AND source_kind='peer_message' AND superseded_at IS NULL
-      AND COALESCE(effect_id,input_key)=?2 ORDER BY created_at,fire_id";
-
-/// Peer messages the legacy path had not finished: never delivered (neither
-/// `peer_messages.delivered_at` nor a delivered wake fire for the message
-/// id), or delivered by a direct `peer-deliver-<id>` effect that is still
-/// unsettled, which the adopted item then waits on.
+/// Unread, undelivered peer messages without a previous wake-fire delivery.
 pub const PEER_DIRECT_SQL: &str =
-    "SELECT p.id,p.recipient_agent_id,p.sender_agent_id,p.from_name,p.body,p.urgency,p.one_way,p.created_at,e.effect_id
-    FROM peer_messages p LEFT JOIN effect_intent e ON e.effect_id='peer-deliver-'||p.id
-    WHERE p.delivered_at IS NULL AND p.discarded_at IS NULL AND p.read_at IS NULL
-      AND p.recipient_agent_id IS NOT NULL
-      AND NOT EXISTS(SELECT 1 FROM wake_fire f WHERE f.agent_id=p.recipient_agent_id
-          AND f.source_kind='peer_message' AND f.input_key=p.id
-          AND (f.delivered_at IS NOT NULL OR f.acked_at IS NOT NULL))
-    UNION ALL
-    SELECT p.id,p.recipient_agent_id,p.sender_agent_id,p.from_name,p.body,p.urgency,p.one_way,p.created_at,e.effect_id
-    FROM effect_intent e JOIN peer_messages p ON p.id=substr(e.effect_id,14)
-    WHERE e.status IN ('not_sent','sent_pending','outcome_unknown','waiting_on_run')
-      AND substr(e.effect_id,1,13)='peer-deliver-'
-      AND p.delivered_at IS NOT NULL AND p.discarded_at IS NULL AND p.read_at IS NULL
-      AND p.recipient_agent_id IS NOT NULL
-    ORDER BY 8,1";
+    "SELECT p.id,p.recipient_agent_id,p.sender_agent_id,p.from_name,p.body,p.urgency,p.one_way,p.created_at
+     FROM peer_messages p
+     WHERE p.delivered_at IS NULL AND p.discarded_at IS NULL AND p.read_at IS NULL
+       AND p.recipient_agent_id IS NOT NULL
+       AND NOT EXISTS(SELECT 1 FROM wake_fire f WHERE f.agent_id=p.recipient_agent_id
+           AND f.source_kind='peer_message' AND f.input_key=p.id
+           AND (f.delivered_at IS NOT NULL OR f.acked_at IS NOT NULL))
+     ORDER BY p.created_at,p.id";
 
 /// Accepted peer deliveries still queued. The repeated `state IN` term names
 /// the partial index `idx_agent_delivery_recovery` exactly: SQLite only uses
@@ -442,133 +387,6 @@ pub const PEER_QUEUED_SQL: &str = "SELECT agent_id,delivery_id FROM agent_delive
     WHERE state='accepted_queued' AND bounced_at_ms IS NULL
       AND state IN ('prepared','accepted_queued')
     ORDER BY queued_at_ms,committed_order";
-
-/// Retire an adoption unit's fires once an item owns its messages, and
-/// retire a not-yet-sent legacy effect that only those fires shared.
-fn retire_unit(
-    tx: &Connection,
-    agent: &str,
-    key: &str,
-    effect: Option<&str>,
-    mixed: bool,
-    now: i64,
-) -> rusqlite::Result<()> {
-    tx.execute(
-        "UPDATE wake_fire SET superseded_at=?3 WHERE agent_id=?1 AND source_kind='peer_message'
-         AND superseded_at IS NULL AND COALESCE(effect_id,input_key)=?2",
-        params![agent, key, now],
-    )?;
-    if !mixed {
-        tx.execute("UPDATE effect_intent SET status='superseded',settled_at=?2 WHERE effect_id=?1 AND status='not_sent'",params![effect,now])?;
-    }
-    Ok(())
-}
-
-/// Adopt one unit of open peer fires. Returns 1 when the unit became an item,
-/// 0 when the legacy path had finished it or an item already carried it.
-fn adopt_fire_unit(
-    tx: &Connection,
-    agent: &str,
-    key: &str,
-    effect: Option<&str>,
-    now: i64,
-) -> rusqlite::Result<usize> {
-    let fires = tx
-        .prepare(PEER_GROUP_FIRES_SQL)?
-        .query_map(params![agent, key], |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, String>(2)?,
-                r.get::<_, i64>(3)?,
-            ))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    if fires.is_empty() {
-        return Ok(0);
-    }
-    let status: Option<String> = effect
-        .map(|id| {
-            tx.query_row(
-                "SELECT status FROM effect_intent WHERE effect_id=?1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()
-        })
-        .transpose()?
-        .flatten();
-    if effect.is_some()
-        && !matches!(
-            status.as_deref(),
-            Some("not_sent" | "sent_pending" | "outcome_unknown" | "waiting_on_run")
-        )
-    {
-        // The claiming effect settled, or was pruned after settling: the
-        // legacy path finished this unit. The retire pass normally took it.
-        tx.execute("UPDATE wake_fire SET superseded_at=?3 WHERE agent_id=?1 AND source_kind='peer_message' AND superseded_at IS NULL AND COALESCE(effect_id,input_key)=?2",params![agent,key,now])?;
-        return Ok(0);
-    }
-    let mixed:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM wake_fire WHERE effect_id=?1 AND source_kind!='peer_message' AND superseded_at IS NULL)",[&effect],|r|r.get(0))?;
-    // A claimed unit whose effect is in flight stays with the effect path:
-    // its item is `unconfirmed` and settles when the effect does.
-    let custody = effect.is_some() && (mixed || status.as_deref() != Some("not_sent"));
-    let mut adopted = false;
-    for (id, _, _, _) in &fires {
-        adopted |= existing(tx, agent, id)?.is_some();
-    }
-    if adopted {
-        if !custody {
-            retire_unit(tx, agent, key, effect, mixed, now)?;
-        }
-        return Ok(0);
-    }
-    let messages = fires
-        .iter()
-        .map(|(id, _, raw, _)| {
-            let object =
-                serde_json::from_str::<serde_json::Map<String, Value>>(raw).map_err(|_| {
-                    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::other(
-                        "legacy peer wake payload is not a JSON object",
-                    )))
-                })?;
-            let mut value = Value::Object(object);
-            if value.get("pmid").is_none() {
-                value["pmid"] = json!(id);
-            }
-            if value.get("body").is_none() {
-                value["body"] = value["summary"].clone();
-            }
-            if value.get("urgency").is_none() {
-                value["urgency"] = value["peer_urgency"].clone();
-            }
-            Ok(value)
-        })
-        .collect::<rusqlite::Result<_>>()?;
-    let principal: Option<String> = tx.query_row(
-        "SELECT COALESCE(
-        (SELECT sender_agent_id FROM agent_delivery WHERE agent_id=?1 AND delivery_id=?2),
-        (SELECT sender_agent_id FROM peer_messages WHERE recipient_agent_id=?1 AND id=?2))",
-        params![agent, fires[0].0],
-        |r| r.get(0),
-    )?;
-    let inserted = insert_unit(
-        tx,
-        agent,
-        key,
-        principal.as_deref().unwrap_or("external-peer"),
-        messages,
-        fires[0].3,
-        None,
-        if custody { effect } else { None },
-        now,
-    )?
-    .is_some();
-    if !custody {
-        retire_unit(tx, agent, key, effect, mixed, now)?;
-    }
-    Ok(usize::from(inserted))
-}
 
 fn peer_adoption_rows<T>(
     conn: &Connection,
@@ -643,43 +461,9 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Module-start upgrade step for peer messages: adopt only the peer work
-    /// the legacy path had not finished. Every step commits in chunks of
-    /// [`ADOPTION_CHUNK`] rows, and every step is idempotent, so a restart
-    /// in the middle resumes where the last commit left off.
+    /// Recover unread or queued peer messages before delivery starts.
     pub fn inbox_adopt_group_c(&self, now: i64) -> Result<AdoptionReport, CoreStoreError> {
         let mut report = AdoptionReport::default();
-        loop {
-            let retired = self.peer_adoption_tx(|tx| {
-                tx.execute(
-                    PEER_RETIRE_DELIVERED_SQL,
-                    params![now, ADOPTION_CHUNK as i64],
-                )
-            })?;
-            if retired < ADOPTION_CHUNK {
-                break;
-            }
-        }
-        let groups = self.with_conn(|conn| {
-            peer_adoption_rows(conn, PEER_FIRE_GROUPS_SQL, "wake_fire", |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, String>(1)?,
-                    r.get::<_, Option<String>>(2)?,
-                ))
-            })
-        })?;
-        for chunk in groups.chunks(ADOPTION_CHUNK) {
-            report.adopted += self.peer_adoption_tx(|tx| {
-                let mut adopted = 0;
-                for (agent, key, effect) in chunk {
-                    adopted += adopt_peer_unit(tx, agent, key, || {
-                        adopt_fire_unit(tx, agent, key, effect.as_deref(), now)
-                    })?;
-                }
-                Ok(adopted)
-            })?;
-        }
         let direct = self.with_conn(|conn| {
             peer_adoption_rows(conn, PEER_DIRECT_SQL, "peer_messages", |r| {
                 Ok((
@@ -691,14 +475,13 @@ impl AlfonsoCoreStore {
                     r.get::<_, String>(5)?,
                     r.get::<_, bool>(6)?,
                     r.get::<_, i64>(7)?,
-                    r.get::<_, Option<String>>(8)?,
                 ))
             })
         })?;
         for chunk in direct.chunks(ADOPTION_CHUNK) {
             report.adopted += self.peer_adoption_tx(|tx| {
                 let mut adopted = 0;
-                for (id, agent, sender, name, body, urgency, one_way, created, effect) in chunk {
+                for (id, agent, sender, name, body, urgency, one_way, created) in chunk {
                     if existing(tx, agent, id)?.is_some() {
                         continue;
                     }
@@ -722,7 +505,6 @@ impl AlfonsoCoreStore {
                             vec![json!({"pmid":id,"sender":name,"body":body,"urgency":urgency,"one_way":one_way})],
                             *created,
                             None,
-                            effect.as_deref(),
                             now,
                         )
                         .map(|id| usize::from(id.is_some()))

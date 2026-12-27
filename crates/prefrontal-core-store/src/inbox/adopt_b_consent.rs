@@ -120,41 +120,20 @@ pub(super) fn save_tx(
         }
         let target = InboxTarget::Head(agent.into());
         let provider = record["provider"].as_str().unwrap_or("unknown");
-        let id = record["elicitation_id"]
-            .as_str()
-            .map(str::to_owned)
-            .or_else(|| {
-                record_key
-                    .strip_prefix("consent-notice-")
-                    .and_then(|encoded| serde_json::from_str::<[String; 3]>(encoded).ok())
-                    .map(|[_, _, id]| id)
-            })
-            .unwrap_or_else(|| record_key.clone());
-        if let Some(item) = unit(tx, provider, &id, &target)? {
+        let (Some(id), Some(resolution)) = (
+            record["elicitation_id"].as_str(),
+            record["resolution_kind"].as_str(),
+        ) else {
+            report.unresolved += 1;
+            continue;
+        };
+        if let Some(item) = unit(tx, provider, id, &target)? {
             link_outbox(tx, &item.item_id, key, record_key)?;
             if item.state == ItemState::Landed {
                 record["delivered"] = json!(true);
             }
             continue;
         }
-        let effect = if provider == "cingulate" {
-            format!("consent-answered-{id}")
-        } else {
-            record_key.clone()
-        };
-        let legacy: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM effect_intent WHERE effect_id=?1)",
-            [&effect],
-            |r| r.get(0),
-        )?;
-        let resolution = record["resolution_kind"].as_str();
-        // Old outboxes discarded the attested state. An existing effect keeps
-        // exclusive custody; records without one enter the inbox once, held.
-        if resolution.is_none() && legacy {
-            report.unresolved += 1;
-            continue;
-        }
-        let resolution = resolution.unwrap_or("unknown_legacy");
         let family = if resolution == "answered" {
             "user_answer"
         } else {
@@ -181,9 +160,6 @@ pub(super) fn save_tx(
         )?;
         if let CoreNoticeOutcome::Inserted { item_id, .. } = result {
             link_outbox(tx, &item_id, key, record_key)?;
-            if legacy {
-                tx.execute("UPDATE inbox_item SET state='unconfirmed',legacy_effect_id=?2 WHERE item_id=?1",params![item_id,effect])?;
-            }
             report.adopted += 1;
         }
     }

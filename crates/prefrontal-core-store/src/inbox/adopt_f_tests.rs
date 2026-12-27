@@ -92,14 +92,6 @@ impl Fixture {
             .unwrap()
     }
 
-    fn effect(&self, body: &str) {
-        self.store.with_conn(|c| {
-            c.execute("INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,transport,payload_json,status,created_at,next_reconcile_at)
-                VALUES(?1,'worker','notify_parent','session','provider',1,'live_server',?2,'not_sent',500,600)", params![self.key,Self::payload(body).to_string()])?;
-            Ok(())
-        }).unwrap();
-    }
-
     fn changes(&self) -> u64 {
         self.store.with_conn(|c| Ok(c.total_changes())).unwrap()
     }
@@ -344,90 +336,6 @@ fn parked_notice_redrive_preserves_boot_adopted_item_in_every_state() {
             })
             .unwrap();
     }
-}
-
-#[test]
-fn conflicting_legacy_broca_effect_is_retired_once_and_second_pass_is_silent() {
-    for (suffix, body, level) in [
-        (
-            "rendering",
-            "Execution worker\nThe worker is parked. Evidence: host reboot.",
-            tracing::Level::DEBUG,
-        ),
-        (
-            "different",
-            "The worker is parked. Evidence: a genuinely different interruption.",
-            tracing::Level::WARN,
-        ),
-    ] {
-        let f = Fixture::new(&format!("inbox-legacy-conflict-{suffix}"));
-        assert_eq!(f.store.inbox_adopt_group_f(1_000).unwrap().adopted, 1);
-        let before = f.item();
-        f.effect(body);
-        let logs = Logs::default();
-        tracing::subscriber::with_default(logs.clone(), || {
-            let report = f.store.inbox_adopt_group_f(2_000).unwrap();
-            assert_eq!(
-                report,
-                AdoptionReport {
-                    retired: 1,
-                    ..AdoptionReport::default()
-                }
-            );
-            assert_eq!(f.item(), before);
-            f.store.with_conn(|c| {
-                let effect: (String, String, i64, Option<i64>) = c.query_row(
-                    "SELECT status,terminal_reason,settled_at,next_reconcile_at FROM effect_intent WHERE effect_id=?1",
-                    [&f.key], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-                assert_eq!(effect, ("superseded".into(),"inbox_adopted".into(),2_000,None));
-                Ok(())
-            }).unwrap();
-            {
-                let mut events = logs.0.lock().unwrap();
-                assert_eq!(events.len(), 1, "{events:?}");
-                assert_eq!(events[0].0, level, "{events:?}");
-                assert!(events[0].1.contains(&before.notice.idempotency_key));
-                events.clear();
-            }
-            let changes = f.changes();
-            assert_eq!(
-                f.store.inbox_adopt_group_f(3_000).unwrap(),
-                AdoptionReport::default()
-            );
-            assert_eq!(f.changes(), changes);
-            assert_eq!(f.item(), before);
-            assert!(logs.0.lock().unwrap().is_empty());
-        });
-    }
-}
-
-#[test]
-fn fresh_legacy_broca_effect_keeps_legacy_custody_and_adopts_once() {
-    let f = Fixture::new("inbox-legacy-broca-custody");
-    f.effect("The worker is parked. Evidence: host reboot.");
-    f.store
-        .with_conn(|c| {
-            c.execute(
-                "UPDATE effect_intent SET status='sent_pending' WHERE effect_id=?1",
-                [&f.key],
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    assert_eq!(f.store.inbox_adopt_group_f(1_000).unwrap().adopted, 1);
-    let item = f.item();
-    assert_eq!(
-        item.state,
-        cortexkit_role_agent_inbox::read::ItemState::Unconfirmed
-    );
-    assert_eq!(item.legacy_effect_id.as_deref(), Some(f.key.as_str()));
-    let changes = f.changes();
-    assert_eq!(
-        f.store.inbox_adopt_group_f(2_000).unwrap(),
-        AdoptionReport::default()
-    );
-    assert_eq!(f.changes(), changes);
-    assert_eq!(f.item(), item);
 }
 
 #[test]

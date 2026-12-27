@@ -101,14 +101,6 @@ const RETIRED_SWITCH_RELEASE: StartupIndex = StartupIndex {
     create: include_str!("startup_indexes/795_retired_switch_release_index.sql"),
     fallback_hint: "",
 };
-pub(crate) const EXECUTION_ORIGIN_NULL_INDEX: &str = "work_execution_missing_origin_idx";
-const EXECUTION_ORIGINS: StartupIndex = StartupIndex {
-    slot: 12,
-    name: EXECUTION_ORIGIN_NULL_INDEX,
-    table: "work_item_executions",
-    create: include_str!("startup_indexes/796_work_execution_missing_origin_index.sql"),
-    fallback_hint: "",
-};
 pub(crate) const HEAD_ASK_SIDEKICKS: StartupIndex = StartupIndex {
     slot: 13,
     name: "agent_sidekick_work_session_idx",
@@ -373,7 +365,6 @@ const INDEXES: &[StartupIndex] = &[
     OPEN_WORK_STATUS_CREATOR,
     RETIRED_USER_ASKS,
     RETIRED_SWITCH_RELEASE,
-    EXECUTION_ORIGINS,
     HEAD_ASK_SIDEKICKS,
     PEER_SETTLED_RETENTION,
     DELIVERY_BODY_RETENTION,

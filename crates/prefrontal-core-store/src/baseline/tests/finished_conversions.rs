@@ -17,6 +17,13 @@ const REMOVED: &[&str] = &[
     "entorhinal_session_rekey",
     "agent_terminal_residence_repair",
     "manager_task_evaluation_pending_scorer",
+    "harness_instance_transition",
+    "work_execution_missing_origin_idx",
+    "init_state",
+    "entorhinal_user_seed",
+    "effect_intent_group_f_open",
+    "wake_fire_group_e_open",
+    "wake_fire_peer_open",
 ];
 
 #[test]
@@ -45,7 +52,9 @@ fn finished_conversions_drop_on_fresh_open_and_upgrade_without_losing_live_rows(
     conn.execute_batch(
         "PRAGMA foreign_keys=ON;
          INSERT INTO entorhinal_session_sync_pass VALUES
-             ('runner_backfill',1),('ephemeral_backfill',2),('end_queue_sweep',3);
+              ('runner_backfill',1),('ephemeral_backfill',2),('end_queue_sweep',3);
+          INSERT INTO module_config(key,value_json,updated_at) VALUES
+              ('seat_permission_backfill/v1','{}',1),('keep-test-config','{}',1);
          INSERT INTO room_members(room_id,member_key,harness,session_id,role,rsvp,created_at,updated_at)
              VALUES('room','member','broca','session','member','yes',1,1);
          INSERT INTO room_post_obligation(room_id,seq,agent_id,member_key,harness,session_id,
@@ -64,7 +73,7 @@ fn finished_conversions_drop_on_fresh_open_and_upgrade_without_losing_live_rows(
         let conn = Connection::open(path).unwrap();
         assert_eq!(
             recorded_versions(&conn).unwrap().get("dead_store_tables"),
-            Some(&5)
+            Some(&6)
         );
         for name in REMOVED {
             let present: bool = conn
@@ -77,6 +86,17 @@ fn finished_conversions_drop_on_fresh_open_and_upgrade_without_losing_live_rows(
                 .unwrap();
             assert!(!present, "schema still refers to {name}");
         }
+        assert!(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='harness_instance')
+                AND NOT EXISTS(SELECT 1 FROM sqlite_sequence WHERE name='harness_instance_transition')
+                AND NOT EXISTS(SELECT 1 FROM module_config WHERE key='seat_permission_backfill/v1')",
+            [],
+            |row| row.get::<_, bool>(0),
+        ).unwrap());
+        conn.execute_batch(include_str!(
+            "../../../migrations/944_retired_inbox_and_startup_objects.sql"
+        ))
+        .unwrap();
         let source: Option<String> = conn.query_row(
             "SELECT composed_source_snapshot FROM role_good_revision_resolved WHERE role_id='mason'",
             [],
@@ -84,6 +104,13 @@ fn finished_conversions_drop_on_fresh_open_and_upgrade_without_losing_live_rows(
         ).optional().unwrap();
         if path == &upgraded {
             assert_eq!(source.as_deref(), Some("source text"));
+            assert!(conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM module_config WHERE key='keep-test-config')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )
+                .unwrap());
             let passes = conn
                 .prepare("SELECT name, completed_at FROM entorhinal_session_sync_pass")
                 .unwrap()

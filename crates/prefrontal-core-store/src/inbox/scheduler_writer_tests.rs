@@ -457,16 +457,15 @@ fn unsettled_legacy_adoptions_never_reserve_the_writer() {
             INSERT INTO inbox_item(item_id,principal,delegated_source,target_kind,target_id,family,
                 idempotency_key,notice_json,attention,deliver_after_ms,state,legacy_effect_id,created_at_ms)
             SELECT 'adopted-'||x,principal,delegated_source,target_kind,target_id,
-                CASE x%3 WHEN 0 THEN ?2 WHEN 1 THEN ?3 ELSE ?4 END,
+                 CASE x%2 WHEN 0 THEN ?2 ELSE ?3 END,
                 'adopted-'||x,notice_json,attention,deliver_after_ms,'unconfirmed','missing-'||x,1
             FROM inbox_item,n WHERE item_id=?1",
-            params![seed, adopt_a::WORKER_COMPLETION, adopt_d::GROUP_D_FAMILIES[0], adopt_e::GROUP_E_FAMILIES[0]])?;
+            params![seed, adopt_a::WORKER_COMPLETION, adopt_d::GROUP_D_FAMILIES[0]])?;
         Ok(())
     }).unwrap();
     let (changed, records) = trace_writer(&store, || {
         store.inbox_reconcile_adopted_group_a(100).unwrap()
             + store.inbox_reconcile_adopted_group_d(100).unwrap()
-            + store.inbox_reconcile_adopted_group_e(100).unwrap()
     });
     assert_eq!(changed, 0);
     let writer = records
@@ -489,10 +488,10 @@ fn unsettled_legacy_adoptions_never_reserve_the_writer() {
     );
     store
         .with_conn(|c| {
-            for n in 1..=8 {
-                let status = if n <= 6 {
+            for n in 1..=6 {
+                let status = if n <= 4 {
                     "completed"
-                } else if n == 7 {
+                } else if n == 5 {
                     "terminal"
                 } else {
                     "not_sent"
@@ -504,18 +503,20 @@ fn unsettled_legacy_adoptions_never_reserve_the_writer() {
                     params![
                         format!("missing-{n}"),
                         status,
-                        (n == 7).then_some("undelivered_reconcile_exhausted")
+                        (n == 5).then_some("undelivered_reconcile_exhausted")
                     ],
                 )?;
             }
             Ok(())
         })
         .unwrap();
-    for group in ["a", "d", "e"] {
-        let (changed, records) = trace_writer(&store, || match group {
-            "a" => store.inbox_reconcile_adopted_group_a(100).unwrap(),
-            "d" => store.inbox_reconcile_adopted_group_d(100).unwrap(),
-            _ => store.inbox_reconcile_adopted_group_e(100).unwrap(),
+    for (group, reconcile_a) in [("a", true), ("d", false)] {
+        let (changed, records) = trace_writer(&store, || {
+            if reconcile_a {
+                store.inbox_reconcile_adopted_group_a(100).unwrap()
+            } else {
+                store.inbox_reconcile_adopted_group_d(100).unwrap()
+            }
         });
         assert_eq!(changed, 2);
         assert_transactions(&records, &format!("reconcile_adopted_{group}"), 2);
@@ -532,9 +533,9 @@ fn unsettled_legacy_adoptions_never_reserve_the_writer() {
                     [],
                     |r| r.get::<_, i64>(0)
                 )?,
-                6
+                4
             );
-            for n in [7, 8] {
+            for n in [5, 6] {
                 assert_eq!(
                     load_item(c, &format!("adopted-{n}"))?.unwrap().state,
                     cortexkit_role_agent_inbox::read::ItemState::Unconfirmed
@@ -546,7 +547,7 @@ fn unsettled_legacy_adoptions_never_reserve_the_writer() {
     store
         .with_conn(|c| {
             c.execute(
-                "UPDATE effect_intent SET error_code=NULL WHERE effect_id='missing-7'",
+                "UPDATE effect_intent SET error_code=NULL WHERE effect_id='missing-5'",
                 [],
             )
             .map(|_| ())
@@ -554,7 +555,7 @@ fn unsettled_legacy_adoptions_never_reserve_the_writer() {
         .unwrap();
     assert_eq!(store.inbox_reconcile_adopted_group_d(100).unwrap(), 1);
     assert_eq!(
-        store.inbox_get("adopted-7").unwrap().unwrap().state,
+        store.inbox_get("adopted-5").unwrap().unwrap().state,
         cortexkit_role_agent_inbox::read::ItemState::Pending
     );
 }

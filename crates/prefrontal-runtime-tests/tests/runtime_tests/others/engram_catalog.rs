@@ -19,7 +19,6 @@ const EXPECTED_CATALOG: &str = r#"{
         "persona_assembly_record",
         "write_ledger_minutes",
         "write_ledger_process_minutes",
-        "harness_instance_transition",
         "agent_placement",
         "agent_placement_state",
         "board_owner_generation",
@@ -504,10 +503,6 @@ fn catalog_paths_match_the_runtime_openers() {
     );
     assert!(
         include_str!("../../../../prefrontal-ground/src/worktree_push_protection.rs")
-            .contains("join(prefrontal_core::DATA_DIRECTORY)")
-    );
-    assert!(
-        include_str!("../../../../prefrontal-ground/src/build_budget.rs")
             .contains("join(prefrontal_core::DATA_DIRECTORY)")
     );
     assert!(

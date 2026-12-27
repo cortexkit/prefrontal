@@ -104,6 +104,39 @@
         }
       }
     },
+    "dependency-missing-app-reads-causes": {
+      "reply": {
+        "code": "persona_dependency_missing",
+        "detail": {
+          "causes": [
+            {
+              "code": "persona_part_missing",
+              "group": "not_found",
+              "started": "no",
+              "values": {
+                "part": "@example/flow-inherited"
+              }
+            }
+          ],
+          "package": "@example/flow-inherited",
+          "version": "1.2.3"
+        },
+        "message": "The persona needs `@example/flow-inherited` at `1.2.3`, which isn't installed on this computer."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "clientFeatures": [
+            "causes/v1"
+          ],
+          "digest": "c26c9d929d45a6ca25137788f0f84840ed2991f4d42a58e7e21bb023a343496a",
+          "license": "MIT",
+          "request_key": "child-with-missing-base",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
     "edited-fork": {
       "reply": {
         "result": {
@@ -701,6 +734,35 @@
       "request": {
         "method": "persona.publish_prepare",
         "params": {
+          "digest": "7e42d7d1489e5b953edbac634310801f7cee693a472a6297d7c8ddaa573e5931",
+          "license": "MIT",
+          "request_key": "unchanged",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release",
+          "version": "1.0.0"
+        }
+      }
+    },
+    "unchanged-app-reads-causes": {
+      "reply": {
+        "code": "release_unchanged",
+        "detail": {
+          "causes": [
+            {
+              "code": "release_without_changes",
+              "group": "input",
+              "started": "no"
+            }
+          ]
+        },
+        "message": "Nothing changed since this persona's last release."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "clientFeatures": [
+            "causes/v1"
+          ],
           "digest": "7e42d7d1489e5b953edbac634310801f7cee693a472a6297d7c8ddaa573e5931",
           "license": "MIT",
           "request_key": "unchanged",

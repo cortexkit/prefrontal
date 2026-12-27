@@ -1,9 +1,7 @@
 //! Group (a) of the move to the inbox, worker completion and failure: the
 //! notice is an inbox item committed with the worker's terminal row, addressed
 //! to the head (or worker) that launched it, rendered at delivery as the
-//! legacy completion intent was rendered at dispatch, and the unsettled
-//! legacy intents left by an older core are adopted exactly once before the
-//! scheduler starts.
+//! completion intent was rendered at dispatch.
 
 use std::sync::{Arc, Mutex};
 
@@ -191,45 +189,6 @@ impl Fixture {
             }
             Content::Text(content) => content.text.clone(),
         }
-    }
-
-    /// A legacy completion intent, as an older core's terminal transition
-    /// recorded it: addressed to the task's parent session.
-    fn legacy_intent(&self, task: &str, status: &str, error_code: Option<&str>) -> String {
-        let effect_id = format!("notify-{task}-r{RUN}");
-        let payload = json!({"source_task_id": task, "parts": [{"type": "text",
-            "text": format!("<system-reminder>\nBackground task {task} finished (completed).\n</system-reminder>")}]});
-        self.conn
-            .execute(
-                "INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,
-                   transport,payload_json,status,error_code,created_at)
-                 SELECT ?1,?2,'notify_parent',parent_session_id,'provider',0,'live_server',?3,?4,?5,1
-                 FROM manager_task WHERE background_task_id=?2",
-                params![effect_id, task, payload.to_string(), status, error_code],
-            )
-            .unwrap();
-        effect_id
-    }
-
-    fn set_intent(&self, effect_id: &str, status: &str) {
-        self.conn
-            .execute(
-                "UPDATE effect_intent SET status=?2 WHERE effect_id=?1",
-                params![effect_id, status],
-            )
-            .unwrap();
-    }
-
-    fn adopted(&self, effect_id: &str) -> Vec<InboxItem> {
-        let ids: Vec<String> = self
-            .conn
-            .prepare("SELECT item_id FROM inbox_item WHERE legacy_effect_id=?1")
-            .unwrap()
-            .query_map([effect_id], |r| r.get(0))
-            .unwrap()
-            .map(Result::unwrap)
-            .collect();
-        ids.iter().map(|id| self.item(id)).collect()
     }
 }
 
@@ -470,119 +429,6 @@ fn an_idempotency_conflict_keeps_the_first_item_and_counts_an_alarm() {
     );
 }
 
-#[test]
-fn adoption_makes_one_unconfirmed_item_per_unsettled_legacy_completion_exactly_once() {
-    let f = Fixture::new();
-    f.head("head-a", "ses-head");
-    for id in ["pending", "unknown", "pi"] {
-        f.task(id, "ses-head", &format!("ses-{id}"));
-    }
-    f.task("done", "ses-head", "ses-done");
-    // A notice the effect path may already have handed to a host: dispatched
-    // and awaiting its receipt, outcome unknown, and a Pi plugin delivery
-    // deferred for its own same-id redrive.
-    let sent = f.legacy_intent("pending", "sent_pending", None);
-    let unknown = f.legacy_intent("unknown", "outcome_unknown", None);
-    let pi = f.legacy_intent("pi", "not_sent", None);
-    // Settled legacy notices and other families' intents are not adopted.
-    let landed = f.legacy_intent("done", "completed", None);
-    f.conn
-        .execute(
-            "INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,
-               payload_json,status,created_at)
-             VALUES('notify-consult-c1','c1','notify_parent','ses-head','provider',0,'{}','outcome_unknown',1)",
-            [],
-        )
-        .unwrap();
-    let report = f.store.inbox_adopt_group_a(T0).unwrap();
-    assert_eq!(
-        report,
-        AdoptionReport {
-            adopted: 3,
-            unresolved: 0,
-            retired: 0,
-        }
-    );
-    for effect_id in [&sent, &unknown, &pi] {
-        let items = f.adopted(effect_id);
-        assert_eq!(items.len(), 1, "{effect_id}");
-        assert_eq!(items[0].state, ItemState::Unconfirmed, "{effect_id}");
-        assert_eq!(items[0].target, InboxTarget::Head("head-a".into()));
-        // The body is the legacy text without its envelope; the inbox wraps it.
-        assert!(Fixture::text_slot(&items[0]).starts_with("Background task "));
-        assert!(!Fixture::text_slot(&items[0]).contains("system-reminder"));
-    }
-    assert!(f.adopted(&landed).is_empty());
-    assert!(f.adopted("notify-consult-c1").is_empty());
-    // The legacy intents stay with the effect path.
-    let status: String = f
-        .conn
-        .query_row(
-            "SELECT status FROM effect_intent WHERE effect_id=?1",
-            [&sent],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(status, "sent_pending");
-    // A rerun adopts nothing.
-    let again = f.store.inbox_adopt_group_a(T0 + 1).unwrap();
-    assert_eq!(again, AdoptionReport::default());
-    let items: i64 = f
-        .conn
-        .query_row("SELECT count(*) FROM inbox_item", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(items, 3);
-}
-
-#[test]
-fn an_adopted_item_follows_its_legacy_intent() {
-    let f = Fixture::new();
-    f.head("head-a", "ses-head");
-    for id in ["delivered", "retired", "open"] {
-        f.task(id, "ses-head", &format!("ses-{id}"));
-    }
-    f.task("parent", "ses-head", "ses-parent");
-    f.task("orphan", "ses-parent", "ses-orphan");
-    let delivered = f.legacy_intent("delivered", "sent_pending", None);
-    let retired = f.legacy_intent("retired", "sent_pending", None);
-    let open = f.legacy_intent("open", "outcome_unknown", None);
-    let orphan = f.legacy_intent("orphan", "sent_pending", None);
-    assert_eq!(f.store.inbox_adopt_group_a(T0).unwrap().adopted, 4);
-    // The parent worker of `orphan` ends for good.
-    f.conn
-        .execute(
-            "UPDATE manager_task SET task_state='cancelled',status_snapshot='cancelled',
-               terminal_reason='cancelled_by_parent' WHERE background_task_id='parent'",
-            [],
-        )
-        .unwrap();
-    f.set_intent(&delivered, "completed");
-    f.set_intent(&retired, "superseded");
-    f.set_intent(&orphan, "superseded");
-    assert_eq!(f.store.inbox_reconcile_adopted_group_a(T0 + 1).unwrap(), 3);
-    // Delivered: landed, and already named, so no notice line mentions it.
-    let item = &f.adopted(&delivered)[0];
-    assert_eq!(
-        (item.state.clone(), item.notice_state.as_str()),
-        (ItemState::Landed, "named")
-    );
-    // Retired without presentation: one inbox delivery.
-    assert_eq!(f.adopted(&retired)[0].state, ItemState::Pending);
-    // Its target cannot resume: retired, never pending.
-    let item = &f.adopted(&orphan)[0];
-    assert_eq!(
-        (item.state.clone(), item.retired_reason.as_deref()),
-        (ItemState::Retired, Some("target_terminal"))
-    );
-    // Outcome still unknown: unchanged.
-    assert_eq!(f.adopted(&open)[0].state, ItemState::Unconfirmed);
-    // A later not-sent on a still-unconfirmed adoption is a retryable not-sent
-    // the effect path redrives: unchanged.
-    f.set_intent(&open, "not_sent");
-    assert_eq!(f.store.inbox_reconcile_adopted_group_a(T0 + 2).unwrap(), 0);
-    assert_eq!(f.adopted(&open)[0].state, ItemState::Unconfirmed);
-}
-
 // ---------------------------------------------------------------------------
 // Delivery to an OpenCode head through the host-effect path.
 // ---------------------------------------------------------------------------
@@ -742,61 +588,6 @@ async fn deliver_completion_to_head_with_role(
         "the group heading names the family: {text}"
     );
     assert_eq!(f.item(&item_id).state, ItemState::Landed);
-}
-
-#[test]
-fn a_legacy_consult_notice_is_adopted_once_and_its_status_follows_the_inbox_item() {
-    let f = Fixture::new();
-    f.head("head-a", "ses-head");
-    f.conn
-        .execute(
-            "INSERT INTO consult
-             (consult_id, consult_kind, caller_kind, caller_session, caller_directory, prompt_json,
-              resolved_scope_json, phase, created_at, updated_at, terminal_reason, caller_origin_dir,
-              caller_project_id, caller_project_id_provisional, caller_project_id_provisional_since)
-             VALUES ('c1', 'verdict', 'primary', 'ses-head', '/tmp', '{}', '{}', 'done', 1, 1,
-                     'completed', '/tmp', 'fixture-project', 0, NULL)",
-            [],
-        )
-        .unwrap();
-    let payload = json!({"path": "/tmp/consult-c1.md", "parts": [{"type": "text",
-        "text": "<system-reminder>\nAthena consult c1 ended in phase done.\n</system-reminder>"}]});
-    f.conn
-        .execute(
-            "INSERT INTO effect_intent(effect_id,task_id,effect_type,target_session,owner_provider,intent_epoch,
-               transport,payload_json,status,created_at)
-             VALUES('notify-consult-c1','c1','notify_parent','ses-head','provider',0,'live_server',?1,
-               'outcome_unknown',1)",
-            [payload.to_string()],
-        )
-        .unwrap();
-    let report = f.store.inbox_adopt_group_a(T0).unwrap();
-    assert_eq!(report.adopted, 1);
-    assert_eq!(f.store.inbox_adopt_group_a(T0 + 1).unwrap().adopted, 0);
-    let items = f.adopted("notify-consult-c1");
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].family, CONSULT_COMPLETION);
-    assert_eq!(items[0].state, ItemState::Unconfirmed);
-    assert_eq!(items[0].target, InboxTarget::Head("head-a".into()));
-    // The consult's notify status reads the item, and its output path is
-    // still found among the notice's facts.
-    assert_eq!(
-        f.store.consult_notify_status("c1").unwrap().as_deref(),
-        Some("unconfirmed")
-    );
-    assert_eq!(
-        f.store
-            .inbox_notice_facts(CONSULT_COMPLETION, "consult_id", "c1")
-            .unwrap()
-            .unwrap()["path"],
-        "/tmp/consult-c1.md"
-    );
-    f.set_intent("notify-consult-c1", "completed");
-    assert_eq!(f.store.inbox_reconcile_adopted_group_a(T0 + 2).unwrap(), 1);
-    assert_eq!(
-        f.store.consult_notify_status("c1").unwrap().as_deref(),
-        Some("landed")
-    );
 }
 
 /// A consult notice reaches a head registered the way the e2e rigs register

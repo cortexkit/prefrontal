@@ -14,14 +14,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["ask::forms::AlfonsoCoreStore::mark_auto_proceeded_at_revision", "ask::AlfonsoCoreStore::mark_pending_canceled_for_task", "ask::AlfonsoCoreStore::mark_pending_canceled_by_request_id"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[LegacySource {
-            source: "ask_requests(auto_proceeded_at or pending cancellation); effect_intent(ask-proceed-* or ask-cancel-*)",
-            unit_key: "(ask id, resolution kind, revision, round)",
-            supersedes: "only intents proven not sent",
-            keeps: "the resolved ask and its form/thread history",
-            content: "An ask was resolved without a person: its default applied on silence, or it timed out.",
-            custody: "sent-pending, unknown, host-queued or plugin-custody intent",
-        }],
         identity: "{ask_id, resolution_kind, revision, round}",
         currentness: "store: the same revision still has the recorded automatic resolution",
         principal: "core",
@@ -63,16 +55,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "record_campaign_ask_wake_as_conn",
                 "'renudge_parent'",
             ),
-        ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=renudge_parent, effect_id ask-wake-*)",
-                unit_key: "the ask id (one wake per persisted ask)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the persisted ask and its thread",
-                content: "the ask-wake prompt: the question and latest thread text",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
         ],
         identity: "{ask_id, thread_revision}",
         currentness: "store: the ask is still open and unanswered at that revision",
@@ -145,16 +127,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "'renudge_parent'",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=renudge_parent, periodic reminder revision)",
-                unit_key: "(ask id, reminder revision)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the ask, its reminder revision and backoff",
-                content: "the reminder text: each still-pending ask and any deadline warning; recovered-parent catch-up groups the original full notices in filing order",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{ask_id, reminder_revision}",
         currentness: "store: the ask is still open and the reminder revision is current (legacy recheck: effects::recheck_ask_reminder_inner)",
         principal: "core",
@@ -184,16 +156,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"prompt_session\"",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=prompt_session, the answer round)",
-                unit_key: "(ask id, answer round)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the answered ask; it is marked delivered only on confirmed delivery",
-                content: "the answer prompt: the user's answer at that form revision",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{ask_id, form_revision, round}",
         currentness: "store: the ask is answered at that revision and not yet consumed",
         principal: "user",
@@ -218,7 +180,6 @@ pub const ROWS: &[FamilyRow] = &[
         ],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{ask_id, note}",
         currentness: "store: the question is still open and kept for later with the note the notice names (prefrontal_core_store::ask::keep_for_later::notice_current)",
         principal: "core",
@@ -251,16 +212,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"prompt_session\"",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=prompt_session, keyed by request and thread index)",
-                unit_key: "(request id, thread index)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the ask thread",
-                content: "the clarification text",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{request_id, thread_index}",
         currentness: "store: the thread entry exists and the asking head still owns the ask",
         principal: "user",
@@ -290,16 +241,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"prompt_session\"",
             ),
         ],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=prompt_session to the asking Broca worker session)",
-                unit_key: "(ask id, answer round)",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the answered ask",
-                content: "the parent's answer with the request id and question",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{ask_id, round, task_id, run_id}",
         currentness: "store: the ask is answered and the worker task is still the asker's live run",
         principal: "the attested parent agent",
@@ -321,16 +262,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &[],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[
-            LegacySource {
-                source: "effect_intent(effect_type=prompt_session, effect_id enqueue-user-*) or a phone-message claim",
-                unit_key: "the client message id (phone) or the effect id",
-                supersedes: "the intent, when no copy is in custody",
-                keeps: "the phone message record",
-                content: "the verbatim user text and attachments",
-                custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-            },
-        ],
         identity: "{agent_id, client_message_id}",
         currentness: "store: the phone message is still pending for that head",
         principal: "user",
@@ -360,7 +291,6 @@ pub const ROWS: &[FamilyRow] = &[
         ],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{review_id, round | reply_id | state event seq}",
         currentness: "none: each send keeps its own message, even if a note changes again",
         principal: "core",

@@ -100,16 +100,8 @@ impl ConsentRuntime {
             .map(|raw| serde_json::from_str(&raw).map_err(unavailable))
             .transpose()
             .map(|value| value.unwrap_or_default())?;
-        // Older outboxes encoded the card id only in their machine/provider/id key.
-        // Recover it so a queued notice also uses the shared delivery fence.
-        for (key, disposition) in &mut outbox.records {
+        for disposition in outbox.records.values_mut() {
             disposition.recorded_at_ms.get_or_insert(now);
-            if disposition.elicitation_id.is_none() {
-                disposition.elicitation_id = key
-                    .strip_prefix("consent-notice-")
-                    .and_then(|parts| serde_json::from_str::<[String; 3]>(parts).ok())
-                    .map(|[_, _, id]| id);
-            }
         }
         Ok(outbox)
     }

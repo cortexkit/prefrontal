@@ -1,8 +1,4 @@
-//! Group (d) of the move to the inbox: room posts, mentions and folds,
-//! and room lifecycle notices, plus the upgrade step that adopts the legacy
-//! rows they left behind. Seat reminders stay on the legacy intent path: seat
-//! sessions have no agent row and the inbox has no target kind for a
-//! core-owned session yet.
+//! Room posts, mentions, backlog digests and lifecycle notices.
 //!
 //! New room posts insert one inbox item per (room, recipient) inside the same
 //! transaction that records the post or lifecycle event. The item's snapshot is
@@ -75,19 +71,6 @@ pub const ROOM_GROUP_FIRES_SQL: &str = "SELECT input_key,source_key FROM wake_fi
 pub const ROOM_OPEN_FOLDS_SQL: &str = "SELECT agent_id,room_id FROM room_members
     WHERE fold_opened_at IS NOT NULL AND agent_id IS NOT NULL
     ORDER BY agent_id,room_id";
-
-/// Room lifecycle intents the legacy path had not finished: unsettled intents
-/// with no room fire (claimed room prompts are adopted with their fires
-
-/// above) and no adopted item yet.
-pub const ROOM_LIFECYCLE_INTENTS_SQL: &str =
-    "SELECT e.effect_id,e.target_session,e.payload_json FROM effect_intent e
-    WHERE e.status IN ('sent_pending','outcome_unknown','not_sent','waiting_on_run')
-      AND e.effect_id LIKE 'room:%'
-      AND NOT EXISTS(SELECT 1 FROM wake_fire f WHERE f.effect_id=e.effect_id
-          AND f.source_kind='room_post')
-      AND NOT EXISTS(SELECT 1 FROM inbox_item i WHERE i.legacy_effect_id=e.effect_id)
-    ORDER BY e.created_at,e.effect_id";
 
 /// A pending fold item for this recipient and room, found through the pending
 /// edition index rather than by expanding item payloads.
@@ -596,123 +579,6 @@ fn min_free_seq(tx: &Connection, room_id: &str, agent_id: &str) -> rusqlite::Res
     )
 }
 
-/// Adopt one unsettled room lifecycle intent. Seats stay on the legacy path.
-fn adopt_lifecycle_intent(
-    tx: &Transaction<'_>,
-    effect: &str,
-    session: Option<&str>,
-    payload: &str,
-    now: i64,
-    report: &mut super::AdoptionReport,
-) -> rusqlite::Result<()> {
-    let Some(session) = session else {
-        report.unresolved += 1;
-        return Ok(());
-    };
-    if adopted_effect(tx, effect)? {
-        return Ok(());
-    }
-    let text = serde_json::from_str::<Value>(payload)
-        .ok()
-        .and_then(|p| {
-            p["parts"]
-                .as_array()
-                .and_then(|parts| parts.iter().find(|part| part["type"] == "text"))
-                .and_then(|part| part["text"].as_str().map(str::to_owned))
-        })
-        .unwrap_or_else(|| "Room notice. Call rooms.read to catch up.".to_owned());
-    // Room lifecycle payloads carry the legacy envelope; the inbox wraps each
-    // item itself.
-    let text = text
-        .strip_prefix("<system-reminder>\n")
-        .and_then(|inner| inner.strip_suffix("\n</system-reminder>"))
-        .unwrap_or(&text)
-        .to_owned();
-    let status = intent_status(tx, effect)?.map(|(s, _)| s);
-    let mixed = mixed_with_unmoved(tx, effect)?;
-    let custody = mixed
-        || !matches!(
-            status.as_deref(),
-            Some("not_sent") | Some("superseded") | Some("terminal") | None
-        );
-    // Lifecycle: one item per member named by the intent's session.
-    let agent = match super::adopt_a::resolve_session_target_tx(tx, None, session)? {
-        Ok(InboxTarget::Head(agent)) => agent,
-        Ok(InboxTarget::Worker(_)) | Err(_) => {
-            let _ = alarm_conn(tx, "room_lifecycle_parent_not_found", None, now);
-            report.unresolved += 1;
-            return Ok(());
-        }
-    };
-    // The event seq is the second framed component of the room id: the room
-    // id itself is framed first, so split the length-prefixed components.
-    let mut room_id = String::from("room");
-    if let Some(rest) = effect.strip_prefix("room:") {
-        let mut parts = rest.split(':');
-        if let (Some(len), Some(id)) = (parts.next(), parts.next()) {
-            if len.parse::<usize>().ok() == Some(id.len()) {
-                room_id = id.to_owned();
-            }
-        }
-    }
-    let event_seq: i64 = effect
-        .split(':')
-        .nth(3)
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(now);
-    let source = json!({
-        "room_id": room_id,
-        "agent_id": agent,
-        "event_seq": event_seq,
-        "legacy_unit": effect,
-        "legacy_effect_ids": [effect],
-        "wake_policy": {"source_kind": "room_post", "source_key": room_id},
-        "currentness": {"kind": "room_fold", "room_id": room_id, "agent_id": agent},
-    });
-    let context = InboxContext::core(ROOM_LIFECYCLE, Attention::Wake).with_source(source, false);
-    let context = if custody {
-        context.for_legacy_adoption()
-    } else {
-        context
-    };
-    let mut slots = serde_json::Map::new();
-    slots.insert("text".into(), json!(text));
-    let mut notice = Notice::new(
-        format!("room_lifecycle:legacy:{effect}"),
-        Content::template(ROOM_LIFECYCLE_TEMPLATE, slots),
-        Attention::Wake,
-    );
-    notice.replace_key = Some(format!("room_lifecycle:{room_id}:{agent}"));
-    let catalog = [InboxTemplate {
-        id: ROOM_LIFECYCLE_TEMPLATE,
-        principals: &["core"],
-    }];
-    let target = InboxTarget::Head(agent.clone());
-    match insert_tx(tx, &context, &target, &notice, &catalog, now)? {
-        Ok(reply) => {
-            if let Some(item_id) = reply.item_id {
-                if custody {
-                    tx.execute(
-                        "UPDATE inbox_item SET legacy_effect_id=?2 WHERE item_id=?1",
-                        params![item_id, effect],
-                    )?;
-                } else {
-                    report_adopted(tx, &item_id, effect, custody, now)?;
-                }
-                if !custody && !mixed {
-                    tx.execute(
-                        "UPDATE effect_intent SET status='superseded', settled_at=?2 WHERE effect_id=?1 AND status='not_sent'",
-                        params![effect, now],
-                    )?;
-                }
-                report.adopted += 1;
-            }
-        }
-        Err(_) => {}
-    }
-    Ok(())
-}
-
 /// Settle group (d) items adopted as unconfirmed from the current row of their
 /// legacy intent: delivered becomes landed with notice state named so no notice
 /// line names content that was delivered; retired without presentation returns
@@ -872,23 +738,6 @@ impl AlfonsoCoreStore {
             &mut report,
             |tx, (agent, room): &(String, String), report| {
                 adopt_open_fold(tx, agent, room, now, report)
-            },
-        )?;
-        let started = std::time::Instant::now();
-        let intents = self.room_adoption_rows(ROOM_LIFECYCLE_INTENTS_SQL, |r| {
-            Ok((
-                r.get::<_, String>(0)?,
-                r.get::<_, Option<String>>(1)?,
-                r.get::<_, String>(2)?,
-            ))
-        })?;
-        self.adopt_room_rows(
-            "lifecycle_intents",
-            &intents,
-            started,
-            &mut report,
-            |tx, (effect, session, payload): &(String, Option<String>, String), report| {
-                adopt_lifecycle_intent(tx, effect, session.as_deref(), payload, now, report)
             },
         )?;
         self.room_adoption_tx(|tx| reconcile_adopted_tx(tx, now).map(|_| ()))?;

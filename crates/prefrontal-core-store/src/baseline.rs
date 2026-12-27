@@ -289,6 +289,10 @@ pub const AFTER: &[(&str, &[Migration])] = &[
                     "../migrations/928_retired_campaign_report_and_room_audit.sql"
                 ),
             },
+            Migration {
+                version: 6,
+                statements: include_str!("../migrations/944_retired_inbox_and_startup_objects.sql"),
+            },
         ],
     ),
     (

@@ -4,11 +4,10 @@
 use cortexkit_role_agent_inbox::post::Content;
 use cortexkit_role_agent_inbox::read::ItemState;
 use prefrontal_core::ask::{store::AskStore, types::RecordAskInput};
-use prefrontal_core::effects::{store::EffectStore, types::IntentOutcome};
 use prefrontal_core_store::{
     dev_descriptor, inbox::*, open_migrated_for_tests, AlfonsoCoreStore, ScratchDir,
 };
-use rusqlite::{params, Connection};
+use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
@@ -149,10 +148,6 @@ impl Fixture {
     fn clear_inbox(&self) {
         self.conn.execute("DELETE FROM inbox_receipt", []).unwrap();
         self.conn.execute("DELETE FROM inbox_item", []).unwrap();
-    }
-    fn legacy(&self, id: &str, session: &str, status: &str, payload: Value) {
-        self.conn.execute("INSERT INTO effect_intent(effect_id,effect_type,target_session,owner_provider,intent_epoch,payload_json,status,created_at)
-            VALUES(?1,?2,?3,'provider',0,?4,?5,1)",params![id,if payload["ask_reminder"].is_object(){"renudge_parent"}else{"prompt_session"},session,payload.to_string(),status]).unwrap();
     }
 }
 
@@ -631,118 +626,19 @@ fn parent_answers_are_run_scoped_and_workers_ignore_fleet_dnd() {
 }
 
 #[test]
-fn adoption_covers_each_legacy_family_once_and_uses_settlement_not_fresh_delivery_for_custody() {
+fn open_questions_and_answers_missing_their_items_are_recovered_once() {
     let f = Fixture::new();
-    f.ask("old-question", false);
-    f.ask("orphan-question", false);
-    f.ask("old-answer", true);
+    f.ask("unfiled-question", false);
+    f.ask("unfiled-answer", true);
     f.store
-        .persist_answer_by("old-answer", "A", NOW + 1, None)
+        .persist_answer_by("unfiled-answer", "A", NOW + 1, None)
         .unwrap();
     f.clear_inbox();
-    f.legacy("ask-wake-old-question","head-session","not_sent",json!({"ask_reminder":{"asks":[{"ask_id":"old-question","revision":1}]},"parts":[{"type":"text","text":"Question"}]}));
-    f.legacy("renudge-head-1","head-session","sent_pending",json!({"ask_reminder":{"asks":[{"ask_id":"old-question","revision":1}]},"parts":[{"type":"text","text":"Reminder"}],"plugin_turn_delivery":{"delivery_id":"queued"}}));
-    f.legacy(
-        "ask-answer-old-answer",
-        "head-session",
-        "sent_pending",
-        json!({"ask_id":"old-answer","parts":[{"type":"text","text":"Answer"}]}),
-    );
-    f.legacy(
-        "ask-clarify-old-answer-0",
-        "head-session",
-        "sent_pending",
-        json!({"ask_id":"old-answer","parts":[{"type":"text","text":"Clarify"}]}),
-    );
-    f.legacy(
-        "ask-answer-worker-old",
-        "worker-session",
-        "sent_pending",
-        json!({"parts":[{"type":"text","text":"Parent answer"}]}),
-    );
-    f.legacy(
-        "enqueue-user-old",
-        "head-session",
-        "sent_pending",
-        json!({"parts":[{"type":"text","text":"Phone"}]}),
-    );
-    assert_eq!(f.store.inbox_adopt_group_b(NOW + 10).unwrap().adopted, 7);
+    assert_eq!(f.store.inbox_adopt_group_b(NOW + 10).unwrap().adopted, 2);
     assert_eq!(f.store.inbox_adopt_group_b(NOW + 11).unwrap().adopted, 0);
-    assert_eq!(f.count("inbox_item"), 7);
-    assert_eq!(f.item("user_answer").state, ItemState::Unconfirmed);
+    assert_eq!(f.item("ask_wake").state, ItemState::Pending);
+    assert_eq!(f.item("user_answer").state, ItemState::Pending);
     assert!(f.item("user_answer").dnd_exempt);
-    f.store
-        .settle_intent(
-            "ask-answer-old-answer",
-            0,
-            &IntentOutcome::Completed {
-                result_json: "{}".into(),
-            },
-            NOW + 12,
-        )
-        .unwrap();
-    assert_eq!(f.item("user_answer").state, ItemState::Landed);
-    assert_eq!(f.item("user_answer").notice_state, "named");
-    f.store
-        .supersede_intent("enqueue-user-old", NOW + 13)
-        .unwrap();
-    assert_eq!(f.item("user_message").state, ItemState::Pending);
-}
-
-#[test]
-fn ambiguous_legacy_consent_is_held_once_unless_a_legacy_effect_already_owns_it() {
-    let f = Fixture::new();
-    let old = |id: &str, done: bool| {
-        json!({"provider":"cingulate","elicitation_id":id,"owner":"reserved:cerebellum","reason":"queued","delivered":done,
-        "notice":{"agent":"head","session":"head-session","text":"<system-reminder>Old consent result</system-reminder>"}})
-    };
-    let outbox = json!({"records":{"done":old("el_done",true),"pending":old("el_pending",false),"custody":old("el_custody",false)}});
-    f.conn
-        .execute(
-            "INSERT INTO module_config(key,value_json,updated_at) VALUES(?1,?2,1)",
-            params![CONSENT_OUTBOX_KEY, outbox.to_string()],
-        )
-        .unwrap();
-    f.legacy(
-        "consent-answered-el_custody",
-        "head-session",
-        "sent_pending",
-        json!({"parts":[{"type":"text","text":"old frozen custody bytes"}]}),
-    );
-    let report = f.store.inbox_adopt_group_b(NOW).unwrap();
-    assert_eq!(report.adopted, 1);
-    assert_eq!(report.unresolved, 1);
-    assert_eq!(f.count("inbox_item"), 1);
-    assert_eq!(f.count("inbox_alarm"), 0);
-    let item = f.item("ask_auto_resolved");
-    assert_eq!(item.source["resolution_kind"], "unknown_legacy");
-    assert_eq!(item.principal, "core");
-    assert!(!item.dnd_exempt);
-    f.land(
-        &f.claim(item.target.clone(), vec![item.item_id.clone()], NOW + 1),
-        NOW + 2,
-    );
-    assert_eq!(f.store.inbox_adopt_group_b(NOW + 3).unwrap().adopted, 0);
-    assert_eq!(f.count("inbox_item"), 1);
-    let raw: String = f
-        .conn
-        .query_row(
-            "SELECT value_json FROM module_config WHERE key=?1",
-            [CONSENT_OUTBOX_KEY],
-            |r| r.get(0),
-        )
-        .unwrap();
-    let saved: Value = serde_json::from_str(&raw).unwrap();
-    assert_eq!(saved["records"]["pending"]["delivered"], true);
-    assert_eq!(saved["records"]["custody"]["delivered"], false);
-    assert_eq!(
-        f.store
-            .get_intent("consent-answered-el_custody")
-            .unwrap()
-            .unwrap()
-            .status,
-        prefrontal_core::effects::types::EffectStatus::SentPending
-    );
 }
 
 #[test]
@@ -807,66 +703,6 @@ fn consent_feed_and_direct_notice_share_one_user_answer_and_one_landing() {
         );
         assert_eq!(f.store.inbox_adopt_group_b(NOW + 4).unwrap().adopted, 0);
     }
-}
-
-#[test]
-fn custody_adoption_keeps_a_terminal_worker_unit_until_legacy_settlement() {
-    let f = Fixture::new();
-    f.ask("terminal-answer", false);
-    f.store
-        .persist_answer_by("terminal-answer", "Continue", NOW + 1, Some("head-session"))
-        .unwrap();
-    f.clear_inbox();
-    f.conn.execute("UPDATE manager_task SET task_state='cancelled',status_snapshot='cancelled',terminal_reason='cancelled_by_parent',finalized_at=?1 WHERE background_task_id='worker'",[NOW+2]).unwrap();
-    f.legacy(
-        "ask-answer-terminal-answer",
-        "worker-session",
-        "sent_pending",
-        json!({"ask_id":"terminal-answer","parts":[{"type":"text","text":"Continue"}]}),
-    );
-    assert_eq!(f.store.inbox_adopt_group_b(NOW + 3).unwrap().adopted, 1);
-    assert_eq!(
-        f.item("parent_answer_to_worker").state,
-        ItemState::Unconfirmed
-    );
-    f.store
-        .supersede_intent("ask-answer-terminal-answer", NOW + 4)
-        .unwrap();
-    let item = f.item("parent_answer_to_worker");
-    assert_eq!(item.state, ItemState::Retired);
-    assert_eq!(item.retired_reason.as_deref(), Some("target_terminal"));
-}
-
-#[test]
-fn adopting_an_old_custody_unit_does_not_replace_a_newer_native_edition() {
-    let f = Fixture::new();
-    f.ask("new-edition", false);
-    let newer = f.item("ask_wake");
-    f.legacy("ask-wake-new-edition","head-session","sent_pending",json!({"ask_reminder":{"asks":[{"ask_id":"new-edition","revision":1}]},"parts":[{"type":"text","text":"Older question body"}]}));
-    assert_eq!(f.store.inbox_adopt_group_b(NOW + 1).unwrap().adopted, 1);
-    assert_eq!(
-        f.store.inbox_get(&newer.item_id).unwrap().unwrap().state,
-        ItemState::Pending
-    );
-    let older = f.item("ask_wake");
-    assert_eq!(older.state, ItemState::Unconfirmed);
-    assert_ne!(older.item_id, newer.item_id);
-    f.store
-        .supersede_intent("ask-wake-new-edition", NOW + 2)
-        .unwrap();
-    assert_eq!(
-        f.store
-            .inbox_get(&older.item_id)
-            .unwrap()
-            .unwrap()
-            .retired_reason
-            .as_deref(),
-        Some("replaced")
-    );
-    assert_eq!(
-        f.store.inbox_get(&newer.item_id).unwrap().unwrap().state,
-        ItemState::Pending
-    );
 }
 
 #[test]

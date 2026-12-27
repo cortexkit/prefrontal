@@ -4,8 +4,7 @@
 //! an injection path of its own. This manifest has one row per producer family.
 //! The families are sorted into groups `a`–`f` by what they announce. A row names
 //! its group, or why the path stays outside the inbox (`excluded`), the call
-//! sites of the old path that must stay gone, the stored rows of the old path
-//! that a start adopts, and the policy columns of the items the family inserts.
+//! sites of the old path that must stay gone, and the policy of the items it inserts.
 //!
 //! The rule: every path that can start or steer a turn has a row here. The gate
 //! test (`tests/it/inbox_gate.rs`) finds those paths in the current source and
@@ -165,25 +164,6 @@ pub enum Dnd {
     NotApplicable,
 }
 
-/// One kind of durable legacy row the family's move adopts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LegacySource {
-    /// The table and discriminator, for example `wake_fire(source_kind=Flow)`.
-    pub source: &'static str,
-    /// The key that groups linked rows into one logical unit, which becomes
-    /// exactly one item keyed by the unit's canonical source id.
-    pub unit_key: &'static str,
-    /// The linked rows adoption supersedes in the same transaction.
-    pub supersedes: &'static str,
-    /// The linked rows adoption keeps.
-    pub keeps: &'static str,
-    /// Where the item's content comes from.
-    pub content: &'static str,
-    /// The signal that a unit is already in someone's custody, which maps it to
-    /// `unconfirmed` rather than `pending`.
-    pub custody: &'static str,
-}
-
 /// For peer messages: readiness and template rendition per urgency.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerRendition {
@@ -211,8 +191,6 @@ pub struct FamilyRow {
     /// feature; see [`Site`].
     #[cfg(any(test, feature = "test-support"))]
     pub sites: &'static [Site],
-    /// Durable legacy rows the move adopts.
-    pub sources: &'static [LegacySource],
     /// The source identity stored on the item.
     pub identity: &'static str,
     /// The currentness predicate: a store function keyed by the stored identity.
@@ -247,7 +225,6 @@ pub const EXCLUDED: FamilyRow = FamilyRow {
     producers: &[],
     #[cfg(any(test, feature = "test-support"))]
     sites: &[],
-    sources: &[],
     identity: "",
     currentness: "",
     principal: "",
@@ -288,16 +265,6 @@ pub fn rows() -> Vec<&'static FamilyRow> {
 /// here; the head adapter's rows are the effect path it delivers through,
 /// which survives the campaign.
 pub const EXCLUDED_ROWS: &[FamilyRow] = &[
-    FamilyRow {
-        family: "operational_legacy_adoption_reader",
-        group: Some(Group::Excluded("upgrade reader classifies existing effects, never creates one")),
-        #[cfg(any(test, feature = "test-support"))]
-        sites: &[
-            site("crates/prefrontal-core-store/src/inbox/adopt_f.rs", "AlfonsoCoreStore::inbox_adopt_group_f", "\"notify_parent\""),
-            site("crates/prefrontal-core-store/src/inbox/adopt_f.rs", "AlfonsoCoreStore::inbox_adopt_group_f", "\"prompt_session\""),
-        ],
-        ..EXCLUDED
-    },
     FamilyRow {
         family: "legacy_undelivered_wake_diagnostics",
         group: Some(Group::Excluded("read-only diagnostics of historical effect outcomes, and the shared record of a send that a producer asked for; neither mints a notice")),

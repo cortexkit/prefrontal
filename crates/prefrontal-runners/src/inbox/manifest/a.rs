@@ -11,7 +11,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::AlfonsoCoreStore::record_queued_launch_notice"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{task_id, queued_at, sequence}",
         currentness: "store: inbox::claim::current, WorkerQueue; still pending without a session",
         principal: "core",
@@ -33,7 +32,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &["prefrontal_core_store::worker_pause::operator_notice::post"],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{task_id, pause episode, action}",
         currentness: "none: what the person did to the worker stays true",
         principal: "core",
@@ -61,8 +59,6 @@ pub const ROWS: &[FamilyRow] = &[
             site("crates/prefrontal-core-module/src/worker_scope_kill.rs", "ManagerRuntime::record_scope_kill_notice", "\"notify_parent\""),
             site("crates/prefrontal-core-store/src/scope_kill.rs", "AlfonsoCoreStore::record_scope_kill_notice", "'notify_parent'"),
         ],
-        // This producer was moved before release, so there are no legacy rows to adopt.
-        sources: &[],
         identity: "{task_id, scope_epoch, provider}, identified by the durable stop effect_id",
         currentness: "store: inbox::claim::current, WorkerScopeStop; the stop effect is still unsettled",
         principal: "core",
@@ -86,10 +82,7 @@ pub const ROWS: &[FamilyRow] = &[
             "task_lifecycle::service_completion::WorkService::finalize_terminal_durable_at_row_version",
             "prefrontal_core_store::manager::AlfonsoCoreStore::terminalize_with_completion",
         ],
-        // The terminal transition's notify intent and the count lines written
-        // onto it. The reconcile tick's prompt hook and the dispatch-time text
-        // composer stay with the effect path, which still serves group (f)'s
-        // notices and the redrive of adopted legacy intents.
+        // The terminal transition and the helper that adds the count of other inbox items.
         #[cfg(any(test, feature = "test-support"))]
         sites: &[
             site(
@@ -103,14 +96,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "\"notify_parent\"",
             ),
         ],
-        sources: &[LegacySource {
-            source: "effect_intent(effect_type=notify_parent, source_task_id set)",
-            unit_key: "effect_id (one notice per terminal transition of a run)",
-            supersedes: "the notify_parent intent, when no copy is in custody",
-            keeps: "the task's terminal row and result",
-            content: "the intent payload's prompt text (finished or failed, with error and recovery detail)",
-            custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-        }],
         identity: "{task_id, run} (run = the run's started_at, as in the run-scoped intent ids)",
         currentness: "store: inbox::adopt_a::worker_run_current, the task is still in the recorded \
                       run (a follow-up run makes the notice obsolete)",
@@ -156,14 +141,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "'notify_parent'",
             ),
         ],
-        sources: &[LegacySource {
-            source: "effect_intent(effect_type=notify_parent) recorded with the consult's terminal row",
-            unit_key: "effect_id (one notice per consult terminalization)",
-            supersedes: "the notify_parent intent, when no copy is in custody",
-            keeps: "the consult row, staged output and artifact path",
-            content: "the intent payload: digest plus output path (full result when the artifact write failed)",
-            custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-        }],
         identity: "{consult_id, attempt} (attempt = the terminal phase epoch, or incomplete_fire)",
         currentness: "none: a terminal consult stays terminal",
         principal: "core",
@@ -208,14 +185,6 @@ pub const ROWS: &[FamilyRow] = &[
                 "'notify_parent'",
             ),
         ],
-        sources: &[LegacySource {
-            source: "effect_intent(effect_type=notify_parent, effect_id notify-approval-* or the report publication id)",
-            unit_key: "effect_id (approval and report publication are separate subjects)",
-            supersedes: "the notify_parent intent, when no copy is in custody",
-            keeps: "the campaign's approval and publication state",
-            content: "the intent payload's prompt text",
-            custody: "intent status sent_pending, outcome_unknown or a Pi plugin delivery link",
-        }],
         identity: "{campaign_id, subject: approval | report_publication, revision}",
         currentness: "none: a notice names its revision, and a newer revision posts its own notice",
         principal: "core",
@@ -240,7 +209,6 @@ pub const ROWS: &[FamilyRow] = &[
         producers: &[],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[],
         identity: "{request_id, outcome: answer | failure | timeout | lost}",
         currentness: "legacy; migration 664 converts or retires these inbox items",
         principal: "core",
@@ -265,14 +233,6 @@ pub const ROWS: &[FamilyRow] = &[
         ],
         #[cfg(any(test, feature = "test-support"))]
         sites: &[],
-        sources: &[LegacySource {
-            source: "sidekick_detached_request and its sidekick_answer item or prompt_session intent, when present",
-            unit_key: "sidekick request id",
-            supersedes: "unsent legacy prompt_session intentions and obsolete sidekick_answer items",
-            keeps: "the result in awaited_work and immutable bytes of any started send",
-            content: "staged module progress or result; for migrated sidekick results, the stored answer or notice text",
-            custody: "a linked in-flight inbox attempt or a legacy effect that might have presented the notice",
-        }],
         identity: "{module, work_key, progress_seq}",
         currentness: "store: awaited_work::delivery::current; the notice is still linked to staged progress or an undelivered result",
         principal: "core",
