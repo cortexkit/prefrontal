@@ -506,8 +506,11 @@ impl Service {
             ),
             Err(FirstSendError::Uncertain) => Err(refusal(OPEN_UNCONFIRMED)),
             Err(FirstSendError::SpendCheckPending(wait)) => {
-                Err(ErrorBody::new(OPEN_UNCONFIRMED, wait.progress())
-                    .with_detail(json!({"send_awaits":wait})))
+                Err(ErrorBody::new(
+                    OPEN_UNCONFIRMED,
+                    "Spending limits can't be checked right now, so the first message waits. Look at the list in a minute before you send it again.",
+                )
+                .with_detail(json!({"send_awaits":wait})))
             }
             Err(FirstSendError::SpendCheckUnavailable) => {
                 // A proven unsent first message can be retried by the app. Do not

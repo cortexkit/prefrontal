@@ -26,7 +26,8 @@ struct Fixture {
     cleanup: Mutex<Vec<&'static str>>,
     erase_samples: Mutex<std::collections::VecDeque<EraseSample>>,
     lose_first_reply: std::sync::atomic::AtomicBool,
-    refuse_first_spend_check: std::sync::atomic::AtomicBool,
+    /// What the runner answers to the next first message, instead of taking it.
+    first_send_error: Mutex<Option<FirstSendError>>,
     /// What the runner says became of the first send, one for each time it's asked.
     fates: Mutex<std::collections::VecDeque<SendFate>>,
     /// Every `session.refresh` that reached the runner.
@@ -576,11 +577,8 @@ impl SessionPort for Fixture {
         assert_eq!(params["session_class"] == "head", row.runner == "broca");
         let backup = params["retention_policy"]["backup"] == true;
         self.sent.lock().unwrap().push(params);
-        if self
-            .refuse_first_spend_check
-            .swap(false, std::sync::atomic::Ordering::Relaxed)
-        {
-            return Err(FirstSendError::SpendCheckUnavailable);
+        if let Some(error) = self.first_send_error.lock().unwrap().take() {
+            return Err(error);
         }
         if self.reject_backup && backup {
             return Err(FirstSendError::BackupUnsupported);
@@ -1407,7 +1405,29 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         turn_failures::sample(&state, &mut module, paired, &paired_label).await,
     );
 
-    // Last, because this open stays pending until the runner tells what became of it.
+    *fixture.first_send_error.lock().unwrap() = Some(FirstSendError::SpendCheckUnavailable);
+    let request = without_project("refusal-spend_check_unavailable");
+    let refused = exchange(&mut module, paired, &paired_label, OPEN, request).await;
+    assert_eq!(
+        refused["reply"]["code"], "spend_check_unavailable",
+        "{refused}"
+    );
+    refusals.push(refused);
+
+    // Last, because these opens stay pending until the runner tells what became of them.
+    let waits = prefrontal_base::llm_runner_consumer::RunnerSendWait::from_pending(&json!({
+        "state":"pending", "send_awaits":{"party":"runner", "reason":"spend_check",
+            "since_ms":1_797_940_800_000_i64, "deadline_ms":1_797_940_860_000_i64}}))
+    .unwrap();
+    *fixture.first_send_error.lock().unwrap() = Some(FirstSendError::SpendCheckPending(waits));
+    let request = without_project("refusal-session_open_waits_for_spending_check");
+    let waiting = exchange(&mut module, paired, &paired_label, OPEN, request).await;
+    assert_eq!(waiting["reply"]["code"], OPEN_UNCONFIRMED, "{waiting}");
+    assert_eq!(
+        waiting["reply"]["detail"]["send_awaits"]["reason"],
+        "spend_check"
+    );
+    refusals.push(waiting);
     fixture
         .lose_first_reply
         .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2280,7 +2300,7 @@ async fn spend_check_refusal_allows_the_app_to_retry_the_same_quick_session_open
     let state = handler.state().unwrap();
     let catalog = install_session_catalog(&state, &root).await;
     let fixture = Fixture {
-        refuse_first_spend_check: true.into(),
+        first_send_error: Mutex::new(Some(FirstSendError::SpendCheckUnavailable)),
         ..Default::default()
     };
     let service = service(&state);
