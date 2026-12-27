@@ -1830,6 +1830,7 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
                 "session.release",
                 "chat.erase",
                 "scope.release",
+                "chats.forget",
             ][..],
         ),
         (
@@ -1839,6 +1840,7 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
                 "session.release",
                 "chat.erase",
                 "scope.release",
+                "chats.forget",
             ][..],
         ),
         (

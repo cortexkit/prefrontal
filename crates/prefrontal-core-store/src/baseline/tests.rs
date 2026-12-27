@@ -1157,6 +1157,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("ask", 54),
             ("ask", 55),
             (NAMESPACE, VERSION),
+            ("bus_reader_position", 1),
             ("bus_reader_position", 2),
             ("codemode_run_scope", 7),
             ("consult", 107),
