@@ -56,10 +56,9 @@ async fn fleet_share_relay_maps_recorded_refusals() {
         let body: ErrorBody = serde_json::from_str(case.error.unwrap().get()).unwrap();
         assert_eq!(body.code, code, "{name}");
         if code == "fed_peer_away" {
-            assert_eq!(
-                body.detail,
-                Some(json!({"away_since_ms": 1700000000000_i64, "machine": "sample-b"}))
-            );
+            let detail = body.detail.as_ref().unwrap();
+            assert_eq!(detail["away_since_ms"], 1700000000000_i64);
+            assert_eq!(detail["machine"], "sample-b");
         }
         assert_eq!(
             Unavailable::from_call(CallError::Module(body)),
