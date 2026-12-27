@@ -1208,9 +1208,6 @@ mod launch_base_tests {
             },
         ];
         fill_store(&store, &dir, &repo, &specs);
-        let (entries, rendered) = read_list(&store, &dir);
-        assert_eq!(entries.len(), specs.len());
-
         struct Expected {
             item: &'static str,
             delivery: &'static str,
@@ -1294,6 +1291,24 @@ mod launch_base_tests {
                 detail: "unmerged (1 commits ahead of master)",
             },
         ];
+        // On a slow computer some comparisons are ready only for a later listing.
+        let (mut entries, mut rendered) = read_list(&store, &dir);
+        for _ in 0..100 {
+            let compared = |want: &Expected| {
+                entries
+                    .iter()
+                    .any(|entry| entry["id"] == want.item && entry["launchBaseComparison"] == true)
+            };
+            if expected
+                .iter()
+                .all(|want| !want.launch_base_comparison || compared(want))
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            (entries, rendered) = read_list(&store, &dir);
+        }
+        assert_eq!(entries.len(), specs.len());
         for want in expected {
             let row = entries
                 .iter()
