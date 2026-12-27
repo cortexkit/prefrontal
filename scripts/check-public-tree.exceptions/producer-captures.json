@@ -536,19 +536,19 @@
   {
     "path": "test-vectors/agent-details-v1/start-failed.json",
     "category": "execution-id",
-    "sha256": "f9f1536915f732771a081698fc44c5deb9e128f8cfea41c5e534d06ec719130b",
+    "sha256": "afd5a82aca0597b15462ec0d7e9b4cda41811438d1dd1066e25bcebd3168eee2",
     "reason": "The hired agent's id is the synthetic one (agent_5f…) from Entorhinal's published catalog-review vectors, which the test fixture replays."
   },
   {
     "path": "test-vectors/fleet-status-v1/response.start-failed.json",
     "category": "execution-id",
-    "sha256": "7d7ddb743fe721ef21632452f923bb02eaa7c6729eda45bee031b82f097a84ef",
+    "sha256": "fa5835028062e6a1bbce33ccc12ac075fea3171de5df914dc9fb47a3349df5f2",
     "reason": "The hired agent's id is the synthetic one (agent_5f…) from Entorhinal's published catalog-review vectors, which the test fixture replays."
   },
   {
     "path": "test-vectors/hire-app-v1/samples.json",
     "category": "execution-id",
-    "sha256": "b4b5077fbe601ed01d7332d828b65ebba2d284680500bfe77c731c400db6cc3b",
+    "sha256": "ddf9577ac397b8e40a74d842db4e50075dec3b28e04a7d28f262a3741b28360e",
     "reason": "The catalog-hire samples replay Entorhinal's published catalog-review vectors, which use its synthetic agent ids (agent_5f…); prefrontal keeps those ids so the two sample sets line up."
   },
   {
