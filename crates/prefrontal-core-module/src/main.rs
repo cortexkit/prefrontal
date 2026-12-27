@@ -2657,15 +2657,6 @@ impl CoreHandler {
         {
             return outcome;
         }
-        if matches!(request, DecodedRequest::Management(_))
-            && request
-                .method()
-                .is_some_and(|method| cortexkit_role_user_commands::MODULE_OPS.contains(&method))
-        {
-            if let Err(error) = app_operation::chat_commands::admit(route_context.as_ref()) {
-                return error_body_outcome(error);
-            }
-        }
         if let Some(refusal) =
             operator_app_authority::refuse_paired_computer(route_context.as_ref())
         {

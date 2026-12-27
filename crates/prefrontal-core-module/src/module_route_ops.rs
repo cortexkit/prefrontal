@@ -4,7 +4,7 @@ use prefrontal_base::awaited_work;
 use prefrontal_core_module::confirmation_push;
 use subc_client_rs::HandlerOutcome;
 
-use super::app_operation::session_describe;
+use super::app_operation::{chat_commands, session_describe};
 use super::{
     breaker_allows_method, error_body_outcome, error_outcome, now_ms, result_outcome,
     BreakerEvidence, CoreHandler, CoreState, DecodedRequest, RouteContext, RouteSurface,
@@ -50,6 +50,11 @@ pub(super) fn serve_own_callers(
     };
     if envelope.method == prefrontal_base::session_description::OP {
         return Some(session_describe::serve(state, route, &envelope.params));
+    }
+    if cortexkit_role_user_commands::MODULE_OPS.contains(&envelope.method.as_str()) {
+        if let Err(error) = chat_commands::admit(route) {
+            return Some(error_body_outcome(error));
+        }
     }
     super::fleet_share::dispatch(state, route, envelope)
 }
