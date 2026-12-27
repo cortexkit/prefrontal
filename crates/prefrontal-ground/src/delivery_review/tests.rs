@@ -1628,30 +1628,32 @@ fn delivery_review_refuses_option_looking_ranges_and_recorded_refs_by_name() {
 }
 
 #[test]
-fn oversized_refusal_caps_suggested_invocations_and_each_renders_one_file() {
+fn oversized_refusal_lists_files_that_its_call_renders() {
     let (worktree, _) = large_delivery_fixture();
     let refusal = render_review_package("wi_large", None, Some(&worktree));
     assert!(refusal.contains("PACKAGE NOT RENDERED"));
-    let calls = refusal
+    let call = refusal
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .collect::<Vec<_>>();
-    assert_eq!(calls.len(), 15);
-    assert!(refusal.contains("and 134 more files"));
+        .find_map(|line| serde_json::from_str::<Value>(line).ok())
+        .unwrap();
+    assert_eq!(call["action"], "show");
+    assert!(call.get("files").is_none());
+    let listed: Vec<_> = refusal
+        .lines()
+        .filter(|line| line.ends_with(" bytes of diff"))
+        .map(|line| line.trim().split_once("  ").unwrap().0)
+        .collect();
+    assert_eq!(listed.len(), 40);
+    assert!(refusal.contains("and 109 more files"));
     assert!(refusal.contains("1 files under research/probe/ (other)"));
     assert!(refusal.ends_with("Complete inventory (opt-in): work show with delivery: \"files\".\n"));
-    for call in calls {
-        assert_eq!(call["action"], "show");
-        let path = call["paths"][0]
-            .as_str()
-            .expect("narrowing call needs paths");
-        assert!(call.get("files").is_none());
+    for paths in [&listed[..1], &listed[..3], &listed[39..]] {
         // The public work tool forwards paths as files to the delivery renderer.
-        let params = json!({"delivery": call["delivery"], "range": call["range"], "files": [path]});
+        let params = json!({"delivery": call["delivery"], "range": call["range"], "files": paths});
         let rendered = render_selected_review_package("wi_large", None, Some(&worktree), &params);
-        assert!(!rendered.contains("PACKAGE NOT RENDERED"));
-        assert!(rendered.contains("1 files ·"));
-        assert!(rendered.contains(path));
+        assert!(!rendered.contains("PACKAGE NOT RENDERED"), "{rendered}");
+        assert!(rendered.contains(&format!("{} files ·", paths.len())));
+        assert!(paths.iter().all(|path| rendered.contains(path)));
         assert!(rendered.contains("    +"));
     }
     std::fs::remove_dir_all(&worktree.path).unwrap();
@@ -5612,8 +5614,8 @@ fn quote_heavy_full_delivery_fits_the_serialized_tool_reply() {
     );
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(!text.contains("rendered in full"), "{text}");
-    assert!(text.contains(r#""paths":["tests/quoted_0.rs"]"#), "{text}");
-    assert!(text.contains(r#""paths":["tests/quoted_4.rs"]"#), "{text}");
+    assert!(text.contains("\n  tests/quoted_0.rs  "), "{text}");
+    assert!(text.contains("\n  tests/quoted_4.rs  "), "{text}");
     assert!(text.ends_with("Complete inventory (opt-in): work show with delivery: \"files\".\n"));
 
     let selected_fallback = std::cell::OnceCell::new();

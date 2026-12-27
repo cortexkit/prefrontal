@@ -1,5 +1,3 @@
-use std::fmt::Write;
-
 use super::{
     append_bounded_lines, encoded_text_bytes, has_extension, is_generated_data,
     render_file_directory_rows, short_sha, tool_review_budget, DiffFile, GitReview, ReviewTier,
@@ -98,17 +96,17 @@ pub(super) fn render_over_ceiling(
     if append_bounded_lines(&mut output, &header, 1_200) > 0 {
         output.push_str("Some delivery metadata omitted from this compact fallback.\n");
     }
-    let _ = writeln!(
-        output,
-        "Read these files with this call, one or more at a time, with their paths in `paths`. They stand in review order: verification, trust boundary, then source.\n{call}"
-    );
+    output.push_str("Read these files with this call, one or more at a time, with their paths in `paths`. They stand in review order: verification, trust boundary, then source.\n");
+    append_bounded_lines(&mut output, &call.to_string(), 1_200);
     let omitted_files = append_bounded_lines(&mut output, &sizes, 4_000);
     let listed = ordered_files.len().min(OVER_CEILING_FILE_LIMIT) - omitted_files;
     let rest = ordered_files.len() - listed;
     if rest > 0 {
         output.push_str(&format!("and {rest} more files\n"));
     }
-    output.push_str("If one file still exceeds the budget, split its range at intermediate commits or read its diff locally.\n");
+    output.push_str(
+        "A file that is too large for one reply comes in pages when you name it alone.\n",
+    );
     let mut rows = Vec::new();
     for (kind, files) in artifacts {
         render_file_directory_rows(&files, "", &mut rows, Some(kind));
