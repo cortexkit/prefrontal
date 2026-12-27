@@ -628,6 +628,93 @@
   {
     "frame": "error",
     "reply": {
+      "code": "spend_check_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "spending_not_checked",
+            "group": "connection",
+            "started": "no"
+          }
+        ],
+        "retryable": true
+      },
+      "message": "Spending limits can't be checked right now, so the chat didn't start. Try again in a few minutes."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-spend_check_unavailable"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
+      "code": "session_open_unconfirmed",
+      "detail": {
+        "causes": [
+          {
+            "code": "first_message_unknown",
+            "group": "connection",
+            "started": "unknown"
+          }
+        ],
+        "send_awaits": {
+          "deadline_ms": 1797940860000,
+          "party": "runner",
+          "reason": "spend_check",
+          "since_ms": 1797940800000
+        }
+      },
+      "message": "Spending limits can't be checked right now, so the first message waits. Look at the list in a minute before you send it again."
+    },
+    "request": {
+      "method": "session.open",
+      "params": {
+        "host": {
+          "harness": "broca",
+          "runner": "broca"
+        },
+        "message": {
+          "client_message_id": "message-example",
+          "text": "Hello"
+        },
+        "model": {
+          "model": "example-model",
+          "provider": "example"
+        },
+        "persona": "@cortexkit/persona-session-chat",
+        "request_key": "refusal-session_open_waits_for_spending_check"
+      }
+    },
+    "route": {
+      "harness": "fed-app:example",
+      "principal": "reserved:callosum",
+      "surface": "management"
+    }
+  },
+  {
+    "frame": "error",
+    "reply": {
       "code": "session_open_unconfirmed",
       "detail": {
         "causes": [
