@@ -717,7 +717,8 @@ async fn the_writer_follows_a_hired_agents_start_until_it_succeeds() {
             store.record_hire_reply(key, &reply, 2).unwrap();
         },
         json!({"state":"failed","code":"start_failed","retrying":true,
-            "text":"Couldn't start its chat. CortexKit tries again by itself."}),
+            "text":"Couldn't start its chat. CortexKit tries again by itself.",
+            "causes":[{"code":"hire_chat_not_started","group":"other","values":{"again":"by_itself"}}]}),
     )
     .await;
     next(
@@ -745,7 +746,8 @@ async fn the_writer_follows_a_hired_agents_start_until_it_succeeds() {
                 .unwrap();
         },
         json!({"state":"failed","code":"runner_busy","retrying":true,
-            "text":"Couldn't start its chat: the program that runs it is busy. CortexKit tries again by itself."}),
+            "text":"Couldn't start its chat: the program that runs it is busy. CortexKit tries again by itself.",
+            "causes":[{"code":"hire_program_busy","group":"wait","values":{"again":"by_itself"}}]}),
     )
     .await;
     next(
