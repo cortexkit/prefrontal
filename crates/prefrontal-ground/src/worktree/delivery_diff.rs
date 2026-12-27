@@ -110,7 +110,7 @@ fn changed_lines_uncached(repo_path: &str, base: &str, tip: &str) -> Result<Chan
             "diff",
             "--no-ext-diff",
             "--no-textconv",
-            "--binary",
+            // Names the content of a binary file, whose bytes the diff leaves out.
             "--full-index",
             "--no-color",
             "--unified=0",
@@ -124,7 +124,19 @@ fn changed_lines_uncached(repo_path: &str, base: &str, tip: &str) -> Result<Chan
             tip,
             "--",
         ],
-    )?;
+    )
+    .map_err(|error| {
+        if error.message.ends_with(&git_output_too_large()) {
+            // Two commits always give the same diff, so trying again doesn't help.
+            return Refusal::new(
+                "line_equivalence_search_cut_off",
+                format!(
+                    "containment unproven by patch search; the changes from {base} to {tip} are too large to compare"
+                ),
+            );
+        }
+        error
+    })?;
     if !output.status.success() {
         return Err(Refusal::new(
             "patch_equivalence_check_failed",
@@ -160,7 +172,8 @@ fn diff_blocks<'a, 'b>(lines: &'b [&'a [u8]]) -> impl Iterator<Item = &'b [&'a [
 pub(super) fn normalized_digest(lines: &[&[u8]]) -> LinesDigest {
     diff_blocks(lines)
         .flat_map(|block| {
-            let binary = block.contains(&b"GIT binary patch".as_slice());
+            // Edited lines start with + or -, so only Git's own line matches.
+            let binary = block.iter().any(|line| line.starts_with(b"Binary files "));
             block.iter().filter_map(move |line| {
                 if line.is_empty()
                     || line.starts_with(b"@@")

@@ -1,5 +1,6 @@
 mod checkout_locks;
 mod kept_checkout;
+mod large_diffs;
 mod leftovers_patch;
 mod missing_checkouts;
 mod retry_carry;
@@ -8429,7 +8430,7 @@ fn digests_of_normalized_diffs_differ_where_the_lines_differ() {
     ] {
         assert_ne!(first, digest(&other), "{other}");
     }
-    let binary = "diff --git a/f b/f\nindex 1111..2222 100644\nGIT binary patch\n";
+    let binary = "diff --git a/f b/f\nindex 1111..2222 100644\nBinary files a/f and b/f differ\n";
     assert_ne!(digest(binary), digest(&binary.replace("2222", "3333")));
     assert_eq!(digest("\n@@ -1 +1 @@\n"), LinesDigest::default());
 }

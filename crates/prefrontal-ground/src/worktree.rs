@@ -63,6 +63,7 @@ use campaign_settlement::resolve_campaign_landing_refs;
 pub use campaign_settlement::{check_campaign_settlement, CampaignSettlementInput};
 use delivery_diff::{changed_lines, ChangedLines};
 use delivery_tree::*;
+use git_output_cap::*;
 use repository_ref::resolve_task_base_sha;
 pub use repository_ref::{
     checkout_top, repository_has_no_commit, repository_head_sha, repository_ref_sha,
@@ -147,6 +148,7 @@ pub use build_output::{
 pub mod platform;
 use platform::{acquire_repo_ref_lock, clear_stale_retry_index_lock};
 mod git_commands;
+mod git_output_cap;
 #[cfg(any(test, feature = "test-support"))]
 pub use git_commands::observe_dirty_status_for_tests;
 pub(crate) use git_commands::read_worktree_dirty_status_until;
@@ -1023,9 +1025,6 @@ fn refuse_tracked_hydration_directory(root: &Path, relative: &Path) -> Result<()
 /// to pace normal work, so it leaves room for a full checkout of a large repository or a
 /// `clean -fdx` of a large build tree.
 const CORE_GIT_TIMEOUT: Duration = Duration::from_secs(600);
-/// Core parses Git's stdout as data; past this size the command fails rather than
-/// returning a partial listing.
-const CORE_GIT_STDOUT_CAP: usize = 64 * 1024 * 1024;
 /// Git's stderr is only used in diagnostics; the rest of it is drained and dropped.
 const CORE_GIT_STDERR_CAP: usize = 64 * 1024;
 
@@ -1110,7 +1109,7 @@ fn run_core_git(
         command,
         stdin,
         deadline,
-        CORE_GIT_STDOUT_CAP,
+        core_git_stdout_cap(),
         CORE_GIT_STDERR_CAP,
     )?;
     match output.status {
@@ -1123,10 +1122,7 @@ fn run_core_git(
             "git did not finish before its deadline and was killed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )),
-        None => Err(format!(
-            "git output exceeded {} MiB and the command was stopped",
-            CORE_GIT_STDOUT_CAP / (1024 * 1024)
-        )),
+        None => Err(git_output_too_large()),
     }
 }
 
