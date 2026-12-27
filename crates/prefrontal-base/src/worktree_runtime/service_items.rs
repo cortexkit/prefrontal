@@ -7,11 +7,10 @@ use prefrontal_core::work_graph::WorkGraphStore;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::json;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::Instant;
 
 pub const CONTINUED_DOC_SOURCE: &str = "_core_continued_doc_source";
 
@@ -280,51 +279,6 @@ pub fn worktree_recovery_blocks_removal(
                     super::reclaim_proof::closed_overflow_reclaim_due(store, fresh, now)
                 }))
 }
-pub fn claim_named_worktree_op_slot(
-    ops: &Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
-    task_id: &str,
-    name: &'static str,
-) -> Option<WorktreeOpGuard> {
-    let mut set = ops.lock().expect("worktree ops poisoned");
-    if set.contains_key(task_id) {
-        return None;
-    }
-    set.insert(
-        task_id.to_string(),
-        WorktreeOpInfo {
-            name,
-            started: Instant::now(),
-            preservation: None,
-        },
-    );
-    Some(WorktreeOpGuard {
-        set: Arc::clone(ops),
-        task_id: task_id.to_string(),
-    })
-}
-
-pub async fn wait_for_worktree_slot(
-    deadline: Instant,
-    claim: impl Fn() -> Option<WorktreeOpGuard>,
-    busy_reason: impl FnOnce() -> String,
-) -> Result<WorktreeOpGuard, String> {
-    if let Some(guard) = claim() {
-        return Ok(guard);
-    }
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Err(busy_reason());
-        }
-        tokio::time::sleep(remaining.min(std::time::Duration::from_millis(25))).await;
-        if Instant::now() < deadline {
-            if let Some(guard) = claim() {
-                return Ok(guard);
-            }
-        }
-    }
-}
-
 pub fn worktree_cleanup_value(task: &ManagerTaskRecord, field: &str) -> Option<Value> {
     task.worktree_json
         .as_deref()
@@ -357,17 +311,7 @@ pub fn finalized_git_free_husk(
         && finalized_cleanup_complete(store, task)
 }
 
-/// When this process began and finished making a task's worktree ready for its worker
-/// (re-materializing the directory and running the deferred cache hydration). The
-/// initial-prompt give-up reads it: time spent here is the task's own preparation, not
-/// a failure to deliver its first prompt, and a preparation that never finishes is
-/// named as such instead of as an undeliverable prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WorktreePreparation {
-    pub started_at: i64,
-    pub ready_at: Option<i64>,
-}
-prefrontal_core::held_bytes!(none: WorktreePreparation);
+pub use crate::checkouts::slots::WorktreePreparation;
 
 /// The accept/reject decision from the synchronous worktree validation gate.
 pub enum FinalizeVerdict {

@@ -14,10 +14,11 @@ impl ManagerRuntime {
         parent_session: &str,
         deadline: Instant,
     ) -> Result<String, ManagerOpError> {
-        let guard = self
-            .wait_for_worktree_op(task_id, deadline)
-            .await
-            .map_err(worktree_readiness_error)?;
+        let guard = crate::task_lifecycle::work_ports::WorktreePort::wait_for_worktree_op(
+            self, task_id, deadline,
+        )
+        .await
+        .map_err(worktree_readiness_error)?;
         let read_task = || {
             self.store
                 .get_task(task_id)

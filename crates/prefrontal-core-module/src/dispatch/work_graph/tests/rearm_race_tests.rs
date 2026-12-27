@@ -16,10 +16,9 @@ fn slice_rearm_committed_receipt_does_not_refuse_when_preservation_is_unavailabl
 }
 
 fn slice_rearm_preservation_case(mode: &str) {
+    use prefrontal_base::checkouts::slots::CheckoutSlots;
     use prefrontal_base::worktree;
-    use prefrontal_base::worktree_runtime::service_items::{
-        claim_named_worktree_op_slot, leftovers_output_dir,
-    };
+    use prefrontal_base::worktree_runtime::service_items::leftovers_output_dir;
     use prefrontal_core::work_graph::types::ClaimDispatchInput;
     use prefrontal_core_store::work_graph_fixtures::spec_test::SeedSpecCampaign;
 
@@ -121,9 +120,9 @@ fn slice_rearm_preservation_case(mode: &str) {
             })
             .unwrap()
     });
-    let ops = Default::default();
-    let hold_removal = (mode == "reclaiming")
-        .then(|| claim_named_worktree_op_slot(&ops, task_id, "worktree removal").unwrap());
+    let ops = CheckoutSlots::default();
+    let hold_removal =
+        (mode == "reclaiming").then(|| ops.claim(task_id, "worktree removal").unwrap());
     let mut preserved = None;
     if hold_removal.is_some() {
         std::fs::write(tree.join("base.txt"), "saved\n").unwrap();

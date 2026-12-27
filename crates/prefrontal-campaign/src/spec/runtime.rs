@@ -130,7 +130,6 @@ use prefrontal_base::task_lifecycle::work_prompt_items::is_terminal_state_token;
 use prefrontal_base::task_lifecycle::work_prompt_items::task_states_terminal_bad;
 use prefrontal_base::text_bounds::truncate_utf8_bytes;
 use prefrontal_base::worktree::task_checkout::parse_worktree;
-use prefrontal_base::worktree_runtime::service_items::claim_named_worktree_op_slot;
 use prefrontal_core::ask::store::AskStore;
 use prefrontal_core::ask::types::AskAnswerKind;
 use prefrontal_core::ask::types::AskOption;

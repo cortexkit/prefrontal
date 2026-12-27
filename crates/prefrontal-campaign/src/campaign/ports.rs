@@ -1,8 +1,7 @@
-use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use prefrontal_core::consult::types::ConsultSnapshot;
 use prefrontal_core::consult::{ConsultRecord, EvidenceDraft, LlmAttemptRecord, ResolvedRequest};
@@ -11,6 +10,7 @@ use serde_json::Value;
 
 use crate::consult::repository_session_error::RepositorySessionPayloadError;
 use prefrontal_base::aft_direct::AftDirectError;
+use prefrontal_base::checkouts::slots::CheckoutSlots;
 use prefrontal_base::llm_runner_consumer::LlmRunnerConsumer;
 use prefrontal_base::op_error::ManagerOpError;
 use prefrontal_base::persona::wire::WireError;
@@ -19,7 +19,6 @@ use prefrontal_base::projects_consumer::{ProjectStampOutcome, ProjectsConsumer};
 use prefrontal_base::room_service::RoomService;
 use prefrontal_base::schedule_driver_contract::{RecoveryClock, RecoveryRearmSite};
 use prefrontal_base::task_lifecycle::work_ports::{OwnedWorkCx, WorkCx, WorkPorts};
-use prefrontal_base::worktree_runtime::service_items::WorktreeOpInfo;
 
 pub type CampaignPass<'a> = Pin<Box<dyn Future<Output = Result<Option<i64>, String>> + Send + 'a>>;
 
@@ -36,7 +35,7 @@ pub trait CampaignPorts: Send + Sync {
     fn store(&self) -> &Arc<AlfonsoCoreStore>;
     fn recovery_clock(&self) -> &Arc<dyn RecoveryClock>;
     fn rooms(&self) -> &RoomService;
-    fn worktree_ops_in_flight(&self) -> &Arc<Mutex<HashMap<String, WorktreeOpInfo>>>;
+    fn checkout_slots(&self) -> &CheckoutSlots;
 
     fn rearm_recovery(&self, site: RecoveryRearmSite);
     async fn run_cadence_pass(

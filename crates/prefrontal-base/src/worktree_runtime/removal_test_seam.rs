@@ -102,15 +102,6 @@ macro_rules! worktree_removal_test_seam_items {
             }
             count
         }
-
-        /// Claim a task's worktree-op slot in `ops`; None when another operation holds it.
-        #[cfg(any(test, feature = "test-support"))]
-        pub fn claim_worktree_op_slot(
-            ops: &Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
-            task_id: &str,
-        ) -> Option<WorktreeOpGuard> {
-            claim_named_worktree_op_slot(ops, task_id, "worktree preparation/readiness or removal")
-        }
     };
 }
 

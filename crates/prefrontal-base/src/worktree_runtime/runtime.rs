@@ -17,113 +17,6 @@ pub use crate::worktree::release_signal::{
 #[macro_export]
 macro_rules! worktree_runtime_methods {
     () => {
-/// Claim the per-task worktree-op slot; returns None (skip, retry next pass) when the other
-    /// path holds it. RAII: dropping the guard releases the slot.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn try_claim_worktree_op(&self, task_id: &str) -> Option<WorktreeOpGuard> {
-        claim_worktree_op_slot(&self.worktree_ops_in_flight, task_id)
-    }
-
-    pub async fn wait_for_worktree_op(
-        &self,
-        task_id: &str,
-        deadline: Instant,
-    ) -> Result<WorktreeOpGuard, String> {
-        crate::worktree_runtime::service_items::wait_for_worktree_slot(
-            deadline,
-            || claim_named_worktree_op_slot(&self.worktree_ops_in_flight, task_id, "prompt revival"),
-            || self.worktree_op_busy_reason(task_id),
-        ).await.inspect_err(|reason| eprintln!("[{PREFRONTAL_MODULE_ID}] prompt worktree wait expired: {reason}"))
-    }
-
-    /// Is a worktree operation for this task running right now in this process?
-    ///
-    /// Preparing a fresh worktree is the heavy part of a launch (the copy-on-write
-    /// seed of `target/`, `node_modules/`, and friends; a large tree can take
-    /// minutes), and it holds the per-task slot for its whole duration. A caller
-    /// that deferred because the slot was taken has learned that work is IN
-    /// PROGRESS, which is not the same as learning that its work cannot be done.
-    pub fn worktree_op_in_flight(&self, task_id: &str) -> bool {
-        self.worktree_ops_in_flight
-            .lock()
-            .expect("worktree ops poisoned")
-            .contains_key(task_id)
-    }
-
-    /// Record that preparing this task's worktree for its first prompt began. The first
-    /// call wins: later passes that defer behind the same preparation keep its start.
-    pub fn note_worktree_preparation_started(&self, task_id: &str, now: i64) {
-        self.worktree_preparations
-            .lock()
-            .expect("worktree preparations poisoned")
-            .entry(task_id.to_string())
-            .or_insert(WorktreePreparation {
-                started_at: now,
-                ready_at: None,
-            });
-    }
-
-    /// Record that the worktree became ready. Only the first readiness counts: it is the
-    /// moment from which a failure to deliver the first prompt is the prompt's fault.
-    pub fn note_worktree_preparation_ready(&self, task_id: &str, now: i64) {
-        let mut preparations = self
-            .worktree_preparations
-            .lock()
-            .expect("worktree preparations poisoned");
-        let entry = preparations
-            .entry(task_id.to_string())
-            .or_insert(WorktreePreparation {
-                started_at: now,
-                ready_at: None,
-            });
-        entry.ready_at.get_or_insert(now);
-    }
-
-    pub fn worktree_preparation(&self, task_id: &str) -> Option<WorktreePreparation> {
-        self.worktree_preparations
-            .lock()
-            .expect("worktree preparations poisoned")
-            .get(task_id)
-            .copied()
-    }
-
-    /// Drop the record once the first prompt is settled either way, so the map only
-    /// holds tasks that are still waiting to be prompted.
-    fn forget_worktree_preparation(&self, task_id: &str) {
-        self.worktree_preparations
-            .lock()
-            .expect("worktree preparations poisoned")
-            .remove(task_id);
-    }
-
-    pub fn try_claim_pool_slot_op(&self, pool_id: i64) -> Option<PoolSlotOpGuard> {
-        let mut set = self
-            .pool_slot_guards
-            .lock()
-            .expect("pool slot guards poisoned");
-        if !set.insert(pool_id) {
-            return None;
-        }
-        Some(PoolSlotOpGuard {
-            set: Arc::clone(&self.pool_slot_guards),
-            pool_id,
-        })
-    }
-
-pub fn try_claim_pool_acquire(&self, pool_id: i64) -> Option<PoolAcquireClaim> {
-        let mut claims = self
-            .pool_acquire_claims
-            .lock()
-            .expect("pool acquire claims poisoned");
-        if !claims.insert(pool_id) {
-            return None;
-        }
-        Some(PoolAcquireClaim {
-            claims: Arc::clone(&self.pool_acquire_claims),
-            pool_id,
-        })
-    }
-
 /// Apply the resolved `worktrees` config block.
     /// Applied once at boot, then read (cloned) by each mason launch.
     fn worktree_runtime_set_worktrees_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
@@ -320,10 +213,10 @@ pub async fn acquire_pool_worktree(
 
         // Record the live launch before changing the database row. Keep that record until the task
         // and pool rows are committed together, or until recovery becomes responsible for the path.
-        let Some(claim) = self.try_claim_pool_acquire(slot.pool_id) else {
+        let Some(claim) = self.checkout_slots.claim_pool_acquire(slot.pool_id) else {
             return Ok((None, Some(task_guard)));
         };
-        let Some(slot_guard) = self.try_claim_pool_slot_op(slot.pool_id) else {
+        let Some(slot_guard) = self.checkout_slots.claim_pool_slot(slot.pool_id) else {
             drop(claim);
             return Ok((None, Some(task_guard)));
         };
@@ -365,11 +258,7 @@ pub async fn acquire_pool_worktree(
         .await
         .map_err(|e| ManagerOpError::store(format!("pool checkout join: {e}")))?;
         let (checkout, slot_guard, task_guard) = mutation;
-        if !self
-            .pool_acquire_claims
-            .lock()
-            .expect("pool acquire claims poisoned")
-            .contains(&slot.pool_id)
+        if !self.checkout_slots.pool_claim_live(slot.pool_id)
         {
             // Recovery may have taken ownership while the blocking git command was still running.
             // This late completion only releases its task and slot locks; it performs no later update
@@ -561,7 +450,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
         &self,
         task_id: &str,
     ) -> Result<WorktreeMaterialization, WorktreeMaterializeError> {
-        let Some(task_guard) = claim_named_worktree_op_slot(&self.worktree_ops_in_flight, task_id, "initial worktree preparation") else {
+        let Some(task_guard) = self.checkout_slots.claim(task_id, "initial worktree preparation") else {
             return Err(WorktreeMaterializeError::Retry(ManagerOpError::store(
                 "another worktree operation is in progress for this task",
             )));
@@ -671,7 +560,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
         }
 
         if preparation_guard.is_none() {
-            preparation_guard = claim_named_worktree_op_slot(&self.worktree_ops_in_flight, task_id, "initial prerequisite preparation");
+            preparation_guard = self.checkout_slots.claim(task_id, "initial prerequisite preparation");
         }
         let preparation_guard = preparation_guard.ok_or_else(|| WorktreeMaterializeError::Retry(
             ManagerOpError::store("worktree operation won the preparation guard; retry launch")))?;
@@ -1017,9 +906,10 @@ fn cancel_abort_intents_allow_cleanup(&self, intent_ids: &[String]) -> bool {
             }
             drop(folder);
             let _folder = $crate::worktree_runtime::janitor::project_io::enter(&wt.repo_root);
-            let Some(guard) = claim_named_worktree_op_slot(
-                &self.worktree_ops_in_flight, &failure.task_id, "preservation revalidation",
-            ) else {
+            let Some(guard) = self
+                .checkout_slots
+                .claim(&failure.task_id, "preservation revalidation")
+            else {
                 continue;
             };
             let snapshot = Arc::clone(&self.health_store_snapshot);
@@ -1181,7 +1071,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
         let ScheduledWorktreeRemoval {
             task_id, wt, intent_version, cleanup_run, delete_branch, validate_integration, reason, resume_branch_cleanup,
         } = run;
-        let ops = Arc::clone(&self.worktree_ops_in_flight);
+        let ops = self.checkout_slots.clone();
         let store = Arc::clone(&self.store);
         let runtime = self.clone();
         #[cfg(any(test, feature = "test-support"))]
@@ -1229,7 +1119,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
                 // queued behind others never holds its task busy while it waits.
                 let attempt = run_bounded_worktree_removal(
                     worktree_removal_permits(),
-                    || claim_named_worktree_op_slot(&ops, &task_id, "worktree removal"),
+                    || ops.claim(&task_id, "worktree removal"),
                     move |guard| {
                         let _guard = guard;
                         Self::worktree_runtime_remove_worktree_held(
@@ -1541,7 +1431,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
             due_at.saturating_sub(now).max(0)
         };
         let run_anchor = task.started_at.unwrap_or(task.time_created);
-        let ops = Arc::clone(&self.worktree_ops_in_flight);
+        let ops = self.checkout_slots.clone();
         let store = Arc::clone(&self.store);
         let worktrees = Arc::clone(&self.core_ctx.worktrees);
         let task_id = task_id.to_string();
@@ -1551,10 +1441,10 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
             move || {
                 // Honor policy changes made while this timer was waiting.
                 let config = worktrees.lock().expect("worktrees poisoned").clone();
-                let (store, ops, task_id, task_path) = (Arc::clone(&store), Arc::clone(&ops), task_id.clone(), task_path.clone());
+                let (store, ops, task_id, task_path) = (Arc::clone(&store), ops.clone(), task_id.clone(), task_path.clone());
                 async move {
                     run_terminal_cache_pass(config.clone(), move |mut pass| async move {
-                        let Some(guard) = claim_named_worktree_op_slot(&ops, &task_id, "terminal cache purge") else {
+                        let Some(guard) = ops.claim(&task_id, "terminal cache purge") else {
                             crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&task_path), "operation", "operation_busy", "cache purge operation slot is occupied");
                             return Some(TimerRetry::OperationBusy);
                         };
@@ -1594,7 +1484,7 @@ pub async fn worktree_runtime_sweep_evidence_candidates(
             let consult_id = candidate.consult_id.clone();
             let removed = run_bounded_worktree_removal(
                 worktree_removal_permits(),
-                || claim_named_worktree_op_slot(&self.worktree_ops_in_flight, &consult_id, "evidence reclaim"),
+                || self.checkout_slots.claim(&consult_id, "evidence reclaim"),
                 move |guard| {
                 let _guard = guard;
                 let candidate = crate::disk_truth::revalidate_evidence_candidate(&candidate).ok()?;
@@ -1666,7 +1556,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
         }
         let config = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
         let store = Arc::clone(&self.store);
-        let ops = Arc::clone(&self.worktree_ops_in_flight);
+        let ops = self.checkout_slots.clone();
         let row_cursor_slot = Arc::clone(&self.terminal_cache_state.row_cursor);
         let disk_cursor_slot = Arc::clone(&self.terminal_cache_state.disk_cursor);
         let projects = self.projects_consumer();
@@ -1724,7 +1614,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "identity", "identity_unverifiable", "execution binding verification refused");
                 continue;
             }
-            let Some(guard) = claim_named_worktree_op_slot(&ops, &candidate.task_id, "terminal cache purge") else {
+            let Some(guard) = ops.claim(&candidate.task_id, "terminal cache purge") else {
                 crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "operation", "operation_busy", "disk cache purge operation slot is occupied");
                 continue;
             };
@@ -1765,7 +1655,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&bound.path), "identity", "identity_unverifiable", "row execution binding verification refused");
                 continue;
             }
-            let Some(guard) = claim_named_worktree_op_slot(&ops, &task_id, "terminal cache purge") else {
+            let Some(guard) = ops.claim(&task_id, "terminal cache purge") else {
                 crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&bound.path), "operation", "operation_busy", "row cache purge operation slot is occupied");
                 continue;
             };
@@ -1998,7 +1888,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 return;
             }
         }
-        let ops = Arc::clone(&self.worktree_ops_in_flight);
+        let ops = self.checkout_slots.clone();
         let task_id = candidate.task_id.clone();
         let store = Arc::clone(&self.store);
         let health_store_snapshot = Arc::clone(&self.health_store_snapshot);
@@ -2029,7 +1919,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 // The queue place travels with the claim and is released before the task's
                 // operation slot, so the first pass that can claim that slot again may also
                 // queue the checkout again. A busy slot releases it at once.
-                move || match claim_named_worktree_op_slot(&ops, &task_id, "worktree removal") {
+                move || match ops.claim(&task_id, "worktree removal") {
                     Some(guard) => Some((guard, queued, retry_attempt)),
                     None => {
                         retry_attempt.abandon();
@@ -2761,22 +2651,10 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
     /// prompt path with the typed `worktree_not_ready` retryable result instead of clobbering a newer
     /// worktree owner.
     async fn worktree_runtime_ensure_worktree_ready_detail(&self, task: &ManagerTaskRecord, mode: $crate::worktree_runtime::WorktreeReadinessMode) -> Option<String> {
-        let Some(guard) = claim_named_worktree_op_slot(&self.worktree_ops_in_flight, &task.background_task_id, "worktree readiness/hydration") else {
-            return Some(self.worktree_op_busy_reason(&task.background_task_id));
+        let Some(guard) = self.checkout_slots.claim(&task.background_task_id, "worktree readiness/hydration") else {
+            return Some(self.checkout_slots.busy_reason(&task.background_task_id));
         };
         self.worktree_runtime_ensure_worktree_ready_detail_held(task, &guard, mode).await
-    }
-
-    pub fn worktree_op_busy_reason(&self, task_id: &str) -> String {
-        let ops = self.worktree_ops_in_flight.lock().expect("worktree ops poisoned");
-        match ops.get(task_id) {
-            Some(op) => format!(
-                "worktree operation '{}' is in progress for {task_id} (age {} ms); {}; retry after it finishes",
-                op.name, op.started.elapsed().as_millis(),
-                op.preservation.as_ref().map_or_else(|| "worker releases the slot on return or unwind".to_string(), |control| control.busy_detail())
-            ),
-            None => "worktree operation just finished; retry prompt now".to_string(),
-        }
     }
 
     /// Readiness under a guard the caller already holds. A follow-up revival
@@ -2974,11 +2852,7 @@ async fn worktree_runtime_recover_worktree_pool_rows(self: &Arc<Self>, now: i64)
             ) {
                 continue;
             }
-            let claim_live = self
-                .pool_acquire_claims
-                .lock()
-                .expect("pool acquire claims poisoned")
-                .contains(&row.pool_id);
+            let claim_live = self.checkout_slots.pool_claim_live(row.pool_id);
             // The escalation clock starts when the ACQUIRE claimed the slot, not when the
             // slot was first created: the claim CAS stamps last_verified_at. Anchoring on
             // created_at would judge a just-claimed but hours-old ready slot as
@@ -3002,10 +2876,7 @@ async fn worktree_runtime_recover_worktree_pool_rows(self: &Arc<Self>, now: i64)
                     "[{PREFRONTAL_MODULE_ID}] pool slot {} acquire exceeded the guard escalation window; revoking the live claim",
                     row.pool_id
                 );
-                self.pool_acquire_claims
-                    .lock()
-                    .expect("pool acquire claims poisoned")
-                    .remove(&row.pool_id);
+                self.checkout_slots.revoke_pool_claim(row.pool_id);
                 let _ = self.store.transition_worktree_pool(
                     row.pool_id,
                     row.row_version,
@@ -3048,10 +2919,10 @@ async fn worktree_runtime_recover_worktree_pool_rows(self: &Arc<Self>, now: i64)
                 );
                 continue;
             }
-            let Some(_task_guard) = claim_named_worktree_op_slot(&self.worktree_ops_in_flight, &intent.task_id, "pool acquisition recovery") else {
+            let Some(_task_guard) = self.checkout_slots.claim(&intent.task_id, "pool acquisition recovery") else {
                 continue;
             };
-            let Some(slot_guard) = self.try_claim_pool_slot_op(row.pool_id) else {
+            let Some(slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
                 continue;
             };
             let task_snapshot = match self.store.get_task(&intent.task_id) {
@@ -3451,7 +3322,7 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
             {
                 continue;
             }
-            let Some(_slot_guard) = self.try_claim_pool_slot_op(row.pool_id) else {
+            let Some(_slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
                 continue;
             };
             let _folder = $crate::worktree_runtime::janitor::project_io::enter(&row.path);
@@ -3567,11 +3438,11 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
                 continue;
             }
             let Some(_task_guard) =
-                claim_named_worktree_op_slot(&self.worktree_ops_in_flight, &format!("pool:repo:{}", row.repo_root), "pool repository maintenance")
+                self.checkout_slots.claim(&format!("pool:repo:{}", row.repo_root), "pool repository maintenance")
             else {
                 continue;
             };
-            let Some(slot_guard) = self.try_claim_pool_slot_op(row.pool_id) else {
+            let Some(slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
                 continue;
             };
             let referenced = manager_paths.contains(&row.path);
@@ -3648,7 +3519,7 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
             if row.state != WorktreePoolState::Consumed {
                 continue;
             }
-            let Some(slot_guard) = self.try_claim_pool_slot_op(row.pool_id) else {
+            let Some(slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
                 continue;
             };
             let repo_root = row.repo_root.clone();
@@ -3787,7 +3658,7 @@ async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<
         let repo_for_fill = repo_root.clone();
         let _ = tokio::task::spawn_blocking(move || {
             let _fill_permit = fill_permit;
-            let Some(_slot_guard) = runtime.try_claim_pool_slot_op(slot.pool_id) else {
+            let Some(_slot_guard) = runtime.checkout_slots.claim_pool_slot(slot.pool_id) else {
                 return;
             };
             let Ok(Some(current)) = runtime.store.get_worktree_pool_slot(slot.pool_id) else {
@@ -3909,7 +3780,6 @@ pub use $crate::worktree_runtime::service_items::{WorktreeMaterialization, Workt
 pub use $crate::worktree_runtime::service_items::WorktreeOpGuard;
 pub use $crate::worktree_runtime::service_items::{WorktreeOpInfo, WorktreePreparation};
 use $crate::worktree_runtime::service_items::append_removed_checkout_files;
-pub use $crate::worktree_runtime::service_items::claim_named_worktree_op_slot;
 #[cfg(any(test, feature = "test-support"))]
 pub use $crate::worktree_runtime::service_items::finalize_validate_worktree;
 pub use $crate::worktree_runtime::service_items::{reclaim_validate_worktree, ReclaimVerdict};
@@ -6485,39 +6355,6 @@ fn settle_stable_worktree_reclaim_refusal(
 
 
 
-/// Serializes every git/filesystem mutation of one pool slot. The database version check protects
-/// against another process or a restart; this in-memory lock prevents the filler and cleanup pass
-/// from both inspecting a slot and then mutating it at the same time in this process.
-pub struct PoolSlotOpGuard {
-    set: Arc<Mutex<HashSet<i64>>>,
-    pool_id: i64,
-}
-
-impl Drop for PoolSlotOpGuard {
-    fn drop(&mut self) {
-        self.set
-            .lock()
-            .expect("pool slot guards poisoned")
-            .remove(&self.pool_id);
-    }
-}
-
-/// In-memory owner for a pool row whose path is being transferred to a task. Restarting the module
-/// drops every such owner, so the persisted row becomes eligible for the single recovery routine
-/// that inspects git reality and either adopts, restores, or quarantines the path.
-pub struct PoolAcquireClaim {
-    claims: Arc<Mutex<HashSet<i64>>>,
-    pool_id: i64,
-}
-
-impl Drop for PoolAcquireClaim {
-    fn drop(&mut self) {
-        self.claims
-            .lock()
-            .expect("pool acquire claims poisoned")
-            .remove(&self.pool_id);
-    }
-}
 
 
 

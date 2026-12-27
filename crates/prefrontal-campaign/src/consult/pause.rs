@@ -156,11 +156,10 @@ impl CampaignService {
                 "Another operation on this consult is running. Try the pause again in a moment.",
             ));
         };
-        let Some(_launch_guard) = claim_named_worktree_op_slot(
-            ports.worktree_ops_in_flight(),
-            &consult.consult_id,
-            "consult pause",
-        ) else {
+        let Some(_launch_guard) = ports
+            .checkout_slots()
+            .claim(&consult.consult_id, "consult pause")
+        else {
             return Err(pause_error(
                 "busy",
                 "A slice of this campaign is starting right now. Try the pause again in a moment.",
@@ -976,7 +975,6 @@ use prefrontal_base::op_error::ManagerOpError;
 use prefrontal_base::schedule_driver_contract::RecoveryRearmSite;
 use prefrontal_base::task_lifecycle::work_params::opt_str;
 use prefrontal_base::task_lifecycle::work_params::req_str;
-use prefrontal_base::worktree_runtime::service_items::claim_named_worktree_op_slot;
 use prefrontal_core::consult::types::ConsultKind;
 use prefrontal_core::consult::types::ConsultPhase;
 use prefrontal_core::consult::types::ConsultRecord;

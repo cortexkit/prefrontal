@@ -118,15 +118,15 @@ impl WorktreePort for ManagerRuntime {
     }
 
     fn forget_worktree_preparation(&self, task_id: &str) {
-        ManagerRuntime::forget_worktree_preparation(self, task_id)
+        self.checkout_slots.preparation_forget(task_id)
     }
 
     fn note_worktree_preparation_ready(&self, task_id: &str, now: i64) {
-        ManagerRuntime::note_worktree_preparation_ready(self, task_id, now)
+        self.checkout_slots.preparation_ready(task_id, now)
     }
 
     fn note_worktree_preparation_started(&self, task_id: &str, now: i64) {
-        ManagerRuntime::note_worktree_preparation_started(self, task_id, now)
+        self.checkout_slots.preparation_started(task_id, now)
     }
 
     async fn wait_for_worktree_op(
@@ -134,19 +134,33 @@ impl WorktreePort for ManagerRuntime {
         task_id: &str,
         deadline: Instant,
     ) -> Result<WorktreeOpGuard, String> {
-        ManagerRuntime::wait_for_worktree_op(self, task_id, deadline).await
+        self.checkout_slots
+            .wait(task_id, deadline, "prompt revival")
+            .await
+            .inspect_err(|reason| {
+                eprintln!("[{PREFRONTAL_MODULE_ID}] prompt worktree wait expired: {reason}")
+            })
+    }
+
+    async fn wait_for_named_worktree_op(
+        &self,
+        task_id: &str,
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<WorktreeOpGuard, String> {
+        self.checkout_slots.wait(task_id, deadline, operation).await
     }
 
     fn worktree_op_busy_reason(&self, task_id: &str) -> String {
-        ManagerRuntime::worktree_op_busy_reason(self, task_id)
+        self.checkout_slots.busy_reason(task_id)
     }
 
     fn worktree_op_in_flight(&self, task_id: &str) -> bool {
-        ManagerRuntime::worktree_op_in_flight(self, task_id)
+        self.checkout_slots.in_flight(task_id)
     }
 
     fn worktree_preparation(&self, task_id: &str) -> Option<WorktreePreparation> {
-        ManagerRuntime::worktree_preparation(self, task_id)
+        self.checkout_slots.preparation_of(task_id)
     }
 
     fn claim_named_worktree_op_slot(
@@ -154,7 +168,7 @@ impl WorktreePort for ManagerRuntime {
         task_id: &str,
         reason: &'static str,
     ) -> Option<WorktreeOpGuard> {
-        claim_named_worktree_op_slot(&self.worktree_ops_in_flight, task_id, reason)
+        self.checkout_slots.claim(task_id, reason)
     }
 }
 

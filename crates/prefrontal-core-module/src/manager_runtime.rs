@@ -1230,12 +1230,6 @@ pub struct ManagerRuntime {
     /// The first recovery tick runs payload/blob aging immediately; later ticks wait ten minutes
     /// so these day-scale scans do not run on the 30-second recovery cadence.
     last_aging_retention_at: Arc<AtomicI64>,
-    /// Locks for pool-slot git/filesystem operations. A blocking job acquires one before changing
-    /// a slot and takes it after the task lock, so cleanup and launch use one consistent order.
-    pool_slot_guards: Arc<Mutex<HashSet<i64>>>,
-    /// Process-local owners for launches that have claimed a ready slot. The database row remains
-    /// the owner across restarts; this set only tells this process which rows still have a live launch.
-    pool_acquire_claims: Arc<Mutex<HashSet<i64>>>,
     /// Background creation and hydration use one permit, preventing several expensive cache copies
     /// from running concurrently and competing with launch work.
     pool_fill_lane: Arc<tokio::sync::Semaphore>,
@@ -1308,17 +1302,9 @@ pub struct ManagerRuntime {
     last_gate_off_warn_at: Arc<std::sync::atomic::AtomicI64>,
     /// In-memory throttle for the informational log after repeated idle nudges. The nudge
     /// itself is durable; only this low-value log is intentionally process-local.
-    /// Task ids whose worktree is currently being operated on (reclaim OR revival hydration).
-    /// Serializes the inactivity reclaim against a concurrent `ensure_worktree_ready`: without
-    /// this, a revival could re-materialize the directory between the reclaim's staleness check
-    /// and its delete, and the running worker would lose its tree.
-    pub worktree_ops_in_flight: Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
+    pub checkout_slots: prefrontal_base::checkouts::slots::CheckoutSlots,
     #[cfg(windows)]
     pool_load_probe: Arc<Mutex<prefrontal_process::WindowsLoadProbe>>,
-    /// Per task: when worktree preparation for its first prompt started in this process and
-    /// when it finished. In-memory like `worktree_ops_in_flight`; after a restart the
-    /// give-up falls back to the task's start time, as it did before this was tracked.
-    worktree_preparations: Arc<Mutex<HashMap<String, WorktreePreparation>>>,
     /// Last observed busy-state per parent session with pending asks (renudge sweep only).
     /// Lets the sweep detect a busy→idle transition: the moment a parent finishes the turn it
     /// was in when the question arrived, and renudge then instead of interrupting mid-turn.
@@ -2666,8 +2652,6 @@ impl ManagerRuntime {
                 entered_by_provider: Mutex::new(HashMap::new()),
                 release: Notify::new(),
             }),
-            pool_slot_guards: Arc::new(Mutex::new(HashSet::new())),
-            pool_acquire_claims: Arc::new(Mutex::new(HashSet::new())),
             pool_fill_lane: Arc::new(tokio::sync::Semaphore::new(1)),
             pool_audit_state: Arc::new(Mutex::new(HashMap::new())),
             pool_maintenance: Arc::default(),
@@ -2715,10 +2699,9 @@ impl ManagerRuntime {
             last_delivery_backfill_at: Arc::new(AtomicI64::new(-1)),
             delivery_backfill_in_flight: Arc::new(AtomicBool::new(false)),
             last_gate_off_warn_at: Arc::new(std::sync::atomic::AtomicI64::new(0)),
-            worktree_ops_in_flight: Arc::new(Mutex::new(HashMap::new())),
+            checkout_slots: prefrontal_base::checkouts::slots::CheckoutSlots::default(),
             #[cfg(windows)]
             pool_load_probe: Arc::new(Mutex::new(prefrontal_process::WindowsLoadProbe::default())),
-            worktree_preparations: Arc::new(Mutex::new(HashMap::new())),
             health_store_snapshot: Arc::new(Mutex::new(HealthStoreSnapshot::default())),
             unshipped_settled_work_in_flight: Arc::new(AtomicBool::new(false)),
             credential_resolver,

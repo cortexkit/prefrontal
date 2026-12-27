@@ -22621,9 +22621,15 @@ Read the following references.
                     outcome.continue_bg_task_id.as_deref(),
                     Some(empty.bg_task_id.as_str())
                 );
-                assert_eq!(crate::continue_from::campaign_retry_source(&rt.store, &empty.bg_task_id, |id| {
-                    prefrontal_base::worktree_runtime::service_items::claim_named_worktree_op_slot(&rt.worktree_ops_in_flight, id, "inspect campaign slice retry")
-                }).unwrap(), Some(saved.bg_task_id.clone()));
+                assert_eq!(
+                    crate::continue_from::campaign_retry_source(
+                        &rt.store,
+                        &empty.bg_task_id,
+                        |id| { rt.checkout_slots.claim(id, "inspect campaign slice retry") }
+                    )
+                    .unwrap(),
+                    Some(saved.bg_task_id.clone())
+                );
             }
 
             assert!(rt

@@ -104,14 +104,7 @@ pub trait WorktreePort: Send + Sync {
         task_id: &str,
         deadline: Instant,
         operation: &'static str,
-    ) -> Result<WorktreeOpGuard, String> {
-        crate::worktree_runtime::service_items::wait_for_worktree_slot(
-            deadline,
-            || self.claim_named_worktree_op_slot(task_id, operation),
-            || self.worktree_op_busy_reason(task_id),
-        )
-        .await
-    }
+    ) -> Result<WorktreeOpGuard, String>;
     fn worktree_op_busy_reason(&self, task_id: &str) -> String;
     fn worktree_op_in_flight(&self, task_id: &str) -> bool;
     fn worktree_preparation(&self, task_id: &str) -> Option<WorktreePreparation>;

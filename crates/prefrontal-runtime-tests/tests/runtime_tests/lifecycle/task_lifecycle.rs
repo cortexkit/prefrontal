@@ -58,19 +58,19 @@ use crate::manager_runtime::work_settlement_items::{
     require_settlement_repository, run_scoped_finalization_ids, settlement_threads,
 };
 use crate::manager_runtime::{
-    claim_named_worktree_op_slot, claim_worktree_op_slot, disk_truth_task_lookup,
-    join_watched_worktree_removals_for_test, llm_oneshot_error_from_consumer,
-    llm_oneshot_status_outcome, purge_terminal_worktree_caches_for_task, run_declaration_block,
-    task_annotation_for_reclaim, terminal_cache_sweep_due,
-    terminal_worktree_cache_purge_due_in_store, uncarried_files_retain_checkout,
-    watch_worktree_removals_for_test, worker_nudge_payload, worktree_cleanup_completed,
-    worktree_cleanup_started, worktree_reclaim_due, AssistantCheckpoint, HarnessIngressSource,
-    LIVENESS_TRANSCRIPT_TEST_GATES, SESSION_ERROR_CONTINUATION_PROMPT,
-};
-use crate::manager_runtime::{
     core_module_config, merged_quiet_hours_from_paths, undelivered_notice_payload, ManagerRuntime,
     DELIVERY_BACKFILL_BACKSTOP_MS, LAUNCHES_HELD, LAUNCH_HOLD_FILE, PROVIDER_HOSTLESS_HOLD_MS,
     PROVIDER_UNREADABLE_DEADLINE_MS, SETTLED_INTENT_RETENTION_MS,
+};
+use crate::manager_runtime::{
+    disk_truth_task_lookup, join_watched_worktree_removals_for_test,
+    llm_oneshot_error_from_consumer, llm_oneshot_status_outcome,
+    purge_terminal_worktree_caches_for_task, run_declaration_block, task_annotation_for_reclaim,
+    terminal_cache_sweep_due, terminal_worktree_cache_purge_due_in_store,
+    uncarried_files_retain_checkout, watch_worktree_removals_for_test, worker_nudge_payload,
+    worktree_cleanup_completed, worktree_cleanup_started, worktree_reclaim_due,
+    AssistantCheckpoint, HarnessIngressSource, LIVENESS_TRANSCRIPT_TEST_GATES,
+    SESSION_ERROR_CONTINUATION_PROMPT,
 };
 use crate::module_config::SUBSTRATE_SCOPE_ORIGIN_PARAM;
 use crate::op_error::ManagerOpError;
@@ -7548,7 +7548,7 @@ async fn continue_from_queue_decision_and_mismatched_source_busy_refusal() {
             2_000,
         )
         .unwrap();
-    let expected = rt.worktree_op_busy_reason("bg_failed_retry");
+    let expected = rt.checkout_slots.busy_reason("bg_failed_retry");
     let error = rt
         .launch(continue_from_params(
             &item_id,
@@ -9533,7 +9533,7 @@ async fn assert_retry_refuses_unreadable_checkout_head(
     );
     assert!(error.message.contains(expected), "{}", error.message);
     assert_eq!(rt.store.executions(&item_id).unwrap().len(), 1);
-    assert!(!rt.worktree_op_in_flight("bg_failed_retry"));
+    assert!(!rt.checkout_slots.in_flight("bg_failed_retry"));
     assert_eq!(
         retry_fixture_git(&previous.path, &["rev-parse", "HEAD"]),
         committed_tip
@@ -11213,7 +11213,7 @@ exec '{real_git}' "$@"
     })
     .await
     .expect("the blocking add must execute");
-    let reason = rt.worktree_op_busy_reason("bg_failed_retry");
+    let reason = rt.checkout_slots.busy_reason("bg_failed_retry");
     for expected in [
         "preserve standalone retry",
         "git command 'add -- committed.txt'",
@@ -11253,10 +11253,11 @@ exec '{real_git}' "$@"
         -1,
         "the git child is still alive"
     );
-    assert!(!rt.worktree_op_in_flight("bg_failed_retry"));
-    let guard =
-        claim_named_worktree_op_slot(&rt.worktree_ops_in_flight, "bg_failed_retry", "next retry")
-            .expect("slot must be released");
+    assert!(!rt.checkout_slots.in_flight("bg_failed_retry"));
+    let guard = rt
+        .checkout_slots
+        .claim("bg_failed_retry", "next retry")
+        .expect("slot must be released");
     drop(guard);
     let git_dir = retry_fixture_git(&previous.path, &["rev-parse", "--absolute-git-dir"]);
     assert!(!Path::new(&git_dir).join("index.lock").exists());
@@ -11280,12 +11281,10 @@ async fn retry_preservation_busy_refusal_names_git_command_elapsed_and_deadline(
     let rt = runtime();
     let f = crate::task_lifecycle::launch_admission::tests::Fixture::new();
     let (item_id, _, _) = seed_standalone_retry(&rt, &f.home, "error", "session_error");
-    let guard = claim_named_worktree_op_slot(
-        &rt.worktree_ops_in_flight,
-        "bg_failed_retry",
-        "preserve standalone retry",
-    )
-    .unwrap();
+    let guard = rt
+        .checkout_slots
+        .claim("bg_failed_retry", "preserve standalone retry")
+        .unwrap();
     guard.set_retry_preservation(crate::worktree::RetryPreservationControl::new());
     let result = rt
         .work
@@ -13592,7 +13591,13 @@ async fn nested_task_settles_after_parent_worktree_is_removed() {
     rt.store
         .link_execution(&item.id, "bg_nested_child")
         .unwrap();
-    let _block = claim_worktree_op_slot(&rt.worktree_ops_in_flight, "bg_nested_child").unwrap();
+    let _block = rt
+        .checkout_slots
+        .claim(
+            "bg_nested_child",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     assert_eq!(
         settle_second_root(&rt, &item.id, &tip).await.unwrap()["outcome"],
         "settled"
@@ -14579,7 +14584,10 @@ async fn settlement_pins_the_prepared_merge_commit_across_git_ref_movement() {
                 .success());
         }))
     });
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let settled = rt
         .work_settle_op(json!({"id": item, "idempotency_key": "merge-ref-move",
             "merged_ref": reference, "work_quality": 90}))
@@ -14670,7 +14678,10 @@ async fn owner_attested_settle_ends_a_stalled_undeclared_execution() {
         .unwrap()
         .status
         .success());
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let settled = rt
         .work_settle_op(json!({
             "id": item, "idempotency_key": "owner-attested", "merged_ref": tip, "work_quality": 88,
@@ -14769,7 +14780,10 @@ async fn rescore_dispatch_updates_one_evaluation_and_work_show_keeps_history() {
         .unwrap()
         .status
         .success());
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let head = score_report_head(&rt, "head-scorer", "medium");
     rt.dispatch_with_scope(Some(&head), "work.settle", json!({"id":item,"idempotency_key":"settle-before-rescore","merged_ref":tip,
             "work_quality":80,"notes":"initial review","callerSessionID":"ses_owner","evaluatorSessionId":"ses_other","scorer_agent_id":"spoof"})).await.unwrap();
@@ -14984,7 +14998,10 @@ async fn owner_attested_settle_accepts_a_content_identical_rebase() {
     let task = "bg_owner_attested_rebase";
     let (worktree, item, _tip, _) = undeclared_execution_fixture(&rt, task, true);
     let merged = rebased_undeclared_delivery(&worktree, &[]);
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let settled = rt.work_settle_op(json!({
             "id": item, "idempotency_key": "owner-attested-rebase", "merged_ref": merged, "work_quality": 88,
             "notes": "rebased the worker's commits onto main; its declaration was lost",
@@ -15035,7 +15052,10 @@ async fn owner_attested_settle_of_a_hand_edited_rebase_names_its_differing_paths
         "{refused:?}"
     );
     // Naming it settles as a partial owner attestation instead of demanding a declaration.
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let settled = rt.work_settle_op(json!({
             "id": item, "idempotency_key": "hand-edit-named", "merged_ref": merged, "work_quality": 88, "notes": notes,
             "git_effect_policy": "partial", "merged_with_changes": ["CHANGELOG.md"],
@@ -15084,7 +15104,10 @@ async fn owner_attested_partial_settle_refuses_unnamed_differing_paths() {
         rt.store.get_item(&item).unwrap().unwrap().status,
         WorkItemStatus::Done
     );
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let settled = rt.work_settle_op(json!({
             "id": item, "idempotency_key": "named-partial", "merged_ref": merged, "work_quality": 88, "notes": notes,
             "git_effect_policy": "partial", "merged_with_changes": ["CHANGELOG.md"], "left_out": ["notes.md"],
@@ -15225,7 +15248,10 @@ async fn settlement_claim_fences_concurrent_settle_reject_and_retry() {
             .unwrap();
         }))
     });
-    let blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let settled = rt.work_settle_op(request).await.unwrap();
     assert_eq!(settled["outcome"], "settled");
     assert_eq!(
@@ -15243,7 +15269,10 @@ async fn settlement_cancel_after_claim_records_one_receipt() {
     let task = "bg_settlement_caller_cancelled";
     let (worktree, item) = record_settlement_reclaim_fixture(&rt, task);
     let request = json!({"id": item, "idempotency_key": "cancel-after-claim", "work_quality": 90});
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     let (give_abort, abort) = tokio::sync::oneshot::channel::<tokio::task::AbortHandle>();
     let worker = rt.clone();
     let sent = request.clone();
@@ -15339,7 +15368,10 @@ async fn settlement_records_partial_git_effect_and_retries_without_success_on_fa
                 .unwrap();
     assert!(evidence.contains(&receipt));
     std::fs::remove_file(blocked_parent).unwrap();
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     assert_eq!(
         rt.work_settle_op(request).await.unwrap()["outcome"],
         "settled"
@@ -15489,7 +15521,10 @@ async fn settlement_recovers_a_dead_owner_claim_after_restart_and_rechecks_refs(
             .pending_work_settlement(&item)
             .unwrap()
             .is_none());
-        let _blocker = claim_worktree_op_slot(&recovered.worktree_ops_in_flight, task).unwrap();
+        let _blocker = recovered
+            .checkout_slots
+            .claim(task, "worktree preparation/readiness or removal")
+            .unwrap();
         assert_eq!(
             recovered.work_settle_op(request).await.unwrap()["outcome"],
             "settled"
@@ -17764,7 +17799,10 @@ async fn settle_internal_docs_worktree_fallback_losing_claim_only_cleans_its_pri
     let rt = runtime();
     let task_id = "bg_fallback_competing_settle";
     let (worktree, item) = oversized_settle_fixture(&rt, task_id);
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task_id).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     let destination = Path::new(&worktree.repo_root).join(SETTLE_OVERSIZED_LOG);
     let destination_in_hook = destination.clone();
     let competing_rt = Arc::clone(&rt);
@@ -18576,7 +18614,10 @@ async fn show_files_during_reclaim_is_busy_then_checks_the_surviving_root() {
     let task_id = "bg_show_reclaim_busy";
     let (worktree, item) = record_settlement_reclaim_fixture(&rt, task_id);
     let request = json!({"id": item, "callerDirectory": worktree.repo_root, "delivery": "files"});
-    let reclaim = rt.try_claim_worktree_op(task_id).unwrap();
+    let reclaim = rt
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     let checkout = Path::new(&worktree.path);
     let link = checkout.join(".git");
     // Git removes .git before it removes the checkout directory. Hold that
@@ -18633,7 +18674,9 @@ async fn show_files_holds_the_reclaim_slot_until_a_detached_inventory_read_finis
     let show = tokio::spawn(async move { reader.dispatch("work.show_composite", request).await });
     entered.await.expect("worktree inventory was reached");
     assert!(
-        rt.try_claim_worktree_op(task_id).is_none(),
+        rt.checkout_slots
+            .claim(task_id, "worktree preparation/readiness or removal")
+            .is_none(),
         "reclaim could enter during the read"
     );
     let shown = show.await.unwrap().unwrap();
@@ -18645,12 +18688,19 @@ async fn show_files_holds_the_reclaim_slot_until_a_detached_inventory_read_finis
         "{shown}"
     );
     assert!(
-        rt.try_claim_worktree_op(task_id).is_none(),
+        rt.checkout_slots
+            .claim(task_id, "worktree preparation/readiness or removal")
+            .is_none(),
         "show's deadline released a slot still in use"
     );
     release.send(()).unwrap();
     assert!(rt
-        .wait_for_worktree_op(task_id, Instant::now() + std::time::Duration::from_secs(2))
+        .checkout_slots
+        .wait(
+            task_id,
+            Instant::now() + std::time::Duration::from_secs(2),
+            "prompt revival"
+        )
         .await
         .is_ok());
 }
@@ -18713,7 +18763,10 @@ async fn show_historical_delivery_fences_the_captured_checkout_owner() {
     let operand = prefrontal_process::git_path_str(&captured.path);
     let root = Path::new(&captured.repo_root);
     git(root, &["worktree", "lock", operand.as_ref()]);
-    let reclaim = rt.try_claim_worktree_op(owner).unwrap();
+    let reclaim = rt
+        .checkout_slots
+        .claim(owner, "worktree preparation/readiness or removal")
+        .unwrap();
     watch_worktree_removals_for_test(owner);
     watch_worktree_removals_for_test(earlier);
     rt.work_settle_op(json!({"id": item, "idempotency_key": "captured-owner", "git_effect_policy": "accept_unintegrated", "notes": "keep delivery", "work_quality": 90})).await.unwrap();
@@ -18915,7 +18968,10 @@ async fn settle_scratch_build_rollup_carries_doc_without_reclaim_hold() {
     let rt = runtime();
     let task_id = "bg_settle_scratch_build";
     let (worktree, item) = scratch_build_delivery_fixture(&rt, task_id, false);
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task_id).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     for params in [
         json!({}),
         json!({"delivery": "files"}),
@@ -18969,7 +19025,10 @@ async fn discard_and_reject_scratch_build_rollup_carries_doc() {
         let rt = runtime();
         let task_id = format!("bg_scratch_build_{outcome}");
         let (worktree, _) = scratch_build_delivery_fixture(&rt, &task_id, false);
-        let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, &task_id).unwrap();
+        let _blocker = rt
+            .checkout_slots
+            .claim(&task_id, "worktree preparation/readiness or removal")
+            .unwrap();
         let reply = rt.work.task_lifecycle_discard_op(rt.work_context().ports, json!({"backgroundTaskId": task_id, "outcome": outcome, "notes": "do not accept code", "workQuality": if outcome == "rejected" { Some(20) } else { None }})).await.unwrap();
         assert_eq!(reply["worktreeRemovalScheduled"], true);
         assert_eq!(reply["internalDocsRollup"]["carriedCount"], 1);
@@ -18997,7 +19056,10 @@ async fn settle_scratch_build_with_real_uncarried_doc_releases_doc_and_rolls_up(
     let rt = runtime();
     let task_id = "bg_scratch_build_real_doc";
     let (worktree, item) = scratch_build_delivery_fixture(&rt, task_id, true);
-    let blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task_id).unwrap();
+    let blocker = rt
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     let path = ".cortexkit/scripts/bench/findings.md";
     let settled = rt
         .work_settle_op(
@@ -19056,7 +19118,10 @@ async fn settle_carries_oversized_file_before_reclaiming_the_worktree() {
     std::fs::write(&destination, vec![b'x'; 1572864]).unwrap();
     rt.store.record_terminal_delivery_result(task_id, &format!("<alfonso_background_result>{{\"mutation_evidence\":[],\"confidence\":null,\"least_confident\":[],\"status\":\"completed\",\"commit_sha\":{:?}}}</alfonso_background_result>", worktree.base_sha), "ses_hold", now_ms()).unwrap();
     crate::delivery_snapshot::build_delivery_snapshot(&rt.store, &item, 1).unwrap();
-    let blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task_id).unwrap();
+    let blocker = rt
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     let request = json!({"id": item, "idempotency_key": "uncarried-hold", "work_quality": 90});
     let settled = rt.work_settle_op(request.clone()).await.unwrap();
     assert_eq!(
@@ -19202,7 +19267,10 @@ async fn settle_nested_git_skip_alone_does_not_hold_reclaim() {
     let rt = runtime();
     let task_id = "bg_nested_git_no_hold";
     let (worktree, item) = record_settlement_reclaim_fixture(&rt, task_id);
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task_id).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     std::fs::write(
         Path::new(&worktree.repo_root).join(".git/info/exclude"),
         ".cortexkit/\n",
@@ -25367,12 +25435,10 @@ async fn prompt_parent_context_waits_for_detached_resume_dispatch() {
 async fn failed_start_prompt_waits_for_terminal_cache_purge() {
     let task_id = "bg_failed_start_purge_wait";
     let runtime = prompt_test_runtime(task_id, "error");
-    let guard = claim_named_worktree_op_slot(
-        &runtime.worktree_ops_in_flight,
-        task_id,
-        "terminal cache purge",
-    )
-    .unwrap();
+    let guard = runtime
+        .checkout_slots
+        .claim(task_id, "terminal cache purge")
+        .unwrap();
     let release = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(200)).await;
         drop(guard);
@@ -25389,7 +25455,7 @@ async fn failed_start_prompt_waits_for_terminal_cache_purge() {
     release.await.unwrap();
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["state"], "running", "{reply}");
-    assert!(!runtime.worktree_op_in_flight(task_id));
+    assert!(!runtime.checkout_slots.in_flight(task_id));
 }
 
 #[tokio::test]
@@ -25479,12 +25545,10 @@ async fn mid_run_prompt_waits_for_cache_purge_and_preserves_three_commits() {
             .unwrap(),
         TaskCasOutcome::Applied { .. }
     ));
-    let guard = claim_named_worktree_op_slot(
-        &runtime.worktree_ops_in_flight,
-        task_id,
-        "terminal cache purge",
-    )
-    .unwrap();
+    let guard = runtime
+        .checkout_slots
+        .claim(task_id, "terminal cache purge")
+        .unwrap();
     let store = Arc::clone(&runtime.store);
     let (purged, finished_deleting) = tokio::sync::oneshot::channel();
     let purge = tokio::task::spawn_blocking(move || {
@@ -25522,7 +25586,7 @@ async fn mid_run_prompt_waits_for_cache_purge_and_preserves_three_commits() {
         .await
         .unwrap();
     assert!(
-        !runtime.worktree_op_in_flight(task_id),
+        !runtime.checkout_slots.in_flight(task_id),
         "prompt must wait for cache purge to release the checkout"
     );
     purge.await.unwrap();
@@ -25768,13 +25832,14 @@ async fn a_checkout_made_again_gets_its_launch_files_or_names_them() {
 async fn worktree_wait_deadline_names_owner_and_age() {
     let runtime = runtime();
     let task_id = "bg_wait_deadline";
-    let guard = claim_named_worktree_op_slot(
-        &runtime.worktree_ops_in_flight,
-        task_id,
-        "terminal cache purge",
-    )
-    .unwrap();
-    let result = runtime.wait_for_worktree_op(task_id, Instant::now()).await;
+    let guard = runtime
+        .checkout_slots
+        .claim(task_id, "terminal cache purge")
+        .unwrap();
+    let result = runtime
+        .checkout_slots
+        .wait(task_id, Instant::now(), "prompt revival")
+        .await;
     let Err(reason) = result else {
         panic!("live owner must not be stolen")
     };
@@ -25784,7 +25849,8 @@ async fn worktree_wait_deadline_names_owner_and_age() {
     assert!(!reason.contains("completion time unknown"), "{reason}");
     drop(guard);
     assert!(runtime
-        .wait_for_worktree_op(task_id, Instant::now())
+        .checkout_slots
+        .wait(task_id, Instant::now(), "prompt revival")
         .await
         .is_ok());
 }
@@ -25793,12 +25859,10 @@ async fn worktree_wait_deadline_names_owner_and_age() {
 async fn failed_start_prompt_busy_reply_is_actionable() {
     let task_id = "bg_failed_start_purge_busy";
     let runtime = prompt_test_runtime(task_id, "error");
-    let _guard = claim_named_worktree_op_slot(
-        &runtime.worktree_ops_in_flight,
-        task_id,
-        "terminal cache purge",
-    )
-    .unwrap();
+    let _guard = runtime
+        .checkout_slots
+        .claim(task_id, "terminal cache purge")
+        .unwrap();
     let reply = runtime
         .work
         .task_lifecycle_prompt_op(
@@ -25835,13 +25899,20 @@ async fn worktree_owner_unwind_releases_claim() {
     let runtime = runtime();
     let rt = Arc::clone(&runtime);
     let join = tokio::spawn(async move {
-        let _guard = rt.try_claim_worktree_op("bg_owner_panic").unwrap();
+        let _guard = rt
+            .checkout_slots
+            .claim(
+                "bg_owner_panic",
+                "worktree preparation/readiness or removal",
+            )
+            .unwrap();
         panic!("simulate failed operation");
     })
     .await;
     assert!(join.unwrap_err().is_panic());
     assert!(runtime
-        .wait_for_worktree_op("bg_owner_panic", Instant::now())
+        .checkout_slots
+        .wait("bg_owner_panic", Instant::now(), "prompt revival")
         .await
         .is_ok());
 }
@@ -26209,7 +26280,10 @@ async fn follow_up_holds_the_worktree_guard_from_readiness_through_the_claim() {
 
     // A purge arriving in the window must find the guard taken.
     assert!(
-        runtime.try_claim_worktree_op(task_id).is_none(),
+        runtime
+            .checkout_slots
+            .claim(task_id, "worktree preparation/readiness or removal")
+            .is_none(),
         "the follow-up must hold the worktree-op guard between readiness and its running claim"
     );
     let task = runtime.store.get_task(task_id).unwrap().unwrap();
@@ -26222,7 +26296,10 @@ async fn follow_up_holds_the_worktree_guard_from_readiness_through_the_claim() {
     assert_eq!(reply["ok"], true, "{reply}");
     assert_eq!(reply["state"], "running");
     assert!(
-        runtime.try_claim_worktree_op(task_id).is_some(),
+        runtime
+            .checkout_slots
+            .claim(task_id, "worktree preparation/readiness or removal")
+            .is_some(),
         "the revival releases its guard once running is durable"
     );
 }
@@ -29801,7 +29878,10 @@ async fn a_switched_head_restamps_its_finished_campaign() {
     let (campaign, task) = ("ct_finished", "bg_ct_finished");
     let (item, _, landing, _) =
         landed_then_edited_campaign_fixture(&rt, task, campaign, true, false);
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     rt.work_settle_op(
         json!({"id": item, "idempotency_key": "settle-finished", "merged_ref": landing,
             "git_effect_policy": "verify_only", "work_quality": 90, "callerSessionID": "parent"}),
@@ -29876,7 +29956,10 @@ async fn a_switched_head_corrects_standalone_work_it_owns() {
         .unwrap();
         crate::worktree::resolve_worktree_head_sha(&worktree).unwrap()
     };
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     rt.work_settle_op(
         json!({"id": item, "idempotency_key": "settle-standalone", "merged_ref": tip,
             "git_effect_policy": "accept_unintegrated", "work_quality": 83, "notes": "reviewed",
@@ -31241,7 +31324,10 @@ async fn restamp_accepts_a_large_comparison_by_id_and_its_receipt_says_so_first(
     let (worktree, item) = record_settlement_reclaim_fixture(&rt, task);
     let (merged, changed, omitted) = large_partial_delivery(&rt, task, &worktree);
     let tip = settle_git(&worktree.path, &["rev-parse", "HEAD"]);
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     rt.work_settle_op(
         json!({"id":item,"idempotency_key":"settle-before-large-restamp","merged_ref":tip,
             "git_effect_policy":"accept_unintegrated","work_quality":82,"notes":"not merged yet",
@@ -31416,7 +31502,10 @@ async fn work_restamp_unintegrated_to_merged_preserves_receipt_and_round_trip_hi
             merged = crate::worktree::current_repo_head(&worktree.repo_root).unwrap();
         }
         let tip = crate::worktree::resolve_worktree_head_sha(&worktree).unwrap();
-        let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, &task).unwrap();
+        let _blocker = rt
+            .checkout_slots
+            .claim(&task, "worktree preparation/readiness or removal")
+            .unwrap();
         rt.work_settle_op(json!({"id":item,"idempotency_key":"settle-unintegrated",
                 "merged_ref":tip,"git_effect_policy":"accept_unintegrated","work_quality":83,
                 "notes":"mistaken integration record","callerSessionID":"ses_owner"}))
@@ -31600,7 +31689,10 @@ async fn restamp_ignores_path_list_from_a_previous_run() {
     let tip = settle_git(&worktree.path, &["rev-parse", "HEAD"]);
     record_settle_delivery_declaration(&rt, task, &tip, &["first.txt"]);
     record_completed_follow_up(&rt, task, 2000);
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     // Record the tip observed at the end of the follow-up, which made no declaration.
     let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
     conn.execute(
@@ -31640,7 +31732,10 @@ async fn work_restamp_unintegrated_clears_diagnostics_preserves_receipt_score_an
         .unwrap()
         .status
         .success());
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     rt.work_settle_op(
         json!({"id":item,"idempotency_key":"settle-mistaken-merge","merged_ref":tip,
             "work_quality":81,"notes":"original review","callerSessionID":"ses_owner"}),
@@ -31780,7 +31875,10 @@ async fn work_restamp_partial_squash_preserves_score_receipt_and_checks_every_un
         .unwrap()
         .status
         .success());
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     rt.work_settle_op(
         json!({"id":item,"idempotency_key":"settle-before-partial-correction","merged_ref":tip,
             "work_quality":82,"notes":"original review","callerSessionID":"ses_owner"}),
@@ -31940,7 +32038,10 @@ async fn work_restamp_left_out_directory_records_omissions_and_refuses_contained
         &worktree.repo_root,
         &["update-ref", "refs/heads/release-candidate", &tip],
     );
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     rt.work_settle_op(
         json!({"id":item,"idempotency_key":"settle-before-left-out-correction","merged_ref":tip,
             "work_quality":84,"notes":"original review","callerSessionID":"ses_owner"}),
@@ -32098,7 +32199,10 @@ async fn work_restamp_acceptance_refuses_nonowner_missing_notes_and_conflicts() 
         .unwrap()
         .status
         .success());
-    let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+    let _blocker = rt
+        .checkout_slots
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
     rt.work_settle_op(
         json!({"id":item,"idempotency_key":"settle-restamp-refusals","merged_ref":tip,
             "work_quality":83,"callerSessionID":"ses_owner"}),
@@ -32181,7 +32285,10 @@ async fn work_restamp_partial_retry_clears_previously_accepted_paths() {
             &tip,
             &["first.txt", "second.txt", "third.txt"],
         );
-        let _blocker = claim_worktree_op_slot(&rt.worktree_ops_in_flight, task).unwrap();
+        let _blocker = rt
+            .checkout_slots
+            .claim(task, "worktree preparation/readiness or removal")
+            .unwrap();
         rt.work_settle_op(json!({
                 "id": item, "idempotency_key": "settle-partial-retry", "merged_ref": original_ref,
                 "git_effect_policy": "partial", "left_out": ["third.txt"], "merged_with_changes": ["second.txt"],
@@ -34073,7 +34180,10 @@ async fn settlement_replies_without_waiting_for_worktree_removal() {
     let runtime = runtime();
     let task_id = "bg_settle_reclaim_clean";
     let (worktree, item_id) = record_settlement_reclaim_fixture(&runtime, task_id);
-    let removal_blocker = claim_worktree_op_slot(&runtime.worktree_ops_in_flight, task_id).unwrap();
+    let removal_blocker = runtime
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     // Opt-in benchmark builds real Rust artifacts rather than timing an empty directory.
     if std::env::var_os("SETTLE_RECLAIM_BENCH").is_some() {
         let root = Path::new(&worktree.path);
@@ -34196,7 +34306,10 @@ fn settlement_reclaim_survives_core_restart_before_removal() {
         Some(fixture_root.to_string_lossy().into_owned());
     let task_id = "bg_settle_restart";
     let (worktree, item_id) = record_settlement_reclaim_fixture(&runtime, task_id);
-    let blocker = claim_worktree_op_slot(&runtime.worktree_ops_in_flight, task_id).unwrap();
+    let blocker = runtime
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     let executor = tokio::runtime::Runtime::new().unwrap();
     executor.block_on(async {
         let reply = runtime
@@ -34306,8 +34419,10 @@ async fn settlement_schedules_dirty_worktree_without_removing_it_on_reply() {
     let runtime = runtime();
     let task_id = "bg_settle_reclaim_dirty";
     let (worktree, item_id) = record_settlement_reclaim_fixture(&runtime, task_id);
-    let _removal_blocker =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, task_id).unwrap();
+    let _removal_blocker = runtime
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     let run_git = |directory: &str, args: &[&str]| {
         let output = Command::new("git")
             .arg("-C")
@@ -34374,8 +34489,10 @@ async fn settlement_reports_unmerged_branch_tip_and_keeps_the_directory() {
     let runtime = runtime();
     let task_id = "bg_settle_reclaim_unmerged";
     let (worktree, item_id) = record_settlement_reclaim_fixture(&runtime, task_id);
-    let _removal_blocker =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, task_id).unwrap();
+    let _removal_blocker = runtime
+        .checkout_slots
+        .claim(task_id, "worktree preparation/readiness or removal")
+        .unwrap();
     let run_git = |directory: &str, args: &[&str]| {
         let output = Command::new("git")
             .arg("-C")
@@ -57676,7 +57793,7 @@ async fn broca_context_overflow_preservation_failure_terminalizes_and_pins_check
     );
     assert_eq!(task.session_id.as_deref(), Some(session_id));
     assert!(
-        !rt.worktree_op_in_flight(task_id),
+        !rt.checkout_slots.in_flight(task_id),
         "expiry must release the worktree operation slot"
     );
     assert!(worker_prompt_payloads(&rt, "broca-context-overflow-revive-").is_empty());
@@ -57899,7 +58016,7 @@ async fn broca_context_overflow_second_report_of_the_same_run_leaves_the_revival
         retry_fixture_git(&fixture.wt.path, &["show", "HEAD:work-0.txt"]),
         "unsaved tracked edit"
     );
-    assert!(!rt.worktree_op_in_flight(task_id));
+    assert!(!rt.checkout_slots.in_flight(task_id));
     assert!(
         rt.work
             .context_overflow_revivals_in_flight
@@ -68530,8 +68647,13 @@ async fn settle_second_root(
 #[tokio::test]
 async fn settle_of_a_second_root_delivery_verifies_against_that_root() {
     let (runtime, worktree, item, tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     let head = crate::worktree::current_repo_head(runtime.core_ctx.project_root.to_str().unwrap())
         .unwrap();
     assert_ne!(head, tip);
@@ -68584,8 +68706,13 @@ async fn settle_after_root_removal_uses_the_recorded_repo_root() {
         .store(Arc::new(crate::execution_binding::tests::Authority(
             authority,
         )));
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     assert_eq!(
         settle_second_root(&runtime, &item, &tip).await.unwrap()["outcome"],
         "settled"
@@ -68595,8 +68722,13 @@ async fn settle_after_root_removal_uses_the_recorded_repo_root() {
 #[tokio::test]
 async fn restamp_of_a_second_root_item_verifies_against_that_root() {
     let (runtime, _, item, tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     settle_second_root(&runtime, &item, &tip).await.unwrap();
     let answer = runtime.work_restamp_op(json!({"id":item, "idempotency_key":"second-root-restamp", "merged_ref":tip, "reason":"verify captured repository"})).await.unwrap();
     assert_eq!(answer["outcome"], "restamped");
@@ -68684,8 +68816,13 @@ async fn worker_report_cannot_replace_captured_execution_binding() {
 #[tokio::test]
 async fn settlement_record_preserves_epoch_for_restamp() {
     let (runtime, worktree, item, tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     settle_second_root(&runtime, &item, &tip).await.unwrap();
     rusqlite::Connection::open(&runtime.core_ctx.sqlite_path).unwrap().execute("UPDATE manager_task SET worktree_json=NULL WHERE background_task_id='bg_second_root_binding'", []).unwrap();
     let context = runtime.store.settlement_context(&item).unwrap();
@@ -68825,8 +68962,13 @@ async fn legacy_wire_single_root_execution_settles_without_backfill() {
             None,
         ));
     connection.execute("UPDATE manager_task SET task_state='completed',status_snapshot='completed' WHERE background_task_id='bg_second_root_binding'", []).unwrap();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     assert_eq!(
         settle_second_root(&runtime, &item, &tip).await.unwrap()["outcome"],
         "settled"
@@ -68842,8 +68984,13 @@ async fn legacy_wire_single_root_execution_settles_without_backfill() {
 #[tokio::test]
 async fn unapproved_single_root_task_settles_then_refuses_after_second_root() {
     let (runtime, mut worktree, item, tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     let mut answer = crate::execution_binding::tests::bind(&mut worktree);
     if let crate::projects_consumer::ProjectAdmission::Resolved { scope, .. } = &mut answer {
         scope.root_records.as_mut().unwrap()[0]
@@ -68906,8 +69053,13 @@ async fn unapproved_single_root_task_settles_then_refuses_after_second_root() {
 #[tokio::test]
 async fn settle_resolves_a_branch_advanced_after_task_creation() {
     let (runtime, worktree, item, tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     // The fixture creates the task before merging its delivery into this branch.
     let branch = Command::new("git")
         .arg("-C")
@@ -68971,8 +69123,13 @@ async fn settle_names_caller_and_recorded_clone_mismatch() {
 #[tokio::test]
 async fn settle_from_another_root_accepts_the_merge_commit_id() {
     let (runtime, worktree, item, tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     let other_root = runtime.core_ctx.project_root.join("head-home-root");
     init_git_repo(&other_root);
     let short = &tip[..9];
@@ -68995,8 +69152,13 @@ async fn settle_from_another_root_accepts_the_merge_commit_id() {
 #[tokio::test]
 async fn settle_unintegrated_from_another_root_needs_no_merge_commit() {
     let (runtime, _worktree, item, _tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     let other_root = runtime.core_ctx.project_root.join("head-home-root");
     init_git_repo(&other_root);
     let result = runtime.work_settle_op(json!({"id": item, "idempotency_key": "other-root-unintegrated", "git_effect_policy": "accept_unintegrated", "notes": "report-only audit, nothing to merge", "callerDirectory": other_root, "work_quality": 92})).await.unwrap();
@@ -69006,8 +69168,13 @@ async fn settle_unintegrated_from_another_root_needs_no_merge_commit() {
 #[tokio::test]
 async fn settle_refuses_when_context_and_worktree_repositories_differ() {
     let (runtime, mut worktree, item, tip) = multi_root_delivery_fixture();
-    let _block =
-        claim_worktree_op_slot(&runtime.worktree_ops_in_flight, "bg_second_root_binding").unwrap();
+    let _block = runtime
+        .checkout_slots
+        .claim(
+            "bg_second_root_binding",
+            "worktree preparation/readiness or removal",
+        )
+        .unwrap();
     settle_second_root(&runtime, &item, &tip).await.unwrap();
     worktree.repo_root = runtime.core_ctx.project_root.to_string_lossy().into_owned();
     let connection = rusqlite::Connection::open(&runtime.core_ctx.sqlite_path).unwrap();

@@ -1792,13 +1792,7 @@ impl CampaignService {
                     ports.store(),
                     &consult_id,
                     revision,
-                    |id| {
-                        claim_named_worktree_op_slot(
-                            ports.worktree_ops_in_flight(),
-                            id,
-                            "preserve cancelled slice",
-                        )
-                    },
+                    |id| ports.checkout_slots().claim(id, "preserve cancelled slice"),
                 )
             });
             match ports.store().settle_closable_spec_graph_with_saved_work(
@@ -1879,11 +1873,10 @@ impl CampaignService {
         base_sha: &str,
     ) -> Result<CampaignRetryPreservation, ManagerOpError> {
         let reference = prefrontal_base::worktree::reclaimed_delivery_ref(task_id);
-        let Some(guard) = claim_named_worktree_op_slot(
-            ports.worktree_ops_in_flight(),
-            task_id,
-            "preserve campaign slice retry",
-        ) else {
+        let Some(guard) = ports
+            .checkout_slots()
+            .claim(task_id, "preserve campaign slice retry")
+        else {
             return Ok(CampaignRetryPreservation::Busy);
         };
         let control = prefrontal_base::worktree::RetryPreservationControl::new();
@@ -2104,7 +2097,7 @@ impl CampaignService {
         };
         let saved_work_refs = if plan.is_some() {
             let store = Arc::clone(ports.store());
-            let worktree_ops = Arc::clone(ports.worktree_ops_in_flight());
+            let checkout_slots = ports.checkout_slots().clone();
             let campaign_id = campaign.campaign_id.clone();
             Some(
                 tokio::task::spawn_blocking(move || {
@@ -2112,13 +2105,7 @@ impl CampaignService {
                         &store,
                         &campaign_id,
                         revision,
-                        |id| {
-                            claim_named_worktree_op_slot(
-                                &worktree_ops,
-                                id,
-                                "preserve cancelled slice",
-                            )
-                        },
+                        |id| checkout_slots.claim(id, "preserve cancelled slice"),
                     )
                 })
                 .await
@@ -2301,11 +2288,9 @@ impl CampaignService {
                     &json!(previous),
                     false,
                     |id| {
-                        claim_named_worktree_op_slot(
-                            ports.worktree_ops_in_flight(),
-                            id,
-                            "inspect campaign slice continuation",
-                        )
+                        ports
+                            .checkout_slots()
+                            .claim(id, "inspect campaign slice continuation")
                     },
                 ) {
                     Ok(saved) => saved.is_some(),
@@ -2395,8 +2380,7 @@ impl CampaignService {
                                     set: Arc::clone(&self.work.prompts_in_flight),
                                     task_id: task.background_task_id.clone(),
                                 };
-                                let Some(guard) = claim_named_worktree_op_slot(
-                                    ports.worktree_ops_in_flight(),
+                                let Some(guard) = ports.checkout_slots().claim(
                                     &task.background_task_id,
                                     "campaign infrastructure resume",
                                 ) else {
@@ -2827,11 +2811,9 @@ impl CampaignService {
                         ports.store(),
                         &anchor,
                         |id| {
-                            claim_named_worktree_op_slot(
-                                ports.worktree_ops_in_flight(),
-                                id,
-                                "inspect campaign slice retry",
-                            )
+                            ports
+                                .checkout_slots()
+                                .claim(id, "inspect campaign slice retry")
                         },
                     ) {
                         Ok(source) => Some(source.unwrap_or(anchor)),

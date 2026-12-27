@@ -442,7 +442,7 @@ pub(crate) fn dispatch_slice_rearm(
         params,
         store,
         route_project_root,
-        manager.campaign_ports().worktree_ops_in_flight(),
+        manager.campaign_ports().checkout_slots(),
     )
 }
 

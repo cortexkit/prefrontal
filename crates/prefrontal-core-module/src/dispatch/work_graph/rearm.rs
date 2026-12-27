@@ -1,11 +1,10 @@
 use super::*;
+use prefrontal_base::checkouts::slots::CheckoutSlots;
 use prefrontal_base::continue_from;
 use prefrontal_base::delivery_review::{
     preserve_slice_work_refs, saved_slice_leftovers_patches, saved_slice_work_refs,
     SLICE_WORKTREE_BUSY_PREFIX,
 };
-use prefrontal_base::worktree_runtime::service_items::claim_named_worktree_op_slot;
-use prefrontal_base::worktree_runtime::service_items::WorktreeOpInfo;
 use prefrontal_core::work_graph::types::{
     valid_model_pin, SliceWorkerDemand, INVALID_MODEL_PIN_MESSAGE,
 };
@@ -67,9 +66,7 @@ pub(in crate::dispatch) fn rearm_slice(
     params: Value,
     store: &SharedStore,
     route_project_root: Option<&Path>,
-    worktree_ops: &std::sync::Arc<
-        std::sync::Mutex<std::collections::HashMap<String, WorktreeOpInfo>>,
-    >,
+    checkout_slots: &CheckoutSlots,
 ) -> Result<Value, OpError> {
     let resolved = resolve_alias_op(&params, store, route_project_root)?;
     let item_id = resolved
@@ -85,7 +82,7 @@ pub(in crate::dispatch) fn rearm_slice(
         .map_err(rearm_err)?
         .is_some();
     let caller_session_id = opt_string_param(&params, "callerSessionID");
-    let claim = |id: &str| claim_named_worktree_op_slot(worktree_ops, id, "inspect slice re-arm");
+    let claim = |id: &str| checkout_slots.claim(id, "inspect slice re-arm");
     let owner_check = || -> Result<i64, OpError> {
         let Some((campaign, revision, _)) = store.work_item_campaign(item_id).map_err(rearm_err)?
         else {

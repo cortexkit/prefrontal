@@ -4,6 +4,7 @@ use crate::campaign::OwnedCampaignCx;
 use crate::campaign::{CampaignPass, CampaignPorts, PanelistMaterial};
 use crate::persona::{role::RoleMaterial, ToolCatalog};
 use crate::task_lifecycle::work_ports::WorkPorts;
+use prefrontal_base::checkouts::slots::CheckoutSlots;
 
 mod panelist_role;
 
@@ -47,8 +48,8 @@ impl CampaignPorts for ManagerRuntime {
         &self.rooms
     }
 
-    fn worktree_ops_in_flight(&self) -> &Arc<Mutex<HashMap<String, WorktreeOpInfo>>> {
-        &self.worktree_ops_in_flight
+    fn checkout_slots(&self) -> &CheckoutSlots {
+        &self.checkout_slots
     }
 
     fn rearm_recovery(&self, site: RecoveryRearmSite) {

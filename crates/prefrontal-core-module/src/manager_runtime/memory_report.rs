@@ -199,8 +199,6 @@ impl ManagerRuntime {
             aging_retention_config: _,
             last_retention_enabled: _,
             last_aging_retention_at: _,
-            pool_slot_guards: _,
-            pool_acquire_claims: _,
             pool_fill_lane: _,
             pool_audit_state,
             pool_maintenance: _,
@@ -227,10 +225,9 @@ impl ManagerRuntime {
             last_delivery_backfill_at: _,
             delivery_backfill_in_flight: _,
             last_gate_off_warn_at: _,
-            worktree_ops_in_flight: _,
             #[cfg(windows)]
                 pool_load_probe: _,
-            worktree_preparations,
+            checkout_slots,
             health_store_snapshot: _,
             unshipped_settled_work_in_flight: _,
             credential_resolver: _,
@@ -280,7 +277,7 @@ impl ManagerRuntime {
         }
         wake_external_events.held_memory(report);
         report.collection("work.delivery_backfills", delivery_backfill_rearmed);
-        report.collection("worktree.preparations", worktree_preparations);
+        checkout_slots.held(report);
     }
 }
 

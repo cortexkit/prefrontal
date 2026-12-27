@@ -87,11 +87,7 @@ async fn perform(
     {
         return Err(Refusal::InvalidParams);
     }
-    let checkout_busy = manager
-        .worktree_ops_in_flight
-        .lock()
-        .unwrap()
-        .contains_key(&worker);
+    let checkout_busy = manager.checkout_slots.in_flight(&worker);
     let control = manager
         .work
         .operator_control_state(&worker, checkout_busy)?;
