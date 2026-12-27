@@ -17809,7 +17809,7 @@ impl crate::projects_consumer::ProjectsConsumer for EvidenceProjects {
             let Some((root, workspace)) =
                 self.roots.iter().find(|(root, _)| root == Path::new(query))
             else {
-                return ProjectAdmission::NotAProject;
+                return ProjectAdmission::NotAProject { gone: None };
             };
             let root = root.to_string_lossy().into_owned();
             ProjectAdmission::Resolved {

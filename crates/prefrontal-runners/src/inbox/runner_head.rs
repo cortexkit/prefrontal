@@ -17,7 +17,8 @@ use sha2::{Digest, Sha256};
 
 use async_trait::async_trait;
 use prefrontal_core_store::inbox::{
-    InboxAttempt, InboxItem, InboxTarget, ReceiptOutcome, ReturnCause, REFUSAL_RETRY_MS,
+    InboxAttempt, InboxItem, InboxTarget, ReceiptOutcome, ReturnCause, FOLDER_NOT_APPROVED,
+    REFUSAL_RETRY_MS,
 };
 use prefrontal_core_store::runner_head::CreatingPlan;
 use prefrontal_core_store::AlfonsoCoreStore;
@@ -396,7 +397,10 @@ fn retract_confirmed(reply: &Value) -> bool {
 }
 
 fn is_prewrite(body: &ErrorBody) -> bool {
-    prewrite_refusal(&body.code, &body.message, body.detail.as_ref())
+    // The local approval refusal is a hold even if a folder or agent name
+    // happens to look like a runner's retryable prewrite error message.
+    body.code != FOLDER_NOT_APPROVED
+        && prewrite_refusal(&body.code, &body.message, body.detail.as_ref())
 }
 
 fn upgrade_transient(body: &ErrorBody) -> bool {
@@ -549,6 +553,22 @@ fn refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
         body: Some("The program that runs {name}'s chat has refused its messages for at least 5 minutes: {message} ({code}). All {waiting} waiting messages are kept and tried again, at least every 30 minutes. This notice clears when a message gets through.".into()),
         attachments: None,
     }
+}
+
+fn final_refusal_notice(
+    code: &str,
+    attempt: Option<&InboxAttempt>,
+) -> prefrontal_core_store::user_notice::UserNoticeContent {
+    if code == FOLDER_NOT_APPROVED {
+        return prefrontal_core_store::user_notice::UserNoticeContent {
+            title: "{name} waits until you approve its folder".into(),
+            body: Some("{message} {name}'s messages are kept, {waiting} are waiting. They go out as soon as you approve the folder in Alfonso, in the project's settings.".into()),
+            ..refusal_notice()
+        };
+    }
+    attempt
+        .and_then(|attempt| sign_in_notice(code, attempt))
+        .unwrap_or_else(refusal_notice)
 }
 
 /// The notice for a message that was refused because nobody is signed in at the provider of the
@@ -1637,11 +1657,8 @@ impl RunnerHeadAdapter {
         let Some(body) = final_refusal(&reply) else {
             return self.record_retry_refusal(id, &reply, None, now).map(|_| ());
         };
-        let notice = self
-            .store
-            .inbox_attempt(id)?
-            .and_then(|attempt| sign_in_notice(&body.code, &attempt))
-            .unwrap_or_else(refusal_notice);
+        let attempt = self.store.inbox_attempt(id)?;
+        let notice = final_refusal_notice(&body.code, attempt.as_ref());
         self.store.inbox_runner_head_final_refusal(
             id,
             &body.code,
@@ -2498,9 +2515,9 @@ impl RunnerHeadAdapter {
                 }) {
                     self.record_retry_refusal(id, &reply, Some(&reason), now)
                 } else if let Some(plan) = refused_plan.filter(|_| {
-                    reply
-                        .as_ref()
-                        .is_err_and(|body| !temporary_refusal(&body.code))
+                    reply.as_ref().is_err_and(|body| {
+                        body.code != FOLDER_NOT_APPROVED && !temporary_refusal(&body.code)
+                    })
                 }) {
                     let code = reply.as_ref().err().map_or("", |body| body.code.as_str());
                     self.store.inbox_runner_head_creating_refusal(
@@ -2519,7 +2536,7 @@ impl RunnerHeadAdapter {
                             &body.code,
                         ),
                         now,
-                        &sign_in_notice(&body.code, &attempt).unwrap_or_else(refusal_notice),
+                        &final_refusal_notice(&body.code, Some(&attempt)),
                     )
                 } else {
                     self.record_retry_refusal(id, &reply, Some(&reason), now)

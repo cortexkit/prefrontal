@@ -84,6 +84,9 @@ impl ManagerRuntime {
         // send, so a replacement cannot pair its new plan with an old route.
         let (binding, guard) = self.lock_send_binding(agent_id).await?;
         self.admit_hire_send(&binding, hire_binding)?;
+        if hire_binding.is_none() {
+            self.admit_head_delivery(&binding).await?;
+        }
         let (mut port, _) = self
             .runner_head_port(
                 agent_id,
@@ -113,6 +116,9 @@ impl ManagerRuntime {
                 *refused_plan = None;
                 let binding = self.send_binding(agent_id)?;
                 self.admit_hire_send(&binding, hire_binding)?;
+                if hire_binding.is_none() {
+                    self.admit_head_delivery(&binding).await?;
+                }
                 let (port, _) = self
                     .runner_head_port(
                         agent_id,
@@ -152,6 +158,9 @@ impl ManagerRuntime {
                     *refused_plan = None;
                     let binding = self.send_binding(agent_id)?;
                     self.admit_hire_send(&binding, hire_binding)?;
+                    if hire_binding.is_none() {
+                        self.admit_head_delivery(&binding).await?;
+                    }
                     return self
                         .runner_head_send_locked(
                             binding,

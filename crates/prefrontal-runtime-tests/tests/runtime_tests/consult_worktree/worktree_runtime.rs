@@ -4277,7 +4277,7 @@ async fn work_attach_keeps_ready_pool_slot_and_restores_after_interrupted_checko
         ) -> BoxFuture<'a, ProjectAdmission> {
             Box::pin(async move {
                 if root != self.root.root {
-                    return ProjectAdmission::NotAProject;
+                    return ProjectAdmission::NotAProject { gone: None };
                 }
                 ProjectAdmission::Resolved {
                     project_id: self.project.into(),
@@ -4505,7 +4505,7 @@ async fn pool_checkout_falls_back_when_slot_becomes_dirty_after_preflight() {
         ) -> Pin<Box<dyn Future<Output = ProjectAdmission> + Send + 'a>> {
             Box::pin(async move {
                 if !prefrontal_process::paths_equal(Path::new(root), Path::new(&self.root)) {
-                    return ProjectAdmission::NotAProject;
+                    return ProjectAdmission::NotAProject { gone: None };
                 }
                 ProjectAdmission::Resolved {
                     project_id: "pool-project-0".into(),

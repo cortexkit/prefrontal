@@ -38,6 +38,8 @@ You use Prefrontal through your Fonsos and Alfonso; it has no screen of its own.
 
 **Pause a Fonso.** Use do-not-disturb or Sleep for that Fonso in Alfonso. Do-not-disturb holds routine notices; Sleep holds everything until you wake it or its end time passes. A Sleep with no end time can only be set in Alfonso, not by an agent.
 
+If you take back the approval of a folder, the Fonsos that work there get no more messages from automations, workers and other Fonsos until you approve it again.
+
 **Start a quick session.** Pick a persona and a model in Alfonso and write your first message. Without a project the session works in a new empty folder of its own, which is deleted with it unless another session or project uses it by then, or in a folder you pick, which stays untouched when you delete the session.
 
 **Limit how many masons run at once.** Set `/workers/max_running`, for example `{ "workers": { "max_running": 3 } }` in a project's `.cortexkit/prefrontal.jsonc`. Extra launches wait in a queue and start by themselves.

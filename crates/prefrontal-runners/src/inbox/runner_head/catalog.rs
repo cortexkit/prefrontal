@@ -230,6 +230,10 @@ impl RunnerHeadAdapter {
         repeat: bool,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
+        if error.code == FOLDER_NOT_APPROVED {
+            // No send ran. Leave the catalog continuation to the unsent receipt.
+            return Ok(false);
+        }
         let Some(policy) = &self.catalog else {
             return Ok(false);
         };
@@ -727,6 +731,9 @@ impl RunnerHeadAdapter {
             .await;
         let now = self.receipt_now();
         match reply {
+            Err(error) if error.code == FOLDER_NOT_APPROVED => {
+                self.record_unstarted_refusal(id, error, now)?;
+            }
             Err(error) => {
                 // Core can also decline the repeat itself, before it calls the runner.
                 let declined = error.code == "runner_head_catalog_dispatch_deferred";

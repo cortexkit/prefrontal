@@ -69,7 +69,12 @@ fn attempt(
     claim_item(store, target, item, run, now)
 }
 
-fn post_input(store: &AlfonsoCoreStore, target: &InboxTarget, key: &str, now: i64) -> String {
+pub(super) fn post_input(
+    store: &AlfonsoCoreStore,
+    target: &InboxTarget,
+    key: &str,
+    now: i64,
+) -> String {
     store
         .inbox_insert(
             &InboxContext::core("fixture_notice", Attention::Wake),
@@ -102,7 +107,7 @@ fn claim_item(
     attempt
 }
 
-fn sending_item(
+pub(super) fn sending_item(
     store: &AlfonsoCoreStore,
     target: InboxTarget,
     item: String,

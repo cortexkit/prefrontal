@@ -1,8 +1,37 @@
-use super::{refuse, AdoptRequest, ErrorBody, ManagerRuntime};
-use crate::task_lifecycle::launch_admission::{manager_error, require_folder_approval};
+use super::{refuse, AdoptRequest, ErrorBody, ManagerRuntime, Path};
+use crate::task_lifecycle::launch_admission::{
+    folder_approval_lost, manager_error, require_folder_approval,
+};
 use prefrontal_core_store::agent_registry::ResidenceState;
+use prefrontal_core_store::inbox::FOLDER_NOT_APPROVED;
+use prefrontal_core_store::runner_head::RunnerHeadBinding;
 
 impl ManagerRuntime {
+    pub(super) async fn admit_head_delivery(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> Result<(), ErrorBody> {
+        let Some(agent) = self.store.get_agent_row(&binding.agent_id).ok().flatten() else {
+            return Ok(());
+        };
+        let Some(project) = agent.project_id.as_deref() else {
+            return Ok(());
+        };
+        let path = &binding.project_root;
+        if !prefrontal_base::head_workspace::is_private_workspace(
+            &self.store,
+            &agent.agent_id,
+            Path::new(path),
+        ) && folder_approval_lost(&self.shared_projects_consumer(), path, project).await
+        {
+            return Err(refuse(FOLDER_NOT_APPROVED, format!(
+                "The folder {path} isn't approved for {}'s project any more, or another folder lies in its place.",
+                agent.name,
+            )));
+        }
+        Ok(())
+    }
+
     pub(super) async fn require_head_folder_approval(
         &self,
         root: &str,

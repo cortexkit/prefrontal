@@ -414,7 +414,7 @@ async fn resolve(
     .await
     {
         Ok(answer @ ProjectAdmission::Resolved { .. }) => Ok(answer),
-        Ok(ProjectAdmission::NotAProject) => {
+        Ok(ProjectAdmission::NotAProject { .. }) => {
             Err(refusal("root_not_in_project", root, "absent", "unknown"))
         }
         _ => Err(refusal(
@@ -493,7 +493,8 @@ pub async fn require_folder_approval(
             "unknown",
         ));
     }
-    let (root, scope) = if let Some(source) = scope.source_root {
+    let root = folder_approval_root(&scope, &query).to_owned();
+    let scope = if let Some(source) = scope.source_root {
         let source_query = canonical(&source)?;
         let ProjectAdmission::Resolved {
             project_id: owner,
@@ -516,12 +517,9 @@ pub async fn require_folder_approval(
                 "unknown",
             ));
         }
-        (source, scope)
+        scope
     } else {
-        (
-            scope.matched_root.clone().unwrap_or_else(|| query.clone()),
-            scope,
-        )
+        scope
     };
     if exact_root && !paths_equal(Path::new(&root), Path::new(&query)) {
         return Err(refusal(
@@ -531,15 +529,68 @@ pub async fn require_folder_approval(
             "unknown",
         ));
     }
-    require_root_record_approval(
-        &root,
-        scope.root_records.as_ref().and_then(|records| {
-            records
-                .iter()
-                .find(|record| root_paths_equal(&record.root, &root))
-        }),
-    )?;
+    require_root_record_approval(&root, folder_root_record(&scope, &root))?;
     Ok(project_id)
+}
+
+fn folder_approval_root<'a>(scope: &'a ProjectScope, query: &'a str) -> &'a str {
+    scope
+        .source_root
+        .as_deref()
+        .or(scope.matched_root.as_deref())
+        .unwrap_or(query)
+}
+
+fn folder_root_record<'a>(scope: &'a ProjectScope, root: &str) -> Option<&'a ProjectRootRecord> {
+    scope
+        .root_records
+        .as_ref()?
+        .iter()
+        .find(|record| root_paths_equal(&record.root, root))
+}
+
+/// A running head needs no new proof of approval to receive a message. Hold it
+/// only when a live resolve positively says its folder is no longer approved.
+pub async fn folder_approval_lost(
+    consumer: &SharedProjectsConsumer,
+    directory: &str,
+    expected_project: &str,
+) -> bool {
+    let answer = tokio::time::timeout(
+        Duration::from_secs(2),
+        consumer.resolve_admission(directory, None),
+    )
+    .await;
+    match answer {
+        Ok(ProjectAdmission::NotAProject { gone }) => gone == Some(false),
+        Ok(ProjectAdmission::Resolved {
+            project_id,
+            scope,
+            gone,
+            ..
+        }) => {
+            let query = scope.canonical_root.as_deref().unwrap_or(directory);
+            let root = folder_approval_root(&scope, query);
+            if let Some(record) = folder_root_record(&scope, query) {
+                match record.identity {
+                    // The registry marks approvals unapproved when it cannot read the disk.
+                    Some(RootIdentity::Unverifiable) => return false,
+                    Some(RootIdentity::Replaced | RootIdentity::Unbound) => return true,
+                    _ => {}
+                }
+                if record
+                    .approval
+                    .as_ref()
+                    .is_some_and(|approval| approval.state == "unapproved")
+                {
+                    return true;
+                }
+            }
+            gone == Some(false)
+                && (project_id != expected_project || !root_paths_equal(root, query))
+        }
+        _ => false,
+    }
 }
 
 pub async fn admit(
@@ -1110,7 +1161,7 @@ async fn admit_sibling(
             via,
             ..
         } if via != ProjectResolveVia::Implicit => workspace_root,
-        ProjectAdmission::NotAProject => {
+        ProjectAdmission::NotAProject { .. } => {
             return Err(format!("{foreign_text} is not an Entorhinal-registered project").into())
         }
         ProjectAdmission::Unavailable { cause } => return Err(SiblingRefusal::unavailable(cause)),

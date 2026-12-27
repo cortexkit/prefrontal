@@ -1,5 +1,5 @@
 use super::*;
-use crate::inbox::{sign_in_refusal, REFUSAL_RETRY_MS};
+use crate::inbox::{sign_in_refusal, FOLDER_NOT_APPROVED, REFUSAL_RETRY_MS};
 
 /// How long an agent's messages have to be refused before the person hears of
 /// it. A restarting runner refuses them for less, and most of the other causes
@@ -15,10 +15,10 @@ fn notice_is_due(first_refused_at: i64, now: i64) -> bool {
     now.saturating_sub(first_refused_at) >= REFUSAL_NOTICE_DELAY_MS
 }
 
-/// Waiting ends neither a host's final refusal nor a missing sign-in, so the
-/// person hears of those at once.
+/// A final host refusal, missing sign-in or withdrawn approval needs the person,
+/// so report it immediately instead of waiting for retries.
 fn ends_by_itself(code: &str) -> bool {
-    code != "host_refused" && !sign_in_refusal(code)
+    !matches!(code, "host_refused" | FOLDER_NOT_APPROVED) && !sign_in_refusal(code)
 }
 
 /// The texts for the refusals that hold an agent's messages for longer than the
@@ -154,12 +154,17 @@ fn refusal_content(
         |row| row.get(0),
     )?;
     let name = agent_name(conn, agent)?;
+    let message = if code == FOLDER_NOT_APPROVED {
+        message.to_owned()
+    } else {
+        clip(message, 300)
+    };
     Ok(fill(
         content,
         &[
             ("name", &name),
             ("code", code),
-            ("message", &clip(message, 300)),
+            ("message", &message),
             ("waiting", &waiting.to_string()),
             ("first_refused_at", &first.to_string()),
             ("count", &count.to_string()),
@@ -243,7 +248,9 @@ pub(crate) fn refused(
             params![agent, retry_at],
         )?;
     }
-    if (creating && !owner_hold) || (ends_by_itself(code) && !notice_is_due(first, now)) {
+    if (creating && !owner_hold && code != FOLDER_NOT_APPROVED)
+        || (ends_by_itself(code) && !notice_is_due(first, now))
+    {
         return Ok(retry_at);
     }
     let content = refusal_content(conn, agent, (code, message), (first, count), content)?;

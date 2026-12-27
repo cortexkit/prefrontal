@@ -608,7 +608,9 @@ pub enum ProjectAdmission {
         workspace_root: Option<String>,
         scope: ProjectScope,
     },
-    NotAProject,
+    NotAProject {
+        gone: Option<bool>,
+    },
     Unavailable {
         cause: UnavailableCause,
     },
@@ -621,8 +623,13 @@ impl From<Result<ResolveClassification, UnavailableCause>> for ProjectAdmission 
             // project owns the path. Keep it for best-effort stamping, not admission.
             Ok(ResolveClassification::Project {
                 via: ProjectResolveVia::Implicit,
+                implicit,
+                gone,
                 ..
-            }) => Self::NotAProject,
+            }) => Self::NotAProject {
+                // Only explicit implicit provenance proves that there is no project.
+                gone: if implicit { gone } else { None },
+            },
             Ok(ResolveClassification::Project {
                 project_id,
                 via,
@@ -1515,6 +1522,9 @@ pub async fn refresh_agent_placement(
         .placement_last_success_ms
         .fetch_max(now, Ordering::Relaxed);
     projects.placement_changed.notify_one();
+    if let Err(error) = store.inbox_project_placement_changed(now) {
+        tracing::warn!(%error, "could not bring folder approval retries forward");
+    }
     Ok(())
 }
 
@@ -3732,7 +3742,7 @@ mod tests {
         *registry.resolve.lock().unwrap() = ScriptedResolve::Answers(identity_presence_sample());
         assert_eq!(
             consumer.resolve_admission("/fixture/lone", None).await,
-            ProjectAdmission::NotAProject
+            ProjectAdmission::NotAProject { gone: Some(false) }
         );
         for failure in [
             transport_failure(),
@@ -4216,7 +4226,7 @@ mod tests {
                 stamp_calls: AtomicUsize::new(0),
                 admission_calls: AtomicUsize::new(0),
                 answer: Mutex::new(None),
-                admission_answer: Mutex::new(ProjectAdmission::NotAProject),
+                admission_answer: Mutex::new(ProjectAdmission::NotAProject { gone: None }),
                 delay,
                 generation: Mutex::new(1),
             })
@@ -4550,7 +4560,7 @@ mod tests {
                 workspace_root: None,
                 scope: ProjectScope::default(),
             },
-            ProjectAdmission::NotAProject,
+            ProjectAdmission::NotAProject { gone: None },
             ProjectAdmission::Unavailable {
                 cause: UnavailableCause::Transport,
             },
@@ -4620,7 +4630,7 @@ mod tests {
         let (answers, stamp) = tokio::join!(admissions, shared.stamp_project_id(&origin));
         assert!(answers
             .iter()
-            .all(|answer| *answer == ProjectAdmission::NotAProject));
+            .all(|answer| matches!(answer, ProjectAdmission::NotAProject { .. })));
         assert!(matches!(stamp, Ok(ProjectStampOutcome::Resolved { .. })));
         assert_eq!(registry.admission_calls.load(Ordering::SeqCst), keys.len());
         assert_eq!(

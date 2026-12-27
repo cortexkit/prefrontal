@@ -14584,7 +14584,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
                     .canonicalize()
                     .unwrap_or_else(|_| PathBuf::from(query));
                 let Some((root, _)) = self.roots.iter().find(|(root, _)| *root == query) else {
-                    return ProjectAdmission::NotAProject;
+                    return ProjectAdmission::NotAProject { gone: None };
                 };
                 let root = root.to_string_lossy().into_owned();
                 ProjectAdmission::Resolved {

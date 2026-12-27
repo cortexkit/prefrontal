@@ -938,6 +938,40 @@ async fn a_lost_send_goes_back_to_the_inbox_when_the_head_lives_in_another_sessi
     assert_eq!(f.item(&item).state, ItemState::Pending);
 }
 
+#[tokio::test]
+async fn folder_approval_refusal_on_a_repeat_returns_the_item_to_the_inbox() {
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, _) = compose(&f, runner.clone());
+    let item = f.notice("lost-before-folder-disapproval");
+    let attempt = f.freeze_unreturned(&[item.clone()]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
+    runner.statuses.lock().unwrap().push_back(no_record());
+    runner.sends_answer.lock().unwrap().push_back(Err(ErrorBody::new(
+        prefrontal_core_store::inbox::FOLDER_NOT_APPROVED,
+        "The folder /fixture isn't approved for Head's project any more, or another folder lies in its place.",
+    )));
+    adapter.recover_unreturned(START).await.unwrap();
+    assert_eq!(runner.sends.lock().unwrap().len(), 1);
+    assert_eq!(f.item(&item).state, ItemState::Pending);
+    let notice = f
+        .store
+        .get_user_notice_by_key("system", "system", "head-delivery-refusals:head")
+        .unwrap()
+        .expect("a repeat refusal reports the folder hold immediately");
+    assert!(notice
+        .title
+        .ends_with(" waits until you approve its folder"));
+    assert!(notice.resolved_at.is_none());
+    assert!(f
+        .store
+        .inbox_attempt(&attempt.attempt_id)
+        .unwrap()
+        .unwrap()
+        .send_returned_at_ms
+        .is_some());
+}
+
 /// Without a trust file nothing would ever release a hold, so a refused message
 /// gets the ordinary delay and notice.
 #[tokio::test]

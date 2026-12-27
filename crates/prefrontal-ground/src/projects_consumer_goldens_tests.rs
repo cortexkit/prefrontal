@@ -100,7 +100,7 @@ fn legacy_and_new_project_replies_share_golden_contract() {
         } else {
             let admission = ProjectAdmission::from(decode_resolve_envelope(value));
             if matches!(*name, "resolve-no-project.json" | "resolve-implicit.json") {
-                assert_eq!(admission, ProjectAdmission::NotAProject);
+                assert!(matches!(admission, ProjectAdmission::NotAProject { .. }));
             } else {
                 assert!(
                     matches!(admission, ProjectAdmission::Resolved { .. }),
@@ -444,6 +444,6 @@ fn unavailable_is_never_an_authoritative_miss() {
     }
     assert_eq!(
         ProjectAdmission::from(decode_resolve_envelope(golden("resolve-no-project.json"))),
-        ProjectAdmission::NotAProject
+        ProjectAdmission::NotAProject { gone: Some(true) }
     );
 }

@@ -274,7 +274,7 @@ pub mod tests {
                     .iter()
                     .find(|r| Path::new(query).starts_with(r["root"].as_str().unwrap()))
                 else {
-                    return ProjectAdmission::NotAProject;
+                    return ProjectAdmission::NotAProject { gone: None };
                 };
                 let ProjectAdmission::Resolved { mut scope, .. } =
                     decode_admission_fixture(reply.clone())

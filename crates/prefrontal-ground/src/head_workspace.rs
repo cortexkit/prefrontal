@@ -9,6 +9,24 @@ pub struct RootlessWorkspace {
     pub path: String,
 }
 
+fn workspace_components(agent_id: &str) -> Option<[&Path; 3]> {
+    let agent_id = Path::new(agent_id);
+    matches!((agent_id.components().next(), agent_id.file_name()),
+        (Some(Component::Normal(component)), Some(name)) if component == agent_id.as_os_str() && name == component)
+        .then_some([Path::new("agents"), agent_id, Path::new("workspace")])
+}
+
+/// Recognize a bound private workspace without creating it or using a replica
+/// that may now list a project folder for the same Fonso.
+pub fn is_private_workspace(store: &AlfonsoCoreStore, agent_id: &str, path: &Path) -> bool {
+    workspace_components(agent_id)
+        .zip(store.module_data_dir().ok().flatten())
+        .is_some_and(|(components, mut workspace)| {
+            workspace.extend(components);
+            workspace == path
+        })
+}
+
 /// A Fonso in a rootless project works in module-owned state, not in an Entorhinal checkout.
 /// Local roots missing from the replica do not make a project rootless.
 pub fn for_rootless_fonso(
@@ -26,15 +44,12 @@ pub fn for_rootless_fonso(
     {
         return Ok(None);
     }
-    let agent_id = Path::new(&agent.agent_id);
-    if !matches!((agent_id.components().next(), agent_id.file_name()),
-        (Some(Component::Normal(component)), Some(name)) if component == agent_id.as_os_str() && name == component)
-    {
+    let Some(components) = workspace_components(&agent.agent_id) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid agent ID for private workspace",
         ));
-    }
+    };
     let mut path = store
         .module_data_dir()
         .map_err(io::Error::other)?
@@ -45,7 +60,7 @@ pub fn for_rootless_fonso(
             )
         })?;
     // Check each module-owned component; do not follow a symlink out of agents/.
-    for component in [Path::new("agents"), agent_id, Path::new("workspace")] {
+    for component in components {
         path.push(component);
         crate::private_state::create_private_dir(&path)?;
     }

@@ -1,5 +1,4 @@
-//! What waits here for an account or a sign-in is looked at again as soon as routing says that
-//! the providers and accounts it can use have changed.
+//! Changes outside the inbox can make a refused delivery worth trying again.
 
 use rusqlite::{Transaction, TransactionBehavior};
 
@@ -8,6 +7,7 @@ use crate::{background_pass::PassOwner, AlfonsoCoreStore, CoreStoreError};
 /// The runner's codes for a message it refused because nobody is signed in at the model's
 /// provider, or because that sign-in has ended.
 const SIGN_IN_REFUSALS: [&str; 3] = ["provider_not_signed_in", "auth_required", "needs_reauth"];
+pub const FOLDER_NOT_APPROVED: &str = "folder_not_approved";
 
 pub fn sign_in_refusal(code: &str) -> bool {
     SIGN_IN_REFUSALS.contains(&code)
@@ -16,7 +16,6 @@ pub fn sign_in_refusal(code: &str) -> bool {
 impl AlfonsoCoreStore {
     /// `at` is when routing's notice arrived.
     pub fn inbox_supply_changed(&self, at: i64) -> Result<(), CoreStoreError> {
-        let codes = SIGN_IN_REFUSALS.map(|code| format!("'{code}'")).join(",");
         self.with_inbox_writer("supply_changed", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
             tx.execute(
@@ -35,30 +34,47 @@ impl AlfonsoCoreStore {
                  WHERE account_retry_at_ms>?1",
                 [at],
             )?;
-            // Only these holds end with a sign-in. For any other refusal, the notice says nothing.
-            let refused = format!(
-                "SELECT i.item_id,i.target_id FROM inbox_item i JOIN inbox_target_refusal r
-                    USING(item_id)
-                 WHERE i.target_kind='head' AND i.state='pending' AND r.code IN ({codes})"
-            );
-            tx.execute(
-                &format!(
-                    "UPDATE runner_head_delivery_refusals SET retry_at_ms=?1
-                     WHERE retry_at_ms>?1
-                       AND agent_id IN (SELECT target_id FROM ({refused}))"
-                ),
-                [at],
-            )?;
-            tx.execute(
-                &format!(
-                    "UPDATE inbox_claim_block SET retry_at_ms=?1
-                     WHERE kind='backoff' AND retry_at_ms>?1
-                       AND item_id IN (SELECT item_id FROM ({refused}))"
-                ),
-                [at],
-            )?;
+            pull_forward_refusals(&tx, at, &SIGN_IN_REFUSALS)?;
             tx.commit()
         })?;
         self.background_pass_changed(PassOwner::Inbox)
     }
+
+    /// The project replica changed. Only a fresh resolve can lift the hold;
+    /// bring the retry forward without otherwise clearing any refusal state.
+    pub fn inbox_project_placement_changed(&self, at: i64) -> Result<(), CoreStoreError> {
+        let changed = self.with_inbox_writer("project_placement_changed", |c| {
+            let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+            let changed = pull_forward_refusals(&tx, at, &[FOLDER_NOT_APPROVED])?;
+            tx.commit()?;
+            Ok(changed)
+        })?;
+        if changed {
+            self.background_pass_changed(PassOwner::Inbox)?;
+        }
+        Ok(())
+    }
+}
+
+fn pull_forward_refusals(tx: &Transaction<'_>, at: i64, codes: &[&str]) -> rusqlite::Result<bool> {
+    let codes = serde_json::json!(codes).to_string();
+    let refused = "SELECT i.item_id,i.target_id FROM inbox_item i JOIN inbox_target_refusal r
+                    USING(item_id)
+                 WHERE i.target_kind='head' AND i.state='pending'
+                   AND r.code IN (SELECT value FROM json_each(?2))";
+    let agents = tx.execute(
+        &format!(
+            "UPDATE runner_head_delivery_refusals SET retry_at_ms=?1
+             WHERE retry_at_ms>?1 AND agent_id IN (SELECT target_id FROM ({refused}))"
+        ),
+        rusqlite::params![at, &codes],
+    )?;
+    let items = tx.execute(
+        &format!(
+            "UPDATE inbox_claim_block SET retry_at_ms=?1
+             WHERE kind='backoff' AND retry_at_ms>?1 AND item_id IN (SELECT item_id FROM ({refused}))"
+        ),
+        rusqlite::params![at, &codes],
+    )?;
+    Ok(agents + items != 0)
 }

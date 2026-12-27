@@ -1169,7 +1169,7 @@ impl CampaignService {
                 via,
                 ..
             } if via != ProjectResolveVia::Implicit => workspace_root,
-            ProjectAdmission::NotAProject => {
+            ProjectAdmission::NotAProject { .. } => {
                 return Err("path is not in an Entorhinal-registered project".to_string())
             }
             _ => return Err("project identity unavailable".to_string()),

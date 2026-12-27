@@ -50,7 +50,7 @@ async fn identity_real_handler_replies_reach_every_core_read_path() {
         );
         let admission = consumer.resolve_admission("/query", None).await;
         if implicit {
-            assert_eq!(admission, ProjectAdmission::NotAProject);
+            assert!(matches!(admission, ProjectAdmission::NotAProject { .. }));
         } else {
             assert!(
                 matches!(admission, ProjectAdmission::Resolved { project_id, .. } if project_id == id)
@@ -102,7 +102,7 @@ async fn identity_unknown_via_reaches_core_without_decode_failure() {
     );
     assert_eq!(
         consumer.resolve_admission("/query", None).await,
-        ProjectAdmission::NotAProject
+        ProjectAdmission::NotAProject { gone: None }
     );
     let metadata = consumer
         .resolve("/query")
@@ -268,7 +268,7 @@ fn identity_presence_preserves_core_meaning() {
     assert_eq!(nulls.root_records, Some(vec![]));
     assert_eq!(
         ProjectAdmission::from(decode_resolve_envelope(present.clone())),
-        ProjectAdmission::NotAProject
+        ProjectAdmission::NotAProject { gone: Some(false) }
     );
     present["result"]["matchedRoot"] = json!("/matched");
     present["result"]["sourceRoot"] = json!("/source");
