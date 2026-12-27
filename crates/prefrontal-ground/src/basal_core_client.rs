@@ -898,6 +898,26 @@ mod tests {
 
     #[cfg(test)]
     #[tokio::test]
+    async fn a_restore_that_the_person_has_not_looked_at_refuses_nothing_for_good() {
+        let (basal, client) = fixture();
+        let mut pending = ErrorBody::new(RESTORE_PENDING, "Look at the restored automations.");
+        pending.detail = Some(json!({"retryable": true}));
+        basal.control(Control::RefuseBody(pending.clone()));
+        assert!(matches!(
+            client.instance_live().await,
+            Err(BasalCoreError::RouteLost(_))
+        ));
+        register(&client, 4).await;
+        basal.control(Control::RefuseBody(pending));
+        assert!(matches!(
+            client.instance_ensure(&ensure(4, 1)).await,
+            Err(BasalCoreError::RouteLost(_))
+        ));
+        client.instance_ensure(&ensure(4, 1)).await.unwrap();
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
     async fn registration_refusal_logs_preserve_body_and_only_repeat_after_change_or_recovery() {
         let basal = Arc::new(Basal::default());
         basal.agent(AGENT);
@@ -1992,6 +2012,9 @@ pub struct InstanceEndReply {
     pub ended: bool,
 }
 
+/// Refusal of every Automations operation until the person has looked at a restore's result.
+const RESTORE_PENDING: &str = "restore_pending";
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum BasalCoreError {
     /// Preserve basal's refusal detail (notably generation_stale's `current`).
@@ -2543,6 +2566,15 @@ impl BasalCoreClient {
                             ))
                         }
                     }
+                }
+                // Automations runs, but after a restore it serves nothing until the person has
+                // looked at what came back. That says nothing about this request, so it's kept
+                // and sent again like one that Automations couldn't take yet.
+                Err(FlowCallFailure::Refused(error)) if error.code == RESTORE_PENDING => {
+                    return Err(BasalCoreError::RouteLost(format!(
+                        "{}: {}",
+                        error.code, error.message
+                    )));
                 }
                 // The reconciler treats a replay's generation_stale as superseded
                 // using Basal's `current`; do not turn it into a success reply.
