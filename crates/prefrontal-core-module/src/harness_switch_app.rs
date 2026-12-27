@@ -551,13 +551,8 @@ async fn sealed_checks(
     }
     let from = known(reads.runner_describe(source)).await?;
     let to = known(reads.destination_describe(harness)).await?;
-    let lists = |describe: &Value, list: &str, name: &str| {
-        harness_move_declaration(describe)
-            .and_then(|member| member.get(list)?.as_array())
-            .is_some_and(|names| names.iter().any(|entry| entry.as_str() == Some(name)))
-    };
-    let packaged =
-        lists(&from, "exports", &source.harness) && lists(&to, "imports", harness.name());
+    let packaged = move_names(&from, "exports").any(|name| name == source.harness)
+        && move_names(&to, "imports").any(|name| name == harness.name());
     // A module can name a pair of its own harnesses before it packs chats for others.
     let within = || {
         source.runner_module == harness.runner_module()
@@ -598,13 +593,61 @@ fn harness_move_declaration(describe: &Value) -> Option<&Value> {
         .filter(|member| member.get("format").and_then(Value::as_str) == Some(HARNESS_MOVE_FORMAT))
 }
 
-fn within_matches(within: &Value, from: &str, to: Harness) -> bool {
-    within.as_array().is_some_and(|pairs| {
-        pairs.iter().any(|pair| {
-            pair.get("from").and_then(Value::as_str) == Some(from)
-                && pair.get("to").and_then(Value::as_str) == Some(to.name())
+fn move_names<'a>(describe: &'a Value, list: &str) -> impl Iterator<Item = &'a str> {
+    harness_move_declaration(describe)
+        .and_then(|member| member.get(list)?.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+}
+
+fn within_targets<'a>(pairs: &'a Value, from: &'a str) -> impl Iterator<Item = &'a str> {
+    pairs
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(move |pair| {
+            if pair.get("from")?.as_str()? != from {
+                return None;
+            }
+            pair.get("to")?.as_str()
         })
-    })
+}
+
+fn within_matches(within: &Value, from: &str, to: Harness) -> bool {
+    within_targets(within, from).any(|target| target == to.name())
+}
+
+/// Whether the runner declares a switch away from `from`, without checking a
+/// particular chat or its model. A move between runners needs the source to
+/// export the chat in a package and the destination to import it. A missing
+/// answer matters only if it could change the result.
+pub(super) fn can_leave_declared<'a>(
+    from: &str,
+    source: Option<&Value>,
+    other_runners: impl IntoIterator<Item = Option<&'a Value>>,
+) -> Option<bool> {
+    let source = source?;
+    if harness_move_declaration(source)
+        .and_then(|member| member.get("within"))
+        .is_some_and(|pairs| within_targets(pairs, from).any(|target| target != from))
+    {
+        return Some(true);
+    }
+    if !move_names(source, "exports").any(|name| name == from) {
+        return Some(false);
+    }
+    let mut missing = false;
+    for destination in other_runners {
+        if let Some(destination) = destination {
+            if move_names(destination, "imports").any(|to| to != from) {
+                return Some(true);
+            }
+        } else {
+            missing = true;
+        }
+    }
+    (!missing).then_some(false)
 }
 
 /// A declared pair includes `harness.host_start` for the chat that the switch

@@ -62,6 +62,17 @@ pub(super) static SESSION_PERSONAS: Row = Row {
     ..query("session.personas")
 };
 
+pub(super) static CHAT_HOSTS: Row = Row {
+    shown: Some(Shown::new(
+        "List the programs that a chat can run on",
+        Group::QuickSessions,
+        8,
+    )),
+    paired: Paired::AppAndPhone(113),
+    terminal: Terminal::Served,
+    ..query(crate::app_operation::chat_hosts::METHOD)
+};
+
 pub(super) static SESSION_SET_PERSONAS: Row = Row {
     shown: Some(Shown::new(
         "Choose quick-session personas",

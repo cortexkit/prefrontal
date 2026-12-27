@@ -12,6 +12,8 @@ pub(super) mod agent_configuration_app;
 mod agent_person_wrote;
 #[path = "agent_sleep.rs"]
 mod agent_sleep;
+#[path = "chat_hosts.rs"]
+pub(crate) mod chat_hosts;
 #[path = "chat_switches.rs"]
 pub(crate) mod chat_switches;
 #[path = "project_removal/mod.rs"]
@@ -34,6 +36,7 @@ pub(super) enum AppOperation {
     QuickSession,
     QuickSessionFolder,
     AgentPersonWrote,
+    ChatHosts,
     ChatSwitches,
     Sleep,
     WorkerControl,
@@ -59,6 +62,7 @@ impl AppOperation {
             .or_else(|| {
                 (method == quick_session_folder::METHOD).then_some(Self::QuickSessionFolder)
             })
+            .or_else(|| (method == chat_hosts::METHOD).then_some(Self::ChatHosts))
             .or_else(|| (method == chat_switches::METHOD).then_some(Self::ChatSwitches))
             .or_else(|| (method == agent_sleep::METHOD).then_some(Self::Sleep))
             .or_else(|| (method == agent_person_wrote::METHOD).then_some(Self::AgentPersonWrote))
@@ -98,6 +102,14 @@ impl AppOperation {
             }
             Self::QuickSessionFolder => {
                 quick_session_folder::serve(&state, route.as_ref(), envelope.params).await
+            }
+            Self::ChatHosts => {
+                Box::pin(chat_hosts::serve(
+                    &state.manager,
+                    route.as_ref(),
+                    envelope.params,
+                ))
+                .await
             }
             Self::ChatSwitches => {
                 chat_switches::serve(&state, route.as_ref(), envelope.params).await

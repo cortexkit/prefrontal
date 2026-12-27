@@ -1,0 +1,38 @@
+{
+  "hosts": [
+    {
+      "harness": "broca",
+      "hire": true,
+      "quick_session": true,
+      "runner": "broca",
+      "state": "not_answering",
+      "title": "Model Runner"
+    },
+    {
+      "can_leave": true,
+      "harness": "opencode2",
+      "hire": true,
+      "quick_session": true,
+      "runner": "thalamus-harness",
+      "state": "switched_off",
+      "title": "OpenCode 2"
+    },
+    {
+      "can_leave": true,
+      "harness": "claude-code",
+      "hire": true,
+      "quick_session": true,
+      "runner": "thalamus-harness",
+      "state": "ready",
+      "title": "Claude Code"
+    },
+    {
+      "harness": "pi",
+      "hire": false,
+      "quick_session": true,
+      "runner": "thalamus-harness",
+      "state": "not_installed",
+      "title": "Pi"
+    }
+  ]
+}

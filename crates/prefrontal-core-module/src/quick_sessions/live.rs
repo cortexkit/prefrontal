@@ -146,8 +146,11 @@ impl PreflightPort for CatalogPort<'_> {
     }
 }
 
-fn host(request: &Host) -> Result<(&str, &str), ErrorBody> {
-    match (request.runner.as_str(), request.harness.as_str()) {
+pub(in super::super) fn host<'a>(
+    runner: &'a str,
+    harness: &'a str,
+) -> Result<(&'a str, &'a str), ErrorBody> {
+    match (runner, harness) {
         value @ (("broca", "broca") | ("thalamus-harness", "opencode2" | "claude-code" | "pi")) => {
             Ok(value)
         }
@@ -343,7 +346,7 @@ impl SessionPort for QuickRuntime<'_> {
             (None, Some(folder)) => Some(picked_folder::resolve(folder).await?),
             (None, None) => None,
         };
-        let (runner, harness) = host(&request.host)?;
+        let (runner, harness) = host(&request.host.runner, &request.host.harness)?;
         if !request.model.is_valid() {
             return Err(refusal("model_unavailable"));
         }

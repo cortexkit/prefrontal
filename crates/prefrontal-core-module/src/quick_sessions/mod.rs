@@ -53,6 +53,8 @@ pub(super) fn handles(method: &str) -> bool {
     )
 }
 
+pub(super) use live::host;
+
 pub(super) async fn serve(
     handler: &crate::CoreHandler,
     ctx: RequestCtx,

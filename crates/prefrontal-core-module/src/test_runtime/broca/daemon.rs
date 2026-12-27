@@ -41,6 +41,7 @@ pub struct FakeDaemonState {
     /// `discovery.list` replies wait until this reads true; `None` answers at once.
     describe_release: Option<watch::Receiver<bool>>,
     pub describe_requests: usize,
+    pub describe_params: Vec<Value>,
     /// Override the role.describe frame and body, including an older engine's error.
     pub describe_reply: Option<(FrameType, Value)>,
     /// Per-request role.describe replies for restart/admission tests; after these are
@@ -574,6 +575,7 @@ async fn serve_connection(
                     let (release, reply) = {
                         let mut state = egress.state.lock().unwrap();
                         state.describe_requests += 1;
+                        state.describe_params.push(body["params"].clone());
                         (
                             state.describe_release.clone(),
                             state

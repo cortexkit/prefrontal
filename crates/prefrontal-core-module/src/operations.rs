@@ -437,6 +437,7 @@ operations! {
     SessionWatch => session::SESSION_WATCH,
     SessionDelete => session::SESSION_DELETE,
     SessionPersonas => session::SESSION_PERSONAS,
+    ChatHosts => session::CHAT_HOSTS,
     SessionSetPersonas => session::SESSION_SET_PERSONAS,
     SessionSetModel => session::SESSION_SET_MODEL,
     QuickSessionFolder => other::QUICK_SESSION_FOLDER,
