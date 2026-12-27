@@ -8,9 +8,8 @@ use serde_json::json;
 const WARN_INTERVAL: Duration = Duration::from_secs(60);
 const UNREACHABLE_AFTER: Duration = Duration::from_secs(600);
 
-/// Why the switch stopped, for the person. The owner's own words are in the
-/// stop's detail, because they are often technical.
-pub(super) fn module_title(module: &str) -> &str {
+/// The name that people know a module by. A plugin that a person added keeps its id.
+pub fn module_title(module: &str) -> &str {
     match module {
         "broca" => "Model Runner",
         "thalamus-harness" => "Third-Party Harnesses",
@@ -21,6 +20,8 @@ pub(super) fn module_title(module: &str) -> &str {
     }
 }
 
+/// Why the switch stopped, for the person. The owner's own words are in the
+/// stop's detail, because they are often technical.
 fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String {
     let title = module_title(module);
     let happened = match code {

@@ -19,6 +19,7 @@ mod hold;
 mod notices;
 pub use notices::stopped_cause;
 mod owner;
+pub use owner::module_title;
 mod postpoint;
 mod sealed;
 mod wrap_up;

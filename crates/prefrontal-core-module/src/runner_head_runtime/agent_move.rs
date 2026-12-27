@@ -1,7 +1,9 @@
 use super::*;
 use crate::agent_move::incoming::{self, MoveAdoption};
 use crate::agent_move::MoveReceiver;
-use cortexkit_role_agent_data::errors::{ErrorBody as MoveError, RefusalCode};
+use cortexkit_role_agent_data::errors::{
+    ErrorBody as MoveError, ParticipantFailedDetail, RefusalCode,
+};
 use prefrontal_core_store::agent_move::{
     MoveCheckoutPlan, MoveContent, MoveHeader, MoveHome, MovePlanItem,
 };
@@ -499,6 +501,48 @@ impl MoveReceiver for ManagerRuntime {
     }
 }
 
+/// Why this computer can't take the Fonso: `module` isn't here to do its `part`.
+/// Only a module that is still starting is worth the wait (`busy` is repeated). For
+/// every other one the refusal is final, so the Fonso goes on at once where it was,
+/// instead of standing closed on both computers until somebody installs the module.
+/// Both computers show the sentence, so it can't say "here".
+fn module_absent(
+    agent: &str,
+    code: &str,
+    modules: &[Value],
+    module: &str,
+    part: &str,
+) -> MoveError {
+    let entry = modules.iter().find(|entry| entry["module_id"] == module);
+    let state = entry.map(|entry| entry["state"].as_str().unwrap_or("running"));
+    let name = prefrontal_base::harness_move::module_title(module);
+    let starting = matches!(state, Some("starting" | "restarting"))
+        || entry.is_some_and(|entry| entry["ready"] == false && state == Some("running"))
+        // An older service lists only what runs, so a module that is starting is
+        // missing there, too.
+        || !modules.iter().any(|entry| entry["state"].is_string());
+    if starting {
+        return incoming::busy(
+            agent,
+            code,
+            format!("{name} doesn't run yet on the computer that this Fonso goes to. {part} It goes on by itself once {name} runs there."),
+        );
+    }
+    let turned_off = state == Some("disabled")
+        || state != Some("running")
+            && entry.is_some_and(|entry| entry["configured_enabled"] == false);
+    let (problem, remedy) = match state {
+        None => ("isn't installed", "Install it"),
+        Some(_) if turned_off => ("is switched off", "Switch it on"),
+        Some("running") => ("is too old", "Update it"),
+        Some(_) => ("doesn't run", "Start it"),
+    };
+    MoveError::with_participant_failed_detail(
+        ParticipantFailedDetail::new(format!("{code}:{module}")),
+        format!("{name} {problem} on the computer that this Fonso should go to. {part} {remedy} there, then try again. The Fonso stays as it was."),
+    )
+}
+
 pub fn check_move_providers(
     header: &MoveHeader,
     modules: &[Value],
@@ -509,13 +553,12 @@ pub fn check_move_providers(
             .find(|module| module["module_id"].as_str() == Some(name))
     };
     if listed(&header.runner_module).is_none() {
-        return Err(incoming::busy(
+        return Err(module_absent(
             &header.agent_id,
             "move_runner_missing",
-            format!(
-                "Runner {} is not on this computer yet.",
-                header.runner_module
-            ),
+            modules,
+            &header.runner_module,
+            "This Fonso's chat runs on it.",
         ));
     }
     let mut missing = std::collections::BTreeSet::new();
@@ -549,20 +592,29 @@ pub fn check_move_providers(
                         missing.insert(name.clone());
                         continue;
                     }
-                    return Err(incoming::busy(
+                    return Err(module_absent(
                         &header.agent_id,
                         "move_provider_missing",
-                        format!("{name} isn't on this computer, and this Fonso's persona requires it for {}.", capabilities.join(", ")),
+                        modules,
+                        name,
+                        &format!(
+                            "This Fonso's persona requires it for {}.",
+                            capabilities.join(", ")
+                        ),
                     ));
                 }
             }
-            return Err(incoming::busy(
+            return Err(module_absent(
                 &header.agent_id,
                 "move_provider_missing",
-                format!(
-                    "Plan provider {name} does not advertise {:?} on this computer yet.",
-                    provider.item
-                ),
+                modules,
+                name,
+                match provider.item {
+                    MovePlanItem::Tool => "This Fonso uses its tools.",
+                    MovePlanItem::SystemText => "It writes a part of this Fonso's instructions.",
+                    MovePlanItem::StepTransform => "This Fonso's messages go through it.",
+                    MovePlanItem::Compaction => "It keeps this Fonso's history.",
+                },
             ));
         }
     }

@@ -173,10 +173,16 @@ async fn missing_mandatory_tool_provider_refuses_import_with_capability_detail()
 #[tokio::test]
 async fn import_still_refuses_missing_non_tool_and_unknown_legacy_tool_providers() {
     for (key, kind) in [
-        ("compaction_item", "Compaction"),
-        ("step_transform_items", "StepTransform"),
-        ("system_text_items", "SystemText"),
-        ("tool_items", "Tool"),
+        ("compaction_item", "It keeps this Fonso's history."),
+        (
+            "step_transform_items",
+            "This Fonso's messages go through it.",
+        ),
+        (
+            "system_text_items",
+            "It writes a part of this Fonso's instructions.",
+        ),
+        ("tool_items", "This Fonso uses its tools."),
     ] {
         let (a, b) = two_stores();
         let item = json!({"provider":MODULE});
@@ -193,6 +199,61 @@ async fn import_still_refuses_missing_non_tool_and_unknown_legacy_tool_providers
             .unwrap_err();
         assert!(assert_missing(&error, MODULE).contains(kind));
         assert!(waits(&b).is_empty());
+    }
+}
+
+/// The Fonso can't be used on either computer while a move stands. So only a module
+/// that is about to run keeps it standing; every other gap ends the move with the reason.
+#[tokio::test]
+async fn a_move_waits_only_for_a_module_that_is_starting() {
+    let transform = json!({"step_transform_items":[{"provider":MODULE}]});
+    let runner = json!({"module_id":"runner","ready":true,"state":"running"});
+    for (entry, says) in [
+        (json!(null), Some("isn't installed")),
+        (json!({"state":"disabled"}), Some("is switched off")),
+        (
+            json!({"state":"stopped","configured_enabled":false}),
+            Some("is switched off"),
+        ),
+        (
+            json!({"state":"failed","configured_enabled":true}),
+            Some("doesn't run"),
+        ),
+        (json!({"state":"running","ready":true}), Some("is too old")),
+        (json!({"state":"running","ready":false}), None),
+        (json!({"state":"starting"}), None),
+        (json!({"state":"restarting"}), None),
+    ] {
+        let (a, b) = two_stores();
+        source_plan(&a, None, transform.clone());
+        let (_, door) = export(&a, CUT).await;
+        let mut receiver = receiver(&b);
+        let mut catalog = vec![runner.clone()];
+        if let Some(entry) = entry.as_object() {
+            let mut entry = entry.clone();
+            entry.insert("module_id".into(), json!(MODULE));
+            catalog.push(json!(entry));
+        }
+        receiver.catalog = Some(catalog);
+        let error = receive(&b, &door, &receiver, "agent_data.import", CUT)
+            .await
+            .unwrap_err();
+        match says {
+            Some(says) => {
+                assert_eq!(error.code, RefusalCode::ParticipantFailed, "{entry}");
+                assert!(
+                    error.message.contains(&format!("{MODULE} {says}")),
+                    "{}",
+                    error.message
+                );
+                let reason = error.participant_failed_detail().unwrap().unwrap().reason;
+                assert_eq!(reason, Some(format!("move_provider_missing:{MODULE}")));
+            }
+            None => {
+                assert_missing(&error, MODULE);
+            }
+        }
+        assert!(b.store.agent_move_incoming(CUT).unwrap().is_none());
     }
 }
 

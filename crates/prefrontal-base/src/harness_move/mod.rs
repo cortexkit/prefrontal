@@ -1,7 +1,7 @@
 //! Durable, app-owned harness moves.
 
 mod driver;
-pub use driver::stopped_cause;
+pub use driver::{module_title, stopped_cause};
 pub mod ports;
 mod registry;
 pub mod sealed;
