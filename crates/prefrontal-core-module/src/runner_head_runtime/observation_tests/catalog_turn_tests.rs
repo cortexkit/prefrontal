@@ -551,7 +551,10 @@ async fn a_codeless_head_must_read_the_run_before_counting_a_failure() {
         json!({"state":"error","error":{"class":"permanent","message":"codeless fixture"}}),
     );
     head(&sub, &port, "failure-three", "error", None).await;
-    assert!(notice().unwrap().body.unwrap().contains("3 turns in a row"));
+    assert!(notice()
+        .unwrap()
+        .title
+        .ends_with("its last 3 turns ended with an error."));
 }
 
 #[test]

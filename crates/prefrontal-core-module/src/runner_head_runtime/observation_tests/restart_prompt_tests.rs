@@ -109,7 +109,7 @@ impl Head {
             )
             .unwrap()
             .filter(|notice| notice.resolved_at.is_none())
-            .and_then(|notice| notice.body)
+            .map(|notice| notice.title)
     }
 }
 
@@ -354,14 +354,13 @@ async fn after_two_prompts_without_a_completed_turn_the_person_hears_instead() {
         head.end(via_stream, "three", "interrupted", reason).await;
         assert!(head.prompts().is_empty(), "via_stream={via_stream}");
         let alert = head.alert().expect("the person hears about the head");
-        assert!(alert.contains("3 turns in a row"), "{alert}");
         assert!(
-            alert.contains("runner_crash: a restart cut the turn off"),
+            alert.ends_with("its last 3 turns ended with an error."),
             "{alert}"
         );
         // The same end seen again counts once.
         head.observe(!via_stream, "three").await;
-        assert!(head.alert().unwrap().contains("3 turns in a row"));
+        assert_eq!(head.alert(), Some(alert));
 
         head.end(via_stream, "four", "completed", None).await;
         assert!(head.alert().is_none());

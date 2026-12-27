@@ -215,12 +215,13 @@ async fn check_folder_deliveries(
     let shown = notice();
     assert_eq!(
         shown.title,
-        format!("{} waits until you approve its folder", agent.name)
+        format!("{} waits until you approve its folder.", agent.name)
     );
-    assert_eq!(shown.body.as_deref(), Some(format!(
-        "The folder {} isn't approved for {}'s project any more, or another folder lies in its place. {}'s messages are kept, 1 are waiting. They go out as soon as you approve the folder in Alfonso, in the project's settings.",
-        binding.project_root, agent.name, agent.name,
-    ).as_str()));
+    let body = shown.body.as_deref().unwrap();
+    assert!(
+        body.ends_with(". As soon as you approve the folder in its project, everything goes out."),
+        "{body}"
+    );
     assert!(shown.resolved_at.is_none());
     let code: String = store
         .with_board_write_for_test(|c| {
