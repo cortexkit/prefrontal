@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use prefrontal_base::catalog_generation::{CatalogPin, PackageKind};
+use prefrontal_base::catalog_generation::PackageKind;
 use prefrontal_base::catalog_install::InstalledPackages;
 use prefrontal_base::persona::manifest::PersonaSkill;
 use prefrontal_base::skill_inventory::{self, PackagePin, ReasonCode};
