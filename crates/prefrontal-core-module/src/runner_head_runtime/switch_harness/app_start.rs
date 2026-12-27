@@ -83,6 +83,7 @@ impl Start for ManagerRuntime {
             .await
             .map_err(not_sent)?;
         self.hold_staged_chat(pinned, &port).await;
+        self.admit_fonso_send(&pinned.agent_id).map_err(not_sent)?;
         send_first(&port, pinned, request).await
     }
 

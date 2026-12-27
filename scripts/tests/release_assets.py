@@ -677,7 +677,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
         for name in ("87_seed.sql", "102_live.sql", "200_unreferenced.sql"):
             self.write_fixture(crate / "migrations" / name, "-- Fixture migration\n")
         self.write_fixture(crate / "src/payload_archive.rs",
-                           'archive.pragma_update(None, "user_version", 5)?;\n')
+                           'pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 5;\n')
         self.write_fixture(crate / "src/agent_identity_replica.rs",
                            'c.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA user_version=9;")?;\n')
         self.write_fixture(assets.PAGE_SOURCE, "# Guide\n\nIt does one thing.\n")
@@ -696,6 +696,8 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assertEqual(published, {
             "binaries": {BINARY: {"reports": VERSION}}, "requires_core": "1.2.3",
             "stores": {"store.db": 102, "archive.db": 5, "agent-registry-zero-import.sqlite": 9},
+            "restore": {"how": "command", "after": ["entorhinal", "magic-context", "broca", "thalamus-harness"],
+                        "copies": True},
         })
         expected = {f"{BINARY}-{target}.zip{suffix}" for target in TARGETS for suffix in ("", ".sha256")}
         page = release / assets.PAGE
@@ -751,7 +753,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.make_inventory()
         self.metadata_sources()
         self.write_fixture("crates/prefrontal-core-store/src/payload_archive.rs",
-                           'archive.pragma_update(None, "user_version", 0)?;\n')
+                           'pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 0;\n')
         with self.assertRaisesRegex(ValueError, "archive.db: invalid store format 0"):
             self.assemble(self.root / "release")
 

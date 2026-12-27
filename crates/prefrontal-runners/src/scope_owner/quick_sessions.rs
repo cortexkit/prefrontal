@@ -1,9 +1,6 @@
 use super::*;
 use prefrontal_core_store::quick_sessions::{LiveScope, StoredSession};
 
-/// A quick chat keeps one scope from its start to its deletion, so its epoch never rises.
-pub(super) const SCOPE_EPOCH: u64 = 1;
-
 /// Publish a quick chat as a head scope that names no agent. The runner that
 /// hosts it reads the plan's providers and runs its tool calls under this
 /// scope, so it's a carrier, and the tools reach what they reach for a worker.
@@ -13,6 +10,7 @@ pub(super) const SCOPE_EPOCH: u64 = 1;
 pub fn quick_session_scope(row: &StoredSession) -> ScopeRecord {
     scope_record(LiveScope {
         scope: row.scope.clone(),
+        scope_epoch: row.scope_epoch,
         project_id: row.project_id.clone(),
         folder: row.folder.clone(),
         runner: row.runner.clone(),
@@ -20,7 +18,7 @@ pub fn quick_session_scope(row: &StoredSession) -> ScopeRecord {
 }
 
 fn scope_record(row: LiveScope) -> ScopeRecord {
-    ScopeRecord::new(&row.scope, SCOPE_EPOCH, ScopeKind::Head)
+    ScopeRecord::new(&row.scope, row.scope_epoch, ScopeKind::Head)
         .with_project_id(row.project_id)
         .with_workdir(Some(row.folder))
         .with_carriers(scope_carriers_with_runner(

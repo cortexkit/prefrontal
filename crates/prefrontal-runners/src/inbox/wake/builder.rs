@@ -31,69 +31,8 @@ fn peer_agent(store: &AlfonsoCoreStore, recipient: &str, message: &str) -> Optio
         .map(|sender| agent(store, &sender))
 }
 
-/// The chip label the apps show for a `notice` wake item. Every family core
-/// delivers today has its own label; a family added later shows the shared
-/// system label for its key prefix when one exists, and plain "Notice"
-/// otherwise, so a new producer never shows an empty or internal name.
 fn title(item: &InboxItem) -> String {
-    let label = match item.family.as_str() {
-        "ask_wake" | prefrontal_core_store::worker_escape::INBOX_FAMILY => "Question",
-        "parent_question_reminder" => "Question reminder",
-        "ask_auto_resolved" => "Question closed automatically",
-        "user_answer" => "Your answer",
-        prefrontal_core_store::ASK_KEPT_FOR_LATER_FAMILY => "Question kept for later",
-        "user_clarification" => "Your clarification",
-        "user_message" => "Your message",
-        "parent_answer_to_worker" => "Answer from the head",
-        "review" => "Review notes",
-        "worker_queue" => "Worker queued",
-        "worker_scope_stop" => "Worker stopped",
-        "delegated_worker_control" => "Worker paused or resumed",
-        "worker_notice" | "broca_worker_notice" | "worktree_include_copy_notice" => "Worker notice",
-        "worker_stall_notice" | "owned_execution_stall" => "Stuck work",
-        "worker_finalize_nudge" => "Reminder to finish",
-        "revival_notice" => "Worker resumed",
-        "launch_refusal_notice" => "Launch refused",
-        "follow_up_preflight_failure" => "Follow-up not sent",
-        "worktree_retention_notice" => "Checkout kept",
-        "consult_completion" => "Athena result",
-        "campaign_notice" | "spec_caller_notice" => "Spec campaign update",
-        "room_lifecycle" => "Room update",
-        "runner_head_refresh" => "Plan update",
-        "flow_digest" => "Flow digest",
-        "flow_owner_notice" => "Flow notice",
-        "flow_template_expiry" => "Flow ending soon",
-        "external_event" => "Outside event",
-        "schedule" => "Scheduled wake",
-        "wake_planner" => "Wake plan",
-        "undelivered_notice_followup" => "Undelivered notice",
-        "board_correction_nudge" => "Board reminder",
-        "reasoning_stop_nudge" => "Reminder to continue",
-        "module_notice" => "Module notice",
-        prefrontal_core_store::inbox::chat::FAMILY => "Chat message",
-        voice_call::FAMILY => voice_call::LABEL,
-        prefrontal_core_store::spend_limit_notices::INBOX_FAMILY => "Spend limit",
-        prefrontal_core_store::unshipped_work_notices::INBOX_FAMILY => "Unreleased work",
-        prefrontal_core_store::store_set_back::INBOX_FAMILY => "A result may be missing",
-        _ => {
-            let prefix = item.source["key"]
-                .as_str()
-                .unwrap_or(&item.family)
-                .split(':')
-                .next()
-                .unwrap_or(&item.family);
-            return prefrontal_core_store::user_notice::system_notice_prefix_label(prefix)
-                .map(|label| {
-                    let mut chars = label.chars();
-                    chars
-                        .next()
-                        .map(|first| first.to_uppercase().chain(chars).collect())
-                        .unwrap_or_default()
-                })
-                .unwrap_or_else(|| "Notice".to_owned());
-        }
-    };
-    label.to_owned()
+    prefrontal_core_store::inbox::notice_title(&item.family, &item.source)
 }
 
 fn make(item: &InboxItem, kind: &str, refs: Value, excerpt: String) -> WakeItem {

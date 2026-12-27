@@ -50,3 +50,45 @@ fn a_message_that_waits_can_be_read_and_answered_on_the_next_computer() {
         assert!(computer.list(kept).is_empty());
     }
 }
+
+#[test]
+fn restored_peer_receipt_does_not_restart_when_the_notice_moves() {
+    use crate::inbox::{InboxContext, InboxTarget};
+    use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
+
+    let a = first_computer();
+    a.sql("INSERT INTO peer_messages(id,from_name,to_name,body,created_at,recipient_agent_id,last_error)
+           VALUES('pm_restored','Other','Head','Old message',20,'head','computer_replaced');
+           INSERT INTO agent_delivery(agent_id,delivery_id,canonical_request_hash,canonical_body_bytes,urgency,state,
+              accepted_disposition,committed_order,queued_at_ms,expires_at_ms)
+           VALUES('head','pm_restored',lower(hex(zeroblob(32))),x'7b7d','normal','accepted_queued','queued',1,20,30);");
+    let family = crate::restored::INBOX_FAMILY;
+    a.store
+        .with_conn(|c| {
+            crate::inbox::item::insert_tx(
+                c,
+                &InboxContext::core(family, Attention::Wake),
+                &InboxTarget::Head("head".into()),
+                &Notice::new(
+                    "computer-restored:example",
+                    Content::text("Backup history"),
+                    Attention::Wake,
+                ),
+                &[],
+                25,
+            )
+        })
+        .unwrap()
+        .unwrap();
+
+    let b = computer("b");
+    b.receive(&a.export(FIRST_CUT), "/b");
+    assert_eq!(b.list("SELECT family FROM inbox_item"), [family]);
+    assert!(b
+        .list("SELECT delivery_id FROM agent_delivery WHERE delivery_id='pm_restored'")
+        .is_empty());
+    assert_eq!(
+        a.list("SELECT delivery_id FROM agent_delivery WHERE delivery_id='pm_restored'"),
+        ["pm_restored"]
+    );
+}

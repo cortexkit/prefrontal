@@ -1,4 +1,4 @@
-use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, Value, ValueType};
+use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, ValueType};
 
 pub const AUTOMATION_CONFLICT: StaticCauseDefinition = StaticCauseDefinition::new(
     "automation_conflict",
@@ -111,13 +111,6 @@ define_cause!(STARTS_FAILED, starts_failed, "defect", "Several starts in a row f
 define_cause!(TASK_FOLDER_UNSAVED, task_folder_unsaved, "disk", "The folder of a finished worker couldn't be saved several times in a row. It stays where it is.");
 define_cause!(UPDATES_WAITING, updates_waiting, "wait", "Updates to other parts and computers have been waiting for five minutes or more. They go out by themselves.");
 
-pub const WAKE_FONSOS: StaticCauseDefinition = StaticCauseDefinition::new(
-    "wake_fonsos", "other", "All Fonsos sleep after a restore, so that none goes on with old work by itself. The person wakes them.",
-).with_values(&[StaticValueSpec::new("count", ValueType::Count)]);
-
-pub fn wake_fonsos(count: u64) -> Cause {
-    super::make(WAKE_FONSOS).with_value("count", Value::count(count))
-}
 define_cause!(
     WAKEUPS_STUCK,
     wakeups_stuck,

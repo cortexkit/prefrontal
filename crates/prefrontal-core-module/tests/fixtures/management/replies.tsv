@@ -1010,6 +1010,13 @@ push.sender_keys	normal+breaker+refused-settings:phone	["sender_keys_unavailable
 quick_session.folder	normal+breaker+refused-settings:desktop,head,direct,unclassified,no-context	["occipital_required","Only Chat Views on this computer can read a quick session's folder."]
 quick_session.folder	normal+breaker+refused-settings:computer	["operator_carrier_required","A paired computer can't act as the person's app; only their phone or desktop app may call this operation."]
 quick_session.folder	normal+breaker+refused-settings:phone,worker,catalog-consumer,amygdala,astrocyte,basal,broca,callosum,cingulate,entorhinal,occipital,prefrontal,subc-mcp,thalamus-harness,wernicke	["session_store_unavailable","This quick-session request couldn't be finished. Try again."]
+restore.here	normal+breaker+refused-settings:no-context	["carrier_op_not_permitted","carrier None may not call \"restore.here\" without a scope"]
+restore.here	normal+breaker+refused-settings:head	["carrier_op_not_permitted","carrier Some(Direct) may not call \"restore.here\" under this scope"]
+restore.here	normal+breaker+refused-settings:worker	["carrier_op_not_permitted","carrier Some(Reserved { module_id: \"broca\" }) may not call \"restore.here\" under this scope"]
+restore.here	normal+breaker+refused-settings:catalog-consumer	["catalog_unavailable","catalog consumer is unavailable"]
+restore.here	normal+breaker+refused-settings:phone,unclassified,amygdala,astrocyte,basal,broca,callosum,cingulate,entorhinal,occipital,prefrontal,subc-mcp,thalamus-harness,wernicke	["direct_required","Only a local program without a scope can make this request."]
+restore.here	normal+breaker+refused-settings:computer	["operator_carrier_required","A paired computer can't act as the person's app; only their phone or desktop app may call this operation."]
+restore.here	normal+breaker+refused-settings:desktop,direct	served
 review.create	breaker:desktop,phone,head,worker,direct,unclassified,no-context,catalog-consumer,amygdala,astrocyte,basal,broca,callosum,cingulate,entorhinal,occipital,prefrontal,subc-mcp,thalamus-harness,wernicke	["breaker_active","prefrontal only reads now, because the check of its store found damage, so it refuses every change. Neither a restart nor a newer version ends this. Run `ck doctor`: it says what is damaged, and it clears the stop once the store is whole again. The error: fixture store damage. Found <age> ago."]
 review.create	normal+refused-settings:no-context	["carrier_op_not_permitted","carrier None may not call \"review.create\" without a scope"]
 review.create	normal+refused-settings:head	["carrier_op_not_permitted","carrier Some(Direct) may not call \"review.create\" under this scope"]

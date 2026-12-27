@@ -52,7 +52,15 @@ impl StoreClock {
         now: i64,
     ) -> Result<Self, String> {
         let file = folder.join(FILE_NAME);
-        let stored = store.store_time().map_err(|error| error.to_string())?;
+        let restore_pending = store
+            .restored_marker()
+            .map_err(|error| error.to_string())?
+            .is_some_and(|marker| !marker.is_finished());
+        let stored = if restore_pending {
+            None
+        } else {
+            store.store_time().map_err(|error| error.to_string())?
+        };
         let went_back = stored.and_then(|stored| {
             let read = |file: &Path| {
                 read_file(file).unwrap_or_else(|error| {

@@ -82,7 +82,7 @@ fn real_directory(metadata: &fs::Metadata) -> bool {
     metadata.is_dir() && !metadata.file_type().is_symlink()
 }
 
-fn folder_error(id: &str, error: io::Error) -> ErrorBody {
+pub(super) fn folder_error(id: &str, error: io::Error) -> ErrorBody {
     tracing::warn!(session_id = %id, %error, "quick session workspace operation failed");
     refusal("session_store_unavailable")
 }
@@ -99,8 +99,8 @@ pub(super) fn create(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<()
         return Ok(());
     }
     let root = root(store).map_err(|error| folder_error(&row.id, error))?;
-    let workspace =
-        Workspace::for_session(&root, &row.id).map_err(|error| folder_error(&row.id, error))?;
+    let workspace = Workspace::for_session(&root, &workspace_id(&row.id, row.scope_epoch))
+        .map_err(|error| folder_error(&row.id, error))?;
     if workspace.spelling != row.folder {
         return Err(folder_error(
             &row.id,
@@ -110,6 +110,32 @@ pub(super) fn create(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<()
     private_state::create_private_dir(&workspace.parent)
         .and_then(|()| private_state::create_private_dir(&workspace.path))
         .map_err(|error| folder_error(&row.id, error))
+}
+
+fn workspace_id(id: &str, epoch: u64) -> String {
+    if epoch == 1 {
+        id.to_owned()
+    } else {
+        format!("{id}-restored-{epoch}")
+    }
+}
+
+/// A restore never erases or reuses the quick session's old folder. Using the
+/// next scope epoch makes a retry after creating the new folder pick it again.
+pub(crate) fn create_restored(
+    store: &AlfonsoCoreStore,
+    id: &str,
+    epoch: u64,
+) -> io::Result<String> {
+    let workspace = Workspace::for_session(&root(store)?, &workspace_id(id, epoch + 1))?;
+    private_state::create_private_dir(&workspace.parent)?;
+    private_state::create_private_dir(&workspace.path)?;
+    if fs::read_dir(&workspace.path)?.next().transpose()?.is_some() {
+        return Err(io::Error::other(
+            "restored quick session workspace is not empty",
+        ));
+    }
+    Ok(workspace.spelling)
 }
 
 /// The folder that Prefrontal made for the session, and the root it lies under.
@@ -122,8 +148,8 @@ fn assigned(
         return Ok(None);
     }
     let root = root(store).map_err(|error| folder_error(&row.id, error))?;
-    let workspace =
-        Workspace::for_session(&root, &row.id).map_err(|error| folder_error(&row.id, error))?;
+    let workspace = Workspace::for_session(&root, &workspace_id(&row.id, row.scope_epoch))
+        .map_err(|error| folder_error(&row.id, error))?;
     if workspace.spelling != row.folder {
         tracing::warn!(session_id = %row.id, "leaving a quick session folder that does not match its workspace");
         return Ok(None);
@@ -158,5 +184,6 @@ pub(super) fn remove(store: &AlfonsoCoreStore, row: &StoredSession) -> Result<()
         tracing::info!(session_id = %row.id, "leaving a quick session's folder that another session or a project uses");
         return Ok(());
     }
-    quick_session_folders::remove(&root, &row.id).map_err(|error| folder_error(&row.id, error))
+    quick_session_folders::remove(&root, &workspace_id(&row.id, row.scope_epoch))
+        .map_err(|error| folder_error(&row.id, error))
 }

@@ -120,6 +120,19 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         &self,
         row: &SessionScopeRow,
     ) -> Result<(Option<String>, bool, Option<String>), ScopeCallError> {
+        if let Some(agent) = row
+            .agent_id
+            .as_deref()
+            .filter(|_| row.kind == SessionScopeKind::Head)
+        {
+            if self
+                .store
+                .restored_head_waits_for_folder(agent)
+                .map_err(read_error)?
+            {
+                return Ok((None, false, None));
+            }
+        }
         let residence_names_folder = matches!(
             row.harness,
             ScopeHarness::Pi
@@ -420,6 +433,13 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         else {
             return Ok(None);
         };
+        if self
+            .store
+            .restored_head_waits_for_folder(&agent.agent_id)
+            .map_err(read_error)?
+        {
+            return Ok(None);
+        }
         Ok(
             crate::agent_project::project_location(&self.store, &agent, &row)
                 .filter(|(path, _)| std::path::Path::new(path).is_absolute()),

@@ -129,7 +129,8 @@ impl ManagerRuntime {
 
     /// Let work go on with its stated default once a person's time to object is over.
     pub(crate) async fn run_user_veto_pass(&self) {
-        if self.silence_loops_enabled() {
+        if self.store.automatic_work_wait_until(now_ms()).is_none() && self.silence_loops_enabled()
+        {
             self.proceed_elapsed_user_asks(now_ms()).await;
         }
     }

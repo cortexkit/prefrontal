@@ -186,6 +186,64 @@ fn a_store_without_a_computer_counts_as_this_computers() {
     assert_eq!(rig.read("a", T0 + HOUR).went_back(), None);
 }
 
+#[test]
+fn unfinished_restore_suppresses_rewind_detection_but_a_finished_marker_is_history() {
+    use prefrontal_core_store::restored::RestoreStep;
+
+    let rig = Rig::new();
+    rig.store.note_store_time(None, T0, None).unwrap();
+    rig.store
+        .save_module_config(
+            "restored",
+            &serde_json::json!({
+                "run": "one", "old_name": "Old", "old_machine_id": "old", "copied_at_ms": T0-HOUR,
+                "restored_at_ms": T0, "this_computer": false, "done": ["future_step"]
+            })
+            .to_string(),
+            T0,
+        )
+        .unwrap();
+
+    assert_eq!(rig.read("a", T0 + HOUR).went_back(), None);
+    rig.store
+        .mark_restore_step_done("one", RestoreStep::Machine, T0 + 1)
+        .unwrap();
+    rig.store
+        .mark_restore_step_done("one", RestoreStep::Residence, T0 + 2)
+        .unwrap();
+    rig.store
+        .mark_restore_step_done("other", RestoreStep::Folders, T0 + 3)
+        .unwrap();
+    assert_eq!(rig.read("a", T0 + HOUR).went_back(), None);
+    let marker = rig.store.restored_marker().unwrap().unwrap();
+    assert_eq!(marker.done, ["future_step", "machine", "residence"]);
+    assert_eq!(marker.finished_at_ms, None);
+
+    rig.store
+        .mark_restore_step_done("one", RestoreStep::Folders, T0 + 3)
+        .unwrap();
+    assert_eq!(rig.read("a", T0 + HOUR).went_back(), None);
+    rig.store
+        .mark_restore_step_done("one", RestoreStep::Chats, T0 + 4)
+        .unwrap();
+    rig.store
+        .mark_restore_step_done("one", RestoreStep::Chats, T0 + 5)
+        .unwrap();
+    let marker = rig.store.restored_marker().unwrap().unwrap();
+    assert_eq!(
+        marker.done,
+        ["future_step", "machine", "residence", "folders", "chats"]
+    );
+    assert_eq!(marker.finished_at_ms, Some(T0 + 4));
+    assert_eq!(
+        rig.read("a", T0 + HOUR).went_back(),
+        Some(WentBack {
+            from: T0,
+            to: T0 + HOUR
+        })
+    );
+}
+
 /// The time is itself a commit. It must not be the reason to write the next one.
 #[test]
 fn an_idle_store_is_left_alone() {

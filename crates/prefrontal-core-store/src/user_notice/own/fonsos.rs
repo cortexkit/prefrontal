@@ -1,5 +1,23 @@
 use super::*;
 
+pub struct FonsoChatMissing {
+    pub fonso: Thing,
+}
+
+impl OwnNotice for FonsoChatMissing {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        content(
+            "attention",
+            Line::new(format!("{name}’s chat isn’t in the backup."), p::fonso_chat_missing(&self.fonso)),
+            Some(Line::new(
+                "Its board, tasks and messages are here, but it can’t answer without its chat. Bring back another backup that has the chat, or hire a new Fonso for its work.",
+                p::fonso_chat_missing_more(),
+            )),
+        )
+    }
+}
+
 pub struct FonsoWaitsForAnswer {
     pub fonso: Thing,
     pub waited: u64,

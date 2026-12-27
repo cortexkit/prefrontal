@@ -4,6 +4,31 @@ use rusqlite::{Transaction, TransactionBehavior};
 
 use crate::{background_pass::PassOwner, AlfonsoCoreStore, CoreStoreError};
 
+pub(crate) fn restored_chat_ready(
+    tx: &Transaction<'_>,
+    agent: &str,
+    at: i64,
+) -> rusqlite::Result<()> {
+    let blocked = "SELECT i.item_id FROM inbox_item i JOIN inbox_target_refusal r USING(item_id)
+                   WHERE i.target_kind='head' AND i.target_id=?1 AND i.state='pending'
+                   AND r.code IN ('session_left','session_unknown')";
+    tx.execute(
+        &format!(
+            "UPDATE runner_head_delivery_refusals SET retry_at_ms=?2
+        WHERE agent_id=?1 AND retry_at_ms>?2 AND EXISTS ({blocked})"
+        ),
+        rusqlite::params![agent, at],
+    )?;
+    tx.execute(
+        &format!(
+            "UPDATE inbox_claim_block SET retry_at_ms=?2
+        WHERE kind='backoff' AND retry_at_ms>?2 AND item_id IN ({blocked})"
+        ),
+        rusqlite::params![agent, at],
+    )?;
+    Ok(())
+}
+
 /// The runner's codes for a message it refused because nobody is signed in at the model's
 /// provider, or because that sign-in has ended.
 const SIGN_IN_REFUSALS: [&str; 3] = ["provider_not_signed_in", "auth_required", "needs_reauth"];

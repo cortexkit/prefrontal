@@ -289,6 +289,9 @@ impl ManagerRuntime {
             return Ok(false);
         }
         let stored = stored.filter(|row| !row.autonomy_only);
+        if self.restored_packages_waiting(agent, stored.as_ref())? {
+            return Ok(false);
+        }
         let installed = self.installed_packages();
         let local = if inputs.local_digest.is_some() && stored.is_none() {
             self.store
@@ -356,6 +359,10 @@ impl ManagerRuntime {
                 Claim::ReadTemplates => return Ok(true),
                 Claim::Nothing => break,
             };
+            if send.ensure && self.store.flow_instance_ensure_waits(agent)? {
+                skip.insert(send.package, send.generation);
+                continue;
+            }
             let mut answer = Self::send_catalog_flow(basal, &send).await;
             if let Some(Answer::Refused { code, .. }) = &answer {
                 if !send.ensure && says_not_now(code) {

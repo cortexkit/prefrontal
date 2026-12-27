@@ -1313,6 +1313,74 @@ pub(super) async fn deferred_operator_hire(
     (f, agent, publish)
 }
 
+#[tokio::test]
+async fn replaced_computer_stops_the_deferred_first_note_of_an_adopted_hire() {
+    use prefrontal_core_store::replaced_computer::{Replacement, ReplacementState};
+    let (f, agent, publish) = deferred_operator_hire("claude-opus-4-7").await;
+    publish_persona(&f, &publish).await;
+    let checks = f.checks("unready-catalog-app");
+    let mut retries = Default::default();
+    sample_runner::resume_deferred(
+        f.manager(),
+        &checks,
+        RunnerReply::NoteWaitsForModule,
+        &mut retries,
+        AT,
+    )
+    .await;
+    assert!(f
+        .store()
+        .runner_head_binding(&agent)
+        .unwrap()
+        .unwrap()
+        .adopted_at_ms
+        .is_some());
+    let requests = f.store().deferred_catalog_hire_starts().unwrap();
+    assert_eq!(requests.len(), 1);
+    let key = requests[0].request.request_key.clone();
+    f.store()
+        .observe_computer_replacement(
+            Replacement {
+                id: "old-computer".into(),
+                by: Some("Studio".into()),
+                at_ms: AT + 1,
+                state: ReplacementState::Replaced,
+            },
+            AT + 1,
+        )
+        .unwrap();
+    sample_runner::resume_deferred(
+        f.manager(),
+        &checks,
+        RunnerReply::Accept,
+        &mut retries,
+        AT + 60_000,
+    )
+    .await;
+    let pending = f.store().deferred_catalog_hire_starts().unwrap();
+    assert_eq!(
+        pending.len(),
+        1,
+        "the driver must leave the note untouched until the sweep"
+    );
+    assert_eq!(pending[0].failed_attempts, requests[0].failed_attempts);
+    f.manager
+        .sweep_computer_replacement(&prefrontal_core_module::harness_move_clients::registry(
+            f.manager(),
+        ))
+        .await
+        .unwrap();
+    assert!(f.store().deferred_catalog_hire_starts().unwrap().is_empty());
+    assert_eq!(
+        f.store()
+            .hire_request(&key)
+            .unwrap()
+            .unwrap()
+            .terminal_reply(),
+        Some(&HireReply::Started { agent_id: agent })
+    );
+}
+
 pub(super) async fn publish_persona(f: &Fixture, publish: &std::sync::atomic::AtomicBool) {
     publish.store(true, std::sync::atomic::Ordering::SeqCst);
     f.manager()

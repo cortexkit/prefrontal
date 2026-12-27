@@ -375,6 +375,19 @@ where
     F: FnOnce(HireRequest) -> Fut,
     Fut: Future<Output = HireReply>,
 {
+    match store.active_computer_replacement() {
+        Ok(Some(replacement)) => {
+            return HireReply::Refused {
+                code: prefrontal_core_store::replaced_computer::CODE.into(),
+                detail: Some(replacement.refusal()),
+                dependency: None,
+                private_persona: Default::default(),
+                placement_holder: None,
+            }
+        }
+        Ok(None) => (),
+        Err(error) => return store_refusal(error),
+    }
     // Apps copy a proposal card's configuration back into `agent.hire`, including
     // its display-only `title` members. Drop them before replay comparison,
     // parameter freezing and validation so titles never affect the hire.

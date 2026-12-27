@@ -6,28 +6,65 @@ use prefrontal_core_store::agent_registry::ResidenceState;
 use prefrontal_core_store::inbox::FOLDER_NOT_APPROVED;
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 
+fn folder_refusal(path: &str, name: &str) -> ErrorBody {
+    refuse(FOLDER_NOT_APPROVED, format!(
+        "The folder {path} isn't approved for {name}'s project any more, or another folder lies in its place.",
+    ))
+}
+
 impl ManagerRuntime {
+    pub(super) fn admit_restored_head_work(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> Result<(), ErrorBody> {
+        let store_error = |error: prefrontal_core_store::CoreStoreError| {
+            refuse("runner_head_store", error.to_string())
+        };
+        if self.store.restored_marker().map_err(store_error)?.is_none() {
+            return Ok(());
+        }
+        let waits = self
+            .store
+            .restored_head_waits_for_folder(&binding.agent_id)
+            .map_err(store_error)?;
+        // A caller can have read its binding just before the folder was committed.
+        // Retry with the updated binding rather than opening a route at the old folder.
+        if waits
+            || !self
+                .store
+                .runner_head_binding(&binding.agent_id)
+                .map_err(store_error)?
+                .is_some_and(|current| current.project_root == binding.project_root)
+        {
+            let name = self
+                .store
+                .get_agent_row(&binding.agent_id)
+                .map_err(|error| refuse("runner_head_store", error.to_string()))?
+                .map_or_else(|| binding.agent_id.clone(), |agent| agent.name);
+            return Err(folder_refusal(&binding.project_root, &name));
+        }
+        self.check_configured_head_ready(&binding.agent_id)
+    }
+
     pub(super) async fn admit_head_delivery(
         &self,
         binding: &RunnerHeadBinding,
     ) -> Result<(), ErrorBody> {
+        self.admit_restored_head_work(binding)?;
         let Some(agent) = self.store.get_agent_row(&binding.agent_id).ok().flatten() else {
             return Ok(());
         };
+        let path = &binding.project_root;
         let Some(project) = agent.project_id.as_deref() else {
             return Ok(());
         };
-        let path = &binding.project_root;
         if !prefrontal_base::head_workspace::is_private_workspace(
             &self.store,
             &agent.agent_id,
             Path::new(path),
         ) && folder_approval_lost(&self.shared_projects_consumer(), path, project).await
         {
-            return Err(refuse(FOLDER_NOT_APPROVED, format!(
-                "The folder {path} isn't approved for {}'s project any more, or another folder lies in its place.",
-                agent.name,
-            )));
+            return Err(folder_refusal(path, &agent.name));
         }
         Ok(())
     }

@@ -551,6 +551,13 @@ impl ManagerRuntime {
         wire_yield: impl Future<Output = ()> + Send,
         keepalive: Option<&dyn Keepalive>,
     ) -> SidekickToolReply {
+        if let Err(error) = crate::op_error::ManagerOpError::require_current_computer(&self.store) {
+            return SidekickToolReply::Refused {
+                code: error.code.into(),
+                text: error.message,
+                details: json!({}),
+            };
+        }
         if matches!(caller.kind, SidekickCallerKind::Module { .. }) {
             return self
                 .serve_module_sidekick(engine, arguments, caller, wire_cancel, keepalive)

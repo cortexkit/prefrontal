@@ -108,6 +108,33 @@ impl<'a> Driver<'a> {
             });
         }
         let app = progress(&row);
+        if row.cancelled_by_restore() {
+            use prefrontal_core_store::restored::RestoreStep;
+            if !self.store().restored_marker()?.is_some_and(|marker| {
+                marker.is_done(RestoreStep::Machine) && marker.is_done(RestoreStep::Residence)
+            }) {
+                self.pause(Path::Abort, Duration::from_secs(5)).await?;
+                return Ok(Tick::Progress);
+            }
+            if self
+                .store()
+                .restored_chat_agent(&row.source.agent_id)?
+                .is_none()
+            {
+                return Ok(Tick::Idle);
+            }
+            let runner = super::start::runner_module(&row.target_harness);
+            let (source, destination) = tokio::join!(
+                self.source_runner(&row)
+                    .sealed_stores(&row.source.runner_module, &row.source.harness),
+                self.destination_runner(&row)
+                    .sealed_stores(runner, &row.target_harness),
+            );
+            if source.is_err() || destination.is_err() {
+                self.pause(Path::Abort, Duration::from_secs(5)).await?;
+                return Ok(Tick::Progress);
+            }
+        }
         if app.abort.is_some() && is_sealed(&row) {
             self.abort_sealed(&row).await?;
         } else if app.abort.is_some() {
@@ -181,7 +208,13 @@ impl<'a> Driver<'a> {
         let Some(row) = self.row()? else {
             return Ok(false);
         };
-        if row.state != SwitchState::Running || progress(&row).point_of_no_return_at_ms.is_some() {
+        if row.state != SwitchState::Running {
+            return Ok(false);
+        }
+        if row.cancelled_by_restore() {
+            return Ok(matches!(path, Path::Abort));
+        }
+        if progress(&row).point_of_no_return_at_ms.is_some() {
             return Ok(matches!(path, Path::Postpoint) && row.state == SwitchState::Running);
         }
         let app = progress(&row);
@@ -271,7 +304,7 @@ impl<'a> Driver<'a> {
     fn abort_deadline(&self) -> Option<Instant> {
         let row = self.row().ok()??;
         let app = progress(&row);
-        if row.state == SwitchState::Running && app.abort.is_some() {
+        if row.state == SwitchState::Running && app.abort.is_some() && !row.cancelled_by_restore() {
             let remaining = app.retry_deadline_ms?.saturating_sub(self.now()).max(0);
             Some(Instant::now() + Duration::from_millis(remaining as u64))
         } else {

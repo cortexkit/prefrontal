@@ -1171,6 +1171,7 @@ impl WorkService {
         &self,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(&self.ctx.store)?;
         let parent_session_id = req_str(&params, "parentSessionId")?;
         let launch_idempotency_key = req_str(&params, "launchIdempotencyKey")?;
         if launch_idempotency_key.is_empty() || launch_idempotency_key.len() > 256 {

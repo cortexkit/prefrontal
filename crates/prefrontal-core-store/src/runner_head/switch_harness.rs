@@ -68,13 +68,25 @@ pub enum PlanPin {
     MemoryLeftBehind,
 }
 
-fn load(c: &Connection, id: &str) -> rusqlite::Result<Option<HarnessSwitch>> {
+pub(crate) fn load(c: &Connection, id: &str) -> rusqlite::Result<Option<HarnessSwitch>> {
     c.query_row(
         "SELECT * FROM runner_head_harness_switch WHERE switch_id=?1",
         [id],
         read_switch,
     )
     .optional()
+}
+
+impl HarnessSwitch {
+    pub fn cancelled_by_restore(&self) -> bool {
+        self.app
+            .as_ref()
+            .and_then(|app| app.abort.as_ref())
+            .and_then(|abort| abort.reason.detail.as_ref())
+            .and_then(|detail| detail.get("reason"))
+            .and_then(Value::as_str)
+            == Some(crate::restored::REASON)
+    }
 }
 
 fn read_switch(r: &Row<'_>) -> rusqlite::Result<HarnessSwitch> {
@@ -286,6 +298,11 @@ impl AlfonsoCoreStore {
         now: i64,
         history: SwitchHistory,
     ) -> Result<StartSwitch, CoreStoreError> {
+        if id.starts_with("restore:") {
+            return Err(CoreStoreError::new(
+                "restore: is reserved for restored chats".into(),
+            ));
+        }
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             let existing = tx.query_row(
@@ -733,22 +750,128 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             let Some(switch) = load(&tx, id)? else {return Ok(false)};
-            if switch.phase != SwitchPhase::Open || switch.state != SwitchState::Running || switch.host_start_reply.is_some()
-                || switch.app.as_ref().is_some_and(|app| app.point_of_no_return_at_ms.is_some() || app.abort.is_none()) {
+            let restored = switch.cancelled_by_restore();
+            if switch.phase != SwitchPhase::Open || switch.state != SwitchState::Running
+                || switch.app.as_ref().is_some_and(|app| app.abort.is_none())
+                || (!restored && (switch.host_start_reply.is_some()
+                    || switch.app.as_ref().is_some_and(|app| app.point_of_no_return_at_ms.is_some()))) {
                 return Ok(false);
             }
             let agent = &switch.source.agent_id;
-            let given_up = app::owes_given_up_notice(&tx, &switch, self.is_agent_identity_cut())?;
+            let given_up = !restored && app::owes_given_up_notice(&tx, &switch, self.is_agent_identity_cut())?;
             tx.execute("UPDATE runner_head_harness_switch SET phase='aborted',state='aborted',scope_staged=0,
                 progress_json=CASE WHEN ?3 THEN json_set(coalesce(progress_json,'{}'),'$._given_up_notice',json('true'))
                     ELSE progress_json END,
                 ended_at_ms=CASE WHEN origin='app' THEN ?2 END WHERE switch_id=?1", params![id,now,given_up])?;
+            if restored && switch.destination.as_ref().is_some_and(|b| b.adopted_at_ms.is_some())
+                && !self.take_back_restored_switch(&tx, &switch, now)? {
+                return Ok(false);
+            }
             crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
             clear_hold(&tx, agent, now)?;
             resolve_stuck_notices(&tx, id, "The move was stopped.", now)?;
             tx.commit_at(now)?;
             Ok(true)
         })
+    }
+
+    /// The restore journal has already proved that the destination is missing
+    /// (or that this open switch must be cancelled). Restore the old chat's
+    /// binding without reviving the old computer's path or reusing a scope epoch.
+    pub(crate) fn take_back_restored_switch(
+        &self,
+        tx: &Transaction<'_>,
+        row: &HarnessSwitch,
+        now: i64,
+    ) -> rusqlite::Result<bool> {
+        let Some(destination) = &row.destination else {
+            return Ok(false);
+        };
+        let agent = &row.source.agent_id;
+        let epoch = row
+            .source_epoch
+            .checked_add(1)
+            .ok_or(rusqlite::Error::InvalidQuery)?;
+        if !destination_is_live(tx, destination, epoch)? {
+            return Ok(false);
+        }
+        let Some(current) = crate::agent_registry::load_agent(tx, agent)?.and_then(|a| a.residence)
+        else {
+            return Ok(false);
+        };
+        let mut source = row.source.clone();
+        let address: Value = serde_json::from_str(&current.address_json).map_err(json_error)?;
+        let folder: String = tx.query_row(
+            "SELECT project_root FROM runner_head_binding WHERE agent_id=?1",
+            [agent],
+            |r| r.get(0),
+        )?;
+        source.project_root = address
+            .get("project_root")
+            .and_then(Value::as_str)
+            .unwrap_or(&folder)
+            .into();
+        let mut restored = current.clone();
+        restored.harness =
+            ResidenceHarness::parse(&source.harness).ok_or(rusqlite::Error::InvalidQuery)?;
+        restored.epoch = row.source_epoch;
+        let mut address = switched_address(address, &source);
+        address["project_root"] = Value::String(source.project_root.clone());
+        restored.address_json = address.to_string();
+
+        crate::inbox::head_catalog::retire_head(tx, agent, now)?;
+        if row.phase == SwitchPhase::Committed {
+            let plan = PreparedPlan::new(&source.plan_identity, &source.plan)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+            let candidates = discard_candidates_conn(tx, agent)?;
+            if tx.execute("DELETE FROM runner_head_binding WHERE agent_id=?1 AND harness=?2 AND native_session=?3 AND runner_module=?4",
+                params![agent, destination.harness, destination.native_session, destination.runner_module])? != 1 {
+                return Ok(false);
+            }
+            tx.execute("INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,model_json,
+                        plan_json,plan_identity,host_started_at_ms,adopted_at_ms,created_at_ms,updated_at_ms)
+                        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+                params![agent, source.runner_module, source.harness, source.native_session, source.project_root,
+                    source.model.to_string(), plan.full_json(), source.plan_identity, source.host_started_at_ms,
+                    source.adopted_at_ms, now])?;
+            initialize_admission_conn(tx, agent, None, &plan)?;
+            candidates.collect_unreferenced(tx)?;
+            ensure_observation_row(tx, agent)?;
+            crate::consult::head_session::follow_head_session(
+                tx,
+                agent,
+                &destination.native_session,
+                &source.harness,
+                &source.native_session,
+            )?;
+            crate::inbox::account_continuation::withdraw_for_left_session(
+                tx,
+                agent,
+                &destination.native_session,
+                now,
+            )?;
+            tx.execute("UPDATE runner_head_harness_switch SET phase='aborted',state='aborted',scope_staged=0,
+                        abort_code='cancelled',abort_step=step,abort_message=?2,
+                        abort_detail_json=json_object('reason',?3) WHERE switch_id=?1",
+                params![row.id, crate::restored::MESSAGE, crate::restored::REASON])?;
+        }
+        crate::agent_identity_replica::write_residence(tx, agent, &restored, now)?;
+        self.stage_hub_residence(
+            tx,
+            agent,
+            current.harness.as_str(),
+            &current.address_json,
+            &restored,
+            now,
+        )?;
+        crate::session_scope::refresh_agent_scope_tx(tx, agent, now)?;
+        crate::attribution::record_head(tx, agent, now)?;
+        tx.execute(
+            "DELETE FROM runner_session_release WHERE run_id='' AND finished_at_ms IS NULL
+                    AND reason='switch_source' AND runner=?1 AND harness=?2 AND session_id=?3",
+            params![source.runner_module, source.harness, source.native_session],
+        )?;
+        Ok(true)
     }
 }
 

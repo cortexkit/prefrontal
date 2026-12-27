@@ -49,6 +49,7 @@ system_notice_prefixes! {
     ModuleStopped => ("module-stopped", "modules your chats go on without"),
     SetBack => ("records-set-back", "CortexKit's records set back"),
     LeftFiles => ("left-files", "files that a moved or retired Fonso left behind"),
+    ChatMissing => ("chat-missing", "chats that a backup didn't have"),
 }
 
 pub(crate) fn import_end_notice_key(import_id: &str, terminal_count: u32) -> String {
@@ -454,6 +455,9 @@ impl AlfonsoCoreStore {
         let key = SystemNoticePrefix::RemoteHeadRetirement.key("breaker");
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            if crate::replaced_computer::active(&tx)? {
+                return Ok(());
+            }
             reconcile_conn(&tx, &key, None, true, &content, now)?;
             tx.commit()
         })?;

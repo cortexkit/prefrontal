@@ -17,6 +17,7 @@ const REFUSALS: &[&str] = &[
     "caller_not_permitted",
     "caller_not_phone",
     "caller_scope_required",
+    "direct_required",
     "carrier_op_not_permitted",
     "events_get_carrier_refused",
     "facts_caller_refused",

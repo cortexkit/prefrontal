@@ -22,7 +22,7 @@ pub(super) mod live;
 mod lost_changes;
 mod lost_opens;
 mod model;
-mod own_folder;
+pub(crate) mod own_folder;
 mod personas;
 mod picked_folder;
 mod plan;
@@ -183,7 +183,7 @@ pub(super) fn service(state: &CoreState) -> &Arc<Service> {
         .get_or_init(|| Arc::new(Service::new(Arc::clone(&state.store))))
 }
 
-fn refusal(code: &str) -> ErrorBody {
+pub(crate) fn refusal(code: &str) -> ErrorBody {
     let meaning = match code {
         "project_not_found" => "This project isn't registered on this computer.",
         "folder_not_approved" => {
@@ -447,6 +447,9 @@ impl Service {
                 row
             }
         };
+        if row.restore_folder.is_some() {
+            return Err(refusal("folder_not_approved"));
+        }
         own_folder::create(&self.store, &row)?;
         let send = match self
             .store
@@ -559,11 +562,10 @@ impl Service {
         let Some(plan) = send.get("plan").filter(|plan| plan.is_object()) else {
             return Ok(None);
         };
-        // A quick session's scope has one epoch for its whole life.
         prefrontal_base::session_description::record_plan(
             &self.store,
             &row.scope,
-            Some(1),
+            Some(row.scope_epoch),
             plan,
             now,
             |_| Ok(Default::default()),
@@ -599,7 +601,7 @@ impl Service {
         Ok(())
     }
 
-    pub(in crate::app_operation) fn changed(
+    pub(crate) fn changed(
         &self,
         id: &str,
         deleted: bool,

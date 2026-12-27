@@ -74,6 +74,36 @@ struct Clients {
     runtime: Arc<ManagerRuntime>,
 }
 
+pub fn restore_chat_client(runtime: Arc<ManagerRuntime>) -> impl RestoreChatRunner {
+    Clients { runtime }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RestoreChatHead {
+    Present,
+    Unknown,
+}
+
+#[async_trait::async_trait]
+pub trait RestoreChatRunner: Send + Sync + 'static {
+    async fn head(
+        &self,
+        route: &prefrontal_core_store::restored::RestoreChatRoute,
+    ) -> Option<RestoreChatHead>;
+    async fn leave(
+        &self,
+        route: &prefrontal_core_store::restored::RestoreChatRoute,
+        id: &str,
+        key: &str,
+    ) -> bool;
+    async fn abort(
+        &self,
+        route: &prefrontal_core_store::restored::RestoreChatRoute,
+        id: &str,
+        key: &str,
+    ) -> Option<prefrontal_core_store::restored::RestoreAbortAnswer>;
+}
+
 impl Clients {
     async fn connect(&self) -> CallResult<CatalogConsumer> {
         tokio::time::timeout(

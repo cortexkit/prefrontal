@@ -23,6 +23,8 @@ pub(crate) fn reserve(fixture: &Fixture, id: &str, runner: &str, harness: &str) 
         harness: harness.into(),
         session: format!("quick-session-{id}"),
         scope: format!("scope-{id}"),
+        scope_epoch: 1,
+        restore_folder: None,
         created_at_ms: 1,
         open_request_key: id.into(),
         context_provider: None,

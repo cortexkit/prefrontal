@@ -420,7 +420,7 @@ pub(super) fn move_hold_active(c: &Connection, target: &InboxTarget) -> rusqlite
 
 /// Whether a move hold the self-diagnosis treats as still standing covers
 /// `target` at `now`: an indefinite or still-future move-hold claim (the
-/// person's Sleep, a restart window, a move), a claim-less move-hold layer
+/// person's Sleep, a restart window, a move, or a replaced computer), a claim-less move-hold layer
 /// left by an older writer with the same standing, or a move freeze, which
 /// carries no deadline. An expired claim or layer still blocks the scheduler
 /// until its expiry write commits, but the finding counts it: that hold
@@ -870,6 +870,13 @@ fn select_claim(
     catalog_enabled: bool,
     availability: Option<&crate::head_availability::Availability>,
 ) -> rusqlite::Result<Result<ClaimSelection, ClaimReply>> {
+    if let InboxTarget::Head(agent) = &request.target {
+        if crate::fonso_admission::wait(c, agent)?.is_some() {
+            return Ok(Err(ClaimReply::NothingClaimable));
+        }
+    } else if crate::replaced_computer::active(c)? {
+        return Ok(Err(ClaimReply::NothingClaimable));
+    }
     if move_hold_active(c, &request.target)? {
         return Ok(Err(ClaimReply::NothingClaimable));
     }
@@ -923,6 +930,18 @@ fn select_claim(
         }
     }
     let dnd = dnd_active(c, &request.target)?;
+    let restore_first: Option<String> = match &request.target {
+        InboxTarget::Head(head) if !dnd => c
+            .prepare_cached(
+                "SELECT item_id FROM inbox_item WHERE target_kind='head' AND target_id=?1
+               AND family=?2 AND state IN ('pending','in_flight') ORDER BY insert_seq LIMIT 1",
+            )?
+            .query_row(params![head, crate::restored::INBOX_FAMILY], |row| {
+                row.get(0)
+            })
+            .optional()?,
+        _ => None,
+    };
     let catalog = super::head_catalog::admission(
         c,
         &request.target,
@@ -952,6 +971,9 @@ fn select_claim(
     let mut seen = std::collections::HashSet::new();
     let mut seen_folds = std::collections::HashSet::new();
     for id in &request.candidate_ids {
+        if restore_first.as_ref().is_some_and(|first| first != id) {
+            continue;
+        }
         if !seen.insert(id) {
             continue;
         }
@@ -1520,6 +1542,7 @@ mod revive_tests {
         "spec_caller_notice",
         crate::unshipped_work_notices::INBOX_FAMILY,
         crate::store_set_back::INBOX_FAMILY,
+        crate::restored::INBOX_FAMILY,
     ];
 
     /// The families that may revive a terminal worker, each with the reason its

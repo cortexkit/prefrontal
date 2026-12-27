@@ -2,6 +2,7 @@ use super::*;
 use crate::bus::session_liveness::{Handle, Kv, RECONCILED_KEY};
 use crate::entorhinal_session_service::{END, WHERE};
 use crate::projects_consumer::{SessionLivenessEntry, SessionLivenessState};
+use prefrontal_core::manager::ManagerTaskStore as _;
 use prefrontal_core_store::agent_identity_replica::{IdentityAgent, IdentitySnapshot};
 use prefrontal_core_store::agent_registry::{
     AgentResidence, AgentRole, MachineBindingRow, NewResidenceFlip,
@@ -19,6 +20,146 @@ const OWN_BOX: &str = "11111111111111111111111111111111";
 const REMOTE_BOX: &str = "22222222222222222222222222222222";
 const OTHER: &str = "agent_0000000000000108";
 const NOTICE_KEY: &str = "remote-head-retirement:breaker";
+
+#[tokio::test]
+async fn restored_residence_retires_each_of_two_heads_after_its_own_confirmation() {
+    struct Moved(Mutex<Vec<String>>);
+    #[async_trait::async_trait]
+    impl SessionService for Moved {
+        async fn end_session_advertised(&self) -> bool {
+            true
+        }
+
+        async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, ErrorBody> {
+            let reply = match method {
+                MANY => {
+                    let mut other = claim("held_elsewhere", 10);
+                    other["agent_id"] = json!(OTHER);
+                    json!({"result":{"agents":[claim("held_elsewhere", 10), other]}})
+                }
+                WHERE => {
+                    let agent = params["agent_id"].as_str().unwrap();
+                    self.0.lock().unwrap().push(agent.to_owned());
+                    let mut current = claim("held_elsewhere", 10);
+                    current.as_object_mut().unwrap().remove("agent_id");
+                    json!({"result":current})
+                }
+                END => {
+                    let session = params["session"].as_str().unwrap();
+                    let agent = match session {
+                        SESSION => AGENT,
+                        "ses_other" => OTHER,
+                        _ => panic!("{session}"),
+                    };
+                    assert!(
+                        self.0.lock().unwrap().contains(&agent.to_owned()),
+                        "no fresh read for {agent}"
+                    );
+                    return ended();
+                }
+                _ => panic!("{method}"),
+            };
+            Ok(serde_json::to_vec(&reply).unwrap())
+        }
+    }
+    let (_root, mut follower, _) = fixture_with_box(Some(OWN_BOX), true);
+    follower
+        .store
+        .save_module_config(
+            "restored",
+            &json!({"run":"restore-test","old_name":"Old",
+        "old_machine_id":REMOTE_BOX,"copied_at_ms":1,"restored_at_ms":2,"this_computer":false,
+        "done":["machine","folders","chats"],"fonsos":[AGENT,OTHER]})
+            .to_string(),
+            2,
+        )
+        .unwrap();
+    let service = Moved(Mutex::default());
+    follower.snapshot(&service).await.unwrap();
+    for agent in [AGENT, OTHER] {
+        assert!(follower
+            .store
+            .get_agent_row(agent)
+            .unwrap()
+            .unwrap()
+            .residence
+            .is_none());
+    }
+    assert_eq!(service.0.lock().unwrap().len(), 2);
+    assert!(follower
+        .store
+        .restored_marker()
+        .unwrap()
+        .unwrap()
+        .is_finished());
+}
+
+#[tokio::test]
+async fn fresh_restore_residence_finishes_even_if_the_old_session_cannot_end() {
+    let (_root, mut follower, _) = fixture_with_box(Some(OWN_BOX), false);
+    follower
+        .store
+        .save_module_config(
+            "restored",
+            &json!({
+                "run":"restore-test","old_name":"Old","old_machine_id":REMOTE_BOX,"copied_at_ms":1,
+                "restored_at_ms":2,"this_computer":false,"done":["machine"],"fonsos":[AGENT],
+            })
+            .to_string(),
+            2,
+        )
+        .unwrap();
+    let service = Service::new(
+        vec![claim("held_elsewhere", 10)],
+        vec![Err(ErrorBody::new("busy", ""))],
+    );
+    follower.snapshot(&service).await.unwrap();
+    service.assert_ends(1);
+    assert!(!follower.store.remote_head_retirements().unwrap().is_empty());
+    assert!(follower
+        .store
+        .restored_marker()
+        .unwrap()
+        .unwrap()
+        .is_done(RestoreStep::Residence));
+}
+
+#[tokio::test]
+async fn confirmed_deletion_is_remembered_before_the_identity_mirror_catches_up() {
+    struct Deleted;
+    #[async_trait::async_trait]
+    impl SessionService for Deleted {
+        async fn call(&self, method: &str, _: Value) -> Result<Vec<u8>, ErrorBody> {
+            assert_eq!(method, MANY);
+            Ok(br#"{"code":"gone","message":"deleted","detail":{"reason":"deleted"}}"#.to_vec())
+        }
+    }
+    let (_root, mut follower, _) = fixture_with_box(Some(OWN_BOX), false);
+    follower
+        .store
+        .save_module_config(
+            "restored",
+            &json!({
+                "run":"restore-test","old_name":"Old","old_machine_id":REMOTE_BOX,"copied_at_ms":1,
+                "restored_at_ms":2,"this_computer":false,"done":["machine"],"fonsos":[AGENT],
+            })
+            .to_string(),
+            2,
+        )
+        .unwrap();
+    follower.snapshot(&Deleted).await.unwrap();
+    assert!(follower
+        .store
+        .get_agent_row(AGENT)
+        .unwrap()
+        .unwrap()
+        .terminal
+        .is_none());
+    assert_eq!(
+        follower.store.fonso_wait(AGENT).unwrap(),
+        Some(prefrontal_core_store::fonso_admission::FonsoWait::NotHere)
+    );
+}
 
 type EndReply = Result<Vec<u8>, ErrorBody>;
 
@@ -531,6 +672,114 @@ async fn two_candidates_trip_once_and_later_single_candidate_stays_protected() {
     assert!(service.calls.lock().unwrap().is_empty());
     assert!(residence(&follower).is_some());
     assert_eq!(count_notices(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn replaced_computer_retires_both_heads_only_after_kept_and_fresh_reads() {
+    use prefrontal_core_store::replaced_computer::{Replacement, ReplacementState};
+
+    struct WhereStandIn {
+        service: Service,
+        confirmed: Mutex<Vec<String>>,
+        available: bool,
+    }
+    #[async_trait::async_trait]
+    impl SessionService for WhereStandIn {
+        async fn end_session_advertised(&self) -> bool {
+            true
+        }
+
+        async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, ErrorBody> {
+            if method == WHERE {
+                let agent = params["agent_id"].as_str().unwrap();
+                self.confirmed.lock().unwrap().push(agent.into());
+                if !self.available {
+                    return Err(ErrorBody::new("transport_failure", "No answer"));
+                }
+                let mut row = self
+                    .service
+                    .claims
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["agent_id"] == agent)
+                    .unwrap()
+                    .clone();
+                row.as_object_mut().unwrap().remove("agent_id");
+                return Ok(serde_json::to_vec(&json!({"result":row})).unwrap());
+            }
+            self.service.call(method, params).await
+        }
+    }
+
+    let (root, mut follower, _) = fixture_with_box(Some(OWN_BOX), true);
+    let mut other = claim("held_elsewhere", 10);
+    other["agent_id"] = json!(OTHER);
+    let mut service = WhereStandIn {
+        service: Service::new(
+            vec![claim("held_elsewhere", 10), other],
+            vec![ended(), ended()],
+        ),
+        confirmed: Mutex::default(),
+        available: false,
+    };
+    let mut replacement = Replacement {
+        id: "10".repeat(16),
+        by: Some("Studio".into()),
+        at_ms: 10,
+        state: ReplacementState::Replaced,
+    };
+    follower
+        .store
+        .observe_computer_replacement(replacement.clone(), 20)
+        .unwrap();
+    settle().await;
+    follower.snapshot(&service).await.unwrap();
+    assert!(service.confirmed.lock().unwrap().is_empty());
+    assert!(service.service.calls.lock().unwrap().is_empty());
+    let db = rusqlite::Connection::open(root.path().join("store.db")).unwrap();
+    let warning_count = || {
+        db.query_row(
+            "SELECT count(*) FROM user_notice WHERE key=?1",
+            [NOTICE_KEY],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(warning_count(), 0);
+
+    replacement.state = ReplacementState::Kept;
+    follower
+        .store
+        .observe_computer_replacement(replacement, 30)
+        .unwrap();
+    follower.snapshot(&service).await.unwrap();
+    assert!(
+        service.service.calls.lock().unwrap().is_empty(),
+        "a missing fresh answer must not end either session"
+    );
+    let mut attempted = std::mem::take(&mut *service.confirmed.lock().unwrap());
+    attempted.sort();
+    let mut agents = [AGENT, OTHER];
+    agents.sort();
+    assert_eq!(attempted, agents);
+
+    service.available = true;
+    follower.snapshot(&service).await.unwrap();
+    let mut confirmed = std::mem::take(&mut *service.confirmed.lock().unwrap());
+    confirmed.sort();
+    assert_eq!(confirmed, agents);
+    assert_eq!(service.service.calls.lock().unwrap().len(), 2);
+    for agent in agents {
+        assert!(follower
+            .store
+            .get_agent_row(agent)
+            .unwrap()
+            .unwrap()
+            .residence
+            .is_none());
+    }
+    assert_eq!(warning_count(), 0);
 }
 
 #[tokio::test(start_paused = true)]

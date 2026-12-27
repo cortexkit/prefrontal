@@ -14,6 +14,7 @@ impl AlfonsoCoreStore {
         let retired = super::retired_switch_agent(self.is_agent_identity_cut());
         let abandoned = format!(
             "s.origin='app' AND s.point_of_no_return_at_ms IS NOT NULL
+               AND json_extract(s.abort_detail_json,'$.reason') IS NOT 'computer_replaced'
                AND json_type(s.call_replies_json,'$.translate.Accepted')='object'
                AND COALESCE(json_extract(s.call_replies_json,'$.release_source'),'')
                    NOT IN ('Pending','Deleted','Absent')
@@ -75,7 +76,7 @@ impl AlfonsoCoreStore {
                 "UPDATE runner_head_harness_switch
                  SET call_replies_json=json_set(call_replies_json,'$.release_destination',json('\"Left\"'))
                  WHERE switch_id=?1 AND origin='app' AND phase='open' AND abort_code IS NOT NULL
-                   AND point_of_no_return_at_ms IS NULL",
+                    AND (point_of_no_return_at_ms IS NULL OR json_extract(abort_detail_json,'$.reason')='computer_replaced')",
                 [id],
             )?;
             if changed == 1 {
@@ -105,6 +106,7 @@ impl AlfonsoCoreStore {
                    AND a.residence_harness=?1 AND json_extract(a.residence_address_json,'$.session')=?2
                    AND NOT EXISTS (SELECT 1 FROM runner_head_harness_switch AS s
                        WHERE s.agent_id=a.agent_id AND s.origin='app' AND s.phase='aborted'
+                          AND json_extract(s.abort_detail_json,'$.reason') IS NOT 'computer_replaced'
                          AND s.point_of_no_return_at_ms IS NOT NULL AND s.source_epoch=a.residence_epoch
                          AND json_extract(s.source_binding_json,'$.harness')=?1
                          AND json_extract(s.source_binding_json,'$.native_session')=?2))",

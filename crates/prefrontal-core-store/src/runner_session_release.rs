@@ -43,6 +43,8 @@ pub mod reason {
     /// move. Recorded only once the agent has ended: until then it is the second
     /// copy of the chat.
     pub const HIDDEN_COPY: &str = "hidden_copy";
+    /// A worker, consult or sidekick of a head agent excluded from the restored store.
+    pub const FONSO_RESTORED_AWAY: &str = "fonso_restored_away";
 }
 
 /// The runner's refusal while a sealed part still holds messages of a session,
@@ -236,6 +238,22 @@ impl AlfonsoCoreStore {
             let mut statement = conn.prepare(&format!(
                 "SELECT {COLUMNS} FROM runner_session_release AS release
                  WHERE finished_at_ms IS NULL AND next_attempt_at_ms <= ?1
+                   AND NOT (reason='switch_source' AND run_id='' AND EXISTS (
+                     SELECT 1 FROM module_config c JOIN runner_head_harness_switch s
+                       ON s.origin='app' AND s.history='copy' AND s.phase IN ('open','committed')
+                       AND json_extract(s.source_binding_json,'$.runner_module')=release.runner
+                       AND json_extract(s.source_binding_json,'$.harness')=release.harness
+                       AND json_extract(s.source_binding_json,'$.native_session')=release.session_id
+                     WHERE c.key='restored' AND NOT EXISTS (
+                       SELECT 1 FROM json_each(c.value_json,'$.done') WHERE value='chats')
+                       AND ((s.phase='open' AND json_extract(s.abort_detail_json,'$.reason')='computer_replaced')
+                            OR (s.phase='committed' AND EXISTS (SELECT 1 FROM agent a
+                                WHERE a.agent_id=s.agent_id AND a.terminal_reason IS NULL
+                                  AND a.residence_harness=s.target_harness
+                                  AND json_extract(a.residence_address_json,'$.session')=
+                                      json_extract(s.destination_binding_json,'$.native_session'))))
+                       AND NOT EXISTS (SELECT 1 FROM json_each(c.value_json,'$.chats.switches') p
+                                        WHERE p.key=s.switch_id)))
                    AND NOT (reason IN ('agent_terminal','left_session','hidden_copy') AND run_id='' AND EXISTS (
                      SELECT 1 FROM runner_head_harness_switch AS s
                      WHERE s.phase='open' AND s.origin='app' AND {retired}

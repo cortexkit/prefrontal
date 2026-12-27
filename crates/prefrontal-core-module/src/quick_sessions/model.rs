@@ -102,8 +102,13 @@ impl Service {
             .quick_session_delete_step(id)
             .map_err(store_error)?
             .is_some();
-        row.filter(|_| !deleting)
-            .ok_or_else(|| refusal("session_unknown"))
+        let row = row
+            .filter(|_| !deleting)
+            .ok_or_else(|| refusal("session_unknown"))?;
+        if row.restore_folder.is_some() {
+            return Err(refusal("folder_not_approved"));
+        }
+        Ok(row)
     }
 
     /// Send the plan with a number above `after` and the time. When this fails

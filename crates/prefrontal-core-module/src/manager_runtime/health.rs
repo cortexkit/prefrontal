@@ -126,6 +126,12 @@ impl ManagerRuntime {
                 Err(e) => snap.store_error = Some(e.to_string()),
             }
         }
+        if snap.store_error.is_none() {
+            match self.store.active_computer_replacement() {
+                Ok(replacement) => snap.replaced = replacement.map(|row| row.health_detail()),
+                Err(e) => snap.store_error = Some(e.to_string()),
+            }
+        }
         let mut current = self
             .checkouts
             .health()
@@ -582,17 +588,19 @@ impl ManagerRuntime {
             detail
         };
 
+        // Nothing is wrong on a replaced computer, so its status stays ok. A fault keeps its own words.
+        let replaced = snap.replaced.filter(|_| detail.is_none());
         let report = HealthReport {
             status: if detail.is_some() {
                 HealthStatus::Degraded
             } else {
                 HealthStatus::Ok
             },
-            detail,
+            detail: detail.or_else(|| replaced.clone()),
             metrics: Some(metrics),
             summary: None,
         }
-        .with_summary(Some(summary.into()));
+        .with_summary(Some(replaced.unwrap_or_else(|| summary.into())));
         crate::health_report::HealthAssessment { report, causes }
     }
 }

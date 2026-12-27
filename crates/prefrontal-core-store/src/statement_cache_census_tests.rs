@@ -485,6 +485,11 @@ fn cached_statements_keep_plans_and_do_not_reprepare() {
     store
         .with_conn(|conn| {
             let archive = crate::payload_archive::open_archive_for_test(conn)?;
+            // A restore reads the store that was on this computer under this name.
+            conn.execute(
+                "ATTACH DATABASE ?1 AS restore_here",
+                [scratch.join("store.db").to_string_lossy()],
+            )?;
             conn.execute_batch(
                 "INSERT INTO manager_task(background_task_id,session_id,status_snapshot,task_state,time_created,time_updated)
                  VALUES('cache-task-5','cache-session-5','running','running',1,1),

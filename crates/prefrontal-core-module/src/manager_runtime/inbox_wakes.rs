@@ -69,6 +69,9 @@ impl ManagerRuntime {
         self: &Arc<Self>,
         targets: &[prefrontal_core_store::inbox::InboxTarget],
     ) {
+        if self.store.automatic_work_wait_until(now_ms()).is_some() {
+            return;
+        }
         if !self.ensure_inbox_recovered(true) {
             return;
         }

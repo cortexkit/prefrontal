@@ -16,7 +16,54 @@ pub struct HubOutboxEntry {
     pub previous_subject_seq: Option<u64>,
 }
 
+pub enum HubPublishAdmission {
+    Send,
+    Wait,
+    Retired,
+}
+
 impl AlfonsoCoreStore {
+    pub fn admit_hub_room_publish(
+        &self,
+        entry: &HubOutboxEntry,
+        now: i64,
+    ) -> Result<HubPublishAdmission, CoreStoreError> {
+        use crate::fonso_admission::{residence_since, FonsoWait};
+        use crate::replaced_computer::{self, ReplacementState};
+        self.with_conn(|conn| {
+            let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+            if let HubRoomPayload::Post { author_agent_id, .. } = &entry.record.payload {
+                if let Some(row) = replaced_computer::read(&tx)? {
+                    if row.replacement.state == ReplacementState::Replaced {
+                        return Ok(HubPublishAdmission::Wait);
+                    }
+                    // A legacy room seat can name the Fonso by its chat rather
+                    // than its agent ID. The post transaction saves that ID
+                    // separately for notices about the pending post.
+                    let sender = tx.query_row(
+                        "SELECT delayed_post_sender FROM room_hub_pending WHERE room_id=?1 AND event_id=?2",
+                        params![entry.record.room_id, entry.record.event_id],
+                        |r| r.get::<_, Option<String>>(0),
+                    ).optional()?.flatten();
+                    if let Some(agent) = author_agent_id.as_deref().or(sender.as_deref()) {
+                        match residence_since(&tx, agent, row.seen_at_ms)? {
+                            Some(FonsoWait::NotHere) => {
+                                reject_if_pending(&tx, entry, replaced_computer::CODE, now)?;
+                                tx.execute("DELETE FROM bus_outbox WHERE outbox_seq=?1 AND published_at IS NULL", [entry.outbox_seq])?;
+                                tx.commit()?;
+                                return Ok(HubPublishAdmission::Retired);
+                            }
+                            Some(_) => return Ok(HubPublishAdmission::Wait),
+                            None => (),
+                        }
+                    }
+                }
+            }
+            tx.commit()?;
+            Ok(HubPublishAdmission::Send)
+        })
+    }
+
     /// An agent can move while its Seat is queued. Discard a superseded draft
     /// only when it has never reached the publisher; an attempted write still
     /// has to settle through the hub's existing acknowledgement path.

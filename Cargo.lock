@@ -834,6 +834,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "prefrontal-test-support",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1026,6 +1027,21 @@ dependencies = [
  "subc-os",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cortexkit-restore"
+version = "0.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c72a3ab382387431548c4be58e603e8ae685b0fd3449ba89d70d81436837606"
+dependencies = [
+ "cortexkit-causes",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2 0.10.9",
+ "subc-os",
+ "tempfile",
 ]
 
 [[package]]
@@ -3537,6 +3553,7 @@ dependencies = [
  "cortexkit-bus-nats",
  "cortexkit-bus-trait",
  "cortexkit-claustrum-client",
+ "cortexkit-cow",
  "cortexkit-doctor",
  "cortexkit-doctor-conformance",
  "cortexkit-log-manifest",
@@ -3545,6 +3562,7 @@ dependencies = [
  "cortexkit-presence",
  "cortexkit-project-identity",
  "cortexkit-push-seal",
+ "cortexkit-restore",
  "cortexkit-role-agent-data",
  "cortexkit-role-agent-inbox",
  "cortexkit-role-budget",
@@ -4776,9 +4794,9 @@ dependencies = [
 
 [[package]]
 name = "subc-client-rs"
-version = "0.52.35"
+version = "0.52.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6d15d024ad8de4f1255bd3423d80866c3564622a2d633904a0cdf521313cddb"
+checksum = "b90fc8d143c13a58506fd1a8bc0557771f1cae87866c7d7bb13ccd69c65f39f3"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -4885,9 +4903,9 @@ dependencies = [
 
 [[package]]
 name = "subc-os"
-version = "0.1.95"
+version = "0.1.96"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "312423df1321446ba1cc4f99bf2803e52481b6422d455bfb10cbb23f2474f2d2"
+checksum = "c7cad694f2d54952682fcfce2414b13d5c6f566f19c141693ee9fc458b69323d"
 dependencies = [
  "libc",
  "plist",

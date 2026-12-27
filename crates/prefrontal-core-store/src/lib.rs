@@ -55,6 +55,7 @@ pub mod bus_peer;
 pub mod bus_reader_position;
 mod campaign;
 mod campaign_report_graph;
+pub mod restore_check;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_agent_view;
 #[cfg(any(test, feature = "test-support"))]
@@ -111,11 +112,13 @@ pub mod flow_owner_notice;
 pub mod flow_package;
 pub mod flow_scope;
 pub mod flow_templates;
+pub mod fonso_admission;
 #[cfg(test)]
 mod forced_index_tests;
 pub mod harness_delivery;
 mod head_availability;
 pub mod head_reader;
+pub mod replaced_computer;
 pub use head_availability::LONGEST_AWAKE_PASS_GAP_MS;
 mod held_memory;
 pub mod held_worker_ask;
@@ -172,6 +175,7 @@ mod mason_report_retry_tests;
 mod read_input_revisions;
 pub mod relay_record;
 mod residence_session;
+pub mod restored;
 mod retention_prune;
 mod retention_writer_budget;
 pub mod reviews;
@@ -1251,6 +1255,7 @@ pub struct AlfonsoCoreStore {
     scan_path: std::sync::OnceLock<Option<String>>,
     runtime_read_only: AtomicBool,
     pub(crate) entorhinal_residence_current: AtomicBool,
+    automatic_work: Mutex<replaced_computer::AutomaticWork>,
     phone_rings: AtomicBool,
     #[cfg(feature = "test-support")]
     pub(crate) send_supervisor_v2_for_tests: AtomicBool,
@@ -1479,19 +1484,43 @@ impl AlfonsoCoreStore {
         descriptor: &StorageDescriptor,
         program_version: Option<&str>,
     ) -> Result<Self, CoreStoreError> {
+        Self::open_labelled(descriptor, false, program_version, None)
+    }
+
+    /// Open the copy that a restore brings to a new computer.
+    pub(crate) fn open_restored_copy(
+        descriptor: &StorageDescriptor,
+        progress: Option<&restore_check::SqliteProgress>,
+    ) -> Result<Self, CoreStoreError> {
+        Self::open_labelled(descriptor, true, None, progress)
+    }
+
+    fn open_labelled(
+        descriptor: &StorageDescriptor,
+        restored_copy: bool,
+        program_version: Option<&str>,
+        progress: Option<&restore_check::SqliteProgress>,
+    ) -> Result<Self, CoreStoreError> {
         prefrontal_core::write_ledger::with_store_label("boot.migrate", || {
-            Self::open_domains_labelled(descriptor, program_version)
+            Self::open_domains_labelled(descriptor, restored_copy, program_version, progress)
         })
     }
 
     fn open_domains_labelled(
         descriptor: &StorageDescriptor,
+        restored_copy: bool,
         program_version: Option<&str>,
+        progress: Option<&restore_check::SqliteProgress>,
     ) -> Result<Self, CoreStoreError> {
         let now = now_ms();
         let store = foreign_keys::MigratingStore::for_open(
             open_sqlite(descriptor).map_err(CoreStoreError::opening)?,
         );
+        if let Some(progress) = progress {
+            store
+                .with_conn_mut(|conn| restore_check::track(conn, progress))
+                .map_err(CoreStoreError::backend)?;
+        }
         // Keep synchronous=FULL so commits remain durable across an app crash
         // or kernel panic. On Apple, flush the drive cache in WAL maintenance
         // and explicit checkpoints, not at every commit.
@@ -1502,7 +1531,9 @@ impl AlfonsoCoreStore {
         store
             .with_conn(presence_delivery::register_unknown)
             .map_err(|error| CoreStoreError::new(error.to_string()))?;
-        let fresh = baseline::reconcile(&store)?;
+        // No older program ran on the computer that a restored copy comes to, so there is
+        // none to go back to, as with a new store.
+        let fresh = baseline::reconcile(&store)? || restored_copy;
         let write_ledger_connection = store
             .with_conn(|conn| {
                 write_ledger::install(
@@ -1705,6 +1736,7 @@ impl AlfonsoCoreStore {
             head_availability: Default::default(),
             runtime_read_only: AtomicBool::new(false),
             entorhinal_residence_current: AtomicBool::new(false),
+            automatic_work: Mutex::default(),
             phone_rings: AtomicBool::new(false),
             #[cfg(feature = "test-support")]
             send_supervisor_v2_for_tests: AtomicBool::new(false),

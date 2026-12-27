@@ -87,26 +87,75 @@ impl AlfonsoCoreStore {
     }
 }
 
+/// A lost delivery remains a readable peer message, not a pending send.
+macro_rules! ended_by_restore {
+    (reason) => {
+        "computer_replaced"
+    };
+    ($message:literal) => {
+        concat!(
+            $message,
+            ".last_error IS '",
+            crate::peer_messages::ended_by_restore!(reason),
+            "'"
+        )
+    };
+    ($delivery:literal, receipt) => {
+        concat!(
+            "EXISTS(SELECT 1 FROM peer_messages restored_peer WHERE restored_peer.id=",
+            $delivery,
+            ".delivery_id AND restored_peer.recipient_agent_id=",
+            $delivery,
+            ".agent_id AND ",
+            crate::peer_messages::ended_by_restore!("restored_peer"),
+            ")"
+        )
+    };
+}
+pub(crate) use ended_by_restore;
+
+// Keep the end marker as long as a queued receipt could be announced again.
+macro_rules! restore_marker_pinned {
+    () => {
+        concat!(
+            crate::peer_messages::ended_by_restore!("p"),
+            " AND EXISTS(
+          SELECT 1 FROM agent_delivery d WHERE d.agent_id=p.recipient_agent_id
+            AND d.delivery_id=p.id AND d.state='accepted_queued' AND d.bounced_at_ms IS NULL)"
+        )
+    };
+}
+
 /// The retention delete, named so its plan can be pinned: the candidate
 /// subquery must seek the retention expression index rather than scan the
 /// table, because it runs on every full recovery cadence whether or not any
 /// message has expired.
-pub const PRUNE_SETTLED_PEER_MESSAGES_SQL: &str = "DELETE FROM peer_messages WHERE id IN (
+pub const PRUNE_SETTLED_PEER_MESSAGES_SQL: &str = concat!(
+    "DELETE FROM peer_messages WHERE id IN (
    SELECT p.id FROM peer_messages p INDEXED BY peer_messages_settled_retention_idx
    WHERE COALESCE(p.discarded_at, p.delivered_at, p.read_at) < ?1
+     AND NOT (",
+    restore_marker_pinned!(),
+    ")
      AND (p.discarded_at IS NOT NULL OR p.delivered_at IS NOT NULL OR NOT EXISTS (
        SELECT 1 FROM agent_delivery d WHERE d.agent_id=p.recipient_agent_id AND d.delivery_id=p.id
          AND d.state IN ('prepared','accepted_queued') AND d.bounced_at_ms IS NULL
      ))
    ORDER BY COALESCE(p.discarded_at, p.delivered_at, p.read_at) LIMIT ?2
-  )";
+  )"
+);
 
-const PRUNE_SETTLED_PEER_MESSAGES_BEFORE_INDEX_SQL: &str = "DELETE FROM peer_messages WHERE id IN (
-   SELECT id FROM peer_messages
+const PRUNE_SETTLED_PEER_MESSAGES_BEFORE_INDEX_SQL: &str = concat!(
+    "DELETE FROM peer_messages WHERE id IN (
+   SELECT id FROM peer_messages p
    WHERE COALESCE(discarded_at, delivered_at) IS NOT NULL
      AND COALESCE(discarded_at, delivered_at) < ?1
+      AND NOT (",
+    restore_marker_pinned!(),
+    ")
    ORDER BY COALESCE(discarded_at, delivered_at) LIMIT ?2
- )";
+  )"
+);
 
 /// Scope predicate for a single-message lookup by recipient project (`?2`).
 /// A message addressed to a registry agent while that agent had no residence

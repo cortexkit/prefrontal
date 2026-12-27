@@ -435,6 +435,7 @@ pub(crate) fn call(
         | SessionDelete
         | SessionPersonas
         | ChatHosts
+        | RestoreHere
         | SessionSetPersonas
         | SessionSetModel
         | QuickSessionFolder

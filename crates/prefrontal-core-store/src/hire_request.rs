@@ -71,6 +71,7 @@ pub const FOLDER_NOT_ON_THIS_COMPUTER: &str = "folder_not_on_this_computer";
 /// The approved install review changed, so a new card has to be approved.
 pub const REVIEW_CHANGED: &str = "hire_review_changed";
 pub const PLACEMENT_ROOT_CHANGED: &str = "placement_root_changed";
+pub(crate) const COMPUTER_REPLACED: &str = "computer_replaced";
 pub const START_FOLDER_MESSAGE: &str = "The start folder must be one of the project's folders, given as an absolute path. A project with no folders takes none. Leave it out to use the default folder.";
 pub const START_FOLDER_REMOVED_MESSAGE: &str = "The hire's start folder is no longer one of its project's folders, so the Fonso wasn't started. Propose the hire again.";
 
@@ -312,6 +313,7 @@ pub struct HireRequest {
 /// nothing happened to it for a day, the person has given it up, and its agent must not
 /// appear by itself.
 pub(crate) const CATALOG_HIRE_RECOVERY_PENDING: &str = "h.state IN ('pending','failed')
+    AND json_extract(h.reply_json,'$.code') IS NOT 'computer_replaced'
     AND NOT EXISTS (SELECT 1 FROM catalog_hire_deferred_start s WHERE s.request_key=h.request_key AND s.state='failed')
     AND ((json_type(h.params_json,'$.persona.package')='text'
     AND json_extract(h.params_json,'$.persona.package') NOT LIKE 'local:%')
@@ -324,7 +326,8 @@ pub(crate) const CATALOG_HIRE_RECOVERY_PENDING: &str = "h.state IN ('pending','f
 impl HireRequest {
     pub fn terminal_reply(&self) -> Option<&HireReply> {
         self.reply.as_ref().filter(|reply| {
-            self.deferred_start_failed || !matches!(reply, HireReply::Failed { .. })
+            self.deferred_start_failed
+                || !matches!(reply, HireReply::Failed { code, .. } if code != COMPUTER_REPLACED)
         })
     }
 }
@@ -715,6 +718,47 @@ impl AlfonsoCoreStore {
                 }
             }
             tx.commit()
+        })
+    }
+
+    /// End pending work without removing the Fonso or changing a receipt
+    /// that has already been published.
+    pub fn fail_hire_on_replaced_computer(
+        &self,
+        key: &str,
+        now: i64,
+    ) -> Result<&'static str, CoreStoreError> {
+        use crate::replaced_computer::CODE;
+        self.with_conn_mut(|c| {
+            let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let Some(request) = load(&tx, key)? else { return Ok("not_found"); };
+            let deferred = tx.execute(
+                "UPDATE catalog_hire_deferred_start SET state='failed',last_error=?2,last_error_detail=NULL
+                 WHERE request_key=?1 AND state IN ('waiting','notifying')",
+                params![key, CODE],
+            )? != 0;
+            if request.terminal_reply().is_some() {
+                tx.commit()?;
+                return Ok(if deferred || matches!(request.terminal_reply(), Some(HireReply::Failed { code, .. }) if code == CODE) {
+                    "cancelled"
+                } else { "ended" });
+            }
+            let step = match request.last_completed_step {
+                None => HireStep::A,
+                Some(HireStep::A) => HireStep::B,
+                Some(HireStep::B) => HireStep::C,
+                Some(HireStep::C) => HireStep::D,
+                Some(HireStep::D) => HireStep::E,
+                Some(HireStep::E) => HireStep::F,
+                Some(HireStep::F) => {
+                    tx.commit()?;
+                    return Ok(if deferred { "cancelled" } else { "ready to finish" });
+                }
+            };
+            let reply = HireReply::failed(step, CODE, request.agent_id);
+            update_reply(&tx, key, &reply, now)?;
+            tx.commit()?;
+            Ok("cancelled")
         })
     }
 

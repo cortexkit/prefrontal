@@ -7,10 +7,12 @@ use super::{
 impl Driver<'_> {
     pub(super) async fn abort(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         use SwitchCall::*;
+        let restored = row.cancelled_by_restore();
 
         // A transport failure can hide an applied call. Replay each uncertain
         // forward call before any cleanup, so release/abort cannot run first.
-        if unsettled(row, Freeze)
+        if !restored
+            && unsettled(row, Freeze)
             && !self
                 .confirm(row, Freeze, || async {
                     self.shared
@@ -23,7 +25,7 @@ impl Driver<'_> {
         {
             return Ok(());
         }
-        if unsettled(row, Translate) {
+        if !restored && unsettled(row, Translate) {
             let request = translate_request(row)?;
             if !self
                 .confirm(row, Translate, || async {
@@ -42,7 +44,7 @@ impl Driver<'_> {
                 return Ok(());
             }
         }
-        if unsettled(row, Import) {
+        if !restored && unsettled(row, Import) {
             let request = import_request(row)?;
             if !self
                 .confirm(row, Import, || async {
@@ -70,12 +72,7 @@ impl Driver<'_> {
             && !app.call_replies.contains_key(&AbortSource)
             && !self
                 .confirm(row, AbortSource, || async {
-                    self.shared.thalamus.abort(self.id, &row.source).await.map(
-                        |answer| match answer {
-                            Answer::Accepted(()) => Answer::Accepted(true),
-                            Answer::Refused(refusal) => Answer::Refused(refusal),
-                        },
-                    )
+                    cleaned_up(row, self.shared.thalamus.abort(self.id, &row.source).await)
                 })
                 .await?
         {
@@ -152,5 +149,21 @@ impl Driver<'_> {
             }
         }
         Ok(false)
+    }
+}
+
+pub(super) fn cleaned_up(
+    row: &HarnessSwitch,
+    reply: CallResult<Answer<(), Refused>>,
+) -> CallResult<Answer<bool, Refused>> {
+    match reply {
+        Ok(Answer::Accepted(())) => Ok(Answer::Accepted(true)),
+        Err(CallFailure::OwnerRefused { code, .. })
+            if row.cancelled_by_restore() && code == "session_unknown" =>
+        {
+            Ok(Answer::Accepted(true))
+        }
+        Ok(Answer::Refused(refusal)) => Ok(Answer::Refused(refusal)),
+        Err(error) => Err(error),
     }
 }

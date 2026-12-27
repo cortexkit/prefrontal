@@ -772,6 +772,31 @@ async fn a_due_question_waits_for_the_registered_projects_settings() {
     );
 }
 
+#[tokio::test]
+async fn replaced_computer_never_applies_a_due_question_default() {
+    use prefrontal_core_store::replaced_computer::{Replacement, ReplacementState};
+    let rig = delivered_question_with_default("push-default-replaced-computer").await;
+    std::env::set_var("ALFONSO_CORE_TEST_IDLE_SECONDS", "unknown");
+    rig.manager
+        .store
+        .observe_computer_replacement(
+            Replacement {
+                id: "old-computer".into(),
+                by: Some("Studio".into()),
+                at_ms: 60_000,
+                state: ReplacementState::Replaced,
+            },
+            60_000,
+        )
+        .unwrap();
+    rig.manager.proceed_elapsed_user_asks(61_002).await;
+    let ask = prefrontal_core::ask::store::AskStore::get(rig.manager.store.as_ref(), ASK_ID)
+        .unwrap()
+        .unwrap();
+    assert_eq!(ask.auto_proceeded_at, None);
+    assert!(rig.transport.take().is_empty());
+}
+
 /// A mistake in a project's settings file must not keep its questions open for good.
 #[tokio::test]
 async fn a_due_question_goes_on_while_its_projects_settings_file_is_refused() {

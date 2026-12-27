@@ -86,6 +86,7 @@ pub(super) fn end(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusq
          WHERE agent_id=?1 AND residence_state IS NOT NULL",
         params![agent, now],
     )?;
+    crate::restored::forget_head_folder(tx, agent)?;
     Ok(())
 }
 

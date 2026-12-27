@@ -1027,6 +1027,50 @@ async fn crash_between_marker_and_send_recovers_same_generation_exactly_once() {
     assert!(f.row(&a).marker.is_none());
 }
 
+#[tokio::test]
+async fn restored_flow_recovery_sends_the_saved_ensure_only_after_wake() {
+    use prefrontal_core::manager::ManagerTaskStore as _;
+    use prefrontal_core_store::inbox::{DndLayerKey, MoveHoldOwner};
+    let f = Fixture::new();
+    let agent = f.agent("sleeping", Some(1), true);
+    f.declare_unapproved(&agent).await;
+    f.approve(1);
+    let marker =
+        f.r.prepare(&agent, PackageCardTrigger::Reconcile, now_ms(), false)
+            .await
+            .unwrap()
+            .markers
+            .pop()
+            .unwrap();
+    let key = DndLayerKey::MoveHold(agent.clone());
+    f.r.store
+        .save_module_config(
+            "restored",
+            &json!({
+                "run":"flow-backup","old_name":"Old","old_machine_id":"old","copied_at_ms":1,
+                "restored_at_ms":2,"this_computer":false,"done":[],"fonsos":[agent],
+            })
+            .to_string(),
+            2,
+        )
+        .unwrap();
+    f.r.store
+        .inbox_dnd_set_for(&key, None, 2, MoveHoldOwner::Person)
+        .unwrap()
+        .unwrap();
+    let f = f.restart();
+    f.recover().await;
+    assert!(f.calls("flow.instance.ensure").is_empty());
+    assert_eq!(f.row(&agent).marker, Some(marker.clone()));
+    f.r.store
+        .inbox_dnd_clear_for(&key, now_ms(), MoveHoldOwner::Person)
+        .unwrap();
+    f.recover().await;
+    let calls = f.calls("flow.instance.ensure");
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0]["params"]["generation"], marker.generation);
+}
+
 async fn paused_upgrade_removed(terminal: bool) {
     let f = Fixture::new();
     let a = f.agent("alpha", Some(1), true);

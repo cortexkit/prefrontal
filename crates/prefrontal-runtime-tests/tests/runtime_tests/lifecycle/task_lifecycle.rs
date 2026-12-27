@@ -26330,6 +26330,44 @@ async fn slot_prompt_pool_full_is_durable_and_sends_nothing() {
 }
 
 #[tokio::test]
+async fn automatic_worker_promotion_waits_for_the_first_replacement_answer() {
+    let task = "bg_queue_at_boot";
+    let rt = broca_prompt_test_runtime(task, "completed", HostStatusProbe::Idle);
+    let busy = saturate_prompt_project(&rt, task);
+    assert_eq!(
+        queue_test_prompt(&rt, task, "queued-at-boot").await["state"],
+        "queued"
+    );
+    *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result {
+        result_json: "{}".into(),
+    });
+    drop(busy);
+    let boot = now_ms();
+    rt.store.begin_automatic_work_replacement_check(boot);
+    rt.store
+        .replacement_capability_observed(true, boot)
+        .unwrap();
+    assert_eq!(rt.work.promote_queued_now(rt.owned_work_ports()).await, 0);
+    assert!(rt.store.get_intent("queued-at-boot").unwrap().is_none());
+    let before_sleep = boot - 11 * 60_000;
+    rt.store
+        .begin_automatic_work_replacement_check(before_sleep);
+    rt.store
+        .replacement_capability_observed(true, before_sleep)
+        .unwrap();
+    rt.store
+        .replacement_read_answered(before_sleep, before_sleep)
+        .unwrap();
+    assert_eq!(rt.work.promote_queued_now(rt.owned_work_ports()).await, 0);
+    let after_sleep = now_ms();
+    rt.store
+        .replacement_read_answered(after_sleep, after_sleep)
+        .unwrap();
+    assert_eq!(rt.work.promote_queued_now(rt.owned_work_ports()).await, 1);
+    wait_for_slot_prompt_dispatch(&rt, "queued-at-boot").await;
+}
+
+#[tokio::test]
 async fn slot_prompt_freed_capacity_dispatches_exactly_once() {
     let rt = broca_prompt_test_runtime("bg_slot_once", "completed", HostStatusProbe::Idle);
     let busy = saturate_prompt_project(&rt, "bg_slot_once");

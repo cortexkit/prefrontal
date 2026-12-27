@@ -17,9 +17,11 @@ use std::{fmt, path::Path};
 use std::{fs, path::PathBuf};
 
 mod apfs;
+mod file;
 mod git_path;
 mod linux_reflink;
 
+pub use file::{clone_private_file, clone_supported_between, rename_for_restore};
 pub use git_path::decode_git_quoted_path;
 
 /// Identifies one of the two copy-on-write implementations used by callers.

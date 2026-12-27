@@ -2286,7 +2286,10 @@ impl WorkService {
         crate::sidekick::task_role_pin::drop_lane_pin(&task_id);
         // Completed and errored runs remain resumable on the same session. Only
         // cancellation or deletion retires that session at the terminal boundary.
-        if matches!(terminal_reason, "cancelled" | "session_deleted") {
+        if matches!(
+            terminal_reason,
+            "cancelled" | "session_deleted" | prefrontal_core_store::replaced_computer::CODE
+        ) {
             if let Some(session_id) = session_id.as_deref() {
                 crate::persona::role::pin::store::release_spawn_session(session_id);
             }

@@ -279,9 +279,10 @@ pub(crate) fn record_delivery_conn(
     if let Some(id) = existing(conn, agent, delivery)? {
         return Ok(Some(id));
     }
-    let row=conn.query_row("SELECT canonical_body_bytes,urgency,sender_agent_id,queued_at_ms,expires_at_ms FROM agent_delivery
+    let row=conn.query_row(concat!("SELECT canonical_body_bytes,urgency,sender_agent_id,queued_at_ms,expires_at_ms FROM agent_delivery
         WHERE agent_id=?1 AND delivery_id=?2 AND state='accepted_queued' AND bounced_at_ms IS NULL
-        AND NOT EXISTS(SELECT 1 FROM bus_quarantine q JOIN bus_outbox b USING(msg_id) WHERE b.family='peer' AND b.object_key=?1 AND b.object_key2=?2)",params![agent,delivery],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Option<i64>>(4)?))).optional()?;
+        AND NOT ", crate::peer_messages::ended_by_restore!("agent_delivery", receipt), "
+        AND NOT EXISTS(SELECT 1 FROM bus_quarantine q JOIN bus_outbox b USING(msg_id) WHERE b.family='peer' AND b.object_key=?1 AND b.object_key2=?2)"),params![agent,delivery],|r|Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<String>>(2)?,r.get::<_,Option<i64>>(3)?,r.get::<_,Option<i64>>(4)?))).optional()?;
     let Some((bytes, urgency, sender, created, expiry)) = row else {
         return Ok(None);
     };
@@ -370,23 +371,31 @@ pub(crate) fn settle_landed_conn(conn: &Connection, item: &str, now: i64) -> rus
 const ADOPTION_CHUNK: usize = 200;
 
 /// Unread, undelivered peer messages without a previous wake-fire delivery.
-pub const PEER_DIRECT_SQL: &str =
+pub const PEER_DIRECT_SQL: &str = concat!(
     "SELECT p.id,p.recipient_agent_id,p.sender_agent_id,p.from_name,p.body,p.urgency,p.one_way,p.created_at
      FROM peer_messages p
      WHERE p.delivered_at IS NULL AND p.discarded_at IS NULL AND p.read_at IS NULL
+       AND NOT ",
+    crate::peer_messages::ended_by_restore!("p"),
+    "
        AND p.recipient_agent_id IS NOT NULL
        AND NOT EXISTS(SELECT 1 FROM wake_fire f WHERE f.agent_id=p.recipient_agent_id
            AND f.source_kind='peer_message' AND f.input_key=p.id
            AND (f.delivered_at IS NOT NULL OR f.acked_at IS NOT NULL))
-     ORDER BY p.created_at,p.id";
+     ORDER BY p.created_at,p.id"
+);
 
 /// Accepted peer deliveries still queued. The repeated `state IN` term names
 /// the partial index `idx_agent_delivery_recovery` exactly: SQLite only uses
 /// a partial index whose WHERE terms appear in the query.
-pub const PEER_QUEUED_SQL: &str = "SELECT agent_id,delivery_id FROM agent_delivery
+pub const PEER_QUEUED_SQL: &str = concat!(
+    "SELECT agent_id,delivery_id FROM agent_delivery
     WHERE state='accepted_queued' AND bounced_at_ms IS NULL
-      AND state IN ('prepared','accepted_queued')
-    ORDER BY queued_at_ms,committed_order";
+      AND state IN ('prepared','accepted_queued') AND NOT ",
+    crate::peer_messages::ended_by_restore!("agent_delivery", receipt),
+    "
+    ORDER BY queued_at_ms,committed_order"
+);
 
 fn peer_adoption_rows<T>(
     conn: &Connection,

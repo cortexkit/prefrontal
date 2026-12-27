@@ -115,6 +115,14 @@ phrases! {
         "No to the module.",
         [];
 
+    fonso_chat_missing(fonso: &Thing) => "title",
+        "A restored Fonso's chat wasn't in the backup.",
+        [Spec::thing("fonso", "fonso") => Some(fonso.value())];
+
+    fonso_chat_missing_more() => "sentence",
+        "The text below the title of `fonso_chat_missing`.",
+        [];
+
     fonso_chat_not_started(fonso: &Thing) => "title",
         "The first message that starts a Fonso's chat was refused. It's tried again in an hour, or when the model or the folder changes.",
         [

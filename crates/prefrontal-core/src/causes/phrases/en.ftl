@@ -112,6 +112,12 @@ do_not_allow = Don’t allow
 # The first message that starts a Fonso's chat was refused. It's tried again in an hour, or when the model or the folder changes.
 fonso_chat_not_started = { $fonso }’s chat didn’t start.
 
+# A restored Fonso's chat wasn't in the backup.
+fonso_chat_missing = { $fonso }’s chat isn’t in the backup.
+
+# The text below the title of `fonso_chat_missing`.
+fonso_chat_missing_more = Its board, tasks and messages are here, but it can’t answer without its chat. Bring back another backup that has the chat, or hire a new Fonso for its work.
+
 # The text below the title of `fonso_chat_not_started`.
 fonso_chat_not_started_more = Its waiting messages are kept. The next try is within an hour, or at once when you change its model or its project folder.
 

@@ -130,13 +130,13 @@ cortexkit-claustrum-client = "=0.25.0"
 # binary from ../subconscious separately; that build never touches this lock.
 subc-protocol = "=0.40.19"
 subc-transport = "=0.20.4"
-subc-client-rs = "=0.52.35"
+subc-client-rs = "=0.52.36"
 subc-config = "=0.2.19"
 subc-control = "=0.52.28"
 subc-daemon = "=0.77.1"
 # The one launch-nonce reader (`subc_os::launch_nonce()`): every module read of
 # the nonce goes through it, so the pipe the daemon hands over is read once.
-subc-os = "=0.1.95"
+subc-os = "=0.1.96"
 # The tool-provider/v1 wire contract and conformance runner from CortexKit's
 # shared commons repository. These releases include the user-commands wire.
 cortexkit-role-tool-provider = "=0.15.45"

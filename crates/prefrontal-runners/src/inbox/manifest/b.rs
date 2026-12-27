@@ -82,7 +82,7 @@ pub const ROWS: &[FamilyRow] = &[
         #[cfg(any(test, feature = "test-support"))]
         sites: &[
             site(
-                "crates/prefrontal-core-module/src/manager_runtime.rs",
+                "crates/prefrontal-core-module/src/manager_runtime/ask_reminder_recheck.rs",
                 "ManagerRuntime::recheck_due_ask_reminder",
                 "\"renudge_parent\"",
             ),

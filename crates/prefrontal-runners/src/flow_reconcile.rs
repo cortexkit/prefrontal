@@ -1360,6 +1360,15 @@ impl FlowReconciler {
         tokio::spawn(async move {
             // Keep the slot alive while the reply is outstanding, without
             // holding the mutex across the wire call.
+            if matches!(marker.operation, InstanceOp::Ensure { .. })
+                && !matches!(
+                    this.store.flow_instance_ensure_waits(&marker.agent_id),
+                    Ok(false)
+                )
+            {
+                this.in_flight.lock().unwrap().remove(&key);
+                return;
+            }
             let lock = this.agent_lock(&marker.agent_id);
             let reply = this
                 .transmit(&marker, basal_owns_approvals, persona.as_ref())

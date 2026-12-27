@@ -1051,6 +1051,7 @@ impl CampaignService {
         ports: Arc<dyn CampaignPorts>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(ports.store())?;
         for key in [
             "roster",
             "rosterByClass",

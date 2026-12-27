@@ -257,6 +257,7 @@ where
             _ => ReleaseTarget::Workflow,
         };
         let release = target != ReleaseTarget::Workflow
+            || intent.reason == reason::FONSO_RESTORED_AWAY
             || (intent.reason != reason::TASK_ENDED
                 && may_release(intent.project_root.as_ref(), &intent.session_id));
         let settle = |outcome: &str, error: Option<&str>| {

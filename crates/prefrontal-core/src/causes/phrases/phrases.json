@@ -295,6 +295,23 @@
       "about": "No to the module."
     },
     {
+      "code": "fonso_chat_missing",
+      "as": "title",
+      "about": "A restored Fonso's chat wasn't in the backup.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_chat_missing_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_chat_missing`."
+    },
+    {
       "code": "fonso_chat_not_started",
       "as": "title",
       "about": "The first message that starts a Fonso's chat was refused. It's tried again in an hour, or when the model or the folder changes.",

@@ -21,14 +21,106 @@ use prefrontal_base::{
     harness_move::sealed::{stored_parts, wire_parts},
     runner_head::declares_group,
 };
+use prefrontal_core_store::restored::{RestoreAbortAnswer, RestoreChatRoute};
 use prefrontal_core_store::runner_head::switch_harness::app::FreezeBlocker;
 
 use super::*;
+use super::{RestoreChatHead as Head, RestoreChatRunner as Runner};
 use crate::llm_runner_consumer::refusal_rule;
 
 const OP_INSTALL_VIEW: &str = "session.install_view";
 const OP_DESCRIBE: &str = "role.describe";
 const OP_HEAD: &str = "session.head";
+
+impl Clients {
+    async fn restore_call(
+        &self,
+        route: &RestoreChatRoute,
+        op: &'static str,
+        params: Value,
+    ) -> Option<WireReply> {
+        let chat = Chat {
+            runner: route.runner.clone().unwrap_or_else(|| {
+                prefrontal_base::harness_move::start::runner_module(&route.harness).into()
+            }),
+            harness: route.harness.clone(),
+            session: route.session.clone(),
+        };
+        tokio::time::timeout(Duration::from_secs(5), self.sealed_call(&chat, op, params))
+            .await
+            .ok()?
+            .ok()
+    }
+}
+
+#[async_trait]
+impl Runner for Clients {
+    async fn head(&self, route: &RestoreChatRoute) -> Option<Head> {
+        match self.restore_call(route, OP_HEAD, json!({})).await? {
+            WireReply::Result(result)
+                if serde_json::from_value::<HeadMeta>(result.clone()).is_ok() =>
+            {
+                Some(Head::Present)
+            }
+            WireReply::Error(error) => match error.get("code")?.as_str()? {
+                "session_unknown" => Some(Head::Unknown),
+                "session_left" | "session_not_frozen" => Some(Head::Present),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    async fn leave(&self, route: &RestoreChatRoute, id: &str, key: &str) -> bool {
+        match self
+            .restore_call(
+                route,
+                ops::SEALED_HISTORY_LEAVE,
+                json!({"move_id":id,"request_key":key}),
+            )
+            .await
+        {
+            Some(WireReply::Result(result)) => {
+                serde_json::from_value::<LeaveAnswer>(result).is_ok()
+            }
+            Some(WireReply::Error(error)) => error["code"] == "session_unknown",
+            _ => false,
+        }
+    }
+
+    async fn abort(
+        &self,
+        route: &RestoreChatRoute,
+        id: &str,
+        key: &str,
+    ) -> Option<RestoreAbortAnswer> {
+        match self
+            .restore_call(
+                route,
+                ops::HARNESS_MOVE_ABORT,
+                json!({"move_id":id,"request_key":key}),
+            )
+            .await?
+        {
+            WireReply::Result(result) if !id.starts_with("restore:") && result.is_object() => {
+                Some(RestoreAbortAnswer::NothingHeld)
+            }
+            WireReply::Result(result) => {
+                let result = result.as_object()?;
+                match (result.len(), result.get("lifted").and_then(Value::as_str)) {
+                    (0, _) => Some(RestoreAbortAnswer::NothingHeld),
+                    (1, Some("frozen")) => Some(RestoreAbortAnswer::Frozen),
+                    (1, Some("left")) => Some(RestoreAbortAnswer::Left),
+                    _ => None,
+                }
+            }
+            WireReply::Error(error) if error["code"] == "session_unknown" => {
+                Some(RestoreAbortAnswer::SessionUnknown)
+            }
+            _ => None,
+        }
+    }
+}
 
 impl Clients {
     /// Call a chat on its own route. The old chat and a session that is dropped

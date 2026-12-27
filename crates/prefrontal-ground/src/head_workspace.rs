@@ -44,7 +44,16 @@ pub fn for_rootless_fonso(
     {
         return Ok(None);
     }
-    let Some(components) = workspace_components(&agent.agent_id) else {
+    let path = create_private_workspace(store, &agent.agent_id)?;
+    Ok(Some(RootlessWorkspace {
+        project_id: project_id.clone(),
+        path,
+    }))
+}
+
+/// A restored head without a project folder must not create anything at its old path.
+pub fn create_private_workspace(store: &AlfonsoCoreStore, agent: &str) -> io::Result<String> {
+    let Some(components) = workspace_components(agent) else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "invalid agent ID for private workspace",
@@ -64,14 +73,10 @@ pub fn for_rootless_fonso(
         path.push(component);
         crate::private_state::create_private_dir(&path)?;
     }
-    let path = path.into_os_string().into_string().map_err(|_| {
+    path.into_os_string().into_string().map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidData,
             "private workspace path is not UTF-8",
         )
-    })?;
-    Ok(Some(RootlessWorkspace {
-        project_id: project_id.clone(),
-        path,
-    }))
+    })
 }

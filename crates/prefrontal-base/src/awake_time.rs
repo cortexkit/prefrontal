@@ -120,6 +120,7 @@ impl AwakeTime {
     /// Note that the timer runs. A sleep since its last pass is written to the store at once, the
     /// pass itself only now and then.
     pub fn note_pass(&self, store: &AlfonsoCoreStore, now: i64) {
+        store.automatic_work_wait_until(now);
         self.note_pass_inner(store, now, false);
     }
 

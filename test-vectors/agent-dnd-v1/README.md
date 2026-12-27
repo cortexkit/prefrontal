@@ -103,6 +103,14 @@ null), `held`, and `held_by`.
 
 A person's **Wake** (`dnd.clear`) removes both `person` and any `restart` claim
 for that agent. It never removes `move`, so an agent move keeps deliveries held.
+
+A replaced computer adds the indefinite `replaced` claim. No app or runner
+sets or clears it; clearing `person` or ending `restart` leaves it in place.
+`replaced-set-person.json` and `replaced-clear-person.json` show it in the
+mutation replies. `fleet-replaced.json` shows the full `fleet.status` reply,
+and `watch-replaced.json` shows the changed `agents` projection in a
+`fleet.status_watch` patch. `agent.person_wrote` does not expose claim names;
+while `replaced` holds the target, it replies `woke: false, held: true`.
 Once the source freezes the person's claim for transfer, it refuses changes to
 that claim. The claim travels with the move and can be cleared on the destination.
 A terminal or the move driver clears only its own claim. `dnd.clear` returns

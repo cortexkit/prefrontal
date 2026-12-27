@@ -253,8 +253,8 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
             return Ok(row.removed_at.is_none() && row.scope_epoch == epoch);
         }
         // A quick chat has a table of its own, because it belongs to no agent.
-        if self.store.quick_session_for_scope(reference)?.is_some() {
-            return Ok(epoch == super::quick_sessions::SCOPE_EPOCH);
+        if let Some(row) = self.store.quick_session_for_scope(reference)? {
+            return Ok(row.restore_folder.is_none() && epoch == row.scope_epoch);
         }
         Ok(false)
     }

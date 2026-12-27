@@ -1,5 +1,6 @@
 use super::*;
 use prefrontal_core::manager::store::ManagerTaskStore;
+use prefrontal_core_store::restored::RestoredQuickFolder;
 
 impl Service {
     pub(super) fn list(&self, params: Value, port: &dyn SessionPort) -> Reply {
@@ -93,9 +94,29 @@ impl Service {
     pub(super) async fn finish_delete(&self, key: &str, id: &str, port: &dyn SessionPort) -> Reply {
         let _session = self.lock("session", id).await;
         let deleted = Ok(json!({"deleted":true}));
-        let Some(row) = self.store.quick_session(id).map_err(store_error)? else {
+        let Some(mut row) = self.store.quick_session(id).map_err(store_error)? else {
             return self.save(key, deleted);
         };
+        if row.restore_folder.is_some() {
+            // Its project may never come back to this computer, and a deletion doesn't need it.
+            let session = RestoredQuickFolder {
+                id: row.id,
+                project: row.project_id,
+                folder: row.folder,
+                scope_epoch: row.scope_epoch,
+                own: true,
+            };
+            let folder = own_folder::create_restored(&self.store, id, session.scope_epoch)
+                .map_err(|error| own_folder::folder_error(id, error))?;
+            self.changed(id, false, || {
+                self.store.bind_restored_quick_folder(&session, &folder)
+            })?;
+            prefrontal_core_module::scope_owner::scope_set_changed();
+            row = match self.store.quick_session(id).map_err(store_error)? {
+                Some(row) => row,
+                None => return self.save(key, deleted),
+            };
+        }
         self.store
             .begin_quick_session_delete(key, id)
             .map_err(store_error)?;

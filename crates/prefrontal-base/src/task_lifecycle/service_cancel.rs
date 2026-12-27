@@ -33,6 +33,62 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 impl WorkService {
+    /// Cancel the runner and release its scope without discarding the checkout.
+    pub async fn cancel_for_replaced_computer(
+        &self,
+        ports: Arc<dyn WorkPorts>,
+        task_id: &str,
+    ) -> Result<Option<String>, ManagerOpError> {
+        use prefrontal_core_store::replaced_computer::CODE;
+        let Some(task) = self
+            .ctx
+            .store
+            .get_task(task_id)
+            .map_err(ManagerOpError::store)?
+        else {
+            return Ok(Some("not_found".into()));
+        };
+        let state = task.task_state.as_deref().unwrap_or(&task.status_snapshot);
+        if is_terminal_state_token(state) {
+            if task.terminal_reason.as_deref() == Some(CODE) {
+                return Ok(ports
+                    .stop_cancelled_scope(task_id, CANCEL_REPLY_BUDGET_MS)
+                    .await?
+                    .then(|| "cancelled".into()));
+            }
+            return Ok(Some(state.into()));
+        }
+        self.queued.lock().expect("queued poisoned").remove(task_id);
+        let event = if state.starts_with("detached") {
+            TaskTransitionEvent::SessionDeleted
+        } else {
+            TaskTransitionEvent::CancelTask
+        };
+        let Some(tail) = self
+            .finalize_terminal_durable_with_actor(
+                ports.as_ref(),
+                &task,
+                event,
+                CODE,
+                Some(CODE.into()),
+                false,
+                true,
+                false,
+                None,
+                true,
+                false,
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        self.run_terminal_tail(ports.as_ref(), tail).await;
+        Ok(ports
+            .stop_cancelled_scope(task_id, CANCEL_REPLY_BUDGET_MS)
+            .await?
+            .then(|| "cancelled".into()))
+    }
+
     /// CANCEL a task (`background_finalize(cancel)`): stop the worker AND discard its worktree.
     /// Routes by current state: a TERMINAL task is a pure discard (stop is a no-op); an ACTIVE
     /// (pending/running) or DETACHED task is terminalized through the shared terminal core (which
@@ -90,6 +146,16 @@ impl WorkService {
     ) -> bool {
         let parent_task_id = cascade.parent_task_id.as_str();
         let parent_session_id = cascade.parent_session_id.as_str();
+        let replacing = self
+            .ctx
+            .store
+            .get_task(parent_task_id)
+            .ok()
+            .flatten()
+            .is_some_and(|parent| {
+                parent.terminal_reason.as_deref()
+                    == Some(prefrontal_core_store::replaced_computer::CODE)
+            });
         let children = match self
             .ctx
             .store
@@ -112,6 +178,15 @@ impl WorkService {
                 continue;
             }
             let child_id = child.background_task_id;
+            if replacing {
+                if let Err(error) = self
+                    .cancel_for_replaced_computer(ports.clone(), &child_id)
+                    .await
+                {
+                    tracing::warn!(task_id = %child_id, message = %error.message, "could not cancel child of a worker on a replaced computer");
+                }
+                continue;
+            }
             let params = json!({
                 "backgroundTaskId": child_id,
                 "reason": format!("parent task {parent_task_id} terminalized"),

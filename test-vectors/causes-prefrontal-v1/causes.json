@@ -127,6 +127,11 @@
       "about": "The Fonso went on in another chat meanwhile, so the change wasn't sent."
     },
     {
+      "code": "computer_starts_nothing",
+      "group": "other",
+      "about": "Another computer took this one's place, so no Fonso, worker or import starts here."
+    },
+    {
       "code": "confirmation_not_ready",
       "group": "wait",
       "about": "The computer can't show the question for a confirmation yet."
@@ -1263,6 +1268,11 @@
       "about": "A request has been waiting for its answer much longer than usual."
     },
     {
+      "code": "restore_cut_off",
+      "group": "other",
+      "about": "A restore stopped while it put the data in place."
+    },
+    {
       "code": "review_gone",
       "group": "not_found",
       "about": "The review or the note isn't there any more."
@@ -1766,7 +1776,7 @@
     {
       "code": "wake_fonsos",
       "group": "other",
-      "about": "All Fonsos sleep after a restore, so that none goes on with old work by itself. The person wakes them.",
+      "about": "Fonsos came back asleep and wait to be woken.",
       "values": [
         {
           "name": "count",
@@ -2118,6 +2128,23 @@
       "code": "do_not_allow",
       "as": "button",
       "about": "No to the module."
+    },
+    {
+      "code": "fonso_chat_missing",
+      "as": "title",
+      "about": "A restored Fonso's chat wasn't in the backup.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_chat_missing_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_chat_missing`."
     },
     {
       "code": "fonso_chat_not_started",

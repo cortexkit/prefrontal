@@ -13,6 +13,9 @@ use std::path::Path;
 use crate::IsoError;
 use crate::{BackendKind, IsoResult, IsolationBackend, ProbeResult};
 
+#[cfg(target_os = "linux")]
+pub(crate) use imp::clone_extents;
+
 pub struct LinuxReflinkBackend;
 
 pub fn backend() -> &'static dyn IsolationBackend {
@@ -264,11 +267,7 @@ mod imp {
             .open(dst)
             .map_err(|err| IsoError::other(format!("create {}: {err}", dst.display())))?;
 
-        // SAFETY: both file descriptors are valid for the duration of the call.
-        // FICLONE copies metadata into `dst_file` and does not retain either fd.
-        let rc = unsafe { libc::ioctl(dst_file.as_raw_fd(), FICLONE, src_file.as_raw_fd()) };
-        if rc != 0 {
-            let err = std::io::Error::last_os_error();
+        if let Err(err) = clone_extents(&src_file, &dst_file) {
             let _ = fs::remove_file(dst);
             return Err(map_clone_error(src, dst, err));
         }
@@ -276,6 +275,16 @@ mod imp {
         preserve_permissions(dst, &meta)?;
         let _ = set_times_nofollow(dst, &meta);
         Ok(())
+    }
+
+    pub(crate) fn clone_extents(src: &File, dst: &File) -> std::io::Result<()> {
+        // SAFETY: both descriptors stay valid for the call, which does not retain them.
+        let rc = unsafe { libc::ioctl(dst.as_raw_fd(), FICLONE, src.as_raw_fd()) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
     }
 
     fn map_clone_error(src: &Path, dst: &Path, err: std::io::Error) -> IsoError {

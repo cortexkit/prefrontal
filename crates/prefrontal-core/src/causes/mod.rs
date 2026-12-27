@@ -23,6 +23,7 @@ pub mod hire;
 pub mod import;
 pub mod phrases;
 pub mod refusals;
+pub mod restore;
 pub mod switch;
 pub mod task;
 pub mod turn;
@@ -52,6 +53,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::programs::CHAT_MODULE_UNUSABLE,
         health::CHAT_STATE_UNREADABLE,
         refusals::fonsos::CHAT_WAS_REPLACED,
+        refusals::requests::COMPUTER_STARTS_NOTHING,
         refusals::requests::CONFIRMATION_NOT_READY,
         health::DATA_CHECK_UNFINISHED,
         refusals::requests::DELIVERY_NOT_POSSIBLE,
@@ -196,6 +198,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::fonsos::REPORTS_TO_NEEDS_UPDATE,
         refusals::fonsos::REPORTS_TO_NOT_POSSIBLE,
         health::REQUEST_SLOW,
+        restore::RESTORE_CUT_OFF,
         refusals::questions::REVIEW_GONE,
         refusals::questions::REVIEW_NOTE_TOO_LONG,
         refusals::rooms::ROOM_BEING_CREATED,
@@ -274,7 +277,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         health::UPDATES_WAITING,
         refusals::imports::UPLOAD_DAMAGED,
         refusals::imports::UPLOAD_GONE,
-        health::WAKE_FONSOS,
+        restore::WAKE_FONSOS,
         health::WAKEUPS_STUCK,
         health::WORK_RECORDS_DIFFER,
         refusals::workers::WORKER_ENDED,

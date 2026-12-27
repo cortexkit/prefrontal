@@ -24,6 +24,12 @@ pub const CHANGE_UNKNOWN: StaticCauseDefinition = StaticCauseDefinition::new(
     "No answer came, so nobody knows yet whether the change was made.",
 );
 
+pub const COMPUTER_STARTS_NOTHING: StaticCauseDefinition = StaticCauseDefinition::new(
+    "computer_starts_nothing",
+    "other",
+    "Another computer took this one's place, so no Fonso, worker or import starts here.",
+);
+
 pub const CONFIRMATION_NOT_READY: StaticCauseDefinition = StaticCauseDefinition::new(
     "confirmation_not_ready",
     "wait",

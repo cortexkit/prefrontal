@@ -88,6 +88,10 @@ pub(crate) async fn execute(
     }
     let input =
         serde_json::from_value::<Input>(args.clone()).map_err(|_| refusal("invalid_params"))?;
+    if matches!(&input, Input::Propose { .. }) {
+        crate::op_error::ManagerOpError::require_current_computer(&state.store)
+            .map_err(|error| ErrorBody::new(error.code, error.message))?;
+    }
     let mut configuration_titles = None;
     let (action, reason, context, context_words, attachment) = match input {
         Input::List => {

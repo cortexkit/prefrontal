@@ -73,7 +73,7 @@ pub struct PeerFullRenderCandidate {
 /// not have to be visited at boot. `?1` is the publish cutoff. Health measures
 /// the age of this new publication from `?2`, not the original message time
 /// (which stays in agent_delivery.queued_at_ms).
-pub(crate) const REANNOUNCE_EXPIRED_PEER_SQL: &str =
+pub(crate) const REANNOUNCE_EXPIRED_PEER_SQL: &str = concat!(
     "UPDATE bus_outbox SET published_at=NULL,stream_seq=NULL,created_at=?2
     WHERE rowid IN (
         SELECT b.rowid FROM agent_delivery d INDEXED BY idx_agent_delivery_expiry
@@ -81,15 +81,20 @@ pub(crate) const REANNOUNCE_EXPIRED_PEER_SQL: &str =
             ON b.family='peer' AND b.object_kind='agent_delivery'
             AND b.object_key=d.agent_id AND b.object_key2=d.delivery_id
         WHERE d.state='accepted_queued' AND d.bounced_at_ms IS NULL AND b.published_at<=?1
-    )";
+          AND NOT ",
+    crate::peer_messages::ended_by_restore!("d", receipt),
+    "
+    )"
+);
 
 /// Writes the missing announcement of every queued peer delivery. `?1` is now.
-pub(crate) const BACKFILL_PEER_SQL: &str = "INSERT INTO bus_outbox(msg_id,family,object_kind,object_key,object_key2,created_at)
+pub(crate) const BACKFILL_PEER_SQL: &str = concat!("INSERT INTO bus_outbox(msg_id,family,object_kind,object_key,object_key2,created_at)
     SELECT ck_peer_msg_id(d.agent_id,d.delivery_id),'peer','agent_delivery',d.agent_id,d.delivery_id,?1
     FROM agent_delivery d WHERE d.state='accepted_queued' AND d.bounced_at_ms IS NULL
+    AND NOT ", crate::peer_messages::ended_by_restore!("d", receipt), "
     AND NOT EXISTS(SELECT 1 FROM bus_outbox b WHERE b.family='peer' AND b.object_kind='agent_delivery'
         AND b.object_key=d.agent_id AND b.object_key2=d.delivery_id)
-    ORDER BY d.agent_id,d.committed_order";
+    ORDER BY d.agent_id,d.committed_order");
 
 pub(crate) fn backfill(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
     // After 24 hours the announcement is outside both stream retention and its
@@ -111,8 +116,13 @@ impl AlfonsoCoreStore {
     ) -> Result<bool, CoreStoreError> {
         self.with_conn(|conn| {
             let tx=conn.unchecked_transaction()?;
-            let receipt=tx.query_row("SELECT delivered_at IS NOT NULL OR read_at IS NOT NULL, discarded_at IS NOT NULL FROM peer_messages WHERE id=?2 AND recipient_agent_id=?1",params![agent,delivery],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,bool>(1)?))).optional()?;
-            if let Some((delivered,discarded))=receipt {
+            let receipt=tx.query_row(concat!("SELECT delivered_at IS NOT NULL OR read_at IS NOT NULL, discarded_at IS NOT NULL,
+                ", crate::peer_messages::ended_by_restore!("p"), " FROM peer_messages p WHERE id=?2 AND recipient_agent_id=?1"),params![agent,delivery],|r|Ok((r.get::<_,bool>(0)?,r.get::<_,bool>(1)?,r.get::<_,bool>(2)?))).optional()?;
+            if let Some((delivered,discarded,restored))=receipt {
+                if restored {
+                    tx.commit()?;
+                    return Ok(true);
+                }
                 if delivered {
                     tx.execute("UPDATE agent_delivery SET state='accepted_delivered',accepted_disposition='delivered' WHERE agent_id=?1 AND delivery_id=?2 AND state='accepted_queued' AND bounced_at_ms IS NULL",params![agent,delivery])?;
                 }

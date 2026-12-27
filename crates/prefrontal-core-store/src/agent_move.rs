@@ -820,6 +820,25 @@ impl AlfonsoCoreStore {
         self.with_read(|c| load_cut(c, cut))
     }
 
+    pub fn replaced_computer_move_status(
+        &self,
+        cut: &str,
+    ) -> Result<Option<&'static str>, CoreStoreError> {
+        self.with_read(|c| {
+            if release::released(c, cut)? {
+                return Ok(Some("released"));
+            }
+            if c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_move_incoming WHERE cut_id=?1)",
+                [cut],
+                |r| r.get(0),
+            )? {
+                return Ok(Some("arriving"));
+            }
+            Ok(load_cut(c, cut)?.and_then(|row| (row.step == "aborted").then_some("cancelled")))
+        })
+    }
+
     pub fn agent_move_snapshot(
         &self,
         header: &MoveHeader,

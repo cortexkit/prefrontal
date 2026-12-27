@@ -96,6 +96,8 @@ fn retry_disposition(stopped: &ImportFailure) -> Disposition {
         } else {
             Disposition::BumpAttempt
         }
+    } else if stopped.code == "computer_replaced" {
+        Disposition::Final
     } else {
         disposition(stopped.failed_call.as_deref(), &stopped.code)
     }

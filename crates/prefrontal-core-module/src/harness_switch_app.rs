@@ -272,6 +272,13 @@ pub(crate) async fn serve(
     if let Some(refusal) = crate::breaker_method_gate(state.breaker.as_ref(), method) {
         return refusal;
     }
+    if method == START {
+        if let Err(error) =
+            prefrontal_base::op_error::ManagerOpError::require_current_computer(&state.store)
+        {
+            return crate::error_outcome(error.code, error.message);
+        }
+    }
     let ops = AppSwitchOps {
         store: &state.store,
         signal_switch_driver: &|id| drivers(state).signal(id),

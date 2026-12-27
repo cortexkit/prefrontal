@@ -4387,7 +4387,10 @@ mod tests {
         s.with_conn(|c| {
             let mut count=0;
             for (file,source) in sources {
-                for sql in reader_literals(source) {
+                // A statement that `concat!` joins isn't whole in any one literal; the joined
+                // text of the registry's is checked instead.
+                let joined=(file=="agent_registry.rs").then(||crate::agent_registry::EXPIRED_DELIVERIES_SQL.to_owned());
+                for sql in reader_literals(source).into_iter().filter(|sql|!sql.trim_end().ends_with(" NOT")).chain(joined) {
                     let words:Vec<_>=sql.split_whitespace().collect();
                     if !sql.trim_start().starts_with("SELECT ") || !words.windows(2).any(|w|matches!(w[0],"FROM"|"JOIN") && matches!(w[1].trim_matches(['(',')',';',',']),"agent"|"agent_name_claim")) { continue; }
                     if sql.contains('{') {

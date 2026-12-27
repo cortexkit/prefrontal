@@ -1051,6 +1051,15 @@ impl ManagerRuntime {
 
     /// Reconcile sidekick requests before the module-gone watcher and task recovery run.
     pub(crate) fn recover_sidekick_items_on_boot(&self) -> Result<(usize, usize), ManagerOpError> {
+        if self
+            .store
+            .active_computer_replacement()
+            .map_err(ManagerOpError::store)?
+            .is_some()
+        {
+            // The background cancellation loop stops these requests while the replacement is active.
+            return Ok((0, 0));
+        }
         let now = now_ms();
         let mut lost = 0;
         let mut retained = Vec::new();

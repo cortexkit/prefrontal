@@ -4,5 +4,6 @@
 mod cli_help;
 mod core_config_startup;
 mod doctor;
+mod restore_command;
 #[cfg(windows)]
 mod windows_program_info;

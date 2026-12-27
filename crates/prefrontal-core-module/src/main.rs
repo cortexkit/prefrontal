@@ -141,10 +141,9 @@ mod worker_describe_tests;
 mod workspace_document_vectors;
 mod workspace_tool;
 mod write_ledger_pass;
-// The knowhow catalog lives in the library, so the persona substrate resolves
-// attached skills using the library's established precedence rules. These
-// root-level imports keep library-owned dispatch modules available through this
-// binary's module tree.
+// The knowhow catalog lives in the library, so that personas resolve their skills
+// by the library's rules of precedence. These imports make the library's dispatch
+// modules reachable from this binary's module tree.
 use prefrontal_core_module::{agent_registry_ops, entorhinal_residence_delivery, knowhow};
 mod knowhow_search_runtime;
 use knowhow_search_runtime::handle_knowhow_tool_call;
@@ -156,6 +155,7 @@ mod import_run_app;
 #[cfg(test)]
 mod operation_titles;
 mod operations;
+mod restored_start;
 use operations::served_operations;
 mod operator_confirmation;
 #[cfg(test)]
@@ -181,9 +181,9 @@ use prefrontal_core::{
 use prefrontal_core_module::llm_runner_consumer::oneshot::{LlmOneshotOutcome, LlmOneshotParams};
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
 use prefrontal_core_module::persona;
-use prefrontal_core_module::projects_consumer::ProjectsRegistryConfig;
 use prefrontal_core_module::projects_consumer::{
-    ProjectStampError, ProjectStampOutcome, SharedProjectsConsumer, UnavailableCause,
+    ProjectStampError, ProjectStampOutcome, ProjectsRegistryConfig, SharedProjectsConsumer,
+    UnavailableCause,
 };
 use prefrontal_core_module::schedule_driver_contract::RecoveryRearmSite;
 use prefrontal_core_module::shutdown::RequestLedger;

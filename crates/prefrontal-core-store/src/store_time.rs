@@ -1,6 +1,6 @@
 //! The time that the store keeps of itself, so that a start can tell an older copy of it.
 
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::{change_feed::STORE_TIME_KEY, AlfonsoCoreStore, CoreStoreError};
@@ -21,6 +21,17 @@ fn decode(json: Option<String>) -> rusqlite::Result<Option<StoreTime>> {
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
     })
     .transpose()
+}
+
+pub(crate) fn write_store_time(conn: &Connection, time: &StoreTime) -> rusqlite::Result<()> {
+    let value = serde_json::to_string(time)
+        .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+    conn.execute(
+        "INSERT INTO module_config(key,value_json,updated_at) VALUES(?1,?2,?3)
+         ON CONFLICT(key) DO UPDATE SET value_json=?2,updated_at=?3",
+        params![STORE_TIME_KEY, value, time.at],
+    )?;
+    Ok(())
 }
 
 impl AlfonsoCoreStore {
@@ -54,13 +65,7 @@ impl AlfonsoCoreStore {
                 )?
                 .and_then(|stored| stored.computer),
             };
-            let value = serde_json::to_string(&StoreTime { at: now, computer })
-                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-            conn.execute(
-                "INSERT INTO module_config(key,value_json,updated_at) VALUES(?1,?2,?3)
-                 ON CONFLICT(key) DO UPDATE SET value_json=?2,updated_at=?3",
-                params![STORE_TIME_KEY, value, now],
-            )?;
+            write_store_time(conn, &StoreTime { at: now, computer })?;
             Ok(Some(conn.total_changes()))
         })
     }

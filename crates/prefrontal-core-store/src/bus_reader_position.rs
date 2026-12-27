@@ -1,7 +1,15 @@
 //! Positions confirmed by the broker for the local module's readers.
 
 use crate::{AlfonsoCoreStore, CoreStoreError};
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
+
+pub(crate) fn stage_rewinds(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE bus_reader_position SET rewind_after=ack_floor WHERE rewind_after IS NULL",
+        [],
+    )?;
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReaderStream {
@@ -56,13 +64,7 @@ impl AlfonsoCoreStore {
     }
 
     pub fn stage_bus_reader_rewinds(&self) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "UPDATE bus_reader_position SET rewind_after=ack_floor WHERE rewind_after IS NULL",
-                [],
-            )?;
-            Ok(())
-        })
+        self.with_conn(stage_rewinds)
     }
 
     pub fn finish_bus_reader_rewind(

@@ -75,6 +75,9 @@ async fn read<E: std::fmt::Debug>(
         .quick_session_for_chat(&chat.runner, &chat.harness, &chat.session)
         .map_err(unavailable)?
         .ok_or_else(|| ErrorBody::new("session_unknown", "No open quick session has this name."))?;
+    if row.restore_folder.is_some() {
+        return Err(super::quick_sessions::refusal("folder_not_approved"));
+    }
     let mut reply = json!({"folder":row.folder});
     if let Some(project_id) = row.project_id {
         reply["project_id"] = json!(project_id);

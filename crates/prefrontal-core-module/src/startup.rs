@@ -315,6 +315,7 @@ impl CoreHandler {
                 .work
                 .awake
                 .note_start(&store, prefrontal_base::clock::now_ms());
+            store.begin_automatic_work_replacement_check(prefrontal_base::clock::now_ms());
         }
         Ok(PreparedStartup {
             store,
@@ -407,6 +408,13 @@ impl CoreHandler {
                 return Err(InitializationPhase::ManagerRehydrate.failure(decision.into_error()));
             }
             store
+                .rehydrate_computer_replacement(now_ms() as i64)
+                .map_err(|error| {
+                    InitializationPhase::ManagerRehydrate.failure(ModuleError::Message(format!(
+                        "rehydrate computer replacement: {error}"
+                    )))
+                })?;
+            store
                 .set_cadence_silence_loops_enabled(now_ms() as i64)
                 .map_err(|error| {
                     InitializationPhase::ManagerRehydrate.failure(ModuleError::Message(format!(
@@ -446,6 +454,15 @@ impl CoreHandler {
                 eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: whether the store is an older copy couldn't be checked: {error}");
             })
             .ok();
+            if store_clock.is_some()
+                && machine_id
+                    .as_deref()
+                    .is_some_and(|id| crate::MachineId::parse(id).is_ok())
+            {
+                if let Err(error) = crate::restored_start::machine_done(&store, now_ms() as i64) {
+                    tracing::warn!(%error, "restore could not record the adopted machine id");
+                }
+            }
             prefrontal_core_module::scope_owner::scope_set_changed();
         }
 
@@ -491,14 +508,25 @@ impl CoreHandler {
             let (wake, worker) = crate::import_run_app::Wake::start(&manager, Arc::clone(&store));
             let _ = background_tasks.import_runs.set(wake);
             background_tasks._handles.push(worker);
+            let quick = background_tasks.quick_sessions.get_or_init(|| {
+                Arc::new(crate::app_operation::quick_sessions::Service::new(
+                    Arc::clone(&store),
+                ))
+            });
+            quick.follow_runs(prefrontal_core_module::bus::run_events(&manager), &manager);
+            background_tasks._handles.push(crate::restored_start::spawn(
+                Arc::clone(&store),
+                manager.shared_projects_consumer(),
+                Arc::clone(quick),
+            ));
             background_tasks
-                .quick_sessions
-                .get_or_init(|| {
-                    Arc::new(crate::app_operation::quick_sessions::Service::new(
-                        Arc::clone(&store),
-                    ))
-                })
-                .follow_runs(prefrontal_core_module::bus::run_events(&manager), &manager);
+                ._handles
+                .push(crate::restored_start::spawn_chats(
+                    Arc::clone(&store),
+                    prefrontal_core_module::harness_move_clients::restore_chat_client(Arc::clone(
+                        &manager,
+                    )),
+                ));
             background_tasks
                 ._handles
                 .push(prefrontal_core_module::bus::start(
@@ -644,6 +672,52 @@ impl CoreHandler {
             }
         });
         let entorhinal_changes = state.manager.entorhinal_changes();
+        let replacement = tokio::spawn({
+            let store = Arc::clone(&state.store);
+            let closed = closed.clone();
+            let connection_file = self.inner.connection_file_path.clone();
+            let catalog = state.manager.catalog_consumer();
+            let residence_wake = entorhinal_changes.agent_waiting();
+            async move {
+                let follow = prefrontal_core_module::callosum_consumer::replacement::follow(
+                    &connection_file,
+                    &catalog,
+                    &store,
+                    |row| match store.observe_computer_replacement(row, now_ms() as i64) {
+                        Ok(true) => {
+                            residence_wake.notify_one();
+                            true
+                        }
+                        Ok(false) => true,
+                        Err(error) => {
+                            tracing::warn!(%error, "could not record computer replacement");
+                            false
+                        }
+                    },
+                );
+                tokio::select! { _ = closed => {}, _ = follow => {} }
+            }
+        });
+        let replacement_work = tokio::spawn({
+            let manager = Arc::clone(&state.manager);
+            let switches = harness_switch_app::drivers(state).clone();
+            let closed = closed.clone();
+            async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = async {
+                        let mut interval = tokio::time::interval(std::time::Duration::from_secs(2));
+                        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                        loop {
+                            interval.tick().await;
+                            if let Err(error) = manager.sweep_computer_replacement(&switches).await {
+                                tracing::warn!(message=%error.message, "could not reconcile work on a replaced computer");
+                            }
+                        }
+                    } => {},
+                }
+            }
+        });
         let project_removal = crate::app_operation::project_removal::spawn_receipts(
             state,
             entorhinal_changes.project_removal(),
@@ -769,6 +843,8 @@ impl CoreHandler {
             spend_limits,
             ability_automations,
             project_files,
+            replacement,
+            replacement_work,
             residence,
             profile,
             placement,

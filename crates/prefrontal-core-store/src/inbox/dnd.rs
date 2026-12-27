@@ -422,6 +422,62 @@ pub(crate) fn establish_agent_move_hold(
     install_imported_move_hold(tx, agent, now)
 }
 
+/// A restore has already retired the backlog and abandoned its attempts. Keep
+/// any Sleep the person set via the app, but drop the restart and move holds
+/// and the do-not-disturb settings the agents set for themselves. Replacement
+/// holds are rebuilt only if the stored Connected Devices verdict says this
+/// computer was replaced.
+pub(crate) fn restored_sleep<'a>(
+    tx: &Transaction<'_>,
+    heads: impl IntoIterator<Item = &'a str>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "DELETE FROM inbox_move_hold_claim WHERE claim IN ('restart','move','replaced')",
+        [],
+    )?;
+    tx.execute(
+        "DELETE FROM inbox_dnd_layer WHERE layer='agent_self' OR (layer='move_hold'
+         AND NOT EXISTS(SELECT 1 FROM inbox_move_hold_claim c
+             WHERE c.agent_id=inbox_dnd_layer.agent_id AND c.claim='person'))",
+        [],
+    )?;
+    tx.execute(
+        "UPDATE inbox_dnd_interval AS i SET ended_at_ms=max(started_at_ms,?1)
+         WHERE ended_at_ms IS NULL AND NOT EXISTS(SELECT 1 FROM inbox_dnd_layer d
+             WHERE (d.agent_id=i.agent_id OR d.layer='user_fleet')
+               AND (d.until_ms IS NULL OR d.until_ms>?1 OR d.layer='move_hold'))",
+        [now],
+    )?;
+    for head in heads {
+        let kept = tx.execute(
+            "UPDATE inbox_move_hold_claim SET until_ms=NULL WHERE agent_id=?1 AND claim='person'",
+            [head],
+        )?;
+        if kept == 0 {
+            claims::set(tx, head, MoveHoldOwner::Person, None, now)?;
+        }
+        install_imported_move_hold(tx, head, now)?;
+        crate::runner_head_session_hold::remember_unread_chat(tx, head)?;
+    }
+    open_episodes(tx, now)?;
+    Ok(())
+}
+
+pub(crate) fn restored_replacement_sleep(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<()> {
+    let heads = tx
+        .prepare("SELECT agent_id FROM replaced_computer_local_fonso")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for head in heads {
+        claims::set(tx, &head, MoveHoldOwner::Replaced, None, now)?;
+        install_imported_move_hold(tx, &head, now)?;
+    }
+    // Unlike live Sleep edits, the offline pass must not release any deliveries.
+    open_episodes(tx, now)?;
+    Ok(())
+}
+
 fn open_intervals(c: &Connection) -> rusqlite::Result<Vec<DndInterval>> {
     c.prepare(
         "SELECT episode_id,agent_id,started_at_ms,ended_at_ms FROM inbox_dnd_interval
@@ -851,6 +907,30 @@ impl AlfonsoCoreStore {
         }))
     }
 
+    pub(crate) fn sync_computer_replacement_claims_tx(
+        tx: &Transaction<'_>,
+        state: crate::replaced_computer::ReplacementState,
+        now: i64,
+    ) -> rusqlite::Result<()> {
+        use crate::replaced_computer::ReplacementState;
+        if state != ReplacementState::Replaced {
+            return Ok(());
+        }
+        let agents: Vec<String> = tx
+            .prepare(
+                "SELECT a.agent_id FROM replaced_computer_local_fonso a
+                 WHERE NOT EXISTS(SELECT 1 FROM inbox_move_hold_claim h
+                     WHERE h.agent_id=a.agent_id AND h.claim='replaced')",
+            )?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        for agent in agents {
+            let key = DndLayerKey::MoveHold(agent);
+            let _ = Self::inbox_dnd_set_for_tx(tx, &key, None, now, MoveHoldOwner::Replaced)?;
+        }
+        Ok(())
+    }
+
     /// Restore a temporarily extended user layer (or clear it), but only if
     /// the layer still has the temporary deadline.
     pub fn inbox_dnd_restore_user_agent(
@@ -915,11 +995,12 @@ impl AlfonsoCoreStore {
     /// is `(runner, harness, session)` when that Sleep was last set before
     /// `written_at_ms`. Only the `person` claim of the `move_hold` layer ends; a
     /// `move` or `restart` claim stays, and so does ordinary do-not-disturb.
+    /// On a replaced computer a person writing does not lift even their own Sleep.
     ///
     /// A future `written_at_ms` counts as `now`, and repeating a call changes
     /// nothing because the Sleep claim is already gone. `woke` is true only
     /// when this call deleted an unexpired `person` claim; `held` reports a
-    /// remaining unexpired `move` or `restart` claim.
+    /// remaining unexpired `move`, `restart` or `replaced` claim.
     pub fn inbox_person_wrote(
         &self,
         runner: &str,
@@ -988,6 +1069,16 @@ impl AlfonsoCoreStore {
         let [agent_id] = candidates.as_slice() else {
             return Ok(PersonWroteReply::default());
         };
+        if crate::replaced_computer::active(tx)?
+            && move_hold_claims(tx, agent_id)?
+                .iter()
+                .any(|claim| claim.claim == MoveHoldOwner::Replaced)
+        {
+            return Ok(PersonWroteReply {
+                woke: false,
+                held: true,
+            });
+        }
         if crate::entorhinal_residence::not_held_here(tx, agent_id)? {
             return Ok(PersonWroteReply::default());
         }
@@ -1014,10 +1105,11 @@ impl AlfonsoCoreStore {
             expire(tx, now)?;
             open_episodes(tx, now)?;
         }
-        let held = held_by.iter().any(|claim| {
-            matches!(claim.claim, MoveHoldOwner::Restart | MoveHoldOwner::Move)
-                && claim.until_ms.is_none_or(|until| until > now)
-        });
+        let held = crate::fonso_admission::wait(tx, agent_id)?.is_some()
+            || held_by.iter().any(|claim| {
+                matches!(claim.claim, MoveHoldOwner::Restart | MoveHoldOwner::Move)
+                    && claim.until_ms.is_none_or(|until| until > now)
+            });
         Ok(PersonWroteReply { woke, held })
     }
 

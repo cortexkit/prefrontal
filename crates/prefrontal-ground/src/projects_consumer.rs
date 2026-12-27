@@ -1525,6 +1525,7 @@ pub async fn refresh_agent_placement(
     projects
         .placement_last_success_ms
         .fetch_max(now, Ordering::Relaxed);
+    projects.placement_changed.notify_waiters();
     projects.placement_changed.notify_one();
     if let Err(error) = store.inbox_project_placement_changed(now) {
         tracing::warn!(%error, "could not bring folder approval retries forward");

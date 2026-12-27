@@ -244,6 +244,72 @@ pub(super) fn passes_dnd(family: &str, source: &Value, dnd_exempt: bool) -> bool
         || (DND_PASSING_FAMILIES.contains(&family) && source["permission_unanswerable"] != true)
 }
 
+/// The chip label the apps show for a `notice` wake item. Every family core
+/// delivers today has its own label; a family added later shows the shared
+/// system label for its key prefix when one exists, and plain "Notice"
+/// otherwise, so a new producer never shows an empty or internal name.
+pub fn notice_title(family: &str, source: &Value) -> String {
+    let label = match family {
+        "ask_wake" | crate::worker_escape::INBOX_FAMILY => "Question",
+        "parent_question_reminder" => "Question reminder",
+        "ask_auto_resolved" => "Question closed automatically",
+        "user_answer" => "Your answer",
+        crate::ASK_KEPT_FOR_LATER_FAMILY => "Question kept for later",
+        "user_clarification" => "Your clarification",
+        "user_message" => "Your message",
+        "parent_answer_to_worker" => "Answer from the head",
+        "review" => "Review notes",
+        "worker_queue" => "Worker queued",
+        "worker_scope_stop" => "Worker stopped",
+        "delegated_worker_control" => "Worker paused or resumed",
+        "worker_notice" | "broca_worker_notice" | "worktree_include_copy_notice" => "Worker notice",
+        "worker_stall_notice" | "owned_execution_stall" => "Stuck work",
+        "worker_finalize_nudge" => "Reminder to finish",
+        "revival_notice" => "Worker resumed",
+        "launch_refusal_notice" => "Launch refused",
+        "follow_up_preflight_failure" => "Follow-up not sent",
+        "worktree_retention_notice" => "Checkout kept",
+        "consult_completion" => "Athena result",
+        "campaign_notice" | "spec_caller_notice" => "Spec campaign update",
+        "room_lifecycle" => "Room update",
+        "runner_head_refresh" => "Plan update",
+        "flow_digest" => "Flow digest",
+        "flow_owner_notice" => "Flow notice",
+        "flow_template_expiry" => "Flow ending soon",
+        "external_event" => "Outside event",
+        "schedule" => "Scheduled wake",
+        "wake_planner" => "Wake plan",
+        "undelivered_notice_followup" => "Undelivered notice",
+        "board_correction_nudge" => "Board reminder",
+        "reasoning_stop_nudge" => "Reminder to continue",
+        "module_notice" => "Module notice",
+        crate::inbox::chat::FAMILY => "Chat message",
+        super::voice_call::FAMILY => super::voice_call::LABEL,
+        crate::spend_limit_notices::INBOX_FAMILY => "Spend limit",
+        crate::unshipped_work_notices::INBOX_FAMILY => "Unreleased work",
+        crate::store_set_back::INBOX_FAMILY => "A result may be missing",
+        crate::restored::INBOX_FAMILY => crate::restored::INBOX_TITLE,
+        _ => {
+            let prefix = source["key"]
+                .as_str()
+                .unwrap_or(family)
+                .split(':')
+                .next()
+                .unwrap_or(family);
+            return crate::user_notice::system_notice_prefix_label(prefix)
+                .map(|label| {
+                    let mut chars = label.chars();
+                    chars
+                        .next()
+                        .map(|first| first.to_uppercase().chain(chars).collect())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_else(|| "Notice".to_owned());
+        }
+    };
+    label.to_owned()
+}
+
 impl InboxItem {
     /// A user's own message, not an answer or notice delivered on their behalf.
     pub fn is_user_turn(&self) -> bool {

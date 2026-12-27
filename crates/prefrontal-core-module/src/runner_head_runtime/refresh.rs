@@ -61,6 +61,7 @@ impl ManagerRuntime {
                     format!("{agent_id} is not adopted onto a runner"),
                 )
             })?;
+        self.admit_restored_head_work(&binding)?;
         let mut request = AdoptRequest {
             agent_id: agent_id.to_owned(),
             runner_module: binding.runner_module.clone(),

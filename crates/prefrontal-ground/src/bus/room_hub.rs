@@ -286,6 +286,10 @@ pub async fn publish_room_head(
     codec: &RoomHubCodec,
     now: i64,
 ) -> Result<bool, String> {
+    use prefrontal_core_store::room_hub::HubPublishAdmission;
+    if store.automatic_work_wait_until(now).is_some() {
+        return Ok(false);
+    }
     let Some(entry) = store.hub_room_outbox_head(now).map_err(|e| e.to_string())? else {
         return Ok(false);
     };
@@ -313,6 +317,14 @@ pub async fn publish_room_head(
                 .hub_room_stamp(&entry, head.stream_seq, now)
                 .map_err(|e| e.to_string())?;
             return Ok(true);
+        }
+        match store
+            .admit_hub_room_publish(&entry, now)
+            .map_err(|e| e.to_string())?
+        {
+            HubPublishAdmission::Send => (),
+            HubPublishAdmission::Wait => return Ok(false),
+            HubPublishAdmission::Retired => return Ok(true),
         }
         let prev = if record.claims_subject()
             && entry.previous_subject_seq == Some(0)
@@ -379,6 +391,14 @@ pub async fn publish_room_head(
             .map_err(|e| e.to_string())?
         {
             return Ok(true);
+        }
+        match store
+            .admit_hub_room_publish(&entry, now)
+            .map_err(|e| e.to_string())?
+        {
+            HubPublishAdmission::Send => (),
+            HubPublishAdmission::Wait => return Ok(false),
+            HubPublishAdmission::Retired => return Ok(true),
         }
         // A publish whose acknowledgement is lost may still be stored. The
         // attempt count lets a later room fault tell this write, whose outcome

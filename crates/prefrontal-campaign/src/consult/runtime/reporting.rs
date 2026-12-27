@@ -11,6 +11,7 @@ impl CampaignService {
         reason: &str,
         shortfall: Option<Value>,
     ) -> Result<ConsultCasOutcome, ManagerOpError> {
+        let quiet = reason == prefrontal_core_store::replaced_computer::CODE;
         let routing_refusal = (terminal_phase == ConsultPhase::Failed)
             .then(|| prefrontal_base::routing_cooldown::terminal_select_request_refusal(reason))
             .flatten();
@@ -270,9 +271,17 @@ impl CampaignService {
             next_reconcile_at: now,
             reconcile_deadline: now + FINALIZE_RECONCILE_DEADLINE_MS,
         };
-        let outcome = ports
-            .store()
-            .terminalize_consult_with_intents(
+        let outcome = if quiet {
+            ports.store().terminalize_consult_silent(
+                &snapshot.consult.consult_id,
+                expected_phase,
+                snapshot.consult.phase_epoch,
+                terminal_phase,
+                reason,
+                now,
+            )
+        } else {
+            ports.store().terminalize_consult_with_intents(
                 &snapshot.consult.consult_id,
                 expected_phase,
                 snapshot.consult.phase_epoch,
@@ -281,7 +290,8 @@ impl CampaignService {
                 &notify,
                 now,
             )
-            .map_err(|error| ManagerOpError::store(error))?;
+        }
+        .map_err(ManagerOpError::store)?;
         if matches!(outcome, ConsultCasOutcome::Applied { .. }) {
             self.consult.evict_terminal(&snapshot.consult.consult_id);
             if let Ok(staged) = staged_output {

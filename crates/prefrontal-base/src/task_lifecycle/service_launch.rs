@@ -137,6 +137,7 @@ impl WorkService {
         ports: Arc<dyn WorkPorts>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(&self.ctx.store)?;
         let parent_session_id = req_str(&params, "parentSessionId")?;
         let item = req_str(&params, "workItemId")?;
         self.require_work_item_visibility(&item, &req_str(&params, "callerDirectory")?)?;
@@ -222,6 +223,7 @@ impl WorkService {
         preserving_retry: bool,
         mason_role: Option<super::mason_role::MasonRoleAdmission>,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(&self.ctx.store)?;
         let sender = crate::call_keepalive::work_sender();
         let mut pulse = crate::call_keepalive::Checkpoints::new(sender.as_deref());
         let cancelled = |_| {

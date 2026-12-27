@@ -658,6 +658,14 @@ impl LlmRunnerEffectExecutor {
                 return Ok(FirstSendProbeOutcome::Waiting);
             }
         };
+        if self
+            .store
+            .automatic_work_wait_until(crate::clock::now_ms())
+            .is_some()
+            || !matches!(self.store.active_computer_replacement(), Ok(None))
+        {
+            return Ok(FirstSendProbeOutcome::Waiting);
+        }
         // Record the resend before the wire call, so a probe after a lost reply knows
         // the send id was already repeated.
         probe.resent_at = Some(now);

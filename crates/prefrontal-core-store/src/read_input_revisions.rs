@@ -32,6 +32,7 @@ pub(crate) const BOARD_OWNERS: &[&str] = &[
     "primary_session_evidence",
 ];
 pub(crate) const FLOW_RECOVERY: &[&str] = &[
+    "inbox_move_hold_claim",
     "flow_instance",
     "flow_instance_admitted_version",
     "flow_package",
@@ -114,6 +115,7 @@ fn update_columns(table: &str) -> &'static str {
         "runner_head_binding" => "agent_id,harness,native_session,runner_module,project_root,plan_identity,adopted_at_ms",
         "runner_head_first_send" => "agent_id,awaited_identity",
         "entorhinal_residence" => "agent_id,status",
+        "inbox_move_hold_claim" => "agent_id,claim",
         "agent_move_incoming" => "agent_id,phase",
         "agent_move_tombstone" => "agent_id,archive_id,destination_machine_id",
         // The fleet view's work counts also read finalization through this token.

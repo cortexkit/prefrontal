@@ -411,10 +411,21 @@ fn select_members(
         "scenario_route",
         "runner_head_binding",
         "runner_head_observation",
-        "agent_delivery",
     ] {
         keys(c, &mut out, table, "agent_id=?1", agent)?;
     }
+    // A restore kept these receipts with readable history, not in the queue.
+    // That history stays here, so exporting its receipt would send it again.
+    keys(
+        c,
+        &mut out,
+        "agent_delivery",
+        concat!(
+            "agent_id=?1 AND NOT ",
+            crate::peer_messages::ended_by_restore!("agent_delivery", receipt)
+        ),
+        agent,
+    )?;
     if header.format == FORMAT_V4 {
         keys(c, &mut out, NOTICE_MUTE.name, OWN_MUTES, agent)?;
         keys(c, &mut out, PURPOSE.name, "agent_id=?1", agent)?;

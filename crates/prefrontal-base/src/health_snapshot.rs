@@ -52,4 +52,6 @@ pub struct HealthStoreSnapshot {
     // is kept without further retries, so these never degrade health either.
     pub worktree_exhausted_notices: HashMap<String, String>,
     pub store_error: Option<String>,
+    /// Set while another computer has replaced this one, so nothing starts here.
+    pub replaced: Option<String>,
 }

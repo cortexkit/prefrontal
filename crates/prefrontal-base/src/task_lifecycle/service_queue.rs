@@ -116,6 +116,7 @@ impl WorkService {
         queued_at: i64,
         worktree_include_reply: Option<super::worktree_include_notice::ReplySender>,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(&self.ctx.store)?;
         // A failed database read during requeue can leave the in-memory queue
         // without project metadata. Read the durable launch again before creating
         // a worktree or session so incomplete queue metadata cannot bypass its cap.
@@ -619,6 +620,11 @@ impl WorkService {
     /// answer from a runner, Routing or the settings service. What a task still needs is asked
     /// for in the background, and a later pass uses the answer.
     pub async fn promote_queued_now(self: &Arc<Self>, ports: Arc<dyn WorkPorts>) -> usize {
+        if self.ctx.store.automatic_work_wait_until(now_ms()).is_some()
+            || ManagerOpError::require_current_computer(&self.ctx.store).is_err()
+        {
+            return 0;
+        }
         self.spawn_worker_catalog_pass(&ports);
         if let Err(error) = self.resume_retry_launches(ports.clone()) {
             eprintln!(
@@ -653,7 +659,18 @@ impl WorkService {
             })
         };
         let mut started = self.launch_asks.started();
-        let mut promoted = self.promote_queued_now(ports.clone()).await;
+        let waiting = self.ctx.store.automatic_work_wait_until(now_ms()).is_some();
+        let mut promoted = if waiting {
+            self.promote_queued_inner(
+                ports.clone(),
+                |id| self.ctx.store.get_task(id),
+                &Default::default(),
+                task_id,
+            )
+            .await
+        } else {
+            self.promote_queued_now(ports.clone()).await
+        };
         let mut asked = std::collections::HashSet::new();
         for _ in 0..2 {
             let before = std::mem::replace(&mut started, self.launch_asks.started());
@@ -672,6 +689,7 @@ impl WorkService {
                     ports.clone(),
                     |task_id| self.ctx.store.get_task(task_id),
                     &asked,
+                    task_id,
                 )
                 .await;
         }
@@ -686,7 +704,7 @@ impl WorkService {
     where
         F: Fn(&str) -> ManagerStoreResult<Option<ManagerTaskRecord>>,
     {
-        self.promote_queued_inner(ports, read_task, &Default::default())
+        self.promote_queued_inner(ports, read_task, &Default::default(), None)
             .await
     }
 
@@ -762,11 +780,19 @@ impl WorkService {
         ports: Arc<dyn WorkPorts>,
         read_task: F,
         already_asked: &std::collections::HashSet<String>,
+        explicit_task: Option<&str>,
     ) -> usize
     where
         F: Fn(&str) -> ManagerStoreResult<Option<ManagerTaskRecord>>,
     {
         let _promotion = self.queue_promotion.lock().await;
+        if ManagerOpError::require_current_computer(&self.ctx.store).is_err() {
+            return 0;
+        }
+        let waiting = self.ctx.store.automatic_work_wait_until(now_ms()).is_some();
+        if waiting && explicit_task.is_none() {
+            return 0;
+        }
         // queued_at is copied into the in-memory index when the task enters the queue, so a
         // saturated tick can reject every candidate without loading any full task rows. Sorting
         // by task id after the durable timestamp makes same-millisecond FIFO ties deterministic.
@@ -774,6 +800,7 @@ impl WorkService {
             let map = self.queued.lock().expect("queued poisoned");
             self.launch_asks.keep_queued(&map);
             map.iter()
+                .filter(|(id, _)| !waiting || Some(id.as_str()) == explicit_task)
                 .map(|(task_id, queued)| (task_id.clone(), queued.clone()))
                 .collect()
         };

@@ -177,6 +177,17 @@ impl CampaignService {
         ports: Arc<dyn CampaignPorts>,
     ) -> Result<(usize, Option<i64>), String> {
         let now = ports.recovery_clock().now_ms();
+        if let Some(deadline) = ports.store().automatic_work_wait_until(now) {
+            return Ok((0, Some(deadline)));
+        }
+        if ports
+            .store()
+            .active_computer_replacement()
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Ok((0, Some(now.saturating_add(5_000))));
+        }
         self.consult.consume_recovery_deadlines(now);
         let budget = schedule_driver_contract::RecoveryBudget::new(
             std::num::NonZeroUsize::new(8).expect("consult recovery page width is non-zero"),

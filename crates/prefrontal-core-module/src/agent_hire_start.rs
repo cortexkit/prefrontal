@@ -271,6 +271,10 @@ impl ManagerRuntime {
         checks: &dyn HireChecks,
         retries: &mut HashMap<String, CatalogHireRetryDeadline>,
     ) -> Option<i64> {
+        let now = now_ms();
+        if let Some(deadline) = self.store.automatic_work_wait_until(now) {
+            return Some(deadline.min(now.saturating_add(5_000)));
+        }
         self.resume_deferred_catalog_hires_using(
             checks,
             self,
@@ -353,6 +357,11 @@ impl ManagerRuntime {
         let Some(_lock) = try_lock_hire_request(key) else {
             return true;
         };
+        match self.store.active_computer_replacement() {
+            Ok(Some(_)) => return false,
+            Err(_) => return true,
+            Ok(None) => (),
+        }
         let (Some(agent), Some(launch)) = (&request.agent_id, &request.launch) else {
             return false;
         };
@@ -389,10 +398,16 @@ impl ManagerRuntime {
                     .await
                 {
                     Err(failure) => Err((HireStep::D, failure)),
-                    Ok(()) => self
-                        .send_hire_note(request, agent, launch, checks, proposer, send)
-                        .await
-                        .map_err(|failure| (HireStep::E, failure)),
+                    Ok(()) => {
+                        match self.store.active_computer_replacement() {
+                            Ok(Some(_)) => return false,
+                            Err(_) => return true,
+                            Ok(None) => (),
+                        }
+                        self.send_hire_note(request, agent, launch, checks, proposer, send)
+                            .await
+                            .map_err(|failure| (HireStep::E, failure))
+                    }
                 },
             }
         };

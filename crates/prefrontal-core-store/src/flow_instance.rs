@@ -875,6 +875,21 @@ impl AlfonsoCoreStore {
             .map(|revision| revision.map(FlowRecoveryRevision))
     }
 
+    pub fn flow_instance_ensure_waits(&self, agent: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|conn| {
+            if crate::replaced_computer::active(conn)? {
+                return Ok(true);
+            }
+            if !crate::restored::read_marker(conn)?.is_some_and(|m| m.fonsos.contains(agent)) {
+                return Ok(false);
+            }
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM inbox_move_hold_claim WHERE agent_id=?1 AND claim='person')",
+                [agent], |row| row.get(0),
+            )
+        })
+    }
+
     /// Cheap high-water mark across flow instances, packages, persona revisions and agents.
     /// Used by flow recovery to skip unchanged ledgers without full scans.
     pub fn flow_recovery_high_water_mark(

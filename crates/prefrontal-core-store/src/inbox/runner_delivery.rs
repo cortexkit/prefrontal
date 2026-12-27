@@ -86,9 +86,10 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
     Some(match family {
         // Blocking tool-permission head asks use ask_wake too. A worker's
         // sandbox-escape request holds its command the same way.
-        "ask_wake" | "parent_question_reminder" | crate::worker_escape::INBOX_FAMILY => {
-            Group::NextStep
-        }
+        "ask_wake"
+        | "parent_question_reminder"
+        | crate::worker_escape::INBOX_FAMILY
+        | crate::restored::INBOX_FAMILY => Group::NextStep,
         // The person's own words (an answer, a clarification, review notes, a
         // message, what they said in a call) reach the receiving head at its next step. A runner that can
         // hand back a running tool call is asked to, as for the person's typed
@@ -110,7 +111,9 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
         // The room producer's wake decision incorporates addressing, mentions,
         // replies and cadence. Non-waking posts stay quiet.
         "room_post" if attention != Attention::Wake => Group::Quiet,
-        crate::room_board_proposals::FAMILY => Group::Quiet,
+        crate::room_board_proposals::FAMILY | crate::replaced_computer::SUMMARY_FAMILY => {
+            Group::Quiet
+        }
         "room_post"
         | super::chat::FAMILY
         | "room_lifecycle"

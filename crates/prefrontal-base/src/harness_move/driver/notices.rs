@@ -28,6 +28,9 @@ pub(super) enum Notice {
 }
 
 pub(super) fn next_notice(row: &HarnessSwitch) -> Option<Notice> {
+    if row.cancelled_by_restore() {
+        return None;
+    }
     let app = progress(row);
     if app.stuck_notice_sent_through < app.stuck_episode {
         Some(Notice::Stuck(app.stuck_notice_sent_through + 1))

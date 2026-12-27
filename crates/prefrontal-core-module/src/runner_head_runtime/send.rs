@@ -80,6 +80,7 @@ impl ManagerRuntime {
         catalog_send_error: Option<&AtomicBool>,
         same_id_repeat: bool,
     ) -> Result<Value, ErrorBody> {
+        self.admit_fonso_send(agent_id)?;
         // Read the root and open the route under the same lock as the creating
         // send, so a replacement cannot pair its new plan with an old route.
         let (binding, guard) = self.lock_send_binding(agent_id).await?;
@@ -387,6 +388,7 @@ impl ManagerRuntime {
     ) -> Result<Value, ErrorBody> {
         let agent_id = binding.agent_id.clone();
         let agent_id = agent_id.as_str();
+        self.admit_fonso_send(agent_id)?;
         if let Some(session) = request
             .as_object_mut()
             .and_then(|object| object.remove("_core_scenario_session"))
@@ -479,6 +481,7 @@ impl ManagerRuntime {
             }) {
                 return self
                     .call_catalog_inbox_send(
+                        agent_id,
                         port,
                         inbox_attempt.as_ref(),
                         projected,
@@ -643,6 +646,7 @@ impl ManagerRuntime {
             |first, retry| {
                 if awaiting && crate::runner_head::plan_stale(&retry)
                     || catalog_send_error.is_some() && retry.code == "catalog_withdrawn"
+                    || retry.code == prefrontal_core_store::fonso_admission::WAIT_CODE
                 {
                     retry
                 } else {
@@ -654,6 +658,7 @@ impl ManagerRuntime {
                     sent = Some(request.clone());
                 }
                 self.call_catalog_inbox_send(
+                    agent_id,
                     port,
                     inbox_attempt,
                     request,
@@ -696,6 +701,7 @@ impl ManagerRuntime {
                     binding = replacement;
                     reply = self
                         .call_catalog_inbox_send(
+                            agent_id,
                             port,
                             inbox_attempt,
                             request,
@@ -707,6 +713,14 @@ impl ManagerRuntime {
                 Ok(_) => {}
                 Err(error) => reply = Err(error),
             }
+        }
+        if reply
+            .as_ref()
+            .is_err_and(|body| body.code == prefrontal_core_store::fonso_admission::WAIT_CODE)
+        {
+            // A local wait says nothing about an earlier dispatch and must
+            // not erase its first-send journal.
+            return reply;
         }
         if let Some(send_id) = send_id.as_deref().filter(|_| awaiting) {
             if replay_first
@@ -800,6 +814,7 @@ impl ManagerRuntime {
 
     async fn call_catalog_inbox_send(
         &self,
+        agent_id: &str,
         port: &dyn RunnerHeadPort,
         attempt: Option<&prefrontal_core_store::inbox::InboxAttempt>,
         request: Value,
@@ -849,6 +864,7 @@ impl ManagerRuntime {
                 return Err(refuse("runner_head_catalog_dispatch_deferred", ""));
             }
         }
+        self.admit_fonso_send(agent_id)?;
         let reply = port
             .call(crate::runner_head::OP_SESSION_SEND, request)
             .await;
@@ -861,6 +877,19 @@ impl ManagerRuntime {
             );
         }
         reply
+    }
+
+    pub(super) fn admit_fonso_send(&self, agent: &str) -> Result<(), ErrorBody> {
+        if let Some(wait) = self
+            .store
+            .fonso_wait(agent)
+            .map_err(|error| refuse("runner_head_store", error.to_string()))?
+        {
+            let mut error = refuse(prefrontal_core_store::fonso_admission::WAIT_CODE, "");
+            error.detail = Some(json!({"reason":wait.reason()}));
+            return Err(error);
+        }
+        Ok(())
     }
 }
 

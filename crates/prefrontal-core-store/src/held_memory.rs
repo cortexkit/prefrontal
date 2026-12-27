@@ -16,6 +16,7 @@ impl AlfonsoCoreStore {
             runtime_read_only: _,
             phone_rings: _,
             entorhinal_residence_current: _,
+            automatic_work: _,
             #[cfg(feature = "test-support")]
                 send_supervisor_v2_for_tests: _,
             routing_reads_route_facts_from_stream: _,

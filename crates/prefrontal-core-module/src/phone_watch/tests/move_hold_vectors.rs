@@ -274,7 +274,7 @@ async fn sleep_phone_handler_and_fleet_watch_vectors() {
     sleep_vector(
         "person-wake-move-remains.json",
         "dnd.clear",
-        scope_only,
+        scope_only.clone(),
         result,
         &[],
     );
@@ -285,6 +285,58 @@ async fn sleep_phone_handler_and_fleet_watch_vectors() {
             (terminal.channel, terminal.epoch)
         );
     }
+
+    let store = rig.state().store.clone();
+    store
+        .inbox_dnd_clear_for(
+            &DndLayerKey::MoveHold(agent.into()),
+            now_ms(),
+            MoveHoldOwner::Move,
+        )
+        .unwrap();
+    let corr = rig.send(phone, "fleet.status_watch", json!({})).await;
+    assert_eq!(rig.next(phone, corr).await.notice()["kind"], "resync");
+    store
+        .observe_computer_replacement(
+            prefrontal_core_store::replaced_computer::Replacement {
+                id: "10".repeat(16),
+                by: Some("Studio".into()),
+                at_ms: now_ms(),
+                state: prefrontal_core_store::replaced_computer::ReplacementState::Replaced,
+            },
+            now_ms(),
+        )
+        .unwrap();
+    let patch = rig.next(phone, corr).await.notice();
+    rig.cancel(phone, corr).await;
+    sleep_vector(
+        "watch-replaced.json",
+        "fleet.status_watch",
+        json!({}),
+        json!({"agents":patch["agents"]}),
+        &[],
+    );
+    let full = rig.read(phone, "fleet.status", json!({})).await.unwrap();
+    sleep_vector("fleet-replaced.json", "fleet.status", json!({}), full, &[]);
+    let set = rig.read(app, "dnd.set", scope_only.clone()).await.unwrap();
+    sleep_vector(
+        "replaced-set-person.json",
+        "dnd.set",
+        scope_only.clone(),
+        set,
+        &[],
+    );
+    let clear = rig
+        .read(app, "dnd.clear", scope_only.clone())
+        .await
+        .unwrap();
+    sleep_vector(
+        "replaced-clear-person.json",
+        "dnd.clear",
+        scope_only,
+        clear,
+        &[],
+    );
 }
 
 #[tokio::test]

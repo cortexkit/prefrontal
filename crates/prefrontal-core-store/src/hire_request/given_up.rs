@@ -45,8 +45,8 @@ pub(crate) fn ended(conn: &Connection, relay_key: &str) -> rusqlite::Result<bool
     };
     conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM hire_requests
-         WHERE request_key=?1 AND state IN ('refused','abandoned'))",
-        [key],
+         WHERE request_key=?1 AND (state IN ('refused','abandoned') OR json_extract(reply_json,'$.code')=?2))",
+        params![key, COMPUTER_REPLACED],
         |row| row.get(0),
     )
 }

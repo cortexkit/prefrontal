@@ -35,6 +35,8 @@ pub(super) fn session(id: &str, name: &str, now: i64) -> StoredSession {
         harness: "broca".into(),
         session: name.into(),
         scope: format!("quick-session:{id}"),
+        scope_epoch: 1,
+        restore_folder: None,
         created_at_ms: now,
         open_request_key: id.into(),
         context_provider: Some("fixture-context".into()),

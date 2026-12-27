@@ -349,9 +349,11 @@ impl AlfonsoCoreStore {
             tx.execute("UPDATE import_run SET state=?2, ended_at_ms=?3, terminal_count=?4 WHERE import_id=?1",
                 params![run.import_id, state.as_str(), now_ms, count])?;
             crate::user_notice::system::resolve_import_end_notices(&tx, &run.import_id, now_ms)?;
-            let key = crate::user_notice::system::import_end_notice_key(&run.import_id, count);
-            let notice = end_notice(&run, can_retry);
-            crate::user_notice::send_own_notice_conn(&tx, None, &key, notice.as_ref(), || now_ms)?;
+            if !run.rows.iter().any(|row| row.failure.as_ref().is_some_and(|failure| failure.code == crate::replaced_computer::CODE)) {
+                let key = crate::user_notice::system::import_end_notice_key(&run.import_id, count);
+                let notice = end_notice(&run, can_retry);
+                crate::user_notice::send_own_notice_conn(&tx, None, &key, notice.as_ref(), || now_ms)?;
+            }
             tx.commit_at(now_ms)?;
             if self.import_feed.has_subscribers(&current.import_id) {
                 run.state = state;

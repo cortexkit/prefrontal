@@ -218,6 +218,12 @@ pub(super) static PROJECT_RESOLVE: Row = Row {
     ..query(prefrontal_base::project_resolve::OP_RESOLVE)
 };
 
+pub(super) static RESTORE_HERE: Row = Row {
+    terminal: Terminal::Served,
+    plain: Some(plain::AGENT_PROJECT_FACTS),
+    ..query(crate::restored_start::HERE)
+};
+
 pub(super) static OBSERVE_RECENT_RUNS: Row = Row {
     terminal: Terminal::Served,
     plain: Some(plain::MODULE_HEALTH),

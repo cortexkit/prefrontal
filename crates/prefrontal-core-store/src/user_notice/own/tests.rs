@@ -194,6 +194,7 @@ fn cases() -> Vec<UserNoticeContent> {
     let allow = ModuleGoneHow::Stopped;
     let remove = ModuleGoneHow::Removed;
     cases.extend([
+        FonsoChatMissing { fonso: fonso() }.content(),
         ChatModuleGone {
             module: module(),
             how: remove,

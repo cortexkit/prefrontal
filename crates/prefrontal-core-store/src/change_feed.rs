@@ -48,6 +48,9 @@ pub const COMPUTER_SLEEPS_KEY: &str = "computer_sleeps";
 /// which anything else changed, so its writes aren't reported either.
 pub const STORE_TIME_KEY: &str = "store_time";
 
+/// Restore progress is startup bookkeeping, not a settings change.
+pub(crate) const RESTORED_KEY: &str = "restored";
+
 pub(crate) const BOARD_REVIEW_TABLES: &[&str] = &[
     "work_item_executions",
     "work_items",
@@ -430,10 +433,10 @@ impl ChangeFeed {
                 };
                 let condition = match (*table, event) {
                     ("module_config", "DELETE") => {
-                        format!("WHEN OLD.key IS NOT '{COMPUTER_SLEEPS_KEY}' AND OLD.key IS NOT '{STORE_TIME_KEY}'")
+                        format!("WHEN COALESCE(OLD.key,'') NOT IN ('{COMPUTER_SLEEPS_KEY}','{STORE_TIME_KEY}','{RESTORED_KEY}')")
                     }
                     ("module_config", _) => {
-                        format!("WHEN NEW.key IS NOT '{COMPUTER_SLEEPS_KEY}' AND NEW.key IS NOT '{STORE_TIME_KEY}'")
+                        format!("WHEN COALESCE(NEW.key,'') NOT IN ('{COMPUTER_SLEEPS_KEY}','{STORE_TIME_KEY}','{RESTORED_KEY}')")
                     }
                     _ => String::new(),
                 };

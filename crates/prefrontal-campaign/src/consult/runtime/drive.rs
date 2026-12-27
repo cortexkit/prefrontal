@@ -183,6 +183,11 @@ impl CampaignService {
                             break 'drive false;
                         }
                     };
+                if !consult.phase.is_terminal()
+                    && ManagerOpError::require_current_computer(ports.store()).is_err()
+                {
+                    break 'drive false;
+                }
                 // A committed admission may not have its frozen role/model choices
                 // or draft yet.
                 // Completion must precede any phase work, including after restart.

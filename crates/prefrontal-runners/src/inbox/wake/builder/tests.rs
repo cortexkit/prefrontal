@@ -189,6 +189,7 @@ const NOTICE_FAMILIES: &[&str] = &[
     prefrontal_core_store::sidekick_progress::SPEND_PAUSE_INBOX_FAMILY,
     prefrontal_core_store::unshipped_work_notices::INBOX_FAMILY,
     prefrontal_core_store::store_set_back::INBOX_FAMILY,
+    prefrontal_core_store::restored::INBOX_FAMILY,
 ];
 
 #[test]

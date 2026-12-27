@@ -590,6 +590,27 @@ fn begin_next_epoch(
     Ok(())
 }
 
+/// Keep the scope reference when a restored head gets its new working folder.
+pub(crate) fn begin_next_restored_head_epoch_tx(
+    connection: &Connection,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let Some(row) = load_by(connection, "agent_id", agent)?
+        .filter(|row| row.kind == SessionScopeKind::Head && row.removed_at.is_none())
+    else {
+        return Ok(());
+    };
+    begin_next_epoch(
+        connection,
+        &row.scope_ref,
+        row.harness,
+        row.bound_session.as_deref(),
+        None,
+        now,
+    )
+}
+
 /// Start the next epoch of a task's live worker scope because the worker's
 /// checkout moved to another folder, as when launch adopts a pool slot in
 /// place of the predicted checkout. The daemon fixes a scope's `workdir` and

@@ -213,6 +213,70 @@ fn post(room_id: &str) -> HubRoomRecord {
 }
 
 #[tokio::test]
+async fn a_queued_room_post_is_not_published_by_a_replaced_or_no_longer_owning_computer() {
+    use prefrontal_core_store::entorhinal_residence::EntorhinalResidence;
+    use prefrontal_core_store::replaced_computer::{Replacement, ReplacementState};
+    let dir = prefrontal_core_store::ScratchDir::new("hub-replaced-publisher");
+    let store =
+        prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+            "hub-replaced-publisher",
+            dir.join("store.db").to_string_lossy(),
+        ))
+        .unwrap();
+    store.adopt_daemon_machine_id(BOX, 1).unwrap();
+    let hub = FakeHub::default();
+    let vault = Vault::new();
+    let codec = RoomHubCodec::default();
+    let room = "left-room";
+    store.hub_room_enqueue(&create(room)).unwrap();
+    assert!(publish_room_head(&store, &hub, &vault, &codec, 2001)
+        .await
+        .unwrap());
+    let mut queued = post(room);
+    let HubRoomPayload::Post {
+        author_agent_id, ..
+    } = &mut queued.payload
+    else {
+        unreachable!()
+    };
+    *author_agent_id = Some("old-author".into());
+    store.hub_room_enqueue(&queued).unwrap();
+    let mut verdict = Replacement {
+        id: "old-box".into(),
+        by: None,
+        at_ms: 2002,
+        state: ReplacementState::Replaced,
+    };
+    store
+        .observe_computer_replacement(verdict.clone(), 2002)
+        .unwrap();
+    assert!(!publish_room_head(&store, &hub, &vault, &codec, 2003)
+        .await
+        .unwrap());
+    verdict.state = ReplacementState::Kept;
+    store.observe_computer_replacement(verdict, 2004).unwrap();
+    assert!(!publish_room_head(&store, &hub, &vault, &codec, 2005)
+        .await
+        .unwrap());
+    store
+        .record_entorhinal_residence(&EntorhinalResidence {
+            agent_id: "old-author".into(),
+            status: "held_elsewhere".into(),
+            holder: Some("other-box".into()),
+            holder_box: None,
+            holder_name: None,
+            epoch: 1,
+            observed_at_ms: 2006,
+        })
+        .unwrap();
+    assert!(publish_room_head(&store, &hub, &vault, &codec, 2007)
+        .await
+        .unwrap());
+    assert_eq!(hub.frames.lock().unwrap().len(), 1);
+    assert!(store.hub_room_outbox_head(2008).unwrap().is_none());
+}
+
+#[tokio::test]
 async fn hashed_room_round_trip_and_lost_acks_do_not_duplicate() {
     let dir = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
     let a = prefrontal_core_store::dev_descriptor(

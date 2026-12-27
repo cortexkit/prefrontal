@@ -692,7 +692,10 @@ async fn entorhinal_unreadable_and_unknown_observations_preserve_remote_hold() {
     entry["epoch"] = 9.into();
     for _ in 0..2 {
         follower
-            .apply(vec![serde_json::from_value(entry.clone()).unwrap()])
+            .apply(
+                vec![serde_json::from_value(entry.clone()).unwrap()],
+                crate::clock::now_ms(),
+            )
             .unwrap();
     }
     assert_eq!(follower.warned.len(), 1);
@@ -703,7 +706,10 @@ async fn entorhinal_unreadable_and_unknown_observations_preserve_remote_hold() {
     entry["holder_box"] = Value::Null;
     for _ in 0..2 {
         follower
-            .apply(vec![serde_json::from_value(entry.clone()).unwrap()])
+            .apply(
+                vec![serde_json::from_value(entry.clone()).unwrap()],
+                crate::clock::now_ms(),
+            )
             .unwrap();
     }
     assert_eq!(follower.warned.len(), 2);
@@ -713,7 +719,10 @@ async fn entorhinal_unreadable_and_unknown_observations_preserve_remote_hold() {
     entry["holder"] = BOX_HOLDER.into();
     entry["holder_box"] = BOX_HOLDER.into();
     follower
-        .apply(vec![serde_json::from_value(entry).unwrap()])
+        .apply(
+            vec![serde_json::from_value(entry).unwrap()],
+            crate::clock::now_ms(),
+        )
         .unwrap();
     assert!(!follower.store.entorhinal_held_elsewhere(agent).unwrap());
 }
@@ -748,7 +757,10 @@ async fn only_a_taken_claim_above_the_departure_ends_it() {
             entry["moving"] = moving;
         }
         follower
-            .apply(vec![serde_json::from_value(entry.clone()).unwrap()])
+            .apply(
+                vec![serde_json::from_value(entry.clone()).unwrap()],
+                crate::clock::now_ms(),
+            )
             .unwrap();
         assert_eq!(
             follower

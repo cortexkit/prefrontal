@@ -554,7 +554,9 @@ impl ManagerRuntime {
             .get_task(task_id)
             .map_err(|e| ManagerOpError::store(e.to_string()))?
             .ok_or_else(|| ManagerOpError::corrupt("Scope stop worker is missing"))?;
-        let notice = task.parent_session_id.as_deref().map(|parent| (parent,
+        let notice = task.parent_session_id.as_deref()
+            .filter(|_| task.terminal_reason.as_deref() != Some(prefrontal_core_store::replaced_computer::CODE))
+            .map(|parent| (parent,
             prefrontal_core_store::inbox::CoreNotice {
                 family: NOTICE_FAMILY,
                 idempotency_key: format!("scope-stop-notice-{}", intent.effect_id),

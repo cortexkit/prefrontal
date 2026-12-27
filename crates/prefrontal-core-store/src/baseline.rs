@@ -243,6 +243,10 @@ pub const AFTER: &[(&str, &[Migration])] = &[
                 version: 6,
                 statements: include_str!("../migrations/929_quick_session_receipts.sql"),
             },
+            Migration {
+                version: 7,
+                statements: include_str!("../migrations/943_quick_session_restore_folder.sql"),
+            },
         ],
     ),
     (
@@ -364,6 +368,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
         &[Migration {
             version: 1,
             statements: include_str!("../migrations/940_inbox_move_hold_person.sql"),
+        }],
+    ),
+    (
+        "replaced_computer",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/942_replaced_computer.sql"),
         }],
     ),
     (

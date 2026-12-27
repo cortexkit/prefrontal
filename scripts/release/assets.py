@@ -298,7 +298,7 @@ def store_formats(root):
     # files have their own PRAGMA user_version, independent of the live store.
     stores = {
         "store.db": max(migrations),
-        "archive.db": int(one_match(r'archive\.pragma_update\(None, "user_version", ([0-9]+)\)',
+        "archive.db": int(one_match(r'^pub\(crate\) const ARCHIVE_FORMAT_VERSION: u32 = ([0-9]+);$',
                                     crate / "src/payload_archive.rs")),
         "agent-registry-zero-import.sqlite": int(one_match(r"PRAGMA user_version\s*=\s*([0-9]+);",
                                                           crate / "src/agent_identity_replica.rs")),
@@ -313,7 +313,15 @@ def assemble(args, *, root=ROOT):
     floor = core_floor(root, dry_run=args.dry_run)
     causes = causes_bytes(root)
     # ck setup looks for reports in --version, not in --manifest.
-    manifest = {"binaries": {BINARY: {"reports": args.version}}, "stores": store_formats(root)}
+    manifest = {
+        "binaries": {BINARY: {"reports": args.version}},
+        "stores": store_formats(root),
+        "restore": {
+            "how": "command",
+            "after": ["entorhinal", "magic-context", "broca", "thalamus-harness"],
+            "copies": True,
+        },
+    }
     if floor is not None:
         manifest["requires_core"] = floor
 

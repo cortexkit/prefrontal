@@ -178,6 +178,12 @@ impl Driver<'_> {
         let Some(row) = self.row()? else {
             return Ok(Owner::Stop);
         };
+        if matches!(path, Path::Abort) && row.cancelled_by_restore() {
+            // Unlike an interactive switch, the restore retries until its
+            // runners can account for the cleanup. It does not go forward.
+            self.warn_refusal(&row, call, &json!({"message": format!("{error:?}")}));
+            return Ok(Owner::Retry);
+        }
         let module = owner_module(&row, call);
         let deadline = progress(&row).retry_deadline_ms;
         let error = match error {

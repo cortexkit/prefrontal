@@ -20,6 +20,7 @@ const PUSH_TARGETS_READ_OP: &str = "callosum.push_targets_read";
 const CALL_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub mod remote_providers;
+pub mod replacement;
 
 pub type PushTargetsLookupFuture<'a> =
     Pin<Box<dyn Future<Output = Result<Vec<PushTarget>, String>> + Send + 'a>>;

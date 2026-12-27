@@ -36,6 +36,7 @@ pub const INPUT_TABLES: &[&str] = &[
     "persona_active_revision",
     "agent_legacy_flow_rewrite",
     "entorhinal_residence",
+    "inbox_move_hold_claim",
     "agent_identity_replica_agent",
     "agent_runtime",
     "agent_move_freeze",

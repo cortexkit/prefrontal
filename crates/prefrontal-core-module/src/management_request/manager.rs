@@ -314,6 +314,7 @@ pub(crate) async fn serve(
         | SessionSetPersonas
         | SessionSetModel
         | QuickSessionFolder
+        | RestoreHere
         | AgentChatSwitches
         | AgentSleep
         | AgentPersonWrote

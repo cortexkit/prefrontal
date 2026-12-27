@@ -7,6 +7,7 @@ pub enum MoveHoldOwner {
     Person,
     Restart,
     Move,
+    Replaced,
 }
 
 impl MoveHoldOwner {
@@ -15,6 +16,7 @@ impl MoveHoldOwner {
             Self::Person => "person",
             Self::Restart => "restart",
             Self::Move => "move",
+            Self::Replaced => "replaced",
         }
     }
 }
@@ -32,13 +34,14 @@ pub(crate) fn move_hold_claims(
 ) -> rusqlite::Result<Vec<MoveHoldClaim>> {
     c.prepare_cached(
         "SELECT claim,until_ms FROM inbox_move_hold_claim WHERE agent_id=?1
-         ORDER BY CASE claim WHEN 'person' THEN 0 WHEN 'restart' THEN 1 ELSE 2 END",
+         ORDER BY CASE claim WHEN 'person' THEN 0 WHEN 'restart' THEN 1 WHEN 'move' THEN 2 ELSE 3 END",
     )?
     .query_map([agent], |r| {
         let claim = match r.get::<_, String>(0)?.as_str() {
             "person" => MoveHoldOwner::Person,
             "restart" => MoveHoldOwner::Restart,
             "move" => MoveHoldOwner::Move,
+            "replaced" => MoveHoldOwner::Replaced,
             _ => return Err(rusqlite::Error::InvalidQuery),
         };
         Ok(MoveHoldClaim {

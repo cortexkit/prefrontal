@@ -24,6 +24,8 @@ impl ManagerRuntime {
         })?;
         self.refuse_reserved_runner_head(&request.agent_id)?;
         let _guard = crate::runner_head_refresh::head_lock(&request.agent_id).await;
+        crate::op_error::ManagerOpError::require_current_computer(&self.store)
+            .map_err(|error| refuse(error.code, error.message))?;
         self.refuse_reserved_runner_head(&request.agent_id)?;
         let probe = self
             .store

@@ -83,16 +83,19 @@ const ASK_OWNER_LEASE_TTL_MS: i64 = 60_000;
 // feed sets consumed_at and clears claimed_at; only that feed drives delivery then.
 pub(crate) const ANSWERED_FOR_OWNER_SQL: &str = "SELECT * FROM ask_requests
     WHERE owner_instance_id = ?1 AND answered_at IS NOT NULL AND delivered_at IS NULL
+      AND inbox_answer_retired_reason IS NULL
       AND (consumed_at IS NULL OR claimed_at IS NOT NULL)
       AND (claimed_at IS NULL OR claimed_at < ?2 - 120000) AND canceled_at IS NULL
     ORDER BY answered_at ASC, request_id ASC";
 pub(crate) const ANSWERED_UNCONSUMED_SQL: &str = "SELECT * FROM ask_requests
     WHERE answered_at IS NOT NULL AND delivered_at IS NULL
+      AND inbox_answer_retired_reason IS NULL
       AND (consumed_at IS NULL OR claimed_at IS NOT NULL)
       AND (claimed_at IS NULL OR claimed_at < ?1 - 120000) AND canceled_at IS NULL
     ORDER BY answered_at ASC, request_id ASC";
 pub(crate) const ANSWERED_FOR_RECIPIENT_SQL: &str = "SELECT * FROM ask_requests
     WHERE recipient_kind = ?1 AND answered_at IS NOT NULL AND delivered_at IS NULL
+      AND inbox_answer_retired_reason IS NULL
       AND (consumed_at IS NULL OR claimed_at IS NOT NULL)
       AND (claimed_at IS NULL OR claimed_at < ?3 - 120000) AND canceled_at IS NULL
       AND NOT EXISTS(SELECT 1 FROM manager_task_pause p WHERE p.background_task_id=ask_requests.task_id AND p.resumed_at IS NULL)
@@ -100,6 +103,7 @@ pub(crate) const ANSWERED_FOR_RECIPIENT_SQL: &str = "SELECT * FROM ask_requests
 pub(crate) const PARENT_DELIVERY_PAGE_SQL: &str = "SELECT * FROM ask_requests INDEXED BY ask_parent_answer_revival_candidates_idx
     WHERE recipient_kind = 'parent_session' AND blocking = 1 AND task_id IS NOT NULL
       AND answered_at IS NOT NULL AND delivered_at IS NULL AND resolution_at IS NULL
+      AND inbox_answer_retired_reason IS NULL
       AND (consumed_at IS NULL OR claimed_at IS NOT NULL)
       AND (claimed_at IS NULL OR claimed_at < ?2 - 120000) AND canceled_at IS NULL
       AND (?3 IS NULL OR (answered_at, request_id) > (?3, ?4))
@@ -113,6 +117,7 @@ const RESOLVED_USER_DELIVERY_SQL: &str = "SELECT * FROM ask_requests INDEXED BY 
         OR (operator_dismissed = 1 AND canceled_at IS NOT NULL AND resolution = 'dismissed'))
       AND purpose NOT IN ('campaign_approval','provider_consent','flow_install_policy','hire_decision')
       AND delivered_at IS NULL AND (claimed_at IS NULL OR claimed_at < ?2 - 120000)
+      AND inbox_answer_retired_reason IS NULL AND inbox_resolution_retired_reason IS NULL
       AND NOT EXISTS(SELECT 1 FROM manager_task_pause p WHERE p.background_task_id=ask_requests.task_id AND p.resumed_at IS NULL)
     ORDER BY COALESCE(answered_at, canceled_at) ASC, request_id ASC LIMIT ?1";
 

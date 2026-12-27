@@ -600,6 +600,7 @@ impl CampaignService {
         ports: Arc<dyn CampaignPorts>,
         params: Value,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(ports.store())?;
         let result = self
             .resume_consult_in_pass(
                 ports.clone(),

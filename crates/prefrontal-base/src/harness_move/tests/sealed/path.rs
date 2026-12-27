@@ -263,6 +263,42 @@ async fn a_cancel_at_any_call_leaves_one_working_chat() {
     assert_eq!(cancelled, 2 * (check + 1));
 }
 
+#[tokio::test(start_paused = true)]
+async fn restored_cancel_after_the_point_of_no_return_uses_the_way_back() {
+    let completed = Rig::new();
+    completed.switch(ID, "claude-code").await;
+    let at = completed
+        .world
+        .state()
+        .calls
+        .iter()
+        .position(|c| c == "commit")
+        .unwrap()
+        + 1;
+
+    let rig = Rig::new();
+    rig.world.state().stop = Some((at, Stop::BeforeTheOwnerActed));
+    rig.open(ID, "claude-code");
+    rig.drive(ID, |rig| {
+        assert!(rig.app().point_of_no_return_at_ms.is_some());
+        rig.store.with_board_write_for_test(|conn| {
+            let marker = json!({"run":"restore-test","old_name":"old","old_machine_id":"old",
+                "copied_at_ms":1,"restored_at_ms":2,"this_computer":false,
+                "done":["machine","residence"]});
+            conn.execute("INSERT INTO module_config VALUES ('restored',?1,2)", [marker.to_string()])?;
+            conn.execute("UPDATE runner_head_harness_switch SET abort_code='cancelled',abort_step=step,
+                abort_message='The computer was replaced.',abort_detail_json='{\"reason\":\"computer_replaced\"}'
+                WHERE switch_id=?1", [ID])?;
+            Ok(())
+        }).unwrap();
+    }).await;
+    assert_eq!(rig.row(ID).phase, SwitchPhase::Aborted);
+    assert_eq!(rig.binding().native_session, FIRST);
+    rig.assert_running_only(FIRST);
+    assert!(!rig.made("leave"));
+    assert_eq!(rig.world.state().chats.len(), 1);
+}
+
 /// While the source still seals, the chat was never frozen.
 #[tokio::test(start_paused = true)]
 async fn a_cancel_while_the_source_seals_has_nothing_to_thaw() {

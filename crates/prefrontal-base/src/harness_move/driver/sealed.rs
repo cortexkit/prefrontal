@@ -849,9 +849,12 @@ impl Driver<'_> {
 
     pub(super) async fn abort_sealed(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         // A lost reply can hide an applied call. Repeat each one until it is
-        // answered, so that nothing is undone before it was done.
+        // answered, so that nothing is undone before it was done. After a
+        // restore there is no such call in flight, and replay might create a
+        // staged session the runner's backup never had.
+        let restored = row.cancelled_by_restore();
         for call in [SwitchCall::Freeze, SwitchCall::FreezeAgain] {
-            if !unsettled(row, call) {
+            if restored || !unsettled(row, call) {
                 continue;
             }
             let request = self.repeated_freeze_request(row, call)?;
@@ -866,7 +869,7 @@ impl Driver<'_> {
                 return Ok(());
             }
         }
-        if unsettled(row, SwitchCall::Export) {
+        if !restored && unsettled(row, SwitchCall::Export) {
             let request = self.export_request(row)?;
             let call = SwitchCall::Export;
             if !self
@@ -880,7 +883,7 @@ impl Driver<'_> {
                 return Ok(());
             }
         }
-        if unsettled(row, SwitchCall::Import) {
+        if !restored && unsettled(row, SwitchCall::Import) {
             let request = self.import_request(row)?;
             let call = SwitchCall::Import;
             if !self
@@ -915,7 +918,9 @@ impl Driver<'_> {
         // While the last answer was "still sealing" the chat was never frozen,
         // so there is nothing to thaw.
         if app.attempted_calls.contains(&SwitchCall::Freeze)
-            && app.call_replies.get(&SwitchCall::Freeze) != Some(&json!(FreezeReceipt::Sealing))
+            && (restored
+                || app.call_replies.get(&SwitchCall::Freeze)
+                    != Some(&json!(FreezeReceipt::Sealing)))
             && reply::<bool>(row, SwitchCall::AbortSource)? != Some(true)
         {
             let call = SwitchCall::AbortSource;
@@ -941,16 +946,12 @@ impl Driver<'_> {
         request: &SealedMoveCall,
     ) -> Result<bool, CoreStoreError> {
         self.confirm(row, call, || async {
-            Ok(
-                match self
-                    .shared
+            super::abort::cleaned_up(
+                row,
+                self.shared
                     .sealed_runner(&chat.runner)
                     .abort_sealed(chat, request)
-                    .await?
-                {
-                    Answer::Accepted(()) => Answer::Accepted(true),
-                    Answer::Refused(refusal) => Answer::Refused(refusal),
-                },
+                    .await,
             )
         })
         .await

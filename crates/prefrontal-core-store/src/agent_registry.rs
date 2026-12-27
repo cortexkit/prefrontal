@@ -98,12 +98,16 @@ fn resolve_live_agent_by_session_conn(
 // skipped behind a blocked recipient, and copying every queued body first made
 // each 30-second pass carry the whole backlog's bytes for nothing.
 // The body is loaded by load_queued_agent_delivery_body right before injection.
-const LIST_RECOVERABLE_AGENT_DELIVERIES_SQL: &str = "SELECT agent_id,delivery_id,urgency
+const LIST_RECOVERABLE_AGENT_DELIVERIES_SQL: &str = concat!(
+    "SELECT agent_id,delivery_id,urgency
    FROM agent_delivery
   WHERE state IN ('prepared','accepted_queued')
     AND bounced_at_ms IS NULL
-    AND attempts < ?1
-  ORDER BY agent_id,COALESCE(committed_order,9223372036854775807),delivery_id";
+    AND attempts < ?1 AND NOT ",
+    crate::peer_messages::ended_by_restore!("agent_delivery", receipt),
+    "
+  ORDER BY agent_id,COALESCE(committed_order,9223372036854775807),delivery_id"
+);
 
 /// Records the recipient session on a queued delivery's peer announcement.
 /// Peer announcements always carry object_kind 'agent_delivery'; naming it
@@ -2344,6 +2348,14 @@ fn write_delivery_bounce(
     reason: &str,
     now_ms: i64,
 ) -> rusqlite::Result<Option<String>> {
+    let restored: bool = transaction.query_row(
+        concat!("SELECT EXISTS(SELECT 1 FROM peer_messages p WHERE p.id=?2 AND p.recipient_agent_id=?1 AND ",
+                crate::peer_messages::ended_by_restore!("p"), ")"),
+        params![delivery.agent_id, delivery.delivery_id], |row| row.get(0),
+    )?;
+    if restored {
+        return Ok(None);
+    }
     let mut inserted_bounce = None;
     if let Some(bounce) = bounce {
         let sender_is_live: bool = transaction.query_row(
@@ -2401,7 +2413,7 @@ fn write_delivery_bounce(
 // A move hold (Sleep, a restart window, a move) or an open do-not-disturb
 // episode of the recipient pauses the clock, as it pauses the inbox item's;
 // the hold's end gives the time back (`inbox::dnd`).
-const EXPIRED_DELIVERIES_SQL: &str =
+pub(crate) const EXPIRED_DELIVERIES_SQL: &str = concat!(
     "SELECT delivery.agent_id,delivery.delivery_id,delivery.canonical_request_hash,
             delivery.canonical_body_bytes,delivery.urgency,
             delivery.expected_residence_epoch,delivery.state,
@@ -2412,14 +2424,14 @@ const EXPIRED_DELIVERIES_SQL: &str =
        JOIN agent ON agent.agent_id=delivery.agent_id
       WHERE delivery.state='accepted_queued'
         AND delivery.bounced_at_ms IS NULL
-        AND delivery.expires_at_ms<=?1
+        AND delivery.expires_at_ms<=?1 AND NOT ", crate::peer_messages::ended_by_restore!("delivery", receipt), "
         AND NOT EXISTS(SELECT 1 FROM inbox_dnd_layer s WHERE s.agent_id=delivery.agent_id
            AND s.layer='move_hold' AND delivery.expires_at_ms>max(s.created_at_ms,delivery.queued_at_ms))
         AND NOT EXISTS(SELECT 1 FROM inbox_dnd_interval e WHERE e.agent_id=delivery.agent_id
            AND e.ended_at_ms IS NULL AND delivery.expires_at_ms>max(e.started_at_ms,delivery.queued_at_ms))
         AND NOT EXISTS(SELECT 1 FROM inbox_peer_message m JOIN inbox_item i ON i.item_id=m.item_id
            WHERE m.recipient_agent_id=delivery.agent_id AND m.message_id=delivery.delivery_id
-              AND i.family='peer_message' AND i.state IN ('in_flight','unconfirmed','landed','handed_off','delivered_remote'))";
+               AND i.family='peer_message' AND i.state IN ('in_flight','unconfirmed','landed','handed_off','delivered_remote'))");
 
 /// The queued, unbounced registry deliveries that peer item `?1` carries, with
 /// the recipient's name.
@@ -3996,10 +4008,13 @@ impl AlfonsoCoreStore {
         self.with_conn(|connection| {
             connection
                 .query_row(
-                    "SELECT canonical_body_bytes FROM agent_delivery
+                    concat!(
+                        "SELECT canonical_body_bytes FROM agent_delivery
                       WHERE agent_id=?1 AND delivery_id=?2
                         AND state IN ('prepared','accepted_queued')
-                        AND bounced_at_ms IS NULL",
+                        AND bounced_at_ms IS NULL AND NOT ",
+                        crate::peer_messages::ended_by_restore!("agent_delivery", receipt)
+                    ),
                     params![agent_id, delivery_id],
                     |row| row.get::<_, Vec<u8>>(0),
                 )

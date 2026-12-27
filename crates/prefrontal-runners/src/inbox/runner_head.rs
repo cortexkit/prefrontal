@@ -2379,6 +2379,12 @@ impl RunnerHeadAdapter {
                 &mut catalog_send_error,
             )
             .await;
+        if reply
+            .as_ref()
+            .is_err_and(|error| error.code == prefrontal_core_store::fonso_admission::WAIT_CODE)
+        {
+            return;
+        }
         // Taken only now: a harness switch must be able to wait for this call
         // to return without holding up its reply.
         let _following = self.queue_state.session_users(&agent_id).read_owned().await;

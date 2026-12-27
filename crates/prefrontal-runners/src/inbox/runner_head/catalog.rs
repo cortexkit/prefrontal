@@ -657,6 +657,11 @@ impl RunnerHeadAdapter {
         let Some(latest) = self.store.inbox_attempt(id)? else {
             return Ok(());
         };
+        if let Some(head) = Self::head(&latest) {
+            if self.store.fonso_wait(head)?.is_some() {
+                return Ok(());
+            }
+        }
         let sent = self.observed_send(&latest)?;
         let expected = self
             .store
@@ -731,6 +736,9 @@ impl RunnerHeadAdapter {
             .await;
         let now = self.receipt_now();
         match reply {
+            Err(error) if error.code == prefrontal_core_store::fonso_admission::WAIT_CODE => {
+                self.retry_catalog_repeat(id, now);
+            }
             Err(error) if error.code == FOLDER_NOT_APPROVED => {
                 self.record_unstarted_refusal(id, error, now)?;
             }

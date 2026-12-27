@@ -206,6 +206,7 @@ impl CampaignService {
         ports: Arc<dyn CampaignPorts>,
         mut params: AthenaConsultParams,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(ports.store())?;
         let source_id = params
             .refire
             .as_deref()
@@ -1171,7 +1172,10 @@ impl CampaignService {
                 expected_phase,
                 snapshot.consult.phase_epoch,
                 reason,
-                prepared.as_ref().map(|(_, notice)| notice),
+                prepared
+                    .as_ref()
+                    .map(|(_, notice)| notice)
+                    .filter(|_| reason != prefrontal_core_store::replaced_computer::CODE),
                 now_ms(),
             )
             .map_err(|error| ManagerOpError::store(error))?;

@@ -113,6 +113,7 @@ pub fn usage_text() -> String {
         }
         out.push_str(&format!("      {}\n", option.description));
     }
+    out.push_str("  restore    Bring this module's data back from a backup; CortexKit calls it.\n");
     out
 }
 

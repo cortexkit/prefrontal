@@ -39,6 +39,7 @@ pub(super) const ROWS: &[(&str, StaticCauseDefinition, &str)] = &[
     ("catalog_pin_limit", personas::TOO_MANY_SKILLS_AT_HAND, "no"),
     ("change_unconfirmed", requests::CHANGE_UNKNOWN, "unknown"),
     ("chat_already_imported", imports::CHAT_ALREADY_HERE, "no"),
+    ("computer_replaced", requests::COMPUTER_STARTS_NOTHING, "no"),
     ("configuration_changed", requests::SETTINGS_CHANGED_MEANWHILE, "no"),
     ("conflict", questions::QUESTION_ANSWERED, "no"),
     ("consumer_refused", fonsos::HIRE_INSTALL_REFUSED, "no"),

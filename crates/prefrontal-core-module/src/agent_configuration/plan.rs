@@ -37,7 +37,7 @@ use prefrontal_core_store::{
         ConfigurationItemKind, PersonaOptionValues,
     },
     catalog_plan::{Guard, Signature},
-    PersonaRevisionWrite,
+    CoreStoreError, PersonaRevisionWrite,
 };
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -745,6 +745,12 @@ impl ManagerRuntime {
         row: Option<&AgentConfiguration>,
     ) -> Result<(), ErrorBody> {
         let Some(row) = row else {
+            if self
+                .restored_packages_waiting(agent_id, None)
+                .map_err(store_refusal)?
+            {
+                return Err(refusal("persona_not_ready"));
+            }
             return Ok(());
         };
         let catalog_persona = super::model::is_catalog(&row.persona_id)
@@ -768,7 +774,60 @@ impl ManagerRuntime {
                 return Err(refusal("persona_not_ready"));
             }
         }
+        if self
+            .restored_packages_waiting(agent_id, Some(row))
+            .map_err(store_refusal)?
+        {
+            return Err(refusal("persona_not_ready"));
+        }
         Ok(())
+    }
+
+    pub(crate) fn restored_packages_waiting(
+        &self,
+        agent: &str,
+        row: Option<&AgentConfiguration>,
+    ) -> Result<bool, CoreStoreError> {
+        if self.store.restored_marker()?.is_none() {
+            return Ok(false);
+        }
+        let Some(locked) = self.store.catalog_use_lock() else {
+            return Ok(false);
+        };
+        let installed = self.installed_packages();
+        // An older version that is here serves until its update arrives, as on any computer.
+        let waiting = |package: &str| {
+            locked.contains_key(package) && !installed.pins().any(|pin| pin.name == package)
+        };
+        if let Some(row) = row {
+            if waiting(&row.persona_id)
+                || row.items.iter().any(|item| {
+                    matches!(
+                        item.kind,
+                        ConfigurationItemKind::Skill | ConfigurationItemKind::Flow
+                    ) && waiting(&item.item_id)
+                })
+            {
+                return Ok(true);
+            }
+        } else if let Some(agent) = self
+            .store
+            .get_agent_row(agent)
+            .map_err(|error| CoreStoreError::new(error.to_string()))?
+        {
+            if waiting(
+                prefrontal_base::persona::catalog::loader::head_persona_package(
+                    agent.persona_ref.as_deref(),
+                ),
+            ) {
+                return Ok(true);
+            }
+        }
+        Ok(self
+            .store
+            .agent_ability_flows(agent)?
+            .keys()
+            .any(|package| waiting(package)))
     }
 
     pub(crate) async fn configure_head_plan_from<P: PreflightPort>(

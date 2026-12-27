@@ -10,6 +10,7 @@ use prefrontal_core_store::{
         EntorhinalResidence, RemoteHeadEnd, RemoteHeadRetirement, WaitingModule,
         WaitingModuleDetail,
     },
+    restored::RestoreStep,
     room_hub::HubWakeResidence,
     AlfonsoCoreStore,
 };
@@ -208,7 +209,7 @@ async fn read_locations(
                 }) if batch.len() == 1 => {
                     let agent = batch[0].as_str();
                     cleared |= store
-                        .clear_entorhinal_residence_claims(std::iter::once(agent))
+                        .record_confirmed_residence_deletion(agent, crate::clock::now_ms())
                         .map_err(|e| e.to_string())?;
                     store.hub_room_note_wake_deletions(
                         &memberships,
@@ -439,7 +440,7 @@ impl Follower {
         self.settle_until = Instant::now() + SETTLING;
     }
 
-    fn apply(&mut self, entries: Vec<WhereEntry>) -> Result<bool, String> {
+    fn apply(&mut self, entries: Vec<WhereEntry>, requested_at_ms: i64) -> Result<bool, String> {
         let heads: HashSet<_> = self
             .store
             .entorhinal_residence_agents()
@@ -526,11 +527,7 @@ impl Follower {
                 holder_box,
                 holder_name: view.holder_name,
                 epoch: view.epoch,
-                observed_at_ms: std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis()
-                    .min(i64::MAX as u128) as i64,
+                observed_at_ms: requested_at_ms,
             };
             claims.push((
                 claim,
@@ -587,8 +584,11 @@ impl Follower {
     ) -> Result<(), String> {
         let mut incomplete = None;
         for ids in agents.chunks(BATCH_SIZE) {
+            // A read already in flight when the computer became kept cannot
+            // release an inbox for that verdict.
+            let requested_at_ms = crate::clock::now_ms();
             let (batch, cleared) = read_locations(&self.store, service, ids).await?;
-            let applied = self.apply(batch.entries);
+            let applied = self.apply(batch.entries, requested_at_ms);
             if cleared || matches!(applied, Ok(true)) {
                 self.changed.notify_one();
             }
@@ -614,31 +614,80 @@ impl Follower {
     }
 
     async fn retire_away_heads(&mut self, service: &dyn SessionService) -> Result<(), String> {
-        if Instant::now() < self.settle_until {
+        use prefrontal_core_store::replaced_computer::ReplacementState;
+        let replacement = self.store.replaced_computer().map_err(|e| e.to_string())?;
+        let state = replacement.map(|row| row.replacement.state);
+        if state == Some(ReplacementState::Replaced) {
+            return Ok(());
+        }
+        let kept = state == Some(ReplacementState::Kept);
+        let restore = self
+            .store
+            .restored_marker()
+            .map_err(|e| e.to_string())?
+            .filter(|marker| marker.is_done(RestoreStep::Machine));
+        if let Some(marker) = restore
+            .as_ref()
+            .filter(|m| !m.is_done(RestoreStep::Residence))
+        {
+            if self.store.entorhinal_residence_is_current() {
+                self.store
+                    .mark_restore_step_done(
+                        &marker.run,
+                        RestoreStep::Residence,
+                        crate::clock::now_ms(),
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        let settled = Instant::now() >= self.settle_until;
+        if !settled && !kept && restore.is_none() {
             return Ok(());
         }
         // Archived heads have no destination, so they cannot trip the remote-move breaker.
-        for head in self
-            .store
-            .archived_head_retirements()
-            .map_err(|e| e.to_string())?
-        {
-            if !self.stale.contains(&head.agent_id) {
-                self.retire_remote_head(service, &head).await?;
+        if settled {
+            for head in self
+                .store
+                .archived_head_retirements()
+                .map_err(|e| e.to_string())?
+            {
+                if !self.stale.contains(&head.agent_id) {
+                    self.retire_remote_head(service, &head).await?;
+                }
             }
         }
-        match self.breaker {
-            RetirementBreaker::Armed => {}
-            RetirementBreaker::NoticePending => return self.raise_breaker_notice(),
-            RetirementBreaker::Tripped => return Ok(()),
+        if !kept {
+            match self.breaker {
+                RetirementBreaker::Armed => {}
+                RetirementBreaker::NoticePending => return self.raise_breaker_notice(),
+                RetirementBreaker::Tripped => return Ok(()),
+            }
         }
-        let heads: Vec<_> = self
+        let mut heads: Vec<_> = self
             .store
             .remote_head_retirements()
             .map_err(|e| e.to_string())?
             .into_iter()
             .filter(|head| !self.stale.contains(&head.agent_id))
             .collect();
+        if kept {
+            for head in &heads {
+                self.retire_remote_head(service, head).await?;
+            }
+            return Ok(());
+        }
+        if let Some(marker) = restore {
+            for head in heads
+                .iter()
+                .filter(|head| marker.fonsos.contains(&head.agent_id))
+            {
+                self.retire_remote_head(service, head).await?;
+            }
+            heads.retain(|head| !marker.fonsos.contains(&head.agent_id));
+        }
+        if !settled {
+            return Ok(());
+        }
         match heads.as_slice() {
             [] => return Ok(()),
             [head] => self.retire_remote_head(service, head).await,

@@ -36,6 +36,8 @@ pub struct StoredSession {
     pub harness: String,
     pub session: String,
     pub scope: String,
+    pub scope_epoch: u64,
+    pub restore_folder: Option<String>,
     pub created_at_ms: i64,
     pub open_request_key: String,
     pub context_provider: Option<String>,
@@ -56,7 +58,7 @@ pub(crate) const SELECT: &str = "SELECT id,project_id,folder,persona,title,model
                              model_service_tier,runner,harness,session,
                              scope,created_at_ms,open_request_key,context_provider,
                              persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder,
-                             last_activity_at_ms,last_turn_failure_json
+                              last_activity_at_ms,last_turn_failure_json,scope_epoch,restore_folder
                       FROM quick_sessions";
 
 pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
@@ -84,6 +86,8 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         own_folder: row.get(20)?,
         last_activity_at_ms: row.get(21)?,
         last_turn_failed: turn_failures::read_failure(row, 22)?.map(|record| record.failure),
+        scope_epoch: crate::sql_int::get(row, 23)?,
+        restore_folder: row.get(24)?,
     })
 }
 

@@ -194,6 +194,42 @@ pub async fn handle(
     .await
 }
 
+pub(crate) async fn abort_on_replaced_computer(
+    store: &AlfonsoCoreStore,
+    cut: &str,
+    agent: &str,
+    now: i64,
+) -> Result<Option<String>, ErrorBody> {
+    if let Some(status) = store
+        .replaced_computer_move_status(cut)
+        .map_err(unavailable)?
+    {
+        return Ok(Some(status.into()));
+    }
+    let refs = store.agent_move_cut(cut).map_err(unavailable)?.map_or_else(
+        || json!([{"ref_kind":REF_KIND,"ref":agent}]),
+        |row| row.refs,
+    );
+    let confirmed = source_scope::restore(
+        store,
+        agent,
+        cut,
+        now,
+        false,
+        &source_scope::DaemonScopeSync,
+    )
+    .await?;
+    let request = json!({"cutId":cut,"refs":refs});
+    let reply = value(EmptyReply::new());
+    let aborted = store
+        .abort_agent_move(agent, cut, &refs, &request, &reply, now, confirmed.as_ref())
+        .map_err(unavailable)?;
+    if aborted {
+        incoming::clean(store, &crate::artifacts_v2::artifact_store_location());
+    }
+    Ok(aborted.then(|| "cancelled".into()))
+}
+
 pub async fn handle_with_scope_sync(
     store: Arc<AlfonsoCoreStore>,
     door: &dyn MoveDoor,

@@ -173,7 +173,7 @@ pub(super) async fn dnd(request: Request<'_>) -> HandlerOutcome {
     let admitted = match owner {
         Some(MoveHoldOwner::Person) => true,
         Some(MoveHoldOwner::Restart) => envelope.params["scope"]["kind"] == "agent_move",
-        Some(MoveHoldOwner::Move) | None => false,
+        Some(MoveHoldOwner::Move | MoveHoldOwner::Replaced) | None => false,
     };
     if owner == Some(MoveHoldOwner::Restart) && admitted {
         if let Err(error) =

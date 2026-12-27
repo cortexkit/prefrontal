@@ -1,5 +1,52 @@
 use super::*;
 
+#[test]
+fn restored_locked_default_keeps_its_persona_and_automation_until_material_arrives() {
+    let scratch = crate::ScratchDir::new("restored-catalog");
+    let store = persona_store(&scratch);
+    let [agent, _] = seed_heads(&store);
+    store.with_conn(|conn| {
+        conn.execute("INSERT INTO module_config VALUES('restored','{}',1)", [])?;
+        conn.execute("INSERT INTO agent_configuration(agent_id,persona_id,revision,updated_at_ms,updated_by,persona_incarnation)
+                      VALUES(?1,?2,1,1,'system','A')", params![agent,SWE_HEAD_CATALOG_PERSONA])?;
+        Ok(())
+    }).unwrap();
+    let flows = || {
+        vec![crate::catalog_flow::ListedFlow {
+            package: "@example/watch".into(),
+            need: crate::catalog_flow::Need::Mandatory,
+        }]
+    };
+    store
+        .reconcile_served_catalog_flows([(SWE_HEAD_CATALOG_PERSONA, flows())], 2)
+        .unwrap();
+    let before = store.agent_configuration(&agent).unwrap().unwrap();
+    let wanted = || {
+        store.with_read(|conn| conn.query_row("SELECT desired FROM agent_catalog_flow_desired WHERE agent_id=?1 AND package='@example/watch'",
+        [&agent], |row| row.get::<_, String>(0))).unwrap()
+    };
+    assert_eq!(wanted(), "on");
+    store
+        .reconcile_catalog_selections(
+            Selections {
+                locked: [
+                    (SWE_HEAD_CATALOG_PERSONA.into(), "A".into()),
+                    ("@example/watch".into(), "watch".into()),
+                ]
+                .into(),
+                ..Selections::default()
+            },
+            3,
+        )
+        .unwrap();
+    assert_eq!(store.agent_configuration(&agent).unwrap().unwrap(), before);
+    assert_eq!(wanted(), "on");
+    store
+        .reconcile_served_catalog_flows([(SWE_HEAD_CATALOG_PERSONA, flows())], 4)
+        .unwrap();
+    assert_eq!(wanted(), "on");
+}
+
 /// The computer a Fonso lives on follows the catalog for it. A row changed or
 /// added here would refuse the Fonso's move to this computer.
 #[test]

@@ -21,6 +21,7 @@ pub mod agent_configuration;
 pub mod persona_authoring;
 mod plugin_access;
 mod plugin_skills;
+pub mod restore;
 pub use prefrontal_base::agent_details;
 pub use prefrontal_base::agent_facts;
 pub use prefrontal_base::agent_identity_consumer;

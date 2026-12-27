@@ -27,7 +27,7 @@ pub use inbox::{HubIntake, HubQueuedDelivery, HubRoomDelivery, HubRoomOpen};
 pub(crate) use link::RoomHubLink;
 pub use link::ROOM_HUB_LINK_INPUT;
 pub use numbering::{NumberDifference, SharedRoomNumbering, UnnumberedEvents};
-pub use outbox::HubOutboxEntry;
+pub use outbox::{HubOutboxEntry, HubPublishAdmission};
 pub use pending::{
     AutoRsvpStep, HubWriteReply, HubWriteState, RoomPendingCreate, RoomPendingWrite,
     RoomPostAdmission,

@@ -26,6 +26,9 @@ pub(super) fn main() -> Result<ExitCode, ModuleError> {
     if let Err(error) = core_log::install(core_log::stderr_sink()) {
         eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: tracing subscriber not installed: {error}");
     }
+    if args.first().is_some_and(|arg| arg == "restore") {
+        return Ok(prefrontal_core_module::restore::command::run(&args[1..]));
+    }
     let startup = startup_args::parse_startup_mode(args).map_err(ModuleError::Message)?;
     let connection_file_path = match startup {
         StartupMode::Help => {

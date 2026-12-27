@@ -460,8 +460,13 @@ impl AlfonsoCoreStore {
         &self,
         head: &RemoteHeadRetirement,
     ) -> Result<bool, CoreStoreError> {
-        self.with_read(|connection| self.remote_head_retirement_matches(connection, head))
-            .map_err(|error| CoreStoreError::new(error.to_string()))
+        self.with_read(|connection| {
+            if crate::replaced_computer::active(connection)? {
+                return Ok(false);
+            }
+            self.remote_head_retirement_matches(connection, head)
+        })
+        .map_err(|error| CoreStoreError::new(error.to_string()))
     }
 
     fn remote_head_retirement_matches(
@@ -532,6 +537,7 @@ impl AlfonsoCoreStore {
                 WHERE agent_id=?1", params![head.agent_id,now])?;
             let reason = if head.holder_box.is_some() { "head_moved" } else { "agent_archived" };
             crate::head_reader::forget_head(&tx, &head.agent_id, reason, now)?;
+            crate::restored::forget_head_folder(&tx, &head.agent_id)?;
             crate::session_scope::refresh_agent_scope_tx(&tx, &head.agent_id, now)?;
             tx.commit_at(now)?;
             Ok(true)

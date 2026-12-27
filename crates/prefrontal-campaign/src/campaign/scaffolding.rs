@@ -1733,6 +1733,7 @@ impl CampaignService {
         operation: &str,
         post_commit_draft: Option<(SpecRefireDraft, PathBuf)>,
     ) -> Result<Value, ManagerOpError> {
+        ManagerOpError::require_current_computer(ports.store())?;
         self.validate_athena_request_params(&params, operation)?;
         let root = Path::new(&params.caller_directory);
         prefrontal_base::core_config::applied::refresh_process(root)
@@ -2982,6 +2983,17 @@ impl CampaignService {
         now: i64,
     ) -> Result<Option<i64>, String> {
         use prefrontal_core_store::background_pass::{with_own_pass_writes, PassOwner};
+        if let Some(deadline) = ports.store().automatic_work_wait_until(now) {
+            return Ok(Some(deadline));
+        }
+        if ports
+            .store()
+            .active_computer_replacement()
+            .map_err(|e| e.to_string())?
+            .is_some()
+        {
+            return Ok(Some(now.saturating_add(5_000)));
+        }
         crate::campaign_waits::send_stall_notices_when_due(ports.store(), now);
         let owner = campaign_lease_owner();
         // This pass reads the leases it writes. Its own renewals are no new

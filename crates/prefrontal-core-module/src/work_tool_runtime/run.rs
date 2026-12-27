@@ -261,6 +261,8 @@ async fn cached_task<'rows>(
 }
 
 pub(super) async fn run(work: &Work<'_>) -> Result<String, ErrorBody> {
+    crate::op_error::ManagerOpError::require_current_computer(&work.state.store)
+        .map_err(|error| ErrorBody::new(error.code, error.message))?;
     let continue_from = work.args.get("continue_from");
     let directory = work.directory();
     if continue_from.is_some() && work.id.is_none() {

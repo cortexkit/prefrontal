@@ -288,7 +288,7 @@ pub(super) fn create_record(
     // Items that pass DND must stay available to ordinary delivery, even if
     // still pending when the episode ends. The shared passes_dnd predicate
     // keeps release reservations consistent with ordinary delivery.
-    let items = tx
+    let mut items = tx
         .prepare(
             "SELECT item_id,family,source_json,dnd_exempt,attention FROM inbox_item WHERE target_kind='head' AND target_id=?1 AND state='pending'
                AND created_at_ms<=?2 AND (deliver_after_ms<=?2 OR item_id=?3)
@@ -315,11 +315,18 @@ pub(super) fn create_record(
                 || continuation.pending_claimable() == Some(id.as_str())
         })
         .filter(|(_, family, source, exempt, _)| !super::item::passes_dnd(family, source, *exempt))
-        .map(|(id, _, _, _, attention)| (id, attention))
+        .map(|(id, family, _, _, attention)| (id, family, attention))
         .collect::<Vec<_>>();
+    // On waking from a restore, leave the rest of the backlog for the next send.
+    if let Some(first) = items
+        .iter()
+        .position(|(_, family, _)| family == crate::restored::INBOX_FAMILY)
+    {
+        items = vec![items.swap_remove(first)];
+    }
     // A hold delays delivery; it must not promote ride or silent attention.
     // Skipping the record also leaves these items unreserved for ordinary claims.
-    if !items.iter().any(|(_, attention)| attention == "wake") {
+    if !items.iter().any(|(_, _, attention)| attention == "wake") {
         return Ok(None);
     }
     let release_id = mint_id(tx, "inbox-release")?;
@@ -328,7 +335,7 @@ pub(super) fn create_record(
          VALUES(?1,?2,?3,?4,'pending',?5)",
         params![release_id, head, episode_id, end, now],
     )?;
-    for (item, _) in items {
+    for (item, _, _) in items {
         tx.execute(
             "INSERT INTO inbox_release_member(release_id,item_id) VALUES(?1,?2)",
             params![release_id, item],
@@ -814,6 +821,9 @@ fn claim_tx(
     };
     if record.state != ReleaseState::Open {
         return Ok(ReleaseClaimReply::NotOpen);
+    }
+    if crate::fonso_admission::wait(tx, &record.agent_id)?.is_some() {
+        return Ok(ReleaseClaimReply::Busy);
     }
     let target = InboxTarget::Head(record.agent_id.clone());
     if crate::agent_move::frozen(tx, &record.agent_id)? {

@@ -104,6 +104,8 @@ fn add_quick_with_project(
         harness: harness.into(),
         session: name.into(),
         scope: format!("quick-session:{name}"),
+        scope_epoch: 1,
+        restore_folder: None,
         created_at_ms: NOW - 10,
         open_request_key: name.into(),
         context_provider: Some("magic-context".into()),

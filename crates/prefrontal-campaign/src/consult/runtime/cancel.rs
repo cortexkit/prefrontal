@@ -15,31 +15,54 @@ impl CampaignService {
         params: Value,
     ) -> Result<Value, ManagerOpError> {
         let consult_id = req_str(&params, "consultId")?;
+        self.cancel_consult_with_reason(ports, &consult_id, "canceled")
+            .await
+    }
+
+    pub async fn cancel_consult_for_replaced_computer(
+        &self,
+        ports: Arc<dyn CampaignPorts>,
+        consult_id: &str,
+    ) -> Result<Value, ManagerOpError> {
+        self.cancel_consult_with_reason(
+            ports,
+            consult_id,
+            prefrontal_core_store::replaced_computer::CODE,
+        )
+        .await
+    }
+
+    async fn cancel_consult_with_reason(
+        &self,
+        ports: Arc<dyn CampaignPorts>,
+        consult_id: &str,
+        reason: &str,
+    ) -> Result<Value, ManagerOpError> {
         // The write below ends the consult only in the step it was read in. When
         // the drive moves it in between, nothing was written and nothing remembers
         // the cancel, so read the step that won and try again.
         for _ in 0..CANCEL_TRIES {
-            let consult = read_consult(ports.as_ref(), &consult_id)?;
+            let consult = read_consult(ports.as_ref(), consult_id)?;
             if consult.phase.is_terminal() {
                 return Ok(already_terminal(&consult));
             }
             let snapshot = ports
                 .store()
-                .get_consult_snapshot(&consult_id)
+                .get_consult_snapshot(consult_id)
                 .map_err(ManagerOpError::store)?
                 .ok_or_else(|| ManagerOpError::corrupt("the consult disappeared"))?;
             if snapshot.consult.phase.is_terminal() {
                 return Ok(already_terminal(&snapshot.consult));
             }
             #[cfg(any(test, feature = "test-support"))]
-            run_before_cancel_hook_for_test(&consult_id);
+            run_before_cancel_hook_for_test(consult_id);
             let applied = match snapshot.consult.kind {
                 ConsultKind::Verdict => matches!(
                     self.terminalize_consult(
                         ports.clone(),
                         &snapshot,
                         ConsultPhase::Failed,
-                        "canceled",
+                        reason,
                         None,
                     )
                     .await?,
@@ -51,16 +74,16 @@ impl CampaignService {
                             ManagerOpError::invalid("spec phase cannot be canceled from this arm")
                         })?;
                     let outcome = self
-                        .fail_spec_consult(ports.as_ref(), &snapshot, phase, "canceled")
+                        .fail_spec_consult(ports.as_ref(), &snapshot, phase, reason)
                         .await?;
                     outcome != MutationOutcome::LostGeneration
                 }
             };
             if applied {
                 if snapshot.consult.kind == ConsultKind::Spec {
-                    self.kick_consult(ports.as_ref(), consult_id.clone());
+                    self.kick_consult(ports.as_ref(), consult_id.to_owned());
                 }
-                let ended = read_consult(ports.as_ref(), &consult_id)?;
+                let ended = read_consult(ports.as_ref(), consult_id)?;
                 return Ok(json!({
                     "state": "canceled",
                     "phase": ended.phase.token(),

@@ -97,7 +97,7 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
             .into_iter()
             // Later migrations add their own index and triggers.
             .filter(|(name, _)| {
-                name != "quick_sessions_runner_ref" && !name.starts_with("session_description_")
+                name != "quick_sessions_runner_ref" && name != "quick_session_scope_relocated" && !name.starts_with("session_description_")
             })
             .collect()
     };
@@ -113,6 +113,7 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
         // The run columns a later migration adds start empty.
         row.extend([Value::Null, Value::Null, Value::Null, Value::Null]);
         row.push(Value::Null);
+        row.extend([Value::Integer(1), Value::Null]);
     }
     let before_objects = objects(&conn);
     let before_revision = revision(&conn);
@@ -123,7 +124,7 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     let conn = Connection::open(&path).unwrap();
     assert_eq!(
         recorded_versions(&conn).unwrap().get("quick_sessions"),
-        Some(&6)
+        Some(&7)
     );
     assert_eq!(rows(&conn), before);
     assert_eq!(objects(&conn), before_objects);
@@ -1184,6 +1185,8 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("quick_sessions", 4),
             ("quick_sessions", 5),
             ("quick_sessions", 6),
+            ("quick_sessions", 7),
+            ("replaced_computer", 1),
             ("room_hub", 20),
             ("room_hub", 21),
             ("runner_head", 28),

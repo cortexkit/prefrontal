@@ -32,6 +32,7 @@ pub struct ListedSession {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveScope {
     pub scope: String,
+    pub scope_epoch: u64,
     pub project_id: Option<String>,
     pub folder: String,
     pub runner: String,
@@ -119,8 +120,8 @@ impl AlfonsoCoreStore {
     pub fn live_quick_session_scopes(&self) -> Result<Vec<LiveScope>, CoreStoreError> {
         self.with_read(|conn| {
             conn.prepare_cached(
-                "SELECT scope,project_id,folder,runner FROM quick_sessions
-                 WHERE scope_live=1 ORDER BY scope",
+                "SELECT scope,project_id,folder,runner,scope_epoch FROM quick_sessions
+                 WHERE scope_live=1 AND restore_folder IS NULL ORDER BY scope",
             )?
             .query_map([], |row| {
                 Ok(LiveScope {
@@ -128,6 +129,7 @@ impl AlfonsoCoreStore {
                     project_id: row.get(1)?,
                     folder: row.get(2)?,
                     runner: row.get(3)?,
+                    scope_epoch: crate::sql_int::get(row, 4)?,
                 })
             })?
             .collect()
@@ -170,6 +172,7 @@ mod tests {
             store.live_quick_session_scopes().unwrap(),
             [LiveScope {
                 scope: row.scope,
+                scope_epoch: row.scope_epoch,
                 project_id: row.project_id,
                 folder: row.folder,
                 runner: row.runner,

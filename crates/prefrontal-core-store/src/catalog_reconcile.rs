@@ -255,7 +255,13 @@ fn reconcile_with_detach(
                     .contains(SWE_HEAD_CATALOG_PERSONA)
         });
         let current = if persona == SWE_HEAD_CATALOG_PERSONA {
-            default_incarnation
+            // A restore can receive the lock before the generation it names.
+            // An unmaterialized default is not an uninstall of that persona.
+            if !selections.detach_personas.contains(&persona) && crate::restored::has_marker(c)? {
+                selections.locked.get(&persona)
+            } else {
+                default_incarnation
+            }
         } else {
             selections.locked.get(&persona)
         };

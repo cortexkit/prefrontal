@@ -1344,6 +1344,13 @@ impl AlfonsoCoreStore {
             if attempt.body_cleared || attempt.phase != AttemptPhase::Ready {
                 return Ok(false);
             }
+            if let InboxTarget::Head(agent) = &attempt.target {
+                if crate::fonso_admission::wait(&tx, agent)?.is_some() {
+                    return Ok(false);
+                }
+            } else if crate::replaced_computer::active(&tx)? {
+                return Ok(false);
+            }
             if !super::head_catalog::can_dispatch(&tx, &attempt, true, now)?
                 || !super::worker_catalog::can_dispatch(&tx, &attempt, true, now)?
             {

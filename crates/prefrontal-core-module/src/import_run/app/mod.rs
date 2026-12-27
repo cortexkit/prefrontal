@@ -77,6 +77,13 @@ impl<'a> Request<'a> {
         if let Some(refusal) = crate::breaker_method_gate(state.breaker.as_ref(), self.method) {
             return refusal;
         }
+        if matches!(self.op, Op::Start | Op::Retry) {
+            if let Err(error) =
+                prefrontal_base::op_error::ManagerOpError::require_current_computer(&state.store)
+            {
+                return crate::error_outcome(error.code, error.message);
+            }
+        }
         let ops = Ops {
             store: &state.store,
             sources: &SystemSources,

@@ -142,6 +142,8 @@ fn references_published(live: &Connection) -> rusqlite::Result<bool> {
     )
 }
 
+pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 1;
+
 fn initialize_required(live: &Connection) -> rusqlite::Result<Connection> {
     if references_published(live)? && !archive_path(live)?.exists() {
         return Err(failure("the store has rows moved into the archive file, but that file is missing; restore it from the same backup as the store"));
@@ -149,7 +151,7 @@ fn initialize_required(live: &Connection) -> rusqlite::Result<Connection> {
     let archive = open_archive(live, true)?;
     // Force a WAL frame even on an already initialized, otherwise idle archive.
     // Engram's live page capture requires the WAL file to be present.
-    archive.pragma_update(None, "user_version", 1)?;
+    archive.pragma_update(None, "user_version", ARCHIVE_FORMAT_VERSION)?;
     for error in check_sample(live, 8)? {
         tracing::error!(%error,"archive_integrity_sample_failed");
     }
@@ -231,22 +233,7 @@ fn open_archive(live: &Connection, writable: bool) -> rusqlite::Result<Connectio
     // the database before enabling WAL, using the same helper as store.db.
     cortexkit_lease::protect_file(&path)
         .map_err(|e| failure(format!("archive_file_protection_failed: {e}")))?;
-    let mut persist: std::os::raw::c_int = 1;
-    // SAFETY: SQLite owns the live handle; this call is synchronous and the
-    // c_int outlives it. SQLITE_FCNTL_PERSIST_WAL expects exactly that pointer.
-    let code = unsafe {
-        rusqlite::ffi::sqlite3_file_control(
-            archive.handle(),
-            b"main\0".as_ptr().cast(),
-            rusqlite::ffi::SQLITE_FCNTL_PERSIST_WAL,
-            (&mut persist as *mut std::os::raw::c_int).cast(),
-        )
-    };
-    if code != rusqlite::ffi::SQLITE_OK {
-        return Err(failure(format!(
-            "archive_wal_persistence_failed: code={code}"
-        )));
-    }
+    set_wal_persistence(&archive, true)?;
     archive.busy_timeout(Duration::from_secs(5))?;
     // The store's flush setting only reaches its writer, not these raw archive
     // connections. Keep full drive-cache flushes for the archive's rare writes.
@@ -267,6 +254,26 @@ fn open_archive(live: &Connection, writable: bool) -> rusqlite::Result<Connectio
             .map_err(|e| failure(format!("archive_file_protection_failed: {e}")))?;
     }
     Ok(archive)
+}
+
+pub(crate) fn set_wal_persistence(archive: &Connection, persist: bool) -> rusqlite::Result<()> {
+    let mut persist = std::os::raw::c_int::from(persist);
+    // SAFETY: SQLite owns the live handle; this call is synchronous and the
+    // c_int outlives it. SQLITE_FCNTL_PERSIST_WAL expects exactly that pointer.
+    let code = unsafe {
+        rusqlite::ffi::sqlite3_file_control(
+            archive.handle(),
+            b"main\0".as_ptr().cast(),
+            rusqlite::ffi::SQLITE_FCNTL_PERSIST_WAL,
+            (&mut persist as *mut std::os::raw::c_int).cast(),
+        )
+    };
+    if code != rusqlite::ffi::SQLITE_OK {
+        return Err(failure(format!(
+            "archive_wal_persistence_failed: code={code}"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

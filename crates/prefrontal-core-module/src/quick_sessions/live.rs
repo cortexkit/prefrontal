@@ -377,6 +377,8 @@ impl SessionPort for QuickRuntime<'_> {
             harness: harness.into(),
             session: format!("quick-session-{}", fresh_id()?),
             scope: fresh_id()?,
+            scope_epoch: 1,
+            restore_folder: None,
             created_at_ms: now,
             open_request_key: key.into(),
             context_provider: None,

@@ -148,6 +148,19 @@ pub(crate) fn adopt_staged_evidence(conn: &Connection, chat: &Chat) -> rusqlite:
     Ok(())
 }
 
+pub(crate) fn mark_live_holds_unknown(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute(
+        &format!(
+            "INSERT INTO runner_head_session_hold(agent_id,runner_module,harness,native_session)
+                SELECT agent_id,runner_module,harness,native_session FROM ({}) WHERE true
+                ON CONFLICT(agent_id) DO UPDATE SET confirmed_on=NULL, confirmed_rev=NULL",
+            crate::runner_head::LIVE_RUNNER_HEAD_SUMMARY_SQL
+        ),
+        [],
+    )
+    .map(|_| ())
+}
+
 impl AlfonsoCoreStore {
     pub fn first_runner_hold_upgrade(&self) -> Result<Option<String>, CoreStoreError> {
         self.with_read(|conn| {
@@ -164,13 +177,7 @@ impl AlfonsoCoreStore {
     }
 
     pub fn mark_live_runner_head_holds_unknown(&self) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(&format!("INSERT INTO runner_head_session_hold(agent_id,runner_module,harness,native_session)
-                SELECT agent_id,runner_module,harness,native_session FROM ({}) WHERE true
-                ON CONFLICT(agent_id) DO UPDATE SET confirmed_on=NULL, confirmed_rev=NULL",
-                crate::runner_head::LIVE_RUNNER_HEAD_SUMMARY_SQL), [])
-                .map(|_| ())
-        })
+        self.with_conn(mark_live_holds_unknown)
     }
 
     pub fn runner_head_wanted_holds(&self) -> Result<Vec<Wanted>, CoreStoreError> {

@@ -13,7 +13,7 @@ use crate::baseline;
 /// A store opened by the doctor without leases, migrations, or writable sidecars.
 /// Keeping the connection here makes every SQLite operation a store-crate API.
 pub struct DoctorStore {
-    connection: Connection,
+    pub(crate) connection: Connection,
 }
 
 /// Open a SQLite file through a read-only, immutable URI. The caller checks for
@@ -29,11 +29,13 @@ pub fn open_with_sidecars(path: &Path) -> rusqlite::Result<DoctorStore> {
     open_read_only(path, "")
 }
 
-fn open_read_only(path: &Path, options: &str) -> rusqlite::Result<DoctorStore> {
+pub(crate) fn read_only_uri(path: &[u8]) -> String {
     use std::fmt::Write as _;
 
     let mut uri = String::from("file:");
-    for &byte in path.as_os_str().as_encoded_bytes() {
+    // Keep Windows backslashes escaped, including those in verbatim and UNC
+    // paths. Literal leading slashes would make SQLite parse a URI authority.
+    for &byte in path {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b':' | b'.' | b'_' | b'-') {
             uri.push(char::from(byte));
         } else {
@@ -41,6 +43,11 @@ fn open_read_only(path: &Path, options: &str) -> rusqlite::Result<DoctorStore> {
         }
     }
     uri.push_str("?mode=ro");
+    uri
+}
+
+fn open_read_only(path: &Path, options: &str) -> rusqlite::Result<DoctorStore> {
+    let mut uri = read_only_uri(path.as_os_str().as_encoded_bytes());
     uri.push_str(options);
     let connection = Connection::open_with_flags(
         uri,

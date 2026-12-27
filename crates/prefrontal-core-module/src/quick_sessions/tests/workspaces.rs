@@ -367,3 +367,45 @@ async fn quick_sessions_delete_leaves_a_folder_not_assigned_to_the_session() {
     assert!(expected.is_dir());
     assert!(state.store.quick_session(&row.id).unwrap().is_none());
 }
+
+#[tokio::test]
+async fn a_restored_chat_whose_project_is_missing_here_can_be_deleted() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let fixture = Fixture::default();
+    let service = service(&state);
+    service
+        .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    let id = "qs_chat";
+    let old = "/srv/old/project";
+    state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE quick_sessions SET folder=?2,restore_folder='project' WHERE id=?1",
+                [id, old],
+            )
+        })
+        .unwrap();
+    fixture
+        .erase_samples
+        .lock()
+        .unwrap()
+        .push_back(EraseSample(ERASED));
+
+    let request = json!({"request_key":"delete-restored","id":id});
+    assert_eq!(
+        service.delete(request, &fixture).await.unwrap(),
+        json!({"deleted":true})
+    );
+    let row = state.store.quick_session(id).unwrap().unwrap();
+    assert_eq!((row.project_id, row.scope_epoch), (None, 2));
+    assert!(row.own_folder && Path::new(&row.folder).is_dir());
+    service.cleanup_delete(id, &fixture).await;
+    assert!(state.store.quick_session(id).unwrap().is_none());
+    assert!(!Path::new(&row.folder).exists());
+    assert!(!Path::new(old).exists());
+}

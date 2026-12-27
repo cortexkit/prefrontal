@@ -597,6 +597,9 @@ fn family_heading(family: &str) -> String {
         "wake_planner" => "Wake notices",
         prefrontal_core_store::unshipped_work_notices::INBOX_FAMILY => "Unreleased work",
         prefrontal_core_store::store_set_back::INBOX_FAMILY => "Results that may be missing",
+        prefrontal_core_store::restored::INBOX_FAMILY => {
+            prefrontal_core_store::restored::INBOX_TITLE
+        }
         other => other,
     };
     format!("## {}", neutralize(heading))

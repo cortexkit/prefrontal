@@ -676,6 +676,7 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<AskProceedSnapshot>, AskStoreError> {
         self.with_ask_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
+            if crate::replaced_computer::active(&tx)? { return Ok(None); }
             if !revision_matches_conn(&tx, id, expected_revision)? { return Ok(None); }
             if only_elapsed_veto && !get_ask_conn(&tx, id)?.and_then(|ask| ask.silence_policy).is_some_and(|policy| {
                 policy.mode == SilencePolicyMode::VetoWindow && policy.wait_until.is_some_and(|until| until <= at)

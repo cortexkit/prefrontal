@@ -381,6 +381,8 @@ impl SessionPort for Fixture {
             harness: request.host.harness.clone(),
             session,
             scope,
+            scope_epoch: 1,
+            restore_folder: None,
             created_at_ms: NOW,
             open_request_key: key.into(),
             context_provider: None,

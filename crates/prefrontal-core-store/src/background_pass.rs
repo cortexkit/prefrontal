@@ -318,6 +318,7 @@ const INBOX_INPUTS: &[&str] = &[
     "agent_residence",
     "agent_runtime",
     "agent_placement",
+    "entorhinal_residence",
     "wake_policy",
     "ask_requests",
     "manager_task_pause",

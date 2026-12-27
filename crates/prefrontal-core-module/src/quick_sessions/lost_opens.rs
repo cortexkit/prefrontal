@@ -116,6 +116,9 @@ impl Service {
         let Some(mut row) = pending.map_err(store_error)? else {
             return Ok(true);
         };
+        if row.restore_folder.is_some() {
+            return Ok(false);
+        }
         let send = self
             .store
             .saved_quick_session_first_send(&row.id)

@@ -24,6 +24,18 @@ impl From<prefrontal_core::ask::store::AskStoreError> for ManagerOpError {
 }
 
 impl ManagerOpError {
+    pub fn require_current_computer(
+        store: &prefrontal_core_store::AlfonsoCoreStore,
+    ) -> Result<(), Self> {
+        if let Some(replacement) = store.active_computer_replacement().map_err(Self::store)? {
+            return Err(Self {
+                code: prefrontal_core_store::replaced_computer::CODE,
+                message: replacement.refusal(),
+            });
+        }
+        Ok(())
+    }
+
     pub fn delegated_launch_frozen() -> Self {
         Self {
             code: "agent_move_frozen",
