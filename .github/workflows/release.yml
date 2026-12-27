@@ -2,7 +2,8 @@ name: Release
 
 on:
   push:
-    tags: ['v*']
+    # Not every tag that begins with a "v": sample sets have names like voice-call-deliver-v1.
+    tags: ['v[0-9]*']
   # A manual run makes a candidate: it builds, signs, notarizes and verifies without
   # writing to GitHub Releases. Without the project's Apple credentials, which are GitHub
   # secrets, it signs the macOS app ad hoc and skips the notarization. A tag run builds

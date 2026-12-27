@@ -4,6 +4,7 @@ import importlib.util
 import itertools
 import json
 import os
+import fnmatch
 import re
 import subprocess
 import tempfile
@@ -715,6 +716,13 @@ esac
             self.assertLess(package, check)
         upload = next(i for i, step in enumerate(release_steps) if "uses: actions/upload-artifact@" in step)
         self.assertLess(check, upload)
+
+    def test_only_a_version_tag_starts_a_release(self):
+        text = CI.with_name("release.yml").read_text()
+        patterns = re.search(r"(?m)^    tags: \[(.+)\]$", text)[1].replace("'", "").split(", ")
+        starts = lambda tag: any(fnmatch.fnmatch(tag, pattern) for pattern in patterns)
+        self.assertTrue(starts("v0.1.3"))
+        self.assertFalse(starts("voice-call-deliver-v1"))
 
     def test_the_shared_step_makes_and_then_checks_the_macos_zip(self):
         release_steps = steps(jobs(CI.with_name("release.yml").read_text())["build"])
