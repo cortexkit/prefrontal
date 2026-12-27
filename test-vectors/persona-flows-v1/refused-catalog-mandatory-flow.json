@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "flow_mandatory",
-    "message": "This flow is mandatory for this Fonso's persona, so it can't be turned off. Nothing was changed."
+    "message": "This automation is mandatory for this Fonso's persona, so it can't be turned off. Nothing was changed."
   },
   "request": {
     "method": "persona.flows.override",

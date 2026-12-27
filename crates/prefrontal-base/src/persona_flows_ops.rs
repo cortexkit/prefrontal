@@ -92,7 +92,7 @@ pub enum Served {
 pub fn flow_mandatory() -> ErrorBody {
     ErrorBody::new(
         "flow_mandatory",
-        "This flow is mandatory for this Fonso's persona, so it can't be turned off. Nothing was changed.",
+        "This automation is mandatory for this Fonso's persona, so it can't be turned off. Nothing was changed.",
     )
 }
 

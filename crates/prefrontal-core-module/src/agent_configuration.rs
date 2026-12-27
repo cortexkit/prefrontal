@@ -278,19 +278,19 @@ pub fn refusal(code: &str) -> ErrorBody {
         "hire_in_progress" => "This Fonso's hire is still finishing. Try again once it has started.",
         "persona_not_ready" => "That persona isn't installed on this computer yet. Try again once its install finishes.",
         "item_not_installed" => "That skill isn't installed on this computer.",
-        "flow_unavailable" => "That flow can't be turned on for this Fonso right now: its package, its automation or a module it needs isn't available on this computer. Nothing was changed.",
+        "flow_unavailable" => "That automation can't be turned on for this Fonso right now: its package or a module it needs isn't available on this computer. Nothing was changed.",
         "flow_change_must_be_alone" => {
-            "Turning on a flow that isn't on this Fonso's list must be the only change in the request. Send it alone."
+            "Turning on an automation that isn't on this Fonso's list must be the only change in the request. Send it alone."
         }
         "flow_change_pending" => {
-            "A change to this flow is still being set up. Read the configuration again once it finishes."
+            "A change to this automation is still being set up. Read the configuration again once it finishes."
         }
         "flow_change_unconfirmed" => {
-            "The flow change was saved, but setting it up hasn't finished yet. Send the same request again to see the result."
+            "The change to the automation was saved, but setting it up hasn't finished yet. Send the same request again to see the result."
         }
-        "flow_not_installed" => "That flow isn't installed on this computer. Install it from the catalog first.",
+        "flow_not_installed" => "That automation isn't installed on this computer. Install it from the catalog first.",
         "flow_change_refused" => {
-            "The flow engine refused to turn this flow on; `detail.code` says why."
+            "Automations refused to turn this one on; `detail.code` says why."
         }
         "catalog_pin_limit" => "A Fonso can pin at most 200 catalog skills. Set some of them to search.",
         "plugin_delivery_unavailable" => "Service Connections couldn't be reached to check this Fonso's plugins. Try again.",

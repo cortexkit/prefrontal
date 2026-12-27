@@ -40,7 +40,7 @@ const SKILL_DELIVERIES: &[ConfigurationDelivery] = &[Pinned, Search];
 // Keep accepting legacy flow settings until the desktop and phone apps stop sending them.
 const REFUSE_FLOW_SETTINGS: bool = false;
 const FLOW_SETTINGS_REFUSED: &str =
-    "A flow's settings can't be changed here. Send only `checked` for a flow; its settings come from the persona.";
+    "An automation's settings can't be changed here. Send only `checked` for it; its settings come from the persona.";
 
 pub(super) struct Tool {
     pub name: String,
@@ -866,7 +866,7 @@ impl Inventory {
                             row["ensure"] = json!({"state":"error", "error":error});
                             // The notice is about setting up a flow, not about stopping one.
                             if !status.stopping {
-                                row["ensure"]["notice"] = json!("Setting up this flow for this Fonso failed. The error says why.");
+                                row["ensure"]["notice"] = json!("Setting up this automation for this Fonso failed. The error says why.");
                             }
                         } else if let Some(state) = &status.state {
                             let mut ensure = json!({"state":state});
@@ -874,7 +874,7 @@ impl Inventory {
                                 ensure["card_id"] = json!(card);
                             }
                             if absent && status.ensure_absent {
-                                ensure["notice"] = json!("This flow's package isn't installed on this computer, so it can't run here. Install it from the catalog to turn it on.");
+                                ensure["notice"] = json!("This automation's package isn't installed on this computer, so it can't run here. Install it from the catalog to turn it on.");
                             }
                             row["ensure"] = ensure;
                         }

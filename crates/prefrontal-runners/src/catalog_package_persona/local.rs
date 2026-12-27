@@ -140,7 +140,7 @@ pub(super) fn compose_layer(
         {
             if id.starts_with('@') {
                 return Err(refused(format!(
-                    "A composed persona can add only built-in skills and flows, and {id} is a catalog package. Use a catalog persona that includes it, or leave it out."
+                    "A composed persona can add only built-in skills and automations, and {id} is a catalog package. Use a catalog persona that includes it, or leave it out."
                 )));
             }
             let version = if key == "flow" {

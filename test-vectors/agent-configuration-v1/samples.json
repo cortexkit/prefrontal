@@ -6595,7 +6595,7 @@
           }
         ]
       },
-      "message": "Turning on a flow that isn't on this Fonso's list must be the only change in the request. Send it alone."
+      "message": "Turning on an automation that isn't on this Fonso's list must be the only change in the request. Send it alone."
     },
     "request": {
       "method": "agent.configure",
@@ -6630,7 +6630,7 @@
           }
         ]
       },
-      "message": "A change to this flow is still being set up. Read the configuration again once it finishes."
+      "message": "A change to this automation is still being set up. Read the configuration again once it finishes."
     },
     "request": {
       "method": "agent.configure",
@@ -6666,7 +6666,7 @@
         ],
         "code": "version_revoked"
       },
-      "message": "The flow engine refused to turn this flow on; `detail.code` says why."
+      "message": "Automations refused to turn this one on; `detail.code` says why."
     },
     "request": {
       "method": "agent.configure",
@@ -6697,7 +6697,7 @@
         ],
         "retryable": true
       },
-      "message": "The flow change was saved, but setting it up hasn't finished yet. Send the same request again to see the result."
+      "message": "The change to the automation was saved, but setting it up hasn't finished yet. Send the same request again to see the result."
     },
     "request": {
       "method": "agent.configure",
@@ -6727,7 +6727,7 @@
           }
         ]
       },
-      "message": "That flow isn't installed on this computer. Install it from the catalog first."
+      "message": "That automation isn't installed on this computer. Install it from the catalog first."
     },
     "request": {
       "method": "agent.configure",
@@ -6757,7 +6757,7 @@
           }
         ]
       },
-      "message": "That flow can't be turned on for this Fonso right now: its package, its automation or a module it needs isn't available on this computer. Nothing was changed."
+      "message": "That automation can't be turned on for this Fonso right now: its package or a module it needs isn't available on this computer. Nothing was changed."
     },
     "request": {
       "method": "agent.configure",
