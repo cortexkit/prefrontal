@@ -249,3 +249,58 @@ fn legacy_refusal_detail_stays_verbatim_and_required_values_are_checked() {
     );
     assert!(detail_causes("rooms.create", "title_too_long", &Value::Null).is_none());
 }
+
+#[test]
+fn an_apps_word_that_it_reads_causes_is_no_parameter_of_the_operation() {
+    let plain = json!({"request_key":"save-1", "slug":"triage"});
+    let mut params = plain.clone();
+    assert!(!take_client_feature(&mut params));
+    params["clientFeatures"] = json!(["causes/v1"]);
+    assert!(take_client_feature(&mut params));
+    assert_eq!(params, plain);
+
+    let mut params = json!({"clientFeatures":["hire-change-titles", "causes/v1"]});
+    assert!(take_client_feature(&mut params));
+    assert_eq!(params, json!({"clientFeatures":["hire-change-titles"]}));
+    let known = params.clone();
+    assert!(!take_client_feature(&mut params));
+    assert_eq!(params, known);
+
+    // A wrong type stays for the operation to refuse.
+    for wrong in [
+        json!({"clientFeatures":"causes/v1"}),
+        json!(["causes/v1"]),
+        Value::Null,
+    ] {
+        let mut params = wrong.clone();
+        assert!(!take_client_feature(&mut params));
+        assert_eq!(params, wrong);
+    }
+}
+
+#[test]
+fn a_missing_persona_dependency_is_named_by_its_package() {
+    let mut detail = json!({"package":"@example/flow-inherited", "version":"1.2.3"});
+    assert!(decorate(
+        "persona.save",
+        "persona_dependency_missing",
+        &mut detail
+    ));
+    assert_eq!(
+        detail["causes"][0]["values"]["part"],
+        "@example/flow-inherited"
+    );
+    assert!(detail.get("part").is_none());
+
+    // A refused hire says it as `part` already.
+    let mut detail = json!({"part":"@example/flow-inherited"});
+    assert!(decorate(
+        "agent.hire",
+        "persona_dependency_missing",
+        &mut detail
+    ));
+    assert_eq!(
+        detail["causes"][0]["values"]["part"],
+        "@example/flow-inherited"
+    );
+}

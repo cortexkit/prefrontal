@@ -311,8 +311,7 @@ async fn persona_editor_contract_samples_match_real_handlers() {
         json!({
             "digest":created["digest"],
             "latest_digest":edited["digest"],
-            "latest_version":2,
-            "causes":[{"code":"persona_edited_meanwhile", "group":"input", "started":"no"}]
+            "latest_version":2
         })
     );
 

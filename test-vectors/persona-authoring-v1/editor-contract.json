@@ -837,13 +837,6 @@
       "reply": {
         "code": "persona_edit_stale",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_edited_meanwhile",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "digest": "1a4e7faaa180b22cff4c81ff434b3276d3dd74d8a75d48ac7a9346086f14c9a2",
           "latest_digest": "29f932e860abf968fcb98d9f44d82ff13cee2ae3240c9eca49edf1303896ae56",
           "latest_version": 2

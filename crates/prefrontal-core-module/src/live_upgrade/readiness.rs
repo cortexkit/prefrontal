@@ -13,9 +13,10 @@ impl CoreHandler {
         ctx: RequestCtx,
         body: Vec<u8>,
         route: Option<&RouteContext>,
-        request: DecodedRequest,
+        mut request: DecodedRequest,
         connection: u64,
     ) -> HandlerOutcome {
+        let refusal_operation = refusal_causes::app_operation(&mut request, route);
         let ask_pre_record =
             AskPreRecord::for_request(&request, route, &ctx).map(|ask| (ask, ctx.clone()));
         if let Some(scope) = route.and_then(|route| route.scope.as_ref()) {
@@ -37,7 +38,6 @@ impl CoreHandler {
                 }
             }
         }
-        let refusal_operation = refusal_causes::app_operation(&request, route);
         let dispatch = || {
             prefrontal_core_store::request::scope(self.handle_request_inner(
                 ctx,

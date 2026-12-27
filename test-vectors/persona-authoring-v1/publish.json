@@ -4,13 +4,6 @@
       "reply": {
         "code": "release_invalid",
         "detail": {
-          "causes": [
-            {
-              "code": "release_details_wrong",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "field": "name"
         },
         "message": "A release field is invalid; `field` names it."
@@ -30,15 +23,6 @@
     "builtin": {
       "reply": {
         "code": "release_builtin_base",
-        "detail": {
-          "causes": [
-            {
-              "code": "release_needs_catalog_base",
-              "group": "input",
-              "started": "no"
-            }
-          ]
-        },
         "message": "This persona builds on a built-in persona, which can't be released. Base it on a catalog persona first."
       },
       "request": {
@@ -104,18 +88,7 @@
       "reply": {
         "code": "persona_dependency_missing",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_part_missing",
-              "group": "not_found",
-              "started": "no",
-              "values": {
-                "part": "@example/flow-inherited"
-              }
-            }
-          ],
           "package": "@example/flow-inherited",
-          "part": "@example/flow-inherited",
           "version": "1.2.3"
         },
         "message": "The persona needs `@example/flow-inherited` at `1.2.3`, which isn't installed on this computer."
@@ -263,13 +236,6 @@
       "reply": {
         "code": "release_version_exists",
         "detail": {
-          "causes": [
-            {
-              "code": "release_version_taken",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "name": "@fixture/persona-triage",
           "version": "2.0.0"
         },
@@ -290,15 +256,6 @@
     "folder-write-error": {
       "reply": {
         "code": "release_io_error",
-        "detail": {
-          "causes": [
-            {
-              "code": "release_not_written",
-              "group": "disk",
-              "started": "no"
-            }
-          ]
-        },
         "message": "The release folder couldn't be written. Check free disk space and try again."
       },
       "request": {
@@ -316,13 +273,6 @@
       "reply": {
         "code": "release_in_progress",
         "detail": {
-          "causes": [
-            {
-              "code": "release_running",
-              "group": "wait",
-              "started": "no"
-            }
-          ],
           "name": "@fixture/persona-triage"
         },
         "message": "This release is already being prepared. Wait for it to finish."
@@ -342,13 +292,6 @@
       "reply": {
         "code": "release_invalid",
         "detail": {
-          "causes": [
-            {
-              "code": "release_details_wrong",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "field": "body"
         },
         "message": "A release field is invalid; `field` names it."
@@ -368,13 +311,6 @@
       "reply": {
         "code": "release_invalid",
         "detail": {
-          "causes": [
-            {
-              "code": "release_details_wrong",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "field": "name"
         },
         "message": "A release field is invalid; `field` names it."
@@ -395,13 +331,6 @@
       "reply": {
         "code": "release_invalid",
         "detail": {
-          "causes": [
-            {
-              "code": "release_details_wrong",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "field": "size"
         },
         "message": "A release field is invalid; `field` names it."
@@ -421,13 +350,6 @@
       "reply": {
         "code": "release_invalid",
         "detail": {
-          "causes": [
-            {
-              "code": "release_details_wrong",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "field": "version"
         },
         "message": "A release field is invalid; `field` names it."
@@ -447,15 +369,6 @@
     "key-conflict": {
       "reply": {
         "code": "request_key_conflict",
-        "detail": {
-          "causes": [
-            {
-              "code": "app_repeated_wrongly",
-              "group": "defect",
-              "started": "no"
-            }
-          ]
-        },
         "message": "This request key was already used with different details. Send a new key."
       },
       "request": {
@@ -474,13 +387,6 @@
       "reply": {
         "code": "private_persona_missing",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_not_installed",
-              "group": "not_found",
-              "started": "no"
-            }
-          ],
           "digest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
         "message": "That version of the private persona isn't on this computer."
@@ -790,15 +696,6 @@
     "unchanged": {
       "reply": {
         "code": "release_unchanged",
-        "detail": {
-          "causes": [
-            {
-              "code": "release_without_changes",
-              "group": "input",
-              "started": "no"
-            }
-          ]
-        },
         "message": "Nothing changed since this persona's last release."
       },
       "request": {
@@ -833,13 +730,6 @@
       "reply": {
         "code": "release_version_exists",
         "detail": {
-          "causes": [
-            {
-              "code": "release_version_taken",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "name": "@fixture/persona-triage",
           "version": "1.0.0"
         },

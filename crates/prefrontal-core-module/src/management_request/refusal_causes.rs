@@ -11,17 +11,52 @@ mod rows;
 #[cfg(test)]
 mod tests;
 
+/// Named by an app in the `clientFeatures` of a request: it reads causes in the refusal.
+const CLIENT_FEATURE: &str = "causes/v1";
+
+/// The operation whose refusals get causes, if this request's do. The app's word that it
+/// reads them is taken off the request here, so it is never a parameter of the operation:
+/// strict requests stay strict, and a retry is the same request with or without it.
 pub(crate) fn app_operation(
-    request: &DecodedRequest,
+    request: &mut DecodedRequest,
     route: Option<&RouteContext>,
 ) -> Option<&'static str> {
-    if !matches!(request, DecodedRequest::Management(_))
-        || !crate::operator_app_authority::operator_app(route)
-    {
+    let DecodedRequest::Management(Ok(envelope)) = request else {
+        return None;
+    };
+    if !crate::operator_app_authority::operator_app(route) {
         return None;
     }
-    let row = Op::from_name(request.method()?)?.row();
-    (row.published && matches!(row.kind, ManagementOperationKind::Mutate)).then_some(row.name)
+    let row = Op::from_name(&envelope.method)?.row();
+    if !row.published || !matches!(row.kind, ManagementOperationKind::Mutate) {
+        return None;
+    }
+    let reads = take_client_feature(&mut envelope.params);
+    (reads || !only_when_asked(row.name)).then_some(row.name)
+}
+
+/// Alfonso 0.2.1 and 0.2.2 read the refusals of these operations by their exact members
+/// and take one with an addition for damaged.
+fn only_when_asked(operation: &str) -> bool {
+    operation.starts_with("persona.")
+}
+
+fn take_client_feature(params: &mut Value) -> bool {
+    let Some(features) = params
+        .get_mut("clientFeatures")
+        .and_then(Value::as_array_mut)
+    else {
+        return false;
+    };
+    let before = features.len();
+    features.retain(|feature| feature != CLIENT_FEATURE);
+    let named = features.len() < before;
+    if named && features.is_empty() {
+        if let Some(params) = params.as_object_mut() {
+            params.remove("clientFeatures");
+        }
+    }
+    named
 }
 
 #[cfg(test)]
@@ -76,8 +111,14 @@ fn detail_causes(operation: &str, code: &str, detail: &Value) -> Option<Causes> 
         }
         _ => definition,
     };
+    // The detail of a missing persona dependency names it as `package`.
+    let package = detail["package"]
+        .as_str()
+        .filter(|_| code == "persona_dependency_missing")
+        .map(|package| serde_json::json!({ "part": package }));
+    let facts = package.as_ref().unwrap_or(detail);
     let local =
-        cause_answer::for_answer([refusals::from_facts(definition, started.into(), detail)])?;
+        cause_answer::for_answer([refusals::from_facts(definition, started.into(), facts)])?;
     let origin_module = if code == "flow_change_refused" {
         Some(BASAL_MODULE_ID)
     } else {

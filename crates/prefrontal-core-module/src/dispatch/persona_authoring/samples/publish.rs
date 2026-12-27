@@ -13,6 +13,11 @@ fn save(manager: &ManagerRuntime, body: Value) -> Value {
     manager.dispatch_persona_authoring(SAVE, body).unwrap()["digest"].clone()
 }
 
+fn reads_causes(mut params: Value) -> Value {
+    params["clientFeatures"] = json!(["causes/v1"]);
+    params
+}
+
 async fn refused(
     capture: &mut Capture,
     case: &'static str,
@@ -22,15 +27,7 @@ async fn refused(
 ) {
     let reply = capture.call(case, PUBLISH_PREPARE, params).await;
     error(&reply, code);
-    let mut existing = reply["detail"].clone();
-    if let Some(fields) = existing.as_object_mut() {
-        fields.remove("causes");
-        fields.remove("part");
-        if fields.is_empty() && detail.is_null() {
-            existing = Value::Null;
-        }
-    }
-    assert_eq!(existing, detail, "{case}: {reply}");
+    assert_eq!(reply["detail"], detail, "{case}: {reply}");
 }
 
 #[tokio::test]
@@ -109,9 +106,17 @@ async fn persona_publish_samples_match_real_handlers() {
     refused(
         &mut capture,
         "unchanged",
-        unchanged,
+        unchanged.clone(),
         "release_unchanged",
         Value::Null,
+    )
+    .await;
+    refused(
+        &mut capture,
+        "unchanged-app-reads-causes",
+        reads_causes(unchanged),
+        "release_unchanged",
+        json!({"causes":[{"code":"release_without_changes", "group":"input", "started":"no"}]}),
     )
     .await;
 
@@ -471,4 +476,19 @@ async fn collect_catalog(capture: &mut Capture, manager: &ManagerRuntime, root: 
     error(&missing, "persona_dependency_missing");
     assert_eq!(missing["detail"]["version"], "1.2.3");
     assert!(missing["detail"]["package"].is_string());
+
+    // The same request, with the app's word that it reads causes: only they are added.
+    let mut told = capture
+        .call(
+            "dependency-missing-app-reads-causes",
+            PUBLISH_PREPARE,
+            reads_causes(release("child-with-missing-base", &child)),
+        )
+        .await;
+    let causes = told["detail"].as_object_mut().unwrap().remove("causes");
+    assert_eq!(told, missing);
+    assert_eq!(
+        causes.unwrap()[0]["values"]["part"],
+        missing["detail"]["package"]
+    );
 }

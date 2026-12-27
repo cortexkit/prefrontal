@@ -71,17 +71,6 @@ pub(crate) async fn dispatch(
     };
     match reply {
         Ok(reply) => result_outcome(reply),
-        Err(mut error) => {
-            if error.code == "persona_dependency_missing"
-                && crate::operator_app_authority::operator_app(route)
-            {
-                if let Some(detail) = error.detail.as_mut() {
-                    if let Some(package) = detail["package"].as_str() {
-                        detail["part"] = Value::String(package.to_owned());
-                    }
-                }
-            }
-            error_body_outcome(error)
-        }
+        Err(error) => error_body_outcome(error),
     }
 }

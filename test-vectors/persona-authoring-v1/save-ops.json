@@ -6,13 +6,6 @@
         "detail": {
           "agents": [
             "authoring-alpha"
-          ],
-          "causes": [
-            {
-              "code": "persona_in_move",
-              "group": "wait",
-              "started": "no"
-            }
           ]
         },
         "message": "Some Fonsos using this persona are moving between computers (`agents`). Try again after the move."
@@ -47,13 +40,6 @@
       "reply": {
         "code": "persona_base_unsupported",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_base_not_possible",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "package": "local:persona-triage"
         },
         "message": "A private persona can't build on this persona (`package`)."
@@ -84,13 +70,6 @@
       "reply": {
         "code": "persona_chain_too_deep",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_too_many_layers",
-              "group": "limit",
-              "started": "no"
-            }
-          ],
           "depth": 4
         },
         "message": "The persona builds on too many layers of catalog personas."
@@ -399,15 +378,6 @@
     "fork-changes-message-tool": {
       "reply": {
         "code": "persona_message_tool_option",
-        "detail": {
-          "causes": [
-            {
-              "code": "persona_option_fixed",
-              "group": "settings",
-              "started": "no"
-            }
-          ]
-        },
         "message": "A private persona can't change the message tool option."
       },
       "request": {
@@ -469,18 +439,7 @@
       "reply": {
         "code": "persona_dependency_missing",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_part_missing",
-              "group": "not_found",
-              "started": "no",
-              "values": {
-                "part": "@fixture/persona-missing"
-              }
-            }
-          ],
           "package": "@fixture/persona-missing",
-          "part": "@fixture/persona-missing",
           "version": "1.0.0"
         },
         "message": "The persona needs `@fixture/persona-missing` at `1.0.0`, which isn't installed on this computer."
@@ -523,13 +482,6 @@
           "agents": [
             "authoring-alpha"
           ],
-          "causes": [
-            {
-              "code": "persona_in_use",
-              "group": "settings",
-              "started": "no"
-            }
-          ],
           "slots": [
             0,
             2
@@ -549,13 +501,6 @@
       "reply": {
         "code": "persona_option_changed",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_option_taken",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "option": "reply"
         },
         "message": "This option conflicts with the base persona's option of the same name (`option`)."
@@ -605,15 +550,6 @@
     "key-conflict-default": {
       "reply": {
         "code": "request_key_conflict",
-        "detail": {
-          "causes": [
-            {
-              "code": "app_repeated_wrongly",
-              "group": "defect",
-              "started": "no"
-            }
-          ]
-        },
         "message": "This request key was already used with different details. Send a new key."
       },
       "request": {
@@ -1130,15 +1066,6 @@
     "message-tool-option": {
       "reply": {
         "code": "persona_message_tool_option",
-        "detail": {
-          "causes": [
-            {
-              "code": "persona_option_fixed",
-              "group": "settings",
-              "started": "no"
-            }
-          ]
-        },
         "message": "A private persona can't change the message tool option."
       },
       "request": {
@@ -1188,16 +1115,6 @@
       "reply": {
         "code": "persona_name_taken",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_name_taken",
-              "group": "input",
-              "started": "no",
-              "values": {
-                "name": "local:persona-triage"
-              }
-            }
-          ],
           "name": "local:persona-triage"
         },
         "message": "A private persona with this name already exists on this computer. Choose another name."
@@ -1406,7 +1323,6 @@
         "code": "persona_dependency_missing",
         "detail": {
           "package": "@fixture/persona-first",
-          "part": "@fixture/persona-first",
           "version": "9.0.0"
         },
         "message": "The persona needs `@fixture/persona-first` at `9.0.0`, which isn't installed on this computer."
@@ -1804,13 +1720,6 @@
       "reply": {
         "code": "persona_slot_ineligible",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_needed_for_sessions",
-              "group": "settings",
-              "started": "no"
-            }
-          ],
           "slots": [
             0,
             2
@@ -1848,13 +1757,6 @@
       "reply": {
         "code": "persona_edit_stale",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_edited_meanwhile",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
           "latest_digest": "623dbcf3733a221952c4f6d35218d1267c553809faf8bd6f7b45fd6dc38e9830",
           "latest_version": 2
@@ -1886,13 +1788,6 @@
       "reply": {
         "code": "persona_template_invalid",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_text_has_errors",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "errors": [
             {
               "code": "persona_undeclared_option",
@@ -1974,13 +1869,6 @@
       "reply": {
         "code": "persona_version_exists",
         "detail": {
-          "causes": [
-            {
-              "code": "persona_edited_meanwhile",
-              "group": "input",
-              "started": "no"
-            }
-          ],
           "digest": "d7346c5f239ccb41a668d808e777285b96d76d97b10d6c63b09537c2e71c7b0b",
           "version": 1
         },

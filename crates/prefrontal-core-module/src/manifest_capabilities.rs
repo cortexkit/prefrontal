@@ -61,6 +61,10 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // `import.start` accepts `service_tier` in a chat's `model`.
             "import-model-service-tier/v1".to_string(),
             "quick-session-without-project/v1".to_string(),
+            // Refusals of an app's changing operations carry `causes`; those of `persona.*`
+            // only if the request names `causes/v1` in `clientFeatures`. An older core
+            // refuses that member, so an app checks this first.
+            "refusal-causes/v1".to_string(),
             "worker-control/v1".to_string(),
             "end-account-wait/v1".to_string(),
             prefrontal_core_module::flow_wait_resolve::CAPABILITY.to_string(),

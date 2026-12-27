@@ -12,6 +12,14 @@ with `from` copies that persona. With `title`, `summary`, `prompt`, `body` and
 `requires` next to `from` it saves the changed copy in the same step
 (`fork-catalog-with-changes`); a request with only some of them is refused.
 
+A refusal of these operations has exactly the members recorded here. An app that
+also reads `causes` in its `detail` says so with `"clientFeatures": ["causes/v1"]`
+in the request; it does that only with a computer that provides
+`refusal-causes/v1`, because an older one refuses the member. It is no part of the
+request: a retry with or without it is the same request, and the params that
+`persona.request_status` gets don't have it (`unchanged-app-reads-causes` and
+`dependency-missing-app-reads-causes` in `publish.json`).
+
 `persona.request_status` checks the receipt for the exact save or delete
 params, including the request key. `not_recorded` means no receipt was visible
 when checked; the write can still commit later with the same key.
