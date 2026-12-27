@@ -31,7 +31,7 @@ struct Case<'a> {
 
 fn recording() -> Recording<'static> {
     serde_json::from_slice(include_bytes!(
-        "../../../../test-vectors/fleet-share-relay-v1/cases.json"
+        "../../../../test-vectors/fleet-share-relay-v2/cases.json"
     ))
     .unwrap()
 }

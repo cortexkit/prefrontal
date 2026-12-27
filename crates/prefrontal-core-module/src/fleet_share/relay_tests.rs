@@ -23,7 +23,7 @@ fn with_changed_facts(
 #[test]
 fn fleet_share_relay_admits_recorded_computer_binds_only_for_prefrontal_origin() {
     let recording: Value = serde_json::from_slice(include_bytes!(
-        "../../../../test-vectors/fleet-share-relay-v1/cases.json"
+        "../../../../test-vectors/fleet-share-relay-v2/cases.json"
     ))
     .unwrap();
     let cases = recording["cases"].as_array().unwrap();
