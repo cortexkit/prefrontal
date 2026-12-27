@@ -333,7 +333,8 @@ pub(crate) async fn attach_configuration_previews(f: &Fixture, flow_package: &st
                 lock_before_publish: true,
                 installed_flow: Some(flow_package.to_owned()),
             }),
-            BlobCache::new(f.root.join("configuration-preview-blobs")),
+            // The store's own cache: a new persona on one of them is read from there.
+            BlobCache::for_database(&f.manager().core_ctx.sqlite_path),
         )));
     catalog.read_install_target().await.unwrap();
     catalog.read_installed_flows().await.unwrap();
