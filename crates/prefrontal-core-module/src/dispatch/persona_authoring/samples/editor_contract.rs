@@ -60,13 +60,16 @@ fn preview_params(mut request: Value) -> Value {
 fn skill_pin(root: &std::path::Path, name: &str) -> Value {
     let text =
         b"---\nname: editor-contract\ndescription: Editor contract fixture\n---\n\nTake notes.\n";
-    let manifest = json!({
+    let mut manifest = json!({
         "schema":"ck-package/v1","name":name,"kind":"skill","version":SKILL_VERSION,
         "summary":"Editor contract skill fixture","license":"MIT","source":"https://example.test/",
         "requires":{"capabilities":[],"packages":{}},
         "files":[{"path":"SKILL.md","bytes":text.len(),"sha256":prefrontal_base::catalog_blob::digest(text)}],
         "body":{"entry":"SKILL.md","audience":"developer","scripts":[]}
     });
+    if name == SKILL_PINNED {
+        manifest["title"] = json!("Pinned notes");
+    }
     package_pin_from_bytes(root, &serde_json::to_vec(&manifest).unwrap(), text, false)
 }
 
@@ -135,6 +138,20 @@ async fn a_new_persona_is_offered_each_installed_flow_and_skill_with_its_version
         let mut expected = names.map(|name| (name, json!({"version":version})));
         expected.sort_by_key(|(name, _)| *name);
         assert_eq!(offered, expected, "{field}");
+    }
+    // A package without a title is shown under its skill's own name.
+    for (id, title) in [
+        (SKILL_PINNED, "Pinned notes"),
+        (SKILL_SEARCH, "editor-contract"),
+    ] {
+        let row = reply["result"]["other"]["skills"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == id)
+            .unwrap();
+        assert_eq!(row["title"], title);
+        assert_eq!(row["summary"], "Editor contract skill fixture");
     }
 }
 

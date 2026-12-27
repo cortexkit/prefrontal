@@ -749,8 +749,9 @@ impl ManagerRuntime {
         Ok(())
     }
 
-    /// The served catalog skills, titled from their verified bytes in the blob
-    /// cache. A skill whose bytes can't be read is shown under its package name.
+    /// The served catalog skills with their packages' titles. A package without one is shown
+    /// under the skill's own name, from its verified bytes in the blob cache, and under the
+    /// package name when they can't be read.
     pub(super) fn catalog_skills(
         &self,
         installed: &InstalledPackages,

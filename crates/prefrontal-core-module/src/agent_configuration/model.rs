@@ -149,9 +149,8 @@ mod catalog_tests {
         inventory.catalog.add_test_package(
             id.into(),
             ServedSkill {
-                title: None,
-                incarnation: None,
                 standalone: true,
+                ..Default::default()
             },
         );
         let mut choice = Item {
@@ -1141,14 +1140,15 @@ impl Inventory {
     }
 
     fn catalog_row(&self, item: &Item<'_>, state: CatalogItem) -> Value {
-        let title = self
-            .catalog
-            .served
-            .get(item.id)
+        let served = self.catalog.served.get(item.id);
+        let title = served
             .and_then(|skill| skill.title.as_deref())
             .unwrap_or(item.id);
         let mut row =
             json!({"id": item.id, "title": title, "need": item.need, "locked": item.locked()});
+        if let Some(skill) = served.filter(|skill| !skill.summary.is_empty()) {
+            row["summary"] = json!(skill.summary);
+        }
         match state {
             CatalogItem::Reachable {
                 delivery,

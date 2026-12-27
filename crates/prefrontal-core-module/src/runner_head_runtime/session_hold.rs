@@ -190,6 +190,10 @@ impl ManagerRuntime {
     }
 }
 
+/// The highest revision that a hold can have on the wire (runner contract §9.34): 2^53 - 1, which
+/// every JSON reader takes exactly.
+const MAX_HOLD_REV: u64 = (1 << 53) - 1;
+
 fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
@@ -237,9 +241,12 @@ async fn reconcile(
     if matches_wanted(&evidence, on) {
         return Ok(());
     }
+    // Only an "off" may carry the highest revision, so that every hold can be lifted.
+    let highest = if on { MAX_HOLD_REV - 1 } else { MAX_HOLD_REV };
     let after = |prior: u64| {
         prior
             .checked_add(1)
+            .filter(|rev| *rev <= highest)
             .ok_or_else(|| "the runner's hold revision cannot advance".to_owned())
     };
     let confirmed_rev = evidence.confirmed.map_or(0, |(_, rev)| rev);
@@ -263,4 +270,37 @@ async fn reconcile(
         }
     }
     Err("the runner still confirms a different hold state".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use subc_protocol::ErrorBody;
+
+    struct Runner(Mutex<(bool, u64)>);
+
+    #[async_trait::async_trait]
+    impl RunnerHeadPort for Runner {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
+            assert_eq!(method, ops::SESSION_HOLD);
+            let mut state = self.0.lock().unwrap();
+            let rev = params["rev"].as_u64().unwrap();
+            if rev > state.1 {
+                *state = (params["on"].as_bool().unwrap(), rev);
+            }
+            Ok(json!({"on": state.0, "rev": state.1, "waiting": 0}))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_highest_revision_is_left_for_lifting_a_hold() {
+        let runner = Runner(Mutex::new((false, MAX_HOLD_REV - 2)));
+        let set = |on| reconcile(&runner, on, Evidence::default(), |_| Ok(()));
+        set(true).await.unwrap();
+        set(false).await.unwrap();
+        assert_eq!(*runner.0.lock().unwrap(), (false, MAX_HOLD_REV));
+        // Nothing is left, and a lower number would never be taken.
+        assert!(set(true).await.unwrap_err().contains("cannot advance"));
+        assert_eq!(*runner.0.lock().unwrap(), (false, MAX_HOLD_REV));
+    }
 }

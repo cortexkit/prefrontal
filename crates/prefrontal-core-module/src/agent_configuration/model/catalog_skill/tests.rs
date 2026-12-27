@@ -43,9 +43,9 @@ impl CatalogSkills {
 
 fn served(standalone: bool) -> ServedSkill {
     ServedSkill {
-        title: None,
         incarnation: Some("incarnation-a".into()),
         standalone,
+        ..Default::default()
     }
 }
 
