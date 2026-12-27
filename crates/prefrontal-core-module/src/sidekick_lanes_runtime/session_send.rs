@@ -1,18 +1,46 @@
 use super::*;
 use crate::llm_runner_consumer::LlmRunnerConsumerError;
+use crate::sidekick::lanes::Transient;
 
+/// The runner chose no account, so the request waits. Its code alone says that. Only
+/// a refusal that it calls permanent ends the request: asking again changes nothing.
 fn admission_refusal(code: &str, message: &str, detail: &Value) -> Option<StageError> {
-    if code != "account_selection_refused" || detail["class"] != "transient" {
+    if code != "account_selection_refused" || detail["class"] == "permanent" {
         return None;
     }
-    let mut transient = transient_failure(detail, now_ms())?;
+    let mut error = detail
+        .as_object()
+        .cloned()
+        .map_or_else(|| json!({}), Value::Object);
+    error["class"] = "transient".into();
+    let mut transient = transient_failure(&error, now_ms())?;
     transient.admission_refused = true;
-    Some(StageError {
+    Some(refused(code, message, detail, transient))
+}
+
+/// Every account is busy. The same request goes again once a place is free.
+fn capacity_refusal(code: &str, message: &str, detail: &Value, now: i64) -> StageError {
+    // A time that has passed gets the growing pause, so that a runner that repeats it
+    // isn't asked in a loop.
+    let pause = crate::routing_wait::runner_retry_after_ms(detail)
+        .or_else(|| Some(detail["resets_at_ms"].as_i64()?.saturating_sub(now)))
+        .filter(|ms| *ms > 0);
+    let transient = Transient {
+        retry_after: pause.map(|ms| Duration::from_millis(ms.unsigned_abs())),
+        admission_refused: true,
+        same_route: true,
+        ..Default::default()
+    };
+    refused(code, message, detail, transient)
+}
+
+fn refused(code: &str, message: &str, detail: &Value, transient: Transient) -> StageError {
+    StageError {
         code: code.into(),
         message: message.into(),
         detail: Some(detail.clone()),
         transient: Some(transient),
-    })
+    }
 }
 
 pub(super) fn direct_admission_refusal(error: &LlmRunnerConsumerError) -> Option<StageError> {
@@ -21,8 +49,12 @@ pub(super) fn direct_admission_refusal(error: &LlmRunnerConsumerError) -> Option
             method,
             code,
             message,
-            detail: Some(detail),
+            detail,
         } if method == cortexkit_role_llm_runner::ops::SESSION_SEND => {
+            let detail = detail.as_ref().unwrap_or(&Value::Null);
+            if code == crate::routing_wait::CONCURRENCY_FULL {
+                return Some(capacity_refusal(code, message, detail, now_ms()));
+            }
             admission_refusal(code, message, detail)
         }
         _ => None,
@@ -189,5 +221,55 @@ impl LaneSession for BrocaSession {
             Err(error) => end.error = Some(error.clone()),
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn send_refused(code: &str, detail: Option<Value>) -> Option<Transient> {
+        direct_admission_refusal(&LlmRunnerConsumerError::Module {
+            method: cortexkit_role_llm_runner::ops::SESSION_SEND.into(),
+            code: code.into(),
+            message: "refused".into(),
+            detail,
+        })?
+        .transient
+    }
+
+    #[test]
+    fn a_refused_account_choice_waits_unless_the_runner_calls_it_permanent() {
+        let unavailable = json!({"routing_code": "account_selection_unavailable"});
+        for detail in [None, Some(unavailable.clone())] {
+            let wait = send_refused("account_selection_refused", detail).unwrap();
+            assert!(wait.admission_refused && wait.same_route);
+            assert_eq!(wait.retry_after, None);
+        }
+        let mut permanent = unavailable;
+        permanent["class"] = "permanent".into();
+        assert!(send_refused("account_selection_refused", Some(permanent)).is_none());
+        assert!(send_refused("invalid_params", None).is_none());
+    }
+
+    #[test]
+    fn busy_accounts_keep_the_request_waiting_for_a_free_place() {
+        let hinted = json!({"retry_after_secs": 2.5, "resets_at_ms": 9_000});
+        let wait = capacity_refusal("concurrency_full", "busy", &hinted, 1_000);
+        assert_eq!(
+            wait.transient.unwrap().retry_after,
+            Some(Duration::from_millis(2_500))
+        );
+        for (reset, pause) in [(9_000, Some(8_000)), (500, None)] {
+            let detail = json!({"resets_at_ms": reset});
+            let wait = capacity_refusal("concurrency_full", "busy", &detail, 1_000);
+            assert_eq!(
+                wait.transient.unwrap().retry_after,
+                pause.map(Duration::from_millis)
+            );
+        }
+        let wait = send_refused("concurrency_full", None).unwrap();
+        assert!(wait.admission_refused && wait.same_route);
+        assert_eq!(wait.retry_after, None);
     }
 }
