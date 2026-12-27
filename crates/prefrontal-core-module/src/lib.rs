@@ -191,7 +191,6 @@ pub mod heap_profile;
 pub use prefrontal_base::inbox;
 mod inbox_account_gate;
 pub use prefrontal_base::inbox_service;
-pub(crate) use prefrontal_base::internal_docs;
 pub use prefrontal_base::jsonc;
 pub use prefrontal_base::knowhow;
 pub use prefrontal_base::llm_runner_consumer;

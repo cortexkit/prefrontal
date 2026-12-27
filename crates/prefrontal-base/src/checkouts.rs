@@ -4,6 +4,7 @@ use crate::health_snapshot::HealthStoreSnapshot;
 use crate::projects_consumer::SharedProjectsConsumer;
 use crate::worktree::WorktreesConfig;
 use crate::worktree_runtime::cache_timer::TerminalCacheState;
+use crate::worktree_runtime::HydrationEnrichment;
 use pool::PoolState;
 use prefrontal_core_store::AlfonsoCoreStore;
 use std::path::PathBuf;
@@ -37,6 +38,7 @@ pub struct Checkouts {
     /// Store-derived health counters, precomputed on the recovery cadence. `health.check` reads
     /// this snapshot instead of queuing behind the store and risking the supervisor's probe deadline.
     health: Arc<Mutex<HealthStoreSnapshot>>,
+    enrichment: Option<Arc<dyn HydrationEnrichment>>,
 }
 
 impl Checkouts {
@@ -45,6 +47,7 @@ impl Checkouts {
         settings: CheckoutSettings,
         projects: SharedProjectsConsumer,
         health: Arc<Mutex<HealthStoreSnapshot>>,
+        enrichment: Option<Arc<dyn HydrationEnrichment>>,
     ) -> Self {
         Self {
             store,
@@ -54,6 +57,7 @@ impl Checkouts {
             pool: PoolState::default(),
             terminal_cache_state: TerminalCacheState::default(),
             health,
+            enrichment,
         }
     }
 

@@ -33,7 +33,8 @@ impl ManagerRuntime {
         task: &ManagerTaskRecord,
         mode: WorktreeReadinessMode,
     ) -> Option<String> {
-        self.worktree_runtime_ensure_worktree_ready_detail(task, mode)
+        self.checkouts
+            .ensure_worktree_ready_detail(self, task, mode)
             .await
     }
 
@@ -43,7 +44,8 @@ impl ManagerRuntime {
         guard: &WorktreeOpGuard,
         mode: WorktreeReadinessMode,
     ) -> Option<String> {
-        self.worktree_runtime_ensure_worktree_ready_detail_held(task, guard, mode)
+        self.checkouts
+            .ensure_worktree_ready_detail_held(self, task, guard, mode)
             .await
     }
 }
@@ -55,8 +57,7 @@ impl WorktreePort for ManagerRuntime {
         task: &ManagerTaskRecord,
         mode: WorktreeReadinessMode,
     ) -> bool {
-        self.worktree_runtime_ensure_worktree_ready(task, mode)
-            .await
+        self.checkouts.ensure_worktree_ready(self, task, mode).await
     }
 
     async fn ensure_worktree_ready_detail(

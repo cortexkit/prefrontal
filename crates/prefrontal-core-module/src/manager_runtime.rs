@@ -160,12 +160,9 @@ use prefrontal_core::manager::store::FinalizeDisposition;
 use prefrontal_core::manager::store::ManagerStoreResult;
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::store::PrimarySessionEvidence;
-use prefrontal_core::manager::store::TaskCasOutcome;
+#[cfg(test)]
 use prefrontal_core::manager::store::TaskStateUpdate;
 use prefrontal_core::manager::store::WorktreeCasOutcome;
-use prefrontal_core::manager::store::WorktreePoolAdoptionOutcome;
-use prefrontal_core::manager::store::WorktreePoolCasOutcome;
-use prefrontal_core::manager::store::WorktreePoolRecord;
 use prefrontal_core::manager::store::WorktreePoolState;
 use prefrontal_core::manager::store::WorktreeReclaimCandidate;
 use prefrontal_core::manager::task_record::FinalizationIntentSpec;
@@ -1125,7 +1122,6 @@ pub struct ManagerRuntime {
     pub rooms: Arc<crate::room_service::RoomService>,
     pub flows: Arc<crate::flow_service::FlowService>,
     pub persona: Arc<crate::persona_service::PersonaService>,
-    hydration_enrichment: Option<Arc<dyn crate::worktree_runtime::HydrationEnrichment>>,
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) test_head_sender:
         Arc<Mutex<Option<Arc<crate::test_runtime::runner_heads::CapturedSender>>>>,
@@ -2525,6 +2521,9 @@ impl ManagerRuntime {
             },
             core_ctx.projects_consumer.clone(),
             Arc::new(Mutex::new(HealthStoreSnapshot::default())),
+            Some(Arc::new(
+                crate::spec::hydration_enrichment::SliceHydrationEnrichment,
+            )),
         ));
         Self {
             core_ctx,
@@ -2534,9 +2533,6 @@ impl ManagerRuntime {
             rooms,
             flows,
             persona,
-            hydration_enrichment: Some(Arc::new(
-                crate::spec::hydration_enrichment::SliceHydrationEnrichment,
-            )),
             consent,
             #[cfg(any(test, feature = "test-support"))]
             test_head_sender: Arc::new(Mutex::new(None)),
@@ -4936,14 +4932,6 @@ impl ManagerRuntime {
                 .map_err(|error| ManagerOpError::store(error.to_string()))?;
         }
         Ok(result)
-    }
-
-    pub async fn materialize_pending_worktree(
-        &self,
-        task_id: &str,
-    ) -> Result<WorktreeMaterialization, WorktreeMaterializeError> {
-        self.worktree_runtime_materialize_pending_worktree(task_id)
-            .await
     }
 
     /// Diagnostic seam (e2e): run ONE slow status sweep + the drains now (the e2e analog

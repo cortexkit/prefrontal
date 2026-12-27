@@ -3,10 +3,11 @@
 use super::preserve::listed_leftover_paths;
 use crate::clock::now_ms;
 use crate::worktree_runtime::service_items::worktree_cleanup_value;
-use prefrontal_core::manager::store::ManagerTaskStore;
+use prefrontal_core::manager::store::{ManagerTaskStore, TaskCasOutcome, TaskStateUpdate};
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_core_store::AlfonsoCoreStore;
+use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
@@ -300,4 +301,44 @@ task.time_updated,
 effective_anchor_ms,
 now_ms,
     ));
+}
+
+impl super::Checkouts {
+    /// Persist the log claim so repeated readiness checks and process restarts
+    /// cannot print the same task's refused input list again.
+    pub fn claim_hydration_refusal_log(&self, task_id: &str) -> bool {
+        self.claim_worktree_warning_log(task_id, "internalDocInputRefusalLogged")
+    }
+
+    pub(crate) fn claim_worktree_warning_log(&self, task_id: &str, key: &str) -> bool {
+        for _ in 0..3 {
+            let Ok(Some(task)) = self.store.get_task(task_id) else {
+                return false;
+            };
+            let mut progress = task
+                .progress_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .filter(Value::is_object)
+                .unwrap_or_else(|| json!({}));
+            if progress[key] == true {
+                return false;
+            }
+            progress[key] = json!(true);
+            match self.store.update_task_state(
+                task_id,
+                &TaskStateUpdate {
+                    progress_json: Some(progress.to_string()),
+                    ..Default::default()
+                },
+                task.row_version,
+                now_ms(),
+            ) {
+                Ok(TaskCasOutcome::Applied { .. }) => return true,
+                Ok(TaskCasOutcome::Lost) => continue,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
 }

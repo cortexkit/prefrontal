@@ -121,7 +121,6 @@ impl ManagerRuntime {
             rooms,
             flows,
             persona,
-            hydration_enrichment: _,
             #[cfg(any(test, feature = "test-support"))]
                 test_head_sender: _,
             scope_kills: _,

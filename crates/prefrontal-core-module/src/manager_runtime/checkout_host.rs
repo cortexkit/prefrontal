@@ -1,10 +1,15 @@
-use super::ManagerRuntime;
+use super::{ManagerRuntime, WorktreeMaterialization, WorktreeMaterializeError, WorktreeOpGuard};
 use crate::clock::now_ms;
+use crate::op_error::ManagerOpError;
 use crate::task_lifecycle::work_delivery_items::QueuedTask;
 use crate::task_lifecycle::work_prompt_items::TransitionResult;
+use crate::worktree::{LaunchMemo, TaskWorktree, WorktreesConfig};
+use crate::worktree_runtime::WorktreeReadinessMode;
 use prefrontal_base::checkouts::host::CheckoutHost;
 use prefrontal_core::manager::store::ManagerTaskStore;
+use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::task_state::TaskTransitionEvent;
+use serde_json::Value;
 use std::path::Path;
 
 #[async_trait::async_trait]
@@ -38,5 +43,57 @@ impl CheckoutHost for ManagerRuntime {
                 );
             }
         }
+    }
+
+    async fn revalidate_task_root(
+        &self,
+        task: &ManagerTaskRecord,
+        mode: WorktreeReadinessMode,
+    ) -> Result<(), ManagerOpError> {
+        self.work
+            .revalidate_task_root_for_readiness(task, mode)
+            .await
+    }
+
+    async fn preparation_project_settings(&self, root: &Path) -> Option<Value> {
+        self.core_ctx
+            .core_config
+            .delivered_or_standalone(root, &mut Default::default())
+            .await
+    }
+}
+
+impl ManagerRuntime {
+    pub async fn materialize_pending_worktree(
+        &self,
+        task_id: &str,
+    ) -> Result<WorktreeMaterialization, WorktreeMaterializeError> {
+        self.checkouts
+            .materialize_pending_worktree(self, task_id)
+            .await
+    }
+
+    pub async fn acquire_pool_worktree(
+        &self,
+        task: &ManagerTaskRecord,
+        planned: &TaskWorktree,
+        cfg: &WorktreesConfig,
+        task_guard: WorktreeOpGuard,
+        launch: &LaunchMemo,
+    ) -> Result<(Option<TaskWorktree>, Option<WorktreeOpGuard>), WorktreeMaterializeError> {
+        self.checkouts
+            .acquire_pool_worktree(task, planned, cfg, task_guard, launch)
+            .await
+    }
+
+    pub async fn worktree_runtime_materialize_pending_worktree(
+        &self,
+        task_id: &str,
+    ) -> Result<WorktreeMaterialization, WorktreeMaterializeError> {
+        self.materialize_pending_worktree(task_id).await
+    }
+
+    pub fn claim_hydration_refusal_log(&self, task_id: &str) -> bool {
+        self.checkouts.claim_hydration_refusal_log(task_id)
     }
 }
