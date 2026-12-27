@@ -1,10 +1,6 @@
 use super::*;
 use prefrontal_core::{
     ask::{store::AskStore, types::RecordAskInput},
-    harness::{
-        CreateHarnessInstanceInput, HarnessAdapterClass, HarnessLifecycleStore, HarnessOwnership,
-        HarnessSessionScope, LifecycleHarness, LifecycleOperationKind, RecordPortIntentInput,
-    },
     manager::{ManagerTaskStore, RecordTaskInput},
     work_graph::types::{MintGraphInput, MintSliceInput, RigorLevel},
 };
@@ -54,33 +50,15 @@ fn primary_evidence_and_harness_writers_publish_for_a_head_without_a_board() {
 
     let since = since + 2;
     let machine = store.ensure_local_machine_binding().unwrap();
-    store
-        .create_harness_instance(&CreateHarnessInstanceInput {
-            instance_id: "head-instance".into(),
-            harness: LifecycleHarness::Opencode,
-            adapter_class: HarnessAdapterClass::TcpServer,
-            ownership: HarnessOwnership::Owned,
-            machine_id: machine.machine_id,
-            work_directory: "/head".into(),
-            session_scope: Some(HarnessSessionScope {
-                session_id: session.into(),
-                directory_ref: "/head".into(),
-            }),
-            cooldown_key: None,
-            created_at_ms: 20,
-        })
-        .unwrap();
+    store.seed_harness_session_for_test(session, "/head", &machine.machine_id);
     changed(&store, since, &[&owner]);
-    store
-        .record_port_intent(&RecordPortIntentInput {
-            instance_id: "head-instance".into(),
-            expected_generation: 0,
-            operation_id: "spawn-head".into(),
-            operation_kind: LifecycleOperationKind::Spawn,
-            port: 42_042,
-            recorded_at_ms: 21,
-        })
-        .unwrap();
+    write(&store, |tx| {
+        tx.execute(
+            "UPDATE harness_instance SET updated_at_ms = updated_at_ms + 1 WHERE session_id = ?1",
+            [session],
+        )?;
+        Ok(())
+    });
     changed(&store, since + 1, &[&owner]);
     store
         .with_read(|conn| {

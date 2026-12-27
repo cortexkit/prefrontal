@@ -353,44 +353,6 @@ fn permission_result_recovery_drains_the_old_epoch_without_touching_the_live_rou
 }
 
 #[test]
-fn ended_seat_permission_repair_is_bounded_resumes_and_handles_notice_only_asks() {
-    let (directory, mut store) = store();
-    store.with_conn(|conn| {
-        conn.execute("INSERT INTO session_scope(scope_ref,kind,scope_epoch,harness,attempt_session,bound_session,removed_at,created_at,updated_at)
-            VALUES('44444444444444444444444444444444','worker',1,'broca','old-session','old-session',2,1,2)",[])?;
-        for n in 0..65 {
-            let id=if n==0 { "acc_1416".to_owned() } else { format!("acc_old_{n:04}") };
-            let body=serde_json::json!({"elicitation_id":id,"purpose":"head_ask","asker":{"scope_ref":"44444444444444444444444444444444","scope_epoch":1}}).to_string();
-            conn.execute("INSERT INTO tool_permission_notice(elicitation_id,purpose,body_json,delivered,created_at) VALUES(?1,'head_ask',?2,1,1)",params![id,body])?;
-        }
-        conn.execute("INSERT INTO effect_intent(effect_id,effect_type,target_session,owner_provider,intent_epoch,payload_json,status,created_at,next_reconcile_at,host_queued_at)
-            VALUES('old-seat-stall-nudge','renudge_parent','head-session','prov',1,
-            '{\"ask_reminder\":{\"asks\":[{\"ask_id\":\"acc_1416\"}]} }','not_sent',1,3,2)",[])?;
-        Ok(())
-    }).unwrap();
-    assert_eq!(store.retire_ended_seat_tool_permissions(10).unwrap(), 64);
-    assert!(store
-        .tool_permission_notice("acc_1416", "withdrawn")
-        .unwrap()
-        .is_some());
-    let descriptor = dev_descriptor(
-        "tool-permission-wait-index",
-        directory.join("store.db").to_string_lossy().into_owned(),
-    );
-    drop(store);
-    store = open_migrated_for_tests(&descriptor).unwrap();
-    assert_eq!(store.retire_ended_seat_tool_permissions(11).unwrap(), 1);
-    assert_eq!(store.retire_ended_seat_tool_permissions(12).unwrap(), 0);
-    store.with_conn(|conn| {
-        let closed:i64=conn.query_row("SELECT count(*) FROM tool_permission_notice WHERE purpose='withdrawn'",[],|r|r.get(0))?;
-        assert_eq!(closed,65);
-        let nudge:(String,Option<i64>,Option<i64>)=conn.query_row("SELECT status,next_reconcile_at,host_queued_at FROM effect_intent WHERE effect_id='old-seat-stall-nudge'",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-        assert_eq!(nudge,("superseded".into(),None,None));
-        Ok(())
-    }).unwrap();
-}
-
-#[test]
 fn ended_seat_permission_empty_probe_avoids_history_scans() {
     let (_directory, store) = store();
     store.with_conn(|conn| {
@@ -427,12 +389,13 @@ fn taskless_worker_tool_permission_notice_parks_only_a_bound_live_epoch() {
         "question":"May the seat read?", "blocking":true, "askedAt":1
     }))
     .unwrap();
+    let body = serde_json::json!({"asker":{"scope_ref":scope_ref,"scope_epoch":1}}).to_string();
     assert_eq!(
         store
             .record_tool_permission_notice(
                 "acc_seat",
                 "head_ask",
-                "{}",
+                &body,
                 Some(&input),
                 None,
                 &[(scope_ref, 1)],
@@ -441,6 +404,16 @@ fn taskless_worker_tool_permission_notice_parks_only_a_bound_live_epoch() {
             .unwrap(),
         ToolPermissionNoticeReceipt::Recorded
     );
+    let tracked: String = store
+        .with_read(|conn| {
+            conn.query_row(
+                "SELECT value_json FROM module_config WHERE key='seat_permission_open/acc_seat'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(tracked, body);
     let ask = store.with_conn(|conn| conn.query_row(
         "SELECT asker_session_id,task_id,blocking FROM ask_requests WHERE request_id='acc_seat'",
         [], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, bool>(2)?)),

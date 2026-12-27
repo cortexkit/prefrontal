@@ -1,5 +1,5 @@
-//! Last-good Entorhinal replies and the durable onboarding seed enrollment.
-use crate::{mint_id, AlfonsoCoreStore, CoreStoreError};
+//! Last-good user profile replies from Fonsos and Projects (Entorhinal).
+use crate::{AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 
@@ -76,59 +76,6 @@ impl AlfonsoCoreStore {
                 .into_iter()
                 .filter_map(|field| user[field].as_str().map(str::to_owned))
                 .collect())
-        })
-    }
-
-    /// Called after a successful unscoped user.get. Copy the local onboarding
-    /// name at most once per core store; a later removal of the Entorhinal name
-    /// does not authorize another seed from the same store.
-    pub fn prepare_user_profile_seed(&self) -> Result<Option<Value>, CoreStoreError> {
-        // This runs after every unscoped user.get. Once the seed has completed,
-        // answer from a reader so the poll never waits on the writer.
-        let completed = self.with_read(|conn| {
-            conn.query_row(
-                "SELECT completed FROM entorhinal_user_seed WHERE singleton = 1",
-                [],
-                |row| row.get::<_, bool>(0),
-            )
-            .optional()
-        })?;
-        if completed == Some(true) {
-            return Ok(None);
-        }
-        self.with_conn(|conn| {
-            let prior: Option<(Option<String>, bool)> = conn.query_row(
-                "SELECT request_json, completed FROM entorhinal_user_seed WHERE singleton = 1", [],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            ).optional()?;
-            if prior.as_ref().is_some_and(|(_, completed)| *completed) { return Ok(None) }
-            let Some(reply) = cached_reply(conn, "")? else { return Ok(None) };
-            if reply["user"]["name"].is_string() {
-                conn.execute("INSERT INTO entorhinal_user_seed(singleton, completed) VALUES (1, 1) ON CONFLICT(singleton) DO UPDATE SET completed = 1", [])?;
-                return Ok(None);
-            }
-            if let Some((request, _)) = prior {
-                return Ok(request.and_then(|raw| serde_json::from_str(&raw).ok()));
-            }
-            let captured: Option<String> = conn.query_row(
-                "SELECT captured_json FROM init_state WHERE profile_id = 'default' AND scope = 'global' AND project_key = ''",
-                [], |row| row.get(0),
-            ).optional()?.flatten();
-            let captured = captured.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
-            let Some(name) = captured.as_ref().and_then(|v| v["user_name"].as_str()).map(str::trim).filter(|name| !name.is_empty()) else { return Ok(None) };
-            let request = json!({"field":"name", "value":name, "request_key":mint_id(conn, "user-seed")?, "actor":"core: onboarding record"});
-            conn.execute("INSERT INTO entorhinal_user_seed(singleton, request_json) VALUES (1, ?1)", [request.to_string()])?;
-            Ok(Some(request))
-        })
-    }
-
-    pub fn complete_user_profile_seed(&self) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "UPDATE entorhinal_user_seed SET completed = 1 WHERE singleton = 1",
-                [],
-            )?;
-            Ok(())
         })
     }
 }

@@ -21,7 +21,6 @@ impl AlfonsoCoreStore {
             routing_reads_route_facts_from_stream: _,
             hub_wake_deletions,
             foreign_key_background: _,
-            task_run_heartbeat_backfill: _,
             scope_generation_leases,
             approval_observer: _,
             user_ask_observer: _,

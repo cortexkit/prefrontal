@@ -151,25 +151,6 @@ impl UserProfile {
         global
     }
 
-    pub async fn seed(&self, service: &dyn SessionService) {
-        let Ok(Some(request)) = self.store.prepare_user_profile_seed() else {
-            return;
-        };
-        let expected_name = request["value"].as_str().map(str::to_owned);
-        let Ok(bytes) = service.call("user.set", request).await else {
-            return;
-        };
-        let Some(reply) = decode(&bytes) else { return };
-        if reply.unchanged
-            || reply.user.as_ref().and_then(|user| user.name.clone()) != expected_name
-        {
-            return;
-        }
-        // A request-key replay can acknowledge an old write after a later edit.
-        // Only user.get refreshes the cache; never publish a replayed set snapshot.
-        let _ = self.store.complete_user_profile_seed();
-    }
-
     async fn seed_time_zone(&self, service: &dyn SessionService, user: &User, zone: &str) {
         if user.time_zone.is_some() || !service.user_time_zone_advertised().await {
             return;
@@ -193,7 +174,6 @@ impl UserProfile {
                 if let Some(zone) = startup_zone.take() {
                     self.seed_time_zone(service, &user, zone).await;
                 }
-                self.seed(service).await;
             }
             refresh.wait().await;
         }
@@ -540,115 +520,5 @@ mod tests {
         assert_eq!(cache.persona_user(None), before);
         let calls = service.calls.lock().unwrap();
         assert_eq!(calls[1].1, calls[2].1);
-    }
-}
-
-#[cfg(test)]
-mod seed_tests {
-    use super::*;
-    use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
-    use std::sync::{Arc, Mutex};
-    use subc_protocol::ErrorBody;
-
-    struct SeedService(Mutex<Vec<Value>>);
-    #[async_trait::async_trait]
-    impl SessionService for SeedService {
-        async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, ErrorBody> {
-            assert_eq!(method, "user.set");
-            let mut calls = self.0.lock().unwrap();
-            calls.push(params);
-            if calls.len() == 1 {
-                return Err(ErrorBody::new("transport_failure", "reply lost"));
-            }
-            Ok(br#"{"result":{"token":"seeded","unchanged":false,"user":{"name":"Onboarding Name"},"expertise":[]}}"#.to_vec())
-        }
-    }
-
-    #[tokio::test]
-    async fn entorhinal_user_profile_seed_runs_once_even_after_restart_and_clear() {
-        let scratch = ScratchDir::new("entorhinal-user-seed");
-        let descriptor = dev_descriptor(
-            "user-seed",
-            scratch.path().join("core.sqlite").to_string_lossy(),
-        );
-        let store = Arc::new(open_migrated_for_tests(&descriptor).unwrap());
-        store
-            .seed_legacy_onboarding_name("Onboarding Name")
-            .unwrap();
-        let cache = UserProfile::new(store);
-        let service = SeedService(Mutex::new(vec![]));
-        cache.seed(&service).await;
-        assert!(
-            service.0.lock().unwrap().is_empty(),
-            "unknown is not an empty profile"
-        );
-        cache
-            .store
-            .cache_user_profile(
-                "",
-                &json!({"token":"empty", "user":{}, "expertise":[], "unchanged":false}),
-            )
-            .unwrap();
-        cache.seed(&service).await;
-        drop(cache);
-        let cache = UserProfile::new(Arc::new(open_migrated_for_tests(&descriptor).unwrap()));
-        cache.seed(&service).await;
-        let calls = service.0.lock().unwrap().clone();
-        assert_eq!(calls.len(), 2);
-        assert_eq!(
-            calls[0], calls[1],
-            "an ambiguous retry must use the enrolled body and key"
-        );
-        assert_eq!(calls[0]["value"], "Onboarding Name");
-        assert_eq!(calls[0]["actor"], "core: onboarding record");
-        assert!(calls[0]["request_key"].is_string());
-        assert_eq!(
-            cache.persona_user(None),
-            json!({}),
-            "only a fresh get may publish the seeded name"
-        );
-        cache
-            .store
-            .cache_user_profile(
-                "",
-                &json!({"token":"cleared", "user":{}, "expertise":[], "unchanged":false}),
-            )
-            .unwrap();
-        drop(cache);
-        let cache = UserProfile::new(Arc::new(open_migrated_for_tests(&descriptor).unwrap()));
-        cache.seed(&service).await;
-        assert_eq!(
-            service.0.lock().unwrap().len(),
-            2,
-            "a deliberately cleared name must stay cleared"
-        );
-    }
-
-    #[tokio::test]
-    async fn entorhinal_user_profile_existing_name_prevents_future_seed() {
-        let scratch = ScratchDir::new("entorhinal-user-no-seed");
-        let store = Arc::new(
-            open_migrated_for_tests(&dev_descriptor(
-                "user-no-seed",
-                scratch.path().join("core.sqlite").to_string_lossy(),
-            ))
-            .unwrap(),
-        );
-        store.seed_legacy_onboarding_name("Old Name").unwrap();
-        store
-            .cache_user_profile(
-                "",
-                &json!({"token":"known", "user":{"name":"Entorhinal Name"}}),
-            )
-            .unwrap();
-        let cache = UserProfile::new(store);
-        let service = SeedService(Mutex::new(vec![]));
-        cache.seed(&service).await;
-        cache
-            .store
-            .cache_user_profile("", &json!({"token":"cleared", "user":{}}))
-            .unwrap();
-        cache.seed(&service).await;
-        assert!(service.0.lock().unwrap().is_empty());
     }
 }

@@ -7,7 +7,6 @@ mod consult_usage;
 mod effects_store;
 mod flow_instance_authority;
 mod flow_package_store;
-mod harness_lifecycle_store;
 mod latency_indexes;
 mod local_machine_id;
 mod manager_store;

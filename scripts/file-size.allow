@@ -4,9 +4,9 @@
 # split a file that would cross the cap instead.
 crates/prefrontal-runners/src/llm_runner_consumer/mod.rs 11447 connects worker sessions to the Broca runner
 crates/prefrontal-ground/src/worktree.rs 12387 manages task worktree creation, hydration, and reclamation
-crates/prefrontal-core-module/src/dispatch.rs 9304 routes wire operations to their domain handlers
+crates/prefrontal-core-module/src/dispatch.rs 9285 routes wire operations to their domain handlers
 crates/prefrontal-core-module/src/main.rs 7233 wires the core module and admits requests before dispatch
 crates/prefrontal-core-module/src/manager_runtime.rs 12660 holds ManagerRuntime's fields, constructors and runtime methods
 crates/prefrontal-core-store/src/consult.rs 6121 stores consult attempts, validation runs, and snapshots
 crates/prefrontal-core-store/src/rooms.rs 9612 persists room mutations, deadlines, and flow boards
-crates/prefrontal-core-store/src/work_graph.rs 7306 stores work dependencies, execution state, and campaign dispatch
+crates/prefrontal-core-store/src/work_graph.rs 7304 stores work dependencies, execution state, and campaign dispatch

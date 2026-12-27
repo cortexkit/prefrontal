@@ -6318,14 +6318,10 @@ async fn rooms_operator_signal_uses_post_permission_and_one_human_identity() {
 }
 
 #[tokio::test]
-async fn rooms_operator_uses_entorhinal_address_as_not_onboarding_name() {
+async fn rooms_operator_uses_entorhinal_address_as() {
     use prefrontal_core::rooms::types::RoomKind;
     let (handler, route) = session_state_fixture("opencode", true).await;
     let state = handler.state().unwrap();
-    state
-        .store
-        .seed_legacy_onboarding_name("Obsolete onboarding name")
-        .unwrap();
     state
         .store
         .cache_user_profile(
@@ -6356,7 +6352,6 @@ async fn rooms_operator_uses_entorhinal_address_as_not_onboarding_name() {
     assert_eq!(human["displayName"], "Avery");
     let rendered = prefrontal_core_module::rooms_render::render_member_table(&read).unwrap();
     assert!(rendered.contains("Avery [human]"), "{rendered}");
-    assert!(!rendered.contains("Obsolete onboarding name"), "{rendered}");
 }
 
 #[tokio::test]

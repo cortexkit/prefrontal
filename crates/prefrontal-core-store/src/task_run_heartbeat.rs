@@ -716,30 +716,6 @@ pub(crate) fn write_control_activity(
     Ok(())
 }
 
-// The partial live-set index bounds this pass to live tasks, not task history.
-// CASE checks the heartbeat key before SQLite evaluates the legacy JSON.
-const BACKFILL_SQL: &str = "INSERT OR IGNORE INTO manager_task_run_heartbeat
-         (background_task_id, active_run_id, active_at, last_active_status_at, time_updated, last_control_event_at)
-         SELECT background_task_id,
-            CASE WHEN json_valid(progress_json) THEN CASE WHEN json_type(progress_json,'$.brocaLastActiveRun.runId')='text' THEN json_extract(progress_json,'$.brocaLastActiveRun.runId') END END,
-            CASE WHEN json_valid(progress_json) THEN CASE WHEN json_type(progress_json,'$.brocaLastActiveRun.at')='integer' THEN json_extract(progress_json,'$.brocaLastActiveRun.at') END END,
-            CASE WHEN json_valid(substrate_run_json) THEN CASE WHEN json_type(substrate_run_json,'$.last_active_status_at')='integer' THEN json_extract(substrate_run_json,'$.last_active_status_at') END END,
-           time_updated,
-            CASE WHEN json_valid(substrate_run_json) THEN CASE WHEN json_type(substrate_run_json,'$.last_control_event_at')='integer' THEN json_extract(substrate_run_json,'$.last_control_event_at') END END
-         FROM manager_task AS task INDEXED BY manager_task_live_set_idx
-         WHERE recovery_state != 'terminal'
-           AND task_state NOT IN ('completed','error','cancelled','interrupt')
-           AND CASE WHEN EXISTS (
-                 SELECT 1 FROM manager_task_run_heartbeat beat WHERE beat.background_task_id=task.background_task_id
-               ) THEN 0 ELSE
-                 (CASE WHEN json_valid(progress_json) THEN json_type(progress_json,'$.brocaLastActiveRun.at')='integer' ELSE 0 END
-                  OR CASE WHEN json_valid(substrate_run_json) THEN json_type(substrate_run_json,'$.last_active_status_at')='integer' OR json_type(substrate_run_json,'$.last_control_event_at')='integer' ELSE 0 END)
-               END";
-
-pub(crate) fn backfill(c: &Connection) -> rusqlite::Result<usize> {
-    c.execute(BACKFILL_SQL, [])
-}
-
 /// Whether `key` is a top-level run key stored beside the run rather than in it: a
 /// run observation, one of the two freshness clocks, or the Mason report retries.
 /// A caller that changed only these keys can write them with
@@ -786,12 +762,6 @@ fn split_run_overlay(root: &mut serde_json::Map<String, Value>) -> RunOverlay {
 }
 
 impl AlfonsoCoreStore {
-    /// First-use boot cost, captured during open before later passes can warm the
-    /// heartbeat backfill. Read-only handles do not run a backfill.
-    pub fn task_run_heartbeat_boot_report(&self) -> Option<(usize, std::time::Duration)> {
-        self.task_run_heartbeat_backfill
-    }
-
     /// Record output in the narrow heartbeat row without changing task JSON,
     /// lifecycle compare-and-swap versions, or board generations. Only the current run may write.
     pub fn record_worker_model_content(
@@ -1376,11 +1346,6 @@ impl AlfonsoCoreStore {
         task: &str,
     ) -> Result<Option<TaskRunHeartbeat>, CoreStoreError> {
         self.with_read(|c| read(c, task))
-            .map_err(|e| CoreStoreError::new(e.to_string()))
-    }
-
-    pub fn backfill_task_run_heartbeats(&self) -> Result<usize, CoreStoreError> {
-        self.with_conn(backfill)
             .map_err(|e| CoreStoreError::new(e.to_string()))
     }
 
@@ -1989,15 +1954,24 @@ mod tests {
     }
 
     #[test]
-    fn legacy_control_clock_changes_and_clears_never_rewrite_task_json() {
-        let store = store("legacy-control-clock");
-        store.with_conn(|c| c.execute_batch(
-            "INSERT INTO manager_task(background_task_id,status_snapshot,task_state,recovery_state,time_created,time_updated,substrate_run_json)
-             VALUES('task','running','running','live',1,2,'{\"active_run_id\":\"run-a\",\"last_control_event_at\":10}');
-             CREATE TRIGGER forbid_control_clock_wide BEFORE UPDATE ON manager_task
-               BEGIN SELECT RAISE(FAIL,'control clock wrote wide row'); END;"
-        )).unwrap();
-        store.backfill_task_run_heartbeats().unwrap();
+    fn control_clock_changes_and_clears_never_rewrite_task_json() {
+        let store = store("control-clock");
+        seed(&store);
+        store
+            .set_task_substrate_run_json(
+                "task",
+                Some(r#"{"active_run_id":"run-a","last_control_event_at":10}"#),
+                10,
+            )
+            .unwrap();
+        store
+            .with_conn(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER forbid_control_clock_wide BEFORE UPDATE ON manager_task
+               BEGIN SELECT RAISE(FAIL,'control clock wrote wide row'); END;",
+                )
+            })
+            .unwrap();
         store
             .set_task_substrate_run_json(
                 "task",
@@ -2025,156 +1999,12 @@ mod tests {
     }
 
     #[test]
-    fn control_only_legacy_clock_backfills_without_touching_task() {
-        let store = store("control-backfill");
-        store.with_conn(|c| c.execute_batch(
-            "INSERT INTO manager_task(background_task_id,status_snapshot,task_state,recovery_state,time_created,time_updated,substrate_run_json)
-             VALUES('task','running','running','live',1,2,'{\"last_control_event_at\":42}');
-             CREATE TRIGGER forbid_control_backfill_wide BEFORE UPDATE ON manager_task
-               BEGIN SELECT RAISE(FAIL,'backfill wrote wide row'); END;"
-        )).unwrap();
-        assert_eq!(store.backfill_task_run_heartbeats().unwrap(), 1);
-        assert_eq!(store.backfill_task_run_heartbeats().unwrap(), 0);
-        assert_eq!(
-            store
-                .task_run_heartbeat("task")
-                .unwrap()
-                .unwrap()
-                .last_control_event_at,
-            Some(42)
-        );
-        let task = store.get_task("task").unwrap().unwrap();
-        assert_eq!(
-            task.substrate_run_json.as_deref(),
-            Some(r#"{"last_control_event_at":42}"#)
-        );
-    }
-
-    #[test]
-    fn heartbeat_backfill_is_narrow_idempotent_and_preserves_legacy_clocks() {
-        let store = store("backfill");
-        seed(&store);
-        store.with_conn(|c| c.execute_batch(
-            "INSERT INTO manager_task(background_task_id,status_snapshot,task_state,recovery_state,time_created,time_updated,progress_json)
-             VALUES('history','completed','completed','terminal',1,2,'{\"brocaLastActiveRun\":{\"runId\":\"old\",\"at\":1}}'),
-                   ('malformed','running','running','live',1,2,'not json');
-             CREATE TRIGGER forbid_heartbeat_backfill_wide BEFORE UPDATE ON manager_task BEGIN SELECT RAISE(FAIL,'backfill wrote wide row'); END;"
-        )).unwrap();
-        assert_eq!(store.backfill_task_run_heartbeats().unwrap(), 1);
-        assert_eq!(store.backfill_task_run_heartbeats().unwrap(), 0);
-        let beat = store.task_run_heartbeat("task").unwrap().unwrap();
-        assert_eq!(beat.active_run_id.as_deref(), Some("run-a"));
-        assert_eq!(beat.active_at, Some(100));
-        assert_eq!(beat.last_active_status_at, Some(110));
-        assert!(store.task_run_heartbeat("history").unwrap().is_none());
-        assert!(store.task_run_heartbeat("malformed").unwrap().is_none());
-        let task = store.get_task("task").unwrap().unwrap();
-        assert_eq!(
-            serde_json::from_str::<Value>(task.progress_json.as_deref().unwrap()).unwrap()
-                [ACTIVE_KEY]["at"],
-            100
-        );
-    }
-
-    #[test]
-    fn heartbeat_backfill_probes_keys_before_reading_legacy_json() {
-        use rusqlite::{functions::FunctionFlags, types::ValueRef};
-        use std::sync::{
-            atomic::{AtomicUsize, Ordering},
-            Arc,
-        };
-
-        let store = store("backfill-key-probe");
-        store.with_conn(|conn| {
-            conn.execute_batch(
-                "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<40)
-                 INSERT INTO manager_task(background_task_id,status_snapshot,task_state,recovery_state,time_created,time_updated,progress_json,substrate_run_json)
-                 SELECT 'seeded-'||i,'running','running','live',1,2,
-                        json_object('seeded',hex(zeroblob(131072)),'brocaLastActiveRun',json_object('at',1)),
-                        json_object('seeded',hex(zeroblob(131072)),'last_active_status_at',1) FROM n;
-                 INSERT INTO manager_task_run_heartbeat(background_task_id,time_updated,active_run_id,active_at)
-                 SELECT background_task_id,8,'current',7 FROM manager_task;
-                 INSERT INTO manager_task(background_task_id,status_snapshot,task_state,recovery_state,time_created,time_updated,progress_json,substrate_run_json)
-                 VALUES ('missing','running','running','live',1,2,'{\"brocaLastActiveRun\":{\"runId\":\"legacy\",\"at\":42}}','{\"last_control_event_at\":44}'),
-                        ('bad-document','running','running','live',1,2,'malformed','malformed'),
-                        ('no-clocks','running','running','live',1,2,'{}','{}');"
-            )?;
-            let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {BACKFILL_SQL}"))?
-                .query_map([], |row| row.get::<_, String>(3))?
-                .collect::<rusqlite::Result<Vec<_>>>()?.join("\n");
-            assert!(plan.contains("SCAN task USING INDEX manager_task_live_set_idx"), "{plan}");
-            assert!(plan.lines().any(|line| line.starts_with("SEARCH beat ") && line.contains("(background_task_id=?)")), "{plan}");
-
-            let evaluations = Arc::new([AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)]);
-            let counted = evaluations.clone();
-            conn.create_scalar_function("json_valid", 1, FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_INNOCUOUS | FunctionFlags::SQLITE_DETERMINISTIC, move |ctx| {
-                let ValueRef::Text(doc) = ctx.get_raw(0) else { return Ok(false); };
-                let cohort = if doc.starts_with(br#"{"seeded":"#) { 0 }
-                    else if doc == b"malformed" || doc == b"{}" { 1 } else { 2 };
-                counted[cohort].fetch_add(1, Ordering::Relaxed);
-                Ok(serde_json::from_slice::<Value>(doc).is_ok())
-            })?;
-            assert_eq!(backfill(conn)?, 1);
-            let counts = || evaluations.each_ref().map(|count| count.load(Ordering::Relaxed));
-            let [seeded, unusable, legacy] = counts();
-            assert_eq!(seeded, 0, "already-seeded tasks must skip both legacy JSON columns");
-            assert_eq!(unusable, 4, "only the missing heartbeat rows are checked for legacy data");
-            assert!(legacy > 0);
-            assert_eq!(backfill(conn)?, 0);
-            assert_eq!(counts(), [0, 8, legacy], "the newly seeded row no longer reads its JSON");
-            conn.execute("UPDATE manager_task SET recovery_state='terminal' WHERE background_task_id IN ('bad-document','no-clocks')", [])?;
-            let before = counts();
-            assert_eq!(backfill(conn)?, 0);
-            assert_eq!(counts(), before, "a fully seeded live set does not read run documents");
-            Ok(())
-        }).unwrap();
-        let existing = store.task_run_heartbeat("seeded-1").unwrap().unwrap();
-        assert_eq!(
-            (
-                existing.active_run_id.as_deref(),
-                existing.active_at,
-                existing.time_updated
-            ),
-            (Some("current"), Some(7), 8)
-        );
-        let seeded = store.task_run_heartbeat("missing").unwrap().unwrap();
-        assert_eq!(
-            (
-                seeded.active_run_id.as_deref(),
-                seeded.active_at,
-                seeded.last_control_event_at
-            ),
-            (Some("legacy"), Some(42), Some(44))
-        );
-        assert!(store.task_run_heartbeat("bad-document").unwrap().is_none());
-        assert!(store.task_run_heartbeat("no-clocks").unwrap().is_none());
-    }
-
-    #[test]
-    fn heartbeat_boot_report_measures_the_first_backfill() {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = crate::scratch_root().join(format!(
-            "heartbeat-boot-{}-{nanos}.sqlite",
-            std::process::id()
-        ));
-        let descriptor = crate::dev_descriptor("heartbeat-boot", path.to_string_lossy());
-        let store = crate::open_migrated_for_tests(&descriptor).unwrap();
-        seed(&store);
-        drop(store);
-        let reopened = crate::open_migrated_for_tests(&descriptor).unwrap();
-        assert_eq!(reopened.task_run_heartbeat_boot_report().unwrap().0, 1);
-        assert_eq!(reopened.backfill_task_run_heartbeats().unwrap(), 0);
-        assert_eq!(reopened.task_run_heartbeat_boot_report().unwrap().0, 1);
-    }
-
-    #[test]
     fn stale_progress_cas_cannot_overwrite_independent_heartbeat() {
         let store = store("cas");
         seed(&store);
-        store.backfill_task_run_heartbeats().unwrap();
+        store
+            .persist_task_active_run("task", Some(&json!({"runId":"run-a","at":100})), 100)
+            .unwrap();
         let before = store.get_task("task").unwrap().unwrap();
         assert!(store
             .persist_task_active_run("task", Some(&json!({"runId":"run-a","at":120})), 120)
@@ -2223,7 +2053,6 @@ mod tests {
         let store = store("activity-readers");
         seed(&store);
         store.with_conn(|c| c.execute("UPDATE manager_task SET session_id='session',parent_session_id='parent' WHERE background_task_id='task'", [])).unwrap();
-        store.backfill_task_run_heartbeats().unwrap();
         assert!(store
             .persist_task_active_run("task", Some(&json!({"runId":"run-a","at":150})), 150)
             .unwrap());

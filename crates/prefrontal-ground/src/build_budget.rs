@@ -86,9 +86,7 @@ fn data_home() -> Result<PathBuf, String> {
 ///
 /// The pool lives in the default worktree root, `<data>/cortexkit/alfonso/worktrees`,
 /// because that is the only place under `<data>/cortexkit` that AFT's macOS sandbox lets
-/// worker shells read. The rest of that tree is denied to them for reads and writes, so a
-/// pool under core's own data directory failed every sandboxed compile with "Operation
-/// not permitted". Workers still cannot write here: the launcher binary and its settings
+/// worker shells read. Workers cannot write here: the launcher binary and its settings
 /// stay out of their reach, and the launcher opens the lock files read-only. The path is
 /// fixed rather than following a configured worktree root, so every worker on the machine
 /// shares one pool. Its leading dot keeps it out of the 16-hex repository containers that
@@ -100,17 +98,6 @@ pub fn locations() -> Result<(PathBuf, PathBuf), String> {
     let config = crate::core_config::global_config_path();
     let root = data_home()?.join("cortexkit/alfonso/worktrees/.build-slots");
     Ok((config, root))
-}
-
-/// Where older cores kept the pool and its launcher, inside core's own data directory
-/// (`<data>/cortexkit/prefrontal-core/build-slots`), before it moved into the worktree root.
-fn legacy_root() -> Result<PathBuf, String> {
-    if let Some(root) = crate::test_paths::scratch_path("legacy-build-slots") {
-        return Ok(root);
-    }
-    Ok(data_home()?
-        .join(prefrontal_core::DATA_DIRECTORY)
-        .join("build-slots"))
 }
 
 fn atomic_write(path: &Path, contents: &[u8], mode: u32) -> Result<(), String> {
@@ -184,23 +171,7 @@ fn set_limit(root: &Path, limit: u64) -> Result<(), String> {
     atomic_write(&root.join("limit"), limit.to_string().as_bytes(), 0o600)
 }
 
-/// Point a launcher installed by an older core at the current pool.
-///
-/// Container Cargo configurations written by that core still name the old launcher
-/// until worktree preparation rewrites them. A build that runs it outside the sandbox
-/// then queues in this pool rather than in a second one beside it. Nothing is created
-/// when no old launcher exists.
-fn retarget_legacy_launcher(legacy: &Path, root: &Path) -> Result<(), String> {
-    let setting = legacy.join(SLOT_BINARY).with_extension("root");
-    match std::fs::symlink_metadata(&setting) {
-        Ok(metadata) if metadata.is_file() => {
-            atomic_write(&setting, root.as_os_str().as_encoded_bytes(), 0o600)
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Install one native launcher in core's data directory, shared by all worktrees.
+/// Install one native launcher in the shared worktree pool.
 /// The pool limit comes only from global configuration; project worker settings
 /// cannot raise it.
 ///
@@ -220,14 +191,6 @@ pub(crate) fn install(limit: u64) -> Result<PathBuf, String> {
         direct_wrapper_path(&root).display()
     );
     let (binary, files) = install_witnessed(&root, limit)?;
-    // Best effort: an old launcher left pointing at its old pool only lets some
-    // unsandboxed builds over-subscribe until their configuration converges, which is no
-    // reason to refuse a worker its worktree.
-    if let Err(error) = legacy_root().and_then(|legacy| retarget_legacy_launcher(&legacy, &root)) {
-        eprintln!(
-            "[{PREFRONTAL_MODULE_ID}] WARN: build-slot launcher from an older core not retargeted: {error}"
-        );
-    }
     *CONVERGED
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(ConvergedInstall {
@@ -246,7 +209,6 @@ pub(crate) fn launcher_path() -> Result<PathBuf, String> {
 pub(crate) fn owns_launcher(parent: &Path, wrapper: &Path) -> bool {
     wrapper == parent.join(".cargo/alfonso-rustc-budget.py")
         || launcher_path().is_ok_and(|path| wrapper == path)
-        || legacy_root().is_ok_and(|root| wrapper == root.join(SLOT_BINARY))
         || {
             #[cfg(unix)]
             let known_priority_wrapper = home()
@@ -651,7 +613,7 @@ mod tests {
         let script = parent.join(".cargo/alfonso-rustc-budget.py");
         let settings = parent.join(".cargo/alfonso-rustc-budget.json");
         let current = launcher_path().unwrap();
-        let stale_paths = [script.clone(), legacy_root().unwrap().join(SLOT_BINARY)];
+        let stale_paths = [script.clone()];
         #[cfg(unix)]
         let stale_paths = stale_paths.into_iter().chain(
             home()
@@ -1292,55 +1254,6 @@ fn generated_environment_reaches_test_process() {
         assert!(status.success(), "{status}");
         assert!(released, "the slot stayed held after the compile exited");
         assert_eq!(before, after, "the launcher wrote into the pool");
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(unix)] // This models a legacy Unix launcher using flock and /bin/sh as its compiler.
-    #[test]
-    fn launcher_from_an_older_core_queues_in_the_current_pool() {
-        let dir = scratch("legacy-launcher");
-        let legacy = dir.join("legacy");
-        let pool = dir.join("pool");
-        let old = install_at(&legacy, 1).unwrap();
-        install_at(&pool, 1).unwrap();
-        retarget_legacy_launcher(&legacy, &pool).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(old.with_extension("root")).unwrap(),
-            pool.to_string_lossy()
-        );
-        // With the current pool's only slot held, the old launcher must wait for it.
-        use std::os::fd::AsRawFd;
-        let slot = std::fs::File::open(pool.join("0.lock")).unwrap();
-        assert_eq!(
-            unsafe { libc::flock(slot.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
-            0
-        );
-        let stderr = dir.join("old.stderr");
-        let mut compile = std::process::Command::new(&old)
-            .args(["/bin/sh", "-c", "exit 0", "--emit=link"])
-            .env("PREFRONTAL_BUILD_SLOT_NOTICE_AFTER_MS", "20")
-            .env("PREFRONTAL_BUILD_SLOT_NOTICE_EVERY_MS", "60000")
-            .stderr(std::fs::File::create(&stderr).unwrap())
-            .spawn()
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !std::fs::read_to_string(&stderr)
-            .unwrap()
-            .contains("waiting for a compile slot")
-        {
-            assert!(
-                compile.try_wait().unwrap().is_none(),
-                "the old launcher compiled while the current pool was full"
-            );
-            assert!(std::time::Instant::now() < deadline, "no wait notice");
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        drop(slot);
-        assert!(compile.wait().unwrap().success());
-        // Without a launcher at the old location, retargeting creates nothing there.
-        let absent = dir.join("absent");
-        retarget_legacy_launcher(&absent, &pool).unwrap();
-        assert!(!absent.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

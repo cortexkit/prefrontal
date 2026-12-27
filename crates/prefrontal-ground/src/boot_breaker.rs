@@ -14,9 +14,16 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The lifecycle supervisor imports this exact function to keep process and
-/// boot failure signatures on one UTF-8-safe 120-byte boundary.
-pub use prefrontal_core::harness::error_prefix_text as error_prefix;
+const FAILURE_ERROR_PREFIX_BYTES: usize = 120;
+
+/// Truncate boot failure signatures without splitting a UTF-8 character.
+pub fn error_prefix(error: &str) -> &str {
+    let mut end = error.len().min(FAILURE_ERROR_PREFIX_BYTES);
+    while !error.is_char_boundary(end) {
+        end -= 1;
+    }
+    &error[..end]
+}
 
 /// Keep the strike ledger bounded at 32 entries while retaining recent history for failure matching.
 const MAX_RETAINED_STRIKES: usize = 32;
@@ -581,7 +588,7 @@ mod tests {
     #[test]
     fn signature_uses_only_the_first_120_bytes() {
         let path = path("prefix");
-        let prefix = "x".repeat(prefrontal_core::harness::FAILURE_ERROR_PREFIX_BYTES);
+        let prefix = "x".repeat(FAILURE_ERROR_PREFIX_BYTES);
         fail(&path, 10, "store_open", &format!("{prefix}-first"));
         fail(&path, 20, "store_open", &format!("{prefix}-second"));
         assert!(matches!(

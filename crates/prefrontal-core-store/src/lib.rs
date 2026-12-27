@@ -114,7 +114,6 @@ pub mod flow_templates;
 #[cfg(test)]
 mod forced_index_tests;
 pub mod harness_delivery;
-mod harness_lifecycle;
 mod head_availability;
 pub mod head_reader;
 pub use head_availability::LONGEST_AWAKE_PASS_GAP_MS;
@@ -1258,7 +1257,6 @@ pub struct AlfonsoCoreStore {
     pub(crate) routing_reads_route_facts_from_stream: AtomicBool,
     hub_wake_deletions: Mutex<room_hub::HubWakeMemberships>,
     foreign_key_background: Mutex<Option<foreign_keys::BackgroundReport>>,
-    task_run_heartbeat_backfill: Option<(usize, std::time::Duration)>,
     scope_generation_leases: Mutex<HashMap<String, session_scope::ScopeGenerationLease>>,
     approval_observer: std::sync::RwLock<Option<approval_activity::ApprovalObserver>>,
     user_ask_observer: std::sync::RwLock<Option<user_ask_activity::UserAskObserver>>,
@@ -1507,19 +1505,6 @@ impl AlfonsoCoreStore {
             .with_conn(bus_peer::register_functions)
             .map_err(|e| CoreStoreError::new(e.to_string()))?;
         baseline::migrate_after(&store)?;
-        let heartbeat_backfill_started = std::time::Instant::now();
-        let heartbeat_backfilled = store
-            .with_migration_conn(task_run_heartbeat::backfill)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
-        let heartbeat_backfill_elapsed = heartbeat_backfill_started.elapsed();
-        let execution_origins_backfilled = store
-            .with_migration_conn(work_graph::backfill_work_execution_origins)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
-        if execution_origins_backfilled > 0 {
-            eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] INFO: work execution origin migration backfilled {execution_origins_backfilled} row(s) from manager task parent directories"
-            );
-        }
         let quiet_window_probe = store
             .with_conn(wake_policy::probe_invalid_quiet_windows)
             .map_err(|e| CoreStoreError::new(e.to_string()))?;
@@ -1591,7 +1576,6 @@ impl AlfonsoCoreStore {
         let mut core = Self::from_connection(CoreConnection::ReadWrite(store), identity_cut);
         core.with_conn(|conn| attribution::install_open_id(conn, core.change_feed.incarnation()))?;
         core._archive_keeper = archive_keeper.map(Mutex::new);
-        core.task_run_heartbeat_backfill = Some((heartbeat_backfilled, heartbeat_backfill_elapsed));
         core.write_ledger_connection = Some(write_ledger_connection);
         core.with_conn(|_| Ok(()))?;
         core.repair_room_residence_identities()?;
@@ -1717,7 +1701,6 @@ impl AlfonsoCoreStore {
             routing_reads_route_facts_from_stream: AtomicBool::new(false),
             hub_wake_deletions: Mutex::default(),
             foreign_key_background: Mutex::new(None),
-            task_run_heartbeat_backfill: None,
             scope_generation_leases: Mutex::default(),
             approval_observer: Default::default(),
             user_ask_observer: Default::default(),
@@ -1886,6 +1869,35 @@ impl AlfonsoCoreStore {
     pub fn is_read_only(&self) -> bool {
         matches!(self.store, CoreConnection::ReadOnly(_))
             || self.runtime_read_only.load(Ordering::Acquire)
+    }
+
+    /// Seed retained harness data for tests of readers and board triggers.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_harness_session_for_test(
+        &self,
+        session_id: &str,
+        directory: &str,
+        machine_id: &str,
+    ) {
+        self.with_conn(|conn| {
+            let tx = board_generations::transaction(conn)?;
+            tx.execute(
+                "INSERT INTO harness_instance
+                   (instance_id, harness, adapter_class, ownership, machine_id, work_directory,
+                    session_id, session_directory_ref, desired_state, observed_state, generation,
+                    created_at_ms, updated_at_ms)
+                 VALUES (?1, 'opencode', 'tcp_server', 'attached', ?2, ?3, ?4, ?3,
+                         'stopped', 'stopped', 0, 1000, 1000)",
+                rusqlite::params![
+                    format!("host-{session_id}"),
+                    machine_id,
+                    directory,
+                    session_id
+                ],
+            )?;
+            tx.commit_input()
+        })
+        .unwrap();
     }
 
     /// Call inside the store connection callback when choosing a write path.

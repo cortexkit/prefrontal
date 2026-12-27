@@ -83,8 +83,6 @@ macro_rules! removed_scope {
 // are checked by ref rather than epoch: an older open call still needs cleanup.
 // The worker scope determines who may read its inbox items by ID, even after
 // delivery. Keep it until inbox-item retention no longer has any to delete.
-// Wait for the seat-permission backfill to represent older open sidekick asks
-// in the seat_permission_open/ rows checked below.
 macro_rules! scope_unreferenced {
     () => {
         "NOT EXISTS (SELECT 1 FROM manager_task t WHERE t.background_task_id = s.task_id AND t.finalized_at IS NULL)
@@ -103,8 +101,6 @@ macro_rules! scope_unreferenced {
                          WHERE a.scope_ref = s.scope_ref AND a.state IN ('held', 'published'))
          AND NOT EXISTS (SELECT 1 FROM codemode_run_scope r INDEXED BY codemode_run_scope_unsettled_invoking_idx
                          WHERE r.invoking_ref = s.scope_ref AND (r.lifecycle <> 'terminal' OR r.end_settled = 0))
-         AND (s.sidekick_session IS NULL OR EXISTS (SELECT 1 FROM module_config b
-                         WHERE b.key = 'seat_permission_backfill/v1' AND json_extract(b.value_json, '$.after') = 'done'))
          AND NOT EXISTS (SELECT 1 FROM module_config c INDEXED BY module_config_open_seat_scope_idx
                          WHERE c.key >= 'seat_permission_open/' AND c.key < 'seat_permission_open0'
                            AND CAST(json_extract(CASE WHEN json_valid(c.value_json) THEN c.value_json END,

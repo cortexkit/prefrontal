@@ -61,30 +61,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         full_started.elapsed().as_millis(),
     );
     full_result?;
-    let (backfilled, elapsed) = store
-        .task_run_heartbeat_boot_report()
-        .ok_or("production open did not report its heartbeat backfill")?;
-    println!(
-        "boot pass task_run_heartbeats: backfilled={backfilled}; elapsed_ms={}",
-        elapsed.as_millis()
-    );
-    if elapsed > PASS_BUDGET {
-        return Err(format!(
-            "boot pass task_run_heartbeats exceeded 5 s: {} ms",
-            elapsed.as_millis()
-        )
-        .into());
-    }
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis() as i64;
-    let passes: [(&str, BootPass); 8] = [
-        ("task_run_heartbeats_recheck", |store, _now| {
-            Ok(format!(
-                "backfilled={}",
-                store.backfill_task_run_heartbeats()?
-            ))
-        }),
+    let passes: [(&str, BootPass); 7] = [
         ("inbox_adopt_group_a", |store, now| {
             let report = store.inbox_adopt_group_a(now)?;
             Ok(format!(

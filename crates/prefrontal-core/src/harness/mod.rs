@@ -8,22 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::manager::CanonicalStatus;
 
-pub mod lifecycle;
 pub mod projection;
 
-pub use lifecycle::{
-    error_prefix, error_prefix_text, AdoptionIdentityLeg, AdoptionRefusalEvidence,
-    CreateHarnessInstanceInput, DesiredHarnessState, HarnessAdapterClass, HarnessFailureEvidence,
-    HarnessFailureOutcome, HarnessFailurePhase, HarnessInstanceRecord, HarnessInstanceWriteOutcome,
-    HarnessLifecycleStore, HarnessLifecycleStoreError, HarnessLifecycleStoreResult,
-    HarnessOwnership, HarnessRecoveryOutcome, HarnessRestartLedger, HarnessSessionScope,
-    LifecycleHarness, LifecycleOperation, LifecycleOperationKind, MarkHarnessHealthyInput,
-    ObservedHarnessState, PortIntent, ProcessIdentity, ReconcileDisposition,
-    RecordHarnessFailureInput, RecordHarnessProbeMissInput, RecordPortIntentInput,
-    RecordProcessIdentityInput, RecordRecoveryObservationInput, RecordStdioSpawnIntentInput,
-    RecordStopIntentInput, RecordStoppedInput, RecoveryObservation, BIND_CONFLICT_RETRY_LIMIT,
-    FAILURE_ERROR_PREFIX_BYTES, HEALTH_PROBE_MISS_THRESHOLD,
-};
 pub use projection::{ProjectionFold, ProjectionObservation};
 
 /// The Broca run-state observations mirrored in core so module-side lineage values can

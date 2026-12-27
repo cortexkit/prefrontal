@@ -12,7 +12,6 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 
 const SEAT_OPEN: &str = "seat_permission_open/";
 const SEAT_WITHDRAW: &str = "seat_permission_withdraw/";
-const SEAT_BACKFILL: &str = "seat_permission_backfill/v1";
 const ENDED_SEAT_PERMISSIONS_SQL: &str = "SELECT substr(c.key,length(?1)+1),c.value_json FROM module_config c
     CROSS JOIN session_scope s ON s.scope_ref=json_extract(c.value_json,'$.asker.scope_ref')
     WHERE c.key>=?1 AND c.key<'seat_permission_open0' AND s.kind='worker' AND s.task_id IS NULL
@@ -48,8 +47,7 @@ fn retire_seat_permission_conn(
         WHERE request_id=?1 AND task_id IS NULL AND purpose='tool_permission'",
         params![id, now],
     )?;
-    // Some old seats have only a notice receipt, not an ask row. Their queued
-    // inbox items must still be retired rather than reconstructed later.
+    // Retire queued inbox items even if the tracked permission has no ask row.
     conn.execute(
         "UPDATE inbox_item SET state='retired',retired_reason='obsolete',terminal_at_ms=?2
         WHERE state='pending' AND family IN ('ask_wake','parent_question_reminder')
@@ -203,23 +201,11 @@ fn next_card_page(
 }
 
 impl AlfonsoCoreStore {
-    /// Repair old receipts in indexed pages once, then inspect only tracked open
-    /// seat asks. Each pass retires at most 64 asks, including receipts left by
-    /// seats that ended before this cleanup was installed.
+    /// Retire at most 64 tracked open permission asks from ended seats per pass.
     pub fn retire_ended_seat_tool_permissions(&self, now: i64) -> Result<usize, CoreStoreError> {
         // Scope sync calls this on every pass. Check on a reader first so an
         // unchanged pass never takes the store's single writer.
         let pending = self.with_read(|conn| {
-            let cursor: Option<String> = conn
-                .query_row(
-                    "SELECT json_extract(value_json,'$.after') FROM module_config WHERE key=?1",
-                    [SEAT_BACKFILL],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if cursor.as_deref() != Some("done") {
-                return Ok(true);
-            }
             conn.query_row(
                 &format!("SELECT EXISTS({ENDED_SEAT_PERMISSIONS_SQL})"),
                 [SEAT_OPEN],
@@ -230,22 +216,14 @@ impl AlfonsoCoreStore {
             return Ok(0);
         }
         self.with_conn(|conn| {
-            let tx=crate::board_generations::transaction(conn)?;
-            let cursor: Option<String> = tx.query_row("SELECT json_extract(value_json,'$.after') FROM module_config WHERE key=?1",[SEAT_BACKFILL],|r|r.get(0)).optional()?;
-            if cursor.as_deref()!=Some("done") {
-                let page:Vec<(String,String)>=tx.prepare("SELECT elicitation_id,body_json FROM tool_permission_notice
-                    WHERE elicitation_id>?1 AND purpose='head_ask'
-                      AND round=(SELECT MAX(latest.round) FROM tool_permission_notice latest
-                        WHERE latest.elicitation_id=tool_permission_notice.elicitation_id)
-                    ORDER BY elicitation_id LIMIT 64")?
-                    .query_map([cursor.as_deref().unwrap_or("")],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
-                for (id,body) in &page { track_seat_permission_conn(&tx,id,body,now)?; }
-                let after=if page.len()<64 { "done" } else { &page.last().unwrap().0 };
-                tx.execute("INSERT INTO module_config(key,value_json,updated_at) VALUES(?1,json_object('after',?2),?3)
-                    ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",params![SEAT_BACKFILL,after,now])?;
+            let tx = crate::board_generations::transaction(conn)?;
+            let ended: Vec<(String, String)> = tx
+                .prepare(ENDED_SEAT_PERMISSIONS_SQL)?
+                .query_map([SEAT_OPEN], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<Result<_, _>>()?;
+            for (id, body) in &ended {
+                retire_seat_permission_conn(&tx, id, body, now)?;
             }
-            let ended:Vec<(String,String)>=tx.prepare(ENDED_SEAT_PERMISSIONS_SQL)?.query_map([SEAT_OPEN],|r|Ok((r.get(0)?,r.get(1)?)))?.collect::<Result<_,_>>()?;
-            for (id,body) in &ended { retire_seat_permission_conn(&tx,id,body,now)?; }
             tx.commit_input()?;
             Ok(ended.len())
         })

@@ -1755,10 +1755,6 @@ mod peer_inbox_index_tests;
 #[cfg(test)]
 mod tests {
     use super::PeerInboxRecipient;
-    use prefrontal_core::harness::{
-        CreateHarnessInstanceInput, HarnessAdapterClass, HarnessLifecycleStore, HarnessOwnership,
-        HarnessSessionScope, LifecycleHarness,
-    };
     use prefrontal_core::peer_messages::store::PeerMessageStore;
     use prefrontal_core::peer_messages::types::{EnqueueMessageInput, ListInboxInput};
 
@@ -2109,22 +2105,7 @@ mod tests {
     }
 
     fn seed_host_session(store: &AlfonsoCoreStore, session_id: &str, directory: &str) {
-        store
-            .create_harness_instance(&CreateHarnessInstanceInput {
-                instance_id: format!("host-{session_id}"),
-                harness: LifecycleHarness::Opencode,
-                adapter_class: HarnessAdapterClass::TcpServer,
-                ownership: HarnessOwnership::Attached,
-                machine_id: "machine-host".to_string(),
-                work_directory: directory.to_string(),
-                session_scope: Some(HarnessSessionScope {
-                    session_id: session_id.to_string(),
-                    directory_ref: directory.to_string(),
-                }),
-                cooldown_key: None,
-                created_at_ms: 1_000,
-            })
-            .unwrap();
+        store.seed_harness_session_for_test(session_id, directory, "machine-host");
     }
 
     #[test]

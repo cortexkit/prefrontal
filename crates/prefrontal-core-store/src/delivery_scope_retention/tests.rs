@@ -436,19 +436,6 @@ fn removed_scope_pages_skip_live_references_and_delete_the_binding_with_the_scop
     assert_eq!(store.prune_removed_session_scopes(CUTOFF, 1).unwrap(), 1);
     assert_eq!(scopes_present(old_worker), (false, false));
     assert_eq!(scopes_present(old_sidekick), (true, true));
-    assert_eq!(
-        store.prune_removed_session_scopes(CUTOFF, 128).unwrap(),
-        0,
-        "sidekick permission tracking has not finished its backfill"
-    );
-    store
-        .with_conn(|c| {
-            c.execute_batch(
-                "INSERT INTO module_config(key,value_json,updated_at) VALUES
-        ('seat_permission_backfill/v1','{\"after\":\"done\"}',1)",
-            )
-        })
-        .unwrap();
     assert_eq!(store.prune_removed_session_scopes(CUTOFF, 128).unwrap(), 1);
     assert_eq!(scopes_present(old_sidekick), (false, false));
     for n in old_relay..=old_open_work {

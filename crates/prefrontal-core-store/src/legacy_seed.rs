@@ -4,20 +4,6 @@ use crate::{session_scope::SessionScopeRow, AlfonsoCoreStore, CoreStoreError};
 use rusqlite::params;
 
 impl AlfonsoCoreStore {
-    /// Stage the name written by the retired onboarding flow.
-    pub fn seed_legacy_onboarding_name(&self, name: &str) -> Result<(), CoreStoreError> {
-        let captured = serde_json::json!({"user_name": name}).to_string();
-        self.with_conn(|conn| {
-            conn.execute(
-                "INSERT INTO init_state
-                    (profile_id, scope, project_key, state, captured_json, created_at, updated_at)
-                 VALUES ('default', 'global', '', 'done', ?1, 1, 1)",
-                [captured],
-            )?;
-            Ok(())
-        })
-    }
-
     /// Stage a historical pending registration, including its durable epoch floor.
     pub fn seed_legacy_head_scope_registration(
         &self,

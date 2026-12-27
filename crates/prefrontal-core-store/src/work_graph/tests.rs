@@ -726,7 +726,7 @@ fn unreviewed_delivery_query_lists_a_failed_undeclared_run_flagged() {
 }
 
 #[test]
-fn standalone_work_is_origin_scoped_and_legacy_origins_backfill_fail_closed() {
+fn standalone_work_is_origin_scoped_and_missing_origins_fail_closed() {
     let (dir, store) = fresh_store();
     let fixtures = [
         ("local task", "bg_local_leaf", Some("/repos/aft")),
@@ -764,23 +764,6 @@ fn standalone_work_is_origin_scoped_and_legacy_origins_backfill_fail_closed() {
         store.link_execution(&item.id, background_task_id).unwrap();
         ids.push((title, item.id));
     }
-    store
-        .with_conn(|connection| {
-            connection.execute(
-                "UPDATE work_item_executions SET origin_directory=NULL
-                 WHERE background_task_id IN (
-                   'bg_cerebellum_prompts','bg_robin_wave7','bg_phone_attachment_read'
-                 )",
-                [],
-            )
-        })
-        .unwrap();
-    assert_eq!(
-        store.with_conn(backfill_work_execution_origins).unwrap(),
-        3,
-        "the three retained specimens have derivable manager-task origins"
-    );
-
     let local = store
         .list_scoped_work_items("standalone", None, Some("/repos/aft"), 200)
         .unwrap();

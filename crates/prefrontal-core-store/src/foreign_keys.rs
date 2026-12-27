@@ -327,13 +327,6 @@ pub(crate) struct Capture<'a> {
     before: TableCatalog,
     written: Arc<Mutex<Writes>>,
 }
-impl Deref for Capture<'_> {
-    type Target = Connection;
-
-    fn deref(&self) -> &Self::Target {
-        self.conn
-    }
-}
 impl Capture<'_> {
     pub(crate) fn record_catalog_changes(&self) -> rusqlite::Result<()> {
         let after = table_catalog(self.conn)?;
@@ -389,16 +382,6 @@ fn table_catalog(conn: &Connection) -> rusqlite::Result<TableCatalog> {
 }
 
 impl MigrationChecks {
-    pub(crate) fn capture<'a>(&self, conn: &'a mut Connection) -> rusqlite::Result<Capture<'a>> {
-        let before = table_catalog(conn)?;
-        self.install(conn)?;
-        Ok(Capture {
-            conn,
-            before,
-            written: Arc::clone(&self.written),
-        })
-    }
-
     fn install(&self, conn: &mut Connection) -> rusqlite::Result<()> {
         let written = Arc::clone(&self.written);
         conn.authorizer(Some(move |context: AuthContext<'_>| {
@@ -576,32 +559,6 @@ impl MigratingStore {
             .unwrap_or(0);
         self.migration(namespace, chain_max, |store| {
             store.migrate(namespace, migrations)
-        })
-    }
-
-    pub(crate) fn with_migration_conn<T>(
-        &self,
-        f: impl FnOnce(&Connection) -> rusqlite::Result<T>,
-    ) -> Result<T, StoreError> {
-        self.inner.with_conn_mut(|conn| {
-            // The caller's boot maintenance still runs on a current store, but
-            // its writes join the FK audit only if a migration has applied.
-            if !self.checks.applied.load(Ordering::Relaxed) {
-                return f(conn);
-            }
-            let writes = MigrationChecks::default();
-            let capture = writes.capture(conn)?;
-            let before = capture.total_changes();
-            let schema_before: i64 =
-                capture.pragma_query_value(None, "schema_version", |row| row.get(0))?;
-            let result = f(&capture)?;
-            let schema_after: i64 =
-                capture.pragma_query_value(None, "schema_version", |row| row.get(0))?;
-            drop(capture);
-            if conn.total_changes() != before || schema_before != schema_after {
-                self.checks.merge_writes(&writes);
-            }
-            Ok(result)
         })
     }
 }
