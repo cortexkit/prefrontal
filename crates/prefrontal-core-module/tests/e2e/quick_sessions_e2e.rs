@@ -63,7 +63,7 @@ const CHAT_TEXT: &str = "Fixture text of the Chat persona.";
 const CODE_TEXT: &str = "Fixture text of the Code persona.";
 const WEB_TEXT: &str = "Fixture text of the Code and web persona.";
 
-/// The tools of the fake Code Tools module: exactly what the Code persona asks
+/// The tools of the fake Agent Foundational Toolkit module: exactly what the Code persona asks
 /// for, one tool for each capability.
 const REPOSITORY_TOOLS: &[(&str, &[&str])] = &[
     ("bash", &["shell.exec/v1"]),
@@ -409,7 +409,7 @@ fn context_answer(route: &BoundRoute, request: &Value) -> Reply {
     Ok(answer)
 }
 
-/// The fake Code Tools module: the repository tools, and a record of each
+/// The fake Agent Foundational Toolkit module: the repository tools, and a record of each
 /// catalog request with the scope it came under.
 fn repository_answer(
     route: &BoundRoute,
@@ -1247,7 +1247,7 @@ async fn the_person_changes_the_model_of_a_running_session() {
 
 /// Every Fonso's scope lists the external harness module as a carrier that
 /// reaches Magic Context only. A quick session's scope has to name it as the
-/// chat's own runner instead, or it reaches neither Prefrontal nor Code Tools.
+/// chat's own runner instead, or it reaches neither Prefrontal nor Agent Foundational Toolkit.
 #[tokio::test]
 #[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
 async fn a_code_session_starts_on_claude_code_and_ends_with_its_scope() {
@@ -1294,7 +1294,7 @@ async fn only_modules_that_the_plan_lists_write_into_a_quick_session() {
     let mut quick = QuickRig::start("quick-session-senders", "broca", "broca").await;
     let (_, chat) = quick.open(CODE).await;
 
-    // Code Tools reports under the scope of the call that started the command.
+    // Agent Foundational Toolkit reports under the scope of the call that started the command.
     let finished = "The background command finished.";
     let report = json!({
         "send_id": "aft:bash:fixture", "prompt": finished, "notice": true,

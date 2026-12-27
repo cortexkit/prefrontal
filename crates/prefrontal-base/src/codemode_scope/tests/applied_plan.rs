@@ -758,7 +758,7 @@ async fn runner_head_program_catalog_uses_the_applied_magic_context_preset() {
     }
 }
 
-/// The Assistant persona chooses nothing of Code Tools, so its chat has their default
+/// The Assistant persona chooses nothing of Agent Foundational Toolkit, so its chat has their default
 /// tools and the selection doesn't name the module. Programs had none of them.
 #[tokio::test]
 async fn a_program_gets_the_default_tools_of_a_module_that_nothing_was_chosen_of() {

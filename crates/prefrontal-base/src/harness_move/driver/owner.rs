@@ -15,7 +15,7 @@ fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String 
         "broca" => "Model Runner",
         "thalamus-harness" => "Third-Party Harnesses",
         "magic-context" => "Magic Context",
-        AFT_MODULE => "Code Tools",
+        AFT_MODULE => "Agent Foundational Toolkit",
         "prefrontal" => "Agent Coordination",
         module => module,
     };

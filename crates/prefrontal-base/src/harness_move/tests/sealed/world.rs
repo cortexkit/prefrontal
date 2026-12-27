@@ -141,7 +141,7 @@ pub struct State {
     pub compaction_comes_with: Option<&'static str>,
     /// How the source fails to drop a package.
     pub release_failure: Option<CallFailure>,
-    /// How Code Tools fails to copy the undo history, every time.
+    /// How Agent Foundational Toolkit fails to copy the undo history, every time.
     pub undo_failure: Option<CallFailure>,
     /// How the start of the new chat fails before it succeeds.
     pub start_failures: VecDeque<CallFailure>,
