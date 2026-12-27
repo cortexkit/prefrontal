@@ -268,8 +268,17 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
                     }
                 }
             }
+            let answer = match ask.get("waitsOnYou") {
+                Some(waits) => format!(
+                    " · {} asked you: answer it with ask(action=\"answer\")",
+                    waits["from"]
+                        .as_str()
+                        .unwrap_or("a Fonso that reports to you")
+                ),
+                None => String::new(),
+            };
             format!(
-                "  {request_id} · {question}{options} · asked {asked_age}{kept} · on silence: {mode}"
+                "  {request_id} · {question}{options} · asked {asked_age}{kept}{answer} · on silence: {mode}"
             )
         } else {
             format!(

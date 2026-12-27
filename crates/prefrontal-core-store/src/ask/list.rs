@@ -161,6 +161,17 @@ fn selection_with_boundary(scope: AskListScope<'_>, state: &str, boundary: &str)
                         ),
                     ));
                 }
+                // A question of a Fonso that reports to this head waits for the head's
+                // answer. Few are open at once, so this branch may sort; answered ones
+                // belong to their filer's list only.
+                if state == "open" {
+                    sql.push_str(" UNION ALL ");
+                    sql.push_str(&branch(
+                        "ask_open_supervisor_idx",
+                        "supervisor_agent_id = ?2 AND recipient_kind = 'supervisor'
+                         AND asker_session_id != ?1",
+                    ));
+                }
             }
             sql
         }
@@ -756,9 +767,28 @@ mod tests {
                                 "{plan:?}"
                             );
                             assert!(
-                                !plan.iter().any(|s| s.starts_with("SCAN ask_requests")
-                                    || (s.contains("TEMP B-TREE") && s.contains("ORDER BY"))),
+                                !plan.iter().any(|s| s.starts_with("SCAN ask_requests")),
                                 "{plan:?}"
+                            );
+                            let sorted = plan
+                                .iter()
+                                .filter(|s| s.contains("TEMP B-TREE") && s.contains("ORDER BY"))
+                                .count();
+                            let routed = plan
+                                .iter()
+                                .filter(|s| {
+                                    s.contains("ask_open_supervisor_idx (supervisor_agent_id=?")
+                                })
+                                .count();
+                            assert_eq!(
+                                (sorted, routed),
+                                if state == "open" && matches!(scope, AskListScope::HeadUser { .. })
+                                {
+                                    (1, 1)
+                                } else {
+                                    (0, 0)
+                                },
+                                "only the few open questions routed to a head are sorted: {plan:?}"
                             );
                             if matches!(scope, AskListScope::HeadUser { .. }) {
                                 assert_eq!(

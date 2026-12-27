@@ -518,6 +518,26 @@ async fn hire_ask_and_its_file_are_read_by_the_head_it_was_routed_to() {
         async move { execute(&state, &route, "ask", &args, 2_000).await }
     };
     let file = json!({"attachment": plan});
+    let list = |agent: &str, state: &str| {
+        let args = json!({"action":"list","state":state});
+        let (state, route) = (rig.state.clone(), rig.route(agent));
+        async move {
+            execute(&state, &route, "ask", &args, 2_000)
+                .await
+                .unwrap()
+                .text
+        }
+    };
+    let waiting = list(SUPERVISOR, "open").await;
+    assert!(
+        waiting.contains("Should I continue?") && waiting.contains(" asked you: answer it with"),
+        "{waiting}"
+    );
+    let own = list(HIRE, "open").await;
+    assert!(
+        own.contains("Should I continue?") && !own.contains("asked you"),
+        "{own}"
+    );
 
     let whole = read(SUPERVISOR, json!({})).await.unwrap();
     assert!(whole.text.contains("Should I continue?"), "{whole:?}");
@@ -538,6 +558,7 @@ async fn hire_ask_and_its_file_are_read_by_the_head_it_was_routed_to() {
         .await
         .unwrap();
     read(SUPERVISOR, file.clone()).await.unwrap();
+    assert_eq!(list(SUPERVISOR, "open").await, "No open questions.");
 
     // Without the tie between the two, neither the question nor the file opens.
     let apart = Rig::new(false);

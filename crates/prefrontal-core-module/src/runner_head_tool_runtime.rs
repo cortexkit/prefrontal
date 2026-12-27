@@ -767,8 +767,17 @@ async fn list_asks(
         Some(agent) => AskListScope::HeadUser { session, agent },
         None => AskListScope::User { session },
     };
-    let page = dispatch::list_head_asks(&state.store, scope, list_state, after.as_ref())
+    let mut page = dispatch::list_head_asks(&state.store, scope, list_state, after.as_ref())
         .map_err(|error| ErrorBody::new(error.code, error.message))?;
+    if let Some(owner) = owner.as_deref() {
+        for ask in page.rows.iter_mut().map(|row| &mut row.summary) {
+            if ask["recipientAgentID"] == owner {
+                let filer = ask["askerAgentID"].as_str().unwrap_or_default();
+                let name = state.store.ask_supervisor_name(filer).ok().flatten();
+                ask["waitsOnYou"] = json!({"from": name});
+            }
+        }
+    }
     let total = state
         .store
         .count_ask_list(scope, list_state)
