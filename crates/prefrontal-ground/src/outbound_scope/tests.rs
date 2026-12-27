@@ -369,6 +369,16 @@ impl<'ast> Visit<'ast> for Census {
                 }
                 self.head_checked_opens.insert(self.function.clone());
             }
+            // Both callers of the manager's operations pass the caller's own stamp on.
+            if canonical.ends_with("management_request::manager::serve") {
+                let expected = if self.path == "crates/prefrontal-core-module/src/authority.rs" {
+                    quote!(route.and_then(|route| route.scope.as_ref()))
+                } else {
+                    quote!(route.scope.as_ref())
+                };
+                self.check_original_stamp_args("manager::serve", node.args.iter(), 1, expected);
+                self.stamped_entries += 1;
+            }
             if canonical == "crate::outbound_scope::check_stamp" {
                 self.stamp_guards
                     .insert(format!("{}::{}", self.path, self.function));
@@ -431,11 +441,8 @@ impl<'ast> Visit<'ast> for Census {
             if name == "web_search_call" {
                 self.refuse("transport relay dropped its scope");
             }
-            if name == "dispatch" && !matches!(node.args.first(), Some(syn::Expr::Lit(_))) {
-                self.refuse("transport dispatch must use dispatch_with_scope");
-            }
             let index = match name.as_str() {
-                "web_search_call_scoped" | "dispatch_with_scope" => Some(0),
+                "web_search_call_scoped" => Some(0),
                 _ => None,
             };
             // A sidekick program call carries the caller's stamp as the
@@ -463,10 +470,6 @@ impl<'ast> Visit<'ast> for Census {
                     quote!(route_context
                         .as_ref()
                         .and_then(|route| route.scope.as_ref()))
-                } else if self.path == "crates/prefrontal-core-module/src/authority.rs" {
-                    // main.rs hands manager ops to the authority gate, which
-                    // passes the caller's route on as an Option<&RouteContext>.
-                    quote!(route.and_then(|route| route.scope.as_ref()))
                 } else {
                     quote!(route.scope.as_ref())
                 };
@@ -691,7 +694,7 @@ fn outbound_scoped_route_census_requires_the_guard_and_original_stamp() {
         );
     }
     assert_eq!(
-        census.stamped_entries, 3,
+        census.stamped_entries, 4,
         "review every new transport relay entry for scope preservation"
     );
     assert_eq!(
