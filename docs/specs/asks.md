@@ -26,8 +26,8 @@ Claimant: the delivery consumer recorded in `consumed_by`, which is coupled to t
 - Head actions identify existing asks with `id`, for example `ask(action="dismiss", id="ask_...")`. Create, append, and update materialize attachments into artifact ids before the ask write. Omitted update attachments keep the stored set; a supplied list replaces it. (`crates/prefrontal-core-module/src/runner_head_tool_runtime.rs`)
 
 ### Wire operations
-- The [ask operation table](../../crates/prefrontal-core-module/src/dispatch/ask/operations.rs) lists the supported queries and mutations. Use `ask.get` to read a question and `ask.attachment_content` for an attachment.
-- The manifest obtains ask operations from `dispatch::manifest_operations`, deduplicates names, and exposes them on the module-managed management surface. (`crates/prefrontal-core-module/src/dispatch.rs`, `crates/prefrontal-core-module/src/main.rs`)
+- The [ask operation table](../../crates/prefrontal-core-module/src/operations/ask.rs) lists the supported queries and mutations. Use `ask.get` to read a question and `ask.attachment_content` for an attachment.
+- The manifest takes them from that table and exposes them on the module-managed management surface. (`crates/prefrontal-core-module/src/operations.rs`)
 - APNs observes ask transitions; delivery, retraction, no-route wait, thread update, and resolved outcomes are stored separately. (`crates/prefrontal-core-store/migrations/000_baseline.sql`, `ask_push_delivery`)
 
 ## State

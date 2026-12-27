@@ -1344,6 +1344,7 @@ mod launch_base_tests {
     #[test]
     fn slow_base_comparison_finishes_in_background_for_next_listing() {
         const CHILD: &str = "LIST_BASE_BUDGET_CHILD";
+        const FOLDER: &str = "LIST_BASE_BUDGET_FOLDER";
         if std::env::var_os(CHILD).is_none() {
             let scratch = ScratchDir::new("list-base-budget-log");
             let script = b"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TMPDIR/git.log\"\nread -r slow_range < \"$TMPDIR/slow-range\"\ncase \"$*\" in\n  *\"rev-list --count $slow_range\"*)\n    /bin/sleep 2\n    test ! -f \"$TMPDIR/fail-second\" || exit 128\n    ;;\nesac\nexec /usr/bin/git \"$@\"\n";
@@ -1364,7 +1365,8 @@ mod launch_base_tests {
                 "--nocapture",
             ])
             .env("PATH", &path)
-            .env("TMPDIR", tmp)
+            .env("TMPDIR", &tmp)
+            .env(FOLDER, &tmp)
             .env(CHILD, mode)
             .output()
             .unwrap();
@@ -1378,7 +1380,7 @@ mod launch_base_tests {
             return;
         }
 
-        let tmp = std::path::PathBuf::from(std::env::var_os("TMPDIR").unwrap());
+        let tmp = std::path::PathBuf::from(std::env::var_os(FOLDER).unwrap());
         let repo = tmp.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         let git = |args: &[&str]| git_with("/usr/bin/git", &repo, args);
