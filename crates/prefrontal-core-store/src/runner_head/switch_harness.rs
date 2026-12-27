@@ -952,6 +952,32 @@ fn destination_is_live(
     )
 }
 
+/// Close a change of program that a restore stopped, once its Fonso turns out to live on
+/// another computer. The driver undoes such a change only for a Fonso that lives here, and an
+/// open one refuses the move that brings the Fonso here later.
+pub(crate) fn close_restored_switch(
+    tx: &rusqlite::Transaction<'_>,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let closed: Option<String> = tx
+        .query_row(
+            "UPDATE runner_head_harness_switch INDEXED BY runner_head_harness_switch_open
+             SET phase='aborted',state='aborted',scope_staged=0,done_notice_sent=1,
+                 ended_at_ms=CASE WHEN origin='app' THEN ?2 END
+             WHERE agent_id=?1 AND phase='open' AND json_extract(abort_detail_json,'$.reason')=?3
+             RETURNING switch_id",
+            params![agent, now, crate::restored::REASON],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(id) = closed {
+        clear_hold(tx, agent, now)?;
+        resolve_stuck_notices(tx, &id, "The Fonso lives on another computer.", now)?;
+    }
+    Ok(())
+}
+
 fn clear_hold(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusqlite::Result<()> {
     AlfonsoCoreStore::inbox_dnd_clear_for_tx(
         tx,

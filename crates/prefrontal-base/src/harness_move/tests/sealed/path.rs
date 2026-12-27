@@ -283,7 +283,7 @@ async fn restored_cancel_after_the_point_of_no_return_uses_the_way_back() {
         assert!(rig.app().point_of_no_return_at_ms.is_some());
         rig.store.with_board_write_for_test(|conn| {
             let marker = json!({"run":"restore-test","old_name":"old","old_machine_id":"old",
-                "copied_at_ms":1,"restored_at_ms":2,"this_computer":false,
+                "copied_at_ms":1,"restored_at_ms":2,"this_computer":false,"fonsos":[HEAD],
                 "done":["machine","residence"]});
             conn.execute("INSERT INTO module_config VALUES ('restored',?1,2)", [marker.to_string()])?;
             conn.execute("UPDATE runner_head_harness_switch SET abort_code='cancelled',abort_step=step,

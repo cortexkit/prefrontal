@@ -538,6 +538,7 @@ impl AlfonsoCoreStore {
             let reason = if head.holder_box.is_some() { "head_moved" } else { "agent_archived" };
             crate::head_reader::forget_head(&tx, &head.agent_id, reason, now)?;
             crate::restored::forget_head_folder(&tx, &head.agent_id)?;
+            crate::runner_head::switch_harness::close_restored_switch(&tx, &head.agent_id, now)?;
             crate::session_scope::refresh_agent_scope_tx(&tx, &head.agent_id, now)?;
             tx.commit_at(now)?;
             Ok(true)

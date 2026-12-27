@@ -332,7 +332,20 @@ async fn a_move_replaces_the_restored_leftover_without_inheriting_its_holds() {
                 INSERT INTO inbox_dnd_layer VALUES('move_hold','head',NULL,24,24);");
         }
         inbox(&a, "ordinary", "carried-after-backup", json!({}));
+        // The backup was made while the Fonso changed its program.
+        let source = b.store.runner_head_binding(AGENT).unwrap().unwrap();
+        b.conn()
+            .execute(
+                "INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,source_epoch,
+                    target_harness,target_model_json,origin,phase,state,step,step_states_json,started_at_ms)
+                 VALUES('cut-off','head',?1,1,'claude-code','{}','app','open','running','hold','{}',9)",
+                [serde_json::to_string(&source).unwrap()],
+            )
+            .unwrap();
         let b = restore_fixture(b);
+        let open_switches =
+            "SELECT count(*) FROM runner_head_harness_switch WHERE agent_id='head' AND phase='open'";
+        assert_eq!(count(&b, open_switches), 1);
         let notices = format!(
             "SELECT count(*) FROM inbox_item WHERE target_id='head' AND family='{INBOX_FAMILY}'"
         );
@@ -355,6 +368,7 @@ async fn a_move_replaces_the_restored_leftover_without_inheriting_its_holds() {
             .finish_remote_head_retirement(&retirement, Some(RemoteHeadEnd::NotFound), 22)
             .unwrap());
         assert!(!b.store.restored_head_waits_for_folder(AGENT).unwrap());
+        assert_eq!(count(&b, open_switches), 0, "it would refuse the arrival");
         assert!(b
             .store
             .restored_chat_agents()
