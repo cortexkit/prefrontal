@@ -677,6 +677,12 @@ pub(super) fn authorize_inline_attachment(
         return Ok(());
     }
     let caller = artifact_caller(route, store)?;
+    if store
+        .ask_routed_to_head(id, Some(&caller.agent_id))
+        .map_err(|error| store_err(error.to_string()))?
+    {
+        return Ok(());
+    }
     let request = store
         .get(id)
         .map_err(|error| store_err(error.to_string()))?
@@ -718,8 +724,9 @@ pub(super) fn authorized_attachment_artifact(
     attachment_artifact_for_read(id, artifact_id, operator_authenticated, false, route, store)
 }
 
-/// An authenticated operator may read an associated file on an ask visible to them.
-/// Agents still pass the artifact caller and ownership gates.
+/// An authenticated operator may read an associated file on an ask visible to them,
+/// and a head one on an ask that it decides for a Fonso that reports to it.
+/// Other agents still pass the artifact caller and ownership gates.
 pub(super) fn attachment_artifact_for_read(
     id: &str,
     artifact_id: &str,
@@ -737,7 +744,18 @@ pub(super) fn attachment_artifact_for_read(
             "artifact {artifact_id} failed the ask-association check for {id}"
         )));
     }
-    let caller = if ask_to_operator(id, operator_authenticated, with_recipient, store)? {
+    let agent = if ask_to_operator(id, operator_authenticated, with_recipient, store)? {
+        None
+    } else {
+        let caller = artifact_caller(route, store)?;
+        let decides = store
+            .ask_routed_to_head(id, Some(&caller.agent_id))
+            .map_err(|error| store_err(error.to_string()))?;
+        (!decides).then_some(caller)
+    };
+    let caller = if let Some(agent) = agent {
+        agent
+    } else {
         // The association grants read authority only; it never permits writes.
         let owner = store
             .artifact(artifact_id)
@@ -747,8 +765,6 @@ pub(super) fn attachment_artifact_for_read(
             agent_id: owner.owner_agent_id,
             project_id: owner.project_id,
         }
-    } else {
-        artifact_caller(route, store)?
     };
     let record = artifacts_v2::authorized_artifact(store.as_ref(), artifact_id, &caller).map_err(
         |error| OpError {
@@ -2218,18 +2234,26 @@ pub(crate) fn get(
                 && ask.recipient_kind == AskRecipientKind::ParentSession
                 && ask.parent_session_id.as_deref() == Some(session.as_str()))
         {
-            session.as_str()
+            Some(session.as_str())
         } else if store
             .head_owns_user_ask(&id, caller_head_agent)
             .map_err(|error| store_err(error.to_string()))?
         {
-            &ask.asker_session_id
+            Some(ask.asker_session_id.as_str())
+        } else if store
+            .ask_routed_to_head(&id, caller_head_agent)
+            .map_err(|error| store_err(error.to_string()))?
+        {
+            // The head that decides reads it. Its asker hasn't seen anything yet.
+            None
         } else {
             return Ok(json!({"ok": false, "code": "not_found", "error": ASK_NOT_VISIBLE}));
         };
-        store
-            .record_ask_owner_seen(&id, seen_as, now_ms())
-            .map_err(|error| store_err(error.to_string()))?;
+        if let Some(seen_as) = seen_as {
+            store
+                .record_ask_owner_seen(&id, seen_as, now_ms())
+                .map_err(|error| store_err(error.to_string()))?;
+        }
     }
     match request {
         Some(request) => {

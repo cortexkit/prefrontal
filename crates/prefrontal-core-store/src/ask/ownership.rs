@@ -16,6 +16,17 @@ impl AlfonsoCoreStore {
             .map_err(err)
     }
 
+    /// Whether this head decides, or decided, the ask of a Fonso that reports to it. It
+    /// may read such an ask with its files, also after it passed it on to the user.
+    pub fn ask_routed_to_head(
+        &self,
+        id: &str,
+        caller_head_agent: Option<&str>,
+    ) -> Result<bool, AskStoreError> {
+        self.with_read(|conn| ask_routed_to_head_in(conn, id, caller_head_agent))
+            .map_err(err)
+    }
+
     /// The head whose own user ask this is, by the rule of `head_owns_user_ask`.
     /// `None` for a worker's ask, and when the records don't name one agent.
     pub fn head_of_user_ask(&self, id: &str) -> Result<Option<String>, AskStoreError> {
@@ -66,10 +77,25 @@ pub(crate) fn head_owns_user_ask_in(
     }
 }
 
+fn ask_routed_to_head_in(
+    conn: &Connection,
+    id: &str,
+    caller_head_agent: Option<&str>,
+) -> rusqlite::Result<bool> {
+    let Some(agent) = caller_head_agent.filter(|agent| !agent.is_empty()) else {
+        return Ok(false);
+    };
+    conn.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM ask_requests WHERE request_id=?1 AND supervisor_agent_id=?2)",
+    )?
+    .query_row([id, agent], |row| row.get(0))
+}
+
 /// Whether a head reading its board could open this ask with its ask tool,
 /// applying the same rule as the ask tool's `get`: the head's own session filed
-/// it, it is a parent-session ask addressed to that session, or the head agent
-/// owns it as a user ask. `None` when the ask row no longer exists.
+/// it, it is a parent-session ask addressed to that session, the head agent
+/// owns it as a user ask, or a Fonso that reports to the head asked it.
+/// `None` when the ask row no longer exists.
 pub(crate) fn ask_visible_to_head(
     conn: &Connection,
     id: &str,
@@ -90,7 +116,10 @@ pub(crate) fn ask_visible_to_head(
     {
         return Ok(Some(true));
     }
-    head_owns_user_ask_in(conn, id, Some(agent)).map(Some)
+    Ok(Some(
+        head_owns_user_ask_in(conn, id, Some(agent))?
+            || ask_routed_to_head_in(conn, id, Some(agent))?,
+    ))
 }
 
 /// An ask that waits for a policy decision belongs to that policy, not to a head.

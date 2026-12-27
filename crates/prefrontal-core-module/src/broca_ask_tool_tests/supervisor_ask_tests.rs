@@ -21,6 +21,7 @@ const DESTINATION: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 struct Rig {
     state: Arc<CoreState>,
+    sqlite_path: PathBuf,
     epoch: i64,
     supervisor: IdentityAgent,
 }
@@ -41,7 +42,7 @@ impl Rig {
             store.adopt_daemon_machine_id(box_id, 1).unwrap();
         }
         let machine = store.ensure_local_machine_binding().unwrap();
-        let db = rusqlite::Connection::open(sqlite_path).unwrap();
+        let db = rusqlite::Connection::open(&sqlite_path).unwrap();
         let mut agents = Vec::new();
         for (id, tag, role, session, supervisor) in [
             (SUPERVISOR, names[0], "assistant", "ses_supervisor", None),
@@ -80,6 +81,7 @@ impl Rig {
         store.reconcile_session_scopes(1_000, 60_000).unwrap();
         Self {
             state,
+            sqlite_path,
             epoch,
             supervisor,
         }
@@ -473,6 +475,64 @@ async fn hire_ask_supervisor_actions_admit_only_the_routed_recipient() {
     .unwrap_err();
     assert_eq!(reply.code, "invalid_escalation_note");
     assert_eq!(rig.pending(), json!([]));
+}
+
+/// The head that decides must see what it decides about, also after it passed the
+/// question on. Its asker hasn't seen anything by that.
+#[tokio::test]
+async fn hire_ask_and_its_file_are_read_by_the_head_it_was_routed_to() {
+    let rig = Rig::new(true);
+    let mut extra = question();
+    extra["attachments"] = json!([{
+        "title": "Plan", "mime": "text/markdown", "contentB64": "IyBUaGUgcGxhbg==",
+    }]);
+    rig.file(ASK, extra).await;
+    let read = |agent: &str, extra: Value| {
+        let mut args = json!({"action":"read","id":ASK});
+        args.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let (state, route) = (rig.state.clone(), rig.route(agent));
+        async move { execute(&state, &route, "ask", &args, 2_000).await }
+    };
+    let file = rig.state.store.ask_artifact_pointers(ASK).unwrap();
+    let file = json!({"attachment": file[0].artifact_id});
+
+    let whole = read(SUPERVISOR, json!({})).await.unwrap();
+    assert!(whole.to_string().contains("Should I continue?"), "{whole}");
+    let opened = read(SUPERVISOR, file.clone()).await.unwrap();
+    assert!(opened.to_string().contains("# The plan"), "{opened}");
+    let seen: Option<i64> = rusqlite::Connection::open(&rig.sqlite_path)
+        .unwrap()
+        .query_row(
+            "SELECT owner_seen_at_ms FROM ask_requests WHERE request_id=?1",
+            [ASK],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(seen, None);
+
+    let escalate = json!({"action":"escalate","id":ASK,"note":"Needs approval"});
+    execute(&rig.state, &rig.route(SUPERVISOR), "ask", &escalate, 2_000)
+        .await
+        .unwrap();
+    read(SUPERVISOR, file.clone()).await.unwrap();
+
+    // Without the tie between the two, neither the question nor the file opens.
+    let apart = Rig::new(false);
+    apart.file(ASK, question()).await;
+    let refused = execute(
+        &apart.state,
+        &apart.route(SUPERVISOR),
+        "ask",
+        &json!({"action":"read","id":ASK}),
+        2_000,
+    )
+    .await;
+    assert!(
+        !format!("{refused:?}").contains("Should I continue?"),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]
