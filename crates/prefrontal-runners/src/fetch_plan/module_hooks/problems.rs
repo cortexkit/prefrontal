@@ -160,8 +160,9 @@ pub fn problem(
             p::module_chats_go_on(),
         )
     };
-    let words = Text::joined("sentences", vec![why_words, then_words]);
-    let words = words.check().is_ok().then_some(words);
+    let words = why_words
+        .map(|why| Text::joined("sentences", vec![why, then_words]))
+        .filter(|words| words.check().is_ok());
     Problem {
         reason,
         text: format!("{why} {then}"),
@@ -183,27 +184,48 @@ fn last(module: &str) -> Option<(UnservedReason, Vec<String>)> {
     ))
 }
 
+const MODEL_RUNNER: &str = "Model Runner";
+const THIRD_PARTY_HARNESSES: &str = "Third-Party Harnesses";
+
 /// The name a person knows a runner by, or its module id.
 fn runner_name(module_id: &str) -> String {
     match module_id {
-        "broca" => "Model Runner",
-        "thalamus-harness" => "Third-Party Harnesses",
+        "broca" => MODEL_RUNNER,
+        "thalamus-harness" => THIRD_PARTY_HARNESSES,
         other => other,
     }
     .to_owned()
 }
 
-fn sentence(reason: UnservedReason, module: &str, runners: &[String]) -> (String, Text) {
-    let on = Names::new(runners, runners.len());
-    let runners = p::forms::names(&on);
+/// What the person reads, and the same as a phrase. No phrase when a program that only
+/// we can name takes part.
+fn sentence(reason: UnservedReason, module: &str, runners: &[String]) -> (String, Option<Text>) {
     let thing = Thing::new(module, module);
     let module = thing.name();
+    let known = match runners {
+        [one] if one == MODEL_RUNNER => Some("broca"),
+        [one] if one == THIRD_PARTY_HARNESSES => Some("thalamus"),
+        [one, two] if one == MODEL_RUNNER && two == THIRD_PARTY_HARNESSES => Some("both"),
+        _ => None,
+    };
+    let names = p::forms::names(&Names::new(runners, runners.len()));
+    let (newer, them) = match runners {
+        [_] => ("a newer version", names.as_str()),
+        _ => ("newer versions", "both"),
+    };
+    let by_programs = |phrase: fn(&Thing, &str) -> Text| known.map(|known| phrase(&thing, known));
     match reason {
-        UnservedReason::AnswerUnusable => (format!("The module {module} runs, but its description of what it does in chats is faulty. Another version of the module can change that."), p::module_answer_faulty(&thing)),
-        UnservedReason::DeclarationRefused => (format!("The module {module} runs, but refused to say what it does in chats."), p::module_refused_to_say(&thing)),
-        UnservedReason::RunnerLacksGroup => (format!("The module {module} needs something that {runners} can’t do. A newer version of {runners} or of the module can change that."), p::module_needs_newer(&thing, &on)),
-        UnservedReason::HookNotRun => (format!("What the module {module} does in chats needs a newer version of {runners}."), p::module_program_too_old(&thing, &on)),
-        UnservedReason::RunnerHasNoHooks => (format!("{runners} can’t work with modules like {module}. An update of {runners} can change that."), p::module_not_supported(&thing, &on)),
-        _ => (format!("The module {module} runs, but didn’t answer when a chat last asked what it does."), p::module_not_answering(&thing)),
+        UnservedReason::AnswerUnusable => (format!("The module {module} runs, but its description of what it does in chats is faulty. Another version of the module can change that."), Some(p::module_answer_faulty(&thing))),
+        UnservedReason::DeclarationRefused => (format!("The module {module} runs, but refused to say what it does in chats."), Some(p::module_refused_to_say(&thing))),
+        UnservedReason::RunnerLacksGroup => (
+            format!(
+                "The module {module} needs something that {names} can’t do. {} of {them} or of the module can change that.",
+                if runners.len() == 1 { "A newer version" } else { "Newer versions" },
+            ),
+            by_programs(p::module_needs_newer),
+        ),
+        UnservedReason::HookNotRun => (format!("What the module {module} does in chats needs {newer} of {names}."), by_programs(p::module_program_too_old)),
+        UnservedReason::RunnerHasNoHooks => (format!("{names} can’t work with modules like {module}. An update of {them} can change that."), by_programs(p::module_not_supported)),
+        _ => (format!("The module {module} runs, but didn’t answer when a chat last asked what it does."), Some(p::module_not_answering(&thing))),
     }
 }

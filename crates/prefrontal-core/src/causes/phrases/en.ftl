@@ -297,10 +297,10 @@ hook_only_count = Only for { $count } tools.
 hook_only_tools = Only for { $tools }.
 
 # After the person took the permission back, below the row on the Permissions page.
-hook_removed_both = From now on, your Fonsos’ tool calls run without its check, and they see your messages and results without it.
+hook_removed_both = From now on, your Fonsos’ tool calls run without its check, and they see your messages and tool results without its changes.
 
 # The same when the module only changed what the Fonsos see.
-hook_removed_changes = From now on, your Fonsos see your messages and results without it.
+hook_removed_changes = From now on, your Fonsos see your messages and tool results without its changes.
 
 # The same when the module only checked tool calls.
 hook_removed_checks = From now on, your Fonsos’ tool calls run without its check.
@@ -484,22 +484,34 @@ module_chats_go_on = Your chats go on without this module.
 module_chats_wait = New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are.
 
 # A row on the Permissions page: the person said no to the module.
-module_denied = { $module } may not work in your chats.
+module_denied = { $module } isn’t allowed to work in your chats.
 
 # The same when an earlier yes still stands and the person said no to more.
-module_denied_more = { $module } may not do more in your chats than you allowed before.
+module_denied_more = { $module } isn’t allowed to do more in your chats than you allowed before.
 
-# Why an allowed module isn't used. `programs` run the chats, for example Model Runner.
-module_needs_newer = The module { $module } needs something that { $programs } can’t do. A newer version of { $programs } or of the module can change that.
+# Why an allowed module isn't used. `programs` are the ones that run the chats.
+module_needs_newer = { $programs ->
+        [broca] The module { $module } needs something that { -model-runner } can’t do. A newer version of { -model-runner } or of the module can change that.
+        [thalamus] The module { $module } needs something that { -third-party-harnesses } can’t do. A newer version of { -third-party-harnesses } or of the module can change that.
+       *[both] The module { $module } needs something that { -model-runner } and { -third-party-harnesses } can’t do. Newer versions of both or of the module can change that.
+    }
 
 # Why an allowed module isn't used.
 module_not_answering = The module { $module } runs, but didn’t answer when a chat last asked what it does.
 
-# Why an allowed module isn't used. `programs` run the chats, for example Model Runner.
-module_not_supported = { $programs } can’t work with modules like { $module }. An update of { $programs } can change that.
+# Why an allowed module isn't used. `programs` are the ones that run the chats.
+module_not_supported = { $programs ->
+        [broca] { -model-runner } can’t work with modules like { $module }. An update of { -model-runner } can change that.
+        [thalamus] { -third-party-harnesses } can’t work with modules like { $module }. An update of { -third-party-harnesses } can change that.
+       *[both] { -model-runner } and { -third-party-harnesses } can’t work with modules like { $module }. An update of both can change that.
+    }
 
-# Why an allowed module isn't used. `programs` run the chats, for example Model Runner.
-module_program_too_old = What the module { $module } does in chats needs a newer version of { $programs }.
+# Why an allowed module isn't used. `programs` are the ones that run the chats.
+module_program_too_old = { $programs ->
+        [broca] What the module { $module } does in chats needs a newer version of { -model-runner }.
+        [thalamus] What the module { $module } does in chats needs a newer version of { -third-party-harnesses }.
+       *[both] What the module { $module } does in chats needs newer versions of { -model-runner } and { -third-party-harnesses }.
+    }
 
 # Why an allowed module isn't used.
 module_refused_to_say = The module { $module } runs, but refused to say what it does in chats.

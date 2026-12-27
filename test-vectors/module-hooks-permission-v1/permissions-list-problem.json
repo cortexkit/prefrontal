@@ -16,7 +16,7 @@
             "reason": "answer_unusable",
             "text": "The module key-guard runs, but its description of what it does in chats is faulty. Another version of the module can change that. New chats wait until that changes, or until you turn the module off or revoke its permission on the Permissions page. Chats that already run go on as they are."
           },
-          "removal_note": "From now on, your Fonsos see your messages and results without it.",
+          "removal_note": "From now on, your Fonsos see your messages and tool results without its changes.",
           "scope": "module_hooks",
           "scope_label": "Can read your messages and change them before the model sees them. Can read what tools return and change it before the model or a program sees it.",
           "source": "person",
@@ -70,7 +70,7 @@
           "id": "module-hooks:deny:word-counter",
           "module": "prefrontal",
           "scope": "module_hooks",
-          "scope_label": "word-counter may not work in your chats.",
+          "scope_label": "word-counter isn’t allowed to work in your chats.",
           "source": "person",
           "subject_label": "Your chats",
           "words": {

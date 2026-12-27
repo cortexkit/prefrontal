@@ -3096,7 +3096,7 @@
     {
       "code": "module_needs_newer",
       "as": "sentence",
-      "about": "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+      "about": "Why an allowed module isn't used. `programs` are the ones that run the chats.",
       "values": [
         {
           "name": "module",
@@ -3105,7 +3105,12 @@
         },
         {
           "name": "programs",
-          "type": "names"
+          "type": "choice",
+          "options": [
+            "broca",
+            "thalamus",
+            "both"
+          ]
         }
       ]
     },
@@ -3124,7 +3129,7 @@
     {
       "code": "module_not_supported",
       "as": "sentence",
-      "about": "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+      "about": "Why an allowed module isn't used. `programs` are the ones that run the chats.",
       "values": [
         {
           "name": "module",
@@ -3133,14 +3138,19 @@
         },
         {
           "name": "programs",
-          "type": "names"
+          "type": "choice",
+          "options": [
+            "broca",
+            "thalamus",
+            "both"
+          ]
         }
       ]
     },
     {
       "code": "module_program_too_old",
       "as": "sentence",
-      "about": "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+      "about": "Why an allowed module isn't used. `programs` are the ones that run the chats.",
       "values": [
         {
           "name": "module",
@@ -3149,7 +3159,12 @@
         },
         {
           "name": "programs",
-          "type": "names"
+          "type": "choice",
+          "options": [
+            "broca",
+            "thalamus",
+            "both"
+          ]
         }
       ]
     },

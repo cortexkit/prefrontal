@@ -622,11 +622,11 @@ phrases! {
             Spec::thing("module", "module") => Some(module.value())
         ];
 
-    module_needs_newer(module: &Thing, programs: &Names) => "sentence",
-        "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+    module_needs_newer(module: &Thing, programs: &str) => "sentence",
+        "Why an allowed module isn't used. `programs` are the ones that run the chats.",
         [
             Spec::thing("module", "module") => Some(module.value()),
-            Spec::new("programs", ValueType::Names) => Some(programs.value())
+            Spec::choice("programs", &["broca", "thalamus", "both"]) => Some(Value::choice(programs))
         ];
 
     module_not_answering(module: &Thing) => "sentence",
@@ -635,18 +635,18 @@ phrases! {
             Spec::thing("module", "module") => Some(module.value())
         ];
 
-    module_not_supported(module: &Thing, programs: &Names) => "sentence",
-        "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+    module_not_supported(module: &Thing, programs: &str) => "sentence",
+        "Why an allowed module isn't used. `programs` are the ones that run the chats.",
         [
             Spec::thing("module", "module") => Some(module.value()),
-            Spec::new("programs", ValueType::Names) => Some(programs.value())
+            Spec::choice("programs", &["broca", "thalamus", "both"]) => Some(Value::choice(programs))
         ];
 
-    module_program_too_old(module: &Thing, programs: &Names) => "sentence",
-        "Why an allowed module isn't used. `programs` run the chats, for example Model Runner.",
+    module_program_too_old(module: &Thing, programs: &str) => "sentence",
+        "Why an allowed module isn't used. `programs` are the ones that run the chats.",
         [
             Spec::thing("module", "module") => Some(module.value()),
-            Spec::new("programs", ValueType::Names) => Some(programs.value())
+            Spec::choice("programs", &["broca", "thalamus", "both"]) => Some(Value::choice(programs))
         ];
 
     module_refused_to_say(module: &Thing) => "sentence",

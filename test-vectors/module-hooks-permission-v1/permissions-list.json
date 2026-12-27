@@ -12,7 +12,7 @@
           },
           "id": "module-hooks:allow:key-guard",
           "module": "prefrontal",
-          "removal_note": "From now on, your Fonsos see your messages and results without it.",
+          "removal_note": "From now on, your Fonsos see your messages and tool results without its changes.",
           "scope": "module_hooks",
           "scope_label": "Can read your messages and change them before the model sees them. Can read what tools return and change it before the model or a program sees it.",
           "source": "person",
@@ -49,7 +49,7 @@
           "id": "module-hooks:deny:word-counter",
           "module": "prefrontal",
           "scope": "module_hooks",
-          "scope_label": "word-counter may not work in your chats.",
+          "scope_label": "word-counter isn’t allowed to work in your chats.",
           "source": "person",
           "subject_label": "Your chats",
           "words": {

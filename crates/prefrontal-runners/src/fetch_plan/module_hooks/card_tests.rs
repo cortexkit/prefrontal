@@ -174,7 +174,7 @@ fn the_permissions_page_reads_the_same_sentences() {
         ["hook_message_change", "hook_call_stop", "hook_only_tools"]
     );
     let (label, words) = denied_label("key-guard");
-    assert_eq!(label, "key-guard may not work in your chats.");
+    assert_eq!(label, "key-guard isn’t allowed to work in your chats.");
     assert_eq!(json!(words.unwrap())["code"], "module_denied");
 }
 
@@ -207,7 +207,10 @@ fn a_removal_says_what_is_missing_from_then_on() {
     for changes in [json!([message]), json!([result])] {
         assert_eq!(
             note(changes),
-            Some("From now on, your Fonsos see your messages and results without it.".into())
+            Some(
+                "From now on, your Fonsos see your messages and tool results without its changes."
+                    .into()
+            )
         );
     }
     assert_eq!(
@@ -216,7 +219,7 @@ fn a_removal_says_what_is_missing_from_then_on() {
     );
     assert_eq!(
         note(json!([result, check])),
-        Some("From now on, your Fonsos’ tool calls run without its check, and they see your messages and results without it.".into())
+        Some("From now on, your Fonsos’ tool calls run without its check, and they see your messages and tool results without its changes.".into())
     );
     assert_eq!(note(json!(reads)), None);
 }

@@ -563,7 +563,7 @@ async fn a_removed_yes_brings_no_card_until_its_no_is_removed_too() {
             "module": "prefrontal", "subject_label": "Your chats", "scope": "module_hooks",
             "scope_label": "Can read your messages and add text to them.",
             "granted_at_ms": 11_000, "source": "person", "card_ref": "el_1",
-            "removal_note": "From now on, your Fonsos see your messages and results without it.",
+            "removal_note": "From now on, your Fonsos see your messages and tool results without its changes.",
             "words": {
                 "subject_label": {"code": "your_chats"},
                 "scope_label": {"join": "sentences", "of": [{"code": "hook_message_add"}]},
@@ -587,7 +587,7 @@ async fn a_removed_yes_brings_no_card_until_its_no_is_removed_too() {
     assert_eq!(denied[0]["effect"], "deny");
     assert_eq!(
         denied[0]["scope_label"],
-        "key-guard may not work in your chats."
+        "key-guard isn’t allowed to work in your chats."
     );
     assert_ne!(denied[0]["id"], grants[0]["id"]);
     assert!(denied[0].get("removal_note").is_none());

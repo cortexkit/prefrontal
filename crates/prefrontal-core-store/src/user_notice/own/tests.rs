@@ -9,7 +9,7 @@ fn bundle() -> FluentBundle<FluentResource> {
     // The names of CortexKit's parts come from the reader's own list. A list of names chooses
     // by how many it has, which this reader is told beside the names.
     let ftl = format!(
-        "{}\n-agent-coordination = Agent Coordination\n-context-and-memory-manager = Context and Memory Manager\n-cortexkit = CortexKit\n",
+        "{}\n-agent-coordination = Agent Coordination\n-context-and-memory-manager = Context and Memory Manager\n-cortexkit = CortexKit\n-model-runner = Model Runner\n-third-party-harnesses = Third-Party Harnesses\n",
         ftl.replace("{ $fonsos ->", "{ $fonsos-form ->")
     );
     let resource = FluentResource::try_new(ftl).expect("the English resource parses");

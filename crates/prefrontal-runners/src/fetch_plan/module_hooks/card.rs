@@ -171,8 +171,8 @@ pub fn removal_note(hooks: &HookList) -> Option<(String, Option<Text>)> {
         .any(|entry| matches!(entry.hook, Hook::PreUser | Hook::PostTool) && !entry.ops.is_empty());
     let checks = hooks.entries().any(|entry| entry.hook == Hook::PreTool);
     let note = match (checks, changes) {
-        (true, true) => Part::new("From now on, your Fonsos’ tool calls run without its check, and they see your messages and results without it.", p::hook_removed_both()),
-        (false, true) => Part::new("From now on, your Fonsos see your messages and results without it.", p::hook_removed_changes()),
+        (true, true) => Part::new("From now on, your Fonsos’ tool calls run without its check, and they see your messages and tool results without its changes.", p::hook_removed_both()),
+        (false, true) => Part::new("From now on, your Fonsos see your messages and tool results without its changes.", p::hook_removed_changes()),
         (true, false) => Part::new("From now on, your Fonsos’ tool calls run without its check.", p::hook_removed_checks()),
         (false, false) => return None,
     };
@@ -182,7 +182,7 @@ pub fn removal_note(hooks: &HookList) -> Option<(String, Option<Text>)> {
 pub fn denied_label(module: &str) -> (String, Option<Text>) {
     let module = Thing::new(module, module);
     Part::new(
-        format!("{} may not work in your chats.", module.name()),
+        format!("{} isn’t allowed to work in your chats.", module.name()),
         p::module_denied(&module),
     )
     .with_words()
@@ -193,7 +193,7 @@ pub fn denied_more_label(module: &str) -> (String, Option<Text>) {
     let module = Thing::new(module, module);
     Part::new(
         format!(
-            "{} may not do more in your chats than you allowed before.",
+            "{} isn’t allowed to do more in your chats than you allowed before.",
             module.name()
         ),
         p::module_denied_more(&module),
