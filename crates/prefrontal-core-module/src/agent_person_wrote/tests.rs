@@ -103,7 +103,14 @@ async fn agent_person_wrote_wakes_only_sleep_and_leaves_other_claims() {
     let state = handler.state().unwrap();
     let store = &state.store;
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
-    let occ = bind_caller(&mut module, 1300, Some(reserved("occipital")), "", false).await;
+    let occ = bind_caller(
+        &mut module,
+        1300,
+        Some(reserved("occipital")),
+        "agent sleep",
+        false,
+    )
+    .await;
     let label = json!({"principal":"reserved:occipital","surface":"management"});
 
     let now = crate::now_ms() as i64;
@@ -204,7 +211,6 @@ async fn agent_person_wrote_refuses_other_routes_and_bad_params_without_touching
 
     let would_wake = params("ses_pw_guard", now);
     for (channel, principal, session, scoped) in [
-        (1301, Some(reserved("occipital")), "bind-session", false),
         (1302, Some(reserved("occipital")), "", true),
         (1303, Some(reserved("other-module")), "", false),
         (1304, None, "", false),
@@ -225,7 +231,6 @@ async fn agent_person_wrote_refuses_other_routes_and_bad_params_without_touching
     );
     for route in [
         None,
-        Some(route_context(Some(reserved("occipital")), "session", None)),
         Some(route_context(
             Some(reserved("occipital")),
             "",
@@ -252,7 +257,14 @@ async fn agent_person_wrote_refuses_other_routes_and_bad_params_without_touching
     );
     assert_eq!(claims(store, "agent_pw_guard"), [MoveHoldOwner::Person]);
 
-    let occ = bind_caller(&mut module, 1305, Some(reserved("occipital")), "", false).await;
+    let occ = bind_caller(
+        &mut module,
+        1305,
+        Some(reserved("occipital")),
+        "agent sleep",
+        false,
+    )
+    .await;
     for bad in [
         json!({}),
         json!({"runner":"broca","harness":"broca","session":"ses_pw_guard"}),
@@ -277,7 +289,14 @@ async fn agent_person_wrote_store_failure_is_an_error_not_a_negative_reply() {
         .with_board_write_for_test(|c| c.execute_batch("DROP TABLE inbox_move_hold_claim"))
         .unwrap();
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
-    let occ = bind_caller(&mut module, 1306, Some(reserved("occipital")), "", false).await;
+    let occ = bind_caller(
+        &mut module,
+        1306,
+        Some(reserved("occipital")),
+        "agent sleep",
+        false,
+    )
+    .await;
     let answer = exchange(
         &mut module,
         occ,
@@ -337,7 +356,14 @@ async fn agent_person_wrote_samples_match_serving_handler() {
     let state = handler.state().unwrap();
     let store = &state.store;
     let mut module = ModuleHarness::start(|_| handler.clone(), std::iter::empty()).await;
-    let occ = bind_caller(&mut module, 1310, Some(reserved("occipital")), "", false).await;
+    let occ = bind_caller(
+        &mut module,
+        1310,
+        Some(reserved("occipital")),
+        "agent sleep",
+        false,
+    )
+    .await;
     let occ_label = json!({"principal":"reserved:occipital","surface":"management"});
 
     // Fixed past timestamps and indefinite deadlines keep the recorded request

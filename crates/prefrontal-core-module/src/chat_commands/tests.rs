@@ -143,7 +143,15 @@ fn chat_commands_v1_real_handlers_and_recorded_exchanges() {
             scope_owner::set_current_scope_owner(Arc::clone(&owner));
 
             let mut module = ModuleHarness::start(|_| handler.clone(), []).await;
-            let occ = bind(&mut module, 1360, reserved("occipital"), "occipital", "").await;
+            // Chat Views names its route; the name must not matter.
+            let occ = bind(
+                &mut module,
+                1360,
+                reserved("occipital"),
+                "occipital",
+                "commands",
+            )
+            .await;
             let mut samples = Samples::new();
             let label = json!({"principal":"reserved:occipital","surface":"management"});
 

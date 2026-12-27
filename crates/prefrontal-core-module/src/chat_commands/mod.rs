@@ -54,9 +54,8 @@ static DESCRIBE: LazyLock<wire::DescribeReply> = LazyLock::new(|| {
 pub(in super::super) fn admit(route: Option<&RouteContext>) -> Result<(), ErrorBody> {
     let principal = route
         .filter(|route| {
-            route.surface == RouteSurface::Management
-                && route.scope.is_none()
-                && route.session.is_empty()
+            // The route's session is a name that the caller picks, never authority.
+            route.surface == RouteSurface::Management && route.scope.is_none()
         })
         .and_then(|route| route.carrier.as_ref())
         .ok_or_else(caller_not_admitted)?;

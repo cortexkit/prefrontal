@@ -18,8 +18,10 @@ answers:
 ## Rules
 
 - **Who may call it:** only the daemon-attested principal `reserved:occipital` on a
-  management route with no scope and an empty session. Every other caller, scope or
-  route session gets the `occipital_required` error before anything is read or written.
+  management route with no scope. The harness and session that the caller names for
+  its route don't matter (up to 0.1.3 a session other than an empty one was refused).
+  Every other caller or scope gets the `occipital_required` error before anything is
+  read or written.
 - **Which Fonso:** the live Fonso (`head`, `hiree` or `workspace_head`) whose current
   residence on this computer has harness `harness` and session `session` and whose
   runner for that chat is `runner`. A worker's chat, another agent role, a quick
@@ -61,7 +63,7 @@ Ids are synthetic.
 - `held-by-a-move.json`: Fonso held by a `move` claim and no Sleep -> `{"woke": false, "held": true}`; the `move` claim remains.
 - `quick-session.json`: a quick session's chat -> `{"woke": false, "held": false}`.
 - `unknown-chat.json`: a chat nobody knows -> `{"woke": false, "held": false}`.
-- `other-sender.json`: `reserved:other-module` on an unscoped route with no session -> `occipital_required`; the target's Sleep claim remains.
+- `other-sender.json`: `reserved:other-module` on an unscoped route -> `occipital_required`; the target's Sleep claim remains.
 
 The JSON files are recorded through the real serving handler (route bind,
 dispatch and store) by `agent_person_wrote_samples_match_serving_handler`, which

@@ -4,18 +4,18 @@ use serde_json::{json, Value};
 use subc_client_rs::HandlerOutcome;
 use subc_protocol::{ErrorBody, Principal};
 
-use crate::{error_body_outcome, now_ms, result_outcome, CoreState, RouteContext};
+use crate::{error_body_outcome, now_ms, result_outcome, CoreState, RouteContext, RouteSurface};
 
 #[cfg(test)]
 pub(super) const METHOD: &str = "agent.person_wrote";
 
-/// Only Chat Views (`reserved:occipital`) may report a person's message, on its
-/// plain unscoped route with no session bound to it. A scope, a session or any
-/// other principal gets the refusal other module-only operations give.
+/// Only Chat Views (`reserved:occipital`) may report a person's message, on an
+/// unscoped management route. The route's harness and session are names that the
+/// caller picks for itself (Chat Views sends `agent sleep`), so they decide nothing.
 fn caller_admitted(route: Option<&RouteContext>) -> bool {
     route.is_some_and(|route| {
-        route.scope.is_none()
-            && route.session.is_empty()
+        route.surface == RouteSurface::Management
+            && route.scope.is_none()
             && matches!(&route.carrier, Some(Principal::Reserved { module_id }) if module_id == "occipital")
     })
 }
