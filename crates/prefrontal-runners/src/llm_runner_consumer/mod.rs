@@ -711,9 +711,8 @@ use cortexkit_role_budget::SpendLimitReached;
 use pause::decode_spend_limit;
 pub use pause::{
     spending_wait_pause_label, wire_pause_reason, LlmRunnerPauseReason, LlmRunnerRunOutcome,
-    SPEND_LIMIT_PAUSE_LABEL,
+    SpendingWait, SPEND_LIMIT_PAUSE_LABEL,
 };
-pub use prefrontal_core::spending_wait::SpendingWait;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmRunnerStreamCursor {

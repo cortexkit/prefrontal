@@ -999,7 +999,7 @@ impl WorkService {
             };
             let mut prompt = match spending_wait {
                 Some(SpendingWait::CheckUnavailable) => "Your last turn ended because CortexKit couldn't check the person's spending limits for a while. Nothing is wrong with your work, and everything that you finished is still there. Go on from where you stopped.".to_owned(),
-                Some(SpendingWait::Unsettled) => "TEXT_NEEDED: Tell the worker its last turn ended because earlier spending is still being added up, its finished work is still there, and it should continue from where it stopped.".to_owned(),
+                Some(SpendingWait::Unsettled) => "Your last turn ended because CortexKit was still adding up earlier spending and couldn't check the person's spending limits yet. No limit was reached, and everything that you finished is still there. Go on from where you stopped.".to_owned(),
                 None => broca_interrupt_resume_prompt(&run, other_calls.as_deref(), &core_lines),
             };
             if let Some(block) = super::checkout_state::mason_checkout_state(task).await {

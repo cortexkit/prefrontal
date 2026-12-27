@@ -2,9 +2,8 @@ use cortexkit_role_budget::SpendLimitReached;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{
-    LlmRunnerCancelOrigin, LlmRunnerLineageRunState, LlmRunnerStatusSnapshot, SpendingWait,
-};
+use super::{LlmRunnerCancelOrigin, LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
+pub use prefrontal_core::spending_wait::SpendingWait;
 
 /// How one Broca run ended (or why it is paused), with the details the bare lineage state
 /// cannot carry. Renderers use this to name the tool calls a person has to check after an
