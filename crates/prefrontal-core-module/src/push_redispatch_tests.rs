@@ -1881,6 +1881,7 @@ struct OpenCards {
     open: std::sync::Mutex<Vec<Value>>,
     fail_on_call: std::sync::Mutex<Option<usize>>,
     calls: std::sync::Mutex<Vec<Value>>,
+    observe_pushes: Option<Arc<crate::test_runtime::push_redispatch::Transport>>,
 }
 
 #[async_trait::async_trait]
@@ -1918,6 +1919,11 @@ impl crate::consent_client::ConsentTransport for OpenCards {
             calls.push(params.clone());
             calls.len()
         };
+        if let Some(transport) = &self.observe_pushes {
+            if ordinal <= 2 {
+                assert_eq!(transport.capture.0.lock().unwrap().len(), ordinal);
+            }
+        }
         if *self.fail_on_call.lock().unwrap() == Some(ordinal) {
             return Err(subc_protocol::ErrorBody::new(
                 "open_cards_unavailable",
@@ -2019,6 +2025,7 @@ async fn open_cards_capability_asks_once_per_64_and_rings_only_open_cards() {
         open: std::sync::Mutex::new(open),
         fail_on_call: std::sync::Mutex::new(None),
         calls: std::sync::Mutex::new(Vec::new()),
+        observe_pushes: None,
     });
     rig.manager.set_consent_transport(transport.clone());
 
@@ -2095,46 +2102,40 @@ async fn open_cards_capability_asks_once_per_64_and_rings_only_open_cards() {
 }
 
 #[tokio::test]
-async fn a_failed_open_cards_call_rings_nothing_and_remembers_nothing() {
+async fn a_failed_open_cards_batch_leaves_only_its_cards_due() {
     let mut rig = rig("push-open-cards-failed", &[("phone-a", "iPhone")]).await;
     acknowledge(&rig, "phone-a").await;
     set_presence(&rig, cortexkit_presence::Where::Away);
     let now = crate::clock::now_ms();
     let ids = record_old_cards(&rig, "fail", 65, now - 25 * HOUR_MS);
+    let fresh = record_card(&rig, "escalated", 0, now);
 
-    let open = ids
-        .iter()
-        .enumerate()
-        .map(|(index, id)| {
-            if index == 4 {
-                json!({"id":id,"round":3})
-            } else {
-                json!({"id":id})
-            }
-        })
-        .collect();
+    let open = vec![json!({"id":ids[1]}), json!({"id":ids[64]})];
     let transport = Arc::new(OpenCards {
         declared: true,
         open: std::sync::Mutex::new(open),
         fail_on_call: std::sync::Mutex::new(Some(2)),
         calls: std::sync::Mutex::new(Vec::new()),
+        observe_pushes: Some(rig.transport.clone()),
     });
     rig.manager.set_consent_transport(transport.clone());
 
-    // The second chunk fails after the first succeeded: nothing rings yet.
-    assert_eq!(rig.manager.redispatch_due_pushes(now + 60_000).await, 0);
-    assert!(rig.transport.take().is_empty());
+    let receipts = |id: &str| rig.manager.store.ask_push_receipts(id).unwrap().len();
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 60_000).await, 2);
+    assert_eq!(rig.transport.take().len(), 2);
     assert_eq!(transport.calls.lock().unwrap().len(), 2);
+    assert_eq!(receipts(&fresh.elicitation_id), 1);
+    assert_eq!(receipts(&ids[1]), 1);
+    assert_eq!(receipts(&ids[64]), 0);
 
-    // A failure on the first chunk stops the pass before the second is asked.
-    *transport.fail_on_call.lock().unwrap() = Some(3);
-    assert_eq!(rig.manager.redispatch_due_pushes(now + 90_000).await, 0);
-    assert!(rig.transport.take().is_empty());
-    assert_eq!(transport.calls.lock().unwrap().len(), 3);
-
-    // Nothing was remembered closed: the next pass asks again and rings all 65.
+    // The successful batch's omissions were remembered; the failed batch's card
+    // is still due and rings when Approvals answers the next pass.
     *transport.fail_on_call.lock().unwrap() = None;
-    assert_eq!(rig.manager.redispatch_due_pushes(now + 120_000).await, 65);
-    assert_eq!(rig.transport.take().len(), 65);
-    assert_eq!(transport.calls.lock().unwrap().len(), 5);
+    *transport.open.lock().unwrap() = ids.iter().map(|id| json!({"id":id})).collect();
+    assert_eq!(rig.manager.redispatch_due_pushes(now + 90_000).await, 1);
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(receipts(&ids[64]), 1);
+    let calls = transport.calls.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2]["ids"], json!([ids[64]]));
 }

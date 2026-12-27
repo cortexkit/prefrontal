@@ -11,22 +11,37 @@ use crate::worktree::{worktree_delivery_facts_at_tips, TaskWorktree, WorktreeDel
 
 thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
-    static TIMED_OUT: Cell<bool> = const { Cell::new(false) };
+    static FAILURE: Cell<Option<GitFailure>> = const { Cell::new(None) };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GitFailure {
+    Failed,
+    TimedOut,
+}
+
+fn record_failure(failure: GitFailure) {
+    if FAILURE.get() != Some(GitFailure::TimedOut) {
+        FAILURE.set(Some(failure));
+    }
 }
 
 /// The scope is thread-local because list enrichment is synchronous on a blocking
 /// worker. Other lifecycle Git operations keep their existing execution policy.
-pub(crate) fn with_deadline<T>(deadline: Instant, probe: impl FnOnce() -> T) -> (T, bool) {
-    struct Restore(Option<Instant>, bool);
+pub(crate) fn with_deadline<T>(
+    deadline: Instant,
+    probe: impl FnOnce() -> T,
+) -> (T, Option<GitFailure>) {
+    struct Restore(Option<Instant>, Option<GitFailure>);
     impl Drop for Restore {
         fn drop(&mut self) {
             DEADLINE.set(self.0);
-            TIMED_OUT.set(self.1);
+            FAILURE.set(self.1);
         }
     }
-    let _restore = Restore(DEADLINE.replace(Some(deadline)), TIMED_OUT.replace(false));
+    let _restore = Restore(DEADLINE.replace(Some(deadline)), FAILURE.replace(None));
     let value = probe();
-    (value, TIMED_OUT.get())
+    (value, FAILURE.get())
 }
 
 /// True while a delivery listing's Git budget applies on this thread.
@@ -45,15 +60,15 @@ pub fn command_output(
     crate::bounded_process::run_bounded_capture(command, deadline, 512 * 1024)
         .and_then(|output| {
             if output.timed_out {
-                TIMED_OUT.set(true);
+                record_failure(GitFailure::TimedOut);
                 return Err("delivery Git budget exhausted".into());
             }
             if output.truncated {
-                TIMED_OUT.set(true);
+                record_failure(GitFailure::Failed);
                 return Err("delivery Git output exceeded its budget".into());
             }
             if output.exit_code.is_none_or(|code| code > 1) {
-                TIMED_OUT.set(true);
+                record_failure(GitFailure::Failed);
             }
             Ok(std::process::Output {
                 status: exit_status(output.exit_code.unwrap_or(1)),
@@ -62,7 +77,7 @@ pub fn command_output(
             })
         })
         .map_err(|error| {
-            TIMED_OUT.set(true);
+            record_failure(GitFailure::Failed);
             error
         })
 }
@@ -78,10 +93,14 @@ pub(crate) fn output_with_input(
     let deadline = DEADLINE.get().ok_or("no delivery Git budget")?;
     let output =
         crate::bounded_process::run_bounded_output(command, input, deadline, stdout_cap, 64 * 1024)
-            .inspect_err(|_| TIMED_OUT.set(true))?;
+            .inspect_err(|_| record_failure(GitFailure::Failed))?;
     let code = output.status.and_then(|status| status.code());
     if !code.is_some_and(answers) {
-        TIMED_OUT.set(true);
+        record_failure(if output.timed_out {
+            GitFailure::TimedOut
+        } else {
+            GitFailure::Failed
+        });
     }
     match output.status {
         Some(status) => Ok(std::process::Output {
@@ -262,38 +281,33 @@ fn is_unmerged(facts: &WorktreeDeliveryFacts) -> bool {
     facts.has_task_commits && !facts.merged && facts.commits_ahead > 0
 }
 
-/// Compare with the checked-out branch first; only when that says unmerged, and the
-/// launch named a local base branch other than the checked-out one, compare with
-/// the base branch too. Both comparisons share the caller's delivery deadline.
-fn probe_at_key(worktree: &TaskWorktree, key: &Key) -> Option<ProbedDeliveryFacts> {
-    let first = worktree_delivery_facts_at_tips(
-        worktree,
-        &key.integration_ref,
-        &key.tip,
-        &key.integration_tip,
-    )?;
-    if !is_unmerged(&first)
-        || key.launch_base_ref.is_empty()
-        || key.launch_base_ref == key.integration_ref
-    {
-        return Some(ProbedDeliveryFacts {
-            facts: first,
-            against_launch_base: false,
-        });
+fn compare(
+    worktree: &TaskWorktree,
+    key: &Key,
+    against_launch_base: bool,
+    deadline: Instant,
+) -> Result<Option<ProbedDeliveryFacts>, GitFailure> {
+    let (reference, tip) = if against_launch_base {
+        (&key.launch_base_ref, &key.launch_base_tip)
+    } else {
+        (&key.integration_ref, &key.integration_tip)
+    };
+    let (facts, failure) = with_deadline(deadline, || {
+        worktree_delivery_facts_at_tips(worktree, reference, &key.tip, tip)
+    });
+    match failure {
+        Some(failure) => Err(failure),
+        None => Ok(facts.map(|facts| ProbedDeliveryFacts {
+            facts,
+            against_launch_base,
+        })),
     }
-    // The caller drops the answer if the time ran out in here. Any other failure leaves what
-    // the first comparison said.
-    let second = worktree_delivery_facts_at_tips(
-        worktree,
-        &key.launch_base_ref,
-        &key.tip,
-        &key.launch_base_tip,
-    );
-    let against_launch_base = second.is_some();
-    Some(ProbedDeliveryFacts {
-        facts: second.unwrap_or(first),
-        against_launch_base,
-    })
+}
+
+fn compare_launch_base(key: &Key, first: &ProbedDeliveryFacts) -> bool {
+    is_unmerged(&first.facts)
+        && !key.launch_base_ref.is_empty()
+        && key.launch_base_ref != key.integration_ref
 }
 
 /// The facts of a branch hold for good once they are known, because the key names all
@@ -313,21 +327,32 @@ fn keep(key: Key, facts: &ProbedDeliveryFacts) {
     known.insert(key, facts.clone());
 }
 
+#[derive(Clone)]
+struct PendingComparison {
+    worktree: TaskWorktree,
+    key: Key,
+    first: Option<ProbedDeliveryFacts>,
+}
+
 /// Branches whose facts didn't fit into a listing's budget, the one in work first.
-static UNFINISHED: Mutex<VecDeque<(TaskWorktree, Key)>> = Mutex::new(VecDeque::new());
+static UNFINISHED: Mutex<VecDeque<PendingComparison>> = Mutex::new(VecDeque::new());
 
 /// Work out the facts after the listing has answered, so that the next one has them. A
 /// branch that is hundreds of commits away from the checked-out one takes Git some
 /// seconds each time, so without this every listing would call it unknown. One branch at
 /// a time: a page can bring a hundred of them.
-fn finish_later(worktree: &TaskWorktree, key: Key) {
+fn finish_later(worktree: &TaskWorktree, key: Key, first: Option<ProbedDeliveryFacts>) {
     const BUDGET: Duration = Duration::from_secs(60);
     const MOST: usize = 256;
     let mut unfinished = UNFINISHED.lock().unwrap();
-    if unfinished.len() >= MOST || unfinished.iter().any(|(_, waiting)| *waiting == key) {
+    if unfinished.len() >= MOST || unfinished.iter().any(|waiting| waiting.key == key) {
         return;
     }
-    unfinished.push_back((worktree.clone(), key));
+    unfinished.push_back(PendingComparison {
+        worktree: worktree.clone(),
+        key,
+        first,
+    });
     if unfinished.len() > 1 {
         return;
     }
@@ -335,10 +360,22 @@ fn finish_later(worktree: &TaskWorktree, key: Key) {
         .name("delivery-facts".into())
         .spawn(|| {
             let mut next = UNFINISHED.lock().unwrap().front().cloned();
-            while let Some((worktree, key)) = next {
-                let (facts, timed_out) =
-                    with_deadline(Instant::now() + BUDGET, || probe_at_key(&worktree, &key));
-                if let (Some(facts), false) = (facts, timed_out) {
+            while let Some(PendingComparison {
+                worktree,
+                key,
+                first,
+            }) = next
+            {
+                let deadline = Instant::now() + BUDGET;
+                if let Some(first) =
+                    first.or_else(|| compare(&worktree, &key, false, deadline).ok().flatten())
+                {
+                    // The checked-out branch already gave an answer. Keep it even
+                    // if the launch branch still couldn't be checked with more time.
+                    let second = compare_launch_base(&key, &first)
+                        .then(|| compare(&worktree, &key, true, deadline).ok().flatten())
+                        .flatten();
+                    let facts = second.unwrap_or(first);
                     keep(key, &facts);
                 }
                 let mut unfinished = UNFINISHED.lock().unwrap();
@@ -419,19 +456,40 @@ impl DeliveryProbe {
             launch_base_ref,
             launch_base_tip,
         };
+        if let Some(pending) = UNFINISHED
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|pending| pending.key == key)
+        {
+            return pending.first.clone().map(Some).ok_or(());
+        }
         if let Some(facts) = known().lock().unwrap().get(&key).cloned() {
             return Ok(Some(facts));
         }
-        let (facts, timed_out) = with_deadline(deadline, || probe_at_key(worktree, &key));
-        // Integration helpers traditionally return false on Git failure. A timed
-        // out helper must not poison a stable-tip cache with an unmerged verdict.
-        if timed_out {
-            finish_later(worktree, key);
-            return Err(());
-        }
-        if let Some(facts) = &facts {
-            keep(key, facts);
-        }
-        Ok(facts)
+        let first = match compare(worktree, &key, false, deadline) {
+            Ok(Some(first)) => first,
+            Ok(None) => return Ok(None),
+            Err(_) => {
+                finish_later(worktree, key, None);
+                return Err(());
+            }
+        };
+        // Both comparisons spend the same deadline, but a failure in the optional
+        // one must not erase the checked-out branch's answer.
+        let facts = if compare_launch_base(&key, &first) {
+            match compare(worktree, &key, true, deadline) {
+                Ok(Some(second)) => second,
+                Err(GitFailure::TimedOut) => {
+                    finish_later(worktree, key, Some(first.clone()));
+                    return Ok(Some(first));
+                }
+                _ => first,
+            }
+        } else {
+            first
+        };
+        keep(key, &facts);
+        Ok(Some(facts))
     }
 }

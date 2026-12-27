@@ -15,6 +15,7 @@ use crate::{
 
 pub(super) const OP: &str = "catalog.available";
 const MAX_AGE: Duration = Duration::from_secs(60);
+const RETRY_AFTER: Duration = Duration::from_secs(60);
 const BUDGET: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
@@ -27,6 +28,7 @@ pub(super) struct AvailableCache {
 struct LastRead {
     snapshot: Option<(Instant, Arc<Packages>)>,
     unsupported_epoch: Option<u64>,
+    failure: Option<(u64, Instant)>,
 }
 
 impl LastRead {
@@ -34,10 +36,16 @@ impl LastRead {
         if self.unsupported_epoch == Some(epoch) {
             return Some(Availability::Unsupported);
         }
-        self.snapshot.as_ref().and_then(|(read, packages)| {
-            (allow_stale || read.elapsed() < MAX_AGE)
-                .then(|| Availability::Ready(Arc::clone(packages)))
-        })
+        let cooling_down = self
+            .failure
+            .is_some_and(|(failed_epoch, at)| failed_epoch == epoch && at.elapsed() < RETRY_AFTER);
+        self.snapshot
+            .as_ref()
+            .and_then(|(read, packages)| {
+                (allow_stale || cooling_down || read.elapsed() < MAX_AGE)
+                    .then(|| Availability::Ready(Arc::clone(packages)))
+            })
+            .or_else(|| cooling_down.then_some(Availability::Unavailable))
     }
 }
 
@@ -67,38 +75,42 @@ impl CatalogConsumer {
         if let Some(snapshot) = current(false) {
             return snapshot;
         }
-        let refreshed = timeout(BUDGET, async {
-            let Ok(_reading) = self.available.read.try_lock() else {
-                let _reading = self.available.read.lock().await;
-                return current(true).unwrap_or(Availability::Unavailable);
-            };
-            if let Some(snapshot) = current(false) {
-                return snapshot;
+        let Ok(_reading) = self.available.read.try_lock() else {
+            let _reading = timeout(BUDGET, self.available.read.lock()).await;
+            return current(true).unwrap_or(Availability::Unavailable);
+        };
+        if let Some(snapshot) = current(false) {
+            return snapshot;
+        }
+        // Record the outcome before releasing the lock, including a timed-out
+        // read. Waiting callers must not start another refresh after a timeout.
+        let result = timeout(BUDGET, read_pages(self.wire.as_ref())).await;
+        let epoch = self.wire.connection_epoch();
+        let mut last = self.available.last.lock().unwrap();
+        match result {
+            Ok(Ok(Some(packages))) => {
+                let packages = Arc::new(packages);
+                last.snapshot = Some((Instant::now(), Arc::clone(&packages)));
+                last.unsupported_epoch = None;
+                last.failure = None;
+                Availability::Ready(packages)
             }
-            let result = read_pages(self.wire.as_ref()).await;
-            let mut last = self.available.last.lock().unwrap();
-            match result {
-                Ok(Some(packages)) => {
-                    let packages = Arc::new(packages);
-                    last.snapshot = Some((Instant::now(), Arc::clone(&packages)));
-                    last.unsupported_epoch = None;
-                    Availability::Ready(packages)
-                }
-                Ok(None) => {
-                    last.snapshot = None;
-                    Availability::Unavailable
-                }
-                Err(error) if unknown_operation(&error.code) => {
-                    last.unsupported_epoch = Some(self.wire.connection_epoch());
-                    Availability::Unsupported
-                }
-                Err(_) => last
-                    .current(self.wire.connection_epoch(), true)
-                    .unwrap_or(Availability::Unavailable),
+            Ok(Ok(None)) => {
+                last.snapshot = None;
+                last.failure = None;
+                Availability::Unavailable
             }
-        })
-        .await;
-        refreshed.unwrap_or_else(|_| current(true).unwrap_or(Availability::Unavailable))
+            Ok(Err(error)) if unknown_operation(&error.code) => {
+                last.unsupported_epoch = Some(epoch);
+                last.failure = None;
+                Availability::Unsupported
+            }
+            Ok(Err(_)) | Err(_) => {
+                last.failure = Some((epoch, Instant::now()));
+                last.current(epoch, true)
+                    .unwrap_or(Availability::Unavailable)
+            }
+        }
     }
 }
 

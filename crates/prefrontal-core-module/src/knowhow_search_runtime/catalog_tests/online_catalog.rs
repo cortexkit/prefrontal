@@ -81,6 +81,57 @@ async fn search_bytes(fixture: &Fixture) -> Vec<u8> {
 }
 
 #[tokio::test]
+async fn exact_installed_skill_search_does_not_poll_online_catalog() {
+    struct PendingWire(AtomicUsize);
+
+    #[async_trait::async_trait]
+    impl CatalogWire for PendingWire {
+        async fn call(&self, method: &str, _: Value) -> Result<Vec<u8>, CatalogRefusal> {
+            assert_eq!(method, "catalog.available");
+            self.0.fetch_add(1, Ordering::Relaxed);
+            std::future::pending().await
+        }
+    }
+
+    let mut fixture = Fixture::new();
+    let project = "pj-catalog-knowhow";
+    fixture.route.scope = Some(
+        scope(ScopeKind::Head, Some(&fixture.agent_id))
+            .with_workdir(Some(
+                fixture
+                    .route
+                    .route_origin_path
+                    .to_string_lossy()
+                    .into_owned(),
+            ))
+            .with_project_id(Some(project.into())),
+    );
+    assert!(matches!(
+        ProviderSettings::for_search(
+            prefrontal_base::core_config::applied::process_settings(),
+            Some(project),
+        ),
+        ProviderSettings::Off
+    ));
+    plan(&fixture, "catalog_install");
+    let wire = Arc::new(PendingWire(AtomicUsize::new(0)));
+    fixture.state.catalog = Some(Arc::new(CatalogConsumer::new(
+        wire.clone(),
+        fixture.catalog().cache.clone(),
+    )));
+    let reply = response(
+        fixture
+            .request("search", json!({"query": "fixture-extra"}))
+            .await,
+    );
+    assert_eq!(wire.0.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        reply["structuredContent"]["ids"][0], "fixture-extra",
+        "{reply}"
+    );
+}
+
+#[tokio::test]
 async fn online_catalog_gate_preserves_other_search_bytes_and_fetch_only_uses_the_snapshot() {
     let mut fixture = Fixture::new();
     let wire = Arc::new(AvailableWire::default());

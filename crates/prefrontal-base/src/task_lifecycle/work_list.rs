@@ -1346,13 +1346,16 @@ mod launch_base_tests {
         const CHILD: &str = "LIST_BASE_BUDGET_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let scratch = ScratchDir::new("list-base-budget-log");
-            let script = b"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TMPDIR/git.log\"\nread -r slow_range < \"$TMPDIR/slow-range\"\ncase \"$*\" in\n  *\"rev-list --count $slow_range\"*) /bin/sleep 2 ;;\nesac\nexec /usr/bin/git \"$@\"\n";
+            let script = b"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TMPDIR/git.log\"\nread -r slow_range < \"$TMPDIR/slow-range\"\ncase \"$*\" in\n  *\"rev-list --count $slow_range\"*)\n    /bin/sleep 2\n    test ! -f \"$TMPDIR/fail-second\" || exit 128\n    ;;\nesac\nexec /usr/bin/git \"$@\"\n";
             let bin = prefrontal_test_support::stable_executable_dir(&[("git", script)]);
             let path = std::env::var_os("PATH").unwrap_or_default();
             let path =
                 std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
                     .unwrap();
-            let output = std::process::Command::new(
+            for mode in ["merge", "fail"] {
+                let tmp = scratch.path().join(mode);
+                std::fs::create_dir(&tmp).unwrap();
+                let output = std::process::Command::new(
                 prefrontal_test_support::current_test_exe().unwrap(),
             )
             .args([
@@ -1360,17 +1363,18 @@ mod launch_base_tests {
                 "task_lifecycle::work_list::launch_base_tests::slow_base_comparison_finishes_in_background_for_next_listing",
                 "--nocapture",
             ])
-            .env("PATH", path)
-            .env("TMPDIR", scratch.path())
-            .env(CHILD, "1")
+            .env("PATH", &path)
+            .env("TMPDIR", tmp)
+            .env(CHILD, mode)
             .output()
             .unwrap();
-            assert!(
-                output.status.success(),
-                "{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
+                assert!(
+                    output.status.success(),
+                    "{mode}: {}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+            }
             return;
         }
 
@@ -1415,13 +1419,49 @@ mod launch_base_tests {
         );
         let log = tmp.join("git.log");
         std::fs::write(&log, "").unwrap();
+        let fail = std::env::var(CHILD).unwrap() == "fail";
+        if fail {
+            std::fs::write(tmp.join("fail-second"), "").unwrap();
+        }
 
         let (first, _) = read_list(&store, &dir);
-        assert_eq!(first[0]["delivery"], "unknown", "{first:?}");
-        assert!(first[0]["deliveryDetail"]
-            .as_str()
-            .unwrap()
-            .starts_with("the branch check takes longer"));
+        let assert_first_facts = |row: &Value| {
+            assert_eq!(row["delivery"], "unmerged", "{row:?}");
+            assert_eq!(row["integrationRef"], "master", "{row:?}");
+            assert_eq!(row["branch"], "w_slow", "{row:?}");
+            assert_eq!(row["commitsAhead"], 2, "{row:?}");
+        };
+        assert_first_facts(&first[0]);
+
+        if fail {
+            let comparison = format!("rev-list --count {base_tip_after_merge}..{tip_slow}");
+            let attempts = || {
+                std::fs::read_to_string(&log)
+                    .unwrap()
+                    .matches(&comparison)
+                    .count()
+            };
+            for _ in 0..30 {
+                if attempts() >= 2 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            assert_eq!(
+                attempts(),
+                2,
+                "the second comparison retries in the background"
+            );
+            std::thread::sleep(Duration::from_millis(2200));
+            let (cached, _) = read_list(&store, &dir);
+            assert_first_facts(&cached[0]);
+            assert_eq!(
+                attempts(),
+                2,
+                "a failed background comparison must not retry"
+            );
+            return;
+        }
 
         let mut finished = None;
         for _ in 0..30 {

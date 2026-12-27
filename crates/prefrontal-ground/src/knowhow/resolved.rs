@@ -95,6 +95,15 @@ impl ResolvedSearch {
         self
     }
 
+    /// A local id found in these entries (including a resolved alias) hides the online section.
+    pub fn has_exact_id_hit(&self, query: &str) -> bool {
+        let normalized = query.trim().to_lowercase();
+        self.entries.iter().any(|entry| {
+            entry.skill.source != online_catalog::SOURCE
+                && super::is_exact_id(&entry.skill, &normalized, self.exact.as_deref())
+        })
+    }
+
     /// The installed skill packages this search can return.
     pub fn packages(&self) -> &BTreeSet<String> {
         &self.packages

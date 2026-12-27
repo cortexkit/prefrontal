@@ -425,12 +425,12 @@ fn several_conflicts_in_one_file_are_an_answer_to_a_task_list() {
         fixture.writes("lines.txt", &lines)
     };
     let sides = [change("ours"), change("theirs")];
-    let (merge, timed_out) = crate::git_policy::work_list_git::with_deadline(
+    let (merge, failure) = crate::git_policy::work_list_git::with_deadline(
         Instant::now() + Duration::from_secs(60),
         || fixture.merge(MergeWay::Index, None, [&sides[0], &sides[1]]),
     );
     let merge = merge.unwrap();
-    assert!(!timed_out);
+    assert!(failure.is_none());
     assert_eq!(merge.conflicts, conflicts(&[("lines.txt", Contents)]));
     assert_eq!(
         fixture.text(&merge, "lines.txt").matches("<<<<<<<").count(),

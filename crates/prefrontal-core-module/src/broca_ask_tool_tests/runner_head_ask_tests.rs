@@ -607,4 +607,32 @@ async fn runner_head_ask_list_read_and_create_show_kept_for_later() {
         "{}",
         second_create.text
     );
+
+    db.execute(
+        "UPDATE ask_requests SET answer_kind='unreadable' WHERE request_id=?1",
+        [&q1],
+    )
+    .unwrap();
+    let question = "Still file this question?";
+    let created = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action": "create", "question": question}),
+        now,
+    )
+    .await;
+    let id = id_of(question);
+    let created = created.expect("reading a kept question must not fail the new filing");
+    assert!(created.error_code().is_none(), "{}", created.text);
+    assert!(created.text.starts_with(&id), "{}", created.text);
+    assert!(!created.text.contains("already keeps"), "{}", created.text);
+    let filed: i64 = db
+        .query_row(
+            "SELECT count(*) FROM ask_requests WHERE question=?1",
+            [question],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(filed, 1);
 }

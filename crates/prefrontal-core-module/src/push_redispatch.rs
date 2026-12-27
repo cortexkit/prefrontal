@@ -13,7 +13,7 @@
 
 mod departed;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -23,6 +23,7 @@ use prefrontal_core::ask::types::AskRecipientKind;
 use crate::manager_runtime::ManagerRuntime;
 use crate::push_sender::{left_out_key, PushKind};
 use crate::schedule_driver_contract::SingleFlightRelease;
+use crate::session_notice::Notice;
 
 /// Due receipts handled in one pass; the rest wait for the next tick.
 const DUE_BATCH: usize = 64;
@@ -62,15 +63,7 @@ enum Redispatch {
     PresenceHeld,
 }
 
-enum OldCardCheck {
-    /// Approvals doesn't declare `consent-open-cards/v1`: ask about each card.
-    PerCard,
-    /// `consent.open_cards` answered (`Some`: `id:round` keys to ring) or failed
-    /// (`None`: ring no old card in this pass and remember nothing).
-    Batch(Option<HashSet<String>>),
-}
-
-fn card_round_key(notice: &crate::session_notice::Notice) -> String {
+fn card_round_key(notice: &Notice) -> String {
     format!("{}:{}", notice.elicitation_id, notice.round)
 }
 
@@ -80,6 +73,42 @@ fn closed_cards() -> &'static std::sync::Mutex<crate::push_sender::BoundedSet<St
     static CLOSED: std::sync::OnceLock<std::sync::Mutex<crate::push_sender::BoundedSet<String>>> =
         std::sync::OnceLock::new();
     prefrontal_core::held_memory::once("push.closed_cards", &CLOSED)
+}
+
+fn open_rounds_in_batch<'a>(
+    reply: &serde_json::Value,
+    notices: impl Iterator<Item = &'a Notice>,
+    now: i64,
+) -> Option<Vec<&'a Notice>> {
+    let mut open_by_id = BTreeMap::<_, Vec<_>>::new();
+    for card in reply.get("open")?.as_array()? {
+        let id = card["id"].as_str()?;
+        open_by_id.entry(id).or_default().push((
+            card["round"].as_u64().unwrap_or(0),
+            card["expires_at_ms"].as_i64(),
+        ));
+    }
+    let mut closed = closed_cards().lock().expect("closed cards poisoned");
+    let mut ring = Vec::new();
+    for notice in notices {
+        let key = card_round_key(notice);
+        if closed.contains(&key) {
+            continue;
+        }
+        let Some(cards) = open_by_id.get(notice.elicitation_id.as_str()) else {
+            closed.insert(key);
+            continue;
+        };
+        let round = u64::from(notice.round);
+        if cards.iter().any(|&(open_round, _)| open_round > round) {
+            closed.insert(key);
+        } else if cards.iter().any(|&(open_round, expires_at)| {
+            open_round == round && expires_at.is_none_or(|expires_at| expires_at > now)
+        }) {
+            ring.push(notice);
+        }
+    }
+    Some(ring)
 }
 
 impl ManagerRuntime {
@@ -319,11 +348,12 @@ impl ManagerRuntime {
                 return 0;
             }
         };
-        let mut eligible = Vec::with_capacity(cards.len());
+        let mut old_notices = Vec::new();
+        let mut sent = 0;
         for (body, opened_at) in cards {
             let Some(notice) = serde_json::from_str(&body)
                 .ok()
-                .and_then(|body| crate::session_notice::Notice::parse(body).ok())
+                .and_then(|body| Notice::parse(body).ok())
             else {
                 continue;
             };
@@ -333,61 +363,28 @@ impl ManagerRuntime {
             {
                 continue;
             }
-            eligible.push((notice, opened_at));
-        }
-        let old_notices: Vec<_> = eligible
-            .iter()
-            .filter(|(_, opened_at)| now.saturating_sub(*opened_at) > CARD_WINDOW_MS)
-            .map(|(notice, _)| notice)
-            .collect();
-        let old_check = if old_notices.is_empty() {
-            OldCardCheck::PerCard
-        } else {
-            self.check_old_cards(now, &old_notices).await
-        };
-        let mut sent = 0;
-        let mut approvals_answers = true;
-        for (notice, opened_at) in &eligible {
-            if now.saturating_sub(*opened_at) > CARD_WINDOW_MS {
-                match &old_check {
-                    OldCardCheck::Batch(Some(open)) => {
-                        if !open.contains(&card_round_key(notice)) {
-                            continue;
-                        }
-                    }
-                    OldCardCheck::Batch(None) => continue,
-                    OldCardCheck::PerCard => {
-                        if !approvals_answers {
-                            continue;
-                        }
-                        match self.approvals_still_has_open(notice).await {
-                            Some(true) => {}
-                            Some(false) => continue,
-                            None => {
-                                // After one failed Approvals lookup, skip further
-                                // old cards this pass; the next pass asks again.
-                                approvals_answers = false;
-                                continue;
-                            }
-                        }
-                    }
-                }
+            if now.saturating_sub(opened_at) > CARD_WINDOW_MS {
+                old_notices.push(notice);
+            } else {
+                sent += self.ring_owed_card(&notice).await;
             }
-            let reached = self.push_tool_permission_notice_to(notice, None).await;
-            sent += usize::from(reached.is_some_and(|phones| !phones.is_empty()));
+        }
+        if !old_notices.is_empty() {
+            sent += self.ring_owed_old_cards(now, &old_notices).await;
         }
         sent
     }
 
-    /// Asks old cards together when Approvals declares `consent-open-cards/v1`,
+    async fn ring_owed_card(&self, notice: &Notice) -> usize {
+        let reached = self.push_tool_permission_notice_to(notice, None).await;
+        usize::from(reached.is_some_and(|phones| !phones.is_empty()))
+    }
+
+    /// Ask about old cards together when Approvals declares `consent-open-cards/v1`,
     /// and one by one otherwise.
-    async fn check_old_cards(
-        &self,
-        now: i64,
-        old_notices: &[&crate::session_notice::Notice],
-    ) -> OldCardCheck {
+    async fn ring_owed_old_cards(&self, now: i64, old_notices: &[Notice]) -> usize {
         let Some(client) = self.consent_client() else {
-            return OldCardCheck::PerCard;
+            return 0;
         };
         let declared = client
             .provider_capabilities(crate::clock::now_ms())
@@ -398,35 +395,45 @@ impl ManagerRuntime {
                     .iter()
                     .any(|cap| cap == crate::consent_client::CAP_CONSENT_OPEN_CARDS_V1)
             });
-        if !declared {
-            return OldCardCheck::PerCard;
+        if declared {
+            return self.ring_owed_card_batches(now, &client, old_notices).await;
         }
-        OldCardCheck::Batch(self.approvals_open_cards(now, &client, old_notices).await)
+        let mut sent = 0;
+        for notice in old_notices {
+            match self.approvals_still_has_open(notice).await {
+                Some(true) => sent += self.ring_owed_card(notice).await,
+                Some(false) => {}
+                None => break,
+            }
+        }
+        sent
     }
 
-    /// Asks `consent.open_cards` once per 64 different ids, on a route without a
-    /// session. Returns the `id:round` keys of the notices to ring, or `None` if
-    /// any call failed: a failed pass changes nothing and remembers nothing.
-    async fn approvals_open_cards(
+    /// Ask about up to 64 distinct ids at a time, without a session. Only an
+    /// answered batch can establish that any of its rounds has closed.
+    async fn ring_owed_card_batches(
         &self,
         now: i64,
         client: &crate::consent_client::ConsentClient,
-        old_notices: &[&crate::session_notice::Notice],
-    ) -> Option<HashSet<String>> {
+        old_notices: &[Notice],
+    ) -> usize {
         let closed = closed_cards();
-        let mut ids = BTreeSet::new();
+        let mut notices_by_id = BTreeMap::<_, Vec<_>>::new();
         {
             let closed = closed.lock().expect("closed cards poisoned");
             for notice in old_notices {
                 if !closed.contains(&card_round_key(notice)) {
-                    ids.insert(notice.elicitation_id.clone());
+                    notices_by_id
+                        .entry(notice.elicitation_id.as_str())
+                        .or_default()
+                        .push(notice);
                 }
             }
         }
-        let ids: Vec<String> = ids.into_iter().collect();
-        let mut open_by_id: BTreeMap<String, Vec<(u64, Option<i64>)>> = BTreeMap::new();
+        let ids: Vec<_> = notices_by_id.keys().copied().collect();
+        let mut sent = 0;
         for chunk in ids.chunks(64) {
-            let reply = client
+            let Ok(reply) = client
                 .call(
                     "consent.open_cards",
                     serde_json::json!({"ids": chunk}),
@@ -434,45 +441,23 @@ impl ManagerRuntime {
                     crate::clock::now_ms(),
                 )
                 .await
-                .ok()?;
-            let open = reply.get("open")?.as_array()?;
-            for card in open {
-                let id = card["id"].as_str()?;
-                open_by_id.entry(id.to_owned()).or_default().push((
-                    card["round"].as_u64().unwrap_or(0),
-                    card["expires_at_ms"].as_i64(),
-                ));
-            }
-        }
-        let mut closed = closed.lock().expect("closed cards poisoned");
-        let mut ring = HashSet::new();
-        for notice in old_notices {
-            let key = card_round_key(notice);
-            if closed.contains(&key) {
-                continue;
-            }
-            let Some(cards) = open_by_id.get(&notice.elicitation_id) else {
-                closed.insert(key);
+            else {
                 continue;
             };
-            let mut newer = false;
-            let mut open_here = false;
-            for &(round, expires_at_ms) in cards {
-                if round > u64::from(notice.round) {
-                    newer = true;
-                } else if round == u64::from(notice.round)
-                    && !expires_at_ms.is_some_and(|expires_at| expires_at <= now)
-                {
-                    open_here = true;
-                }
-            }
-            if newer {
-                closed.insert(key);
-            } else if open_here {
-                ring.insert(key);
+            let Some(ring) = open_rounds_in_batch(
+                &reply,
+                chunk
+                    .iter()
+                    .flat_map(|id| notices_by_id[id].iter().copied()),
+                now,
+            ) else {
+                continue;
+            };
+            for notice in ring {
+                sent += self.ring_owed_card(notice).await;
             }
         }
-        Some(ring)
+        sent
     }
 
     /// Whether Approvals says that the card still waits, or `None` when it can't

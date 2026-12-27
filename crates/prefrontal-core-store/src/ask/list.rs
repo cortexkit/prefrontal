@@ -306,6 +306,34 @@ fn list_projection(mut value: serde_json::Value) -> rusqlite::Result<serde_json:
     Ok(value)
 }
 
+fn kept_questions_sql(scope: AskListScope<'_>) -> String {
+    let parent = "parent_session_id = ?1 AND recipient_kind = 'parent_session'";
+    let current = "asker_session_id = ?1 AND recipient_kind IN ('user','supervisor')";
+    let audience = match scope {
+        AskListScope::Session { is_head: false, .. } => "asker_session_id = ?1".into(),
+        AskListScope::Session { is_head: true, .. } => {
+            format!("asker_session_id = ?1 OR ({parent})")
+        }
+        AskListScope::User { .. } => format!("({current}) OR ({parent})"),
+        AskListScope::HeadUser { .. } => format!(
+            "({current}) OR ({parent}) OR (
+                asker_session_id != ?1 AND recipient_kind = 'user' AND task_id IS NULL
+                AND (asker_agent_id = ?2 OR asker_agent_id IS NULL) AND {}
+            )",
+            super::ownership::NOT_PARKED_SQL
+        ),
+    };
+    // Kept marks are sparse. Fix the join order so there is no walk over the
+    // current or historical questions before looking for marks.
+    format!(
+        "SELECT k.request_id, asker_session_id, asker_agent_id, recipient_kind = 'user'
+         FROM ask_kept_for_later k CROSS JOIN ask_requests USING (request_id)
+         WHERE ({audience}) AND {}
+         ORDER BY asked_at DESC, k.request_id DESC",
+        state_filter("open")
+    )
+}
+
 impl AlfonsoCoreStore {
     pub fn list_ask_summaries(
         &self,
@@ -350,18 +378,35 @@ impl AlfonsoCoreStore {
         limit: usize,
     ) -> Result<Vec<AskRequest>, AskStoreError> {
         self.with_read(|conn| {
-            let earlier = earlier_sessions(conn, scope, "open")?;
-            let sql = format!(
-                "SELECT t.request_id FROM ({}) t WHERE EXISTS(SELECT 1 FROM ask_kept_for_later k WHERE k.request_id=t.request_id) ORDER BY t.asked_at DESC, t.request_id DESC LIMIT {limit}",
-                selection_with_boundary(scope, "open", ""),
-            );
-            let ids = conn
-                .prepare(&sql)?
-                .query_map(bindings(scope, &earlier, None), |row| row.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            ids.iter()
-                .map(|id| get_ask_conn(conn, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows))
-                .collect()
+            let session = session(scope);
+            let agent = match scope {
+                AskListScope::HeadUser { agent, .. } => Some(agent),
+                _ => None,
+            };
+            let mut statement = conn.prepare(&kept_questions_sql(scope))?;
+            let mut rows = statement.query(rusqlite::params_from_iter(
+                std::iter::once(session).chain(agent),
+            ))?;
+            let mut kept = Vec::new();
+            while kept.len() < limit {
+                let Some(row) = rows.next()? else { break };
+                let filed_from: String = row.get(1)?;
+                let to_user: bool = row.get(3)?;
+                if let Some(agent) = agent.filter(|_| filed_from != session && to_user) {
+                    let stored: Option<String> = row.get(2)?;
+                    if !super::ownership::head_owns_session_asks(
+                        conn,
+                        &filed_from,
+                        stored.as_deref(),
+                        agent,
+                    )? {
+                        continue;
+                    }
+                }
+                let id: String = row.get(0)?;
+                kept.push(get_ask_conn(conn, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?);
+            }
+            Ok(kept)
         })
         .map_err(err)
     }

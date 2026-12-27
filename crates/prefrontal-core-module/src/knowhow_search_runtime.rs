@@ -268,7 +268,22 @@ async fn handle_knowhow(
             Err(_) => return HandlerOutcome::Streamed,
         },
     };
-    let availability = if resolved.is_some() && knowhow::SearchRequest::parse(&params).is_ok() {
+    let query = params["query"].as_str().unwrap_or_default();
+    let search = resolved.as_ref().map(|resolved| {
+        knowhow::ResolvedSearch::new(
+            resolved.inventory(),
+            &prefrontal_base::catalog_consumer::CatalogConsumer::searchable_skill_packages(
+                &projection,
+            ),
+            query,
+            tool_entries.clone(),
+        )
+    });
+    let availability = if search
+        .as_ref()
+        .is_some_and(|search| !search.has_exact_id_hit(query))
+        && knowhow::SearchRequest::parse(&params).is_ok()
+    {
         tokio::select! {
             biased;
             () = &mut caller_cancelled => return HandlerOutcome::Streamed,
@@ -280,19 +295,9 @@ async fn handle_knowhow(
     } else {
         None
     };
-    let search = resolved.as_ref().map(|resolved| {
-        let search = knowhow::ResolvedSearch::new(
-            resolved.inventory(),
-            &prefrontal_base::catalog_consumer::CatalogConsumer::searchable_skill_packages(
-                &projection,
-            ),
-            params["query"].as_str().unwrap_or_default(),
-            tool_entries.clone(),
-        );
-        match availability {
-            Some(availability) => search.with_online_catalog(availability),
-            None => search,
-        }
+    let search = search.map(|search| match availability {
+        Some(availability) => search.with_online_catalog(availability),
+        None => search,
     });
     let resolver = SearchResolver::new(
         state.store.clone(),

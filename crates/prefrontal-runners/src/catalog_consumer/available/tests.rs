@@ -8,6 +8,7 @@ use std::{
 enum Reply {
     Value(Value),
     Unknown,
+    Unavailable,
     Slow,
 }
 
@@ -35,6 +36,7 @@ impl CatalogWire for Wire {
         match reply {
             Reply::Value(value) => Ok(serde_json::to_vec(&json!({"result":value})).unwrap()),
             Reply::Unknown => Err(CatalogRefusal::named("unknown_method", Value::Null)),
+            Reply::Unavailable => Err(CatalogRefusal::named("catalog_unavailable", Value::Null)),
             Reply::Slow => std::future::pending().await,
         }
     }
@@ -161,6 +163,10 @@ async fn a_slow_read_is_single_flight_and_uses_the_old_snapshot_after_one_second
             page('a', vec![row("@example/skill", "skill", false)], None),
         ),
         (None, Reply::Slow),
+        (
+            None,
+            page('b', vec![row("@example/new", "skill", false)], None),
+        ),
     ]);
     let original = ready(catalog.read_available().await);
     tokio::time::advance(MAX_AGE).await;
@@ -169,6 +175,36 @@ async fn a_slow_read_is_single_flight_and_uses_the_old_snapshot_after_one_second
     assert_eq!(start.elapsed(), Duration::from_secs(1));
     assert!(Arc::ptr_eq(&original, &ready(first)));
     assert!(Arc::ptr_eq(&original, &ready(second)));
+    assert!(Arc::ptr_eq(
+        &original,
+        &ready(catalog.read_available().await)
+    ));
+    assert_eq!(wire.steps.lock().unwrap().len(), 1);
+    tokio::time::advance(MAX_AGE).await;
+    assert!(ready(catalog.read_available().await).contains_key("@example/new"));
+    assert!(wire.steps.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_cold_read_is_suppressed_until_the_next_connection() {
+    let (catalog, wire) = consumer([
+        (None, Reply::Unavailable),
+        (
+            None,
+            page('a', vec![row("@example/skill", "skill", false)], None),
+        ),
+    ]);
+    assert!(matches!(
+        catalog.read_available().await,
+        Availability::Unavailable
+    ));
+    assert!(matches!(
+        catalog.read_available().await,
+        Availability::Unavailable
+    ));
+    assert_eq!(wire.steps.lock().unwrap().len(), 1);
+    wire.epoch.store(1, Ordering::Relaxed);
+    assert!(ready(catalog.read_available().await).contains_key("@example/skill"));
     assert!(wire.steps.lock().unwrap().is_empty());
 }
 

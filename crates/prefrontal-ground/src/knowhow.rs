@@ -122,6 +122,10 @@ pub struct SearchPlan {
     online: Option<online_catalog::Availability>,
 }
 
+fn is_exact_id(entry: &Skill, normalized: &str, exact: Option<&str>) -> bool {
+    exact == Some(entry.id.as_str()) || entry.id.to_lowercase() == normalized
+}
+
 impl SearchPlan {
     /// Plan a search over catalog entries already reduced to one entry per skill id.
     pub fn from_entries(entries: Vec<Skill>, query: &str) -> Self {
@@ -150,7 +154,7 @@ impl SearchPlan {
                 }
             } else {
                 installed_word_match |= score > 0;
-                if exact == Some(entry.id.as_str()) || entry.id.to_lowercase() == normalized {
+                if is_exact_id(entry, &normalized, exact) {
                     id_matches.push(entry.id.clone());
                 } else if entry
                     .name

@@ -1069,20 +1069,18 @@ async fn ask_inner(
                 },
                 None => prefrontal_core_store::AskListScope::User { session: &session },
             };
-            let kept_questions = state
-                .store
-                .list_kept_for_later_asks(kept_scope, 3)
-                .map_err(|error| ErrorBody::new("store_error", error.to_string()))?
-                .into_iter()
-                .map(|ask| json!({"requestID": ask.request_id, "question": ask.question}))
-                .collect::<Vec<_>>();
-            render_ask(
-                state,
-                route,
-                json!({"operation": "create", "request": request, "kept_questions": kept_questions}),
-                now,
-            )
-            .await
+            let mut input = json!({"operation": "create", "request": request});
+            match state.store.list_kept_for_later_asks(kept_scope, 3) {
+                Ok(kept) => {
+                    input["kept_questions"] = Value::Array(
+                        kept.into_iter()
+                            .map(|ask| json!({"requestID": ask.request_id, "question": ask.question}))
+                            .collect(),
+                    );
+                }
+                Err(error) => eprintln!("[runner-head] could not read kept questions: {error}"),
+            }
+            render_ask(state, route, input, now).await
         }
         "list" => list_asks(state, route, args, now, program).await,
         "read" => {
