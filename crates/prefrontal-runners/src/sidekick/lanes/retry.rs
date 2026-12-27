@@ -14,7 +14,8 @@
 //! one, the lane waits the time the refusal names and sends again on the same
 //! session, for as long as the request lives.
 //! A dated capacity refusal from route selection delays the next pick without
-//! excluding a model or spending an attempt.
+//! excluding a model or spending an attempt. While routing can't choose yet
+//! (`routing_not_ready`), every pick asks again for up to 30 minutes in all.
 //! Runner interruptions keep the selected route and do not spend the
 //! provider-failure retry allowance. While the runner itself is away the slot
 //! keeps asking it, a pause apart, for as long as it takes: only the daemon's
@@ -37,6 +38,7 @@ use super::{
     InvalidReviewReply, LaneBackend, RouteChoice, RouteExhaustion, RouteSettlement, Slot,
     StageError, Transient, REPORT_ENTRY_LIMIT, SLOT_ATTEMPTS,
 };
+use crate::routing_wait::{RoutingWait, ROUTING_NOT_READY};
 
 #[cfg(test)]
 mod tests;
@@ -587,6 +589,10 @@ pub(super) struct RoutePlan {
     /// Waits already spent on routing's account or concurrency-cap refusals,
     /// which space out the account rechecks.
     selection_waits: usize,
+    /// Picks routing answered with `routing_not_ready`, which space out the next ones.
+    not_ready_waits: i64,
+    /// What is left of the time this slot waits for routing to be ready.
+    not_ready_budget: Duration,
     terminal_admission_budget: Duration,
     terminal_capacity_reset: Option<i64>,
     /// What is left of [`LOST_RUN_BUDGET`].
@@ -632,6 +638,10 @@ impl RoutePlan {
             routing_retry_at_ms: None,
             failure_retry_at_ms: None,
             selection_waits: 0,
+            not_ready_waits: 0,
+            not_ready_budget: Duration::from_millis(
+                crate::routing_wait::MAX_ROUTING_WAIT_MS as u64,
+            ),
             terminal_admission_budget: Duration::from_millis(
                 crate::routing_wait::MAX_ROUTING_WAIT_MS as u64,
             ),
@@ -675,7 +685,7 @@ impl RoutePlan {
                 if self.routes >= SLOT_ATTEMPTS {
                     return Next::Exhausted;
                 }
-                match backend.select_route(self.slot, self.excluded.clone()).await {
+                match self.pick(backend).await {
                     Ok(route) => {
                         self.take_route(&route);
                         break route;
@@ -723,6 +733,34 @@ impl RoutePlan {
             route,
             attempt: self.attempts,
         }
+    }
+
+    /// Ask routing for a route without the ones this slot has tried. While routing
+    /// answers that it can't choose yet, ask again on its backoff: that answer says
+    /// nothing about models or accounts, and it ends without a change to the request.
+    async fn pick<B: LaneBackend + ?Sized>(&mut self, backend: &B) -> Result<RouteChoice, String> {
+        loop {
+            let cause = match backend.select_route(self.slot, self.excluded.clone()).await {
+                Ok(route) => return Ok(route),
+                Err(cause) => cause,
+            };
+            let Some(delay) = self.not_ready_delay(&cause) else {
+                return Err(cause);
+            };
+            tokio::time::sleep(delay).await;
+        }
+    }
+
+    /// The pause before the next pick when `cause` is routing's `routing_not_ready`;
+    /// `None` for every other refusal, and once the slot has used up its budget.
+    fn not_ready_delay(&mut self, cause: &str) -> Option<Duration> {
+        let now = crate::routing_wait::now_ms();
+        let wait = RoutingWait::select_after(cause, now, i64::MAX, self.not_ready_waits)
+            .filter(|wait| wait.reason == ROUTING_NOT_READY)?;
+        let delay = Duration::from_millis(u64::try_from(wait.retry_at.saturating_sub(now)).ok()?);
+        self.not_ready_budget = self.not_ready_budget.checked_sub(delay)?;
+        self.not_ready_waits = wait.refused_probes;
+        Some(delay)
     }
 
     /// Start using a route routing selected, excluding it from later picks.
@@ -784,10 +822,7 @@ impl RoutePlan {
         if self.backstop_replacement {
             return None;
         }
-        let replacement = backend
-            .select_route(self.slot, self.exclusions())
-            .await
-            .ok()?;
+        let replacement = self.pick(backend).await.ok()?;
         if replacement
             .exclusion_keys()
             .iter()
@@ -851,7 +886,7 @@ impl RoutePlan {
         else {
             return None;
         };
-        match backend.select_route(self.slot, self.excluded.clone()).await {
+        match self.pick(backend).await {
             Ok(route) if runner_placement(&route) != placement => {
                 self.take_route(&route);
                 Some(route)

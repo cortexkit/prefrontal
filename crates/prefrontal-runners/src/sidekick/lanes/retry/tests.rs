@@ -203,6 +203,42 @@ async fn account_availability_reasons_use_an_earlier_reset_with_either_spelling(
     }
 }
 
+fn not_ready() -> String {
+    let refusal =
+        serde_json::from_value(crate::routing_wait::refusal_fixture(ROUTING_NOT_READY)).unwrap();
+    crate::routing_cooldown::v1_select_refusal_error(&refusal)
+}
+
+/// Routing answers this while it starts, or while it can't read what a choice depends on.
+#[tokio::test(start_paused = true)]
+async fn a_lookup_waits_until_routing_can_choose() {
+    let backend = RefuseThenRoute::new((0..3).map(|_| not_ready()));
+    let mut plan = plan();
+    let started = Instant::now();
+
+    assert!(matches!(
+        plan.next(&backend).await,
+        Next::Run { attempt: 1, .. }
+    ));
+    assert_eq!(started.elapsed(), Duration::from_secs(5 + 10 + 20));
+    assert_eq!(backend.selects.load(Ordering::SeqCst), 4);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lookup_says_why_when_routing_stays_unready() {
+    let backend = RefuseThenRoute::new((0..100).map(|_| not_ready()));
+    let mut plan = plan();
+    let started = Instant::now();
+
+    assert!(matches!(plan.next(&backend).await, Next::Exhausted));
+    let waited = started.elapsed();
+    assert!(
+        waited > Duration::from_secs(28 * 60) && waited <= Duration::from_secs(30 * 60),
+        "{waited:?}"
+    );
+    assert!(plan.exhaustion().routing_reason.is_some());
+}
+
 #[tokio::test(start_paused = true)]
 async fn account_rechecks_back_off_when_the_dated_refusal_is_stale() {
     let reset = Some(crate::routing_wait::now_ms() - 1_000);
