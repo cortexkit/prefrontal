@@ -121,7 +121,9 @@ clock changes and removed when monitoring ends or is suppressed. A spec campaign
 (a multi-part job the `work` tool plans and then runs as separate worker
 tasks, its slices) has no deadline of its own once its slices are running; each
 slice is monitored separately.
-Without a snapshot, those waits use a stored fallback if present; board reads
+Without a snapshot, those waits use a stored fallback if present. An item that
+reaches such work through another item takes the fallback of the item that waits
+on the work directly, never its own. Board reads
 never parse run records to infer a deadline. A returned `eta_ms` is accompanied by
 `eta_source: "manual" | "wait"`; items without a due time omit both fields.
 Board-hygiene ETA-passed nudges do not apply to wait-derived due times.

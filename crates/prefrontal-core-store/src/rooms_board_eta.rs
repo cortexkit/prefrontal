@@ -348,6 +348,9 @@ pub(super) fn agent_item_eta(
     // become one: it's there to get an answer from that agent. An agent's own undated
     // item doesn't make everything behind it look late.
     let mut ends_elsewhere = false;
+    // The stall monitor watches the work at the end of the chain, also while it has no
+    // date. An eta that an item on the way kept from before would only call it late.
+    let mut ends_at_undated_work = false;
     let leaf_eta = loop {
         let current = target.as_deref().unwrap_or(item);
         let reference = native_wait_ref(current);
@@ -363,7 +366,10 @@ pub(super) fn agent_item_eta(
             match wait_due(conn, reference, delay)? {
                 Some(WaitDate::OpenUserAsk) => return Ok(None),
                 Some(WaitDate::Due(at)) => break Some((at, BoardEtaSource::Wait)),
-                None => {}
+                None => {
+                    ends_at_undated_work = reference
+                        .is_some_and(|r| r.starts_with("work:") || r.starts_with("consult:"));
+                }
             }
             if manual.is_some()
                 || current.state != BoardLaneItemState::Blocked
@@ -410,10 +416,12 @@ pub(super) fn agent_item_eta(
     if target.is_none() {
         return Ok(leaf_eta.or(manual));
     }
+    let leaf_eta = leaf_eta.map(|(eta, _)| (eta, BoardEtaSource::Wait));
+    if ends_at_undated_work {
+        return Ok(leaf_eta);
+    }
     Ok(leaf_eta
-        .map(|(eta, _)| eta)
-        .or(target_fallback)
-        .map(|eta| (eta, BoardEtaSource::Wait))
+        .or(target_fallback.map(|eta| (eta, BoardEtaSource::Wait)))
         .or(no_eta_due)
         .or(manual))
 }

@@ -397,6 +397,49 @@ fn a_wait_on_ones_own_undated_item_has_no_date() {
     assert_eq!(fix().0, DUE);
 }
 
+/// Work that was started again has no date at first. The eta that an item kept from
+/// before must not come back into view then: it has often passed.
+#[test]
+fn a_chain_that_ends_at_undated_work_is_not_late_by_an_older_eta() {
+    let (_dir, store) = fixture("board-item-chain-undated-work");
+    for id in ["owner", "waiter"] {
+        seed_agent(&store, id);
+    }
+    let write = |sql: &str| {
+        store
+            .with_board_write_for_test(|conn| conn.execute_batch(sql))
+            .unwrap();
+    };
+    write(
+        "INSERT INTO board(agent) VALUES ('owner'), ('waiter');
+         INSERT INTO board_lane(agent,id,title,status,rev,position,updated_at,last_seq) VALUES
+            ('owner','theirs','Theirs','open',1,0,1,1),
+            ('waiter','mine','Mine','open',1,0,1,1);
+         INSERT INTO board_item(agent,id,lane_id,position,text,state,changed_at,eta_ms,
+                                wait_ref,wait_on,wait_since) VALUES
+            ('owner','slice','theirs',0,'Slice','blocked',1,NULL,'work:wi_again','worker',1),
+            ('owner','release','theirs',1,'Release','blocked',1,10,'item:owner/slice','owner',1),
+            ('waiter','update','mine',0,'Update','blocked',1,20,'item:owner/release','owner',1)",
+    );
+    let eta = |agent: &str, id: &str| {
+        let (_, board) = store.board_agent_state_with_change_seq(agent, 100).unwrap();
+        let board = json!(board);
+        let items = board["laneBlocks"][0]["items"].as_array().unwrap();
+        items.iter().find(|item| item["id"] == id).unwrap()["eta_ms"].clone()
+    };
+    assert_eq!(eta("owner", "release"), Value::Null);
+    assert_eq!(eta("waiter", "update"), Value::Null);
+
+    write("UPDATE board_item SET eta_ms=200 WHERE id='slice'");
+    for (agent, id) in [
+        ("owner", "slice"),
+        ("owner", "release"),
+        ("waiter", "update"),
+    ] {
+        assert_eq!(eta(agent, id), 200, "{id}");
+    }
+}
+
 #[test]
 fn waits_on_me_seeks_both_ranges_and_bounds_cold_page_reads() {
     use prefrontal_core::write_ledger::with_store_label;
