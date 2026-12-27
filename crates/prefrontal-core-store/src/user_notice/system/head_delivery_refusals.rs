@@ -341,6 +341,24 @@ pub(crate) fn account_refused(
     Ok(())
 }
 
+/// The chat works in another folder now, and its runner may have refused the old one.
+/// A hold for a module that the person hasn't allowed stays.
+pub(crate) fn folder_changed(conn: &Connection, agent: &str, now: i64) -> rusqlite::Result<()> {
+    let released = conn.execute(
+        "DELETE FROM runner_head_delivery_refusals
+         WHERE agent_id=?1 AND host_refused=1 AND module_hold IS NULL",
+        [agent],
+    )?;
+    if released != 0 {
+        close_condition(
+            conn,
+            &SystemNoticePrefix::HeadDeliveryRefusals.key(agent),
+            now,
+        )?;
+    }
+    Ok(())
+}
+
 fn log_account_notice(agent: &str, (code, nested): (&str, Option<&str>)) {
     tracing::info!(
         agent_id = %agent,

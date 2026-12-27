@@ -1198,6 +1198,11 @@ impl AlfonsoCoreStore {
                 parent_ref.as_deref(),
                 now,
             )?;
+            if let Some(agent) = &row.agent_id {
+                crate::user_notice::system::head_delivery_refusals::folder_changed(
+                    &tx, agent, now,
+                )?;
+            }
             tx.commit()?;
             Ok(true)
         })
@@ -2389,6 +2394,50 @@ mod tests {
                 .unwrap()
                 .expect("head scope row")
         }
+    }
+
+    /// The runner refused the messages because it couldn't open the old folder. Without a
+    /// new try they'd wait until the runner restarts.
+    #[test]
+    fn a_new_folder_lets_the_refused_messages_out_again() {
+        let fixture = Fixture::new("workdir-refusal");
+        fixture.add_head("agent-a", "project-a", "ses-a");
+        fixture.store().reconcile_session_scopes(5, WINDOW).unwrap();
+        let held = |module: Option<&str>| {
+            fixture
+                .store()
+                .with_conn(|c| {
+                    c.execute(
+                        "INSERT INTO runner_head_delivery_refusals
+                            (agent_id,consecutive_refusals,first_refused_at_ms,host_refused,module_hold)
+                         VALUES ('agent-a',1,1,1,?1)",
+                        [module],
+                    )
+                    .map(|_| ())
+                })
+                .unwrap();
+            let scope = fixture.head("agent-a");
+            assert!(fixture
+                .store()
+                .begin_next_head_scope_epoch_for_workdir(&scope.scope_ref, scope.scope_epoch, 10)
+                .unwrap());
+            fixture
+                .store()
+                .with_conn(|c| {
+                    c.query_row(
+                        "SELECT count(*) FROM runner_head_delivery_refusals",
+                        [],
+                        |r| r.get::<_, i64>(0),
+                    )
+                })
+                .unwrap()
+        };
+        assert_eq!(held(None), 0);
+        assert_eq!(
+            held(Some("word-guard")),
+            1,
+            "the person still has to allow it"
+        );
     }
 
     #[test]

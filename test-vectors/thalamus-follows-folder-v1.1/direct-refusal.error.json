@@ -1,0 +1,20 @@
+{
+  "code": "invalid_params",
+  "detail": {
+    "causes": [
+      {
+        "code": "folder_missing",
+        "group": "not_found",
+        "module": "llm-runner",
+        "started": "no",
+        "values": {
+          "folder": "/example/follows-folder/project"
+        }
+      }
+    ],
+    "field": "scope",
+    "path": "/example/follows-folder/project",
+    "problem": "workdir_missing"
+  },
+  "message": "This chat's working folder cannot be opened on this computer."
+}
