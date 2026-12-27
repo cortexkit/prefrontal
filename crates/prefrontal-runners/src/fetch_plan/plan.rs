@@ -490,10 +490,10 @@ pub fn say_turn_end_word(spec: &PlanSpec) -> Option<String> {
 /// head without core's `say`, whose closing text is its answer.
 ///
 /// A head that has `say` gets none. Some models (GLM-5.3 among them) have the tool and still
-/// answer with plain text, and the apps take every text of a reply stamped `say` for a work
-/// note, so the person sees no answer. For a reply without a stamp they show the last text of
-/// a turn that called no `say`, which is right for both kinds of models. `say` can be named
-/// once every published app shows such a text under that stamp, too.
+/// answer with plain text, and the app reader takes every text of a reply stamped `say` for a
+/// work note, so the person sees no answer. For a reply without a stamp it shows the last text
+/// of a turn that called no `say`, which is right for both kinds of models. `say` can be named
+/// once the published reader shows such a text under that stamp, too; the apps go by it alone.
 pub fn head_reply_method(
     spec: &PlanSpec,
 ) -> Option<cortexkit_role_llm_runner::reply_method::ReplyMethod> {
