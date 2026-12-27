@@ -188,8 +188,8 @@
     },
     "prefrontal": {
       "answer": {
-        "catalog_digest": "37e7ef811139c8966fd408c485444bc617b30fcd106c864e15dc3189c2bd0580",
-        "generation": "f4c282b0f724eb01d14a064c46666635e45d2cad6371f2441414fb9f4ac38b27",
+        "catalog_digest": "7b3eacebbc4fe2c12e5b9c3f365a9f08a523901ee967e0eb87d986b77023551e",
+        "generation": "842564e192dc6ffb7750d659f600807a55a4aaa8b460fb7ddf82f355743ccb92",
         "presets": [
           "head",
           "worker",
@@ -390,7 +390,7 @@
             "capabilities": [
               "prefrontal:inbox/v1"
             ],
-            "description": "Your inbox and your own do-not-disturb. Choose one action. list: shows items for you and for workers you launched, as metadata only. It counts unread and already-read items apart. family, state and task_id narrow the list; limit and offset page it. held: true means do-not-disturb holds the item. read: shows one item's body by its item_id from list, and marks it read. A message or result you read here won't also arrive as a notice, unless it was already on its way; room digests still arrive. You can't read an item the user's do-not-disturb holds until it ends. dnd_set: turns on your own do-not-disturb for the next `minutes`, 1 to 60. Notices wait, except the user's messages, answers to your asks, and news about work you delegated: your workers' results, questions and problems, sidekick answers, and Athena and campaign results. Calling it again replaces the end time. dnd_end: ends your own do-not-disturb now, and the held notices arrive together. It can't end the user's do-not-disturb.",
+            "description": "Your inbox and your own do-not-disturb. Choose one action. list: shows items for you and for workers you launched, as metadata only. It counts unread and already-read items apart. family, state and task_id narrow the list; limit and offset page it. held: true means do-not-disturb holds the item. read: shows one item's body by its item_id from list, and marks it read. What you read here, room posts included, won't also arrive as a notice, unless it was already on its way. You can't read an item the user's do-not-disturb holds until it ends. dnd_set: turns on your own do-not-disturb for the next `minutes`, 1 to 60. Notices wait, except the user's messages, answers to your asks, and news about work you delegated: your workers' results, questions and problems, sidekick answers, and Athena and campaign results. Calling it again replaces the end time. dnd_end: ends your own do-not-disturb now, and the held notices arrive together. It can't end the user's do-not-disturb, which holds the news about your delegated work, too, unless that work began while it was on.",
             "input_schema": {
               "additionalProperties": false,
               "properties": {
@@ -711,7 +711,7 @@
             "capabilities": [
               "prefrontal:runner_head_tools/v1"
             ],
-            "description": "Ask your task-giver a question, or manage your asks. action defaults to create. From a worker, create blocks until the parent answers; from a head it parks for the user (for a hired Fonso, for the Fonso it reports to) and returns at once.\n- A question: question, plus options when the likely answers are known.\n- A decision also takes default_decision, why_it_matters, scope, context and reversibility. Use it when silence should act, when the action can't be undone, and to get a proposal, plan or design approved. The proposal goes in context or an attached file, never only in chat. Example: question \"Post the drafted reply to the review on the login pull request?\", options [\"Post the reply\", \"Hold the reply\"], default_decision \"Hold the reply\", why_it_matters \"The reply is public and appears under the project's GitHub account.\", scope \"One public pull request\", reversibility 0.3, attachments: the draft. Edits are asked for in chat, not with a third option.\n- A form: title and questions (1-6 across rounds), each with an id, a kind (single, multi, text, long_text or number) and a recommended answer, which silence uses. A form holds several questions about one decision or subject; separate concerns are separate asks. To get a document approved, attach it as Markdown, put the verdict (Approve or Request changes) first and one question per open question (the user can't answer a question that sits inside the document), and leave reversibility out so the ask waits for the user.\n- list {state?}; read {id} (entries or query show older clarification entries in full); update changes only the fields it sends (follow_up: true reopens an answered form with 1-3 new questions); dismiss {id, resolution}; append {id, text} answers a clarification.\n- answer {id, answer or answers} and escalate {id, note}: an ask that a Fonso reporting to you routed to you. Answer it yourself when you can decide; escalate passes it to the user with your note, and a copy of the user's answer comes back to you.",
+            "description": "Ask your task-giver a question, or manage your asks. action defaults to create. From a worker, create blocks until the parent answers; from a head it parks for the user (for a hired Fonso, for the Fonso it reports to) and returns at once.\n- A question: question, plus options when the likely answers are known.\n- A decision also takes default_decision, why_it_matters, scope, context and reversibility. Use it when silence should act, when the action can't be undone, and to get a proposal, plan or design approved. The proposal goes in context or an attached file, never only in chat. Example: question \"Post the drafted reply to the review on the login pull request?\", options [\"Post the reply\", \"Hold the reply\"], default_decision \"Hold the reply\", why_it_matters \"The reply is public and appears under the project's GitHub account.\", scope \"One public pull request\", reversibility 0.3, attachments: the draft. Edits are asked for in chat, not with a third option.\n- A form: title and questions (1-6 across rounds), each with an id, a kind (single, multi, text, long_text or number) and a recommended answer, which silence uses. A form holds several questions about one decision or subject; separate concerns are separate asks. To get a document approved, attach it as Markdown, put the verdict (Approve or Request changes) first and one question per open question (the user can't answer a question that sits inside the document), and leave reversibility out so the ask waits for the user.\n- list {state?}; read {id} (entries or query show older clarification entries in full, attachment opens one attached file); update changes only the fields it sends (follow_up: true reopens an answered form with 1-3 new questions); dismiss {id, resolution}; append {id, text} answers a clarification.\n- answer {id, answer or answers} and escalate {id, note}: an ask that a Fonso reporting to you routed to you. Answer it yourself when you can decide; escalate passes it to the user with your note, and a copy of the user's answer comes back to you.",
             "input_schema": {
               "$schema": "https://json-schema.org/draft/2020-12/schema",
               "additionalProperties": false,
@@ -742,6 +742,10 @@
                 "answers": {
                   "description": "answer: your answers to a form routed to you, by question id",
                   "type": "object"
+                },
+                "attachment": {
+                  "description": "read: the art_ id of one attached file, to get its content (text or an image)",
+                  "type": "string"
                 },
                 "attachments": {
                   "description": "what the user would open to decide; attach it, never paste it into the text: file paths, URLs or artifact ids, as strings or {path}/{url}/{artifact_id} objects. Issue and pull request links in the text are added automatically; files are not. A file is a copy, refreshed when you write on the ask again.",
@@ -997,9 +1001,9 @@
             ],
             "name": "ask",
             "result_format": "tool-result/v1",
-            "schema_digest": "b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b",
+            "schema_digest": "95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb",
             "semantics": 1,
-            "version": "1.5.1"
+            "version": "1.6.0"
           },
           {
             "capabilities": [
@@ -1143,7 +1147,7 @@
                   "type": "string"
                 },
                 "iq": {
-                  "description": "reasoning demand 0-100",
+                  "description": "reasoning demand 0-100; with reject on a campaign slice, the demand of its next run",
                   "maximum": 100,
                   "minimum": 0,
                   "type": "integer"
@@ -1175,7 +1179,7 @@
                   "type": "string"
                 },
                 "offset": {
-                  "description": "show: paging offset for a long message or answer",
+                  "description": "show: where to continue a long message or answer, or the line to resume a single-file diff from",
                   "maximum": 9007199254740991,
                   "minimum": 0,
                   "type": "integer"
@@ -1285,7 +1289,7 @@
             "result_format": "tool-result/v1",
             "schema_digest": "6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd",
             "semantics": 1,
-            "version": "1.4.0"
+            "version": "1.4.1"
           },
           {
             "capabilities": [
@@ -1301,8 +1305,20 @@
                   "type": "boolean"
                 },
                 "lane": {
-                  "description": "show only: render one lane by exact title or id.",
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 20,
+                      "minItems": 1,
+                      "type": "array"
+                    }
+                  ],
+                  "description": "show only: render only these lanes, by exact title or id; one or a list"
                 },
                 "offset": {
                   "description": "Byte offset to continue from, copied from the previous page's continuation.",
@@ -1343,9 +1359,9 @@
             ],
             "name": "board",
             "result_format": "tool-result/v1",
-            "schema_digest": "eb6517089f7bca3f7c7ea4cea4c39e999f3f9a123928e40eb86c0e09bef89367",
+            "schema_digest": "fc01b6598a912f79a0374f458b9e4d747eb62a502b6cb803f1dcdf453d0c3826",
             "semantics": 1,
-            "version": "1.2.1"
+            "version": "1.3.0"
           },
           {
             "capabilities": [
@@ -1368,6 +1384,10 @@
                     "list"
                   ],
                   "type": "string"
+                },
+                "all": {
+                  "description": "list: show every room, also those with nothing unread and no post in the last 14 days",
+                  "type": "boolean"
                 },
                 "attest": {
                   "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
@@ -1483,9 +1503,9 @@
             ],
             "name": "room",
             "result_format": "tool-result/v1",
-            "schema_digest": "d0d269063046949a4dcb26a0b7b1c7c6820573a89d9e28e169ed20a3b4f9e34a",
+            "schema_digest": "2155f71dc26f3d0165d74db6607bf5323c6bc268500408fd14c26c7da0793f8a",
             "semantics": 1,
-            "version": "2.2.0"
+            "version": "2.3.0"
           },
           {
             "capabilities": [
@@ -1915,7 +1935,7 @@
                   "type": "string"
                 },
                 "urgency": {
-                  "description": "high | medium (default) | low",
+                  "description": "high: reaches the target at its next step, even while a command runs; medium (default): with its next tool result, or about a minute after it arrives when it's idle; low: when it has been idle for a minute, at the latest with its next tool result after an hour",
                   "type": "string"
                 }
               },
@@ -1931,7 +1951,7 @@
             "result_format": "tool-result/v1",
             "schema_digest": "fd7251a7343b1b088bfa7dc3c1a8014b74a3083c4796b38b77f971772113e3ca",
             "semantics": 1,
-            "version": "1.1.1"
+            "version": "1.1.2"
           },
           {
             "capabilities": [
