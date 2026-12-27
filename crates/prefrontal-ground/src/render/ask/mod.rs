@@ -7,10 +7,6 @@ mod thread;
 #[cfg(test)]
 mod read_tests;
 
-pub fn handles(method: &str) -> bool {
-    method == OP_RENDER
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderError {
     pub code: &'static str,
@@ -24,16 +20,6 @@ impl RenderError {
             message: message.into(),
         }
     }
-}
-
-pub fn dispatch(method: &str, input: &Value) -> Result<Value, RenderError> {
-    if method != OP_RENDER {
-        return Err(RenderError {
-            code: "unknown_method",
-            message: format!("unknown method '{method}'"),
-        });
-    }
-    render(input)
 }
 
 pub fn normalize_options_in_params(params: &mut Value) -> Vec<String> {
@@ -74,7 +60,7 @@ fn option_label(value: &Value) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-fn render(input: &Value) -> Result<Value, RenderError> {
+pub fn render(input: &Value) -> Result<Value, RenderError> {
     let operation = string_field(input, "operation")?;
     let now_ms = input
         .get("now_ms")
@@ -681,22 +667,19 @@ mod tests {
 
     #[test]
     fn list_marks_the_recommended_option_after_its_label() {
-        let reply = dispatch(
-            OP_RENDER,
-            &json!({
-                "operation": "list",
-                "now_ms": 1000,
-                "asks": [{
-                    "requestID": "ask_a",
-                    "question": "Deploy?",
-                    "askedAt": 1000,
-                    "options": [
-                        {"label": "Deploy", "recommended": true},
-                        {"label": "Hold"}
-                    ]
-                }]
-            }),
-        )
+        let reply = render(&json!({
+            "operation": "list",
+            "now_ms": 1000,
+            "asks": [{
+                "requestID": "ask_a",
+                "question": "Deploy?",
+                "askedAt": 1000,
+                "options": [
+                    {"label": "Deploy", "recommended": true},
+                    {"label": "Hold"}
+                ]
+            }]
+        }))
         .unwrap();
         assert!(reply["rendered_text"]
             .as_str()
@@ -743,29 +726,24 @@ mod tests {
     #[test]
     fn list_and_read_show_kept_for_later_and_open_words() {
         let now = 1_800_000_000_000i64;
-        let empty = dispatch(
-            OP_RENDER,
-            &json!({"operation": "list", "state": "open", "now_ms": now, "asks": []}),
-        )
-        .unwrap();
+        let empty =
+            render(&json!({"operation": "list", "state": "open", "now_ms": now, "asks": []}))
+                .unwrap();
         assert_eq!(empty["rendered_text"], "No open questions.");
 
-        let list = dispatch(
-            OP_RENDER,
-            &json!({
-                "operation": "list", "state": "open", "now_ms": now,
-                "asks": [
-                    {"requestID": "ask_noted", "question": "Ship?", "askedAt": now - 60 * 60_000,
-                     "silencePolicy": {"mode": "block"},
-                     "kept_for_later": {"at_ms": now - 5 * 60_000, "note": "After release"}},
-                    {"requestID": "ask_bare", "question": "Ship?", "askedAt": now - 10 * 60_000,
-                     "silencePolicy": {"mode": "veto_window"},
-                     "kept_for_later": {"at_ms": now - 15 * 60_000}},
-                    {"requestID": "ask_plain", "question": "Deploy?", "askedAt": now - 120 * 60_000,
-                     "silencePolicy": {"mode": "block"}},
-                ]
-            }),
-        )
+        let list = render(&json!({
+            "operation": "list", "state": "open", "now_ms": now,
+            "asks": [
+                {"requestID": "ask_noted", "question": "Ship?", "askedAt": now - 60 * 60_000,
+                 "silencePolicy": {"mode": "block"},
+                 "kept_for_later": {"at_ms": now - 5 * 60_000, "note": "After release"}},
+                {"requestID": "ask_bare", "question": "Ship?", "askedAt": now - 10 * 60_000,
+                 "silencePolicy": {"mode": "veto_window"},
+                 "kept_for_later": {"at_ms": now - 15 * 60_000}},
+                {"requestID": "ask_plain", "question": "Deploy?", "askedAt": now - 120 * 60_000,
+                 "silencePolicy": {"mode": "block"}},
+            ]
+        }))
         .unwrap();
         assert_eq!(
             list["rendered_text"].as_str().unwrap(),
@@ -778,55 +756,43 @@ mod tests {
         );
 
         // Non-open lists keep their filter header and per-row state words.
-        let all = dispatch(
-            OP_RENDER,
-            &json!({
-                "operation": "list", "state": "all", "now_ms": now,
-                "asks": [{"requestID": "ask_done", "question": "Done?", "askedAt": now - 60_000,
-                          "answeredAt": now, "silencePolicy": {"mode": "block"}}]
-            }),
-        )
+        let all = render(&json!({
+            "operation": "list", "state": "all", "now_ms": now,
+            "asks": [{"requestID": "ask_done", "question": "Done?", "askedAt": now - 60_000,
+                      "answeredAt": now, "silencePolicy": {"mode": "block"}}]
+        }))
         .unwrap();
         assert_eq!(
             all["rendered_text"],
             "1 question(s):\n  ask_done · Done? · answered 1m ago · on silence: block"
         );
 
-        let read_noted = dispatch(
-            OP_RENDER,
-            &json!({
-                "operation": "read", "now_ms": now,
-                "request": {"requestID": "ask_noted", "question": "Ship?",
-                            "kept_for_later": {"at_ms": now - 5 * 60_000, "note": "After release"}}
-            }),
-        )
+        let read_noted = render(&json!({
+            "operation": "read", "now_ms": now,
+            "request": {"requestID": "ask_noted", "question": "Ship?",
+                        "kept_for_later": {"at_ms": now - 5 * 60_000, "note": "After release"}}
+        }))
         .unwrap();
         assert_eq!(
             read_noted["rendered_text"].as_str().unwrap(),
             "ask_noted · open, kept for later by the user 5m ago\nTheir note: After release\nQuestion: Ship?"
         );
 
-        let read_bare = dispatch(
-            OP_RENDER,
-            &json!({
-                "operation": "read", "now_ms": now,
-                "request": {"requestID": "ask_bare", "question": "Ship?",
-                            "kept_for_later": {"at_ms": now - 15 * 60_000}}
-            }),
-        )
+        let read_bare = render(&json!({
+            "operation": "read", "now_ms": now,
+            "request": {"requestID": "ask_bare", "question": "Ship?",
+                        "kept_for_later": {"at_ms": now - 15 * 60_000}}
+        }))
         .unwrap();
         assert_eq!(
             read_bare["rendered_text"].as_str().unwrap(),
             "ask_bare · open, kept for later by the user 15m ago\nQuestion: Ship?"
         );
 
-        let read_plain = dispatch(
-            OP_RENDER,
-            &json!({
-                "operation": "read", "now_ms": now,
-                "request": {"requestID": "ask_plain", "question": "Ship?"}
-            }),
-        )
+        let read_plain = render(&json!({
+            "operation": "read", "now_ms": now,
+            "request": {"requestID": "ask_plain", "question": "Ship?"}
+        }))
         .unwrap();
         assert_eq!(
             read_plain["rendered_text"],

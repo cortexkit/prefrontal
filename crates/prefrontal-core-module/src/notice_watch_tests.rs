@@ -372,6 +372,7 @@ async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
     assert_eq!(system_dismissed["kind"], "changes");
     assert_eq!(system_dismissed["changed"][0]["row"]["notices"], json!([]));
     assert_eq!(system_dismissed["changed"][0]["row"]["mutes"], json!(mutes));
+    let removed_mute = mutes[0]["muteId"].clone();
     let mut sample = json!({"consumers":["desktop","phone"],"request":{"method":"notice.watch","params":{}},"reply":initial,"changes":[sent,muted,dismissed,system,system_muted,system_dismissed]});
     placeholders(&mut sample);
     counters_neutral(&mut sample);
@@ -396,6 +397,12 @@ async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
         assert_eq!(sample, expected);
     }
     rig.cancel(route, corr).await;
+    let unmuted = rig.read(route, "notice.unmute", json!({"muteId":removed_mute})).await.unwrap();
+    assert_eq!(unmuted["muteId"], removed_mute);
+    let list = rig.read(route, "notice.list", json!({})).await.unwrap();
+    let remaining = list["mutes"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_ne!(remaining[0]["muteId"], removed_mute);
 }
 
 #[tokio::test]

@@ -558,21 +558,19 @@ async fn record_policy_ask(
     let filing = stamp_plain_ask_head(&mut params, Some(route), state).await;
     let settings =
         crate::managed_settings::ask_settings(state, "ask.record", &params, Some(root)).await;
-    dispatch::dispatch_with_attestation(
-        "ask.record",
+    crate::management_request::store::call(
+        crate::operations::Op::AskRecord,
         params,
         &state.store,
-        Some(root),
-        None,
-        None,
-        None,
-        false,
-        &[],
-        Some(dispatch::ask::AskDispatchContext {
-            filing_head: Some(&filing),
-            settings: settings.as_ref(),
+        crate::management_request::store::StoreContext {
+            route_project_root: Some(root),
+            ask: Some(dispatch::ask::AskDispatchContext {
+                filing_head: Some(&filing),
+                settings: settings.as_ref(),
+                ..Default::default()
+            }),
             ..Default::default()
-        }),
+        },
     )
     .unwrap();
 }

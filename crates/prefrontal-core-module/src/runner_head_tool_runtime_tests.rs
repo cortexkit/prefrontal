@@ -634,7 +634,7 @@ async fn inbox_messages(f: &Fixture) -> Vec<Value> {
     let inbox = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "peer.list_inbox",
+        crate::operations::Op::PeerListInbox,
         json!({"toSessionID": "ses_caller", "callerHarness": "opencode", "callerDirectory": f.head.route_origin_path, "state": "all", "limit": 100, "offset": 0}),
     )
     .await
@@ -769,7 +769,7 @@ async fn a_runner_heads_peer_send_and_board_update_run_as_the_head() {
         codemode_head_runtime::op(
             &f.state,
             &f.head,
-            "board.render",
+            crate::operations::Op::BoardRender,
             json!({"harness": "opencode", "session": "ses_caller", "callerDirectory": f.head.route_origin_path, "args": {"verb": "show"}, "nowMs": now_ms()}),
         )
         .await
@@ -879,7 +879,7 @@ async fn a_runner_heads_ask_list_is_bounded_and_reports_the_full_count() {
     for i in 0..30 {
         let id = format!("ask-{i:03}");
         let ask = codemode_head_runtime::op(
-            &f.state, &f.head, "ask.record",
+            &f.state, &f.head, crate::operations::Op::AskRecord,
             json!({"requestID": id, "recipientKind": "user", "askerSessionID": "ses_caller", "question": "Approve?", "askedAt": i}),
         ).await.unwrap();
         assert_eq!(ask["request"]["requestID"], id, "{ask}");
@@ -1152,8 +1152,7 @@ async fn ask_list_legacy_byte_offset_recovers_a_cut_text_page() {
             "open",
         )
         .unwrap();
-    let rendered = ask::dispatch(
-        "ask.render",
+    let rendered = ask::render(
         &json!({"operation": "list", "state": "open", "asks": asks, "total": 30, "now_ms": now}),
     )
     .unwrap();
@@ -1424,7 +1423,7 @@ async fn ask_update_reports_the_changed_kind_in_a_six_question_open_form() {
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": "ses_caller", "callerHarness": "opencode", "state": "open"}),
     )
     .await
@@ -1529,7 +1528,7 @@ async fn ask_with_path_attachment(
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": f.head.session, "state": "open"}),
     )
     .await
@@ -1573,7 +1572,7 @@ async fn ask_create_and_update_classify_bare_unmapped_attachment_paths() {
         let asks = codemode_head_runtime::op(
             &f.state,
             &f.head,
-            "ask.list_pending_for_user",
+            crate::operations::Op::AskListPendingForUser,
             json!({"askerSessionID": f.head.session, "state": "open"}),
         )
         .await
@@ -1652,7 +1651,7 @@ async fn a_large_attached_file_costs_a_handful_of_store_writes() {
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": f.head.session, "state": "open"}),
     )
     .await
@@ -1858,7 +1857,7 @@ async fn ask_update_names_removed_attachments_and_skips_the_note_without_them() 
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": f.head.session, "state": "open"}),
     )
     .await
@@ -1952,7 +1951,7 @@ async fn attach_png_to_ask(
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": "ses_caller", "callerHarness": "opencode", "state": "open"}),
     )
     .await
@@ -2137,7 +2136,7 @@ async fn consecutive_review_replies_and_round_use_the_refreshed_ask_attachment()
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": "ses_caller", "callerHarness": "opencode", "state": "open"}),
     )
     .await
@@ -2153,7 +2152,7 @@ async fn consecutive_review_replies_and_round_use_the_refreshed_ask_attachment()
         session: "ckios-phone".into(),
         ..f.head.clone()
     };
-    let opened = crate::dispatch_review_op(&f.state, "review.create", json!({"sendId": "pinned-notes",
+    let opened = crate::dispatch_review_op(&f.state, crate::operations::Op::ReviewCreate, json!({"sendId": "pinned-notes",
             "subject": {"kind": "artifact", "artifact": original, "sha256": format!("{:x}", Sha256::digest(&original_bytes)), "ask": ask},
             "notes": [{"clientNoteId": "c1", "kind": "comment", "text": "First note."},
                       {"clientNoteId": "c2", "kind": "comment", "text": "Second note."}]}),
@@ -2272,7 +2271,7 @@ async fn attachment_review_round_uses_the_reattached_file_version() {
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID":"ses_caller", "callerHarness":"opencode", "state":"open"}),
     )
     .await
@@ -2290,7 +2289,7 @@ async fn attachment_review_round_uses_the_reattached_file_version() {
     };
     let opened = crate::dispatch_review_op(
         &f.state,
-        "review.create",
+        crate::operations::Op::ReviewCreate,
         json!({
             "sendId":"phone-design-note",
             "subject":{"kind":"artifact", "artifact":original, "sha256":first_sha, "ask":ask},
@@ -2483,7 +2482,7 @@ async fn ask_path_attachments_serve_resolved_absolute_source_paths() {
         let asks = codemode_head_runtime::op(
             &f.state,
             &f.head,
-            "ask.list_pending_for_user",
+            crate::operations::Op::AskListPendingForUser,
             json!({"askerSessionID": "ses_caller", "callerHarness": "opencode", "state": "open"}),
         )
         .await
@@ -2502,13 +2501,8 @@ async fn ask_path_attachments_serve_resolved_absolute_source_paths() {
         assert_eq!(projection["attachments"][1]["kind"], "link");
         let id = projection["attachments"][0]["artifactId"].as_str().unwrap();
         let caller = artifacts_v2::owner_from_session(&f.state.store, Some("ses_caller")).unwrap();
-        let get = artifacts_v2::dispatch(
-            artifacts_v2::OP_GET,
-            json!({"artifact_id": id}),
-            &f.state.store,
-            &caller,
-        )
-        .unwrap();
+        let get = artifacts_v2::get_artifact(json!({"artifact_id": id}), &f.state.store, &caller)
+            .unwrap();
         assert_eq!(get["sourcePath"], expected.to_str().unwrap());
         std::fs::remove_file(&path).unwrap();
         assert_eq!(
@@ -2534,7 +2528,7 @@ async fn a_runner_heads_ask_parks_for_the_user_and_returns_at_once() {
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": "ses_caller", "callerHarness": "opencode", "state": "open"}),
     )
     .await
@@ -2686,7 +2680,7 @@ async fn pending_ask_id(f: &Fixture, question: &str) -> String {
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": "ses_caller", "callerHarness": "opencode", "state": "open"}),
     )
     .await
@@ -2705,7 +2699,7 @@ async fn pending_ask_id_except(f: &Fixture, except_id: &str) -> String {
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": "ses_caller", "callerHarness": "opencode", "state": "open"}),
     )
     .await
@@ -3776,7 +3770,7 @@ async fn a_runner_heads_room_runs_every_action_as_the_head() {
     // Another member's open channel, which the head joins and then leaves.
     let other = "rm_other-open";
     dispatch_room(
-        "rooms.create",
+        crate::operations::Op::RoomsCreate,
         json!({"harness": "opencode", "sessionId": "ses_other", "callerDirectory": f.head.route_origin_path, "roomId": other, "mode": "channel", "title": "Open channel", "invitees": [], "joinPolicy": "open"}),
         &f.state.store,
         Some(&f.head.route_origin_path),
@@ -3891,7 +3885,7 @@ async fn shared_meeting_wait_does_not_spin_on_its_unconfirmed_rsvp() {
     let root = &f.head.route_origin_path;
     let room = "rm_r13-shared-meeting";
     let created = crate::dispatch_room(
-        "rooms.create",
+        crate::operations::Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": root,
             "roomId": room, "mode": "meeting", "title": "Shared meeting", "minQuorum": 2,
@@ -3918,7 +3912,7 @@ async fn shared_meeting_wait_does_not_spin_on_its_unconfirmed_rsvp() {
     );
 
     let first_step = crate::dispatch_room(
-        "rooms.wait_step",
+        crate::operations::Op::RoomsWaitStep,
         json!({
             "harness": "opencode", "sessionId": "ses_caller", "callerDirectory": root,
             "roomId": room, "tool": "meeting", "meetings": true, "immediate": true,
@@ -3956,7 +3950,14 @@ async fn shared_meeting_wait_does_not_spin_on_its_unconfirmed_rsvp() {
         .unwrap()
         .unwrap();
     // Another waiter may already have selected the effect before admission.
-    let repeated = crate::dispatch_room("rooms.rsvp", rsvp, &f.state.store, None, None).unwrap();
+    let repeated = crate::dispatch_room(
+        crate::operations::Op::RoomsRsvp,
+        rsvp,
+        &f.state.store,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(repeated.value["state"], "sending");
     assert_eq!(repeated.value["eventId"], queued.record.event_id);
     echo_room(&f);
@@ -3981,7 +3982,7 @@ async fn a_refused_auto_rsvp_is_reported_once_then_asked_again() {
     let root = &f.head.route_origin_path;
     let room = "rm_r14-refused-rsvp";
     let created = crate::dispatch_room(
-        "rooms.create",
+        crate::operations::Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": root,
             "roomId": room, "mode": "meeting", "title": "Shared meeting", "minQuorum": 2,
@@ -3998,7 +3999,7 @@ async fn a_refused_auto_rsvp_is_reported_once_then_asked_again() {
 
     // The first wait asks for the seat; the RSVP goes to the hub.
     let first_step = crate::dispatch_room(
-        "rooms.wait_step",
+        crate::operations::Op::RoomsWaitStep,
         json!({
             "harness": "opencode", "sessionId": "ses_caller", "callerDirectory": root,
             "roomId": room, "tool": "meeting", "meetings": true, "immediate": true,
@@ -4015,7 +4016,14 @@ async fn a_refused_auto_rsvp_is_reported_once_then_asked_again() {
     rsvp["harness"] = json!("opencode");
     rsvp["sessionId"] = json!("ses_caller");
     rsvp["callerDirectory"] = json!(root);
-    let sent = crate::dispatch_room("rooms.rsvp", rsvp, &f.state.store, None, None).unwrap();
+    let sent = crate::dispatch_room(
+        crate::operations::Op::RoomsRsvp,
+        rsvp,
+        &f.state.store,
+        None,
+        None,
+    )
+    .unwrap();
     assert_eq!(sent.value["state"], "sending");
 
     // The hub refuses that RSVP: its copy of the room fails the RSVP's checks.
@@ -4138,7 +4146,7 @@ async fn a_shared_room_write_receipt_leaves_with_the_replay_window() {
     let path = root.join("store.sqlite");
     let room = "rm_r14-request-receipt";
     let created = crate::dispatch_room(
-        "rooms.create",
+        crate::operations::Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": root,
             "roomId": room, "mode": "channel", "title": "Shared channel", "invitees": []
@@ -4151,7 +4159,7 @@ async fn a_shared_room_write_receipt_leaves_with_the_replay_window() {
     assert_eq!(created.value["state"], "sending");
     echo_room(&f);
     let posted = crate::dispatch_room(
-        "rooms.post",
+        crate::operations::Op::RoomsPost,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": root,
             "roomId": room, "text": "hello", "sendId": "r14-post-1"
@@ -4379,7 +4387,7 @@ async fn a_runner_heads_peer_inbox_discards_its_own_message() {
     let after = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "peer.get_inbox_message",
+        crate::operations::Op::PeerGetInboxMessage,
         json!({"id": pmid, "toSessionID": "ses_caller", "callerHarness": "opencode", "callerDirectory": f.head.route_origin_path}),
     )
     .await

@@ -341,14 +341,14 @@ mod campaign_owner_prompt {
                     "UPDATE campaign SET refired_from=?2 WHERE campaign_id=?1", [successor, CAMPAIGN],
                 ).unwrap();
             }
-            let reply = dispatch("persist_answer", json!({
+            let reply = call_for_test(super::persist_answer, json!({
                 "requestID": id, "answer": "fold and mint as-is", "callerSession": OWNER,
             }), &store, None).unwrap();
             assert_eq!(reply["ok"], !went_on, "{reply}");
             let notice = reply[if went_on { "error" } else { "ownerLoopOutcome" }].as_str().unwrap();
             if went_on {
                 assert!(notice.contains("park") && notice.contains("refire"), "{notice}");
-                let reply = dispatch("prompt_campaign", json!({
+                let reply = call_for_test(super::prompt_campaign, json!({
                     "taskID": CAMPAIGN, "prompt": "fold and mint as-is", "callerSession": OWNER,
                 }), &store, None).unwrap();
                 // The campaign's own id leads the head to the one that took over.
@@ -464,16 +464,16 @@ mod campaign_owner_prompt {
         input.question = "The machine plan is absent.\n\n1. refire\n2. keep parked".into();
         input.options = Some(serde_json::from_value(json!([{"label": "refire"}, {"label": "keep parked"}])).unwrap());
         store.record(&input).unwrap();
-        let read = dispatch("get", json!({"requestID": id, "callerSession": OWNER, "callerIsHead": true}), &store, None).unwrap();
+        let read = call_for_test(super::get, json!({"requestID": id, "callerSession": OWNER, "callerIsHead": true}), &store, None).unwrap();
         let seen = read["ownerSeenAtMs"].as_i64().unwrap();
         let answer = "We'll refire after the owner reviews the plan.";
-        let prompt = dispatch("prompt_campaign", json!({
+        let prompt = call_for_test(super::prompt_campaign, json!({
             "taskID": CAMPAIGN, "callerSession": OWNER, "prompt": answer, "promptReceivedAtMs": seen + 1,
         }), &store, None).unwrap();
         assert!(prompt.get("specRefire").is_none());
         let text = prompt["rendered_text"].as_str().unwrap();
         assert!(text.contains("refire; keep parked"), "{prompt}");
-        let direct = dispatch("persist_answer", json!({
+        let direct = call_for_test(super::persist_answer, json!({
             "requestID": id, "callerSession": OWNER, "answer": answer, "expectedRevision": 1,
         }), &store, None).unwrap();
         assert_eq!(direct["code"], "spec_recovery_answer_invalid");
@@ -579,7 +579,7 @@ mod campaign_owner_prompt {
                     assert!(reply.contains(&format!("Answered parked ask {id}:")), "{answer:?}: {reply}");
                 } else {
                     register_owner_head(&store);
-                    let reply = dispatch("persist_answer", json!({
+                    let reply = call_for_test(super::persist_answer, json!({
                         "requestID": id, "answer": answer, "callerSession": OWNER, "expectedRevision": 1,
                     }), &store, None).unwrap();
                     assert_eq!(reply["ok"], true, "{answer:?}: {reply}");
@@ -695,14 +695,14 @@ mod campaign_owner_prompt {
             ).is_none(), "fold-budget replies go through its option parser, not the recovery refire route");
 
             if via_prompt {
-                let read = dispatch("get", json!({"requestID": id, "callerSession": OWNER, "callerIsHead": true}), &store, None).unwrap();
+                let read = call_for_test(super::get, json!({"requestID": id, "callerSession": OWNER, "callerIsHead": true}), &store, None).unwrap();
                 let seen = read["ownerSeenAtMs"].as_i64().unwrap();
-                let reply = dispatch("prompt_campaign", json!({
+                let reply = call_for_test(super::prompt_campaign, json!({
                     "taskID": CAMPAIGN, "callerSession": OWNER, "prompt": answer, "promptReceivedAtMs": seen + 1,
                 }), &store, None).unwrap();
                 assert!(reply["rendered_text"].as_str().is_some_and(|text| text.starts_with("Answered parked ask")), "{answer:?}: {reply}");
             } else {
-                let reply = dispatch("persist_answer", json!({
+                let reply = call_for_test(super::persist_answer, json!({
                     "requestID": id, "answer": answer, "callerSession": OWNER, "answeredBy": OWNER, "expectedRevision": 1,
                 }), &store, None).unwrap();
                 assert_eq!(reply["ok"], true, "{answer:?}: {reply}");
@@ -795,12 +795,12 @@ mod campaign_owner_prompt {
         let store = fresh_store("campaign-read-ask");
         let id = "spec-finding-detail-missing-ct_owner_prompt";
         record_owner_ask(&store, id, CAMPAIGN);
-        let read = dispatch("get", json!({
+        let read = call_for_test(super::get, json!({
             "requestID": id, "callerSession": OWNER, "callerIsHead": true,
         }), &store, None).unwrap();
         let seen = read["ownerSeenAtMs"].as_i64().unwrap();
         assert_eq!(read["noticeDeliveredAtMs"], seen);
-        let reply = dispatch("prompt_campaign", json!({
+        let reply = call_for_test(super::prompt_campaign, json!({
             "taskID": CAMPAIGN, "callerSession": OWNER, "prompt": "keep parked",
             "promptReceivedAtMs": seen + 1,
         }), &store, None).unwrap();
@@ -832,10 +832,10 @@ mod campaign_owner_prompt {
         let item = store.inbox_core_item_by_source("ask_wake", "key", id).unwrap().unwrap();
         assert_eq!(item.state, ItemState::Pending);
         assert!(item.attempt_id.is_none());
-        let unseen = dispatch("get_active_for_task", json!({"taskID": task}), &store, None).unwrap();
+        let unseen = call_for_test(super::get_active_for_task, json!({"taskID": task}), &store, None).unwrap();
         assert!(unseen.get("noticeDeliveredAtMs").is_none());
 
-        let read = dispatch("get", json!({
+        let read = call_for_test(super::get, json!({
             "requestID": id, "callerSession": OWNER, "callerIsHead": true,
         }), &store, None).unwrap();
         assert!(read["ownerSeenAtMs"].is_i64());
@@ -964,7 +964,7 @@ mod campaign_owner_prompt {
         record_owner_ask(&store, id, CAMPAIGN);
         let label = "Supply corrected rulings and refire";
         let answer = "Supply corrected rulings and refire\n\nCorrected rulings.\n\n1. Keep the public contract.";
-        let prompt = |text, received_at| dispatch("prompt_campaign", json!({
+        let prompt = |text, received_at| call_for_test(super::prompt_campaign, json!({
             "taskID": CAMPAIGN, "callerSession": OWNER, "prompt": text,
             "promptReceivedAtMs": received_at,
         }), &store, None).unwrap();
@@ -1205,14 +1205,14 @@ mod campaign_owner_prompt {
             slices: vec![MintSliceInput { title: "Pending".into(), acceptance_criteria: vec!["Scoped tests".into()], dependencies: vec![], file_fence: vec![], description: None }],
         }).unwrap();
         let slice = format!("wi:{CAMPAIGN}:1:s1");
-        let amend = |caller: &str, iq: Value| dispatch("prompt_campaign", json!({"taskID":slice,"callerSession":caller,"iq":iq}), &store, None);
+        let amend = |caller: &str, iq: Value| call_for_test(super::prompt_campaign, json!({"taskID":slice,"callerSession":caller,"iq":iq}), &store, None);
         assert!(amend("ses_other", json!(88)).unwrap()["rendered_text"].as_str().unwrap().contains("campaign_owner_required"));
         assert!(amend(OWNER, json!(101)).is_err());
         assert!(amend(OWNER, json!(88.5)).is_err());
         assert!(store.slice_owner_demand(&slice).unwrap().is_none());
         assert!(amend(OWNER, json!(88)).unwrap()["rendered_text"].as_str().unwrap().contains("Owner demand override stored"));
         assert_eq!(store.slice_owner_demand(&slice).unwrap().unwrap().iq, Some(88));
-        let invalid_pin = dispatch("prompt_campaign", json!({"taskID":slice,"callerSession":OWNER,"model":"not a pin"}), &store, None).unwrap_err();
+        let invalid_pin = call_for_test(super::prompt_campaign, json!({"taskID":slice,"callerSession":OWNER,"model":"not a pin"}), &store, None).unwrap_err();
         assert_eq!(invalid_pin.code, "invalid_model_pin");
     }
 
@@ -1269,7 +1269,7 @@ mod campaign_owner_prompt {
     // owner-ask producer added anywhere in the scanned crates cannot go
     // unnoticed. Keys are `<workspace-relative file>::<function>`.
     const OTHER_ASK_WRITERS: &[(&str, &str)] = &[
-        ("dispatch/ask.rs::dispatch_with_evidence_root", "ask.update_user_ask: rewrites an open user ask in place"),
+        ("dispatch/ask.rs::update_user_ask", "ask.update_user_ask: rewrites an open user ask in place"),
         ("main.rs::handle_ask_tool_call_with_fallback_id", "a worker's ask tool call, asked by the worker's session"),
         ("runner_head_tool_runtime/hire_tool.rs::execute", "a hire or retire decision addressed to the person, not a campaign owner ask"),
         ("session_notice.rs::dispatch_session_notice_inner", "a head or user ask parked for a worker session notice"),

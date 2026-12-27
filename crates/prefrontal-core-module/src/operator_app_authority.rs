@@ -1413,7 +1413,7 @@ mod tests {
                 })
                 .map_err(|error| error.code)?;
             dispatch_room(
-                method,
+                crate::operations::Op::from_name(method).unwrap(),
                 params,
                 &state.store,
                 Some(&route.route_origin_path),

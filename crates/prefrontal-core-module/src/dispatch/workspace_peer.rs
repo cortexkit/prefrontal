@@ -2,19 +2,29 @@
 //! checking its live seat.
 
 use super::*;
+use crate::management_request::store::{call, StoreContext};
+use crate::operations::Op;
 
 pub(crate) async fn dispatch_workspace_peer(
     state: &crate::CoreState,
     route: &crate::RouteContext,
-    method: &str,
+    op: Op,
     params: &Value,
     verified: &[prefrontal_core::attestation::VerifiedWords],
 ) -> Option<Result<Value, OpError>> {
     use prefrontal_core_store::agent_registry::AgentRole;
     use subc_protocol::scope::ScopeKind;
 
-    let op = method.strip_prefix("peer.")?;
-    if !peer_messages::handles(op) {
+    if !matches!(
+        op,
+        Op::PeerEnqueueMessage
+            | Op::PeerListPeers
+            | Op::PeerListInbox
+            | Op::PeerCountInbox
+            | Op::PeerGetInboxMessage
+            | Op::PeerMarkRead
+            | Op::PeerDiscardMessage
+    ) {
         return None;
     }
     let stamp = route
@@ -56,7 +66,7 @@ pub(crate) async fn dispatch_workspace_peer(
             .as_deref()
             .filter(|id| !id.is_empty() && verified_seat)
             .ok_or_else(peer_messages::workspace_peer_not_admitted)?;
-        let roster = if op == "list_peers" {
+        let roster = if op == Op::PeerListPeers {
             let scope = crate::agent_registry_ops::PeerListScope::parse(params)
                 .map_err(|error| invalid(error.message))?;
             let projects = state.projects_consumer.load();
@@ -78,19 +88,24 @@ pub(crate) async fn dispatch_workspace_peer(
         } else {
             None
         };
-        let value = peer_messages::dispatch_workspace(
+        let value = call(
             op,
             params.clone(),
             &state.store,
-            agent_id,
-            &route.harness,
-            &route.session,
-            roster.as_ref(),
-            verified,
+            StoreContext {
+                workspace_roster: roster.as_ref(),
+                workspace_peer: Some(peer_messages::WorkspacePeer {
+                    agent_id,
+                    harness: &route.harness,
+                    session: &route.session,
+                }),
+                verified,
+                ..StoreContext::default()
+            },
         )?;
         state
             .manager
-            .recheck_queued_notices_after_mutation(method, Some(agent_id))
+            .recheck_queued_notices_after_mutation(op.row().name, Some(agent_id))
             .await;
         Ok(value)
     }

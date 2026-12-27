@@ -2,6 +2,9 @@
 
 use super::{runtime::prepare_data, *};
 
+mod handlers;
+pub(crate) use handlers::{call, review_error, StoreContext};
+
 fn project_root(route: Option<&RouteContext>) -> Option<PathBuf> {
     route
         .and_then(|route| route.caller_project_from_stamp_or_unstamped_route().folder)
@@ -36,7 +39,7 @@ async fn verified_words(
     )
 }
 
-pub(super) async fn rooms(mut request: Request<'_>) -> HandlerOutcome {
+pub(super) async fn rooms(mut request: Request<'_>, op: Op) -> HandlerOutcome {
     if let Err(refusal) = prepare_data(&mut request).await {
         return refusal;
     }
@@ -68,7 +71,7 @@ pub(super) async fn rooms(mut request: Request<'_>) -> HandlerOutcome {
     };
     let signal_seq = room_signal_seq(&envelope.method, &envelope.params);
     match dispatch::dispatch_room_with_attestation(
-        &envelope.method,
+        op,
         envelope.params,
         &state.store,
         route_project_root.as_deref(),
@@ -101,7 +104,7 @@ pub(super) async fn rooms(mut request: Request<'_>) -> HandlerOutcome {
     }
 }
 
-pub(super) async fn board_read(mut request: Request<'_>) -> HandlerOutcome {
+pub(super) async fn board_read(mut request: Request<'_>, op: Op) -> HandlerOutcome {
     if let Err(refusal) = prepare_data(&mut request).await {
         return refusal;
     }
@@ -147,15 +150,17 @@ pub(super) async fn board_read(mut request: Request<'_>) -> HandlerOutcome {
     let paired_app = paired_app_caller(route_context.as_ref());
     match tokio::task::spawn_blocking(move || {
         prefrontal_core::write_ledger::with_store_label(method.clone(), || {
-            dispatch_with_identity_and_config_with_workspace_roster(
-                &method,
+            call(
+                op,
                 params,
                 &store,
-                root.as_deref(),
-                principal.as_deref(),
-                route_binding_snapshot,
-                None,
-                paired_app,
+                StoreContext {
+                    route_project_root: root.as_deref(),
+                    principal: principal.as_deref(),
+                    route_binding: route_binding_snapshot.as_ref(),
+                    operator_app: paired_app,
+                    ..StoreContext::default()
+                },
             )
         })
     })
@@ -170,7 +175,7 @@ pub(super) async fn board_read(mut request: Request<'_>) -> HandlerOutcome {
     }
 }
 
-pub(super) async fn artifact_range(mut request: Request<'_>) -> HandlerOutcome {
+pub(super) async fn artifact_range(mut request: Request<'_>, op: Op) -> HandlerOutcome {
     if let Err(refusal) = prepare_data(&mut request).await {
         return refusal;
     }
@@ -191,15 +196,17 @@ pub(super) async fn artifact_range(mut request: Request<'_>) -> HandlerOutcome {
         .and_then(RouteContext::binding_snapshot);
     let artifact_principal = bound_session(route_context.as_ref());
     // Module and operator grants read the daemon-stamped route context, not the agent principal.
-    dispatch::artifact_range::dispatch(
-        &ctx,
-        &envelope.method,
-        envelope.params,
-        &state.store,
-        artifact_principal,
-        route_binding_snapshot.as_ref(),
-        route_context.as_ref(),
-    )
+    let read = dispatch::artifact_range::ReadContext {
+        store: &state.store,
+        principal: artifact_principal,
+        binding: route_binding_snapshot.as_ref(),
+        caller_route: route_context.as_ref(),
+    };
+    match op {
+        Op::ArtifactStat => dispatch::artifact_range::stat(envelope.params, read),
+        Op::ArtifactReadRange => dispatch::artifact_range::read_range(&ctx, envelope.params, read),
+        _ => unreachable!("artifact range route accepts only stat and read range"),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -210,7 +217,7 @@ pub(super) enum StoreOp {
     BoardUpdate,
 }
 
-pub(super) async fn serve(mut request: Request<'_>, op: StoreOp) -> HandlerOutcome {
+pub(super) async fn serve(mut request: Request<'_>, op: Op, kind: StoreOp) -> HandlerOutcome {
     let filing_head = match prepare_data(&mut request).await {
         Ok(filing_head) => filing_head,
         Err(refusal) => return refusal,
@@ -228,12 +235,12 @@ pub(super) async fn serve(mut request: Request<'_>, op: StoreOp) -> HandlerOutco
         ..
     } = request;
     let route_project_root = project_root(route_context.as_ref());
-    if matches!(op, StoreOp::Peer) {
+    if matches!(kind, StoreOp::Peer) {
         if let Some(route) = route_context.as_ref() {
             if let Some(result) = dispatch::dispatch_workspace_peer(
                 &state,
                 route,
-                &envelope.method,
+                op,
                 &envelope.params,
                 &verified_words,
             )
@@ -298,34 +305,30 @@ pub(super) async fn serve(mut request: Request<'_>, op: StoreOp) -> HandlerOutco
             .or(route_identity_context),
     )
     .await;
-    let dispatched = if matches!(op, StoreOp::Upload) {
-        use prefrontal_base::attachments::commands::{self, APPEND};
-
+    let dispatched = if matches!(kind, StoreOp::Upload) {
         let store = Arc::clone(&state.store);
         let method = envelope.method.clone();
+        let operator_app = operator_app_authority::operator_app(route_context.as_ref());
         // Each of these waits for its upload's lock, and a commit holds that lock while it
         // reads the whole file back. Keep the entire operation on the blocking pool: the
         // lock spans both the spool file and the row that describes it.
         match tokio::task::spawn_blocking(move || {
             prefrontal_core::write_ledger::with_store_label(method.clone(), || {
-                if method == APPEND {
-                    commands::dispatch_append(envelope.params, envelope.payload.as_deref(), &store)
-                } else {
-                    commands::dispatch(&method, envelope.params, &store)
-                }
+                call(
+                    op,
+                    envelope.params,
+                    &store,
+                    StoreContext {
+                        attachment_payload: envelope.payload.as_deref(),
+                        operator_app,
+                        ..StoreContext::default()
+                    },
+                )
             })
         })
         .await
         {
-            Ok(result) => result.map_err(|error| dispatch::OpError {
-                detail: error
-                    .max_bytes
-                    .filter(|_| operator_app_authority::operator_app(route_context.as_ref()))
-                    .map(|most| json!({"most": most})),
-                code: error.code,
-                message: error.message,
-                retry_after_ms: None,
-            }),
+            Ok(result) => result,
             Err(error) => {
                 // A caller of `attachment.begin` has no id yet to ask the status of. Sent
                 // again for the same file, it goes on with the upload it started.
@@ -354,27 +357,25 @@ pub(super) async fn serve(mut request: Request<'_>, op: StoreOp) -> HandlerOutco
     } else if let Some((route, module_id)) =
         artifact_routes::module_caller(route_context.as_ref(), &envelope.method)
     {
-        artifact_routes::dispatch(
-            &state.store,
-            route,
-            module_id,
-            &envelope.method,
-            envelope.params,
+        artifact_routes::dispatch(&state.store, route, module_id, op, envelope.params).map(
+            |(result, owner_session)| {
+                artifact_principal = Some(owner_session);
+                result
+            },
         )
-        .map(|(result, owner_session)| {
-            artifact_principal = Some(owner_session);
-            result
-        })
-    } else if matches!(op, StoreOp::BoardUpdate) {
+    } else if matches!(kind, StoreOp::BoardUpdate) {
         let admissions = prefrontal_base::heap_future::heap_future(|| {
             fleet_share::board::admissions(&state, &envelope.params["ops"])
         })
         .await;
-        dispatch::board::update_with_fleet_waits(
+        call(
+            op,
             envelope.params,
             &state.store,
-            false,
-            Some(&admissions),
+            StoreContext {
+                board_admissions: Some(&admissions),
+                ..StoreContext::default()
+            },
         )
     } else {
         let ask_caller_head = crate::ask_route_identity::ask_owner_on_route(
@@ -383,22 +384,24 @@ pub(super) async fn serve(mut request: Request<'_>, op: StoreOp) -> HandlerOutco
             &state,
         )
         .await;
-        dispatch::dispatch_with_attestation(
-            &envelope.method,
+        call(
+            op,
             envelope.params,
             &state.store,
-            route_identity_context,
-            artifact_principal.as_deref(),
-            route_binding_snapshot,
-            None,
-            operator_app_authority::operator_app(route_context.as_ref()),
-            &verified_words,
-            Some(dispatch::ask::AskDispatchContext {
-                observed: None,
-                caller_head_agent: ask_caller_head.as_deref(),
-                filing_head: filing_head.as_ref(),
-                settings: ask_settings.as_ref(),
-            }),
+            StoreContext {
+                route_project_root: route_identity_context,
+                principal: artifact_principal.as_deref(),
+                route_binding: route_binding_snapshot.as_ref(),
+                operator_app: operator_app_authority::operator_app(route_context.as_ref()),
+                verified: &verified_words,
+                ask: Some(dispatch::ask::AskDispatchContext {
+                    observed: None,
+                    caller_head_agent: ask_caller_head.as_deref(),
+                    filing_head: filing_head.as_ref(),
+                    settings: ask_settings.as_ref(),
+                }),
+                ..StoreContext::default()
+            },
         )
     };
     match dispatched {

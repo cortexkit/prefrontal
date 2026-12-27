@@ -7,10 +7,6 @@ pub const OP_RENDER: &str = "peer.render";
 
 const INBOX_AUTHORITY_TRAILER: &str = "Authoritative for peer messages accepted after 2026-08-28; system notices, room invites, and wake digests are not listed here.";
 
-pub fn handles(method: &str) -> bool {
-    method == OP_RENDER
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderError {
     pub code: &'static str,
@@ -26,13 +22,7 @@ impl RenderError {
     }
 }
 
-pub fn dispatch(method: &str, input: &Value) -> Result<Value, RenderError> {
-    if method != OP_RENDER {
-        return Err(RenderError {
-            code: "unknown_method",
-            message: format!("unknown method '{method}'"),
-        });
-    }
+pub fn render(input: &Value) -> Result<Value, RenderError> {
     let operation = string_field(input, &["operation"])
         .ok_or_else(|| RenderError::invalid("peer.render requires string operation"))?;
     let mut reply = Map::new();
@@ -693,7 +683,7 @@ mod tests {
     use super::*;
 
     fn render(input: Value) -> String {
-        dispatch(OP_RENDER, &input).unwrap()["rendered_text"]
+        super::render(&input).unwrap()["rendered_text"]
             .as_str()
             .unwrap()
             .to_string()

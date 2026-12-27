@@ -65,10 +65,9 @@ fn notice_path_is_copied_into_readable_artifact_and_inventory_on_send_and_update
             json!([{"artifact_id":artifact_id,"title":"Census"}])
         );
         std::fs::remove_file(&path).unwrap();
-        let list = crate::notice_app::call(&store, "notice.list", &json!({}), 102).unwrap();
+        let list = crate::notice_app::list(&store, &json!({}), 102).unwrap();
         assert_eq!(list["notices"][0]["attachments"], attachments);
-        let read = artifacts_v2::dispatch(
-            artifacts_v2::OP_READ,
+        let read = artifacts_v2::read_artifact_content(
             json!({"artifact_id":artifact_id,"offset":0}),
             &store,
             &caller(&scope),
@@ -162,7 +161,7 @@ fn notice_urls_and_artifact_ids_pass_unchanged() {
         {"artifact_id":"art_fedcba9876543210"}]);
     let reply = call(&store, Some(&scope), &request(attachments.clone()), || 100).unwrap();
     assert_eq!(stored(&store, reply["id"].as_i64().unwrap()), attachments);
-    let list = crate::notice_app::call(&store, "notice.list", &json!({}), 100).unwrap();
+    let list = crate::notice_app::list(&store, &json!({}), 100).unwrap();
     assert_eq!(
         list["notices"][0]["attachments"],
         json!([

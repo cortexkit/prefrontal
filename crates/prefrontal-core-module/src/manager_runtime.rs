@@ -3718,14 +3718,11 @@ impl ManagerRuntime {
                 message: error.message,
             })?;
         self.resolve_harness_session(session_id);
-        crate::harness_controls::dispatch(
-            crate::harness_controls::OP_CAPABILITIES,
-            params,
-            self.store.as_ref(),
-        )
-        .map_err(|error| ManagerOpError {
-            code: error.code,
-            message: error.message,
+        crate::harness_controls::capabilities(params, self.store.as_ref()).map_err(|error| {
+            ManagerOpError {
+                code: error.code,
+                message: error.message,
+            }
         })
     }
 

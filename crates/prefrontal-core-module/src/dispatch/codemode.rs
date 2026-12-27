@@ -40,6 +40,28 @@ pub(crate) async fn core_op_with_observed_ask(
         AskGetActiveForTask
         | AskPersistAnswer
         | AskPromptCampaign
+        | AskAppendContext
+        | AskUpdateUserAsk
+        | AskSupervisorAnswer
+        | AskSupervisorEscalate
+        | AskRender
+        | RoomsRsvp
+        | RoomsEnter
+        | RoomsPollOpen
+        | RoomsPollVote
+        | RoomsPollClose
+        | RoomsGrantStage
+        | RoomsReleaseStage
+        | RoomsAgendaAdvance
+        | RoomsTool
+        | RoomsWaitStep
+        | PeerListPeers
+        | PeerListInbox
+        | PeerCountInbox
+        | PeerGetInboxMessage
+        | PeerMarkRead
+        | PeerDiscardMessage
+        | PeerRender
         | WorkCampaignView
         | WorkCancelCampaignItem
         | WorkCreate
@@ -49,7 +71,7 @@ pub(crate) async fn core_op_with_observed_ask(
         | WorkRenderPrompt
         | WorkRenderWait
         | WorkSetStatus
-        | WorkStampMerged => op_with_attestation(state, route, method, params, &[], observed).await,
+        | WorkStampMerged => op_with_attestation(state, route, op, params, &[], observed).await,
         _ => prefrontal_base::heap_future::heap_future(|| {
             crate::management_request::manager::serve(
                 &state.manager,

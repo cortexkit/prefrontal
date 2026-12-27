@@ -54245,7 +54245,7 @@ async fn running_work_prompt_reports_only_this_sends_runner_receipt() {
             assert_eq!(rt.store.get_intent(&effect_id).unwrap().unwrap().status, effect_status);
             reply["view"] = json!("prompted");
             reply["task_id"] = json!(task_id);
-            let rendered = renderer::dispatch(renderer::OP_RENDER_PROMPT, &reply).unwrap();
+            let rendered = json!({"rendered_text": renderer::render_prompt(&reply).unwrap()});
             assert!(rendered["rendered_text"].as_str().unwrap().contains(expected_text), "{rendered}");
             assert!(!rendered.to_string().contains("probe-only-run"), "{rendered}");
             assert_eq!(rendered.to_string().contains("queued for a new turn"), delivery == "queued_next_turn", "{rendered}");
@@ -54308,7 +54308,7 @@ async fn a_message_accepted_into_a_held_run_names_the_held_call() {
     );
     reply["view"] = json!("prompted");
     reply["task_id"] = json!(task_id);
-    let rendered = renderer::dispatch(renderer::OP_RENDER_PROMPT, &reply).unwrap();
+    let rendered = json!({"rendered_text": renderer::render_prompt(&reply).unwrap()});
     assert!(
         rendered["rendered_text"]
             .as_str()
@@ -54430,7 +54430,7 @@ async fn broca_immediate_turn_work_prompt_is_not_a_joined_steer() {
         );
         reply["view"] = json!("prompted");
         reply["task_id"] = json!(task_id);
-        let rendered = renderer::dispatch(renderer::OP_RENDER_PROMPT, &reply).unwrap();
+        let rendered = json!({"rendered_text": renderer::render_prompt(&reply).unwrap()});
         assert!(
             rendered["rendered_text"]
                 .as_str()

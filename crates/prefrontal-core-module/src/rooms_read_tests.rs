@@ -145,7 +145,7 @@ fn person_call(
         .map_err(|e| e.code)?;
     let state = handler.state().unwrap();
     dispatch_room(
-        method,
+        crate::operations::Op::from_name(method).unwrap(),
         params,
         &state.store,
         Some(&route.route_origin_path),
@@ -179,7 +179,7 @@ fn host_post_reply(
 ) -> Value {
     clock.set_now(at);
     dispatch_room(
-        "rooms.post",
+        crate::operations::Op::RoomsPost,
         json!({"roomId": id, "harness": "opencode", "sessionId": "ses_room_host", "callerDirectory": phone.route_origin_path, "text": text, "sendId": format!("host-{at}")}),
         &state.store,
         Some(&phone.route_origin_path),
@@ -664,7 +664,7 @@ async fn only_other_peoples_named_posts_plan_a_mention_push() {
     assert_eq!(person_row(&handler, &phone, meeting)["unreadCount"], 0);
     let grant_params = json!({"roomId": meeting, "harness": "opencode", "sessionId": "ses_room_host", "callerDirectory": phone.route_origin_path, "target": {"harness": "ck-operator", "sessionId": "operator"}, "sendId": "floor-to-human"});
     let grant = dispatch_room(
-        "rooms.grant_stage",
+        crate::operations::Op::RoomsGrantStage,
         grant_params.clone(),
         &state.store,
         Some(&phone.route_origin_path),
@@ -681,7 +681,7 @@ async fn only_other_peoples_named_posts_plan_a_mention_push() {
         grant["grant"]["grantSeq"].as_i64().unwrap()
     );
     let replay = dispatch_room(
-        "rooms.grant_stage",
+        crate::operations::Op::RoomsGrantStage,
         grant_params,
         &state.store,
         Some(&phone.route_origin_path),
@@ -980,7 +980,7 @@ async fn room_hub_wire_create_and_offline_post_return_sending_and_read_lists_the
         input["sessionId"] = json!("ses_room_host");
         input["callerDirectory"] = json!(route.route_origin_path);
         dispatch_room(
-            method,
+            crate::operations::Op::from_name(method).unwrap(),
             input,
             &state.store,
             Some(&route.route_origin_path),
@@ -1097,7 +1097,7 @@ async fn drain_mentions(state: &CoreState, now: i64) {
 /// One post by the head through the wire op, as its plugin sends it.
 fn head_wire_post(state: &CoreState, head: &RouteContext, id: &str, text: &str, key: &str) -> i64 {
     dispatch_room(
-        "rooms.post",
+        crate::operations::Op::RoomsPost,
         json!({"roomId": id, "harness": "opencode", "sessionId": "ses_caller", "callerDirectory": head.route_origin_path, "text": text, "sendId": key}),
         &state.store,
         Some(&head.route_origin_path),

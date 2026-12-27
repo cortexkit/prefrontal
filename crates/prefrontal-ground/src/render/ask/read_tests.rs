@@ -8,7 +8,7 @@ fn read_thread(request: Value, mut input: Value) -> Result<Value, RenderError> {
     input["operation"] = json!("read");
     input["now_ms"] = json!(5000);
     input["request"] = request;
-    dispatch(OP_RENDER, &input)
+    render(&input)
 }
 
 fn text(reply: &Value) -> &str {

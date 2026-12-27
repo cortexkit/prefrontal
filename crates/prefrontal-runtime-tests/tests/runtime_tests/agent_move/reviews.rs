@@ -129,8 +129,7 @@ async fn reviews_move_with_fresh_events_scoped_notes_and_their_artifacts() {
     b.refcounts();
     let a = a.restart();
     for (review, version) in [("carried", "v2"), ("stay-freeze", "initial")] {
-        let refusal = reviews::dispatch(
-            reviews::OP_ROUND,
+        let refusal = reviews::serve_round(
             &review_round_params(review, version, "ordinary"),
             &a.store,
             35,
@@ -390,8 +389,7 @@ async fn review_references_refuse_carried_uploads_and_preserve_changed_children_
     );
     assert_eq!(kept.notes[0].note_id, "n1");
     assert_eq!(kept.notes[0].replies[0].text, "Changed reply");
-    let error = prefrontal_base::reviews::dispatch(
-        prefrontal_base::reviews::OP_ROUND,
+    let error = prefrontal_base::reviews::serve_round(
         &review_round_params("carried", "v2", "released"),
         &a.store,
         60,

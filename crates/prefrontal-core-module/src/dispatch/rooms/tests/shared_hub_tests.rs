@@ -75,7 +75,14 @@ fn grant_stage_uses_the_replicated_seat_of_a_remote_member() {
             .as_object_mut()
             .unwrap()
             .extend(args.as_object().unwrap().clone());
-        dispatch(method, params, store, None, None).unwrap();
+        dispatch(
+            Op::from_name(&format!("rooms.{method}")).unwrap(),
+            params,
+            store,
+            None,
+            None,
+        )
+        .unwrap();
     };
     call(&member_store, "rsvp", &member, json!({"rsvp":"accepted"}));
     echo(&member_store, &member_path, &chair_store);
@@ -127,7 +134,7 @@ fn grant_stage_uses_the_replicated_seat_of_a_remote_member() {
 fn composite_room_tool_reports_a_meeting_create_waiting_for_the_hub() {
     let (store, path) = fresh_store_with_path("composite_meeting");
     crate::room_hub_test_support::attach(&store);
-    let reply = dispatch("tool", json!({
+    let reply = dispatch(Op::RoomsTool, json!({
         "harness":"opencode", "sessionId":"chair", "callerDirectory":prefrontal_test_support::scratch_root(),
         "logicalCallId":"call-meeting-create", "tool":"meeting", "meetings":true,
         "input":{"action":"create", "title":"module meeting", "min_quorum":1,"invitees":[]}
@@ -152,7 +159,7 @@ fn room_tool_only_reports_the_hub_unreachable_for_pending_writes_during_an_outag
     crate::room_hub_test_support::attach(&store);
     let tool = |input, call_id| {
         dispatch(
-            "tool",
+            Op::RoomsTool,
             json!({
                 "harness":"opencode", "sessionId":"chair", "callerDirectory":prefrontal_test_support::scratch_root(),
                 "tool":"room", "logicalCallId":call_id, "input":input,
@@ -231,7 +238,9 @@ fn room_tool_wait_invite_and_post_can_follow_an_unconfirmed_create() {
         p["input"] = input;
         p["tool"] = json!("room");
         p["logicalCallId"] = json!(key);
-        dispatch("tool", p, &store, None, None).unwrap().value["rendered_text"]
+        dispatch(Op::RoomsTool, p, &store, None, None)
+            .unwrap()
+            .value["rendered_text"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -241,9 +250,9 @@ fn room_tool_wait_invite_and_post_can_follow_an_unconfirmed_create() {
         "follow-create",
     );
     assert!(sent.contains(&format!("{room} is being created")), "{sent}");
-    let waiting = dispatch("wait_step", params(), &store, None, None).unwrap();
+    let waiting = dispatch(Op::RoomsWaitStep, params(), &store, None, None).unwrap();
     assert_eq!(waiting.value["rendered_text"], sent);
-    let refused = dispatch("ack", params(), &store, None, None).unwrap_err();
+    let refused = dispatch(Op::RoomsAck, params(), &store, None, None).unwrap_err();
     assert_eq!(refused.code, "room_create_pending");
     assert!(refused.retry_after_ms.is_some());
 
@@ -291,7 +300,7 @@ fn room_tool_wait_invite_and_post_can_follow_an_unconfirmed_create() {
 fn create_channel_with_invitation(store: &SharedStore, room: &str) {
     crate::room_hub_test_support::attach(store);
     let created = dispatch(
-        "create",
+        Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair",
             "callerDirectory": prefrontal_test_support::scratch_root(),
@@ -332,7 +341,7 @@ fn room_wait_since_seq_serves_new_hub_echoes_and_reports_replica_head() {
         let mut params = first_post_params(room, "member");
         params["input"]["text"] = json!(text);
         params["logicalCallId"] = json!(call_id);
-        dispatch("tool", params, &store, None, None).unwrap();
+        dispatch(Op::RoomsTool, params, &store, None, None).unwrap();
     };
     post("old hub post", "old-post");
     echo(); // The member's Enter precedes their first post.
@@ -357,7 +366,7 @@ fn room_wait_since_seq_serves_new_hub_echoes_and_reports_replica_head() {
         "callerDirectory": prefrontal_test_support::scratch_root(),
         "roomId": room, "ackSeq": old_head,
     });
-    dispatch("ack", ack, &store, None, None).unwrap();
+    dispatch(Op::RoomsAck, ack, &store, None, None).unwrap();
     assert!(store.hub_room_outbox_head(now_ms()).unwrap().is_none());
     let from = old_head + 1;
     post("next hub post in full", "next-post");
@@ -482,7 +491,15 @@ fn rooms_rotated_caller_leave_stops_ordinary_posts_in_wake_fold() {
                 .as_object_mut()
                 .unwrap()
                 .extend(extra.as_object().unwrap().clone());
-            dispatch(op, params, &store, None, None).unwrap().value
+            dispatch(
+                Op::from_name(&format!("rooms.{op}")).unwrap(),
+                params,
+                &store,
+                None,
+                None,
+            )
+            .unwrap()
+            .value
         };
         let apply = || {
             if shared {
@@ -504,7 +521,7 @@ fn rooms_rotated_caller_leave_stops_ordinary_posts_in_wake_fold() {
 
         let leave = |session| {
             dispatch(
-                "tool",
+                Op::RoomsTool,
                 json!({
                     "harness":"opencode", "sessionId":session,
                     "callerDirectory":prefrontal_test_support::scratch_root(),
@@ -664,7 +681,13 @@ fn hub_join_refuses_an_uninvited_caller_without_queueing_a_write() {
         HubIntake::Applied
     );
 
-    let result = dispatch("tool", join_params(room, "outsider"), &store, None, None);
+    let result = dispatch(
+        Op::RoomsTool,
+        join_params(room, "outsider"),
+        &store,
+        None,
+        None,
+    );
     let Err(error) = result else {
         panic!("expected a refusal for an uninvited caller");
     };
@@ -682,9 +705,15 @@ fn hub_join_reports_pending_until_the_invited_caller_is_seated_and_can_read() {
     assert_eq!(echo(), HubIntake::Applied);
 
     let join = || {
-        dispatch("tool", join_params(room, "member"), &store, None, None)
-            .unwrap()
-            .value
+        dispatch(
+            Op::RoomsTool,
+            join_params(room, "member"),
+            &store,
+            None,
+            None,
+        )
+        .unwrap()
+        .value
     };
     let entered = || {
         store
@@ -703,7 +732,7 @@ fn hub_join_reports_pending_until_the_invited_caller_is_seated_and_can_read() {
     assert_eq!(echo(), HubIntake::Applied);
     assert!(entered());
     let read = dispatch(
-        "read",
+        Op::RoomsRead,
         json!({
             "harness": "opencode", "sessionId": "member",
             "callerDirectory": prefrontal_test_support::scratch_root(),
@@ -753,9 +782,15 @@ fn hub_join_rejected_on_echo_notifies_only_its_caller() {
     // The policy change is ahead of the join, but has not reached this copy yet.
     set_policy(JoinPolicy::InviteOnly);
     let join = || {
-        dispatch("tool", join_params(room, "joiner"), &store, None, None)
-            .unwrap()
-            .value
+        dispatch(
+            Op::RoomsTool,
+            join_params(room, "joiner"),
+            &store,
+            None,
+            None,
+        )
+        .unwrap()
+        .value
     };
     join();
     assert_eq!(echo(), HubIntake::Applied);
@@ -814,7 +849,7 @@ fn hub_join_publish_stamp_does_not_confirm_a_join_behind_a_released_delivery() {
     );
 
     let params = join_params(room, "member");
-    dispatch("tool", params.clone(), &store, None, None).unwrap();
+    dispatch(Op::RoomsTool, params.clone(), &store, None, None).unwrap();
     assert_eq!(echo(), HubIntake::Queued);
     assert!(store.hub_room_release_held(room, now_ms()).unwrap());
 
@@ -825,7 +860,7 @@ fn hub_join_publish_stamp_does_not_confirm_a_join_behind_a_released_delivery() {
         "roomId": room, "sendId": params["logicalCallId"]
     });
     let retry = || {
-        dispatch("join", wire.clone(), &store, None, None)
+        dispatch(Op::RoomsJoin, wire.clone(), &store, None, None)
             .unwrap()
             .value
     };
@@ -882,7 +917,7 @@ fn room_post_auto_enters_an_invited_member_once_in_a_local_channel() {
 
     let post = || {
         dispatch(
-            "tool",
+            Op::RoomsTool,
             first_post_params(room, "member"),
             &store,
             None,
@@ -913,7 +948,7 @@ fn room_post_queues_enter_before_post_and_dedupes_a_retry_before_the_hub_echo() 
 
     let post = || {
         dispatch(
-            "tool",
+            Op::RoomsTool,
             first_post_params(room, "member"),
             &store,
             None,
@@ -959,7 +994,9 @@ fn room_post_unconfirmed_past_grace_notifies_only_its_sender_once() {
         let mut input = first_post_params(room, "member");
         input["logicalCallId"] = json!(call_id);
         input["input"]["text"] = json!(format!("{call_id} post"));
-        dispatch("tool", input, &store, None, None).unwrap().value
+        dispatch(Op::RoomsTool, input, &store, None, None)
+            .unwrap()
+            .value
     };
     send("confirmed");
     assert_eq!(echo(), HubIntake::Applied); // Enter.
@@ -1044,7 +1081,9 @@ fn posts_withdrawn_by_a_room_gap_are_rejected_and_their_sender_told_once() {
         let mut input = first_post_params(room, "member");
         input["logicalCallId"] = json!(call_id);
         input["input"]["text"] = json!(format!("{call_id} post"));
-        dispatch("tool", input, &store, None, None).unwrap().value
+        dispatch(Op::RoomsTool, input, &store, None, None)
+            .unwrap()
+            .value
     };
     send("confirmed");
     assert_eq!(echo(), HubIntake::Applied); // Enter.
@@ -1183,7 +1222,9 @@ fn a_post_the_hub_stored_is_settled_as_sent_after_a_gap() {
         let mut input = first_post_params(room, "member");
         input["logicalCallId"] = json!(call_id);
         input["input"]["text"] = json!(format!("{call_id} post"));
-        dispatch("tool", input, &store, None, None).unwrap().value
+        dispatch(Op::RoomsTool, input, &store, None, None)
+            .unwrap()
+            .value
     };
     send("confirmed");
     assert_eq!(echo(), HubIntake::Applied); // Enter.
@@ -1284,7 +1325,9 @@ fn a_post_whose_echo_was_queued_is_not_left_sending_after_a_release() {
         let mut input = first_post_params(room, "member");
         input["logicalCallId"] = json!(call_id);
         input["input"]["text"] = json!(format!("{call_id} post"));
-        dispatch("tool", input, &store, None, None).unwrap().value
+        dispatch(Op::RoomsTool, input, &store, None, None)
+            .unwrap()
+            .value
     };
     send("confirmed");
     assert_eq!(echo(), HubIntake::Applied); // Enter.
@@ -1386,7 +1429,7 @@ fn room_post_still_refuses_left_and_uninvited_callers() {
     let room = "rm_refused_first_post";
     create_channel_with_invitation(&store, room);
     crate::room_hub_test_support::make_local_fixture(&store, &path, room);
-    for op in ["enter", "leave"] {
+    for op in [Op::RoomsEnter, Op::RoomsLeave] {
         dispatch(
             op,
             json!({
@@ -1401,11 +1444,16 @@ fn room_post_still_refuses_left_and_uninvited_callers() {
     }
     let head = store.get_room(room).unwrap().unwrap().head_seq;
 
-    let refused =
-        |session| match dispatch("tool", first_post_params(room, session), &store, None, None) {
-            Ok(_) => panic!("post from {session} should be refused"),
-            Err(error) => error,
-        };
+    let refused = |session| match dispatch(
+        Op::RoomsTool,
+        first_post_params(room, session),
+        &store,
+        None,
+        None,
+    ) {
+        Ok(_) => panic!("post from {session} should be refused"),
+        Err(error) => error,
+    };
     let left = refused("member");
     assert_eq!(left.code, "forbidden");
     assert_eq!(left.message, "room post: channel is active but the caller is not present; enter the channel before posting; your post was NOT recorded");
@@ -1431,7 +1479,14 @@ fn create_appends_events_only_after_the_hub_echo() {
     // structurally unreachable with zero invitees and the create guard
     // refuses it (its refusal has its own store tests).
     params["minQuorum"] = json!(1);
-    let out = dispatch("create", params, &store, None, Some("route".to_string())).unwrap();
+    let out = dispatch(
+        Op::RoomsCreate,
+        params,
+        &store,
+        None,
+        Some("route".to_string()),
+    )
+    .unwrap();
     let room = out.value["roomId"].as_str().unwrap();
     assert_eq!(out.value["state"], "sending");
     assert!(store.get_room(room).unwrap().is_none());
@@ -1488,7 +1543,7 @@ fn addressed_invitees_refuse_bare_sessions_before_create_is_queued() {
         validation["invitees"][2]["seated"]["refusal"]["code"],
         "external_required"
     );
-    let created = dispatch("create", create, &store, None, None).unwrap();
+    let created = dispatch(Op::RoomsCreate, create, &store, None, None).unwrap();
     assert_eq!(created.value["state"], "sending");
     assert_eq!(
         crate::room_hub_test_support::echo(&store, &path),
@@ -1505,7 +1560,7 @@ fn addressed_invitees_refuse_bare_sessions_before_create_is_queued() {
         .any(|member| member.identity.session_id == "bare-session"));
 
     let invited = dispatch(
-        "invite",
+        Op::RoomsInvite,
         json!({
             "harness": "opencode", "sessionId": "chair",
             "callerDirectory": prefrontal_test_support::scratch_root().to_string_lossy(),
@@ -1532,7 +1587,7 @@ fn create_and_membership_mutations_ignore_caller_clocks() {
         .to_string_lossy()
         .to_string();
     let create = dispatch(
-        "create",
+        Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair",
             "callerDirectory": directory, "roomId": "rm_membership_clocks",
@@ -1557,7 +1612,7 @@ fn create_and_membership_mutations_ignore_caller_clocks() {
     crate::room_hub_test_support::make_local_fixture(&store, &path, "rm_membership_clocks");
 
     let invite = dispatch(
-        "invite",
+        Op::RoomsInvite,
         json!({
             "harness": "opencode", "sessionId": "chair",
             "callerDirectory": directory, "roomId": "rm_membership_clocks",
@@ -1572,7 +1627,7 @@ fn create_and_membership_mutations_ignore_caller_clocks() {
     assert_server_timestamp(&invite, "invite");
     assert_server_timestamp(&invite, "enter");
     let enter = dispatch(
-        "enter",
+        Op::RoomsEnter,
         json!({
             "harness": "opencode", "sessionId": "member",
             "callerDirectory": directory, "roomId": "rm_membership_clocks", "now": 1
@@ -1584,7 +1639,10 @@ fn create_and_membership_mutations_ignore_caller_clocks() {
     .unwrap();
     assert!(enter.value["events"].as_array().unwrap().is_empty());
 
-    for (op, session_id, kind) in [("leave", "member", "leave"), ("join", "guest", "joined")] {
+    for (op, session_id, kind) in [
+        (Op::RoomsLeave, "member", "leave"),
+        (Op::RoomsJoin, "guest", "joined"),
+    ] {
         let out = dispatch(
             op,
             json!({
@@ -1610,7 +1668,7 @@ fn create_and_membership_mutations_ignore_caller_clocks() {
         None,
     );
     let rsvp = dispatch(
-        "rsvp",
+        Op::RoomsRsvp,
         json!({
             "harness": "opencode", "sessionId": "rsvp-member",
             "callerDirectory": directory, "roomId": "rm_rsvp_clock",

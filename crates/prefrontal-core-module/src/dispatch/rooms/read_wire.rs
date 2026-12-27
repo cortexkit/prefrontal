@@ -197,7 +197,7 @@ pub(crate) struct RoomListWatchEntry {
 
 /// `rooms.list_for_user` for the app's room-list watch, which keeps the rows it
 /// was last served with their fingerprints (`previous`) and knows which tables
-/// changed since. It makes the checks `dispatch_with_attestation` makes before
+/// changed since. It applies the room admission checks before
 /// listing rooms for `rooms.list_for_user` (attestation references, the room,
 /// the caller, an operator route's display name and device, the caller
 /// directory, the kind), lists

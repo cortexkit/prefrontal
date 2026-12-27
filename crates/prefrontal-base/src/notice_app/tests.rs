@@ -43,7 +43,7 @@ fn app_notice_words_follow_notice_state_without_changing_old_rows() {
         .unwrap()
         .id;
     keys.insert(old_id, "old-row");
-    let list = || call(&store, "notice.list", &json!({"limit":200}), now + 60).unwrap();
+    let list = || super::list(&store, &json!({"limit":200}), now + 60).unwrap();
     let before = list();
     let rows = before["notices"].as_array().unwrap();
     assert_eq!(rows.len(), keys.len());
@@ -64,13 +64,7 @@ fn app_notice_words_follow_notice_state_without_changing_old_rows() {
         .collect::<Vec<_>>();
     let dismissed = rows[0]["id"].as_i64().unwrap();
     let resolved = rows[1]["id"].as_i64().unwrap();
-    call(
-        &store,
-        "notice.dismiss",
-        &json!({"noticeId":dismissed}),
-        now + 61,
-    )
-    .unwrap();
+    dismiss(&store, &json!({"noticeId":dismissed}), now + 61).unwrap();
     db.execute(
         "UPDATE user_notice SET state='resolved',resolved_at=?1,resolution='It ended.' WHERE id=?2",
         (now + 62, resolved),
@@ -145,7 +139,15 @@ fn app_operations_capture_real_handler_samples() {
         ),
         ("notice.list", json!({"cursor":"not-a-cursor"})),
     ] {
-        let reply = match call(&store, method, &params, 20) {
+        let response = match method {
+            "notice.list" => list(&store, &params, 20),
+            "notice.read" => read(&store, &params, 20),
+            "notice.dismiss" => dismiss(&store, &params, 20),
+            "notice.mute" => mute(&store, &params, 20),
+            "notice.unmute" => unmute(&store, &params),
+            _ => panic!("unknown notice sample method {method}"),
+        };
+        let reply = match response {
             Ok(reply) => json!({"result":reply}),
             Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
         };
@@ -205,7 +207,7 @@ fn app_operations_capture_real_handler_samples() {
         )
         .unwrap();
     let params = json!({});
-    let resolved_list = call(&store, "notice.list", &params, 40).unwrap();
+    let resolved_list = list(&store, &params, 40).unwrap();
     assert_eq!(resolved_list["notices"][0]["state"], "resolved");
     assert_eq!(
         resolved_list["notices"][0]["resolution"],
@@ -216,7 +218,7 @@ fn app_operations_capture_real_handler_samples() {
         send(&format!("daily:{n}"), 100 + n);
     }
     let params = json!({"limit":1});
-    let daily_list = call(&store, "notice.list", &params, 120).unwrap();
+    let daily_list = list(&store, &params, 120).unwrap();
     assert_eq!(daily_list["notices"][0]["rateLimited"], "daily");
     samples.push(
         json!({"request":{"method":"notice.list","params":params},"reply":{"result":daily_list}}),
@@ -238,23 +240,23 @@ fn app_operations_capture_real_handler_samples() {
         })
         .unwrap();
     let params = json!({"limit":1});
-    let system_list = call(&store, "notice.list", &params, 140).unwrap();
+    let system_list = list(&store, &params, 140).unwrap();
     assert_eq!(system_list["notices"][0]["prefixLabel"], "stuck work");
     samples.push(
         json!({"request":{"method":"notice.list","params":params},"reply":{"result":system_list}}),
     );
     let params = json!({"noticeId":system.id});
-    let read = call(&store, "notice.read", &params, 150).unwrap();
+    let read = read(&store, &params, 150).unwrap();
     assert_eq!(read, json!({"id":system.id,"state":"read"}));
     samples
         .push(json!({"request":{"method":"notice.read","params":params},"reply":{"result":read}}));
     let params = json!({"noticeId":system.id,"scope":"prefix","duration":"forever"});
-    let mute = call(&store, "notice.mute", &params, 160).unwrap();
+    let mute = mute(&store, &params, 160).unwrap();
     assert_eq!(mute["prefixLabel"], "stuck work");
     samples
         .push(json!({"request":{"method":"notice.mute","params":params},"reply":{"result":mute}}));
     let params = json!({"limit":1});
-    let muted_list = call(&store, "notice.list", &params, 170).unwrap();
+    let muted_list = list(&store, &params, 170).unwrap();
     assert_eq!(muted_list["mutes"][0]["prefixLabel"], "stuck work");
     samples.push(
         json!({"request":{"method":"notice.list","params":params},"reply":{"result":muted_list}}),
@@ -321,7 +323,7 @@ fn app_prefix_labels_are_only_for_known_system_prefixes() {
                 now: 10,
             })
             .unwrap();
-        let page = call(&store, "notice.list", &json!({}), 20).unwrap();
+        let page = list(&store, &json!({}), 20).unwrap();
         let row = page["notices"]
             .as_array()
             .unwrap()
@@ -379,15 +381,14 @@ fn app_mute_prefix_labels_are_only_for_known_system_prefixes() {
                 now: 10,
             })
             .unwrap();
-        let mute = call(
+        let mute = mute(
             &store,
-            "notice.mute",
             &json!({"noticeId":notice.id,"scope":scope,"duration":"forever"}),
             20,
         )
         .unwrap();
-        call(&store, "notice.dismiss", &json!({"noticeId":notice.id}), 30).unwrap();
-        let page = call(&store, "notice.list", &json!({}), 40).unwrap();
+        dismiss(&store, &json!({"noticeId":notice.id}), 30).unwrap();
+        let page = list(&store, &json!({}), 40).unwrap();
         assert_eq!(page["notices"], json!([]));
         assert_eq!(page["mutes"], json!([mute.clone()]));
         for row in [&mute, &page["mutes"][0]] {
@@ -396,15 +397,9 @@ fn app_mute_prefix_labels_are_only_for_known_system_prefixes() {
                 None => assert!(row.get("prefixLabel").is_none(), "{kind} {key:?}"),
             }
         }
-        let unmuted = call(
-            &store,
-            "notice.unmute",
-            &json!({"muteId":mute["muteId"]}),
-            50,
-        )
-        .unwrap();
+        let unmuted = unmute(&store, &json!({"muteId":mute["muteId"]})).unwrap();
         assert_eq!(unmuted, json!({"muteId":mute["muteId"]}));
-        let page = call(&store, "notice.list", &json!({}), 60).unwrap();
+        let page = list(&store, &json!({}), 60).unwrap();
         assert_eq!(page["mutes"], json!([]));
     }
 }
@@ -430,15 +425,9 @@ fn app_cursor_pages_tied_timestamps_and_rejects_malformed_values() {
             })
             .unwrap();
     }
-    let first = call(&store, "notice.list", &json!({"limit":1}), 20).unwrap();
+    let first = list(&store, &json!({"limit":1}), 20).unwrap();
     assert_eq!(first["notices"][0]["senderId"], "head-b");
-    let next = call(
-        &store,
-        "notice.list",
-        &json!({"cursor":first["nextCursor"]}),
-        20,
-    )
-    .unwrap();
+    let next = list(&store, &json!({"cursor":first["nextCursor"]}), 20).unwrap();
     assert_eq!(next["notices"][0]["senderId"], "head-a");
     assert_eq!(next["nextCursor"], Value::Null);
     for bad in [
@@ -448,9 +437,7 @@ fn app_cursor_pages_tied_timestamps_and_rejects_malformed_values() {
         json!(URL_SAFE_NO_PAD.encode(b"[\"notice-v1\",1,0]")),
     ] {
         assert_eq!(
-            call(&store, "notice.list", &json!({"cursor":bad}), 20)
-                .unwrap_err()
-                .code,
+            list(&store, &json!({"cursor":bad}), 20).unwrap_err().code,
             "notice.cursor_invalid"
         );
     }
@@ -489,7 +476,7 @@ fn app_list_serves_every_stored_attachment_form_as_one_locator_object() {
         })
         .unwrap();
     let params = json!({});
-    let page = call(&store, "notice.list", &params, 20).unwrap();
+    let page = list(&store, &params, 20).unwrap();
     assert_eq!(
         page["notices"][0]["attachments"],
         json!([

@@ -53,7 +53,7 @@ fn as_operator(params: Value) -> Value {
 
 fn operator_room(store: &SharedStore, path: &Path) -> String {
     let created = dispatch(
-        "create",
+        Op::RoomsCreate,
         as_operator(json!({"title":"Shared"})),
         store,
         None,
@@ -90,7 +90,7 @@ fn operator_invites_a_remote_agent_by_name_or_id_into_a_shared_room() {
         let (store, path) = fixture();
         let room = operator_room(&store, &path);
         let params = as_operator(json!({"roomId":room,"invitee":invitee}));
-        let result = dispatch("invite", params, &store, None, None).unwrap();
+        let result = dispatch(Op::RoomsInvite, params, &store, None, None).unwrap();
         assert_eq!(result.value["state"], "sending");
         assert_eq!(echo(&store, &path), HubIntake::Applied);
         assert_remote_pending(&store, &room);
@@ -106,13 +106,13 @@ fn agent_room_tool_invites_a_remote_agent_into_a_shared_room() {
     create["title"] = json!("Shared");
     create["mode"] = json!("channel");
     create["invitees"] = json!([]);
-    dispatch("create", create, &store, None, None).unwrap();
+    dispatch(Op::RoomsCreate, create, &store, None, None).unwrap();
     assert_eq!(echo(&store, &path), HubIntake::Applied);
 
     let mut tool = caller_params();
     tool["tool"] = json!("room");
     tool["input"] = json!({"action":"invite","room_id":room,"invitees":[{"agent_id":AGENT}]});
-    let result = dispatch("tool", tool, &store, None, None).unwrap();
+    let result = dispatch(Op::RoomsTool, tool, &store, None, None).unwrap();
     assert_eq!(result.value["rendered_text"], "Invited.");
     assert_eq!(echo(&store, &path), HubIntake::Applied);
     assert_remote_pending(&store, room);
@@ -123,7 +123,14 @@ fn local_room_refuses_remote_invitee() {
     let (store, path) = fixture();
     let room = operator_room(&store, &path);
     keep_fixture_local(&path, &room);
-    let result = dispatch("invite", operator_invite(&room, AGENT), &store, None, None).unwrap_err();
+    let result = dispatch(
+        Op::RoomsInvite,
+        operator_invite(&room, AGENT),
+        &store,
+        None,
+        None,
+    )
+    .unwrap_err();
     assert_eq!(result.code, "remote_invite_requires_shared_room");
     assert!(
         result.message.contains("kept on this computer only"),
@@ -137,7 +144,7 @@ fn local_room_refuses_remote_invitee() {
 fn operator_create_hub_room_with_remote_invitee() {
     let (store, path) = fixture();
     let created = dispatch(
-        "create",
+        Op::RoomsCreate,
         as_operator(json!({"title":"Shared","invitees":[{"agent_id":AGENT}]})),
         &store,
         None,
@@ -160,7 +167,14 @@ fn invite_distinguishes_unknown_holder_from_unknown_agent() {
             [AGENT],
         )
         .unwrap();
-    let remote = dispatch("invite", operator_invite(&room, AGENT), &store, None, None).unwrap_err();
+    let remote = dispatch(
+        Op::RoomsInvite,
+        operator_invite(&room, AGENT),
+        &store,
+        None,
+        None,
+    )
+    .unwrap_err();
     assert_eq!(remote.code, "remote_invite_unavailable");
     assert!(
         remote.message.contains("isn't known yet"),
@@ -168,7 +182,7 @@ fn invite_distinguishes_unknown_holder_from_unknown_agent() {
         remote.message
     );
     let unknown = dispatch(
-        "invite",
+        Op::RoomsInvite,
         operator_invite(&room, "agent_missing"),
         &store,
         None,

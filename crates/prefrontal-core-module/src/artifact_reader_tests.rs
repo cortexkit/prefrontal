@@ -192,15 +192,16 @@ fn phone_dispatch(
         .expect("the phone route has a project binding");
     // Original fixtures pin project-bound access; these cases verify that a paired phone
     // authenticated by the daemon can read the user's artifacts from another project.
-    let result = dispatch::dispatch_with_identity_and_config_with_workspace_roster(
-        method,
+    let result = crate::management_request::store::call(
+        crate::operations::Op::from_name(method).unwrap(),
         params,
         store,
-        Some(route.route_origin_path.as_path()),
-        Some(principal),
-        Some(binding),
-        None,
-        false,
+        crate::management_request::store::StoreContext {
+            route_project_root: Some(route.route_origin_path.as_path()),
+            principal: Some(principal),
+            route_binding: (Some(binding)).as_ref(),
+            ..Default::default()
+        },
     );
     let envelope = match result {
         Ok(value) => json!({ "result": value }),
@@ -220,15 +221,17 @@ fn authenticated_route_dispatch(
     let principal =
         bound_session(Some(route)).expect("the bound route supplies its authenticated session");
     let binding = route.binding_snapshot();
-    let result = dispatch::dispatch_with_identity_and_config_with_workspace_roster(
-        method,
+    let result = crate::management_request::store::call(
+        crate::operations::Op::from_name(method).unwrap(),
         params,
         store,
-        Some(route.route_origin_path.as_path()),
-        Some(principal),
-        binding,
-        None,
-        paired_phone_caller(Some(route)),
+        crate::management_request::store::StoreContext {
+            route_project_root: Some(route.route_origin_path.as_path()),
+            principal: Some(principal),
+            route_binding: (binding).as_ref(),
+            operator_app: paired_phone_caller(Some(route)),
+            ..Default::default()
+        },
     );
     let envelope = match result {
         Ok(value) => json!({ "result": value }),
@@ -257,8 +260,7 @@ fn create_through_phone(
 }
 
 fn create_foreign_project_artifact(store: &SharedStore, database: &Path) {
-    let created = prefrontal_core_module::artifacts_v2::dispatch(
-        prefrontal_core_module::artifacts_v2::OP_CREATE,
+    let created = prefrontal_core_module::artifacts_v2::create_artifact(
         json!({
             "kind": "file",
             "title": "foreign-project.txt",
@@ -758,8 +760,7 @@ fn artifact_reader_v1_1_vectors_match_unbound_operator_and_agent_routes() {
         agent_id: OWNER_AGENT_ID.to_string(),
         project_id: Some(AGENT_PROJECT_ID.to_string()),
     };
-    let created = prefrontal_core_module::artifacts_v2::dispatch(
-        prefrontal_core_module::artifacts_v2::OP_CREATE,
+    let created = prefrontal_core_module::artifacts_v2::create_artifact(
         json!({
             "kind": "file",
             "title": "agent-project-report.txt",
@@ -924,8 +925,7 @@ fn artifact_reads_are_authorized_by_the_scope_stamp_project_over_the_route_field
         "pj-artifact-owner",
     );
     let create = |project_id: &str, title: &str| {
-        prefrontal_core_module::artifacts_v2::dispatch(
-            prefrontal_core_module::artifacts_v2::OP_CREATE,
+        prefrontal_core_module::artifacts_v2::create_artifact(
             json!({
                 "kind": "file",
                 "title": title,

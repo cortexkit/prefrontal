@@ -1227,19 +1227,18 @@ async fn artifact_lifecycle_notifies_the_bound_session_not_the_requested_actor()
     let principal = bound_session(Some(&context));
     assert_eq!(principal, Some("ses_head"));
     let binding = context.binding_snapshot();
-    let result = dispatch::dispatch_with_attestation(
-        "artifact.create",
+    let result = crate::management_request::store::call(
+        crate::operations::Op::ArtifactCreate,
         params,
         &state.store,
-        context
-            .caller_project_from_stamp_or_unstamped_route()
-            .folder,
-        principal,
-        binding,
-        None,
-        false,
-        &[],
-        None,
+        crate::management_request::store::StoreContext {
+            route_project_root: context
+                .caller_project_from_stamp_or_unstamped_route()
+                .folder,
+            principal: principal,
+            route_binding: (binding).as_ref(),
+            ..Default::default()
+        },
     )
     .unwrap();
     emit_artifact_lifecycle_from_result(&state, principal, "artifact.create", &result, false);
@@ -2767,15 +2766,15 @@ fn unstamped_ask_get_does_not_trust_request_identity() {
             "a plain program lists no asks"
         );
         let principal = bound_session(Some(&plugin));
-        let result = dispatch_with_identity_and_config_with_workspace_roster(
-            operation,
+        let result = crate::management_request::store::call(
+            crate::operations::Op::from_name(operation).unwrap(),
             params,
             &state.store,
-            Some(plugin.route_origin_path.as_path()),
-            principal,
-            None,
-            None,
-            false,
+            crate::management_request::store::StoreContext {
+                route_project_root: Some(plugin.route_origin_path.as_path()),
+                principal: principal,
+                ..Default::default()
+            },
         );
         assert!(result.is_ok(), "{operation}: {result:?}");
     }
@@ -4420,7 +4419,7 @@ fn operator_room_call(
     session_state_admit(handler, Some(route), method, &mut params).map_err(|e| e.code)?;
     let state = handler.state().unwrap();
     dispatch_room(
-        method,
+        crate::operations::Op::from_name(method).unwrap(),
         params,
         &state.store,
         Some(&route.route_origin_path),
@@ -4786,7 +4785,7 @@ async fn rooms_operator_nonoperator_cannot_claim_operator_or_phone_membership() 
     assert!(params.get("callerOperatorAuthenticated").is_none());
     assert_eq!(
         dispatch_room(
-            "rooms.post",
+            crate::operations::Op::RoomsPost,
             params,
             &handler.state().unwrap().store,
             Some(&route.route_origin_path),
@@ -5569,7 +5568,7 @@ fn operator_invite_exchange(handler: &CoreHandler, route: &RouteContext, params:
     let outcome = match session_state_admit(handler, Some(route), "rooms.invite", &mut admitted) {
         Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
         Ok(()) => match dispatch_room(
-            "rooms.invite",
+            crate::operations::Op::RoomsInvite,
             admitted,
             &handler.state().unwrap().store,
             Some(&route.route_origin_path),
@@ -5631,7 +5630,7 @@ fn operator_remove_exchange(handler: &CoreHandler, route: &RouteContext, params:
     let outcome = match session_state_admit(handler, Some(route), "rooms.remove", &mut admitted) {
         Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
         Ok(()) => match dispatch_room(
-            "rooms.remove",
+            crate::operations::Op::RoomsRemove,
             admitted,
             &handler.state().unwrap().store,
             Some(&route.route_origin_path),
@@ -6453,7 +6452,7 @@ async fn session_state_scoped_heads_keep_board_and_rooms_operations() {
         assert_eq!(create["callerDirectory"], json!(route.route_origin_path));
         crate::room_hub_test_support::attach(&state.store);
         dispatch_room(
-            "rooms.create",
+            crate::operations::Op::RoomsCreate,
             create,
             &state.store,
             Some(&route.route_origin_path),
@@ -6467,7 +6466,7 @@ async fn session_state_scoped_heads_keep_board_and_rooms_operations() {
         let mut list = json!({});
         session_state_admit(&handler, Some(&route), "rooms.list", &mut list).unwrap();
         let rooms = dispatch_room(
-            "rooms.list",
+            crate::operations::Op::RoomsList,
             list,
             &state.store,
             Some(&route.route_origin_path),

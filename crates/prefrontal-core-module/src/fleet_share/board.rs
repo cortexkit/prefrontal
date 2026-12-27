@@ -78,5 +78,15 @@ pub(crate) async fn render(
         Some("update") => Some(admissions(state, &params["args"]["ops"]).await),
         _ => None,
     };
-    dispatch::board::render_with_fleet_waits(params, &state.store, admissions.as_ref())
+    use crate::management_request::store::{call, StoreContext};
+    use crate::operations::Op;
+    call(
+        Op::BoardRender,
+        params,
+        &state.store,
+        StoreContext {
+            board_admissions: admissions.as_ref(),
+            ..StoreContext::default()
+        },
+    )
 }

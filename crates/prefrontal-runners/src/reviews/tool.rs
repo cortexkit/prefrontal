@@ -667,7 +667,7 @@ fn round_attachment(
             Path::new(review.subject["path"].as_str().unwrap_or_default()),
         )
     } else {
-        crate::artifacts_v2::dispatch(crate::artifacts_v2::OP_CREATE, params, store, caller)
+        crate::artifacts_v2::create_artifact(params, store, caller)
     }
     .map_err(|error| ReviewError::new(error.code, error.message))?;
     Ok(artifact["artifact_id"].as_str().unwrap().to_string())

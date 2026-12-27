@@ -302,7 +302,7 @@ fn flow_notice_real_handler_samples_and_app_push_builders() {
     let result = f.call(SEND, send.clone());
     samples.push(capture("send", SEND, send.clone(), result));
     samples.push(capture("replay", SEND, send.clone(), f.call(SEND, send)));
-    let app = crate::notice_app::call(&f.store, "notice.list", &json!({}), NOW).unwrap();
+    let app = crate::notice_app::list(&f.store, &json!({}), NOW).unwrap();
     assert_eq!(app["notices"][0]["senderKind"], "flow");
     assert_eq!(app["notices"][0]["senderId"], "flow-x");
     assert_eq!(app["notices"][0]["subjectAgentId"], "ag_test");

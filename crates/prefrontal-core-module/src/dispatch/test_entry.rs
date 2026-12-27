@@ -1,30 +1,27 @@
 use super::*;
 
-// Unit tests exercise the root router without a bound route or workspace roster;
-// the serving path enters through the roster-aware dispatcher in `dispatch.rs`.
+// Store fixtures without a real route still resolve the operation in the table.
 pub fn dispatch(
     method: &str,
     params: Value,
     store: &SharedStore,
     route_project_root: Option<&Path>,
 ) -> Result<Value, OpError> {
-    dispatch_with_route_binding(method, params, store, route_project_root, None)
-}
-
-pub(super) fn dispatch_with_route_binding(
-    method: &str,
-    params: Value,
-    store: &SharedStore,
-    route_project_root: Option<&Path>,
-    route_binding: Option<&RouteBindingSnapshot>,
-) -> Result<Value, OpError> {
-    dispatch_with_route_binding_with_workspace_roster(
-        method,
+    use crate::management_request::store::{call, StoreContext};
+    let op = crate::operations::Op::from_name(method).ok_or_else(|| OpError {
+        detail: None,
+        code: "unknown_method",
+        message: format!("unknown method '{method}'"),
+        retry_after_ms: None,
+    })?;
+    call(
+        op,
         params,
         store,
-        route_project_root,
-        route_binding,
-        None,
-        &[],
+        StoreContext {
+            route_project_root,
+            unbound_ask_for_test: true,
+            ..Default::default()
+        },
     )
 }

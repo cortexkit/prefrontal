@@ -2982,9 +2982,7 @@ mod tests {
             .board_agent_state_with_change_seq(&agent.agent_id, 1001)
             .unwrap();
         let render = |digest| {
-            crate::board_render::dispatch(
-                crate::board_render::OP_RENDER,
-                &json!({"args":{"verb":"show","digest":digest},"reply":{"state":&board},"now_ms":1001}),
+            crate::board_render::render(&json!({"args":{"verb":"show","digest":digest},"reply":{"state":&board},"now_ms":1001}),
             ).unwrap()["rendered_text"].as_str().unwrap().to_owned()
         };
         assert_eq!(render(false).matches("(overdue ").count(), 2);
@@ -3620,8 +3618,7 @@ mod tests {
         assert_eq!(done["ref_terminal_at_ms"], 3000);
         assert!(done.get("target_item_state").is_none());
         assert!(done.get("resolution").is_none());
-        let reply = crate::board_render::dispatch(
-            crate::board_render::OP_RENDER,
+        let reply = crate::board_render::render(
             &json!({"args":{"verb":"show"}, "reply":{"state":wire}, "now_ms":now}),
         )
         .unwrap();

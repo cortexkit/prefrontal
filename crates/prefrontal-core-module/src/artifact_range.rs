@@ -194,15 +194,14 @@ fn resolve(
     Ok(File::Artifact(record))
 }
 
-pub fn dispatch(
-    ctx: &RequestCtx,
-    method: &str,
-    mut params: Value,
-    store: &SharedStore,
-    principal: Option<&str>,
-    binding: Option<&RouteBindingSnapshot>,
-    caller_route: Option<&RouteContext>,
-) -> HandlerOutcome {
+pub(crate) struct ReadContext<'a> {
+    pub store: &'a SharedStore,
+    pub principal: Option<&'a str>,
+    pub binding: Option<&'a RouteBindingSnapshot>,
+    pub caller_route: Option<&'a RouteContext>,
+}
+
+fn decode(mut params: Value) -> Result<Request, HandlerOutcome> {
     // Discard app identity and operator flags here. The transport already selected
     // the principal under its route policy; binding and operator flags are route-attested.
     if let Some(object) = params.as_object_mut() {
@@ -217,55 +216,76 @@ pub fn dispatch(
             object.remove(key);
         }
     }
-    let request: Request = match serde_json::from_value(params) {
+    serde_json::from_value(params)
+        .map_err(|error| error_outcome("invalid_request", error.to_string()))
+}
+
+pub(crate) fn stat(params: Value, context: ReadContext<'_>) -> HandlerOutcome {
+    let request = match decode(params) {
         Ok(request) => request,
-        Err(error) => return error_outcome("invalid_request", error.to_string()),
+        Err(error) => return error,
     };
-    let range = if method == OP_READ_RANGE {
-        let (Some(offset), Some(length)) = (
-            request.offset.as_ref().and_then(Value::as_u64),
-            request.length.as_ref().and_then(Value::as_u64),
-        ) else {
-            return error_outcome(
-                "artifact_range_invalid",
-                "offset and length are required non-negative integers",
-            );
+    if request.offset.is_some() || request.length.is_some() {
+        return error_outcome(
+            "invalid_request",
+            "artifact.stat does not accept offset or length",
+        );
+    }
+    match resolve(
+        &request,
+        context.store,
+        context.principal,
+        context.binding,
+        context.caller_route,
+    )
+    .and_then(|file| file.stat(context.store))
+    {
+        Ok(stat) => result_outcome(stat),
+        Err(error) => error_outcome(error.code, error.message),
+    }
+}
+
+pub(crate) fn read_range(
+    ctx: &RequestCtx,
+    params: Value,
+    context: ReadContext<'_>,
+) -> HandlerOutcome {
+    let request = match decode(params) {
+        Ok(request) => request,
+        Err(error) => return error,
+    };
+    let (Some(offset), Some(length)) = (
+        request.offset.as_ref().and_then(Value::as_u64),
+        request.length.as_ref().and_then(Value::as_u64),
+    ) else {
+        return error_outcome(
+            "artifact_range_invalid",
+            "offset and length are required non-negative integers",
+        );
+    };
+    if length > ARTIFACT_RANGE_MAX_BYTES as u64 {
+        return HandlerOutcome::ErrorWithDetail {
+            code: "range_too_large".into(),
+            message: "length exceeds the maximum raw-byte range".into(),
+            detail: json!({"maxLength": ARTIFACT_RANGE_MAX_BYTES}),
         };
-        if length > ARTIFACT_RANGE_MAX_BYTES as u64 {
-            return HandlerOutcome::ErrorWithDetail {
-                code: "range_too_large".into(),
-                message: "length exceeds the maximum raw-byte range".into(),
-                detail: json!({"maxLength": ARTIFACT_RANGE_MAX_BYTES}),
-            };
+    }
+    if length == 0 {
+        return error_outcome("artifact_range_invalid", "length must be positive");
+    }
+    match resolve(
+        &request,
+        context.store,
+        context.principal,
+        context.binding,
+        context.caller_route,
+    )
+    .and_then(|file| file.range(offset, length))
+    {
+        Ok(bytes) => {
+            ctx.mark_binary_reply();
+            HandlerOutcome::Response(bytes)
         }
-        if length == 0 {
-            return error_outcome("artifact_range_invalid", "length must be positive");
-        }
-        Some((offset, length))
-    } else {
-        if request.offset.is_some() || request.length.is_some() {
-            return error_outcome(
-                "invalid_request",
-                "artifact.stat does not accept offset or length",
-            );
-        }
-        None
-    };
-    let result = resolve(&request, store, principal, binding, caller_route);
-    match result {
-        Ok(file) => match range {
-            Some((offset, length)) => match file.range(offset, length) {
-                Ok(bytes) => {
-                    ctx.mark_binary_reply();
-                    HandlerOutcome::Response(bytes)
-                }
-                Err(error) => error_outcome(error.code, error.message),
-            },
-            None => match file.stat(store) {
-                Ok(stat) => result_outcome(stat),
-                Err(error) => error_outcome(error.code, error.message),
-            },
-        },
         Err(error) => error_outcome(error.code, error.message),
     }
 }

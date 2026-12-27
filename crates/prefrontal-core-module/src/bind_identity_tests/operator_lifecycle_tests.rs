@@ -17,7 +17,7 @@ fn exchange(handler: &CoreHandler, route: &RouteContext, method: &str, params: V
     let outcome = match session_state_admit(handler, Some(route), method, &mut admitted) {
         Err(error) => json!({"error":{"code":error.code,"message":error.message}}),
         Ok(()) => match dispatch_room(
-            method,
+            crate::operations::Op::from_name(method).unwrap(),
             admitted,
             &handler.state().unwrap().store,
             Some(&route.route_origin_path),
@@ -81,9 +81,15 @@ async fn rooms_operator_create_human_chair_stamps_forged_creator_fields() {
     assert_eq!(params["callerOperatorAuthenticated"], true);
     assert_ne!(params["callerDirectory"], "/forged");
     assert_eq!(params["callerOperatorDevice"]["sessionId"], phone.session);
-    let reply = dispatch_room("rooms.create", params, &state.store, None, None)
-        .unwrap()
-        .value;
+    let reply = dispatch_room(
+        crate::operations::Op::RoomsCreate,
+        params,
+        &state.store,
+        None,
+        None,
+    )
+    .unwrap()
+    .value;
     assert_eq!(reply["state"], "sending");
     assert_eq!(echo(&state, &route), HubIntake::Applied);
     let snapshot = state.store.get_room(&room_id(&reply)).unwrap().unwrap();
@@ -218,7 +224,7 @@ async fn rooms_operator_create_plain_agent_cannot_claim_the_human() {
         );
         assert!(forged.get("callerOperatorAuthenticated").is_none());
     }
-    let error = dispatch_room("rooms.create", json!({"title":"Forged","invitees":[],"harness":"ck-operator","sessionId":"operator","callerDirectory":""}), &handler.state().unwrap().store, None, None).unwrap_err();
+    let error = dispatch_room(crate::operations::Op::RoomsCreate, json!({"title":"Forged","invitees":[],"harness":"ck-operator","sessionId":"operator","callerDirectory":""}), &handler.state().unwrap().store, None, None).unwrap_err();
     assert_eq!(error.code, "unknown_member");
 }
 
@@ -246,7 +252,7 @@ async fn rooms_operator_create_only_human_creator_invites_and_retries_are_exact(
         .members
         .iter()
         .all(|m| m.rsvp.as_str() == "accepted"));
-    let agent = dispatch_room("rooms.invite", json!({"roomId":id,"invitee":{"agent":"Other"},"harness":"opencode","sessionId":"ses_scout","callerDirectory":""}), &state.store, None, None).unwrap();
+    let agent = dispatch_room(crate::operations::Op::RoomsInvite, json!({"roomId":id,"invitee":{"agent":"Other"},"harness":"opencode","sessionId":"ses_scout","callerDirectory":""}), &state.store, None, None).unwrap();
     assert_eq!(agent.value["state"], "sending");
     assert_eq!(echo(&state, &route), HubIntake::Rejected);
     let params = json!({"roomId":id,"invitee":{"agent":"Other"},"sendId":"invite-retry"});
@@ -1256,7 +1262,7 @@ async fn session_state_scoped_heads_keep_board_and_rooms_operations() {
         assert_eq!(create["callerDirectory"], json!(route.route_origin_path));
         attach_hub(&state.store);
         let create = dispatch_room(
-            "rooms.create",
+            crate::operations::Op::RoomsCreate,
             create,
             &state.store,
             Some(&route.route_origin_path),
@@ -1271,7 +1277,7 @@ async fn session_state_scoped_heads_keep_board_and_rooms_operations() {
         let mut list = json!({});
         session_state_admit(&handler, Some(&route), "rooms.list", &mut list).unwrap();
         let rooms = dispatch_room(
-            "rooms.list",
+            crate::operations::Op::RoomsList,
             list,
             &state.store,
             Some(&route.route_origin_path),

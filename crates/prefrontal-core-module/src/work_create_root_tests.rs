@@ -7,8 +7,7 @@ fn work_create_refuses_an_unregistered_brief_root_before_validating_refs() {
     std::fs::create_dir(&route).unwrap();
     std::fs::create_dir(&unregistered).unwrap();
 
-    let error = dispatch_with_project(
-        "create",
+    let error = create(
         json!({
             "type": "task", "title": "validate an unregistered root",
             "briefValidation": {"root": unregistered, "base": "HEAD", "prompt": "Read the source."},

@@ -51,14 +51,14 @@ pub(super) fn require_answer_authority(
 }
 
 pub(super) fn supervisor_action(
-    op: &str,
+    escalate: bool,
     params: &Value,
     store: &SharedStore,
 ) -> Result<Value, OpError> {
     let id = string_param(params, "requestID")?;
     let actor = params["__ask_supervisor_actor"].as_str();
     let at = now_ms();
-    let result = if op == "supervisor_answer" {
+    let result = if !escalate {
         store.answer_supervisor_ask(
             &id,
             actor,
@@ -70,9 +70,7 @@ pub(super) fn supervisor_action(
         store.escalate_supervisor_ask(&id, actor, params["note"].as_str().unwrap_or(""), at)
     };
     match result {
-        Ok(request) if op == "supervisor_escalate" => {
-            Ok(json!({"ok":true,"request":request,"escalatedAtMs":at}))
-        }
+        Ok(request) if escalate => Ok(json!({"ok":true,"request":request,"escalatedAtMs":at})),
         Ok(request) => Ok(json!({"ok":true,"request":request})),
         Err(error) => Err(ask_write_err(error)),
     }

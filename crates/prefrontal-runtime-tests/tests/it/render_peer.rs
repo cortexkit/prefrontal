@@ -26,7 +26,7 @@ fn peer_examples_render_byte_for_byte() {
         ],
         SEND_ID_CASES,
     ) {
-        let reply = peer_render::dispatch(peer_render::OP_RENDER, &example.input)
+        let reply = peer_render::render(&example.input)
             .unwrap_or_else(|error| panic!("{} failed to render: {error:?}", example.id));
         example.check_text(reply["rendered_text"].as_str().unwrap());
         assert_eq!(
@@ -39,16 +39,9 @@ fn peer_examples_render_byte_for_byte() {
 }
 
 #[test]
-fn peer_renderer_handles_only_its_own_operation() {
-    assert!(peer_render::handles(peer_render::OP_RENDER));
-    assert!(!peer_render::handles("peer.list_inbox"));
-    assert!(!peer_render::handles("manager.peer_render"));
-}
-
-#[test]
 fn peer_render_refuses_peer_add() {
     let input =
         serde_json::json!({"operation":"peer_add", "outcome":{"outcome":"already_present"}});
-    let error = peer_render::dispatch(peer_render::OP_RENDER, &input).unwrap_err();
+    let error = peer_render::render(&input).unwrap_err();
     assert_eq!(error.code, "invalid_request");
 }

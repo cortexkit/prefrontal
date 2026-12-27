@@ -38,7 +38,21 @@ async fn peer_send_vector_enqueue(
 ) -> serde_json::Value {
     capture
         .scope(async {
-            let reply = dispatch("enqueue_message", params, store, None).expect("dispatch answers");
+            let binding = RouteBindingSnapshot {
+                origin_path: "/fixture-peer".into(),
+                project_id: "fixture-project".into(),
+                provisional: false,
+                provisional_since: None,
+            };
+            let reply = crate::management_request::store::call(
+                crate::operations::Op::PeerEnqueueMessage,
+                params,
+                store,
+                StoreContext {
+                    route_binding: Some(&binding),
+                    ..StoreContext::default()
+                },
+            ).expect("dispatch answers");
             if reply.get("outcome").and_then(serde_json::Value::as_str) == Some("refused") {
                 prefrontal_core_module::forwarding_provider::tool_display::note_error("refused");
             }
@@ -170,7 +184,7 @@ async fn peer_send_display_vectors_pin_every_sampled_case() {
         let sender = register_peer_sender(&store, "SampleSender", "ses_sample_sender");
         register_peer_sender(&store, "SampleCaller", "ses_sample_caller");
         let original = dispatch(
-            "enqueue_message",
+            enqueue_message,
             json!({
                 "agent": "SampleCaller",
                 "fromName": "SampleSender",

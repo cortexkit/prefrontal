@@ -111,8 +111,7 @@ async fn artifact_module_maker_vectors_match_real_serving_handler() {
         agent_id: owner.clone(),
         project_id: Some("pj-caller".into()),
     };
-    let own =
-        artifacts_v2::dispatch(OP_CREATE, inline_params.clone(), &state.store, &direct).unwrap();
+    let own = artifacts_v2::create_artifact(inline_params.clone(), &state.store, &direct).unwrap();
     assert_ne!(
         own["artifact_id"], inline_id,
         "maker must distinguish retry records"
@@ -130,8 +129,7 @@ async fn artifact_module_maker_vectors_match_real_serving_handler() {
     );
     // The list collapses byte-identical copies, so use distinct bytes to check
     // what a row without a maker exposes.
-    let own_file = artifacts_v2::dispatch(
-        OP_CREATE,
+    let own_file = artifacts_v2::create_artifact(
         json!({"kind": "file", "title": "own.txt", "mime": "text/plain", "bytes_b64": "aGVhZC1jcmVhdGVk"}),
         &state.store,
         &direct,

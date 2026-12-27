@@ -30,8 +30,7 @@ fn video_fixture(rig: &Rig) {
             json!({"kind": "link", "title": "link", "mime": "text/uri-list", "url": "https://example.test/video"}),
         ),
     ] {
-        let artifact =
-            artifacts_v2::dispatch(artifacts_v2::OP_CREATE, params, &state.store, &owner).unwrap();
+        let artifact = artifacts_v2::create_artifact(params, &state.store, &owner).unwrap();
         assert_eq!(
             conn.execute(
                 "UPDATE artifact SET artifact_id = ?1 WHERE artifact_id = ?2",

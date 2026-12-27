@@ -534,13 +534,7 @@ fn content_lists_review_summary_fields_match_existing_reader() {
         INSERT INTO review_note(review_id,note_id,seq,round,author_kind,kind,text,created_at_ms) VALUES('rev_03','n1',1,1,'user','comment','Check the heading',201);
         INSERT INTO review_reply(review_id,reply_id,note_id,author_kind,author_id,text,created_at_ms) VALUES('rev_03','r1','n1','agent','agent_aaaaaaaa','Done',202);").unwrap();
     let fleet = page(&store, OP_REVIEW_LIST, json!({"agentId":"agent_aaaaaaaa"}));
-    let old = crate::reviews::dispatch(
-        "review.list",
-        &json!({"agent":"agent_aaaaaaaa"}),
-        &store,
-        1000,
-    )
-    .unwrap();
+    let old = crate::reviews::serve_list(&json!({"agent":"agent_aaaaaaaa"}), &store).unwrap();
     for (actual, previous) in fleet["reviews"]
         .as_array()
         .unwrap()

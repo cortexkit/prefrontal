@@ -100,8 +100,14 @@ impl Rig {
         }
         params["callerDirectory"] = json!(self.project_root);
         let result = if method.starts_with("rooms.") {
-            dispatch::dispatch_room(method, params, &state.store, Some(&self.project_root), None)
-                .map(|reply| reply.value)
+            dispatch::dispatch_room(
+                crate::operations::Op::from_name(method).unwrap(),
+                params,
+                &state.store,
+                Some(&self.project_root),
+                None,
+            )
+            .map(|reply| reply.value)
         } else {
             dispatch::dispatch(method, params, &state.store, Some(&self.project_root))
         };

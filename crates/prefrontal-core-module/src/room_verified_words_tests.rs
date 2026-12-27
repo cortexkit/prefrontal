@@ -73,7 +73,7 @@ mod room_verified_words {
             (&[first.clone(), second.clone(), first.clone()][..], "verified[2]: unexpected_verified_words"),
         ] {
             let error = crate::dispatch::dispatch_room_with_attestation(
-                "rooms.post",
+                crate::operations::Op::RoomsPost,
                 json!({"harness":"opencode", "sessionId":"ses_room_host", "callerDirectory":rig.root,
                     "roomId":room, "text":"Do not post", "attest":refs}),
                 store, Some(&rig.root), None, verified,
@@ -184,7 +184,7 @@ mod room_verified_words {
             assert_eq!(serde_json::to_value(&words).unwrap(), expected_words[index]);
             clock.set_now(1_800_000_060_000 + index as i64 * 60_000);
             let posted = crate::dispatch::dispatch_room_with_attestation(
-                "rooms.post",
+                crate::operations::Op::RoomsPost,
                 json!({"harness":"opencode","sessionId":"ses_room_host","callerDirectory":rig.root,
                     "roomId":room,"text":text,"sendId":format!("fixture-post-{index}"),"attest":citations[index]}),
                 &state.store, Some(&rig.root), None, &words,
@@ -259,7 +259,7 @@ mod room_verified_words {
         assert_eq!(serde_json::to_value(&words).unwrap(), expected);
         clock.set_now(1_800_000_240_000);
         let posted = crate::dispatch::dispatch_room_with_attestation(
-            "rooms.post",
+            crate::operations::Op::RoomsPost,
             json!({"harness":"opencode","sessionId":"ses_room_host","callerDirectory":rig.root,
                 "roomId":room,"text":"The user asked for clarification, not approval.","sendId":"fixture-post-clarification","attest":citations}),
             &state.store, Some(&rig.root), None, &words,
@@ -395,7 +395,7 @@ mod room_verified_words {
         }]);
         assert_eq!(serde_json::to_value(&words).unwrap(), expected);
         let posted = crate::dispatch::dispatch_room_with_attestation(
-            "rooms.post",
+            crate::operations::Op::RoomsPost,
             json!({"harness":"opencode","sessionId":"ses_room_host",
                 "callerDirectory":rig.root,"roomId":room,
                 "text":"The user approved manifest sha256:abc123.",

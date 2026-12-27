@@ -119,12 +119,15 @@ pub(super) fn pending_wait(
 }
 
 pub(super) fn require_created(
-    operation: &str,
+    operation: Op,
     params: &Value,
     store: &SharedStore,
     caller: &RoomIdentity,
 ) -> Result<(), OpError> {
-    if matches!(operation, "ack" | "mark_read" | "grant_stage") {
+    if matches!(
+        operation,
+        Op::RoomsAck | Op::RoomsMarkRead | Op::RoomsGrantStage
+    ) {
         let room = room_id_param(params)?;
         if store
             .pending_room_create(&room, caller, None)
@@ -195,8 +198,8 @@ pub(super) fn prepare_tool_post(
                 }
                 // Use the same enter operation as room_wait. For shared rooms,
                 // the outbox orders this enter ahead of the post on the hub.
-                dispatch_with_config(
-                    "enter",
+                invoke(
+                    Op::RoomsEnter,
                     Value::Object(enter),
                     store,
                     route_project_root,

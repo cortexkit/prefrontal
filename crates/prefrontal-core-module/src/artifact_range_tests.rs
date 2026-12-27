@@ -55,17 +55,26 @@ impl ModuleHandler for ReadGateHarness {
         let route = route.unwrap();
         let binding = route.binding_snapshot();
         if artifact_routes::is_range_read(method) {
-            return dispatch::artifact_range::dispatch(
-                &ctx,
-                method,
-                params,
-                &state.store,
-                bound_session(Some(&route)),
-                binding.as_ref(),
-                Some(&route),
-            );
+            let read = dispatch::artifact_range::ReadContext {
+                store: &state.store,
+                principal: bound_session(Some(&route)),
+                binding: binding.as_ref(),
+                caller_route: Some(&route),
+            };
+            return if method == dispatch::artifact_range::OP_STAT {
+                dispatch::artifact_range::stat(params, read)
+            } else {
+                dispatch::artifact_range::read_range(&ctx, params, read)
+            };
         }
-        match codemode_head_runtime::op(&state, &route, method, params).await {
+        match codemode_head_runtime::op(
+            &state,
+            &route,
+            crate::operations::Op::from_name(method).unwrap(),
+            params,
+        )
+        .await
+        {
             Ok(result) => result_outcome(result),
             Err(error) => error_body_outcome(error),
         }
@@ -102,8 +111,7 @@ impl Rig {
             agent_id: "range-owner".into(),
             project_id: Some("range-project".into()),
         };
-        let sealed = artifacts_v2::dispatch(
-            artifacts_v2::OP_CREATE,
+        let sealed = artifacts_v2::create_artifact(
             json!({
                 "kind": "file", "title": "range.bin", "mime": "application/octet-stream",
                 "bytes_b64": base64::engine::general_purpose::STANDARD.encode(payload()),
@@ -121,8 +129,7 @@ impl Rig {
             .unwrap(),
             1
         );
-        let unsealed = artifacts_v2::dispatch(
-            artifacts_v2::OP_CREATE,
+        let unsealed = artifacts_v2::create_artifact(
             json!({
                 "kind": "file", "title": "growing.bin", "mime": "video/mp4",
             }),
@@ -131,8 +138,7 @@ impl Rig {
         )
         .unwrap();
         let unsealed_id = unsealed["artifact_id"].as_str().unwrap();
-        artifacts_v2::dispatch(
-            artifacts_v2::OP_APPEND,
+        artifacts_v2::append_artifact(
             json!({
                 "artifact_id": unsealed_id, "offset": 0,
                 "bytes_b64": base64::engine::general_purpose::STANDARD.encode(UNSEALED_BYTES),
@@ -865,7 +871,7 @@ async fn artifact_ranges_keep_agent_project_gate_for_both_address_forms() {
         agent_id: agent.agent_id.clone(),
         project_id: Some("pj-scoped".into()),
     };
-    let own = artifacts_v2::dispatch(artifacts_v2::OP_CREATE, json!({
+    let own = artifacts_v2::create_artifact(json!({
         "kind": "file", "title": "mine", "mime": "application/octet-stream", "bytes_b64": "bWluZQ==",
     }), store, &owner).unwrap();
     rig.ask(

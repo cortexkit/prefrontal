@@ -105,7 +105,7 @@ pub(super) fn room_list_read(
             .map(std::path::Path::to_path_buf)
     });
     let value = crate::dispatch_room(
-        "rooms.list_for_user",
+        crate::operations::Op::RoomsListForUser,
         params,
         &state.store,
         route_root.as_deref(),

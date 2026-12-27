@@ -21,10 +21,6 @@ const DEFAULT_WAIT_TIMEOUT_MS: i64 = 120_000;
 const MAX_WAIT_TIMEOUT_MS: i64 = 600_000;
 const WAIT_POLL_INTERVAL_MS: i64 = 1_000;
 
-pub fn handles(method: &str) -> bool {
-    matches!(method, OP_RENDER_WAIT | OP_RENDER_PROMPT)
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderError {
     pub code: &'static str,
@@ -40,25 +36,13 @@ impl RenderError {
     }
 }
 
-pub fn dispatch(method: &str, input: &Value) -> Result<Value, RenderError> {
-    match method {
-        OP_RENDER_WAIT => render_wait(input),
-        OP_RENDER_PROMPT => Ok(json!({ "rendered_text": render_prompt(input)? })),
-        other => Err(RenderError {
-            code: "unknown_method",
-            message: format!("unknown method '{other}'"),
-        }),
-    }
-}
-
 /// Answer views read durable receipts, not the host's cached `delivered` label.
-pub fn dispatch_with_store(
-    method: &str,
+pub fn render_prompt_with_store(
     input: &Value,
     store: &AlfonsoCoreStore,
 ) -> Result<Value, RenderError> {
     let mut input = input.clone();
-    if method == OP_RENDER_PROMPT && input["view"] == "answered" {
+    if input["view"] == "answered" {
         let task_id = input["task_id"].as_str().unwrap_or("");
         input["answer_receipt"] =
             match store
@@ -70,7 +54,7 @@ pub fn dispatch_with_store(
                 None => json!({"state": "unknown"}),
             };
     }
-    dispatch(method, &input)
+    Ok(json!({ "rendered_text": render_prompt(&input)? }))
 }
 
 /// A consumption claim and an armed intent are not delivery evidence.
@@ -271,7 +255,7 @@ fn research_pages(input: &Value, bytes: usize, lines: usize) -> Result<Value, Re
     Ok(input)
 }
 
-fn render_wait(input: &Value) -> Result<Value, RenderError> {
+pub fn render_wait(input: &Value) -> Result<Value, RenderError> {
     use crate::tool_result_pages as pages;
     let mut frame = input.clone();
     let mut answers = 0;
@@ -835,7 +819,7 @@ fn needs_explicit_resume(task: &Value, source: &str) -> bool {
         )
 }
 
-fn render_prompt(input: &Value) -> Result<String, RenderError> {
+pub fn render_prompt(input: &Value) -> Result<String, RenderError> {
     match input["view"].as_str().unwrap_or("") {
         "continuation" => Ok(format!(
             "<background-task-continuation>\nThe primary Fonso session explicitly chose to resume or continue this background task and did not provide extra instructions.\n\nContinue from the existing session context and complete the requested follow-up. If this is an mason worktree task and you make changes, commit them on the task branch and include the new commit_sha in the final result.\n\nTask: {}\n</background-task-continuation>",
@@ -1183,8 +1167,7 @@ mod prompt_receipt_tests {
             )
             .unwrap();
         let render = |label: &str| {
-            dispatch_with_store(
-                OP_RENDER_PROMPT,
+            render_prompt_with_store(
                 &json!({"view":"answered","task_id":"bg_render","delivered":label}),
                 &store,
             )

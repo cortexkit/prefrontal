@@ -37,7 +37,7 @@ fn slices_of_a_new_project_name_the_first_slice_they_wait_for() {
     )
     .unwrap();
     prefrontal_base::worktree::new_project::set_first_slice_wait(id, Some("s1"));
-    let view = dispatch("campaign_view", json!({"id": id}), &store).unwrap();
+    let view = campaign_view_here(&json!({"id": id}), &store).unwrap();
     let rendered = prefrontal_core_module::work_view_render::dispatch(
         prefrontal_core_module::work_view_render::OP_RENDER_SHOW,
         &json!({"value": view, "now_ms": now_ms()}),
@@ -94,7 +94,7 @@ fn owner_parked_seating_wall_names_its_wait_through_work_show() {
     .unwrap();
     drop(conn);
 
-    let view = dispatch("campaign_view", json!({"id": id}), &store).unwrap();
+    let view = campaign_view_here(&json!({"id": id}), &store).unwrap();
     let rendered = prefrontal_core_module::work_view_render::dispatch(
         prefrontal_core_module::work_view_render::OP_RENDER_SHOW,
         &json!({"value": view, "now_ms": now_ms()}),
@@ -177,7 +177,7 @@ fn owner_parked_campaign_names_its_wait_through_work_show() {
         })
         .unwrap();
 
-    let view = dispatch("campaign_view", json!({"id": campaign_id}), &store).unwrap();
+    let view = campaign_view_here(&json!({"id": campaign_id}), &store).unwrap();
     let expected = format!(
         "Parked by your answer to {ask_id} at 2026-10-21T13:06:16Z: \"park for chair rulings\". It waits for you to refire it with work(action=\"spec\", id=\"{campaign_id}\")."
     );
@@ -271,7 +271,7 @@ fn mint_only_fire_waiting_on_owner_ask_work_show_is_not_minting() {
                 rusqlite::params![ask_id, text]).unwrap();
         }
         let mint = answer.is_some_and(|(_, verdict)| verdict == SpecDecisionVerdict::FoldAndMint);
-        let view = dispatch("campaign_view", json!({"id": id}), &store).unwrap();
+        let view = campaign_view_here(&json!({"id": id}), &store).unwrap();
         assert_eq!(
             view["campaign"]["phase"],
             if mint { "minting" } else { "escalation_parked" },
@@ -308,7 +308,7 @@ fn work_show_lists_every_open_question_of_a_campaign_with_its_id() {
     )
     .unwrap();
     let show = || {
-        let view = dispatch("campaign_view", json!({"id": id}), &store).unwrap();
+        let view = campaign_view_here(&json!({"id": id}), &store).unwrap();
         prefrontal_core_module::work_view_render::dispatch(
             prefrontal_core_module::work_view_render::OP_RENDER_SHOW,
             &json!({"value": view, "now_ms": now_ms()}),
@@ -449,7 +449,7 @@ async fn a_held_slice_names_the_question_it_waits_for_until_the_hold_is_gone() {
             .spec_drive_dispatch_seam(runtime.owned_campaign_ports(), &snapshot)
     };
     let show = || {
-        let view = dispatch("campaign_view", json!({"id": id}), &store).unwrap();
+        let view = campaign_view_here(&json!({"id": id}), &store).unwrap();
         prefrontal_core_module::work_view_render::dispatch(
             prefrontal_core_module::work_view_render::OP_RENDER_SHOW,
             &json!({"value": view, "now_ms": now_ms()}),

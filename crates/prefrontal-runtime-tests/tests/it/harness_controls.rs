@@ -4,8 +4,8 @@ use prefrontal_core::harness::{ControlSupport, ControlVerb, EmulationStrategy};
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::task_record::RecordTaskInput;
 use prefrontal_core_module::harness_controls::{
-    capability_report, dispatch, route, ControlRoute, HarnessKind, HostEffect, RunnerOperation,
-    CONTROL_VERBS, OP_CAPABILITIES,
+    capabilities, capability_report, route, ControlRoute, HarnessKind, HostEffect, RunnerOperation,
+    CONTROL_VERBS,
 };
 use prefrontal_core_store::{dev_descriptor, AlfonsoCoreStore};
 use serde::Deserialize;
@@ -87,7 +87,7 @@ fn seeded_store() -> AlfonsoCoreStore {
 }
 
 fn assert_vector(store: &AlfonsoCoreStore, vector: &ContractVector) {
-    let outcome = dispatch(OP_CAPABILITIES, vector.request.clone(), store);
+    let outcome = capabilities(vector.request.clone(), store);
     match (outcome, vector.reply.as_ref(), vector.error.as_ref()) {
         (Ok(reply), Some(expected), None) => assert_eq!(
             serde_json::to_vec(&reply).expect("serialize live reply"),
@@ -164,8 +164,7 @@ fn stored_unregistered_substrate_refuses_harness_unknown() {
         "ses_unknown_substrate",
         Some("unregistered_harness"),
     );
-    let error = dispatch(
-        OP_CAPABILITIES,
+    let error = capabilities(
         serde_json::json!({ "session_id": "ses_unknown_substrate" }),
         &store,
     )
@@ -265,8 +264,7 @@ fn pi_capabilities_describe_native_controls_but_not_part_delta() {
 fn stored_session_resolution_uses_manager_substrate_vocabulary_and_prefix() {
     let store = fresh_store();
     seed_session(&store, "bg_broca", "ses_broca", Some("broca"));
-    let report = dispatch(
-        OP_CAPABILITIES,
+    let report = capabilities(
         serde_json::json!({ "session_id": "alfonso:ses_broca" }),
         &store,
     )

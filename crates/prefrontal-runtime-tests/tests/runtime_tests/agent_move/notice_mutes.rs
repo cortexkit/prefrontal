@@ -150,8 +150,11 @@ fn mutes_of_a_frozen_head_do_not_change() {
     let before = mutes(&rig);
     rig.freeze();
 
-    let call =
-        |(method, params): (&str, Value)| crate::notice_app::call(&rig.store, method, &params, 30);
+    let call = |(method, params): (&str, Value)| match method {
+        "notice.mute" => crate::notice_app::mute(&rig.store, &params, 30),
+        "notice.unmute" => crate::notice_app::unmute(&rig.store, &params),
+        _ => panic!("unknown notice test method {method}"),
+    };
     for change in [
         mute_all(own),
         mute_all(of_flow),

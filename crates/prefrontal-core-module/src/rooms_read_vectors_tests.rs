@@ -65,7 +65,7 @@ fn seed_channel(handler: &CoreHandler, phone: &RouteContext, clock: &InjectedClo
         ("@all standup in ten minutes", 1_800_000_004_000),
     ] {
         clock.set_now(at);
-        dispatch_room("rooms.post", json!({"harness": HOST_HARNESS, "sessionId": HOST_SESSION, "callerDirectory": phone.route_origin_path, "roomId": CHANNEL, "text": text}), &state.store, Some(&phone.route_origin_path), None).unwrap();
+        dispatch_room(crate::operations::Op::RoomsPost, json!({"harness": HOST_HARNESS, "sessionId": HOST_SESSION, "callerDirectory": phone.route_origin_path, "roomId": CHANNEL, "text": text}), &state.store, Some(&phone.route_origin_path), None).unwrap();
     }
     // A signal is not a post and never counts as unread.
     state
@@ -104,7 +104,7 @@ fn person_call(
         .map_err(|e| e.code)?;
     let state = handler.state().unwrap();
     dispatch_room(
-        method,
+        crate::operations::Op::from_name(method).unwrap(),
         params,
         &state.store,
         Some(&route.route_origin_path),
@@ -242,7 +242,7 @@ async fn rooms_read_vectors_match_real_replies() {
         .cache_user_profile("", &json!({"token":"fixture", "user":{"name":"Robin"}}))
         .unwrap();
     clock.set_now(1_800_000_010_000);
-    let posted = dispatch_room("rooms.post", json!({"harness":HOST_HARNESS,"sessionId":HOST_SESSION,"callerDirectory":phone.route_origin_path,"roomId":CHANNEL,"text":"@Robin Please confirm","sendId":"stored-name-mention"}), &state.store, Some(&phone.route_origin_path), None).unwrap().value;
+    let posted = dispatch_room(crate::operations::Op::RoomsPost, json!({"harness":HOST_HARNESS,"sessionId":HOST_SESSION,"callerDirectory":phone.route_origin_path,"roomId":CHANNEL,"text":"@Robin Please confirm","sendId":"stored-name-mention"}), &state.store, Some(&phone.route_origin_path), None).unwrap().value;
     assert_eq!(dispatch::room_mention_pushes(&posted).len(), 1);
     record(
         "rooms-list-stored-name-unread.json",

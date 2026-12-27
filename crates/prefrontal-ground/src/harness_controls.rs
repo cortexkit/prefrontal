@@ -191,10 +191,6 @@ impl HarnessControlError {
     }
 }
 
-pub fn handles(method: &str) -> bool {
-    method == OP_CAPABILITIES
-}
-
 pub fn session_id(params: &Value) -> Result<&str, HarnessControlError> {
     params
         .get("session_id")
@@ -300,17 +296,7 @@ fn runner_controls(
 }
 
 /// Report the controls supported by the session's stored runner or harness.
-pub fn dispatch(
-    method: &str,
-    params: Value,
-    store: &AlfonsoCoreStore,
-) -> Result<Value, HarnessControlError> {
-    if method != OP_CAPABILITIES {
-        return Err(HarnessControlError::new(
-            "unknown_method",
-            format!("unknown method '{method}'"),
-        ));
-    }
+pub fn capabilities(params: Value, store: &AlfonsoCoreStore) -> Result<Value, HarnessControlError> {
     let session_id = session_id(&params)?;
     let harness = resolve_harness_kind(store, session_id)?;
     serde_json::to_value(capability_report(session_id, harness))

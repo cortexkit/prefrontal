@@ -240,7 +240,7 @@ async fn room_post_warns_but_other_room_actions_and_room_post_op_do_not() {
 
     // A room post over the wire op (how the person and plugins post) gets no notice.
     let wire_post = crate::dispatch_room(
-        "rooms.post",
+        crate::operations::Op::RoomsPost,
         json!({
             "harness": f.head.harness,
             "sessionId": f.head.session,
@@ -292,7 +292,7 @@ async fn ask_create_update_append_warn_and_other_actions_stay_clean() {
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID": f.head.session, "state": "open"}),
     )
     .await
@@ -459,7 +459,7 @@ async fn refused_sends_and_failed_checks_never_add_a_notice() {
     let wire_send = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "peer.enqueue_message",
+        crate::operations::Op::PeerEnqueueMessage,
         json!({
             "agent": "Caller",
             "sendID": "wid-wire-peer-send",

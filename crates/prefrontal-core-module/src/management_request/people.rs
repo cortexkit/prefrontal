@@ -251,18 +251,12 @@ pub(super) async fn content_lists(request: Request<'_>) -> HandlerOutcome {
     }
 }
 
-pub(super) async fn reviews(request: Request<'_>) -> HandlerOutcome {
+pub(super) async fn reviews(request: Request<'_>, op: Op) -> HandlerOutcome {
     let Request {
         state,
         route_context,
         envelope,
         ..
     } = request;
-    dispatch_review_op(
-        &state,
-        &envelope.method,
-        envelope.params,
-        route_context.as_ref(),
-    )
-    .await
+    dispatch_review_op(&state, op, envelope.params, route_context.as_ref()).await
 }

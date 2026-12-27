@@ -106,7 +106,7 @@ fn rearm_cancelled_slice_preserves_work_before_async_reclaim() {
         store.cancel_campaign_item(slice).unwrap();
         let params =
             json!({"id":slice,"idempotencyKey":"cancel-before-reclaim","callerSessionID":"parent"});
-        let reply = dispatch("rearm_slice", params.clone(), &store).unwrap();
+        let reply = rearm_without_slots(params.clone(), &store).unwrap();
         assert!(reply["continueBgTaskId"].is_null(), "{reply}");
         if committed || dirty {
             assert_eq!(reply["savedWorkRefs"], json!([reference]), "{reply}");
@@ -141,7 +141,7 @@ fn rearm_cancelled_slice_preserves_work_before_async_reclaim() {
         } else {
             assert_eq!(reply["savedWorkRefs"], json!([]));
         }
-        assert_eq!(dispatch("rearm_slice", params, &store).unwrap(), reply);
+        assert_eq!(rearm_without_slots(params, &store).unwrap(), reply);
     }
 }
 
@@ -217,8 +217,7 @@ fn rearm_slice_without_a_worktree_reports_fresh() {
         )
         .unwrap();
     for _ in 0..2 {
-        let reply = dispatch(
-            "rearm_slice",
+        let reply = rearm_without_slots(
             json!({"id":slice,"idempotencyKey":"empty-rearm","callerSessionID":"parent"}),
             &store,
         )
@@ -283,7 +282,7 @@ fn rearm_slice_requires_saved_work_before_recording_a_continuation() {
     store.cancel_campaign_item(slice).unwrap();
     let params = json!({"id":slice,"idempotencyKey":"receipt-first","callerSessionID":"parent","continueFrom":"bg_rearm_saved","prompt":"Keep the saved work."});
     let before = store.get_item(slice).unwrap();
-    let error = dispatch("rearm_slice", params.clone(), &store).unwrap_err();
+    let error = rearm_without_slots(params.clone(), &store).unwrap_err();
     assert_eq!(error.code, "continue_from_refused");
     assert!(error.message.contains("Retry with only id and prompt"));
     assert_eq!(store.get_item(slice).unwrap(), before);
@@ -292,7 +291,7 @@ fn rearm_slice_requires_saved_work_before_recording_a_continuation() {
     std::fs::write(checkout.join("saved.txt"), "saved work\n").unwrap();
     git(&["add", "saved.txt"]);
     git(&["commit", "-m", "saved work"]);
-    let first = dispatch("rearm_slice", params.clone(), &store).unwrap();
+    let first = rearm_without_slots(params.clone(), &store).unwrap();
     assert_eq!(first["continueBgTaskId"], "bg_rearm_saved");
     assert_eq!(
         store
@@ -308,26 +307,23 @@ fn rearm_slice_requires_saved_work_before_recording_a_continuation() {
     assert_eq!(recorded.continue_from.as_deref(), Some("bg_rearm_saved"));
     assert_eq!(recorded.addendum.as_deref(), Some("Keep the saved work."));
     std::fs::remove_dir_all(&checkout).unwrap();
-    assert_eq!(
-        dispatch("rearm_slice", params.clone(), &store).unwrap(),
-        first
-    );
+    assert_eq!(rearm_without_slots(params.clone(), &store).unwrap(), first);
     let mut changed = params.clone();
     changed["continueFrom"] = json!(42);
     changed["base"] = json!("HEAD");
     changed["prompt"] = json!("ignored on replay");
-    assert_eq!(dispatch("rearm_slice", changed, &store).unwrap(), first);
+    assert_eq!(rearm_without_slots(changed, &store).unwrap(), first);
     let mut non_owner = params.clone();
     non_owner["callerSessionID"] = json!("another-owner");
-    let error = dispatch("rearm_slice", non_owner, &store).unwrap_err();
+    let error = rearm_without_slots(non_owner, &store).unwrap_err();
     assert_eq!(error.code, "rearm_slice_not_owner");
     assert_eq!(error.message, "Only the campaign owner can re-arm a slice; ask that owner to run work(action=\"run\", id=<slice>), optionally with prompt or continue_from.");
     let mut other_item = params.clone();
     other_item["id"] = json!(other);
-    assert_eq!(dispatch("rearm_slice", other_item, &store).unwrap_err().message, "Campaign slice retry refused: the internal idempotency key was already used for another item");
+    assert_eq!(rearm_without_slots(other_item, &store).unwrap_err().message, "Campaign slice retry refused: the internal idempotency key was already used for another item");
     store.cancel_campaign_item(&minted.epic_id).unwrap();
     assert_eq!(
-        dispatch("rearm_slice", params, &store).unwrap_err().code,
+        rearm_without_slots(params, &store).unwrap_err().code,
         "rearm_slice_campaign_closed"
     );
 }
@@ -356,14 +352,14 @@ fn rearm_slice_validates_continuation_before_mutation_and_ignores_blank_prompt()
             .map(str::to_owned)
             .unwrap_or_else(|| value.to_string());
         let mut params = json!({"id":slice,"idempotencyKey":"validation","continueFrom":value});
-        let error = dispatch("rearm_slice", params.clone(), &store).unwrap_err();
+        let error = rearm_without_slots(params.clone(), &store).unwrap_err();
         assert_eq!(error.code, "continue_from_refused");
         assert_eq!(
             error.message,
             format!("continue_from refused: {rendered} is not an execution of {slice}.")
         );
         params["base"] = Value::Null;
-        let error = dispatch("rearm_slice", params, &store).unwrap_err();
+        let error = rearm_without_slots(params, &store).unwrap_err();
         assert_eq!(error.code, "continue_from_refused");
         assert_eq!(
             error.message,
@@ -375,7 +371,7 @@ fn rearm_slice_validates_continuation_before_mutation_and_ignores_blank_prompt()
             prefrontal_core::work_graph::types::WorkItemStatus::Cancelled
         );
     }
-    let reply = dispatch("rearm_slice", json!({"id":slice,"idempotencyKey":"blank-prompt","callerSessionID":"parent","prompt":"  \n "}), &store).unwrap();
+    let reply = rearm_without_slots(json!({"id":slice,"idempotencyKey":"blank-prompt","callerSessionID":"parent","prompt":"  \n "}), &store).unwrap();
     assert!(store
         .rearm_continuation(slice, reply["rearmAt"].as_i64().unwrap())
         .unwrap()
@@ -418,8 +414,7 @@ fn rearm_slice_preserves_typed_refusal_detail() {
     // and the rule in prose, not the store's internal tag (a caller read
     // "storage backend: Invalid parameter name: rearm_slice_refused:..."
     // as a database failure).
-    let open = dispatch(
-        "rearm_slice",
+    let open = rearm_without_slots(
         json!({ "id": slice, "idempotencyKey": "module-rearm-open", "callerSessionID": "parent" }),
         &store,
     )
@@ -438,8 +433,7 @@ fn rearm_slice_preserves_typed_refusal_detail() {
     );
     store.cancel_campaign_item(slice).unwrap();
 
-    let error = dispatch(
-        "rearm_slice",
+    let error = rearm_without_slots(
         json!({ "id": slice, "idempotencyKey": "module-rearm" }),
         &store,
     )
@@ -452,8 +446,7 @@ fn rearm_slice_preserves_typed_refusal_detail() {
         "{}",
         error.message
     );
-    let rearmed = dispatch(
-        "rearm_slice",
+    let rearmed = rearm_without_slots(
         json!({"id": slice, "idempotencyKey": "module-rearm", "callerSessionID": "parent"}),
         &store,
     )
@@ -462,8 +455,7 @@ fn rearm_slice_preserves_typed_refusal_detail() {
     assert_eq!(rearmed["savedWorkRefs"], json!([]));
     assert!(rearmed["continueBgTaskId"].is_null());
     store.cancel_campaign_item(&minted.epic_id).unwrap();
-    let closed = dispatch(
-        "rearm_slice",
+    let closed = rearm_without_slots(
         json!({"id": slice, "idempotencyKey": "closed-rearm", "callerSessionID": "parent"}),
         &store,
     )

@@ -561,13 +561,10 @@ mod tests {
                 .sidekick_result_status("sk_progress", "sk_progress", Some("caller"), show)
                 .unwrap();
             assert_eq!(visible["task"]["researchTasks"][0]["last_tool"], "read");
-            let rendered = crate::work_output_render::dispatch(
-                "work.render_wait",
-                &json!({
-                    "task_ids":["sk_progress"], "visible":[visible], "timeout_ms":0,
-                    "wait_started_at_ms":500, "now_ms":500,
-                }),
-            )
+            let rendered = crate::work_output_render::render_wait(&json!({
+                "task_ids":["sk_progress"], "visible":[visible], "timeout_ms":0,
+                "wait_started_at_ms":500, "now_ms":500,
+            }))
             .unwrap();
             let text = rendered["rendered_text"].as_str().unwrap();
             // Until it reports progress, task 2 is visible only in show, which lists its session.
@@ -784,8 +781,7 @@ mod tests {
                 .sidekick_result_status("sk_progress", "sk_progress", Some("caller"), show)
                 .unwrap();
             let task = visible["task"].clone();
-            let text = crate::work_output_render::dispatch(
-                "work.render_wait",
+            let text = crate::work_output_render::render_wait(
                 &json!({"task_ids":["sk_progress"],"visible":[visible],"timeout_ms":0,
                     "wait_started_at_ms":100,"now_ms":100}),
             )
@@ -896,13 +892,10 @@ mod tests {
                 {"session_id":"session-retry","route":"fake/two","runner":{"module":"thalamus-harness","harness":"opencode2"}},
             ])
         );
-        let rendered = crate::work_output_render::dispatch(
-            "work.render_wait",
-            &json!({
-                "task_ids":["sk_progress"], "visible":[shown], "timeout_ms":0,
-                "wait_started_at_ms":500, "now_ms":500,
-            }),
-        )
+        let rendered = crate::work_output_render::render_wait(&json!({
+            "task_ids":["sk_progress"], "visible":[shown], "timeout_ms":0,
+            "wait_started_at_ms":500, "now_ms":500,
+        }))
         .unwrap();
         let text = rendered["rendered_text"].as_str().unwrap();
         for expected in [

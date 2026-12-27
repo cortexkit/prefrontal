@@ -51,10 +51,6 @@ pub const OPERATIONS: [&str; 8] = [
     OP_DIFF,
 ];
 
-pub fn handles(method: &str) -> bool {
-    OPERATIONS.contains(&method)
-}
-
 /// The `review` tool's capability tag, in core's namespace.
 pub const REVIEW_CAPABILITY: &str = prefrontal_core::module_name!(":review/v1");
 
@@ -1187,51 +1183,102 @@ fn attachment_digest_mismatch() -> ReviewError {
     )
 }
 
-/// Serve one `review.*` app operation. The caller is the user: the route was
-/// admitted as the operator's before this runs.
-pub fn dispatch(
-    method: &str,
+fn check_operation_params(params: &Value) -> Result<(), ReviewError> {
+    if !params.is_object() {
+        return Err(ReviewError::invalid("params must be an object"));
+    }
+    check_request_size(params)
+}
+
+pub fn serve_create(
     params: &Value,
     store: &AlfonsoCoreStore,
     now: i64,
 ) -> Result<Value, ReviewError> {
-    dispatch_with_id(method, params, store, now, new_review_id)
+    serve_create_with_id(params, store, now, new_review_id)
 }
 
-/// [`dispatch`] with the review id source named, so tests and vectors can
-/// pin it.
-pub fn dispatch_with_id(
+pub fn serve_create_with_id(
+    params: &Value,
+    store: &AlfonsoCoreStore,
+    now: i64,
+    review_id: impl FnOnce() -> String,
+) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    let outcome = create(params, store, now, review_id(), None);
+    collect_snapshot_garbage(store);
+    outcome
+}
+
+pub fn serve_round(
+    params: &Value,
+    store: &AlfonsoCoreStore,
+    now: i64,
+) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    let outcome = round(params, store, now);
+    collect_snapshot_garbage(store);
+    outcome
+}
+
+pub fn serve_get(params: &Value, store: &AlfonsoCoreStore) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    let review = load(store, string(params, "review")?)?;
+    app_review_view(store, &review)
+}
+
+pub fn serve_respond(
+    params: &Value,
+    store: &AlfonsoCoreStore,
+    now: i64,
+) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    respond(params, store, now)
+}
+
+pub fn serve_set_state(
+    params: &Value,
+    store: &AlfonsoCoreStore,
+    now: i64,
+) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    set_state(params, store, now)
+}
+
+pub fn serve_list(params: &Value, store: &AlfonsoCoreStore) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    list(params, store)
+}
+
+pub fn serve_watch(params: &Value, store: &AlfonsoCoreStore) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    watch(params, store)
+}
+
+pub fn serve_diff(params: &Value, store: &AlfonsoCoreStore) -> Result<Value, ReviewError> {
+    check_operation_params(params)?;
+    diff(params, store)
+}
+
+#[cfg(test)]
+fn dispatch_with_id(
     method: &str,
     params: &Value,
     store: &AlfonsoCoreStore,
     now: i64,
     review_id: impl FnOnce() -> String,
 ) -> Result<Value, ReviewError> {
-    if !params.is_object() {
-        return Err(ReviewError::invalid("params must be an object"));
+    match method {
+        OP_CREATE => serve_create_with_id(params, store, now, review_id),
+        OP_ROUND => serve_round(params, store, now),
+        OP_RESPOND => serve_respond(params, store, now),
+        OP_SET_STATE => serve_set_state(params, store, now),
+        OP_GET => serve_get(params, store),
+        OP_LIST => serve_list(params, store),
+        OP_WATCH => serve_watch(params, store),
+        OP_DIFF => serve_diff(params, store),
+        _ => panic!("unknown review test method {method}"),
     }
-    check_request_size(params)?;
-    let outcome = match method {
-        OP_CREATE => create(params, store, now, review_id(), None),
-        OP_ROUND => round(params, store, now),
-        OP_RESPOND => respond(params, store, now),
-        OP_SET_STATE => set_state(params, store, now),
-        OP_GET => {
-            let review = load(store, string(params, "review")?)?;
-            app_review_view(store, &review)
-        }
-        OP_LIST => list(params, store),
-        OP_WATCH => watch(params, store),
-        OP_DIFF => diff(params, store),
-        _ => Err(ReviewError::new(
-            "unknown_method",
-            format!("unknown method '{method}'"),
-        )),
-    };
-    if matches!(method, OP_CREATE | OP_ROUND) {
-        collect_snapshot_garbage(store);
-    }
-    outcome
 }
 
 /// Retry committed snapshot-file removals without changing a round's result.

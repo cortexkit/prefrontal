@@ -165,7 +165,7 @@ fn campaign_view_batch_preserves_legacy_rendered_bytes() {
              ('wss_batch_latest','batch_latest','{s1}',0,2,'settled','settled','abc123','p','[]',10,10,1,'owner accepted');",
         s1=item("s1"), s1v=item("s1v"), s2=item("s2"), s3=item("s3"), s4=item("s4"), epic=minted.epic_id,
     )).unwrap();
-    let view = dispatch("campaign_view", json!({"id": campaign_id}), &store).unwrap();
+    let view = campaign_view_here(&json!({"id": campaign_id}), &store).unwrap();
     let mut old_view = view.clone();
     old_view["rows"] = legacy_campaign_rows(&store, campaign_id);
     let row_differences = view["rows"]

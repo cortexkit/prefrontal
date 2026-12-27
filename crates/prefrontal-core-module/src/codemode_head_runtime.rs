@@ -409,37 +409,39 @@ where
 pub(super) async fn op(
     state: &CoreState,
     route: &RouteContext,
-    method: &str,
+    operation: crate::operations::Op,
     params: Value,
 ) -> Result<Value, ErrorBody> {
-    op_with_attestation(state, route, method, params, &[], None).await
+    op_with_attestation(state, route, operation, params, &[], None).await
 }
 
 pub(super) async fn op_with_attestation(
     state: &CoreState,
     route: &RouteContext,
-    method: &str,
+    op: crate::operations::Op,
     mut params: Value,
     verified: &[prefrontal_core::attestation::VerifiedWords],
     observed: Option<&crate::work_tool_runtime::ask_wake::ObservedAskWake>,
 ) -> Result<Value, ErrorBody> {
-    let filing_head = if method == "ask.record" {
+    use crate::operations::Op;
+    let method = op.row().name;
+    let filing_head = if op == Op::AskRecord {
         Some(crate::stamp_plain_ask_head(&mut params, Some(route), state).await)
     } else {
         None
     };
-    if method == "board.render" {
+    if op == Op::BoardRender {
         return crate::fleet_share::board::render(state, route, params)
             .await
             .map_err(|error| ErrorBody::new(error.code, error.message));
     }
     if let Some(result) =
-        crate::dispatch::dispatch_workspace_peer(state, route, method, &params, verified).await
+        crate::dispatch::dispatch_workspace_peer(state, route, op, &params, verified).await
     {
         return result.map_err(|error| ErrorBody::new(error.code, error.message));
     }
     let binding = route.binding_snapshot();
-    let roster = if method == "peer.list_peers" {
+    let roster = if op == Op::PeerListPeers {
         let scope = agent_registry_ops::PeerListScope::parse(&params)
             .map_err(|e| ErrorBody::new(e.code, e.message))?;
         let projects = state.projects_consumer.load();
@@ -475,32 +477,33 @@ pub(super) async fn op_with_attestation(
             .or(root),
     )
     .await;
-    if matches!(method, "ask.record" | "ask.update_user_ask") {
+    if matches!(op, Op::AskRecord | Op::AskUpdateUserAsk) {
         crate::tool_call_dispatch::ask_pre_record::begin_recording()?;
     }
     let ask_caller_head =
         crate::ask_route_identity::ask_owner_on_route(method, Some(route), state).await;
-    let result = if method == "work.rearm_slice" {
-        crate::dispatch::dispatch_slice_rearm(params, &state.store, root, &state.manager)
-    } else {
-        crate::dispatch::dispatch_with_attestation(
-            method,
-            params,
-            &state.store,
-            root,
-            Some(&route.session),
-            binding,
-            roster.as_ref(),
-            false,
+    let ask = Some(crate::dispatch::ask::AskDispatchContext {
+        observed,
+        caller_head_agent: ask_caller_head.as_deref(),
+        filing_head: filing_head.as_ref(),
+        settings: ask_settings.as_ref(),
+    });
+    use crate::management_request::store::{call, StoreContext};
+    let result = call(
+        op,
+        params,
+        &state.store,
+        StoreContext {
+            route_project_root: root,
+            principal: Some(&route.session),
+            route_binding: binding.as_ref(),
+            workspace_roster: roster.as_ref(),
             verified,
-            Some(crate::dispatch::ask::AskDispatchContext {
-                observed,
-                caller_head_agent: ask_caller_head.as_deref(),
-                filing_head: filing_head.as_ref(),
-                settings: ask_settings.as_ref(),
-            }),
-        )
-    }
+            ask,
+            manager: Some(&state.manager),
+            ..StoreContext::default()
+        },
+    )
     .map_err(|e| ErrorBody::new(e.code, e.message));
     if result.is_ok() {
         // The head whose tool made the mutation: its runner may deliver its
@@ -664,7 +667,7 @@ pub(super) async fn execute_with_attestation(
             if let Some(object) = request.as_object_mut() {
                 object.remove("offset");
             }
-            let reply = ProgramReply::text(text(op(state, route, "board.render", json!({"harness":route.harness,"session":route.session,"callerDirectory":route.caller_project_from_stamp_or_unstamped_route().folder,"args":request,"nowMs":now})).await?)?);
+            let reply = ProgramReply::text(text(op(state, route, crate::operations::Op::BoardRender, json!({"harness":route.harness,"session":route.session,"callerDirectory":route.caller_project_from_stamp_or_unstamped_route().folder,"args":request,"nowMs":now})).await?)?);
             if read {
                 reply.page_read(args)
             } else {
@@ -680,7 +683,7 @@ pub(super) async fn execute_with_attestation(
                 }
             }
             let mut reply = peer_list_with_outside_count(params, |params| {
-                op(state, route, "peer.list_peers", params)
+                op(state, route, crate::operations::Op::PeerListPeers, params)
             })
             .await?;
             reply["operation"] = json!("peer_list");
@@ -692,7 +695,7 @@ pub(super) async fn execute_with_attestation(
             // The roster is what the program needs as data: the same object the
             // text was rendered from, so the await resolves to agents, not prose.
             let structured = reply.clone();
-            let rendered = op(state, route, "peer.render", reply).await?;
+            let rendered = op(state, route, crate::operations::Op::PeerRender, reply).await?;
             Ok(ProgramReply::rendered(text(rendered)?, structured))
         }
         "peer_inbox" => {
@@ -1298,7 +1301,7 @@ async fn peer_send(
             op(
                 state,
                 route,
-                "peer.render",
+                crate::operations::Op::PeerRender,
                 json!({"operation":"tool_error","kind":kind,"value":value}),
             )
             .await?,
@@ -1320,7 +1323,13 @@ async fn peer_send(
         });
     }
     let mut render = json!({"operation":"peer_send","args":args,"sender_session_id":route.session,"created_at_ms":now,"directory":route.caller_project_from_stamp_or_unstamped_route().folder});
-    let prepared = op(state, route, "peer.render", render.clone()).await?;
+    let prepared = op(
+        state,
+        route,
+        crate::operations::Op::PeerRender,
+        render.clone(),
+    )
+    .await?;
     let send_id = if key.is_empty() {
         prepared["state_after"]["send_id"]
             .as_str()
@@ -1342,8 +1351,15 @@ async fn peer_send(
     if let Some(refs) = args.get("attest") {
         send["attest"] = refs.clone();
     }
-    render["outcome"] =
-        op_with_attestation(state, route, "peer.enqueue_message", send, verified, None).await?;
+    render["outcome"] = op_with_attestation(
+        state,
+        route,
+        crate::operations::Op::PeerEnqueueMessage,
+        send,
+        verified,
+        None,
+    )
+    .await?;
     let sent = matches!(
         render["outcome"]["outcome"].as_str(),
         Some("delivered" | "queued")
@@ -1351,7 +1367,7 @@ async fn peer_send(
     if render["outcome"]["outcome"] == "refused" {
         prefrontal_core_module::forwarding_provider::tool_display::note_error("refused");
     }
-    let mut rendered = text(op(state, route, "peer.render", render).await?)?;
+    let mut rendered = text(op(state, route, crate::operations::Op::PeerRender, render).await?)?;
     if sent {
         crate::work_id_notice::append_peer_send_notice(state.store.as_ref(), &args, &mut rendered);
     }
@@ -1396,7 +1412,13 @@ pub(super) async fn peer_inbox(
             params["offset"] = json!(offset as u64);
             params["state"] = json!(args["state"].as_str().unwrap_or("unread"));
             params["withScopeDiagnostics"] = json!(true);
-            let mut inbox = op(state, route, "peer.list_inbox", params.clone()).await?;
+            let mut inbox = op(
+                state,
+                route,
+                crate::operations::Op::PeerListInbox,
+                params.clone(),
+            )
+            .await?;
             for message in inbox["messages"].as_array_mut().into_iter().flatten() {
                 *message = message_for_render(message);
                 if let Some(id) = message["id"].as_str() {
@@ -1405,10 +1427,16 @@ pub(super) async fn peer_inbox(
                     }
                 }
             }
-            let total = op(state, route, "peer.count_inbox", params.clone()).await?;
+            let total = op(
+                state,
+                route,
+                crate::operations::Op::PeerCountInbox,
+                params.clone(),
+            )
+            .await?;
             let omitted = if params["state"] == "unread" {
                 params["state"] = json!("read");
-                op(state, route, "peer.count_inbox", params).await?
+                op(state, route, crate::operations::Op::PeerCountInbox, params).await?
             } else {
                 json!(0)
             };
@@ -1420,14 +1448,20 @@ pub(super) async fn peer_inbox(
                     op(
                         state,
                         route,
-                        "peer.render",
+                        crate::operations::Op::PeerRender,
                         json!({"operation":"tool_error","kind":"pmid_required","action":action}),
                     )
                     .await?,
                 )?));
             };
             params["id"] = json!(pmid);
-            let message = op(state, route, "peer.get_inbox_message", params.clone()).await?;
+            let message = op(
+                state,
+                route,
+                crate::operations::Op::PeerGetInboxMessage,
+                params.clone(),
+            )
+            .await?;
             if message.is_null() {
                 json!({"operation":"tool_error","kind":"inbox_missing","pmid":pmid})
             } else {
@@ -1435,7 +1469,8 @@ pub(super) async fn peer_inbox(
                     .map_err(|error| ErrorBody::new("invalid_request", error))?;
                 let marked = if offset == 0 {
                     params["readAt"] = json!(now);
-                    op(state, route, "peer.mark_read", params).await?["changed"].clone()
+                    op(state, route, crate::operations::Op::PeerMarkRead, params).await?["changed"]
+                        .clone()
                 } else {
                     json!(false)
                 };
@@ -1459,7 +1494,15 @@ pub(super) async fn peer_inbox(
     // The inbox page is what the program needs as data: the same object the
     // text was rendered from, so messages survive without parsing prose.
     let shown = loop {
-        let shown = text(op(state, route, "peer.render", render.clone()).await?)?;
+        let shown = text(
+            op(
+                state,
+                route,
+                crate::operations::Op::PeerRender,
+                render.clone(),
+            )
+            .await?,
+        )?;
         use prefrontal_base::tool_result_pages as pages;
         if action != "list" || pages::fits(&shown, pages::MAX_MODEL_VISIBLE_BYTES) {
             break shown;

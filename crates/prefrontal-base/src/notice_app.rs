@@ -120,103 +120,109 @@ fn cursor(value: Option<&Value>) -> Result<Option<(i64, i64)>, ErrorBody> {
         .ok_or_else(|| refused("notice.cursor_invalid"))
 }
 
-pub fn call(
+pub fn list(store: &AlfonsoCoreStore, params: &Value, now: i64) -> Result<Value, ErrorBody> {
+    let cursor = cursor(params.get("cursor"))?;
+    let limit = params
+        .get("limit")
+        .and_then(Value::as_i64)
+        .map(|v| v.clamp(1, 200) as usize)
+        .unwrap_or_else(|| {
+            if params["limit"].as_u64().is_some() {
+                200
+            } else {
+                50
+            }
+        });
+    let page = store
+        .list_user_notices(cursor, limit, now)
+        .map_err(storage)?;
+    let notices = page.notices.iter().map(|entry| {
+        let n = &entry.notice;
+        let mut row = json!({"id":n.id,"senderKind":n.sender_kind,"senderId":n.sender_id,
+            "senderName":if n.sender_kind == "flow" { crate::flow_notice::sender_label(store,&n.sender_id,n.subject_agent_id.as_deref()).map_err(storage)? } else { sender_name(store,&n.sender_kind,&n.sender_id)? },"key":n.key,"title":n.title,"body":n.body,
+            "attachments":n.attachments.as_deref().map(serde_json::from_str::<Value>).transpose().map_err(|e| ErrorBody::new("store_error",e.to_string()))?.map(normalized_attachments),
+            "requestedSeverity":n.requested_severity,"severity":n.delivered_severity,"rateLimited":n.rate_limit_mark,
+            "state":n.state,"resolution":n.resolution,"muted":page.mutes.iter().any(|m| m.matches(n)),
+            "createdAt":n.created_at,"updatedAt":n.updated_at,"readAt":n.read_at,"resolvedAt":n.resolved_at});
+        if let Some(words) = n.person_words() {
+            row["words"] = words;
+        }
+        if let Some(label) = n.prefix_label() {
+            row["prefixLabel"] = json!(label);
+        }
+        if n.sender_kind == "flow" { row["subjectAgentId"] = json!(n.subject_agent_id); }
+        if let Some(message) = &entry.message {
+            row["message"] = json!({
+                "runner": message.runner,
+                "harness": message.harness,
+                "sessionId": message.session_id,
+                "callKey": message.call_key,
+                "deliver": message.deliver.as_str(),
+            });
+        }
+        Ok(row)
+    }).collect::<Result<Vec<_>,ErrorBody>>()?;
+    let mutes = page
+        .mutes
+        .iter()
+        .map(|m| mute_value(store, m))
+        .collect::<Result<Vec<_>, _>>()?;
+    let next = page.next.map(|(at, id)| {
+        URL_SAFE_NO_PAD.encode(serde_json::to_vec(&("notice-v1", at, id)).unwrap())
+    });
+    Ok(json!({"notices":notices,"mutes":mutes,"nextCursor":next}))
+}
+
+pub fn mute(store: &AlfonsoCoreStore, params: &Value, now: i64) -> Result<Value, ErrorBody> {
+    let scope = params["scope"]
+        .as_str()
+        .ok_or_else(|| refused("notice.mute_invalid"))?;
+    let duration = params["duration"]
+        .as_str()
+        .ok_or_else(|| refused("notice.mute_invalid"))?;
+    let id = params["noticeId"]
+        .as_i64()
+        .ok_or_else(|| refused("notice.not_found"))?;
+    let mute = store
+        .mute_user_notice(id, scope, duration, now)
+        .map_err(|e| match e {
+            UserNoticeAppError::NotFound => refused("notice.not_found"),
+            UserNoticeAppError::MuteInvalid => refused("notice.mute_invalid"),
+            UserNoticeAppError::Storage(e) => mute_storage(e),
+        })?;
+    mute_value(store, &mute)
+}
+
+pub fn unmute(store: &AlfonsoCoreStore, params: &Value) -> Result<Value, ErrorBody> {
+    let id = params["muteId"]
+        .as_i64()
+        .ok_or_else(|| refused("notice.mute_invalid"))?;
+    store.unmute_user_notice(id).map_err(mute_storage)?;
+    Ok(json!({"muteId":id}))
+}
+
+pub fn read(store: &AlfonsoCoreStore, params: &Value, now: i64) -> Result<Value, ErrorBody> {
+    transition(store, params, false, now)
+}
+
+pub fn dismiss(store: &AlfonsoCoreStore, params: &Value, now: i64) -> Result<Value, ErrorBody> {
+    transition(store, params, true, now)
+}
+
+fn transition(
     store: &AlfonsoCoreStore,
-    method: &str,
     params: &Value,
+    dismiss: bool,
     now: i64,
 ) -> Result<Value, ErrorBody> {
-    match method {
-        "notice.list" => {
-            let cursor = cursor(params.get("cursor"))?;
-            let limit = params
-                .get("limit")
-                .and_then(Value::as_i64)
-                .map(|v| v.clamp(1, 200) as usize)
-                .unwrap_or_else(|| {
-                    if params["limit"].as_u64().is_some() {
-                        200
-                    } else {
-                        50
-                    }
-                });
-            let page = store
-                .list_user_notices(cursor, limit, now)
-                .map_err(storage)?;
-            let notices = page.notices.iter().map(|entry| {
-                let n = &entry.notice;
-                let mut row = json!({"id":n.id,"senderKind":n.sender_kind,"senderId":n.sender_id,
-                    "senderName":if n.sender_kind == "flow" { crate::flow_notice::sender_label(store,&n.sender_id,n.subject_agent_id.as_deref()).map_err(storage)? } else { sender_name(store,&n.sender_kind,&n.sender_id)? },"key":n.key,"title":n.title,"body":n.body,
-                    "attachments":n.attachments.as_deref().map(serde_json::from_str::<Value>).transpose().map_err(|e| ErrorBody::new("store_error",e.to_string()))?.map(normalized_attachments),
-                    "requestedSeverity":n.requested_severity,"severity":n.delivered_severity,"rateLimited":n.rate_limit_mark,
-                    "state":n.state,"resolution":n.resolution,"muted":page.mutes.iter().any(|m| m.matches(n)),
-                    "createdAt":n.created_at,"updatedAt":n.updated_at,"readAt":n.read_at,"resolvedAt":n.resolved_at});
-                if let Some(words) = n.person_words() {
-                    row["words"] = words;
-                }
-                if let Some(label) = n.prefix_label() {
-                    row["prefixLabel"] = json!(label);
-                }
-                if n.sender_kind == "flow" { row["subjectAgentId"] = json!(n.subject_agent_id); }
-                if let Some(message) = &entry.message {
-                    row["message"] = json!({
-                        "runner": message.runner,
-                        "harness": message.harness,
-                        "sessionId": message.session_id,
-                        "callKey": message.call_key,
-                        "deliver": message.deliver.as_str(),
-                    });
-                }
-                Ok(row)
-            }).collect::<Result<Vec<_>,ErrorBody>>()?;
-            let mutes = page
-                .mutes
-                .iter()
-                .map(|m| mute_value(store, m))
-                .collect::<Result<Vec<_>, _>>()?;
-            let next = page.next.map(|(at, id)| {
-                URL_SAFE_NO_PAD.encode(serde_json::to_vec(&("notice-v1", at, id)).unwrap())
-            });
-            Ok(json!({"notices":notices,"mutes":mutes,"nextCursor":next}))
-        }
-        "notice.read" | "notice.dismiss" => {
-            let id = params["noticeId"]
-                .as_i64()
-                .ok_or_else(|| refused("notice.not_found"))?;
-            let (id, state) = store
-                .transition_user_notice(id, method == "notice.dismiss", now)
-                .map_err(storage)?
-                .ok_or_else(|| refused("notice.not_found"))?;
-            Ok(json!({"id":id,"state":state}))
-        }
-        "notice.mute" => {
-            let scope = params["scope"]
-                .as_str()
-                .ok_or_else(|| refused("notice.mute_invalid"))?;
-            let duration = params["duration"]
-                .as_str()
-                .ok_or_else(|| refused("notice.mute_invalid"))?;
-            let id = params["noticeId"]
-                .as_i64()
-                .ok_or_else(|| refused("notice.not_found"))?;
-            let mute = store
-                .mute_user_notice(id, scope, duration, now)
-                .map_err(|e| match e {
-                    UserNoticeAppError::NotFound => refused("notice.not_found"),
-                    UserNoticeAppError::MuteInvalid => refused("notice.mute_invalid"),
-                    UserNoticeAppError::Storage(e) => mute_storage(e),
-                })?;
-            mute_value(store, &mute)
-        }
-        "notice.unmute" => {
-            let id = params["muteId"]
-                .as_i64()
-                .ok_or_else(|| refused("notice.mute_invalid"))?;
-            store.unmute_user_notice(id).map_err(mute_storage)?;
-            Ok(json!({"muteId":id}))
-        }
-        _ => Err(refused("method_not_found")),
-    }
+    let id = params["noticeId"]
+        .as_i64()
+        .ok_or_else(|| refused("notice.not_found"))?;
+    let (id, state) = store
+        .transition_user_notice(id, dismiss, now)
+        .map_err(storage)?
+        .ok_or_else(|| refused("notice.not_found"))?;
+    Ok(json!({"id":id,"state":state}))
 }
 
 #[cfg(test)]

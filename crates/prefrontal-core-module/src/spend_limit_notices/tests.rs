@@ -247,7 +247,7 @@ async fn spend_limit_notice_real_handler_samples() {
         .unwrap();
     let item = f.store.inbox_get(&item_id).unwrap().unwrap();
     let head = render_item(&item, None, RenderMode::Idle, &EmptyTemplateCatalog).unwrap();
-    let app = crate::notice_app::call(&f.store, "notice.list", &json!({}), NOW).unwrap();
+    let app = crate::notice_app::list(&f.store, &json!({}), NOW).unwrap();
     let push = f
         .store
         .schedule_user_notice_attention(|| NOW)

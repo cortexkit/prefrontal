@@ -20,7 +20,7 @@ fn resend(store: &SharedStore, from: &str, session: &str, target: Value, body: &
     for (field, value) in target.as_object().unwrap() {
         send[field] = value.clone();
     }
-    let reply = dispatch("enqueue_message", send, store, None).unwrap();
+    let reply = dispatch(enqueue_message, send, store, None).unwrap();
     assert_ne!(reply["outcome"], "refused", "{reply}");
     reply
 }

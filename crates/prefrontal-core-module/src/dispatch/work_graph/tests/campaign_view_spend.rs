@@ -31,7 +31,7 @@ fn campaign_view_says_what_was_spent_after_the_model_calls_were_deleted() {
         )
         .unwrap();
     assert!(calls > 0);
-    let view = || dispatch("campaign_view", json!({"id": fx::CAMPAIGN}), &store).unwrap();
+    let view = || campaign_view_here(&json!({"id": fx::CAMPAIGN}), &store).unwrap();
     let text = |view: &Value| {
         prefrontal_core_module::work_view_render::dispatch(
             "work.render_show",

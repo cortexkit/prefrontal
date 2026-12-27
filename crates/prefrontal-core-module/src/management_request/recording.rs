@@ -6,6 +6,7 @@ use std::time::Duration;
 use subc_client_rs::test_support::{ModuleHarness, OperatorAnswer, OperatorRefusal};
 use subc_protocol::Principal;
 
+mod store_tool_replies;
 mod tool_replies;
 
 const PROJECT: &str = "fixture-project";

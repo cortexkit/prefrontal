@@ -17,10 +17,7 @@ fn wait_resume_state_pins_bounds_cursors_and_resume_selection() {
 #[test]
 fn repeated_wait_resume_call_makes_the_same_decision() {
     let example = render_examples::example("work-wait-prompt", "wait_resume");
-    let wait = || {
-        work_output_render::dispatch(work_output_render::OP_RENDER_WAIT, &example.input)
-            .expect("wait render")
-    };
+    let wait = || work_output_render::render_wait(&example.input).expect("wait render");
     let first = wait();
     assert_eq!(
         first,

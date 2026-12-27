@@ -86,22 +86,17 @@ impl AttachmentOpError {
     }
 }
 
-pub fn handles(method: &str) -> bool {
-    matches!(
-        method,
-        "attachment.begin" | APPEND | "attachment.status" | "attachment.commit"
+pub fn begin_upload(params: Value, store: &AlfonsoCoreStore) -> Result<Value, AttachmentOpError> {
+    begin_upload_at(
+        params,
+        store,
+        &super::queries::attachment_spool_location(),
+        now_ms(),
+        None,
     )
 }
 
-pub fn dispatch(
-    method: &str,
-    params: Value,
-    store: &AlfonsoCoreStore,
-) -> Result<Value, AttachmentOpError> {
-    super::shared_attachments().dispatch(method, params, store)
-}
-
-pub fn dispatch_append(
+pub fn append_upload(
     params: Value,
     payload: Option<&[u8]>,
     store: &AlfonsoCoreStore,
@@ -116,59 +111,79 @@ pub fn dispatch_append(
     )
 }
 
-impl super::Attachments {
-    pub fn dispatch(
-        &self,
-        method: &str,
-        params: Value,
-        store: &dyn AttachmentsStore,
-    ) -> Result<Value, AttachmentOpError> {
-        let now = now_ms();
-        let spool = super::queries::attachment_spool_location();
-        self.dispatch_at(method, params, store, &spool, now, None)
-    }
-
-    fn dispatch_at(
-        &self,
-        method: &str,
-        params: Value,
-        store: &dyn AttachmentsStore,
-        spool: &Path,
-        now: i64,
-        max_bytes_override: Option<i64>,
-    ) -> Result<Value, AttachmentOpError> {
-        match method {
-            "attachment.begin" => {
-                // An override replaces the stored ceiling, so the stored value is
-                // read, and its errors raised, only when no override is given.
-                let max_bytes = match max_bytes_override {
-                    Some(max_bytes) => max_bytes,
-                    None => load_max_bytes(store)?,
-                };
-                begin(self, params, store, spool, now, max_bytes)
-            }
-            APPEND => append(self, params, None, store, spool, now),
-            "attachment.status" => status(self, params, store, spool, now),
-            "attachment.commit" => commit(self, params, store, spool, now),
-            _ => Err(AttachmentOpError {
-                code: "unknown_method",
-                max_bytes: None,
-                message: format!("unknown method '{method}'"),
-            }),
-        }
-    }
+pub fn upload_status(params: Value, store: &AlfonsoCoreStore) -> Result<Value, AttachmentOpError> {
+    upload_status_at(
+        params,
+        store,
+        &super::queries::attachment_spool_location(),
+        now_ms(),
+    )
 }
 
-#[cfg(any(test, feature = "test-support"))]
-pub fn dispatch_at(
-    method: &str,
+pub fn commit_upload(params: Value, store: &AlfonsoCoreStore) -> Result<Value, AttachmentOpError> {
+    commit_upload_at(
+        params,
+        store,
+        &super::queries::attachment_spool_location(),
+        now_ms(),
+    )
+}
+
+pub fn begin_upload_at(
     params: Value,
     store: &dyn AttachmentsStore,
     spool: &Path,
     now: i64,
     max_bytes_override: Option<i64>,
 ) -> Result<Value, AttachmentOpError> {
-    super::shared_attachments().dispatch_at(method, params, store, spool, now, max_bytes_override)
+    // An override replaces the stored ceiling, so only read it otherwise.
+    let max_bytes = match max_bytes_override {
+        Some(max_bytes) => max_bytes,
+        None => load_max_bytes(store)?,
+    };
+    begin(
+        &super::shared_attachments(),
+        params,
+        store,
+        spool,
+        now,
+        max_bytes,
+    )
+}
+
+pub fn upload_status_at(
+    params: Value,
+    store: &dyn AttachmentsStore,
+    spool: &Path,
+    now: i64,
+) -> Result<Value, AttachmentOpError> {
+    status(&super::shared_attachments(), params, store, spool, now)
+}
+
+pub fn commit_upload_at(
+    params: Value,
+    store: &dyn AttachmentsStore,
+    spool: &Path,
+    now: i64,
+) -> Result<Value, AttachmentOpError> {
+    commit(&super::shared_attachments(), params, store, spool, now)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn append_upload_at(
+    params: Value,
+    store: &dyn AttachmentsStore,
+    spool: &Path,
+    now: i64,
+) -> Result<Value, AttachmentOpError> {
+    append(
+        &super::shared_attachments(),
+        params,
+        None,
+        store,
+        spool,
+        now,
+    )
 }
 
 #[cfg(any(test, feature = "test-support"))]

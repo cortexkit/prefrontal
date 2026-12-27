@@ -42,7 +42,7 @@ fn work_show_restores_and_names_only_the_latest_stored_spec_fold() {
     assert!(!current.exists());
 
     for delivery in [None, Some("full")] {
-        let view = dispatch("campaign_view", json!({"id": id}), &store).unwrap();
+        let view = campaign_view_here(&json!({"id": id}), &store).unwrap();
         let mut input = json!({"value": view, "now_ms": now_ms()});
         if let Some(delivery) = delivery {
             input["delivery"] = json!(delivery);
@@ -145,15 +145,8 @@ fn parked_campaign_view_names_existing_review_artifacts_and_running_view_stays_u
         .unwrap();
     drop(connection);
 
-    let view_for = |id: &str| {
-        dispatch_with_project(
-            "campaign_view",
-            json!({"id": id}),
-            &store,
-            Some(&project_root),
-        )
-        .unwrap()
-    };
+    let view_for =
+        |id: &str| campaign_view_op(&json!({"id": id}), &store, Some(&project_root)).unwrap();
     let view = view_for(with_report);
     assert_eq!(view["campaign"]["phase"], "escalation_parked");
     let absolute = |path: &Path| path.canonicalize().unwrap().to_string_lossy().into_owned();

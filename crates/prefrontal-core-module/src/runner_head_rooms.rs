@@ -85,7 +85,7 @@ pub(super) fn room_tool(
     let reply = super::runner_head_tool_runtime::room_op_with_attestation(
         state,
         route,
-        "rooms.tool",
+        crate::operations::Op::RoomsTool,
         json!({
             "harness": route.harness,
             "sessionId": route.session,
@@ -117,7 +117,9 @@ pub(super) async fn peer_inbox(
     if args["action"] != "discard" {
         return codemode_head_runtime::peer_inbox(state, route, args, now).await;
     }
-    let render = |input: Value| codemode_head_runtime::op(state, route, "peer.render", input);
+    let render = |input: Value| {
+        codemode_head_runtime::op(state, route, crate::operations::Op::PeerRender, input)
+    };
     let Some(pmid) = args["pmid"]
         .as_str()
         .map(str::trim)
@@ -133,7 +135,7 @@ pub(super) async fn peer_inbox(
     let discarded = codemode_head_runtime::op(
         state,
         route,
-        "peer.discard_message",
+        crate::operations::Op::PeerDiscardMessage,
         json!({
             "id": pmid,
             "toSessionID": route.session,

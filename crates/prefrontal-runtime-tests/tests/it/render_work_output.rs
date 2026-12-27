@@ -17,13 +17,13 @@ const CASES: &[&str] = &[
 fn work_wait_and_prompt_examples_render_byte_for_byte() {
     // `state_after_work_wait` checks what the wait_resume case decides.
     for example in render_examples::examples("work-wait-prompt", CASES, &["wait_resume"]) {
-        let method = if example.id.starts_with("wait_") {
-            work_output_render::OP_RENDER_WAIT
+        let text = if example.id.starts_with("wait_") {
+            work_output_render::render_wait(&example.input)
+                .map(|reply| reply["rendered_text"].as_str().unwrap().to_owned())
         } else {
-            work_output_render::OP_RENDER_PROMPT
-        };
-        let reply = work_output_render::dispatch(method, &example.input)
-            .unwrap_or_else(|error| panic!("{} failed to render: {error:?}", example.id));
-        example.check_text(reply["rendered_text"].as_str().unwrap());
+            work_output_render::render_prompt(&example.input)
+        }
+        .unwrap_or_else(|error| panic!("{} failed to render: {error:?}", example.id));
+        example.check_text(&text);
     }
 }

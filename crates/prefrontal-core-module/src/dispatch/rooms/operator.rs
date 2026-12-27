@@ -250,20 +250,20 @@ pub(super) fn remove(
 }
 
 pub(super) fn repair_or_dismiss(
-    operation: &str,
+    dismiss: bool,
     params: Value,
     store: &SharedStore,
     operator: Option<&OperatorRoomCaller>,
 ) -> Result<RoomDispatchResult, OpError> {
     if operator.is_none() {
-        let message = if operation == "dismiss_rejected" {
+        let message = if dismiss {
             crate::rooms_admission::DISMISS_REJECTED_OPERATOR_ONLY
         } else {
             crate::rooms_admission::REPAIR_OPERATOR_ONLY
         };
         return Err(refusal("operator_route_required", message));
     }
-    if operation == "dismiss_rejected" {
+    if dismiss {
         return dismiss_rejected(&params, store);
     }
     let room_id = room_id_param(&params)?;
@@ -299,12 +299,13 @@ fn dismiss_rejected(params: &Value, store: &SharedStore) -> Result<RoomDispatchR
 }
 
 pub(super) fn dispatch(
-    operation: &str,
+    op: Op,
     mut params: Value,
     store: &SharedStore,
     operator: &OperatorRoomCaller,
     last_route: Option<&str>,
 ) -> Result<RoomDispatchResult, OpError> {
+    let operation = op.row().name.trim_start_matches("rooms.");
     let send_id = match params.get("sendId") {
         None => None,
         Some(Value::String(id)) if !id.trim().is_empty() => Some(id.clone()),
@@ -315,7 +316,7 @@ pub(super) fn dispatch(
             ))
         }
     };
-    let shared = if operation == "create" {
+    let shared = if op == Op::RoomsCreate {
         params.get("mode").and_then(Value::as_str) != Some("board")
     } else if let Ok(room) = room_id_param(&params) {
         store.room_uses_hub(&room).map_err(room_err)?
@@ -335,8 +336,8 @@ pub(super) fn dispatch(
         let create;
         let invite;
         let adjourn;
-        let action = match operation {
-            "create" => {
+        let action = match op {
+            Op::RoomsCreate => {
                 let title = params
                     .get("title")
                     .and_then(Value::as_str)
@@ -403,7 +404,7 @@ pub(super) fn dispatch(
                 };
                 OperatorRoomMutationAction::Create(&create)
             }
-            "invite" => {
+            Op::RoomsInvite => {
                 room_id = room_id_param(&params)?;
                 let value = params
                     .get("invitee")
@@ -427,11 +428,11 @@ pub(super) fn dispatch(
                 };
                 OperatorRoomMutationAction::Invite(&room_id, &invite)
             }
-            "leave" => {
+            Op::RoomsLeave => {
                 room_id = room_id_param(&params)?;
                 OperatorRoomMutationAction::Leave(&room_id)
             }
-            "adjourn" => {
+            Op::RoomsAdjourn => {
                 room_id = room_id_param(&params)?;
                 adjourn = decode(params.clone(), "rooms.adjourn")?;
                 OperatorRoomMutationAction::Adjourn(&room_id, &adjourn)
@@ -444,7 +445,7 @@ pub(super) fn dispatch(
     })();
     let envelope = match result {
         Ok(envelope) => envelope,
-        Err(error) if shared && operation != "create" => return Err(error),
+        Err(error) if shared && op != Op::RoomsCreate => return Err(error),
         Err(error) => {
             let mut envelope = json!({"error": {"code": error.code, "message": error.message, "retryAfterMs": error.retry_after_ms}});
             if let Some(detail) = error.detail {

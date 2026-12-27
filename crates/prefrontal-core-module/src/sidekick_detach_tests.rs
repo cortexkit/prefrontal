@@ -1228,7 +1228,7 @@ async fn verify_large_work_answer_pages(show: bool) {
             .sidekick_result_status(request, id, Some(SESSION), show || pages > 0)
             .unwrap();
         let input = json!({"task_ids":[id], "visible":[visible], "offset":offset, "timeout_ms":0, "wait_started_at_ms":100, "now_ms":100});
-        let rendered = crate::work_output_render::dispatch("work.render_wait", &input).unwrap();
+        let rendered = crate::work_output_render::render_wait(&input).unwrap();
         let text = rendered["rendered_text"].as_str().unwrap();
         assert!(text.len() <= crate::tool_result_pages::MAX_MODEL_VISIBLE_BYTES);
         let page: Value = serde_json::from_str(text.rsplit_once('\n').unwrap().1).unwrap();
@@ -1277,7 +1277,7 @@ fn work_wait_oversized_aggregate_uses_existing_saved_answer_path() {
             < crate::tool_result_pages::PAGE_BYTES
     );
     let input = json!({"task_ids":[request],"visible":[visible],"result_count":2,"result_frame_bytes":40,"timeout_ms":0,"wait_started_at_ms":100,"now_ms":100});
-    let rendered = crate::work_output_render::dispatch("work.render_wait", &input).unwrap();
+    let rendered = crate::work_output_render::render_wait(&input).unwrap();
     let text = rendered["rendered_text"].as_str().unwrap();
     let page: Value = serde_json::from_str(text.rsplit_once('\n').unwrap().1).unwrap();
     let path = page["source"]["path"].as_str().unwrap();
@@ -1912,7 +1912,7 @@ async fn background_worker_sidekick_notice_and_work_results_never_name_the_data_
             let expected_path =
                 serde_json::to_value(checkout_writable.then_some(&relative)).unwrap();
             assert_eq!(visible["task"]["researchResultPath"], expected_path);
-            let rendered = crate::work_output_render::dispatch("work.render_wait", &json!({
+            let rendered = crate::work_output_render::render_wait(&json!({
                 "task_ids":[id], "visible":[visible], "timeout_ms":0, "wait_started_at_ms":100, "now_ms":100
             })).unwrap();
             let rendered = rendered["rendered_text"].as_str().unwrap();

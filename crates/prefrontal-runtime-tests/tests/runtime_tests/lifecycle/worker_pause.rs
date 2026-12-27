@@ -2333,7 +2333,7 @@ mod visibility_tests {
             .as_str()
             .unwrap()
             .contains("possibly stalled"));
-        let board = crate::board_render::dispatch("board.render", &json!({"args":{"verb":"show"},"reply":{"state":{"pausedWorkers":[{"id":"bg_pause_view","status":annotation}]}},"now_ms":now_ms()})).unwrap();
+        let board = crate::board_render::render(&json!({"args":{"verb":"show"},"reply":{"state":{"pausedWorkers":[{"id":"bg_pause_view","status":annotation}]}},"now_ms":now_ms()})).unwrap();
         assert!(board["rendered_text"]
             .as_str()
             .unwrap()

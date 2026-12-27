@@ -325,7 +325,7 @@ pub(super) async fn prepare_data(
             if let Err(error) =
                 prefrontal_core_module::reviews::answer_round_notes(&state.store, params)
             {
-                return Err(review_error_outcome(error));
+                return Err(op_error_outcome(super::store::review_error(error)));
             }
         }
     }
@@ -426,17 +426,18 @@ pub(super) async fn page_bundle(mut request: Request<'_>) -> HandlerOutcome {
         ) {
             return outcome;
         }
-        match dispatch_with_identity_and_config_with_workspace_roster(
-            "ask.get",
+        match super::store::call(
+            Op::AskGet,
             read.params,
             &state.store,
-            route_context
-                .as_ref()
-                .map(|route| route.route_origin_path.as_path()),
-            bound_session(route_context.as_ref()),
-            None,
-            None,
-            paired_app_caller(route_context.as_ref()),
+            super::store::StoreContext {
+                route_project_root: route_context
+                    .as_ref()
+                    .map(|route| route.route_origin_path.as_path()),
+                principal: bound_session(route_context.as_ref()),
+                operator_app: paired_app_caller(route_context.as_ref()),
+                ..Default::default()
+            },
         ) {
             Ok(reply) if reply.get("ok") == Some(&Value::Bool(false)) => {
                 return error_body_outcome(subc_protocol::ErrorBody {

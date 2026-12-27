@@ -37,7 +37,7 @@ fn board_examples_render_byte_for_byte() {
         ],
         &[],
     ) {
-        let reply = board_render::dispatch(board_render::OP_RENDER, &example.input)
+        let reply = board_render::render(&example.input)
             .unwrap_or_else(|error| panic!("{} failed to render: {error:?}", example.id));
         example.check_text(reply["rendered_text"].as_str().unwrap());
     }
@@ -73,8 +73,7 @@ fn board_wire_v3_fixture_still_matches_its_golden_through_the_module() {
         },
         "now_ms": 1_700_000_600_000_i64
     });
-    let reply = board_render::dispatch(board_render::OP_RENDER, &input)
-        .expect("module must render the board wire fixture");
+    let reply = board_render::render(&input).expect("module must render the board wire fixture");
     let actual = format!("{}\n", reply["rendered_text"].as_str().unwrap());
     let expected = fs::read_to_string(
         root.join("crates/prefrontal-core-module/tests/fixtures/board-show-v3.txt"),
@@ -92,14 +91,11 @@ fn board_wire_v3_own_item_chain_renders_real_blocker_and_via() {
         .unwrap(),
     )
     .unwrap();
-    let reply = board_render::dispatch(
-        board_render::OP_RENDER,
-        &json!({
-            "args":{"verb":"show"},
-            "reply":{"state":{"laneBlocks":sample["laneBlocks"],"blocks":[]}},
-            "now_ms":1_700_000_000_000_i64
-        }),
-    )
+    let reply = board_render::render(&json!({
+        "args":{"verb":"show"},
+        "reply":{"state":{"laneBlocks":sample["laneBlocks"],"blocks":[]}},
+        "now_ms":1_700_000_000_000_i64
+    }))
     .unwrap();
     let rendered = reply["rendered_text"].as_str().unwrap();
     let line = rendered
@@ -127,17 +123,14 @@ fn terminal_work_wait_suffix(ref_end: Option<&str>, terminal_at_ms: Option<i64>)
     if let Some(terminal_at_ms) = terminal_at_ms {
         wait["ref_terminal_at_ms"] = json!(terminal_at_ms);
     }
-    let reply = board_render::dispatch(
-        board_render::OP_RENDER,
-        &json!({
-            "args":{"verb":"show"},
-            "reply":{"state":{"laneBlocks":[{
-                "id":"lane", "title":"Shipping", "status":"Waiting", "updated_at_ms":0,
-                "items":[{"text":"Ship", "state":"blocked", "wait":wait}]
-            }],"blocks":[]}},
-            "now_ms":120_000
-        }),
-    )
+    let reply = board_render::render(&json!({
+        "args":{"verb":"show"},
+        "reply":{"state":{"laneBlocks":[{
+            "id":"lane", "title":"Shipping", "status":"Waiting", "updated_at_ms":0,
+            "items":[{"text":"Ship", "state":"blocked", "wait":wait}]
+        }],"blocks":[]}},
+        "now_ms":120_000
+    }))
     .unwrap();
     reply["rendered_text"]
         .as_str()
@@ -176,13 +169,6 @@ fn terminal_work_wait_without_end_kind_renders_ended() {
     assert!(terminal_work_wait_suffix(None, None).ends_with("(ENDED)"));
 }
 
-#[test]
-fn board_render_dispatcher_owns_exactly_its_wire_operation() {
-    assert!(board_render::handles(board_render::OP_RENDER));
-    assert!(!board_render::handles("board.state"));
-    assert!(!board_render::handles("manager.board_render"));
-}
-
 fn empty_health() -> Value {
     json!({
         "kind": "health",
@@ -194,14 +180,11 @@ fn empty_health() -> Value {
 }
 
 fn render_digest(state: Value, now_ms: i64) -> String {
-    let reply = board_render::dispatch(
-        board_render::OP_RENDER,
-        &json!({
-            "args": { "verb": "show", "digest": true },
-            "reply": { "state": state },
-            "now_ms": now_ms
-        }),
-    )
+    let reply = board_render::render(&json!({
+        "args": { "verb": "show", "digest": true },
+        "reply": { "state": state },
+        "now_ms": now_ms
+    }))
     .expect("digest render must succeed");
     reply["rendered_text"]
         .as_str()
@@ -296,11 +279,8 @@ fn show_and_digest_annotate_eta_from_the_second_pushback() {
     let now = 4_102_444_800_000_i64;
     let mut state = two_agent_lane_state();
     let render = |state: &Value, args: Value| {
-        board_render::dispatch(
-            board_render::OP_RENDER,
-            &json!({"args": args, "reply": {"state": state}, "now_ms": now}),
-        )
-        .unwrap()["rendered_text"]
+        board_render::render(&json!({"args": args, "reply": {"state": state}, "now_ms": now}))
+            .unwrap()["rendered_text"]
             .as_str()
             .unwrap()
             .to_string()
@@ -346,8 +326,7 @@ fn whole_board_show_folds_done_items_and_lane_show_lists_them() {
         }));
     state["laneBlocks"][1]["items"][0]["eta_ms"] = json!(now - 3 * 3_600_000);
     let render = |args: Value| {
-        board_render::dispatch(
-            board_render::OP_RENDER,
+        board_render::render(
             &json!({"args": args, "reply": {"state": state.clone()}, "now_ms": now}),
         )
         .unwrap()["rendered_text"]
@@ -387,14 +366,11 @@ fn whole_board_show_folds_done_items_and_lane_show_lists_them() {
 }
 
 fn render_update(ops: Value, update: Value) -> String {
-    board_render::dispatch(
-        board_render::OP_RENDER,
-        &json!({
-            "args": { "verb": "update", "ops": ops },
-            "reply": { "update": update },
-            "now_ms": 4_102_444_800_000_i64
-        }),
-    )
+    board_render::render(&json!({
+        "args": { "verb": "update", "ops": ops },
+        "reply": { "update": update },
+        "now_ms": 4_102_444_800_000_i64
+    }))
     .expect("update render must succeed")["rendered_text"]
         .as_str()
         .expect("board.render reply must contain rendered_text")
@@ -411,8 +387,7 @@ fn board_declined_peer_wait_renders_peer_and_reason() {
             "declined_by":"agent_mc","declined_at_ms":2_000,"declined_reason":"I cannot take this on"
         }}]
     }]});
-    let rendered = board_render::dispatch(
-        board_render::OP_RENDER,
+    let rendered = board_render::render(
         &json!({"args":{"verb":"show"},"reply":{"state":state},"now_ms":3_000}),
     )
     .unwrap();
@@ -606,35 +581,32 @@ fn update_reply_keeps_unrecognised_refusal_messages_and_the_all_refused_header()
 #[test]
 fn show_detail_renders_blocks_as_readable_lines() {
     let now = 4_102_444_800_000_i64;
-    let reply = board_render::dispatch(
-        board_render::OP_RENDER,
-        &json!({
-            "args": { "verb": "show", "ops": [{ "op": "detail", "blockId": "status.main" }] },
-            "reply": { "detail": {
-                "blocks": [{
-                    "blockId": "status.main",
-                    "lane": "status",
-                    "kind": "status",
-                    "rev": 2,
-                    "props": {
-                        "state": "active",
-                        "text": "Investigating issue",
-                        "waits": [{ "label": "operator answer", "on": "user" }]
-                    },
-                    "updated_at_ms": now - 5 * 60_000,
-                    "digest": { "title": "Investigating issue", "badge": "active" },
-                    "lastSeq": 7,
-                    "retired": false,
-                    "revisionLineage": [
-                        { "seq": 3, "rev": 1, "retired": false, "supersedes": null },
-                        { "seq": 7, "rev": 2, "retired": false, "supersedes": 3 }
-                    ]
-                }],
-                "missing": ["artifact:gone"]
-            } },
-            "now_ms": now
-        }),
-    )
+    let reply = board_render::render(&json!({
+        "args": { "verb": "show", "ops": [{ "op": "detail", "blockId": "status.main" }] },
+        "reply": { "detail": {
+            "blocks": [{
+                "blockId": "status.main",
+                "lane": "status",
+                "kind": "status",
+                "rev": 2,
+                "props": {
+                    "state": "active",
+                    "text": "Investigating issue",
+                    "waits": [{ "label": "operator answer", "on": "user" }]
+                },
+                "updated_at_ms": now - 5 * 60_000,
+                "digest": { "title": "Investigating issue", "badge": "active" },
+                "lastSeq": 7,
+                "retired": false,
+                "revisionLineage": [
+                    { "seq": 3, "rev": 1, "retired": false, "supersedes": null },
+                    { "seq": 7, "rev": 2, "retired": false, "supersedes": 3 }
+                ]
+            }],
+            "missing": ["artifact:gone"]
+        } },
+        "now_ms": now
+    }))
     .expect("detail render must succeed");
     let rendered = reply["rendered_text"].as_str().unwrap();
     assert_eq!(
@@ -670,67 +642,64 @@ fn show_detail_history_folds_revisions_into_ranges() {
     let consecutive: Vec<Value> = (1..=168)
         .map(|rev| json!({ "seq": rev, "rev": rev, "retired": false, "supersedes": null }))
         .collect();
-    let reply = board_render::dispatch(
-        board_render::OP_RENDER,
-        &json!({
-            "args": { "verb": "show", "ops": [{ "op": "detail", "blockId": "ln_long" }] },
-            "reply": { "detail": {
-                "blocks": [
-                    {
-                        "blockId": "ln_long",
-                        "lane": "lanes",
-                        "kind": "lane",
-                        "rev": 168,
-                        "props": {},
-                        "lastSeq": 168,
-                        "retired": false,
-                        "revisionLineage": consecutive
-                    },
-                    {
-                        "blockId": "ln_gappy",
-                        "lane": "lanes",
-                        "kind": "lane",
-                        "rev": 10,
-                        "props": {},
-                        "lastSeq": 10,
-                        "retired": false,
-                        "revisionLineage": lineage(&[1, 2, 3, 5, 8, 9, 10])
-                    },
-                    {
-                        "blockId": "ln_mixed",
-                        "lane": "lanes",
-                        "kind": "lane",
-                        "rev": 7,
-                        "props": {},
-                        "lastSeq": 7,
-                        "retired": false,
-                        "revisionLineage": [
-                            { "seq": 1, "rev": 1, "retired": false, "supersedes": null },
-                            { "seq": 2, "rev": 2, "retired": false, "supersedes": 1 },
-                            { "seq": 3, "rev": 3, "retired": false, "supersedes": 2 },
-                            { "seq": 5, "rev": 5, "retired": false, "supersedes": 3 },
-                            { "seq": 6, "retired": false, "supersedes": 5 },
-                            { "seq": 7, "rev": 7, "retired": true, "supersedes": 5 }
-                        ]
-                    },
-                    {
-                        "blockId": "ln_single",
-                        "lane": "lanes",
-                        "kind": "lane",
-                        "rev": 5,
-                        "props": {},
-                        "lastSeq": 5,
-                        "retired": false,
-                        "revisionLineage": [
-                            { "seq": 5, "rev": 5, "retired": false, "supersedes": null }
-                        ]
-                    }
-                ],
-                "missing": []
-            } },
-            "now_ms": now
-        }),
-    )
+    let reply = board_render::render(&json!({
+        "args": { "verb": "show", "ops": [{ "op": "detail", "blockId": "ln_long" }] },
+        "reply": { "detail": {
+            "blocks": [
+                {
+                    "blockId": "ln_long",
+                    "lane": "lanes",
+                    "kind": "lane",
+                    "rev": 168,
+                    "props": {},
+                    "lastSeq": 168,
+                    "retired": false,
+                    "revisionLineage": consecutive
+                },
+                {
+                    "blockId": "ln_gappy",
+                    "lane": "lanes",
+                    "kind": "lane",
+                    "rev": 10,
+                    "props": {},
+                    "lastSeq": 10,
+                    "retired": false,
+                    "revisionLineage": lineage(&[1, 2, 3, 5, 8, 9, 10])
+                },
+                {
+                    "blockId": "ln_mixed",
+                    "lane": "lanes",
+                    "kind": "lane",
+                    "rev": 7,
+                    "props": {},
+                    "lastSeq": 7,
+                    "retired": false,
+                    "revisionLineage": [
+                        { "seq": 1, "rev": 1, "retired": false, "supersedes": null },
+                        { "seq": 2, "rev": 2, "retired": false, "supersedes": 1 },
+                        { "seq": 3, "rev": 3, "retired": false, "supersedes": 2 },
+                        { "seq": 5, "rev": 5, "retired": false, "supersedes": 3 },
+                        { "seq": 6, "retired": false, "supersedes": 5 },
+                        { "seq": 7, "rev": 7, "retired": true, "supersedes": 5 }
+                    ]
+                },
+                {
+                    "blockId": "ln_single",
+                    "lane": "lanes",
+                    "kind": "lane",
+                    "rev": 5,
+                    "props": {},
+                    "lastSeq": 5,
+                    "retired": false,
+                    "revisionLineage": [
+                        { "seq": 5, "rev": 5, "retired": false, "supersedes": null }
+                    ]
+                }
+            ],
+            "missing": []
+        } },
+        "now_ms": now
+    }))
     .expect("detail render must succeed");
     let rendered = reply["rendered_text"].as_str().unwrap();
     for expected in [

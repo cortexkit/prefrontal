@@ -179,7 +179,13 @@ async fn a_staged_html_upload_uses_the_artifact_id_ask_get_lists() {
     let html = b"<!doctype html><p>Staged ask report</p>";
     let sha = format!("{:x}", Sha256::digest(html));
     let stage = |method, params| {
-        prefrontal_core_module::attachments::dispatch(method, params, &state.store).unwrap()
+        crate::management_request::store::call(
+            crate::operations::Op::from_name(method).unwrap(),
+            params,
+            &state.store,
+            Default::default(),
+        )
+        .unwrap()
     };
     let begun = stage(
         "attachment.begin",

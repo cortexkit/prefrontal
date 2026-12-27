@@ -337,6 +337,7 @@ pub(crate) fn parse_ask_artifact_ids(
     Ok(ids)
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct ArtifactRoute<'a> {
     /// Only core's review request supplies a path for its captured subject bytes.
     pub(super) source_path: Option<&'a Path>,
@@ -344,7 +345,7 @@ pub(super) struct ArtifactRoute<'a> {
     pub(super) project_id: Option<&'a str>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) struct AskDispatchContext<'a> {
     pub(crate) observed: Option<&'a crate::work_tool_runtime::ask_wake::ObservedAskWake>,
     pub(crate) caller_head_agent: Option<&'a str>,
@@ -822,12 +823,7 @@ fn resolve_attachment_artifacts(
                 params, store, &caller, path,
             )
         } else {
-            prefrontal_core_module::artifacts_v2::dispatch(
-                prefrontal_core_module::artifacts_v2::OP_CREATE,
-                params,
-                store,
-                &caller,
-            )
+            prefrontal_core_module::artifacts_v2::create_artifact(params, store, &caller)
         }
         .map_err(|error| OpError {
             detail: None,
@@ -875,8 +871,7 @@ fn auto_attach_links(
         if !seen.insert(link.url.clone()) {
             continue;
         }
-        let record = prefrontal_core_module::artifacts_v2::dispatch(
-            prefrontal_core_module::artifacts_v2::OP_CREATE,
+        let record = prefrontal_core_module::artifacts_v2::create_artifact(
             json!({"kind": "link", "url": link.url, "title": link.title, "mime": "text/uri-list"}),
             store.as_ref(),
             caller,
@@ -1069,7 +1064,7 @@ fn maybe_ask_wire_value(
 /// Dismiss an ask for `ask.resolve_user_ask` and its checked variant. With
 /// `expected_revision`, the store refuses the dismissal inside its write
 /// transaction when the question changed since the app showed it.
-fn resolve_user_ask(
+fn resolve_user_ask_at(
     params: &Value,
     store: &SharedStore,
     caller_head_agent: Option<&str>,
@@ -1414,18 +1409,19 @@ pub(crate) fn record_core_framed(
     let _reset = Reset;
     let attachments = parse_attachments(&params)?;
     validate_attachment_total(&attachments.inline, 0)?;
-    let context = Some(AskDispatchContext {
+    let ask = AskDispatchContext {
         settings,
         ..Default::default()
-    });
+    };
     if attachments.inline.is_empty() {
-        return dispatch_with_evidence_root(
-            "record",
+        return record(
             params,
             store,
-            route_project_root,
-            None,
-            context,
+            AskRoute {
+                project_root: route_project_root,
+                artifact: None,
+                ask,
+            },
         );
     }
     let session = string_param(&params, "askerSessionID")?;
@@ -1440,13 +1436,14 @@ pub(crate) fn record_core_framed(
         project_id: agent.project_id.as_deref(),
     };
     // The record handler commits the ask and its ordered artifact links together.
-    dispatch_with_evidence_root(
-        "record",
+    record(
         params,
         store,
-        route_project_root,
-        Some(route),
-        context,
+        AskRoute {
+            project_root: route_project_root,
+            artifact: Some(route),
+            ask,
+        },
     )
 }
 
@@ -1599,8 +1596,8 @@ fn record_mode(request: &AskRequest) -> Result<&'static str, OpError> {
 
 /// For unit tests, which have no request handler that reads the settings first.
 #[cfg(test)]
-pub fn dispatch(
-    op: &str,
+pub(crate) fn call_for_test(
+    handler: fn(Value, &SharedStore, AskRoute<'_>) -> Result<Value, OpError>,
     params: Value,
     store: &SharedStore,
     route_project_root: Option<&Path>,
@@ -1614,7 +1611,34 @@ pub fn dispatch(
         settings: settings.as_ref(),
         ..Default::default()
     };
-    dispatch_with_evidence_root(op, params, store, route_project_root, None, Some(context))
+    handler(
+        params,
+        store,
+        AskRoute {
+            project_root: route_project_root,
+            artifact: None,
+            ask: context,
+        },
+    )
+}
+
+#[cfg(test)]
+fn call_with_artifact_for_test(
+    handler: fn(Value, &SharedStore, AskRoute<'_>) -> Result<Value, OpError>,
+    params: Value,
+    store: &SharedStore,
+    project_root: Option<&Path>,
+    artifact: Option<ArtifactRoute<'_>>,
+) -> Result<Value, OpError> {
+    handler(
+        params,
+        store,
+        AskRoute {
+            project_root,
+            artifact,
+            ask: AskDispatchContext::default(),
+        },
+    )
 }
 
 /// Answer a review-request ask together with the round of notes the
@@ -1686,854 +1710,973 @@ fn persist_review_answer(params: &Value, store: &SharedStore, id: &str) -> Resul
     Ok(value)
 }
 
-pub(super) fn dispatch_with_artifact_route(
-    op: &str,
-    params: Value,
-    store: &SharedStore,
-    route_project_root: Option<&Path>,
-    artifact_route: Option<ArtifactRoute<'_>>,
-) -> Result<Value, OpError> {
-    dispatch_with_evidence_root(op, params, store, route_project_root, artifact_route, None)
+#[derive(Clone, Copy, Default)]
+pub(crate) struct AskRoute<'a> {
+    project_root: Option<&'a Path>,
+    artifact: Option<ArtifactRoute<'a>>,
+    ask: AskDispatchContext<'a>,
 }
 
-// The route project root names the caller directory and, when the route
-// binding has no origin, the project whose settings decide what happens if
-// the person stays silent. Link cards come only from explicit URLs and
-// repository references in the ask text, not from this checkout.
-pub(super) fn dispatch_with_evidence_root(
-    op: &str,
+// The stamped origin controls both caller-directory resolution and project settings.
+pub(crate) fn route<'a>(
+    context: &crate::management_request::store::StoreContext<'a>,
+) -> Result<AskRoute<'a>, OpError> {
+    #[cfg(test)]
+    if context.unbound_ask_for_test {
+        return Ok(AskRoute {
+            project_root: context.route_project_root,
+            ..AskRoute::default()
+        });
+    }
+    let project_id = ask_route_project_id(context.route_binding)?;
+    Ok(AskRoute {
+        project_root: context
+            .route_binding
+            .map(|binding| binding.origin_path.as_path())
+            .or(context.route_project_root),
+        artifact: Some(ArtifactRoute {
+            source_path: None,
+            principal: context.principal,
+            project_id,
+        }),
+        ask: context.ask.unwrap_or_default(),
+    })
+}
+
+pub(crate) fn supervisor_answer(
     params: Value,
     store: &SharedStore,
-    route_project_root: Option<&Path>,
-    artifact_route: Option<ArtifactRoute<'_>>,
-    context: Option<AskDispatchContext<'_>>,
+    _route: AskRoute<'_>,
 ) -> Result<Value, OpError> {
-    let AskDispatchContext {
-        observed,
-        caller_head_agent,
-        filing_head,
-        settings,
-    } = context.unwrap_or_default();
-    match op {
-        "prompt_campaign" => {
-            let answered = string_param(&params, "taskID")?;
-            // An answer can name one question of a campaign. The campaign's own checks
-            // and everything the head reads about it then need the campaign's id.
-            let target =
-                prefrontal_core_module::manager_runtime::work_delivery_items::campaign_of_question(
-                    store, &answered,
-                )
-                .map_err(|error| store_err(error.message))?
-                .unwrap_or_else(|| answered.clone());
-            if let Some(successor) = store
-                .live_spec_refire_successor(&target)
-                .map_err(|error| store_err(error.to_string()))?
-            {
-                return Ok(json!({"handled": true, "rendered_text": format!(
-                        "Error: campaign {target} already has live successor {successor}; answer was not accepted.") }));
-            }
-            let caller = opt_string(&params, "callerSession").unwrap_or_default();
-            let prompt = opt_string(&params, "prompt").unwrap_or_default();
-            let demand_sent = ["iq", "eq", "model"]
-                .iter()
-                .any(|key| sent_param(&params, key).is_some());
-            let Some(state) = (if demand_sent {
-                if sent_param(&params, "answers").is_some() {
-                    return Err(invalid(
-                        "Demand overrides cannot be combined with ask answers.",
-                    ));
-                }
-                let demand = |key: &str| -> Result<Option<i64>, OpError> {
-                    sent_param(&params, key)
-                        .map(|value| {
-                            value
-                                .as_i64()
-                                .filter(|n| (0..=100).contains(n))
-                                .ok_or_else(|| {
-                                    invalid(format!("{key} must be an integer from 0 to 100"))
-                                })
-                        })
-                        .transpose()
-                };
-                let model = sent_param(&params, "model")
-                    .map(|value| {
-                        value
-                            .as_str()
-                            .filter(|model| !model.trim().is_empty())
-                            .ok_or_else(|| invalid("model must be a nonblank routing pin"))
-                    })
-                    .transpose()?;
-                if model.is_some_and(|model| {
-                    model.chars().any(char::is_whitespace)
-                        || !model.split_once('/').is_some_and(|(provider, name)| {
-                            !provider.is_empty() && !provider.contains(':') && !name.is_empty()
-                        })
-                }) {
-                    return Err(OpError { detail: None, code: "invalid_model_pin", message: "model must be provider/model or provider/model:variant (reasoning tier).".into(), retry_after_ms: None });
-                }
-                Some(
-                        prefrontal_core_module::manager_runtime::work_delivery_items::campaign_prompt_with_demand(
-                            store,
-                            &target,
-                            &caller,
-                            &prompt,
-                            demand("iq")?,
-                            demand("eq")?,
-                            model,
-                        )
-                        .map_err(|error| OpError { detail: None, code: error.code,
-                        message: error.message,
-                        retry_after_ms: None, })?,
-                    )
-            } else {
-                prefrontal_core_module::manager_runtime::work_delivery_items::campaign_prompt_with_addendum(
-                        store,
-                        &answered,
-                        &caller,
-                        if sent_param(&params, "answers").is_some() {
-                            ""
-                        } else {
-                            &prompt
-                        },
-                    )
-                    .map_err(|error| OpError { detail: None, code: error.code,
-                    message: error.message,
-                    retry_after_ms: None, })?
-            }) else {
-                return Ok(json!({"handled": false}));
-            };
-            let rendered = |text: String| Ok(json!({"handled": true, "rendered_text": text}));
-            if state["action"] == "addendum_stored" {
-                return rendered(state["message"].as_str().unwrap_or_default().to_string());
-            }
-            if state["code"] != "awaiting_campaign_answer" {
-                if state["code"] == "campaign_prompt_not_accepted" && !prompt.trim().is_empty() {
-                    if let Some(notice) =
-                        answer::proceeded_owner_loop_prompt_notice(store, &target, &caller)?
-                    {
-                        return rendered(format!("Error: [campaign_prompt_not_accepted] {notice}"));
-                    }
-                }
-                return rendered(format!(
-                    "Error: [{}] {}",
-                    state["code"]
-                        .as_str()
-                        .unwrap_or("campaign_prompt_not_accepted"),
-                    state["error"]
-                        .as_str()
-                        .unwrap_or("Campaign answer was refused.")
-                ));
-            }
-            let id = state["ask_id"]
-                .as_str()
-                .ok_or_else(|| invalid("campaign prompt target omitted ask_id"))?;
-            let Some(ask) = store
-                .get(id)
-                .map_err(|error| store_err(error.to_string()))?
-            else {
-                return rendered(format!("Error: [campaign_ask_resolved] Campaign {target}'s pending ask was resolved before this prompt."));
-            };
-            let recipient = ask.parent_session_id.as_deref().unwrap_or("unknown");
-            if recipient != caller {
-                return rendered(format!("Error: ask {id} is addressed to session {recipient}, not caller session {caller}."));
-            }
-            if sent_param(&params, "answers").is_some() {
-                return rendered("Error: answers only applies to a worker form, not a permission ask or campaign.".into());
-            }
-            let raw_text = opt_string(&params, "prompt").unwrap_or_default();
-            let text = raw_text.trim().to_string();
-            let wire = store
-                .ask_wire_projection(&ask)
-                .map_err(|error| store_err(error.to_string()))?;
-            let received_at = params
-                .get("promptReceivedAtMs")
-                .and_then(Value::as_i64)
-                .unwrap_or_else(now_ms);
-            use prefrontal_core_module::parked_ask_prompt::question_preview as preview;
-            let revision = wire["revision"].as_i64().unwrap_or(1);
-            if !observed.is_some_and(|proof| proof.matches(id, revision)) {
-                if let Some(notice) = campaign_recovery_answer::unseen_refusal(
-                    store.as_ref(),
-                    &ask,
-                    &wire,
-                    &target,
-                    &text,
-                    received_at,
-                )
-                .map_err(|error| store_err(error.to_string()))?
-                {
-                    tracing::info!(
-                        agent_id = ?store.resolve_head(&caller).ok().map(|head| head.agent_id),
-                        request_id = id,
-                        revision,
-                        received_at_ms = received_at,
-                        notice_delivered_at_ms = ?wire["noticeDeliveredAtMs"].as_i64(),
-                        owner_seen_at_ms = ?wire["ownerSeenAtMs"].as_i64(),
-                        runner_proof_present = observed.is_some(),
-                        reason = "no_observation_before_ingress_for_current_revision",
-                        "campaign prompt refused before recording an answer"
-                    );
-                    return rendered(notice);
-                }
-            }
-            if text.is_empty() {
-                return rendered(format!(
-                    "Error: work prompt requires prompt to answer ask {id}: {}.",
-                    json!(ask.question)
-                ));
-            }
-            if owner_loop_veto_notice(&ask, Some(now_ms())).is_none()
-                && owner_loop_veto_notice(&ask, None).is_none()
-            {
-                if let Some(reply) =
-                    campaign_recovery_answer::prompt_reply(&ask, &raw_text, &caller, revision)
-                {
-                    return Ok(reply);
-                }
-            }
-            // Reuse the audience-checked, revision-guarded answer path. The selected
-            // request ID stays fixed even if another slice raises a campaign ask
-            // before this answer is written.
-            let persisted = dispatch_with_artifact_route(
-                "persist_answer",
-                json!({
-                    "requestID": id, "answer": text, "callerSession": caller, "answeredBy": caller,
-                    "expectedRevision": revision,
-                }),
-                store,
-                route_project_root,
-                artifact_route,
-            )?;
-            if persisted["ok"] != true {
-                return rendered(format!(
-                    "Error: could not answer parked ask {id}: {}.",
-                    persisted["error"]
-                        .as_str()
-                        .or_else(|| persisted["code"].as_str())
-                        .unwrap_or("answer_refused")
-                ));
-            }
-            let note = persisted["ownerLoopOutcome"]
-                .as_str()
-                .map(|note| format!(" {note}"))
-                .unwrap_or_default();
-            rendered(format!(
-                "Answered parked ask {id}: {}.{note}",
-                preview(&ask.question)
-            ))
+    answer::supervisor_action(false, &params, store)
+}
+
+pub(crate) fn supervisor_escalate(
+    params: Value,
+    store: &SharedStore,
+    _route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    answer::supervisor_action(true, &params, store)
+}
+
+pub(crate) fn prompt_campaign(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let observed = route.ask.observed;
+    let answered = string_param(&params, "taskID")?;
+    // An answer can name one question of a campaign. The campaign's own checks
+    // and everything the head reads about it then need the campaign's id.
+    let target =
+        prefrontal_core_module::manager_runtime::work_delivery_items::campaign_of_question(
+            store, &answered,
+        )
+        .map_err(|error| store_err(error.message))?
+        .unwrap_or_else(|| answered.clone());
+    if let Some(successor) = store
+        .live_spec_refire_successor(&target)
+        .map_err(|error| store_err(error.to_string()))?
+    {
+        return Ok(json!({"handled": true, "rendered_text": format!(
+                "Error: campaign {target} already has live successor {successor}; answer was not accepted.") }));
+    }
+    let caller = opt_string(&params, "callerSession").unwrap_or_default();
+    let prompt = opt_string(&params, "prompt").unwrap_or_default();
+    let demand_sent = ["iq", "eq", "model"]
+        .iter()
+        .any(|key| sent_param(&params, key).is_some());
+    let Some(state) = (if demand_sent {
+        if sent_param(&params, "answers").is_some() {
+            return Err(invalid(
+                "Demand overrides cannot be combined with ask answers.",
+            ));
         }
-        "record" => {
-            use prefrontal_core_store::FilingHead;
-            let mut params = params;
-            let routing_head = params
-                .as_object_mut()
-                .and_then(|object| object.remove("__ask_routing_head_id"))
-                .and_then(|value| value.as_str().map(str::to_owned));
-            let head_agent_id = params
-                .as_object_mut()
-                .and_then(|object| object.remove("__ask_head_agent_id"))
-                .and_then(|value| value.as_str().map(str::to_owned));
-            let core_filing_head = CORE_FRAMED_ASK.with(std::cell::Cell::get).then(|| {
-                head_agent_id
-                    .clone()
-                    .map_or(FilingHead::Unavailable, FilingHead::Trusted)
+        let demand = |key: &str| -> Result<Option<i64>, OpError> {
+            sent_param(&params, key)
+                .map(|value| {
+                    value
+                        .as_i64()
+                        .filter(|n| (0..=100).contains(n))
+                        .ok_or_else(|| invalid(format!("{key} must be an integer from 0 to 100")))
+                })
+                .transpose()
+        };
+        let model = sent_param(&params, "model")
+            .map(|value| {
+                value
+                    .as_str()
+                    .filter(|model| !model.trim().is_empty())
+                    .ok_or_else(|| invalid("model must be a nonblank routing pin"))
+            })
+            .transpose()?;
+        if model.is_some_and(|model| {
+            model.chars().any(char::is_whitespace)
+                || !model.split_once('/').is_some_and(|(provider, name)| {
+                    !provider.is_empty() && !provider.contains(':') && !name.is_empty()
+                })
+        }) {
+            return Err(OpError {
+                detail: None,
+                code: "invalid_model_pin",
+                message: "model must be provider/model or provider/model:variant (reasoning tier)."
+                    .into(),
+                retry_after_ms: None,
             });
-            // A `questions` array makes a form, even with one entry. The shape
-            // decision and validation run on the caller's raw params, before
-            // any evidence is minted, so a refused form leaves nothing behind.
-            let form_input = match sent_param(&params, "questions").cloned() {
-                Some(questions) => {
-                    let title = sent_param(&params, "title").cloned();
-                    let mut errors = mixed_input_errors(&params);
-                    if let Err(found) = validate_form(title.as_ref(), &questions, &[], &[], 6) {
-                        errors.extend(found);
-                    }
-                    if !errors.is_empty() {
-                        return Ok(invalid_form_reply(errors));
-                    }
-                    let title = title.expect("validation requires a title");
-                    if let Some(object) = params.as_object_mut() {
-                        // The record input requires `question`; a form stores its
-                        // title there.
-                        object.insert("question".to_string(), title.clone());
-                        object.remove("answerKind");
-                    }
-                    Some((title, questions))
-                }
-                None => None,
-            };
-            let is_general_user_ask = params.get("recipientKind").and_then(Value::as_str)
-                == Some("user")
-                && params
-                    .get("purpose")
-                    .and_then(Value::as_str)
-                    .is_none_or(|purpose| purpose == "general");
-            if is_general_user_ask {
-                if let Some(question) = sent_param(&params, "question").and_then(Value::as_str) {
-                    validate_user_ask_question(question)?;
-                }
-            }
-            ask_render::normalize_options_in_params(&mut params);
-            let caller_directory = resolve_caller_directory(&params, route_project_root, store);
-            let attachments = parse_attachments(&params)?;
-            validate_attachment_total(&attachments.inline, 0)?;
-            let requested_artifact_ids = parse_artifact_ids(&params)?;
-            let (mut artifact_ids, mut minted_ids) = resolve_attachment_artifacts(
-                store,
-                artifact_route.as_ref(),
-                requested_artifact_ids,
-                attachments,
-            )?;
-            let link_fields = params.clone();
-            let mut wire: RecordAskWireInput = decode(params, "ask.record")?;
-            if wire.input.recipient_kind == AskRecipientKind::Supervisor {
-                return Err(invalid("ask.record can't file a supervisor ask: a hired Fonso's asks are routed to its supervisor when it files them with the ask tool."));
-            }
-            apply_recommended_option(&mut wire.input.options, wire.recommended.as_deref())?;
-            record_purpose::require_record_purpose(&wire, store)?;
-            require_parent_ask_lineage(&wire.input, store)?;
-            let purpose = wire.purpose;
-            if form_input.is_some() && purpose != AskPurpose::General {
-                return Err(invalid("a form ask must use the general purpose"));
-            }
-            let prepare = if form_input.is_some() || purpose != AskPurpose::General {
-                prepare_record_input
-            } else {
-                prepare_single_record_input
-            };
-            let creator = if wire.input.recipient_kind == AskRecipientKind::User {
-                core_filing_head
-                    .as_ref()
-                    .or(filing_head)
-                    .unwrap_or(&FilingHead::Inherited)
-            } else {
-                &FilingHead::Inherited
-            };
-            let mut prepared = prepare(wire.input, now_ms(), || {
-                filing_autonomy(store, creator, settings)
-            })?;
-            hold_in_quiet_hours(&mut prepared.input, settings);
-            maybe_auto_attach_links(
-                &link_fields,
-                &prepared.input.asker_session_id,
-                &mut artifact_ids,
-                &mut minted_ids,
-                store,
-                artifact_route.as_ref(),
-            );
-            let completion = (purpose == AskPurpose::General
-                && prepared.input.recipient_kind == AskRecipientKind::User)
-                .then(
-                    prefrontal_core_module::forwarding_provider::tool_display::ask_completion_call,
-                )
-                .flatten();
-            let request = match &form_input {
-                Some((title, questions)) => match store.record_form_with_head_routing(
-                    &prepared.input,
-                    title,
-                    questions,
-                    &[],
-                    &artifact_ids,
-                    ASK_ATTACHMENTS_MAX_BYTES,
-                    completion.as_ref(),
-                    routing_head.as_deref(),
-                    creator,
-                ) {
-                    Ok(request) => request,
-                    Err(error) => return form_write_reply(error),
-                },
-                None => match REVIEW_WITH_ASK.with(|slot| slot.take()) {
-                    Some(review) => store.record_with_review(
-                        purpose,
-                        &prepared.input,
-                        &artifact_ids,
-                        ASK_ATTACHMENTS_MAX_BYTES,
-                        completion.as_ref(),
-                        routing_head.as_deref(),
-                        creator,
-                        &review,
-                    ),
-                    None => store.record_with_head_routing(
-                        purpose,
-                        &prepared.input,
-                        &[],
-                        &artifact_ids,
-                        ASK_ATTACHMENTS_MAX_BYTES,
-                        completion.as_ref(),
-                        routing_head.as_deref(),
-                        creator,
-                    ),
-                }
-                .map_err(|e| store_err(e.to_string()))?,
-            };
-            if let Some(head) = &head_agent_id {
-                let newly_bound = store
-                    .bind_ask_head_agent(&request.request_id, head)
-                    .map_err(|e| store_err(e.to_string()))?;
-                if newly_bound && request.recipient_kind == AskRecipientKind::User {
-                    record_head_user_ask_filed(store, &request);
-                }
-            }
-            // The candidate row is also the asker's project scope for
-            // answer authority, so it must land post-cutover: go through
-            // the identity resolver, never the plain upsert.
-            if let Some(directory) = caller_directory.as_deref() {
-                if let Err(error) =
-                    prefrontal_core_module::primary_session_evidence::upsert_with_resolved_identity(
-                        store.as_ref(),
-                        &prepared.input.asker_session_id,
-                        directory,
-                        request.asked_at,
-                    )
-                {
-                    eprintln!(
-                        "[nodark] candidate upsert after ask {} failed: {error}",
-                        request.request_id
-                    );
-                }
-            }
-            let mode = record_mode(&request)?;
-            let mut result = json!({
-                "request": ask_wire_value(store, &request)?,
-                "mode": mode,
-                "warning": prepared.warning,
-            });
-            if !minted_ids.is_empty() {
-                result["artifact_ids"] = json!(minted_ids);
-                if minted_ids.len() == 1 {
-                    result["artifact_id"] = json!(minted_ids[0]);
-                }
-            }
-            Ok(result)
         }
-        "get" => {
-            let id = string_param(&params, "requestID")?;
-            let with_recipient = with_recipient_requested(&params)?;
-            let request = store.get(&id).map_err(|e| store_err(e.to_string()))?;
-            if params["callerOperatorAuthenticated"] == true {
-                if let Some(ask) = request
-                    .as_ref()
-                    .filter(|ask| ask.recipient_kind == AskRecipientKind::Supervisor)
-                {
-                    if !with_recipient {
-                        return Ok(Value::Null);
-                    }
-                    // This is an inspection, not delivery to the intended recipient.
-                    let mut view = ask_wire_value_with_hire_titles(
-                        store,
-                        ask,
-                        hire_change_titles_requested(&params),
-                    )?;
-                    let Some(agent_id) = view["recipientAgentID"].as_str() else {
-                        return Ok(Value::Null);
-                    };
-                    let mut recipient = json!({"kind": "agent", "agentId": agent_id});
-                    if let Some(name) = store
-                        .ask_supervisor_name(agent_id)
-                        .map_err(|error| store_err(error.to_string()))?
-                    {
-                        recipient["name"] = json!(name);
-                    }
-                    view["recipient"] = recipient;
-                    return Ok(view);
-                }
-            }
-            if let Some(session) = opt_string(&params, "callerSession") {
-                let is_head = params.get("callerIsHead").and_then(Value::as_bool) == Some(true);
-                let Some(ask) = request.as_ref() else {
-                    return Ok(json!({"ok": false, "code": "not_found", "error": ASK_NOT_VISIBLE}));
-                };
-                let seen_as = if ask.asker_session_id == session
-                    || (is_head
-                        && ask.recipient_kind == AskRecipientKind::ParentSession
-                        && ask.parent_session_id.as_deref() == Some(session.as_str()))
-                {
-                    session.as_str()
-                } else if store
-                    .head_owns_user_ask(&id, caller_head_agent)
-                    .map_err(|error| store_err(error.to_string()))?
-                {
-                    &ask.asker_session_id
-                } else {
-                    return Ok(json!({"ok": false, "code": "not_found", "error": ASK_NOT_VISIBLE}));
-                };
-                store
-                    .record_ask_owner_seen(&id, seen_as, now_ms())
-                    .map_err(|error| store_err(error.to_string()))?;
-            }
-            match request {
-                Some(request) => ask_wire_value_with_hire_titles(
+        Some(
+                prefrontal_core_module::manager_runtime::work_delivery_items::campaign_prompt_with_demand(
                     store,
-                    &request,
-                    hire_change_titles_requested(&params),
-                ),
-                None => Ok(Value::Null),
-            }
-        }
-        "supervisor_answer" | "supervisor_escalate" => {
-            answer::supervisor_action(op, &params, store)
-        }
-        "attachment_content" => {
-            let id = string_param(&params, "requestID")?;
-            let with_recipient = with_recipient_requested(&params)?;
-            // Stamped by the transport from the daemon-attested fed-operator
-            // principal; a caller-supplied value never survives to here.
-            let operator_authenticated = params
-                .get("callerOperatorAuthenticated")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if operator_authenticated
-                && !with_recipient
-                && store
-                    .get(&id)
-                    .map_err(|e| store_err(e.to_string()))?
-                    .is_some_and(|ask| ask.recipient_kind == AskRecipientKind::Supervisor)
+                    &target,
+                    &caller,
+                    &prompt,
+                    demand("iq")?,
+                    demand("eq")?,
+                    model,
+                )
+                .map_err(|error| OpError { detail: None, code: error.code,
+                message: error.message,
+                retry_after_ms: None, })?,
+            )
+    } else {
+        prefrontal_core_module::manager_runtime::work_delivery_items::campaign_prompt_with_addendum(
+            store,
+            &answered,
+            &caller,
+            if sent_param(&params, "answers").is_some() {
+                ""
+            } else {
+                &prompt
+            },
+        )
+        .map_err(|error| OpError {
+            detail: None,
+            code: error.code,
+            message: error.message,
+            retry_after_ms: None,
+        })?
+    }) else {
+        return Ok(json!({"handled": false}));
+    };
+    let rendered = |text: String| Ok(json!({"handled": true, "rendered_text": text}));
+    if state["action"] == "addendum_stored" {
+        return rendered(state["message"].as_str().unwrap_or_default().to_string());
+    }
+    if state["code"] != "awaiting_campaign_answer" {
+        if state["code"] == "campaign_prompt_not_accepted" && !prompt.trim().is_empty() {
+            if let Some(notice) =
+                answer::proceeded_owner_loop_prompt_notice(store, &target, &caller)?
             {
-                return Err(OpError {
-                    detail: None,
-                    code: "ask_not_found".into(),
-                    message: "No ask with that id is waiting for the user.".into(),
-                    retry_after_ms: None,
-                });
+                return rendered(format!("Error: [campaign_prompt_not_accepted] {notice}"));
             }
-            let requested_index = params
-                .get("index")
-                .and_then(Value::as_u64)
-                .and_then(|value| usize::try_from(value).ok());
-            let explicit_artifact_id = params
-                .get("artifactID")
-                .or_else(|| params.get("artifact_id"))
-                .and_then(Value::as_str);
-            if explicit_artifact_id.is_none() {
-                let index = requested_index
-                    .ok_or_else(|| invalid("index must be a non-negative integer"))?;
-                if let Some(attachment) = store
-                    .ask_attachment_content(&id, index)
-                    .map_err(|error| store_err(error.to_string()))?
-                {
-                    authorize_inline_attachment(
-                        &id,
-                        operator_authenticated,
-                        with_recipient,
-                        artifact_route.as_ref(),
-                        store,
-                    )?;
-                    return Ok(json!({
-                        "requestID": id,
-                        "index": index,
-                        "title": attachment.title,
-                        "mime": attachment.mime,
-                        "byteCount": attachment.byte_count,
-                        "contentB64": attachment.content_b64,
-                    }));
-                }
+        }
+        return rendered(format!(
+            "Error: [{}] {}",
+            state["code"]
+                .as_str()
+                .unwrap_or("campaign_prompt_not_accepted"),
+            state["error"]
+                .as_str()
+                .unwrap_or("Campaign answer was refused.")
+        ));
+    }
+    let id = state["ask_id"]
+        .as_str()
+        .ok_or_else(|| invalid("campaign prompt target omitted ask_id"))?;
+    let Some(ask) = store
+        .get(id)
+        .map_err(|error| store_err(error.to_string()))?
+    else {
+        return rendered(format!("Error: [campaign_ask_resolved] Campaign {target}'s pending ask was resolved before this prompt."));
+    };
+    let recipient = ask.parent_session_id.as_deref().unwrap_or("unknown");
+    if recipient != caller {
+        return rendered(format!(
+            "Error: ask {id} is addressed to session {recipient}, not caller session {caller}."
+        ));
+    }
+    if sent_param(&params, "answers").is_some() {
+        return rendered(
+            "Error: answers only applies to a worker form, not a permission ask or campaign."
+                .into(),
+        );
+    }
+    let raw_text = opt_string(&params, "prompt").unwrap_or_default();
+    let text = raw_text.trim().to_string();
+    let wire = store
+        .ask_wire_projection(&ask)
+        .map_err(|error| store_err(error.to_string()))?;
+    let received_at = params
+        .get("promptReceivedAtMs")
+        .and_then(Value::as_i64)
+        .unwrap_or_else(now_ms);
+    use prefrontal_core_module::parked_ask_prompt::question_preview as preview;
+    let revision = wire["revision"].as_i64().unwrap_or(1);
+    if !observed.is_some_and(|proof| proof.matches(id, revision)) {
+        if let Some(notice) = campaign_recovery_answer::unseen_refusal(
+            store.as_ref(),
+            &ask,
+            &wire,
+            &target,
+            &text,
+            received_at,
+        )
+        .map_err(|error| store_err(error.to_string()))?
+        {
+            tracing::info!(
+                agent_id = ?store.resolve_head(&caller).ok().map(|head| head.agent_id),
+                request_id = id,
+                revision,
+                received_at_ms = received_at,
+                notice_delivered_at_ms = ?wire["noticeDeliveredAtMs"].as_i64(),
+                owner_seen_at_ms = ?wire["ownerSeenAtMs"].as_i64(),
+                runner_proof_present = observed.is_some(),
+                reason = "no_observation_before_ingress_for_current_revision",
+                "campaign prompt refused before recording an answer"
+            );
+            return rendered(notice);
+        }
+    }
+    if text.is_empty() {
+        return rendered(format!(
+            "Error: work prompt requires prompt to answer ask {id}: {}.",
+            json!(ask.question)
+        ));
+    }
+    if owner_loop_veto_notice(&ask, Some(now_ms())).is_none()
+        && owner_loop_veto_notice(&ask, None).is_none()
+    {
+        if let Some(reply) =
+            campaign_recovery_answer::prompt_reply(&ask, &raw_text, &caller, revision)
+        {
+            return Ok(reply);
+        }
+    }
+    // Reuse the audience-checked, revision-guarded answer path. The selected
+    // request ID stays fixed even if another slice raises a campaign ask
+    // before this answer is written.
+    let persisted = persist_answer(
+        json!({
+            "requestID": id, "answer": text, "callerSession": caller, "answeredBy": caller,
+            "expectedRevision": revision,
+        }),
+        store,
+        AskRoute {
+            ask: AskDispatchContext::default(),
+            ..route
+        },
+    )?;
+    if persisted["ok"] != true {
+        return rendered(format!(
+            "Error: could not answer parked ask {id}: {}.",
+            persisted["error"]
+                .as_str()
+                .or_else(|| persisted["code"].as_str())
+                .unwrap_or("answer_refused")
+        ));
+    }
+    let note = persisted["ownerLoopOutcome"]
+        .as_str()
+        .map(|note| format!(" {note}"))
+        .unwrap_or_default();
+    rendered(format!(
+        "Answered parked ask {id}: {}.{note}",
+        preview(&ask.question)
+    ))
+}
+
+pub(crate) fn record(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let route_project_root = route.project_root;
+    let artifact_route = route.artifact;
+    let settings = route.ask.settings;
+    let filing_head = route.ask.filing_head;
+    use prefrontal_core_store::FilingHead;
+    let mut params = params;
+    let routing_head = params
+        .as_object_mut()
+        .and_then(|object| object.remove("__ask_routing_head_id"))
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let head_agent_id = params
+        .as_object_mut()
+        .and_then(|object| object.remove("__ask_head_agent_id"))
+        .and_then(|value| value.as_str().map(str::to_owned));
+    let core_filing_head = CORE_FRAMED_ASK.with(std::cell::Cell::get).then(|| {
+        head_agent_id
+            .clone()
+            .map_or(FilingHead::Unavailable, FilingHead::Trusted)
+    });
+    // A `questions` array makes a form, even with one entry. The shape
+    // decision and validation run on the caller's raw params, before
+    // any evidence is minted, so a refused form leaves nothing behind.
+    let form_input = match sent_param(&params, "questions").cloned() {
+        Some(questions) => {
+            let title = sent_param(&params, "title").cloned();
+            let mut errors = mixed_input_errors(&params);
+            if let Err(found) = validate_form(title.as_ref(), &questions, &[], &[], 6) {
+                errors.extend(found);
             }
-            let artifact_id =
-                attachment_artifact_id(&id, explicit_artifact_id, requested_index, store)?;
-            let (record, caller) = attachment_artifact_for_read(
+            if !errors.is_empty() {
+                return Ok(invalid_form_reply(errors));
+            }
+            let title = title.expect("validation requires a title");
+            if let Some(object) = params.as_object_mut() {
+                // The record input requires `question`; a form stores its
+                // title there.
+                object.insert("question".to_string(), title.clone());
+                object.remove("answerKind");
+            }
+            Some((title, questions))
+        }
+        None => None,
+    };
+    let is_general_user_ask = params.get("recipientKind").and_then(Value::as_str) == Some("user")
+        && params
+            .get("purpose")
+            .and_then(Value::as_str)
+            .is_none_or(|purpose| purpose == "general");
+    if is_general_user_ask {
+        if let Some(question) = sent_param(&params, "question").and_then(Value::as_str) {
+            validate_user_ask_question(question)?;
+        }
+    }
+    ask_render::normalize_options_in_params(&mut params);
+    let caller_directory = resolve_caller_directory(&params, route_project_root, store);
+    let attachments = parse_attachments(&params)?;
+    validate_attachment_total(&attachments.inline, 0)?;
+    let requested_artifact_ids = parse_artifact_ids(&params)?;
+    let (mut artifact_ids, mut minted_ids) = resolve_attachment_artifacts(
+        store,
+        artifact_route.as_ref(),
+        requested_artifact_ids,
+        attachments,
+    )?;
+    let link_fields = params.clone();
+    let mut wire: RecordAskWireInput = decode(params, "ask.record")?;
+    if wire.input.recipient_kind == AskRecipientKind::Supervisor {
+        return Err(invalid("ask.record can't file a supervisor ask: a hired Fonso's asks are routed to its supervisor when it files them with the ask tool."));
+    }
+    apply_recommended_option(&mut wire.input.options, wire.recommended.as_deref())?;
+    record_purpose::require_record_purpose(&wire, store)?;
+    require_parent_ask_lineage(&wire.input, store)?;
+    let purpose = wire.purpose;
+    if form_input.is_some() && purpose != AskPurpose::General {
+        return Err(invalid("a form ask must use the general purpose"));
+    }
+    let prepare = if form_input.is_some() || purpose != AskPurpose::General {
+        prepare_record_input
+    } else {
+        prepare_single_record_input
+    };
+    let creator = if wire.input.recipient_kind == AskRecipientKind::User {
+        core_filing_head
+            .as_ref()
+            .or(filing_head)
+            .unwrap_or(&FilingHead::Inherited)
+    } else {
+        &FilingHead::Inherited
+    };
+    let mut prepared = prepare(wire.input, now_ms(), || {
+        filing_autonomy(store, creator, settings)
+    })?;
+    hold_in_quiet_hours(&mut prepared.input, settings);
+    maybe_auto_attach_links(
+        &link_fields,
+        &prepared.input.asker_session_id,
+        &mut artifact_ids,
+        &mut minted_ids,
+        store,
+        artifact_route.as_ref(),
+    );
+    let completion = (purpose == AskPurpose::General
+        && prepared.input.recipient_kind == AskRecipientKind::User)
+        .then(prefrontal_core_module::forwarding_provider::tool_display::ask_completion_call)
+        .flatten();
+    let request = match &form_input {
+        Some((title, questions)) => match store.record_form_with_head_routing(
+            &prepared.input,
+            title,
+            questions,
+            &[],
+            &artifact_ids,
+            ASK_ATTACHMENTS_MAX_BYTES,
+            completion.as_ref(),
+            routing_head.as_deref(),
+            creator,
+        ) {
+            Ok(request) => request,
+            Err(error) => return form_write_reply(error),
+        },
+        None => match REVIEW_WITH_ASK.with(|slot| slot.take()) {
+            Some(review) => store.record_with_review(
+                purpose,
+                &prepared.input,
+                &artifact_ids,
+                ASK_ATTACHMENTS_MAX_BYTES,
+                completion.as_ref(),
+                routing_head.as_deref(),
+                creator,
+                &review,
+            ),
+            None => store.record_with_head_routing(
+                purpose,
+                &prepared.input,
+                &[],
+                &artifact_ids,
+                ASK_ATTACHMENTS_MAX_BYTES,
+                completion.as_ref(),
+                routing_head.as_deref(),
+                creator,
+            ),
+        }
+        .map_err(|e| store_err(e.to_string()))?,
+    };
+    if let Some(head) = &head_agent_id {
+        let newly_bound = store
+            .bind_ask_head_agent(&request.request_id, head)
+            .map_err(|e| store_err(e.to_string()))?;
+        if newly_bound && request.recipient_kind == AskRecipientKind::User {
+            record_head_user_ask_filed(store, &request);
+        }
+    }
+    // The candidate row defines the asker's project scope for answer authority.
+    // Write it through the identity resolver, not the plain upsert.
+    if let Some(directory) = caller_directory.as_deref() {
+        if let Err(error) =
+            prefrontal_core_module::primary_session_evidence::upsert_with_resolved_identity(
+                store.as_ref(),
+                &prepared.input.asker_session_id,
+                directory,
+                request.asked_at,
+            )
+        {
+            eprintln!(
+                "[nodark] candidate upsert after ask {} failed: {error}",
+                request.request_id
+            );
+        }
+    }
+    let mode = record_mode(&request)?;
+    let mut result = json!({
+        "request": ask_wire_value(store, &request)?,
+        "mode": mode,
+        "warning": prepared.warning,
+    });
+    if !minted_ids.is_empty() {
+        result["artifact_ids"] = json!(minted_ids);
+        if minted_ids.len() == 1 {
+            result["artifact_id"] = json!(minted_ids[0]);
+        }
+    }
+    Ok(result)
+}
+
+pub(crate) fn get(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let caller_head_agent = route.ask.caller_head_agent;
+    let id = string_param(&params, "requestID")?;
+    let with_recipient = with_recipient_requested(&params)?;
+    let request = store.get(&id).map_err(|e| store_err(e.to_string()))?;
+    if params["callerOperatorAuthenticated"] == true {
+        if let Some(ask) = request
+            .as_ref()
+            .filter(|ask| ask.recipient_kind == AskRecipientKind::Supervisor)
+        {
+            if !with_recipient {
+                return Ok(Value::Null);
+            }
+            // This is an inspection, not delivery to the intended recipient.
+            let mut view =
+                ask_wire_value_with_hire_titles(store, ask, hire_change_titles_requested(&params))?;
+            let Some(agent_id) = view["recipientAgentID"].as_str() else {
+                return Ok(Value::Null);
+            };
+            let mut recipient = json!({"kind": "agent", "agentId": agent_id});
+            if let Some(name) = store
+                .ask_supervisor_name(agent_id)
+                .map_err(|error| store_err(error.to_string()))?
+            {
+                recipient["name"] = json!(name);
+            }
+            view["recipient"] = recipient;
+            return Ok(view);
+        }
+    }
+    if let Some(session) = opt_string(&params, "callerSession") {
+        let is_head = params.get("callerIsHead").and_then(Value::as_bool) == Some(true);
+        let Some(ask) = request.as_ref() else {
+            return Ok(json!({"ok": false, "code": "not_found", "error": ASK_NOT_VISIBLE}));
+        };
+        let seen_as = if ask.asker_session_id == session
+            || (is_head
+                && ask.recipient_kind == AskRecipientKind::ParentSession
+                && ask.parent_session_id.as_deref() == Some(session.as_str()))
+        {
+            session.as_str()
+        } else if store
+            .head_owns_user_ask(&id, caller_head_agent)
+            .map_err(|error| store_err(error.to_string()))?
+        {
+            &ask.asker_session_id
+        } else {
+            return Ok(json!({"ok": false, "code": "not_found", "error": ASK_NOT_VISIBLE}));
+        };
+        store
+            .record_ask_owner_seen(&id, seen_as, now_ms())
+            .map_err(|error| store_err(error.to_string()))?;
+    }
+    match request {
+        Some(request) => {
+            ask_wire_value_with_hire_titles(store, &request, hire_change_titles_requested(&params))
+        }
+        None => Ok(Value::Null),
+    }
+}
+
+pub(crate) fn attachment_content(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let artifact_route = route.artifact;
+    let id = string_param(&params, "requestID")?;
+    let with_recipient = with_recipient_requested(&params)?;
+    // Stamped by the transport from the daemon-attested operator
+    // principal; a caller-supplied value never survives to here.
+    let operator_authenticated = params
+        .get("callerOperatorAuthenticated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if operator_authenticated
+        && !with_recipient
+        && store
+            .get(&id)
+            .map_err(|e| store_err(e.to_string()))?
+            .is_some_and(|ask| ask.recipient_kind == AskRecipientKind::Supervisor)
+    {
+        return Err(OpError {
+            detail: None,
+            code: "ask_not_found".into(),
+            message: "No ask with that id is waiting for the user.".into(),
+            retry_after_ms: None,
+        });
+    }
+    let requested_index = params
+        .get("index")
+        .and_then(Value::as_u64)
+        .and_then(|value| usize::try_from(value).ok());
+    let explicit_artifact_id = params
+        .get("artifactID")
+        .or_else(|| params.get("artifact_id"))
+        .and_then(Value::as_str);
+    if explicit_artifact_id.is_none() {
+        let index =
+            requested_index.ok_or_else(|| invalid("index must be a non-negative integer"))?;
+        if let Some(attachment) = store
+            .ask_attachment_content(&id, index)
+            .map_err(|error| store_err(error.to_string()))?
+        {
+            authorize_inline_attachment(
                 &id,
-                &artifact_id,
                 operator_authenticated,
                 with_recipient,
                 artifact_route.as_ref(),
                 store,
             )?;
-            let read = prefrontal_core_module::artifacts_v2::dispatch(
-                prefrontal_core_module::artifacts_v2::OP_READ,
-                json!({
-                    "artifact_id": artifact_id,
-                    "offset": params.get("offset").and_then(Value::as_i64).unwrap_or(0),
-                    "max_bytes": params
-                        .get("maxBytes")
-                        .or_else(|| params.get("max_bytes"))
-                        .and_then(Value::as_i64),
-                }),
-                store.as_ref(),
-                &caller,
-            )
-            .map_err(|error| OpError {
-                detail: None,
-                code: error.code,
-                message: error.message,
-                retry_after_ms: None,
-            })?;
-            let mut response = json!({
+            return Ok(json!({
                 "requestID": id,
-                "artifactId": record.artifact_id,
-                "title": record.title,
-                "mime": record.mime,
-                "byteCount": read["byte_count"],
-                "sealed": read["sealed"],
-                "offset": read["offset"],
-                "nextOffset": read["next_offset"],
-                "contentB64": read["content_b64"],
-            });
-            if let Some(digest) = read.get("digest") {
-                response["digest"] = digest.clone();
-            }
-            insert_image_dimensions(&mut response, record.image_dimensions);
-            Ok(response)
+                "index": index,
+                "title": attachment.title,
+                "mime": attachment.mime,
+                "byteCount": attachment.byte_count,
+                "contentB64": attachment.content_b64,
+            }));
         }
-        "request_clarification" => {
-            let id = string_param(&params, "requestID")?;
-            let text = string_param(&params, "requestText")?;
-            // Clarification is a user action: only the daemon-attested operator
-            // may file it, and only on asks addressed to the user. Any other
-            // caller — including the ask's own head or worker session and any
-            // unscoped direct caller that reaches here — is refused with the
-            // same typed refusal the answer authority check uses, so a forged
-            // "user asks for clarification" is never delivered to the agent
-            // as if the user had asked. Missing and parent-session asks keep
-            // the store's typed audience refusals below.
-            let operator_authenticated = params
-                .get("callerOperatorAuthenticated")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let is_user_ask = store
-                .get(&id)
-                .map_err(|error| store_err(error.to_string()))?
-                .is_some_and(|request| request.recipient_kind == AskRecipientKind::User);
-            if is_user_ask && !operator_authenticated {
-                return Err(OpError { detail: None, code: "ask_answer_authority_required".into(),
-                message: format!(
-                    "ask.request_clarification {id} requires the operator's authenticated device; caller was outside that audience"
-                ),
-                retry_after_ms: None, });
-            }
-            if params
-                .get("attachments")
-                .is_some_and(|value| !value.is_null() && value != &json!([]))
-            {
-                return photo_response(&params, store, &id, "clarification", None);
-            }
-            let thread = store
-                .request_ask_clarification_wire(&id, &text, timestamp_param(&params, "atMs"))
-                .map_err(ask_write_err)?;
-            Ok(json!({ "requestID": id, "thread": thread }))
-        }
-        "append_context" => {
-            let id = string_param(&params, "requestID")?;
-            let text = string_param(&params, "text")?;
-            let attachments = parse_attachments(&params)?;
-            // Same-session append works for workers and heads. Only a head's
-            // own user ask can also be edited by a new session. Refuse missing
-            // and foreign ids alike so a caller cannot discover another ask.
-            let caller = opt_string(&params, "callerSession").unwrap_or_default();
-            let filed =
-                AskStore::get(store.as_ref(), &id).map_err(|error| store_err(error.to_string()))?;
-            let owned = filed.as_ref().is_some_and(|ask| {
-                prefrontal_core_module::broca_ask::session_is_asker(ask, &caller)
-            });
-            if !owned
-                && !store
-                    .head_owns_user_ask(&id, caller_head_agent)
-                    .map_err(|error| store_err(error.to_string()))?
-            {
-                return Err(OpError {
-                    detail: None,
-                    code: prefrontal_core_module::broca_ask::ASK_NOT_OWNER,
-                    message: if caller_head_agent.is_some() {
-                        "ask_not_owner: only the Fonso that filed this ask can add to it"
-                            .to_string()
-                    } else {
-                        "ask_not_owner: only the ask's creator session may append clarification context".to_string()
-                    },
-                    retry_after_ms: None,
-                });
-            }
-            let existing_bytes = store
-                .ask_attachment_total_bytes(&id)
-                .map_err(|error| store_err(error.to_string()))?
-                .ok_or_else(|| invalid("ask not found"))?;
-            validate_attachment_total(&attachments.inline, existing_bytes)?;
-            let requested_artifact_ids = parse_artifact_ids(&params)?;
-            let (artifact_ids, minted_ids) = resolve_attachment_artifacts(
-                store,
-                artifact_route.as_ref(),
-                requested_artifact_ids,
-                attachments,
-            )?;
-            for artifact_id in &artifact_ids {
-                if store
-                    .ask_has_artifact(&id, artifact_id)
-                    .map_err(|error| store_err(error.to_string()))?
-                {
-                    return Err(invalid(format!(
-                            "artifact {artifact_id} failed the duplicate-association check for ask {id}"
-                        )));
-                }
-            }
-            // A runner that lost the reply repeats the call; an identical
-            // append right after the first answers with the entry already there.
-            let quiet = quiet_hours_of(settings).unwrap_or_default();
-            let appended = prefrontal_base::worker_liveness::quiet_countdown::with_countdown_clock(
-                quiet.as_ref(),
-                |clock| {
-                    store.append_ask_context_unless_repeated(
-                        &id,
-                        &text,
-                        &artifact_ids,
-                        ASK_ATTACHMENTS_MAX_BYTES,
-                        timestamp_param(&params, "atMs"),
-                        clock,
-                    )
-                },
-            )
-            .map_err(ask_write_err)?;
-            let thread = appended.thread;
-            // The refresh matches the session that filed the ask. A head keeps its
-            // asks when its chat moves to another session, so that can be an older
-            // session than the caller's; the caller's route still decides which
-            // files it may read.
-            let refresh = prefrontal_core_module::ask_attachment_refresh::refresh(
-                store,
-                &id,
-                filed
-                    .as_ref()
-                    .map_or(caller.as_str(), |ask| ask.asker_session_id.as_str()),
-                prefrontal_core_module::artifacts_v2::caller_from_route(
-                    store,
-                    artifact_route.as_ref().and_then(|route| route.principal),
-                    artifact_route.as_ref().and_then(|route| route.project_id),
-                ),
-                &artifact_ids,
-                timestamp_param(&params, "atMs"),
-            );
-            let mut result = json!({
-                "requestID": id,
-                "thread": thread,
-                "attachments": store
-                    .ask_artifact_pointers(&id)
-                    .map_err(|error| store_err(error.to_string()))?,
-            });
-            prefrontal_core_module::ask_attachment_refresh::add_to_reply(&mut result, refresh);
-            if appended.duplicate_of_recent {
-                result["duplicate_of_recent"] = json!(true);
-            }
-            if !minted_ids.is_empty() {
-                result["artifact_ids"] = json!(minted_ids);
-                if minted_ids.len() == 1 {
-                    result["artifact_id"] = json!(minted_ids[0]);
-                }
-            }
-            Ok(result)
-        }
-        "get_active_for_task" => {
-            let task_id = string_param(&params, "taskID")?;
-            maybe_ask_wire_value(
-                store,
-                store
-                    .get_active_for_task(&task_id)
-                    .map_err(|e| store_err(e.to_string()))?,
-            )
-        }
-        "list_pending_for_user" => {
-            let scope = app_ask_scope(&params)?;
-            let include_hire_change_titles = hire_change_titles_requested(&params);
-            let Some(wire_cursor) = params.get("cursor") else {
-                let asks = store
-                    .list_app_asks_latest(scope)
-                    .map_err(|error| store_err(error.to_string()))?;
-                return ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles);
-            };
-            let cursor = match wire_cursor {
-                    Value::Null => None,
-                    Value::String(text) if text.is_empty() => None,
-                    Value::Object(fields) if fields.is_empty() => None,
-                    value => Some(
-                        serde_json::from_value::<prefrontal_core_store::AppAskCursor>(
-                            value.clone(),
-                        )
-                        .map_err(|_| invalid("cursor must be the `more` object from the previous page, or null for the first page"))?,
-                    ),
-                };
-            let (asks, more) = store
-                .list_app_asks_page(scope, cursor.as_ref())
-                .map_err(|error| store_err(error.to_string()))?;
-            let mut page = json!({"asks": ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles)?});
-            if let Some(more) = more {
-                page["more"] = to_value(more)?;
-            }
-            Ok(page)
-        }
-        "persist_answer" => {
-            let id = string_param(&params, "requestID")?;
-            require_answer_authority(&params, store, artifact_route.as_ref(), &id)?;
-            let _move_answer = store
-                .begin_move_sensitive_answer(&id)
-                .map_err(|error| store_err(error.to_string()))?;
-            if let Some(done) = answer::persist_selections_or_reply(&params, store, &id) {
-                return done;
-            }
-            let has_photos = params
-                .get("attachments")
-                .is_some_and(|value| !value.is_null() && value != &json!([]));
-            let is_form = store
-                .get_ask_form(&id)
-                .map_err(|error| store_err(error.to_string()))?
-                .is_some();
-            if has_photos
-                && (params.get("reviewRound").is_some()
-                    || is_form
-                    || sent_param(&params, "answers").is_some()
-                    || !store
-                        .ask_supports_answer_photos(&id)
-                        .map_err(ask_write_err)?)
-            {
-                return photo_response(&params, store, &id, "answer", None);
-            }
-            if params.get("reviewRound").is_some() {
-                return persist_review_answer(&params, store, &id);
-            }
-            if is_form || sent_param(&params, "answers").is_some() {
-                return persist_form_answer(&params, store, &id, is_form);
-            }
-            let answer = string_param(&params, "answer")?;
-            let at = timestamp_param(&params, "answeredAt");
-            let expected_revision = expected_revision_param(&params)?;
-            // The answering surface may stamp its own session (the work(prompt)
-            // answer leg does; the phone does not). The stamp lets the release
-            // drive skip an answered-elsewhere notice the answerer would receive
-            // about its own answer.
-            let answered_by = opt_string(&params, "answeredBy");
-            // A round-end spec owner-loop answer's reply says what happens to
-            // the text beyond the chosen option, so no text is accepted silently.
-            // The note is worked out before the answer is stored because the
-            // campaign consumes the answer later, on its own drive.
-            let ask_before =
-                AskStore::get(store.as_ref(), &id).map_err(|error| store_err(error.to_string()))?;
-            if let Some(refusal) = ask_before.as_ref().and_then(|ask| {
-                if owner_loop_veto_notice(ask, Some(at)).is_some()
-                    || owner_loop_veto_notice(ask, None).is_some()
-                {
-                    return None;
-                }
-                campaign_recovery_answer::persist_refusal(store.as_ref(), ask, &answer)
-            }) {
-                return Ok(refusal);
-            }
-            let owner_loop_note = if ask_before.as_ref().is_some_and(|ask| ask.answer.is_none()) {
-                prefrontal_campaign::spec::runtime::owner_loop_answer_outcome(
-                    store.as_ref(),
-                    &id,
-                    &answer,
-                )
+    }
+    let artifact_id = attachment_artifact_id(&id, explicit_artifact_id, requested_index, store)?;
+    let (record, caller) = attachment_artifact_for_read(
+        &id,
+        &artifact_id,
+        operator_authenticated,
+        with_recipient,
+        artifact_route.as_ref(),
+        store,
+    )?;
+    let read = prefrontal_core_module::artifacts_v2::read_artifact_content(
+        json!({
+            "artifact_id": artifact_id,
+            "offset": params.get("offset").and_then(Value::as_i64).unwrap_or(0),
+            "max_bytes": params
+                .get("maxBytes")
+                .or_else(|| params.get("max_bytes"))
+                .and_then(Value::as_i64),
+        }),
+        store.as_ref(),
+        &caller,
+    )
+    .map_err(|error| OpError {
+        detail: None,
+        code: error.code,
+        message: error.message,
+        retry_after_ms: None,
+    })?;
+    let mut response = json!({
+        "requestID": id,
+        "artifactId": record.artifact_id,
+        "title": record.title,
+        "mime": record.mime,
+        "byteCount": read["byte_count"],
+        "sealed": read["sealed"],
+        "offset": read["offset"],
+        "nextOffset": read["next_offset"],
+        "contentB64": read["content_b64"],
+    });
+    if let Some(digest) = read.get("digest") {
+        response["digest"] = digest.clone();
+    }
+    insert_image_dimensions(&mut response, record.image_dimensions);
+    Ok(response)
+}
+
+pub(crate) fn request_clarification(
+    params: Value,
+    store: &SharedStore,
+    _route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let id = string_param(&params, "requestID")?;
+    let text = string_param(&params, "requestText")?;
+    // Clarification is a user action: only the daemon-attested operator
+    // may file it, and only on asks addressed to the user. Any other
+    // caller — including the ask's own head or worker session and any
+    // unscoped direct caller that reaches here — is refused with the
+    // same typed refusal the answer authority check uses, so a forged
+    // "user asks for clarification" is never delivered to the agent
+    // as if the user had asked. Missing and parent-session asks keep
+    // the store's typed audience refusals below.
+    let operator_authenticated = params
+        .get("callerOperatorAuthenticated")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let is_user_ask = store
+        .get(&id)
+        .map_err(|error| store_err(error.to_string()))?
+        .is_some_and(|request| request.recipient_kind == AskRecipientKind::User);
+    if is_user_ask && !operator_authenticated {
+        return Err(OpError { detail: None, code: "ask_answer_authority_required".into(),
+        message: format!(
+            "ask.request_clarification {id} requires the operator's authenticated device; caller was outside that audience"
+        ),
+        retry_after_ms: None, });
+    }
+    if params
+        .get("attachments")
+        .is_some_and(|value| !value.is_null() && value != &json!([]))
+    {
+        return photo_response(&params, store, &id, "clarification", None);
+    }
+    let thread = store
+        .request_ask_clarification_wire(&id, &text, timestamp_param(&params, "atMs"))
+        .map_err(ask_write_err)?;
+    Ok(json!({ "requestID": id, "thread": thread }))
+}
+
+pub(crate) fn append_context(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let artifact_route = route.artifact;
+    let caller_head_agent = route.ask.caller_head_agent;
+    let settings = route.ask.settings;
+    let id = string_param(&params, "requestID")?;
+    let text = string_param(&params, "text")?;
+    let attachments = parse_attachments(&params)?;
+    // Same-session append works for workers and heads. Only a head's
+    // own user ask can also be edited by a new session. Refuse missing
+    // and foreign ids alike so a caller cannot discover another ask.
+    let caller = opt_string(&params, "callerSession").unwrap_or_default();
+    let filed = AskStore::get(store.as_ref(), &id).map_err(|error| store_err(error.to_string()))?;
+    let owned = filed
+        .as_ref()
+        .is_some_and(|ask| prefrontal_core_module::broca_ask::session_is_asker(ask, &caller));
+    if !owned
+        && !store
+            .head_owns_user_ask(&id, caller_head_agent)
+            .map_err(|error| store_err(error.to_string()))?
+    {
+        return Err(OpError {
+            detail: None,
+            code: prefrontal_core_module::broca_ask::ASK_NOT_OWNER,
+            message: if caller_head_agent.is_some() {
+                "ask_not_owner: only the Fonso that filed this ask can add to it".to_string()
             } else {
-                None
-            };
-            let with_owner_loop_note = |mut value: Value| {
-                if let Some(note) = owner_loop_note.as_ref() {
-                    if value["ok"] == json!(true) && value.get("ownerLoopOutcome").is_none() {
-                        value["ownerLoopOutcome"] = json!(note);
-                    }
-                }
-                value
-            };
-            if has_photos {
-                return photo_response(&params, store, &id, "answer", owner_loop_note.as_deref());
+                "ask_not_owner: only the ask's creator session may append clarification context"
+                    .to_string()
+            },
+            retry_after_ms: None,
+        });
+    }
+    let existing_bytes = store
+        .ask_attachment_total_bytes(&id)
+        .map_err(|error| store_err(error.to_string()))?
+        .ok_or_else(|| invalid("ask not found"))?;
+    validate_attachment_total(&attachments.inline, existing_bytes)?;
+    let requested_artifact_ids = parse_artifact_ids(&params)?;
+    let (artifact_ids, minted_ids) = resolve_attachment_artifacts(
+        store,
+        artifact_route.as_ref(),
+        requested_artifact_ids,
+        attachments,
+    )?;
+    for artifact_id in &artifact_ids {
+        if store
+            .ask_has_artifact(&id, artifact_id)
+            .map_err(|error| store_err(error.to_string()))?
+        {
+            return Err(invalid(format!(
+                "artifact {artifact_id} failed the duplicate-association check for ask {id}"
+            )));
+        }
+    }
+    // A runner that lost the reply repeats the call; an identical
+    // append right after the first answers with the entry already there.
+    let quiet = quiet_hours_of(settings).unwrap_or_default();
+    let appended = prefrontal_base::worker_liveness::quiet_countdown::with_countdown_clock(
+        quiet.as_ref(),
+        |clock| {
+            store.append_ask_context_unless_repeated(
+                &id,
+                &text,
+                &artifact_ids,
+                ASK_ATTACHMENTS_MAX_BYTES,
+                timestamp_param(&params, "atMs"),
+                clock,
+            )
+        },
+    )
+    .map_err(ask_write_err)?;
+    let thread = appended.thread;
+    // The refresh matches the session that filed the ask. A head keeps its
+    // asks when its chat moves to another session, so that can be an older
+    // session than the caller's; the caller's route still decides which
+    // files it may read.
+    let refresh = prefrontal_core_module::ask_attachment_refresh::refresh(
+        store,
+        &id,
+        filed
+            .as_ref()
+            .map_or(caller.as_str(), |ask| ask.asker_session_id.as_str()),
+        prefrontal_core_module::artifacts_v2::caller_from_route(
+            store,
+            artifact_route.as_ref().and_then(|route| route.principal),
+            artifact_route.as_ref().and_then(|route| route.project_id),
+        ),
+        &artifact_ids,
+        timestamp_param(&params, "atMs"),
+    );
+    let mut result = json!({
+        "requestID": id,
+        "thread": thread,
+        "attachments": store
+            .ask_artifact_pointers(&id)
+            .map_err(|error| store_err(error.to_string()))?,
+    });
+    prefrontal_core_module::ask_attachment_refresh::add_to_reply(&mut result, refresh);
+    if appended.duplicate_of_recent {
+        result["duplicate_of_recent"] = json!(true);
+    }
+    if !minted_ids.is_empty() {
+        result["artifact_ids"] = json!(minted_ids);
+        if minted_ids.len() == 1 {
+            result["artifact_id"] = json!(minted_ids[0]);
+        }
+    }
+    Ok(result)
+}
+
+pub(crate) fn get_active_for_task(
+    params: Value,
+    store: &SharedStore,
+    _route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let task_id = string_param(&params, "taskID")?;
+    maybe_ask_wire_value(
+        store,
+        store
+            .get_active_for_task(&task_id)
+            .map_err(|e| store_err(e.to_string()))?,
+    )
+}
+
+pub(crate) fn list_pending_for_user(
+    params: Value,
+    store: &SharedStore,
+    _route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let scope = app_ask_scope(&params)?;
+    let include_hire_change_titles = hire_change_titles_requested(&params);
+    let Some(wire_cursor) = params.get("cursor") else {
+        let asks = store
+            .list_app_asks_latest(scope)
+            .map_err(|error| store_err(error.to_string()))?;
+        return ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles);
+    };
+    let cursor = match wire_cursor {
+            Value::Null => None,
+            Value::String(text) if text.is_empty() => None,
+            Value::Object(fields) if fields.is_empty() => None,
+            value => Some(
+                serde_json::from_value::<prefrontal_core_store::AppAskCursor>(
+                    value.clone(),
+                )
+                .map_err(|_| invalid("cursor must be the `more` object from the previous page, or null for the first page"))?,
+            ),
+        };
+    let (asks, more) = store
+        .list_app_asks_page(scope, cursor.as_ref())
+        .map_err(|error| store_err(error.to_string()))?;
+    let mut page =
+        json!({"asks": ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles)?});
+    if let Some(more) = more {
+        page["more"] = to_value(more)?;
+    }
+    Ok(page)
+}
+
+pub(crate) fn persist_answer(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let artifact_route = route.artifact;
+    let id = string_param(&params, "requestID")?;
+    require_answer_authority(&params, store, artifact_route.as_ref(), &id)?;
+    let _move_answer = store
+        .begin_move_sensitive_answer(&id)
+        .map_err(|error| store_err(error.to_string()))?;
+    if let Some(done) = answer::persist_selections_or_reply(&params, store, &id) {
+        return done;
+    }
+    let has_photos = params
+        .get("attachments")
+        .is_some_and(|value| !value.is_null() && value != &json!([]));
+    let is_form = store
+        .get_ask_form(&id)
+        .map_err(|error| store_err(error.to_string()))?
+        .is_some();
+    if has_photos
+        && (params.get("reviewRound").is_some()
+            || is_form
+            || sent_param(&params, "answers").is_some()
+            || !store
+                .ask_supports_answer_photos(&id)
+                .map_err(ask_write_err)?)
+    {
+        return photo_response(&params, store, &id, "answer", None);
+    }
+    if params.get("reviewRound").is_some() {
+        return persist_review_answer(&params, store, &id);
+    }
+    if is_form || sent_param(&params, "answers").is_some() {
+        return persist_form_answer(&params, store, &id, is_form);
+    }
+    let answer = string_param(&params, "answer")?;
+    let at = timestamp_param(&params, "answeredAt");
+    let expected_revision = expected_revision_param(&params)?;
+    // The answering surface may stamp its own session (the work(prompt)
+    // answer leg does; the phone does not). The stamp keeps someone who
+    // answered from receiving an answered-elsewhere notice about their own answer.
+    let answered_by = opt_string(&params, "answeredBy");
+    // When the owner ends a spec round, the reply says what happens to
+    // the text beyond the chosen option, so no text is accepted silently.
+    // The note is worked out before the answer is stored because the
+    // campaign consumes the answer later, on its own drive.
+    let ask_before =
+        AskStore::get(store.as_ref(), &id).map_err(|error| store_err(error.to_string()))?;
+    if let Some(refusal) = ask_before.as_ref().and_then(|ask| {
+        if owner_loop_veto_notice(ask, Some(at)).is_some()
+            || owner_loop_veto_notice(ask, None).is_some()
+        {
+            return None;
+        }
+        campaign_recovery_answer::persist_refusal(store.as_ref(), ask, &answer)
+    }) {
+        return Ok(refusal);
+    }
+    let owner_loop_note = if ask_before.as_ref().is_some_and(|ask| ask.answer.is_none()) {
+        prefrontal_campaign::spec::runtime::owner_loop_answer_outcome(store.as_ref(), &id, &answer)
+    } else {
+        None
+    };
+    let with_owner_loop_note = |mut value: Value| {
+        if let Some(note) = owner_loop_note.as_ref() {
+            if value["ok"] == json!(true) && value.get("ownerLoopOutcome").is_none() {
+                value["ownerLoopOutcome"] = json!(note);
             }
-            match store
-                .answer_parked_policy_ask_at_revision_with_channel(
+        }
+        value
+    };
+    if has_photos {
+        return photo_response(&params, store, &id, "answer", owner_loop_note.as_deref());
+    }
+    match store
+        .answer_parked_policy_ask_at_revision_with_channel(
+            &id,
+            &answer,
+            at,
+            answered_by.as_deref(),
+            expected_revision,
+            params
+                .get("_coreAnswerChannel")
+                .and_then(|value| serde_json::from_value(value.clone()).ok()),
+        )
+        .map_err(|error| store_err(error.to_string()))?
+    {
+        Some(PolicyParkAnswerResult::Authored {
+            request,
+            rule,
+            already_answered,
+        }) => {
+            if !already_answered {
+                if let Some(ask) = ask_before.as_ref() {
+                    let option = answer_option_label(ask, &answer);
+                    record_head_user_ask_answered(store, ask, option.as_deref());
+                }
+            }
+            Ok(json!({
+                "ok": true,
+                "alreadyAnswered": already_answered,
+                "request": ask_wire_value(store, &request)?,
+                "policyRevision": rule.revision_at_write,
+            }))
+        }
+        Some(PolicyParkAnswerResult::Renudged(request)) => Ok(json!({
+            "ok": false,
+            "code": "unparseable_policy_verdict",
+            "renudged": true,
+            "request": ask_wire_value(store, &request)?,
+        })),
+        Some(PolicyParkAnswerResult::Other(result)) => {
+            let option = ask_before
+                .as_ref()
+                .and_then(|ask| answer_option_label(ask, &answer));
+            record_answer_activity_after_commit(
+                store,
+                ask_before.as_ref(),
+                &result,
+                option.as_deref(),
+            );
+            persist_result_to_json(store, result).map(with_owner_loop_note)
+        }
+        None => {
+            let result = store
+                .persist_answer_by_at_revision_with_channel(
                     &id,
                     &answer,
                     at,
@@ -2543,546 +2686,496 @@ pub(super) fn dispatch_with_evidence_root(
                         .get("_coreAnswerChannel")
                         .and_then(|value| serde_json::from_value(value.clone()).ok()),
                 )
-                .map_err(|error| store_err(error.to_string()))?
-            {
-                Some(PolicyParkAnswerResult::Authored {
-                    request,
-                    rule,
-                    already_answered,
-                }) => {
-                    if !already_answered {
-                        if let Some(ask) = ask_before.as_ref() {
-                            let option = answer_option_label(ask, &answer);
-                            record_head_user_ask_answered(store, ask, option.as_deref());
-                        }
-                    }
-                    Ok(json!({
-                        "ok": true,
-                        "alreadyAnswered": already_answered,
-                        "request": ask_wire_value(store, &request)?,
-                        "policyRevision": rule.revision_at_write,
-                    }))
-                }
-                Some(PolicyParkAnswerResult::Renudged(request)) => Ok(json!({
-                    "ok": false,
-                    "code": "unparseable_policy_verdict",
-                    "renudged": true,
-                    "request": ask_wire_value(store, &request)?,
-                })),
-                Some(PolicyParkAnswerResult::Other(result)) => {
-                    let option = ask_before
-                        .as_ref()
-                        .and_then(|ask| answer_option_label(ask, &answer));
-                    record_answer_activity_after_commit(
-                        store,
-                        ask_before.as_ref(),
-                        &result,
-                        option.as_deref(),
-                    );
-                    persist_result_to_json(store, result).map(with_owner_loop_note)
-                }
-                None => {
-                    let result = store
-                        .persist_answer_by_at_revision_with_channel(
-                            &id,
-                            &answer,
-                            at,
-                            answered_by.as_deref(),
-                            expected_revision,
-                            params
-                                .get("_coreAnswerChannel")
-                                .and_then(|value| serde_json::from_value(value.clone()).ok()),
-                        )
-                        .map_err(ask_write_err)?;
-                    let option = ask_before
-                        .as_ref()
-                        .and_then(|ask| answer_option_label(ask, &answer));
-                    record_answer_activity_after_commit(
-                        store,
-                        ask_before.as_ref(),
-                        &result,
-                        option.as_deref(),
-                    );
-                    persist_result_to_json(store, result).map(with_owner_loop_note)
-                }
-            }
+                .map_err(ask_write_err)?;
+            let option = ask_before
+                .as_ref()
+                .and_then(|ask| answer_option_label(ask, &answer));
+            record_answer_activity_after_commit(
+                store,
+                ask_before.as_ref(),
+                &result,
+                option.as_deref(),
+            );
+            persist_result_to_json(store, result).map(with_owner_loop_note)
         }
-        "resolve_user_ask" => resolve_user_ask(&params, store, caller_head_agent, None),
-        "resolve_user_ask_checked" => {
-            // The app names the revision it showed. It is required, and checked
-            // before the ask is read, so a malformed request changes nothing.
-            let expected_revision = required_expected_revision(&params)?;
-            resolve_user_ask(&params, store, caller_head_agent, Some(expected_revision))
+    }
+}
+
+pub(crate) fn resolve_user_ask(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let caller_head_agent = route.ask.caller_head_agent;
+    resolve_user_ask_at(&params, store, caller_head_agent, None)
+}
+
+pub(crate) fn resolve_user_ask_checked(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let caller_head_agent = route.ask.caller_head_agent;
+    // The app names the revision it showed. It is required, and checked
+    // before the ask is read, so a malformed request changes nothing.
+    let expected_revision = required_expected_revision(&params)?;
+    resolve_user_ask_at(&params, store, caller_head_agent, Some(expected_revision))
+}
+
+pub(crate) fn update_user_ask(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let artifact_route = route.artifact;
+    let caller_head_agent = route.ask.caller_head_agent;
+    let settings = route.ask.settings;
+    // Revise an open user ask in place. The id never changes: heads wire
+    // board waits and messages to it, and a successor id broke every one
+    // of those references. Omitted fields keep their stored values, so
+    // an update is a patch to the decision, not a fresh decision.
+    let request_id = string_param(&params, "requestID")?;
+    let asker_session_id = string_param(&params, "askerSessionID")?;
+    let at = timestamp_param(&params, "at");
+    let Some(existing) = store
+        .get(&request_id)
+        .map_err(|error| store_err(error.to_string()))?
+    else {
+        return Ok(json!({ "status": "not_found", "request": null }));
+    };
+    if !existing.recipient_kind.is_head_ask() {
+        return Err(invalid("only the asker may update a user ask"));
+    }
+    if existing.asker_session_id != asker_session_id
+        && !store
+            .head_owns_user_ask(&request_id, caller_head_agent)
+            .map_err(|error| store_err(error.to_string()))?
+    {
+        if caller_head_agent.is_some() && existing.recipient_kind == AskRecipientKind::User {
+            return Ok(json!({ "status": "not_found", "request": null }));
         }
-        "update_user_ask" => {
-            // Revise an open user ask in place. The id never changes: heads wire
-            // board waits and messages to it, and a successor id broke every one
-            // of those references. Omitted fields keep their stored values, so
-            // an update is a patch to the decision, not a fresh decision.
-            let request_id = string_param(&params, "requestID")?;
-            let asker_session_id = string_param(&params, "askerSessionID")?;
-            let at = timestamp_param(&params, "at");
-            let Some(existing) = store
-                .get(&request_id)
-                .map_err(|error| store_err(error.to_string()))?
-            else {
-                return Ok(json!({ "status": "not_found", "request": null }));
-            };
-            if !existing.recipient_kind.is_head_ask() {
-                return Err(invalid("only the asker may update a user ask"));
-            }
-            if existing.asker_session_id != asker_session_id
-                && !store
-                    .head_owns_user_ask(&request_id, caller_head_agent)
-                    .map_err(|error| store_err(error.to_string()))?
-            {
-                if caller_head_agent.is_some() && existing.recipient_kind == AskRecipientKind::User
-                {
-                    return Ok(json!({ "status": "not_found", "request": null }));
-                }
-                return Err(invalid("only the asker may update a user ask"));
-            }
-            if existing.purpose == AskPurpose::General {
-                if let Some(question) = ["question", "title"]
-                    .into_iter()
-                    .find_map(|key| params.get(key).and_then(Value::as_str))
-                {
-                    validate_user_ask_question(question)?;
-                }
-            }
-            // The shape decision runs on the raw params, before the merge below
-            // fills absent keys from the stored record.
-            let stored_form = store
-                .get_ask_form(&request_id)
-                .map_err(|error| store_err(error.to_string()))?;
-            let follow_up = params
-                .get("followUp")
-                .or_else(|| params.get("follow_up"))
-                .and_then(Value::as_bool)
-                == Some(true);
-            if follow_up {
-                let errors = [
-                    "title",
-                    "whyItMatters",
-                    "scope",
-                    "context",
-                    "attachments",
-                    "artifact_ids",
-                    "reversibility",
-                    "materialDamage",
-                    "urgency",
-                    "question",
-                    "options",
-                    "recommended",
-                    "defaultDecision",
-                    "answerKind",
-                ]
-                .into_iter()
-                .filter(|key| params.get(*key).is_some())
-                .map(|key| FormError {
-                    question_id: None,
-                    option_id: None,
-                    field: key.into(),
-                    reason: "field_not_allowed".into(),
-                })
-                .collect::<Vec<_>>();
-                if !errors.is_empty() {
-                    return Ok(invalid_form_reply(errors));
-                }
-                let Some(form) = stored_form.as_ref() else {
-                    return Ok(ask_refusal_reply(
-                        "follow_up_not_allowed",
-                        "Only an answered or silence-resolved form can have a follow-up.",
-                    ));
-                };
-                let earlier = form
-                    .rounds
-                    .iter()
-                    .flat_map(|round| round.questions.clone())
-                    .collect::<Vec<_>>();
-                let questions = params.get("questions").cloned().unwrap_or(Value::Null);
-                if let Err(errors) =
-                    validate_form(Some(&json!(form.title)), &questions, &earlier, &[], 3)
-                {
-                    return Ok(invalid_form_reply(errors));
-                }
-                // Recompute from stored framing, anchored at the new round rather than creation.
-                let Some(kept) = store
-                    .get(&request_id)
-                    .map_err(|error| store_err(error.to_string()))?
-                else {
-                    return Ok(json!({"status":"not_found", "request":null}));
-                };
-                if store
-                    .get_ask_form(&request_id)
-                    .map_err(|error| store_err(error.to_string()))?
-                    .is_none_or(|current| current.revision != form.revision)
-                {
-                    return Ok(ask_refusal_reply("conflict", "The form revision changed."));
-                }
-                let input: RecordAskInput = decode(
-                    serde_json::to_value(&kept).map_err(|e| invalid(e.to_string()))?,
-                    "ask.update_user_ask",
-                )?;
-                let mut input = input;
-                input.asked_at = Some(at);
-                let mut prepared = prepare_record_input(input, at, || {
-                    edited_ask_autonomy(store, &request_id, settings)
-                })?;
-                hold_in_quiet_hours(&mut prepared.input, settings);
-                let result = store.follow_up_user_ask_form(
+        return Err(invalid("only the asker may update a user ask"));
+    }
+    if existing.purpose == AskPurpose::General {
+        if let Some(question) = ["question", "title"]
+            .into_iter()
+            .find_map(|key| params.get(key).and_then(Value::as_str))
+        {
+            validate_user_ask_question(question)?;
+        }
+    }
+    // The shape decision runs on the raw params, before the merge below
+    // fills absent keys from the stored record.
+    let stored_form = store
+        .get_ask_form(&request_id)
+        .map_err(|error| store_err(error.to_string()))?;
+    let follow_up = params
+        .get("followUp")
+        .or_else(|| params.get("follow_up"))
+        .and_then(Value::as_bool)
+        == Some(true);
+    if follow_up {
+        let errors = [
+            "title",
+            "whyItMatters",
+            "scope",
+            "context",
+            "attachments",
+            "artifact_ids",
+            "reversibility",
+            "materialDamage",
+            "urgency",
+            "question",
+            "options",
+            "recommended",
+            "defaultDecision",
+            "answerKind",
+        ]
+        .into_iter()
+        .filter(|key| params.get(*key).is_some())
+        .map(|key| FormError {
+            question_id: None,
+            option_id: None,
+            field: key.into(),
+            reason: "field_not_allowed".into(),
+        })
+        .collect::<Vec<_>>();
+        if !errors.is_empty() {
+            return Ok(invalid_form_reply(errors));
+        }
+        let Some(form) = stored_form.as_ref() else {
+            return Ok(ask_refusal_reply(
+                "follow_up_not_allowed",
+                "Only an answered or silence-resolved form can have a follow-up.",
+            ));
+        };
+        let earlier = form
+            .rounds
+            .iter()
+            .flat_map(|round| round.questions.clone())
+            .collect::<Vec<_>>();
+        let questions = params.get("questions").cloned().unwrap_or(Value::Null);
+        if let Err(errors) = validate_form(Some(&json!(form.title)), &questions, &earlier, &[], 3) {
+            return Ok(invalid_form_reply(errors));
+        }
+        // Recompute the silence policy from the saved ask, using the new round's start time.
+        let Some(kept) = store
+            .get(&request_id)
+            .map_err(|error| store_err(error.to_string()))?
+        else {
+            return Ok(json!({"status":"not_found", "request":null}));
+        };
+        if store
+            .get_ask_form(&request_id)
+            .map_err(|error| store_err(error.to_string()))?
+            .is_none_or(|current| current.revision != form.revision)
+        {
+            return Ok(ask_refusal_reply("conflict", "The form revision changed."));
+        }
+        let input: RecordAskInput = decode(
+            serde_json::to_value(&kept).map_err(|e| invalid(e.to_string()))?,
+            "ask.update_user_ask",
+        )?;
+        let mut input = input;
+        input.asked_at = Some(at);
+        let mut prepared = prepare_record_input(input, at, || {
+            edited_ask_autonomy(store, &request_id, settings)
+        })?;
+        hold_in_quiet_hours(&mut prepared.input, settings);
+        let result = store.follow_up_user_ask_form(
+            &request_id,
+            &existing.asker_session_id,
+            &questions,
+            Some(expected_revision_param(&params)?.unwrap_or(form.revision)),
+            prepared.input.silence_policy,
+            at,
+        );
+        return match result {
+            Ok(UpdateUserAskResult::Updated(request)) => {
+                let refresh = refresh_with_failure_notes(
+                    store,
                     &request_id,
                     &existing.asker_session_id,
-                    &questions,
-                    Some(expected_revision_param(&params)?.unwrap_or(form.revision)),
-                    prepared.input.silence_policy,
-                    at,
-                );
-                return match result {
-                    Ok(UpdateUserAskResult::Updated(request)) => {
-                        let refresh = refresh_with_failure_notes(
-                            store,
-                            &request_id,
-                            &existing.asker_session_id,
-                            prefrontal_core_module::artifacts_v2::caller_from_route(
-                                store,
-                                artifact_route.as_ref().and_then(|route| route.principal),
-                                artifact_route.as_ref().and_then(|route| route.project_id),
-                            ),
-                            &[],
-                            at,
-                            FailureNotes::ChangedSourcesOnly,
-                        );
-                        let request = store
-                            .get(&request_id)
-                            .map_err(|error| store_err(error.to_string()))?
-                            .unwrap_or(request);
-                        let mut reply = json!({
-                            "status": "updated", "followUp": true, "mode": record_mode(&request)?,
-                            "request": ask_wire_value(store, &request)?, "warning": prepared.warning,
-                        });
-                        prefrontal_core_module::ask_attachment_refresh::add_to_reply(
-                            &mut reply, refresh,
-                        );
-                        Ok(reply)
-                    }
-                    Ok(UpdateUserAskResult::NotAsker) => {
-                        Err(invalid("only the asker may update a general user ask"))
-                    }
-                    Ok(_) => Ok(json!({"status":"not_found", "request":null})),
-                    Err(error) => form_write_reply(error),
-                };
-            }
-            let sends_form = sends_form_shape(&params);
-            let sends_single = sends_single_shape(&params);
-            if sends_form && sends_single {
-                let mut errors = mixed_input_errors(&params);
-                errors.extend(form_patch_errors(stored_form.as_ref(), &params));
-                return Ok(invalid_form_reply(errors));
-            }
-            if stored_form.is_some() && sends_single {
-                return Ok(ask_refusal_reply(
-                    "answer_kind_change",
-                    format!("Ask {request_id} is a form. Update it with title and questions."),
-                ));
-            }
-            if stored_form.is_none() && sends_form {
-                return Ok(ask_refusal_reply(
-                    "answer_kind_change",
-                    format!("Ask {request_id} has one question. It cannot become a form."),
-                ));
-            }
-            let form_expected_revision = match stored_form.as_ref() {
-                // An update is a patch, so a caller may leave the revision out;
-                // the store's write is still guarded by the revision read here.
-                Some(form) => Some(expected_revision_param(&params)?.unwrap_or(form.revision)),
-                None => None,
-            };
-            let recommended = recommended_option_param(&params)?;
-            let mut merged = params.clone();
-            let stored = serde_json::to_value(&existing).map_err(|e| invalid(e.to_string()))?;
-            let merged_object = merged
-                .as_object_mut()
-                .ok_or_else(|| invalid("ask.update_user_ask params must be an object"))?;
-            // New options without an explicit answer kind re-derive the kind from
-            // the options, so clearing the options does not leave a stale pick.
-            let options_supplied = merged_object.contains_key("options");
-            // A form keeps its question set in `title` and `questions`: the merge
-            // must not fill single-question keys from the stored record, and
-            // `question` carries the title the store will write.
-            const FORM_UNMERGED: [&str; 4] =
-                ["question", "options", "defaultDecision", "answerKind"];
-            for field in [
-                "question",
-                "context",
-                "whyItMatters",
-                "reversibility",
-                "scope",
-                "materialDamage",
-                "defaultDecision",
-                "options",
-                "answerKind",
-                "urgency",
-            ] {
-                if field == "answerKind" && options_supplied {
-                    continue;
-                }
-                if stored_form.is_some() && FORM_UNMERGED.contains(&field) {
-                    merged_object.remove(field);
-                    continue;
-                }
-                let absent = merged_object.get(field).is_none_or(Value::is_null);
-                if absent {
-                    match stored.get(field) {
-                        Some(value) => {
-                            merged_object.insert(field.to_string(), value.clone());
-                        }
-                        None => {
-                            merged_object.remove(field);
-                        }
-                    }
-                }
-            }
-            for field in ["requestID", "askedAt", "blocking", "silencePolicy", "refs"] {
-                merged_object.remove(field);
-            }
-            merged_object.insert("recipientKind".to_string(), json!("user"));
-            if let Some(form) = stored_form.as_ref() {
-                let errors = form_patch_errors(Some(form), &params);
-                if !errors.is_empty() {
-                    return Ok(invalid_form_reply(errors));
-                }
-                let title = sent_param(&params, "title")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&form.title);
-                merged_object.insert("question".to_string(), json!(title));
-            }
-            ask_render::normalize_options_in_params(&mut merged);
-            let mut link_fields = merged.clone();
-            if let Some(form) = stored_form.as_ref() {
-                if sent_param(&link_fields, "questions").is_none() {
-                    link_fields["questions"] = json!(form
-                        .rounds
-                        .iter()
-                        .flat_map(|round| round.questions.iter())
-                        .collect::<Vec<_>>());
-                }
-            }
-            let mut desired: RecordAskInput = decode(merged, "ask.update_user_ask")?;
-            // An omitted recommendation is a patch field like the rest: the
-            // stored one carries over. It is checked against the merged options,
-            // so new options that drop it are refused by the same exact-match
-            // check a sent recommendation gets.
-            let recommended = match recommended {
-                Some(sent) => Some(sent),
-                None if stored_form.is_none() => existing
-                    .options
-                    .iter()
-                    .flatten()
-                    .find(|option| option.recommended == Some(true))
-                    .map(|option| option.label.clone()),
-                None => None,
-            };
-            apply_recommended_option(&mut desired.options, recommended.as_deref())?;
-            if stored_form.is_none() && desired.question.trim().is_empty() {
-                return Err(invalid("an updated ask still needs a question"));
-            }
-            let is_review = store
-                .review_for_ask(&request_id)
-                .map_err(|error| store_err(error.to_string()))?
-                .is_some();
-            let prepare =
-                if stored_form.is_some() || existing.purpose != AskPurpose::General || is_review {
-                    prepare_record_input
-                } else {
-                    prepare_single_record_input
-                };
-            let mut prepared = prepare(desired, at, || {
-                edited_ask_autonomy(store, &request_id, settings)
-            })?;
-            hold_in_quiet_hours(&mut prepared.input, settings);
-
-            // Either attachment representation supplied replaces the whole evidence
-            // set; supplying neither keeps it, before text-discovered links are added.
-            let evidence_supplied = params.as_object().is_some_and(|object| {
-                object.contains_key("attachments") || object.contains_key("artifact_ids")
-            });
-            let (attachments, mut artifact_ids, mut minted_ids) = if evidence_supplied {
-                let parsed = parse_attachments(&params)?;
-                validate_attachment_total(&parsed.inline, 0)?;
-                let requested_artifact_ids = parse_artifact_ids(&params)?;
-                let (artifact_ids, minted_ids) = resolve_attachment_artifacts(
-                    store,
-                    artifact_route.as_ref(),
-                    requested_artifact_ids,
-                    parsed,
-                )?;
-                (Some(Vec::new()), Some(artifact_ids), minted_ids)
-            } else {
-                (None, None, Vec::new())
-            };
-            if is_review
-                && evidence_supplied
-                && attachments.as_ref().is_none_or(Vec::is_empty)
-                && artifact_ids.as_ref().is_none_or(Vec::is_empty)
-            {
-                return Err(OpError { detail: None, code: "review_subject_required".into(),
-                message: "A review's question must keep the file or diff it's about, so this update can't remove its attachment. Nothing was changed. To show a new version, call review with action round."
-                    .into(),
-                retry_after_ms: None, });
-            }
-            let link_artifact_ids = match &artifact_ids {
-                Some(ids) => Some(ids.clone()),
-                None => match store.ask_artifact_pointers(&request_id) {
-                    Ok(pointers) => Some(
-                        pointers
-                            .into_iter()
-                            .map(|pointer| pointer.artifact_id)
-                            .collect(),
-                    ),
-                    Err(error) => {
-                        eprintln!("[{PREFRONTAL_MODULE_ID}] ask auto-links skipped for {asker_session_id}: {error}");
-                        None
-                    }
-                },
-            };
-            if let Some(mut link_artifact_ids) = link_artifact_ids {
-                let before = link_artifact_ids.len();
-                maybe_auto_attach_links(
-                    &link_fields,
-                    &asker_session_id,
-                    &mut link_artifact_ids,
-                    &mut minted_ids,
-                    store,
-                    artifact_route.as_ref(),
-                );
-                if link_artifact_ids.len() != before {
-                    artifact_ids = Some(link_artifact_ids);
-                }
-            }
-
-            let input = prepared.input;
-            if artifact_ids.is_some() {
-                prefrontal_core_module::artifacts_v2::cache_ask_attachment_sha256(
-                    store,
-                    &request_id,
-                )
-                .map_err(|error| OpError {
-                    detail: None,
-                    code: error.code.into(),
-                    message: error.message,
-                    retry_after_ms: None,
-                })?;
-            }
-            let update = UpdateUserAskInput {
-                request_id: request_id.clone(),
-                asker_session_id: existing.asker_session_id,
-                question: input.question,
-                context: input.context,
-                why_it_matters: input.why_it_matters,
-                reversibility: input.reversibility,
-                scope: input.scope,
-                material_damage: input.material_damage,
-                default_decision: input.default_decision,
-                options: input.options,
-                answer_kind: input.answer_kind,
-                urgency: input.urgency,
-                silence_policy: input.silence_policy,
-                attachments,
-                artifact_ids,
-                at,
-            };
-            let explicit_artifacts = if evidence_supplied {
-                update.artifact_ids.clone().unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let result = if stored_form.is_some() {
-                match store.update_user_ask_form(
-                    &update,
-                    sent_param(&params, "title"),
-                    sent_param(&params, "questions"),
-                    form_expected_revision,
-                    ASK_ATTACHMENTS_MAX_BYTES,
-                ) {
-                    Ok(result) => result,
-                    Err(error) => return form_write_reply(error),
-                }
-            } else {
-                store
-                    .update_user_ask(&update, ASK_ATTACHMENTS_MAX_BYTES)
-                    .map_err(ask_write_err)?
-            };
-            let (mut status, request) = match result {
-                UpdateUserAskResult::Updated(request) => ("updated", Some(request)),
-                UpdateUserAskResult::Unchanged(request) => ("unchanged", Some(request)),
-                UpdateUserAskResult::AlreadyAnswered(request) => {
-                    ("already_answered", Some(request))
-                }
-                UpdateUserAskResult::AlreadyResolved(request) => {
-                    ("already_resolved", Some(request))
-                }
-                UpdateUserAskResult::NotFound => ("not_found", None),
-                UpdateUserAskResult::NotAsker => {
-                    return Err(invalid("only the asker may update a user ask"));
-                }
-            };
-            let refresh = if status == "updated" || status == "unchanged" {
-                refresh_with_failure_notes(
-                    store,
-                    &request_id,
-                    &update.asker_session_id,
                     prefrontal_core_module::artifacts_v2::caller_from_route(
                         store,
                         artifact_route.as_ref().and_then(|route| route.principal),
                         artifact_route.as_ref().and_then(|route| route.project_id),
                     ),
-                    &explicit_artifacts,
+                    &[],
                     at,
-                    if evidence_supplied {
-                        FailureNotes::All
-                    } else {
-                        FailureNotes::ChangedSourcesOnly
-                    },
-                )
-            } else {
-                Vec::new()
-            };
-            let request = if refresh.iter().any(|report| report["refreshed"] == true) {
-                status = "updated";
-                store
+                    FailureNotes::ChangedSourcesOnly,
+                );
+                let request = store
                     .get(&request_id)
                     .map_err(|error| store_err(error.to_string()))?
-            } else {
-                request
-            };
-            let mut reply = json!({
-                "status": status,
-                "request": maybe_ask_wire_value(store, request.clone())?,
-                "warning": if status == "updated" { prepared.warning } else { None },
-            });
-            prefrontal_core_module::ask_attachment_refresh::add_to_reply(&mut reply, refresh);
-            if let Some(request) = request
-                .as_ref()
-                .filter(|_| status == "updated" || status == "unchanged")
-            {
-                reply["mode"] = json!(record_mode(request)?);
+                    .unwrap_or(request);
+                let mut reply = json!({
+                    "status": "updated", "followUp": true, "mode": record_mode(&request)?,
+                    "request": ask_wire_value(store, &request)?, "warning": prepared.warning,
+                });
+                prefrontal_core_module::ask_attachment_refresh::add_to_reply(&mut reply, refresh);
+                Ok(reply)
             }
-            if !minted_ids.is_empty() {
-                reply["artifact_ids"] = json!(minted_ids);
-                if minted_ids.len() == 1 {
-                    reply["artifact_id"] = json!(minted_ids[0]);
+            Ok(UpdateUserAskResult::NotAsker) => {
+                Err(invalid("only the asker may update a general user ask"))
+            }
+            Ok(_) => Ok(json!({"status":"not_found", "request":null})),
+            Err(error) => form_write_reply(error),
+        };
+    }
+    let sends_form = sends_form_shape(&params);
+    let sends_single = sends_single_shape(&params);
+    if sends_form && sends_single {
+        let mut errors = mixed_input_errors(&params);
+        errors.extend(form_patch_errors(stored_form.as_ref(), &params));
+        return Ok(invalid_form_reply(errors));
+    }
+    if stored_form.is_some() && sends_single {
+        return Ok(ask_refusal_reply(
+            "answer_kind_change",
+            format!("Ask {request_id} is a form. Update it with title and questions."),
+        ));
+    }
+    if stored_form.is_none() && sends_form {
+        return Ok(ask_refusal_reply(
+            "answer_kind_change",
+            format!("Ask {request_id} has one question. It cannot become a form."),
+        ));
+    }
+    let form_expected_revision = match stored_form.as_ref() {
+        // An update is a patch, so a caller may leave the revision out;
+        // the store's write is still guarded by the revision read here.
+        Some(form) => Some(expected_revision_param(&params)?.unwrap_or(form.revision)),
+        None => None,
+    };
+    let recommended = recommended_option_param(&params)?;
+    let mut merged = params.clone();
+    let stored = serde_json::to_value(&existing).map_err(|e| invalid(e.to_string()))?;
+    let merged_object = merged
+        .as_object_mut()
+        .ok_or_else(|| invalid("ask.update_user_ask params must be an object"))?;
+    // New options without an explicit answer kind re-derive the kind from
+    // the options, so clearing the options does not leave a stale pick.
+    let options_supplied = merged_object.contains_key("options");
+    // A form keeps its question set in `title` and `questions`: the merge
+    // must not fill single-question keys from the stored record, and
+    // `question` carries the title the store will write.
+    const FORM_UNMERGED: [&str; 4] = ["question", "options", "defaultDecision", "answerKind"];
+    for field in [
+        "question",
+        "context",
+        "whyItMatters",
+        "reversibility",
+        "scope",
+        "materialDamage",
+        "defaultDecision",
+        "options",
+        "answerKind",
+        "urgency",
+    ] {
+        if field == "answerKind" && options_supplied {
+            continue;
+        }
+        if stored_form.is_some() && FORM_UNMERGED.contains(&field) {
+            merged_object.remove(field);
+            continue;
+        }
+        let absent = merged_object.get(field).is_none_or(Value::is_null);
+        if absent {
+            match stored.get(field) {
+                Some(value) => {
+                    merged_object.insert(field.to_string(), value.clone());
+                }
+                None => {
+                    merged_object.remove(field);
                 }
             }
-            Ok(reply)
         }
-        other => Err(OpError {
-            detail: None,
-            code: "unknown_method",
-            message: format!("unknown method 'ask.{other}'"),
-            retry_after_ms: None,
-        }),
     }
+    for field in ["requestID", "askedAt", "blocking", "silencePolicy", "refs"] {
+        merged_object.remove(field);
+    }
+    merged_object.insert("recipientKind".to_string(), json!("user"));
+    if let Some(form) = stored_form.as_ref() {
+        let errors = form_patch_errors(Some(form), &params);
+        if !errors.is_empty() {
+            return Ok(invalid_form_reply(errors));
+        }
+        let title = sent_param(&params, "title")
+            .and_then(Value::as_str)
+            .unwrap_or(&form.title);
+        merged_object.insert("question".to_string(), json!(title));
+    }
+    ask_render::normalize_options_in_params(&mut merged);
+    let mut link_fields = merged.clone();
+    if let Some(form) = stored_form.as_ref() {
+        if sent_param(&link_fields, "questions").is_none() {
+            link_fields["questions"] = json!(form
+                .rounds
+                .iter()
+                .flat_map(|round| round.questions.iter())
+                .collect::<Vec<_>>());
+        }
+    }
+    let mut desired: RecordAskInput = decode(merged, "ask.update_user_ask")?;
+    // An omitted recommendation is a patch field like the rest: the
+    // stored one carries over. It is checked against the merged options,
+    // so new options that drop it are refused by the same exact-match
+    // check a sent recommendation gets.
+    let recommended = match recommended {
+        Some(sent) => Some(sent),
+        None if stored_form.is_none() => existing
+            .options
+            .iter()
+            .flatten()
+            .find(|option| option.recommended == Some(true))
+            .map(|option| option.label.clone()),
+        None => None,
+    };
+    apply_recommended_option(&mut desired.options, recommended.as_deref())?;
+    if stored_form.is_none() && desired.question.trim().is_empty() {
+        return Err(invalid("an updated ask still needs a question"));
+    }
+    let is_review = store
+        .review_for_ask(&request_id)
+        .map_err(|error| store_err(error.to_string()))?
+        .is_some();
+    let prepare = if stored_form.is_some() || existing.purpose != AskPurpose::General || is_review {
+        prepare_record_input
+    } else {
+        prepare_single_record_input
+    };
+    let mut prepared = prepare(desired, at, || {
+        edited_ask_autonomy(store, &request_id, settings)
+    })?;
+    hold_in_quiet_hours(&mut prepared.input, settings);
+
+    // Either attachment representation supplied replaces the whole evidence
+    // set; supplying neither keeps it, before text-discovered links are added.
+    let evidence_supplied = params.as_object().is_some_and(|object| {
+        object.contains_key("attachments") || object.contains_key("artifact_ids")
+    });
+    let (attachments, mut artifact_ids, mut minted_ids) = if evidence_supplied {
+        let parsed = parse_attachments(&params)?;
+        validate_attachment_total(&parsed.inline, 0)?;
+        let requested_artifact_ids = parse_artifact_ids(&params)?;
+        let (artifact_ids, minted_ids) = resolve_attachment_artifacts(
+            store,
+            artifact_route.as_ref(),
+            requested_artifact_ids,
+            parsed,
+        )?;
+        (Some(Vec::new()), Some(artifact_ids), minted_ids)
+    } else {
+        (None, None, Vec::new())
+    };
+    if is_review
+        && evidence_supplied
+        && attachments.as_ref().is_none_or(Vec::is_empty)
+        && artifact_ids.as_ref().is_none_or(Vec::is_empty)
+    {
+        return Err(OpError { detail: None, code: "review_subject_required".into(),
+        message: "A review's question must keep the file or diff it's about, so this update can't remove its attachment. Nothing was changed. To show a new version, call review with action round."
+            .into(),
+        retry_after_ms: None, });
+    }
+    let link_artifact_ids = match &artifact_ids {
+        Some(ids) => Some(ids.clone()),
+        None => match store.ask_artifact_pointers(&request_id) {
+            Ok(pointers) => Some(
+                pointers
+                    .into_iter()
+                    .map(|pointer| pointer.artifact_id)
+                    .collect(),
+            ),
+            Err(error) => {
+                eprintln!("[{PREFRONTAL_MODULE_ID}] ask auto-links skipped for {asker_session_id}: {error}");
+                None
+            }
+        },
+    };
+    if let Some(mut link_artifact_ids) = link_artifact_ids {
+        let before = link_artifact_ids.len();
+        maybe_auto_attach_links(
+            &link_fields,
+            &asker_session_id,
+            &mut link_artifact_ids,
+            &mut minted_ids,
+            store,
+            artifact_route.as_ref(),
+        );
+        if link_artifact_ids.len() != before {
+            artifact_ids = Some(link_artifact_ids);
+        }
+    }
+
+    let input = prepared.input;
+    if artifact_ids.is_some() {
+        prefrontal_core_module::artifacts_v2::cache_ask_attachment_sha256(store, &request_id)
+            .map_err(|error| OpError {
+                detail: None,
+                code: error.code.into(),
+                message: error.message,
+                retry_after_ms: None,
+            })?;
+    }
+    let update = UpdateUserAskInput {
+        request_id: request_id.clone(),
+        asker_session_id: existing.asker_session_id,
+        question: input.question,
+        context: input.context,
+        why_it_matters: input.why_it_matters,
+        reversibility: input.reversibility,
+        scope: input.scope,
+        material_damage: input.material_damage,
+        default_decision: input.default_decision,
+        options: input.options,
+        answer_kind: input.answer_kind,
+        urgency: input.urgency,
+        silence_policy: input.silence_policy,
+        attachments,
+        artifact_ids,
+        at,
+    };
+    let explicit_artifacts = if evidence_supplied {
+        update.artifact_ids.clone().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let result = if stored_form.is_some() {
+        match store.update_user_ask_form(
+            &update,
+            sent_param(&params, "title"),
+            sent_param(&params, "questions"),
+            form_expected_revision,
+            ASK_ATTACHMENTS_MAX_BYTES,
+        ) {
+            Ok(result) => result,
+            Err(error) => return form_write_reply(error),
+        }
+    } else {
+        store
+            .update_user_ask(&update, ASK_ATTACHMENTS_MAX_BYTES)
+            .map_err(ask_write_err)?
+    };
+    let (mut status, request) = match result {
+        UpdateUserAskResult::Updated(request) => ("updated", Some(request)),
+        UpdateUserAskResult::Unchanged(request) => ("unchanged", Some(request)),
+        UpdateUserAskResult::AlreadyAnswered(request) => ("already_answered", Some(request)),
+        UpdateUserAskResult::AlreadyResolved(request) => ("already_resolved", Some(request)),
+        UpdateUserAskResult::NotFound => ("not_found", None),
+        UpdateUserAskResult::NotAsker => {
+            return Err(invalid("only the asker may update a user ask"));
+        }
+    };
+    let refresh = if status == "updated" || status == "unchanged" {
+        refresh_with_failure_notes(
+            store,
+            &request_id,
+            &update.asker_session_id,
+            prefrontal_core_module::artifacts_v2::caller_from_route(
+                store,
+                artifact_route.as_ref().and_then(|route| route.principal),
+                artifact_route.as_ref().and_then(|route| route.project_id),
+            ),
+            &explicit_artifacts,
+            at,
+            if evidence_supplied {
+                FailureNotes::All
+            } else {
+                FailureNotes::ChangedSourcesOnly
+            },
+        )
+    } else {
+        Vec::new()
+    };
+    let request = if refresh.iter().any(|report| report["refreshed"] == true) {
+        status = "updated";
+        store
+            .get(&request_id)
+            .map_err(|error| store_err(error.to_string()))?
+    } else {
+        request
+    };
+    let mut reply = json!({
+        "status": status,
+        "request": maybe_ask_wire_value(store, request.clone())?,
+        "warning": if status == "updated" { prepared.warning } else { None },
+    });
+    prefrontal_core_module::ask_attachment_refresh::add_to_reply(&mut reply, refresh);
+    if let Some(request) = request
+        .as_ref()
+        .filter(|_| status == "updated" || status == "unchanged")
+    {
+        reply["mode"] = json!(record_mode(request)?);
+    }
+    if !minted_ids.is_empty() {
+        reply["artifact_ids"] = json!(minted_ids);
+        if minted_ids.len() == 1 {
+            reply["artifact_id"] = json!(minted_ids[0]);
+        }
+    }
+    Ok(reply)
 }
 
 #[cfg(test)]

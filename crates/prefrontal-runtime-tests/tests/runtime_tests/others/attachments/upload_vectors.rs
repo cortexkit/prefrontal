@@ -1,7 +1,8 @@
 //! Deterministic request/reply samples from the attachment method dispatcher.
 
 use crate::attachments::commands::{
-    dispatch_at, dispatch_framed_append_at, AttachmentOpError, APPEND,
+    append_upload_at, begin_upload_at, commit_upload_at, dispatch_framed_append_at,
+    upload_status_at, AttachmentOpError, APPEND,
 };
 use crate::runtime_tests::others::attachments::{digest, rig};
 use std::collections::BTreeMap;
@@ -53,14 +54,14 @@ impl Capture {
     }
 
     fn call(&mut self, name: &str, method: &str, params: Value) -> Value {
-        let response = dispatch_at(
-            method,
-            params.clone(),
-            &self.store,
-            &self.spool,
-            self.now,
-            None,
-        );
+        let input = params.clone();
+        let response = match method {
+            "attachment.begin" => begin_upload_at(input, &self.store, &self.spool, self.now, None),
+            APPEND => append_upload_at(input, &self.store, &self.spool, self.now),
+            "attachment.status" => upload_status_at(input, &self.store, &self.spool, self.now),
+            "attachment.commit" => commit_upload_at(input, &self.store, &self.spool, self.now),
+            _ => panic!("unknown attachment sample method {method}"),
+        };
         self.record(name, method, params, None, response)
     }
 

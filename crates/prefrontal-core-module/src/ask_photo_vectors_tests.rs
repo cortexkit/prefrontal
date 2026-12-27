@@ -661,14 +661,10 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
         &path,
     )
     .unwrap();
-    let from_bytes = prefrontal_core_module::artifacts_v2::dispatch(
-        prefrontal_core_module::artifacts_v2::OP_CREATE,
-        file_params,
-        &state.store,
-        &caller,
-    )
-    .unwrap();
-    let link = prefrontal_core_module::artifacts_v2::dispatch(prefrontal_core_module::artifacts_v2::OP_CREATE, json!({"kind":"link", "title":"reference", "mime":"text/uri-list", "url":"https://example.test/reference"}), &state.store, &caller).unwrap();
+    let from_bytes =
+        prefrontal_core_module::artifacts_v2::create_artifact(file_params, &state.store, &caller)
+            .unwrap();
+    let link = prefrontal_core_module::artifacts_v2::create_artifact(json!({"kind":"link", "title":"reference", "mime":"text/uri-list", "url":"https://example.test/reference"}), &state.store, &caller).unwrap();
     replacements.push((
         serde_json::to_string(&path).unwrap(),
         r#""/fixture/attached/source.txt""#.into(),
@@ -726,8 +722,7 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
     // Replace the PNG header and checksum to declare 2^31 - 1 by 1 pixels.
     enormous[16..33].copy_from_slice(b"\x7f\xff\xff\xff\0\0\0\x01\x08\x02\0\0\0\x2f\x54\xa4\x8a");
     let create_file = |title: &str, bytes: &[u8]| {
-        prefrontal_core_module::artifacts_v2::dispatch(
-            prefrontal_core_module::artifacts_v2::OP_CREATE,
+        prefrontal_core_module::artifacts_v2::create_artifact(
             json!({"kind":"file", "title":title, "mime":"image/png",
                    "bytes_b64":base64::engine::general_purpose::STANDARD.encode(bytes)}),
             &state.store,

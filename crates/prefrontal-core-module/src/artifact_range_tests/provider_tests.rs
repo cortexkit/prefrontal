@@ -40,13 +40,7 @@ fn artifact_params(inline: bool) -> Value {
 }
 
 fn seed_sealed(store: &SharedStore, caller: &ArtifactCaller, id: &str) {
-    let created = artifacts_v2::dispatch(
-        artifacts_v2::OP_CREATE,
-        artifact_params(true),
-        store,
-        caller,
-    )
-    .unwrap();
+    let created = artifacts_v2::create_artifact(artifact_params(true), store, caller).unwrap();
     assert_eq!(
         store
             .with_board_write_for_test(|conn| conn.execute(
@@ -173,16 +167,9 @@ async fn scoped_provider_can_read_growing_project_files_but_not_ask_attachments(
     let state = handler.state().unwrap();
     let store = &state.store;
     let peer = project_agent(store, AgentRole::Hiree, "pj-caller");
-    let created = artifacts_v2::dispatch(
-        artifacts_v2::OP_CREATE,
-        artifact_params(false),
-        store,
-        &peer,
-    )
-    .unwrap();
+    let created = artifacts_v2::create_artifact(artifact_params(false), store, &peer).unwrap();
     let id = created["artifact_id"].as_str().unwrap();
-    artifacts_v2::dispatch(
-        artifacts_v2::OP_APPEND,
+    artifacts_v2::append_artifact(
         json!({"artifact_id": id, "offset": 0,
             "bytes_b64": base64::engine::general_purpose::STANDARD.encode(AUDIO)}),
         store,

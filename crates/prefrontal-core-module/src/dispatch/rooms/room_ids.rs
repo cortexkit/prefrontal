@@ -58,7 +58,7 @@ pub(crate) fn message(store: &SharedStore, caller: &RoomIdentity, given: &str) -
 }
 
 /// [`message`] for a `room` action, whose input holds the id as the caller wrote it.
-fn explain(mut error: OpError, params: &Value, store: &SharedStore) -> OpError {
+pub(super) fn explain(mut error: OpError, params: &Value, store: &SharedStore) -> OpError {
     if error.code != RoomStoreErrorCode::NotFound.as_str() || params["tool"] == "meeting" {
         return error;
     }
@@ -70,36 +70,6 @@ fn explain(mut error: OpError, params: &Value, store: &SharedStore) -> OpError {
         error.message = explained;
     }
     error
-}
-
-pub fn dispatch_with_attestation(
-    op_name: &str,
-    params: Value,
-    store: &SharedStore,
-    route_project_root: Option<&Path>,
-    last_route: Option<String>,
-    verified: &[prefrontal_core::attestation::VerifiedWords],
-) -> Result<RoomDispatchResult, OpError> {
-    if op_name != "tool" {
-        return dispatch_operation(
-            op_name,
-            params,
-            store,
-            route_project_root,
-            last_route,
-            verified,
-        );
-    }
-    let request = params.clone();
-    dispatch_operation(
-        op_name,
-        params,
-        store,
-        route_project_root,
-        last_route,
-        verified,
-    )
-    .map_err(|error| explain(without_app_facts(error), &request, store))
 }
 
 /// Store errors can carry facts for app refusals; room tools keep their

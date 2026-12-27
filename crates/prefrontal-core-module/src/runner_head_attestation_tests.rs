@@ -508,7 +508,7 @@ async fn runner_head_attests(
                 assert_eq!(reply["isError"], false, "{reply}");
                 expected_reads.push(json!({"tag":10658, "call_key":key}));
                 if tool == "peer_send" {
-                    let inbox = codemode_head_runtime::op(&f.state, &f.head, "peer.list_inbox", json!({
+                    let inbox = codemode_head_runtime::op(&f.state, &f.head, crate::operations::Op::PeerListInbox, json!({
                     "toSessionID":"ses_caller", "callerHarness":harness,
                     "callerDirectory":f.head.route_origin_path, "state":"all", "limit":100, "offset":0,
                 })).await.unwrap();
@@ -720,7 +720,7 @@ async fn peer_attestation_read_keys(program: bool) {
     let inbox = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "peer.list_inbox",
+        crate::operations::Op::PeerListInbox,
         json!({
             "toSessionID":"ses_caller", "callerHarness":HARNESS,
             "callerDirectory":f.head.route_origin_path, "state":"all", "limit":100, "offset":0,
@@ -857,7 +857,7 @@ async fn broca_peer_send_attests_desktop_decision_with_photo_clarification() {
     let inbox = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "peer.list_inbox",
+        crate::operations::Op::PeerListInbox,
         json!({"toSessionID":"ses_caller", "callerHarness":"broca",
             "callerDirectory":f.head.route_origin_path, "state":"all", "limit":100, "offset":0}),
     )
@@ -1080,7 +1080,7 @@ async fn runner_head_posts_answered_form_attestations_in_local_and_pending_rooms
     let asks = codemode_head_runtime::op(
         &f.state,
         &f.head,
-        "ask.list_pending_for_user",
+        crate::operations::Op::AskListPendingForUser,
         json!({"askerSessionID":"ses_caller", "callerHarness":"opencode", "state":"open"}),
     )
     .await

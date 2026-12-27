@@ -1,7 +1,9 @@
 use super::{CoreState, RouteContext, RouteSurface, PREFRONTAL_MODULE_ID};
+use crate::management_request::store::{call, StoreContext};
+use crate::operations::Op;
 use prefrontal_core::identity::same_module;
 use prefrontal_core_module::{
-    artifacts_v2::{self, ArtifactCaller},
+    artifacts_v2::{self, ArtifactAccess, ArtifactCaller, ArtifactOpError},
     op_error::OpError,
 };
 use prefrontal_core_store::{
@@ -54,21 +56,81 @@ pub(super) fn is_range_read(method: &str) -> bool {
 }
 
 pub(super) fn dispatch(
-    store: &AlfonsoCoreStore,
+    store: &crate::SharedStore,
     route: &RouteContext,
     module_id: &str,
-    method: &str,
+    op: Op,
     params: Value,
 ) -> Result<(Value, String), OpError> {
     let (caller, session) = head_caller(store, route).map_err(write_refusal)?;
-    artifacts_v2::dispatch_module_write(method, params, store, &caller, module_id)
-        .map(|value| (value, session))
-        .map_err(|error| OpError {
-            detail: None,
-            code: error.code,
-            message: error.message,
-            retry_after_ms: None,
+    call(
+        op,
+        params,
+        store,
+        StoreContext {
+            artifact_maker: Some((&caller, module_id)),
+            ..StoreContext::default()
+        },
+    )
+    .map(|value| (value, session))
+}
+
+pub(crate) fn with_access(
+    store: &AlfonsoCoreStore,
+    context: &StoreContext<'_>,
+    reader: bool,
+    run: impl FnOnce(ArtifactAccess<'_>) -> Result<Value, ArtifactOpError>,
+) -> Result<Value, OpError> {
+    if let Some((caller, module)) = context.artifact_maker {
+        return run(ArtifactAccess {
+            caller: Some(caller),
+            maker_module: Some(module),
+            ..ArtifactAccess::default()
         })
+        .map_err(artifact_error);
+    }
+    let project = match context.route_binding {
+        Some(binding) if binding.is_well_formed() => Some(binding.project_id.as_str()),
+        Some(_) => {
+            return Err(artifact_error(ArtifactOpError::new(
+                "artifact_scope_unresolved",
+                "the artifact route binding is malformed",
+            )))
+        }
+        None => None,
+    };
+    let (caller, unresolved_project_binding) = if reader && context.operator_app {
+        (None, false)
+    } else if reader {
+        let (caller, unresolved) =
+            artifacts_v2::caller_from_route_for_read(store, context.principal, project)
+                .map_err(artifact_error)?;
+        (Some(caller), unresolved)
+    } else {
+        (
+            Some(
+                artifacts_v2::caller_from_route(store, context.principal, project)
+                    .map_err(artifact_error)?,
+            ),
+            false,
+        )
+    };
+    run(ArtifactAccess {
+        caller: caller.as_ref(),
+        paired_phone_operator: context.operator_app,
+        unresolved_project_binding,
+        maker_module: None,
+    })
+    .map_err(artifact_error)
+}
+
+fn artifact_error(error: ArtifactOpError) -> OpError {
+    OpError {
+        detail: None,
+        code: error.code,
+        message: error.message,
+        retry_after_ms: None,
+    }
 }
 
 pub(super) fn head_caller(

@@ -8,10 +8,6 @@ pub const OP_RENDER: &str = "board.render";
 /// A board holds at most this many lanes, so a longer list can't be right.
 const MAX_SHOWN_LANES: usize = 20;
 
-pub fn handles(method: &str) -> bool {
-    method == OP_RENDER
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderError {
     pub code: &'static str,
@@ -27,13 +23,7 @@ impl RenderError {
     }
 }
 
-pub fn dispatch(method: &str, input: &Value) -> Result<Value, RenderError> {
-    if method != OP_RENDER {
-        return Err(RenderError {
-            code: "unknown_method",
-            message: format!("unknown method '{method}'"),
-        });
-    }
+pub fn render(input: &Value) -> Result<Value, RenderError> {
     let rendered_text = render_case(input)?;
     Ok(Value::Object(Map::from_iter([(
         "rendered_text".to_string(),
@@ -1645,17 +1635,14 @@ mod tests {
 
     #[test]
     fn board_summary_uses_the_owned_work_counts_when_available() {
-        let rendered = dispatch(
-            OP_RENDER,
-            &serde_json::json!({
-                "args": {"verb": "show"},
-                "now_ms": 1,
-                "reply": {"state": {
-                    "blocks": [{"lane": "work", "props": {"status": "in_progress"}}],
-                    "workSummary": {"running": 2, "awaitingSettle": 1}
-                }}
-            }),
-        )
+        let rendered = render(&serde_json::json!({
+            "args": {"verb": "show"},
+            "now_ms": 1,
+            "reply": {"state": {
+                "blocks": [{"lane": "work", "props": {"status": "in_progress"}}],
+                "workSummary": {"running": 2, "awaitingSettle": 1}
+            }}
+        }))
         .unwrap();
         assert!(rendered["rendered_text"]
             .as_str()
@@ -1673,11 +1660,8 @@ mod tests {
     }
 
     fn render_with_args(state: &serde_json::Value, args: serde_json::Value) -> String {
-        dispatch(
-            OP_RENDER,
-            &serde_json::json!({"args": args, "reply": {"state": state}, "now_ms": 1}),
-        )
-        .unwrap()["rendered_text"]
+        render(&serde_json::json!({"args": args, "reply": {"state": state}, "now_ms": 1})).unwrap()
+            ["rendered_text"]
             .as_str()
             .unwrap()
             .to_string()
@@ -1697,12 +1681,9 @@ mod tests {
             serde_json::json!({"verb":"show", "digest":true}),
             serde_json::json!({"verb":"show", "digest":true, "lane":"ln_alpha"}),
         ] {
-            let rendered = dispatch(
-                OP_RENDER,
-                &serde_json::json!({
-                    "args":args, "reply":{"state":state}, "now_ms":now
-                }),
-            )
+            let rendered = render(&serde_json::json!({
+                "args":args, "reply":{"state":state}, "now_ms":now
+            }))
             .unwrap()["rendered_text"]
                 .as_str()
                 .unwrap()
@@ -1733,12 +1714,9 @@ mod tests {
                  "wait":{"on":"person", "ref":"ask:stale", "since_ms":0}}
             ]
         }], "blocks":[]});
-        let rendered = dispatch(
-            OP_RENDER,
-            &serde_json::json!({
-                "args":{"verb":"show", "digest":true}, "reply":{"state":state}, "now_ms":now
-            }),
-        )
+        let rendered = render(&serde_json::json!({
+            "args":{"verb":"show", "digest":true}, "reply":{"state":state}, "now_ms":now
+        }))
         .unwrap()["rendered_text"]
             .as_str()
             .unwrap()
@@ -1839,11 +1817,8 @@ mod tests {
     fn a_lane_list_must_hold_one_to_twenty_names() {
         let state = two_lane_digest_state();
         let show = |lane: serde_json::Value| {
-            dispatch(
-                OP_RENDER,
-                &serde_json::json!({"args": {"verb": "show", "lane": lane},
-                    "reply": {"state": state}, "now_ms": 1}),
-            )
+            render(&serde_json::json!({"args": {"verb": "show", "lane": lane},
+                    "reply": {"state": state}, "now_ms": 1}))
         };
         for lane in [
             serde_json::json!([]),

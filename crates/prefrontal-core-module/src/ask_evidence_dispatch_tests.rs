@@ -51,18 +51,24 @@ fn evidence_repo(origin: &str) -> ScratchPath {
     root
 }
 
+fn record_evidence(
+    store: &SharedStore,
+    root: Option<&Path>,
+    mut fields: Value,
+) -> Value {
+    fields["recipientKind"] = json!("user");
+    evidence_dispatch(super::record, store, root, fields)
+}
+
 fn evidence_dispatch(
-    op: &str,
+    handler: fn(Value, &SharedStore, AskRoute<'_>) -> Result<Value, OpError>,
     store: &SharedStore,
     root: Option<&Path>,
     mut fields: Value,
 ) -> Value {
     fields["askerSessionID"] = json!(FORM_ASKER);
-    if op == "record" {
-        fields["recipientKind"] = json!("user");
-    }
-    let reply = dispatch_with_artifact_route(
-        op,
+    let reply = call_with_artifact_for_test(
+        handler,
         fields,
         store,
         root,
@@ -107,8 +113,7 @@ fn ask_evidence_inline_files_become_artifacts_on_create_and_update() {
         json!({"title": "design.md", "mime": "text/markdown",
         "contentB64": base64::engine::general_purpose::STANDARD.encode(bytes)})
     };
-    let first = evidence_dispatch(
-        "record",
+    let first = record_evidence(
         &env.store,
         None,
         json!({
@@ -118,7 +123,7 @@ fn ask_evidence_inline_files_become_artifacts_on_create_and_update() {
     );
     let first_id = assert_artifact(&first, b"# First design\n");
     let updated = evidence_dispatch(
-        "update_user_ask",
+        super::update_user_ask,
         &env.store,
         None,
         json!({
@@ -132,8 +137,7 @@ fn ask_evidence_inline_files_become_artifacts_on_create_and_update() {
 fn ask_evidence_provider_consent_files_become_artifacts() {
     let env = form_env("ask-evidence-consent-file");
     evidence_asker(&env.store);
-    let reply = evidence_dispatch(
-        "record",
+    let reply = record_evidence(
         &env.store,
         None,
         json!({
@@ -165,8 +169,7 @@ fn ask_evidence_inline_clarification_files_become_artifacts() {
 
     let env = form_env("ask-evidence-inline-clarification");
     evidence_asker(&env.store);
-    evidence_dispatch(
-        "record",
+    record_evidence(
         &env.store,
         None,
         json!({
@@ -176,7 +179,7 @@ fn ask_evidence_inline_clarification_files_become_artifacts() {
     env.store
         .request_ask_clarification("ask_inline_context", "Show the notes.", 1)
         .unwrap();
-    let reply = dispatch_with_artifact_route("append_context", json!({
+    let reply = call_with_artifact_for_test(super::append_context, json!({
         "requestID": "ask_inline_context", "callerSession": FORM_ASKER, "text": "Here are the notes.",
         "attachments": [{"title": "notes.txt", "mime": "text/plain",
             "contentB64": base64::engine::general_purpose::STANDARD.encode(b"Original notes\n")}],
@@ -208,8 +211,7 @@ fn ask_evidence_explicit_reference_links_without_using_origin() {
     let env = form_env("ask-evidence-context");
     evidence_asker(&env.store);
     let root = evidence_repo("git@github.com:cortexkit/striatum.git");
-    let reply = evidence_dispatch(
-        "record",
+    let reply = record_evidence(
         &env.store,
         Some(root.as_path()),
         json!({
@@ -244,8 +246,7 @@ fn ask_evidence_never_guesses_bare_hashes_or_non_github_origins() {
         ),
     ] {
         let root = evidence_repo(origin);
-        let reply = evidence_dispatch(
-            "record",
+        let reply = record_evidence(
             &env.store,
             Some(root.as_path()),
             json!({
@@ -262,13 +263,11 @@ fn ask_evidence_never_guesses_bare_hashes_or_non_github_origins() {
 fn ask_evidence_deduplicates_caller_links_and_preserves_evidence_on_update() {
     let env = form_env("ask-evidence-dedup");
     let owner = evidence_asker(&env.store);
-    let explicit = prefrontal_core_module::artifacts_v2::dispatch(
-        prefrontal_core_module::artifacts_v2::OP_CREATE,
+    let explicit = prefrontal_core_module::artifacts_v2::create_artifact(
         json!({"kind":"link", "title":"Existing issue", "mime":"text/uri-list", "url":"https://github.com/cortexkit/magic-context/issues/788"}),
         env.store.as_ref(), &owner,
     ).unwrap();
-    let recorded = evidence_dispatch(
-        "record",
+    let recorded = record_evidence(
         &env.store,
         None,
         json!({
@@ -285,7 +284,7 @@ fn ask_evidence_deduplicates_caller_links_and_preserves_evidence_on_update() {
         "Existing issue"
     );
     let updated = evidence_dispatch(
-        "update_user_ask",
+        super::update_user_ask,
         &env.store,
         None,
         json!({
@@ -302,7 +301,7 @@ fn ask_evidence_deduplicates_caller_links_and_preserves_evidence_on_update() {
         "https://github.com/cortexkit/magic-context/pull/123"
     );
     let repeated = evidence_dispatch(
-        "update_user_ask",
+        super::update_user_ask,
         &env.store,
         None,
         json!({
@@ -314,7 +313,7 @@ fn ask_evidence_deduplicates_caller_links_and_preserves_evidence_on_update() {
         2
     );
     let replaced = evidence_dispatch(
-        "update_user_ask",
+        super::update_user_ask,
         &env.store,
         None,
         json!({
@@ -335,8 +334,7 @@ fn ask_evidence_deduplicates_caller_links_and_preserves_evidence_on_update() {
 fn ask_evidence_caps_only_auto_added_links_and_scans_form_updates() {
     let env = form_env("ask-evidence-form");
     evidence_asker(&env.store);
-    let reply = evidence_dispatch(
-        "record",
+    let reply = record_evidence(
         &env.store,
         None,
         json!({
@@ -348,7 +346,7 @@ fn ask_evidence_caps_only_auto_added_links_and_scans_form_updates() {
     );
     assert_eq!(reply["request"]["attachments"].as_array().unwrap().len(), 8);
     let updated = evidence_dispatch(
-        "update_user_ask",
+        super::update_user_ask,
         &env.store,
         None,
         json!({
@@ -379,8 +377,7 @@ fn ask_evidence_caps_only_auto_added_links_and_scans_form_updates() {
 fn ask_evidence_auto_link_failures_and_unregistered_askers_do_not_fail_asks() {
     let env = form_env("ask-evidence-best-effort");
     let root = evidence_repo("https://github.com/cortexkit/magic-context.git");
-    let unregistered = evidence_dispatch(
-        "record",
+    let unregistered = record_evidence(
         &env.store,
         Some(root.as_path()),
         json!({
@@ -398,8 +395,7 @@ fn ask_evidence_auto_link_failures_and_unregistered_askers_do_not_fail_asks() {
             1,
         )
         .unwrap();
-    let refused = evidence_dispatch(
-        "record",
+    let refused = record_evidence(
         &env.store,
         Some(root.as_path()),
         json!({
@@ -417,8 +413,7 @@ fn ask_evidence_auto_link_failures_and_unregistered_askers_do_not_fail_asks() {
         )
         .unwrap();
     let missing = temp_path("missing-project");
-    let unreadable = evidence_dispatch(
-        "record",
+    let unreadable = record_evidence(
         &env.store,
         Some(missing.as_path()),
         json!({
@@ -446,8 +441,7 @@ fn ask_evidence_does_not_card_a_bare_issue_from_the_askers_repository() {
     .into_iter()
     .enumerate()
     {
-        let reply = evidence_dispatch(
-            "record",
+        let reply = record_evidence(
             &env.store,
             Some(root.as_path()),
             json!({
@@ -470,15 +464,14 @@ fn ask_evidence_does_not_card_a_bare_issue_from_the_askers_repository() {
 fn ask_append_repeat_answers_with_the_existing_entry_in_the_fresh_reply_shape() {
     let env = form_env("ask-append-repeat");
     evidence_asker(&env.store);
-    evidence_dispatch(
-        "record",
+    record_evidence(
         &env.store,
         None,
         json!({ "requestID": "ask_repeat", "question": "Ready?" }),
     );
     let append = |at_ms: i64| {
-        dispatch_with_artifact_route(
-            "append_context",
+        call_with_artifact_for_test(
+            super::append_context,
             json!({
                 "requestID": "ask_repeat", "callerSession": FORM_ASKER,
                 "text": "Only production restarts.", "atMs": at_ms,

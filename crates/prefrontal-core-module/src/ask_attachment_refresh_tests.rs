@@ -3,17 +3,16 @@ use prefrontal_core::manager::store::ManagerTaskStore as _;
 use prefrontal_core_module::artifacts_v2::{self, ArtifactCaller};
 
 fn owner_op(v: &Vectors, method: &str, params: Value) -> Value {
-    crate::dispatch::dispatch_with_attestation(
-        method,
+    crate::management_request::store::call(
+        crate::operations::Op::from_name(method).unwrap(),
         params,
         &v.state.store,
-        Some(&v.head_route.route_origin_path),
-        Some(&v.head_route.session),
-        v.head_route.binding_snapshot(),
-        None,
-        false,
-        &[],
-        None,
+        crate::management_request::store::StoreContext {
+            route_project_root: Some(&v.head_route.route_origin_path),
+            principal: Some(&v.head_route.session),
+            route_binding: (v.head_route.binding_snapshot()).as_ref(),
+            ..Default::default()
+        },
     )
     .unwrap()
 }

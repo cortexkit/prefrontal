@@ -187,8 +187,7 @@ async fn assert_attachment_reads(rig: &Rig, module: &mut ModuleHarness, phone: R
     use prefrontal_core_module::artifacts_v2::{self, ArtifactCaller};
 
     let store = &rig.state.store;
-    let created = artifacts_v2::dispatch(
-        artifacts_v2::OP_CREATE,
+    let created = artifacts_v2::create_artifact(
         json!({"kind":"file","title":"Draft file","mime":"text/plain","size":2,"bytes_b64":"b2s="}),
         store,
         &ArtifactCaller {

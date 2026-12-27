@@ -1,6 +1,6 @@
 #[test]
 fn ask_record_uses_the_bound_worker_route_project_not_a_foreign_registered_project() {
-    use crate::dispatch::{dispatch_with_attestation, RouteBindingSnapshot};
+    use crate::dispatch::RouteBindingSnapshot;
     use prefrontal_core_store::agent_identity_replica::{Placement, PlacementSnapshot};
 
     let store = fresh_store("ask-foreign-route-project.db");
@@ -45,26 +45,26 @@ fn ask_record_uses_the_bound_worker_route_project_not_a_foreign_registered_proje
         folder.as_deref().map(Path::new),
     )
     .unwrap();
-    let bound = dispatch_with_attestation(
-        "ask.record",
-        params,
-        &store,
-        Some(&route_root),
-        Some("ses_user"),
-        Some(RouteBindingSnapshot {
+    let bound = crate::management_request::store::call(
+crate::operations::Op::AskRecord,
+params,
+&store,
+crate::management_request::store::StoreContext {
+route_project_root: Some(&route_root),
+principal: Some("ses_user"),
+route_binding: (Some(RouteBindingSnapshot {
             origin_path: route_root.clone(),
             project_id: "route".into(),
             provisional: false,
             provisional_since: None,
-        }),
-        None,
-        false,
-        &[],
-        Some(AskDispatchContext {
+        })).as_ref(),
+ask: Some(AskDispatchContext {
             settings: Some(&settings),
             ..Default::default()
         }),
-    )
+..Default::default()
+},
+)
     .unwrap();
     assert_eq!(bound["request"]["silencePolicy"]["mode"], "block");
 }

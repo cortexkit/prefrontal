@@ -108,8 +108,7 @@ fn module_notice_from_browser_and_computer_use_speaks_for_the_installation() {
     .unwrap();
     assert_eq!(sent["outcome"], "created");
     assert_eq!(sent["deliveredSeverity"], "urgent");
-    let listed =
-        prefrontal_core_module::notice_app::call(&f.store, "notice.list", &json!({}), NOW).unwrap();
+    let listed = prefrontal_core_module::notice_app::list(&f.store, &json!({}), NOW).unwrap();
     assert_eq!(listed["notices"][0]["senderName"], "CortexKit");
 
     // The other listed module has no notice with this key.
@@ -155,8 +154,7 @@ fn module_notice_from_usage_limits_about_a_used_reset_arrives_once() {
     assert_eq!(sent["deliveredSeverity"], "attention");
     assert_eq!(send(), sent);
     assert_eq!(f.count(), 1);
-    let listed =
-        prefrontal_core_module::notice_app::call(&f.store, "notice.list", &json!({}), NOW).unwrap();
+    let listed = prefrontal_core_module::notice_app::list(&f.store, &json!({}), NOW).unwrap();
     assert_eq!(listed["notices"][0]["senderName"], "Usage Limits");
 }
 
@@ -370,8 +368,7 @@ fn module_notice_real_handler_samples() {
     capture("post-key-update", POST, update, Some(CALLER));
     capture("post-client-replay", POST, post(), Some(CALLER));
     capture("non-allowlisted", POST, post(), Some("reserved:basal"));
-    let app =
-        prefrontal_core_module::notice_app::call(&f.store, "notice.list", &json!({}), NOW).unwrap();
+    let app = prefrontal_core_module::notice_app::list(&f.store, &json!({}), NOW).unwrap();
     assert_eq!(app["notices"][0]["senderKind"], "module");
     assert_eq!(app["notices"][0]["senderName"], "Connected Devices");
     samples.push(json!({"name":"app-list","method":"notice.list","params":{},"result":app}));
@@ -385,17 +382,15 @@ fn module_notice_real_handler_samples() {
     assert_eq!(plaintext["sender"]["kind"], "module");
     assert_eq!(plaintext["sender"]["name"], "Connected Devices");
     samples.push(json!({"name":"push-plaintext","payload":plaintext}));
-    let mute = prefrontal_core_module::notice_app::call(
+    let mute = prefrontal_core_module::notice_app::mute(
         &f.store,
-        "notice.mute",
         &json!({"noticeId":1,"scope":"sender","duration":"forever"}),
         NOW,
     )
     .unwrap();
     assert_eq!(mute["senderKind"], "module");
     samples.push(json!({"name":"app-mute","method":"notice.mute","params":{"noticeId":1,"scope":"sender","duration":"forever"},"result":mute}));
-    let muted =
-        prefrontal_core_module::notice_app::call(&f.store, "notice.list", &json!({}), NOW).unwrap();
+    let muted = prefrontal_core_module::notice_app::list(&f.store, &json!({}), NOW).unwrap();
     samples
         .push(json!({"name":"app-list-muted","method":"notice.list","params":{},"result":muted}));
     let params = json!({"key":"consent-key:phone","resolution":"The new key was confirmed"});

@@ -15,10 +15,24 @@ use std::num::NonZeroUsize;
 use crate::schedule_driver_contract::RecoveryBudget;
 
 use crate::attachments::commands::{
-    dispatch_at, EXPIRED_ROW_RETENTION_MS, STAGING_TTL_MS, UNENQUEUED_COMMITTED_RETENTION_MS,
+    append_upload_at, begin_upload_at, commit_upload_at, upload_status_at,
+    EXPIRED_ROW_RETENTION_MS, STAGING_TTL_MS, UNENQUEUED_COMMITTED_RETENTION_MS,
 };
+
+type UploadAt = fn(
+    serde_json::Value,
+    &dyn crate::attachments::AttachmentsStore,
+    &std::path::Path,
+    i64,
+) -> Result<serde_json::Value, crate::attachments::AttachmentOpError>;
+
+const UPLOAD_BY_ID: [(&str, UploadAt); 3] = [
+    ("attachment.append", append_upload_at),
+    ("attachment.status", upload_status_at),
+    ("attachment.commit", commit_upload_at),
+];
 use crate::attachments::recovery::run_gc_at;
-use crate::attachments::{handles, shared_attachments, ATTACHMENT_CHUNK_BYTES};
+use crate::attachments::{shared_attachments, ATTACHMENT_CHUNK_BYTES};
 
 fn with_spool_override<T>(path: &Path, body: impl FnOnce() -> T) -> T {
     let _lock = crate::knowhow::TEST_ENV_LOCK
@@ -161,18 +175,12 @@ fn malformed_attachment_ids_are_refused_without_taking_an_upload_lock() {
     let caller = {
         let (store, spool, attachment_id) = (store.clone(), spool.clone(), attachment_id.clone());
         std::thread::spawn(move || {
-            for method in [
-                "attachment.append",
-                "attachment.status",
-                "attachment.commit",
-            ] {
-                let error = dispatch_at(
-                    method,
+            for (method, op) in UPLOAD_BY_ID {
+                let error = op(
                     json!({ "attachment_id": attachment_id, "offset": 0, "bytes_b64": "AA==" }),
                     store.as_ref(),
                     &spool,
                     100,
-                    None,
                 )
                 .unwrap_err();
                 answer_tx.send((method, error.code)).unwrap();
@@ -211,18 +219,12 @@ fn malformed_attachment_ids_are_refused_without_taking_an_upload_lock() {
 fn unknown_attachment_ids_leave_no_upload_lock_behind() {
     let (store, spool) = rig("unknown-id");
     let attachment_id = format!("att_{:x}dead", std::process::id());
-    for method in [
-        "attachment.append",
-        "attachment.status",
-        "attachment.commit",
-    ] {
-        let error = dispatch_at(
-            method,
+    for (method, op) in UPLOAD_BY_ID {
+        let error = op(
             json!({ "attachment_id": attachment_id, "offset": 0, "bytes_b64": "AA==" }),
             &store,
             &spool,
             100,
-            None,
         )
         .unwrap_err();
         assert_eq!(error.code, "attachment_unknown", "{method}");
@@ -244,18 +246,10 @@ fn begin_with_a_max_bytes_override_does_not_read_the_stored_ceiling() {
         .save_module_config("attachments", r#"{"max_bytes": 0}"#, 1)
         .unwrap();
     let params = json!({ "sha256": "a".repeat(64), "size": 10, "mime": "image/png" });
-    let stored = dispatch_at(
-        "attachment.begin",
-        params.clone(),
-        &store,
-        &spool,
-        100,
-        None,
-    )
-    .unwrap_err();
+    let stored = begin_upload_at(params.clone(), &store, &spool, 100, None).unwrap_err();
     assert_eq!(stored.code, "store_error");
 
-    let overridden = dispatch_at("attachment.begin", params, &store, &spool, 100, Some(100))
+    let overridden = begin_upload_at(params, &store, &spool, 100, Some(100))
         .expect("the override is the ceiling; the stored value is never consulted");
     assert_eq!(overridden["max_bytes"], 100);
 }
@@ -292,8 +286,7 @@ fn rig(label: &str) -> (AlfonsoCoreStore, PathBuf) {
 }
 
 fn begin_fixture(store: &AlfonsoCoreStore, spool: &Path, bytes: &[u8], now: i64) -> String {
-    dispatch_at(
-        "attachment.begin",
+    begin_upload_at(
         json!({
             "sha256": digest(bytes),
             "size": bytes.len(),
@@ -431,15 +424,8 @@ fn begin_reaches_the_store_once_so_no_window_exists_between_lookup_and_mint() {
         "mime": "application/pdf",
     });
 
-    let minted = dispatch_at(
-        "attachment.begin",
-        params.clone(),
-        &seam,
-        &spool,
-        1_000,
-        Some(2 * 1024 * 1024),
-    )
-    .unwrap();
+    let minted =
+        begin_upload_at(params.clone(), &seam, &spool, 1_000, Some(2 * 1024 * 1024)).unwrap();
     assert_eq!(
         *seam.calls.lock().unwrap(),
         vec!["begin"],
@@ -447,15 +433,7 @@ fn begin_reaches_the_store_once_so_no_window_exists_between_lookup_and_mint() {
     );
 
     seam.calls.lock().unwrap().clear();
-    let adopted = dispatch_at(
-        "attachment.begin",
-        params,
-        &seam,
-        &spool,
-        1_001,
-        Some(2 * 1024 * 1024),
-    )
-    .unwrap();
+    let adopted = begin_upload_at(params, &seam, &spool, 1_001, Some(2 * 1024 * 1024)).unwrap();
     assert_eq!(
         *seam.calls.lock().unwrap(),
         vec!["begin"],
@@ -511,13 +489,11 @@ fn gc_rechecks_eligibility_under_the_lock_so_a_won_commit_keeps_its_bytes() {
                         .any(|row| row.attachment_id == self.id && row.state == "staging"),
                     "the upload must be a legitimate staging candidate when selected"
                 );
-                let receipt = dispatch_at(
-                    "attachment.commit",
+                let receipt = commit_upload_at(
                     json!({ "attachment_id": self.id }),
                     &self.store,
                     &self.spool,
                     self.commit_at,
-                    None,
                 )
                 .unwrap();
                 assert_eq!(
@@ -660,8 +636,7 @@ fn append_chunk(
     now: i64,
 ) -> Value {
     let end = (offset + ATTACHMENT_CHUNK_BYTES as usize).min(bytes.len());
-    dispatch_at(
-        "attachment.append",
+    append_upload_at(
         json!({
             "attachment_id": attachment_id,
             "offset": offset,
@@ -670,23 +645,8 @@ fn append_chunk(
         store,
         spool,
         now,
-        None,
     )
     .unwrap()
-}
-
-#[test]
-fn attachment_wire_names_are_handled() {
-    let expected = [
-        "attachment.begin",
-        "attachment.append",
-        "attachment.status",
-        "attachment.commit",
-    ];
-    for method in expected {
-        assert!(handles(method));
-    }
-    assert!(!handles("manager.attachment.begin"));
 }
 
 #[test]
@@ -706,15 +666,7 @@ fn one_megabyte_upload_lands_out_of_order_and_commits() {
     for offset in shuffled {
         append_chunk(&store, &spool, &id, &bytes, offset, 101);
     }
-    let committed = dispatch_at(
-        "attachment.commit",
-        json!({ "attachment_id": id }),
-        &store,
-        &spool,
-        102,
-        None,
-    )
-    .unwrap();
+    let committed = commit_upload_at(json!({ "attachment_id": id }), &store, &spool, 102).unwrap();
     assert_eq!(committed["committed"], true);
     assert_eq!(committed["size"], bytes.len());
     assert_eq!(committed["sha256"], digest(&bytes));
@@ -732,15 +684,7 @@ fn drop_and_resume_status_resends_only_missing_chunks() {
     for offset in offsets.iter().take(landed_count) {
         append_chunk(&store, &spool, &id, &bytes, *offset, 101);
     }
-    let status = dispatch_at(
-        "attachment.status",
-        json!({ "attachment_id": id }),
-        &store,
-        &spool,
-        102,
-        None,
-    )
-    .unwrap();
+    let status = upload_status_at(json!({ "attachment_id": id }), &store, &spool, 102).unwrap();
     let landed = status["landed_offsets"].as_array().unwrap();
     let missing: Vec<usize> = offsets
         .iter()
@@ -770,35 +714,17 @@ fn digest_mismatch_red_case_refuses_commit() {
         }
         append_chunk(&store, &spool, &id, &chunked, offset, 101);
     }
-    let error = dispatch_at(
-        "attachment.commit",
-        json!({ "attachment_id": id }),
-        &store,
-        &spool,
-        102,
-        None,
-    )
-    .unwrap_err();
+    let error = commit_upload_at(json!({ "attachment_id": id }), &store, &spool, 102).unwrap_err();
     assert_eq!(error.code, "attachment_digest_mismatch");
 
     // The same declaration goes on with the same upload, now without the wrong bytes.
     assert_eq!(begin_fixture(&store, &spool, &bytes, 103), id);
-    let call = |method| {
-        dispatch_at(
-            method,
-            json!({ "attachment_id": id }),
-            &store,
-            &spool,
-            104,
-            None,
-        )
-        .unwrap()
-    };
-    assert_eq!(call("attachment.status")["landed_offsets"], json!([]));
+    let call = |op: UploadAt| op(json!({ "attachment_id": id }), &store, &spool, 104).unwrap();
+    assert_eq!(call(upload_status_at)["landed_offsets"], json!([]));
     for offset in (0..bytes.len()).step_by(ATTACHMENT_CHUNK_BYTES as usize) {
         append_chunk(&store, &spool, &id, &bytes, offset, 104);
     }
-    assert_eq!(call("attachment.commit")["committed"], true);
+    assert_eq!(call(commit_upload_at)["committed"], true);
 }
 
 #[test]
@@ -815,15 +741,7 @@ fn commit_with_gap_red_case_names_exact_missing_offsets() {
         ATTACHMENT_CHUNK_BYTES as usize * 2,
         101,
     );
-    let result = dispatch_at(
-        "attachment.commit",
-        json!({ "attachment_id": id }),
-        &store,
-        &spool,
-        102,
-        None,
-    )
-    .unwrap();
+    let result = commit_upload_at(json!({ "attachment_id": id }), &store, &spool, 102).unwrap();
     assert_eq!(result["committed"], false);
     assert_eq!(result["code"], "attachment_incomplete");
     assert_eq!(
@@ -840,15 +758,8 @@ fn expired_resume_red_case_is_honest_and_append_refuses() {
     let id = begin_fixture(&store, &spool, &bytes, 100);
     append_chunk(&store, &spool, &id, &bytes, 0, 101);
     let expired_now = 100 + STAGING_TTL_MS;
-    let status = dispatch_at(
-        "attachment.status",
-        json!({ "attachment_id": id }),
-        &store,
-        &spool,
-        expired_now,
-        None,
-    )
-    .unwrap();
+    let status =
+        upload_status_at(json!({ "attachment_id": id }), &store, &spool, expired_now).unwrap();
     assert_eq!(
         status,
         json!({
@@ -857,8 +768,7 @@ fn expired_resume_red_case_is_honest_and_append_refuses() {
             "state": "expired",
         })
     );
-    let error = dispatch_at(
-        "attachment.append",
+    let error = append_upload_at(
         json!({
             "attachment_id": id,
             "offset": ATTACHMENT_CHUNK_BYTES,
@@ -868,7 +778,6 @@ fn expired_resume_red_case_is_honest_and_append_refuses() {
         &store,
         &spool,
         expired_now,
-        None,
     )
     .unwrap_err();
     assert_eq!(error.code, "attachment_expired");
@@ -877,8 +786,7 @@ fn expired_resume_red_case_is_honest_and_append_refuses() {
 #[test]
 fn oversize_red_case_refuses_before_row_or_spool_exists() {
     let (store, spool) = rig("oversize-red");
-    let error = dispatch_at(
-        "attachment.begin",
+    let error = begin_upload_at(
         json!({ "sha256": "a".repeat(64), "size": 101, "mime": "image/png" }),
         &store,
         &spool,
@@ -896,15 +804,7 @@ fn committed_fixture(store: &AlfonsoCoreStore, spool: &Path, bytes: &[u8], now: 
     for offset in (0..bytes.len()).step_by(ATTACHMENT_CHUNK_BYTES as usize) {
         append_chunk(store, spool, &id, bytes, offset, now + 1);
     }
-    dispatch_at(
-        "attachment.commit",
-        json!({ "attachment_id": id }),
-        store,
-        spool,
-        now + 2,
-        None,
-    )
-    .unwrap();
+    commit_upload_at(json!({ "attachment_id": id }), store, spool, now + 2).unwrap();
     id
 }
 
@@ -1265,8 +1165,9 @@ mod framing_fit {
 
 #[cfg(test)]
 mod resume {
-    use crate::attachments::commands::dispatch_at;
-    use crate::attachments::commands::STAGING_TTL_MS;
+    use crate::attachments::commands::{
+        append_upload_at, begin_upload_at, commit_upload_at, upload_status_at, STAGING_TTL_MS,
+    };
     use crate::attachments::ATTACHMENT_CHUNK_BYTES;
     use base64::Engine;
     use prefrontal_core_store::AlfonsoCoreStore;
@@ -1307,8 +1208,7 @@ mod resume {
         let (store, spool) = rig2("same");
         let bytes = vec![7u8; 100_000];
         let sha = sha_of(&bytes);
-        let first = dispatch_at(
-            "attachment.begin",
+        let first = begin_upload_at(
             json!({"sha256": sha, "size": 100_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1319,18 +1219,15 @@ mod resume {
         let id = first["attachment_id"].as_str().unwrap().to_string();
         // land one chunk, then "retry" begin
         let chunk = &bytes[..ATTACHMENT_CHUNK_BYTES as usize];
-        dispatch_at(
-            "attachment.append",
+        append_upload_at(
             json!({"attachment_id": id, "offset": 0,
                    "bytes_b64": base64::engine::general_purpose::STANDARD.encode(chunk)}),
             &store,
             &spool,
             101,
-            None,
         )
         .unwrap();
-        let second = dispatch_at(
-            "attachment.begin",
+        let second = begin_upload_at(
             json!({"sha256": sha, "size": 100_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1341,15 +1238,7 @@ mod resume {
         assert_eq!(second["attachment_id"].as_str().unwrap(), id);
         assert_eq!(second["resumed"], true);
         // the resumed id reports the landed chunk, which is what makes client resume fire
-        let status = dispatch_at(
-            "attachment.status",
-            json!({"attachment_id": id}),
-            &store,
-            &spool,
-            103,
-            None,
-        )
-        .unwrap();
+        let status = upload_status_at(json!({"attachment_id": id}), &store, &spool, 103).unwrap();
         assert_eq!(status["landed_offsets"], json!([0]));
     }
 
@@ -1358,8 +1247,7 @@ mod resume {
         let (store, spool) = rig2("size");
         let bytes = vec![9u8; 60_000];
         let sha = sha_of(&bytes);
-        dispatch_at(
-            "attachment.begin",
+        begin_upload_at(
             json!({"sha256": sha, "size": 60_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1367,8 +1255,7 @@ mod resume {
             None,
         )
         .unwrap();
-        let err = dispatch_at(
-            "attachment.begin",
+        let err = begin_upload_at(
             json!({"sha256": sha, "size": 61_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1384,8 +1271,7 @@ mod resume {
         let (store, spool) = rig2("sealed");
         let bytes = vec![3u8; 10_000];
         let sha = sha_of(&bytes);
-        let first = dispatch_at(
-            "attachment.begin",
+        let first = begin_upload_at(
             json!({"sha256": sha, "size": 10_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1394,28 +1280,17 @@ mod resume {
         )
         .unwrap();
         let id = first["attachment_id"].as_str().unwrap().to_string();
-        dispatch_at(
-            "attachment.append",
+        append_upload_at(
             json!({"attachment_id": id, "offset": 0,
                    "bytes_b64": base64::engine::general_purpose::STANDARD.encode(&bytes)}),
             &store,
             &spool,
             101,
-            None,
         )
         .unwrap();
-        dispatch_at(
-            "attachment.commit",
-            json!({"attachment_id": id}),
-            &store,
-            &spool,
-            102,
-            None,
-        )
-        .unwrap();
+        commit_upload_at(json!({"attachment_id": id}), &store, &spool, 102).unwrap();
         // committed: a new begin mints a NEW id (sealed bytes get their own GC schedule)
-        let renewed = dispatch_at(
-            "attachment.begin",
+        let renewed = begin_upload_at(
             json!({"sha256": sha, "size": 10_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1427,8 +1302,7 @@ mod resume {
         assert!(renewed.get("resumed").is_none());
         // expired: past the TTL the second row does not resume either
         let expired_now = 103 + STAGING_TTL_MS + 1;
-        let fresh = dispatch_at(
-            "attachment.begin",
+        let fresh = begin_upload_at(
             json!({"sha256": sha, "size": 10_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1444,8 +1318,7 @@ mod resume {
         let (store, spool) = rig2("deadline");
         let bytes = vec![5u8; 10_000];
         let sha = sha_of(&bytes);
-        let first = dispatch_at(
-            "attachment.begin",
+        let first = begin_upload_at(
             json!({"sha256": sha, "size": 10_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1453,8 +1326,7 @@ mod resume {
             None,
         )
         .unwrap();
-        let later = dispatch_at(
-            "attachment.begin",
+        let later = begin_upload_at(
             json!({"sha256": sha, "size": 10_000, "mime": "image/png"}),
             &store,
             &spool,
@@ -1502,15 +1374,8 @@ fn a_begin_interrupted_before_its_spool_exists_is_finished_by_the_retry() {
     assert!(crate::attachments::commands::spool_file(&spool, &retried).exists());
     let appended = append_chunk(&store, &spool, &retried, bytes, 0, now + 2);
     assert_eq!(appended["landed_count"], json!(1), "{appended}");
-    let committed = dispatch_at(
-        "attachment.commit",
-        json!({ "attachment_id": retried }),
-        &store,
-        &spool,
-        now + 3,
-        None,
-    )
-    .unwrap();
+    let committed =
+        commit_upload_at(json!({ "attachment_id": retried }), &store, &spool, now + 3).unwrap();
     assert_eq!(committed["committed"], json!(true), "{committed}");
 
     // Control: an upload with an acknowledged chunk is not re-created by a retry.
@@ -1584,14 +1449,7 @@ fn a_minter_resuming_after_an_adopter_finished_the_birth_keeps_the_upload() {
     // B's upload is intact: row present, spool present, append and commit work.
     let appended = append_chunk(&store, &spool, &resumed, bytes, 0, now + 2);
     assert_eq!(appended["landed_count"], json!(1), "{appended}");
-    let committed = dispatch_at(
-        "attachment.commit",
-        json!({ "attachment_id": resumed }),
-        &store,
-        &spool,
-        now + 3,
-        None,
-    )
-    .unwrap();
+    let committed =
+        commit_upload_at(json!({ "attachment_id": resumed }), &store, &spool, now + 3).unwrap();
     assert_eq!(committed["committed"], json!(true), "{committed}");
 }

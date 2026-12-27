@@ -686,14 +686,15 @@ fn invalid_form_message(errors: &Value) -> String {
 async fn ask_op(
     state: &Arc<CoreState>,
     route: &RouteContext,
-    method: &str,
+    op: crate::operations::Op,
     mut params: Value,
 ) -> Result<Value, ErrorBody> {
+    let method = op.row().name;
     stamp_ask_mutation_caller_identity(method, &mut params, Some(route));
     if matches!(method, "ask.supervisor_answer" | "ask.supervisor_escalate") {
         crate::stamp_supervisor_ask_actor(&mut params, Some(route), state).await;
     }
-    let result = codemode_head_runtime::op(state, route, method, params.clone()).await?;
+    let result = codemode_head_runtime::op(state, route, op, params.clone()).await?;
     if result.get("ok") == Some(&json!(false)) {
         let code = result["code"].as_str().unwrap_or("ask_refused").to_owned();
         // The model sees the message, not the structured detail attached to it.
@@ -719,7 +720,8 @@ async fn render_ask(
     input["now_ms"] = json!(now);
     let refresh_text =
         prefrontal_core_module::ask_attachment_refresh::render(&input["attachmentRefresh"]);
-    let mut rendered = codemode_head_runtime::op(state, route, "ask.render", input).await?;
+    let mut rendered =
+        codemode_head_runtime::op(state, route, crate::operations::Op::AskRender, input).await?;
     let structured = rendered["structured_content"].take();
     let mut text = codemode_head_runtime::text(rendered)?;
     text.push_str(&refresh_text);
@@ -1044,7 +1046,7 @@ async fn ask_inner(
             if !artifact_ids.is_empty() {
                 params["artifact_ids"] = json!(artifact_ids);
             }
-            let recorded = ask_op(state, route, "ask.record", params).await?;
+            let recorded = ask_op(state, route, crate::operations::Op::AskRecord, params).await?;
             if recorded["mode"] != "park" {
                 return Err(ErrorBody::new(
                     "ask_not_parked",
@@ -1088,7 +1090,7 @@ async fn ask_inner(
             let request = ask_op(
                 state,
                 route,
-                "ask.get",
+                crate::operations::Op::AskGet,
                 json!({"requestID": id, "callerSession": session, "callerHarness": route.harness}),
             )
             .await?;
@@ -1128,7 +1130,13 @@ async fn ask_inner(
             if !artifact_ids.is_empty() {
                 params["artifact_ids"] = json!(artifact_ids);
             }
-            let appended = ask_op(state, route, "ask.append_context", params).await?;
+            let appended = ask_op(
+                state,
+                route,
+                crate::operations::Op::AskAppendContext,
+                params,
+            )
+            .await?;
             let thread_length = appended["thread"].as_array().map_or(0, Vec::len);
             let mut result =
                 json!({"requestID": appended["requestID"], "threadLength": thread_length});
@@ -1152,7 +1160,13 @@ async fn ask_inner(
             }
             // Direct calls render store refusals as text. Programs reject instead,
             // without revealing whether another session filed a non-user ask.
-            let (status, routed) = match ask_op(state, route, "ask.resolve_user_ask", params).await
+            let (status, routed) = match ask_op(
+                state,
+                route,
+                crate::operations::Op::AskResolveUserAsk,
+                params,
+            )
+            .await
             {
                 Ok(result) => (
                     json!("resolved"),
@@ -1190,7 +1204,7 @@ async fn ask_inner(
                 ask_op(
                     state,
                     route,
-                    "ask.get",
+                    crate::operations::Op::AskGet,
                     json!({"requestID": id, "callerSession": session, "callerHarness": route.harness}),
                 )
                 .await
@@ -1205,7 +1219,13 @@ async fn ask_inner(
                         .await?
                 );
             }
-            let updated = ask_op(state, route, "ask.update_user_ask", params).await?;
+            let updated = ask_op(
+                state,
+                route,
+                crate::operations::Op::AskUpdateUserAsk,
+                params,
+            )
+            .await?;
             note_ask_filed(state, route, now).await;
             let mut input =
                 json!({"operation": "update", "request_id": id, "status": updated["status"]});
@@ -1241,10 +1261,10 @@ async fn ask_inner(
                         params[field] = value.clone();
                     }
                 }
-                "ask.supervisor_answer"
+                crate::operations::Op::AskSupervisorAnswer
             } else {
                 params["note"] = args["note"].clone();
-                "ask.supervisor_escalate"
+                crate::operations::Op::AskSupervisorEscalate
             };
             let result = ask_op(state, route, method, params).await?;
             let done = if result["request"]["remotePending"] == true {
@@ -1751,17 +1771,17 @@ async fn create_artifact(
     let route = route.clone();
     run_attachment_io(move || {
         let method = prefrontal_core_module::artifacts_v2::OP_CREATE;
-        let result = dispatch::dispatch_with_attestation(
-            method,
+        use crate::management_request::store::{call, StoreContext};
+        let binding = route.binding_snapshot();
+        let result = call(
+            crate::operations::Op::ArtifactCreate,
             params,
             &state.store,
-            route.caller_project_from_stamp_or_unstamped_route().folder,
-            Some(&route.session),
-            route.binding_snapshot(),
-            None,
-            false,
-            &[],
-            None,
+            StoreContext {
+                principal: Some(&route.session),
+                route_binding: binding.as_ref(),
+                ..StoreContext::default()
+            },
         )
         .map_err(|error| ErrorBody::new(error.code, error.message))?;
         emit_artifact_lifecycle_from_result(&state, Some(&route.session), method, &result, false);
@@ -1774,21 +1794,21 @@ async fn create_artifact(
 pub(super) fn room_op(
     state: &CoreState,
     route: &RouteContext,
-    method: &str,
+    op: crate::operations::Op,
     params: Value,
 ) -> Result<Value, ErrorBody> {
-    room_op_with_attestation(state, route, method, params, &[])
+    room_op_with_attestation(state, route, op, params, &[])
 }
 
 pub(super) fn room_op_with_attestation(
     state: &CoreState,
     route: &RouteContext,
-    method: &str,
+    op: crate::operations::Op,
     params: Value,
     verified: &[prefrontal_core::attestation::VerifiedWords],
 ) -> Result<Value, ErrorBody> {
     let reply = crate::dispatch::dispatch_room_with_attestation(
-        method,
+        op,
         params,
         &state.store,
         route.caller_project_from_stamp_or_unstamped_route().folder,
@@ -1957,7 +1977,7 @@ fn room_wait_step(
         if let Some(continuation) = continuation.as_ref() {
             step["continuation"] = continuation.clone();
         }
-        let reply = room_op(state, route, "rooms.wait_step", step)?;
+        let reply = room_op(state, route, crate::operations::Op::RoomsWaitStep, step)?;
         if let Some(next) = reply.get("continuation").filter(|value| value.is_object()) {
             *continuation = Some(next.clone());
         }
@@ -1981,14 +2001,14 @@ fn room_wait_step(
                     {
                         params["watermarkSeq"] = watermark.clone();
                     }
-                    room_op(state, route, operation, params)?;
+                    room_op(state, route, crate::operations::Op::RoomsAck, params)?;
                 }
                 "rooms.rsvp" => {
                     params["rsvp"] = effect["params"]["rsvp"].clone();
                     params["sendId"] = effect["params"]["sendId"].clone();
-                    room_op(state, route, operation, params)?;
+                    room_op(state, route, crate::operations::Op::RoomsRsvp, params)?;
                 }
-                _ => match room_op(state, route, "rooms.enter", params) {
+                _ => match room_op(state, route, crate::operations::Op::RoomsEnter, params) {
                     Ok(_) => {}
                     // Entering a room the member already left or that ended is
                     // not a failure of the wait.

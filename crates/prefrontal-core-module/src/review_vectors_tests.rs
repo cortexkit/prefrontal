@@ -112,8 +112,7 @@ impl Vectors {
     #[cfg(test)]
     fn attachment(&self, ask: &str, mime: &str, bytes: &[u8], user: bool) -> (String, String) {
         use prefrontal_core_module::artifacts_v2::{self, ArtifactCaller};
-        let artifact = artifacts_v2::dispatch(
-            artifacts_v2::OP_CREATE,
+        let artifact = artifacts_v2::create_artifact(
             json!({"kind": "file", "title": "Design notes.md", "mime": mime}),
             &self.state.store,
             &ArtifactCaller {
@@ -177,14 +176,19 @@ impl Vectors {
     fn append(&self, id: &str, offset: i64, bytes: &[u8]) {
         use base64::Engine;
         use prefrontal_core_module::artifacts_v2::{self, ArtifactCaller};
-        artifacts_v2::dispatch(artifacts_v2::OP_APPEND, json!({"artifact_id": id,
+        artifacts_v2::append_artifact(json!({"artifact_id": id,
             "offset": offset, "bytes_b64": base64::engine::general_purpose::STANDARD.encode(bytes)}),
             &self.state.store, &ArtifactCaller { agent_id: self.head(), project_id: None }).unwrap();
     }
 
     async fn op(&self, method: &str, params: Value) -> Value {
-        let outcome =
-            crate::dispatch_review_op(&self.state, method, params.clone(), Some(&self.phone)).await;
+        let outcome = crate::dispatch_review_op(
+            &self.state,
+            crate::operations::Op::from_name(method).unwrap(),
+            params.clone(),
+            Some(&self.phone),
+        )
+        .await;
         let mut sample = json!({"request": {"method": method, "params": params}});
         sample
             .as_object_mut()
@@ -557,8 +561,7 @@ async fn review_list_document_vectors_match_operator_replies() {
     let document = prefrontal_test_support::test_absolute_path!("/documents/plan.md");
     v.name_path(Path::new(document), "/documents/plan.md");
     for (id, offset) in [("rv_documents_file", 0), ("rv_documents_newer", 1)] {
-        reviews::dispatch_with_id(
-            "review.create",
+        reviews::serve_create_with_id(
             &json!({"agent": "documents-agent", "sendId": id,
             "subject": {"kind": "file", "path": document, "sha256": SHA_1},
             "notes": [{"clientNoteId": "one", "kind": "comment", "text": "Clarify the plan."}]}),
@@ -612,8 +615,7 @@ async fn review_list_document_vectors_match_operator_replies() {
     let (base, head) = fixture_repository(&repository);
     v.name_path(&repository, "<repository>/repository");
     v.name_path(&repository.join("a.rs"), "<repository>/repository/a.rs");
-    reviews::dispatch_with_id(
-        "review.create",
+    reviews::serve_create_with_id(
         &json!({"agent": "documents-agent", "sendId": "diff",
         "subject": {"kind": "diff", "repository": repository, "base": base, "head": head,
              "files": [{"path": repository.join("a.rs"), "confidence": "high", "reason": "Small change."}]},
@@ -680,15 +682,27 @@ async fn review_operations_are_served_only_on_the_operator_route() {
     let state = handler.state().unwrap();
     for method in prefrontal_core_module::reviews::OPERATIONS {
         let outcome = outcome_value(
-            crate::dispatch_review_op(&state, method, json!({"review": "rv_x"}), Some(&route))
-                .await,
+            crate::dispatch_review_op(
+                &state,
+                crate::operations::Op::from_name(method).unwrap(),
+                json!({"review": "rv_x"}),
+                Some(&route),
+            )
+            .await,
         );
         assert_eq!(
             outcome["error"]["code"], "operator_route_required",
             "{method}"
         );
-        let outcome =
-            outcome_value(crate::dispatch_review_op(&state, method, json!({}), None).await);
+        let outcome = outcome_value(
+            crate::dispatch_review_op(
+                &state,
+                crate::operations::Op::from_name(method).unwrap(),
+                json!({}),
+                None,
+            )
+            .await,
+        );
         assert_eq!(
             outcome["error"]["code"], "operator_route_required",
             "{method}"
@@ -970,8 +984,7 @@ async fn artifact_reviews_use_file_anchors_threads_state_watch_and_source_agent(
         .await;
     assert!(agent_round["error"].is_null(), "{agent_round}");
     use prefrontal_core_module::artifacts_v2::{self, ArtifactCaller};
-    artifacts_v2::dispatch(
-        artifacts_v2::OP_SEAL,
+    artifacts_v2::seal_artifact(
         json!({"artifact_id": artifact}),
         &v.state.store,
         &ArtifactCaller {
@@ -1685,7 +1698,7 @@ async fn review_vectors_match_real_replies() {
     let operator_only = outcome_value(
         crate::dispatch_review_op(
             &state,
-            "review.get",
+            crate::operations::Op::ReviewGet,
             json!({"review": review}),
             Some(&v.head_route),
         )

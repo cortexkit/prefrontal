@@ -90,7 +90,7 @@ fn room_tool_create_acts_as_a_caller_whose_session_is_spelled_session_id_upper()
         "logicalCallId": "spelling",
         "input": {"action": "create", "title": "spelling", "invitees": []},
     });
-    let outcome = dispatch("tool", params, &store, None, None);
+    let outcome = dispatch(Op::RoomsTool, params, &store, None, None);
     let text = outcome
         .as_ref()
         .map(|out| out.value["rendered_text"].clone());
@@ -123,7 +123,7 @@ fn nonces_minted_in_the_same_clock_tick_differ() {
 fn rooms_ops_require_explicit_identity() {
     let store = fresh_store("validation");
     let err = dispatch(
-        "list",
+        Op::RoomsList,
         json!({ "sessionId": "chair", "callerDirectory": "/tmp" }),
         &store,
         None,
@@ -150,14 +150,14 @@ fn observer_read_is_registered_and_has_no_delivery_side_effects() {
     let mut post = caller_params();
     post["roomId"] = json!("rm_dispatch_observer");
     post["text"] = json!("wire transcript");
-    dispatch("post", post, &store, None, None).unwrap();
+    dispatch(Op::RoomsPost, post, &store, None, None).unwrap();
     let announced_before = store
         .bus_room_announcements("rm_dispatch_observer")
         .unwrap()
         .len();
 
     let out = dispatch(
-        "read_for_user",
+        Op::RoomsReadForUser,
         json!({
             "harness": "opencode",
             "session": "chair",
@@ -211,7 +211,7 @@ fn flow_room_post_is_attributed_in_phone_read_and_wait_transcript() {
     )
     .unwrap();
     let read = dispatch(
-        "read_for_user",
+        Op::RoomsReadForUser,
         json!({"roomId":"rm_flow_phone","sinceSeq":0,"harness":"opencode","sessionId":"dormant-cloud","callerDirectory":prefrontal_test_support::scratch_root().to_string_lossy()}),
         &store,
         None,
@@ -249,11 +249,11 @@ fn phone_meeting_operations_keep_their_serialized_shape() {
     store
         .create_room(&RoomIdentity::new("opencode", "chair"), &input)
         .unwrap();
-    let read = dispatch("read_for_user", json!({
+    let read = dispatch(Op::RoomsReadForUser, json!({
         "harness": "opencode", "sessionId": "chair", "callerDirectory": "/tmp", "roomId": "rm_phone_fixture", "sinceSeq": 0
     }), &store, None, None).unwrap();
     let list = dispatch(
-        "list_for_user",
+        Op::RoomsListForUser,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": "/tmp"
         }),
@@ -318,7 +318,7 @@ fn wait_step_ack_beyond_served_converges_to_the_served_cursor() {
     let directory = active_meeting(&store, "rm_ack_clamp");
     for n in 0..6 {
         dispatch(
-            "post",
+            Op::RoomsPost,
             json!({
                 "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
                 "roomId": "rm_ack_clamp", "text": format!("post {n}")
@@ -331,7 +331,7 @@ fn wait_step_ack_beyond_served_converges_to_the_served_cursor() {
     }
     // Served through a small page only; the head is well past it.
     dispatch(
-        "read",
+        Op::RoomsRead,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_ack_clamp", "sinceSeq": 0, "limit": 2
@@ -364,7 +364,7 @@ fn wait_step_ack_beyond_served_converges_to_the_served_cursor() {
         }
         params
     };
-    let first = dispatch("wait_step", params(None), &store, None, None).unwrap();
+    let first = dispatch(Op::RoomsWaitStep, params(None), &store, None, None).unwrap();
     let effects = first.value["emitted_effects"].as_array().unwrap();
     let ack = effects
         .iter()
@@ -376,11 +376,7 @@ fn wait_step_ack_beyond_served_converges_to_the_served_cursor() {
         "the step asks for the served cursor, not the unserved request"
     );
     for effect in effects {
-        let operation = effect["operation"]
-            .as_str()
-            .unwrap()
-            .strip_prefix("rooms.")
-            .unwrap();
+        let operation = Op::from_name(effect["operation"].as_str().unwrap()).unwrap();
         let mut effect_params = effect["params"].clone();
         effect_params["harness"] = json!("opencode");
         effect_params["sessionId"] = json!("chair");
@@ -388,7 +384,7 @@ fn wait_step_ack_beyond_served_converges_to_the_served_cursor() {
         dispatch(operation, effect_params, &store, None, None).unwrap();
     }
     let second = dispatch(
-        "wait_step",
+        Op::RoomsWaitStep,
         params(Some(first.value["continuation"].clone())),
         &store,
         None,
@@ -443,16 +439,12 @@ fn immediate_room_wait_as(
         if let Some(continuation) = &continuation {
             params["continuation"] = continuation.clone();
         }
-        let step = dispatch("wait_step", params, store, None, None).unwrap();
+        let step = dispatch(Op::RoomsWaitStep, params, store, None, None).unwrap();
         if let Some(text) = step.value["rendered_text"].as_str() {
             return text.to_string();
         }
         for effect in step.value["emitted_effects"].as_array().unwrap() {
-            let operation = effect["operation"]
-                .as_str()
-                .unwrap()
-                .strip_prefix("rooms.")
-                .unwrap();
+            let operation = Op::from_name(effect["operation"].as_str().unwrap()).unwrap();
             let mut effect_params = effect["params"].clone();
             effect_params["harness"] = json!("opencode");
             effect_params["sessionId"] = json!(session);
@@ -480,7 +472,9 @@ fn composite_tool(
     if meetings {
         params["meetings"] = json!(true);
     }
-    dispatch("tool", params, store, None, None).unwrap().value["rendered_text"]
+    dispatch(Op::RoomsTool, params, store, None, None)
+        .unwrap()
+        .value["rendered_text"]
         .as_str()
         .unwrap()
         .to_string()
@@ -494,7 +488,7 @@ fn meeting_read(store: &SharedStore, room: &str) -> String {
     params["immediate"] = json!(true);
     params["budgetMs"] = json!(0);
     for _ in 0..8 {
-        let step = dispatch("wait_step", params.clone(), store, None, None).unwrap();
+        let step = dispatch(Op::RoomsWaitStep, params.clone(), store, None, None).unwrap();
         if let Some(text) = step.value["rendered_text"].as_str() {
             return text.to_string();
         }
@@ -504,11 +498,7 @@ fn meeting_read(store: &SharedStore, room: &str) -> String {
                 wire[key] = value.clone();
             }
             dispatch(
-                effect["operation"]
-                    .as_str()
-                    .unwrap()
-                    .strip_prefix("rooms.")
-                    .unwrap(),
+                Op::from_name(effect["operation"].as_str().unwrap()).unwrap(),
                 wire,
                 store,
                 None,
@@ -803,7 +793,7 @@ fn meetings_off_pre_cutover_open_and_adjourned_fixtures() {
     let mut wait = caller_params();
     wait["tool"] = json!("meeting");
     wait["roomId"] = json!("rm_open_fixture");
-    assert!(dispatch("wait_step", wait, &store, None, None)
+    assert!(dispatch(Op::RoomsWaitStep, wait, &store, None, None)
         .unwrap()
         .value["rendered_text"]
         .as_str()
@@ -831,11 +821,11 @@ fn meetings_off_pre_cutover_open_and_adjourned_fixtures() {
     open["pollId"] = json!("pl_fixture");
     open["question"] = json!("Ready?");
     open["options"] = json!(["yes", "no"]);
-    dispatch("poll_open", open, &store, None, None).unwrap();
+    dispatch(Op::RoomsPollOpen, open, &store, None, None).unwrap();
     let mut adjourn = caller_params();
     adjourn["roomId"] = json!("rm_adjourned_fixture");
     adjourn["minutes"] = json!({"summary": "Historical minutes", "decisions": [], "actionItems": [], "openQuestions": []});
-    dispatch("adjourn", adjourn, &store, None, None).unwrap();
+    dispatch(Op::RoomsAdjourn, adjourn, &store, None, None).unwrap();
     let read = immediate_room_wait(&store, &directory, "rm_adjourned_fixture", None, None);
     assert!(
         read.contains("minutes:")
@@ -990,7 +980,7 @@ fn agent_room_create_is_invite_only() {
     let mut join = caller_params();
     join["sessionId"] = json!("uninvited");
     join["roomId"] = json!("rm_private");
-    let refused = dispatch("join", join, &store, None, None).unwrap_err();
+    let refused = dispatch(Op::RoomsJoin, join, &store, None, None).unwrap_err();
     assert_eq!(refused.code, "join_policy_denied");
 }
 
@@ -1006,7 +996,14 @@ fn rooms_wire_refuses_external_invitees_by_parameter_name() {
     invite["roomId"] = create["roomId"].clone();
     invite["invitee"] = external;
     for (operation, params) in [("create", create), ("invite", invite)] {
-        let error = dispatch(operation, params, &store, None, None).unwrap_err();
+        let error = dispatch(
+            Op::from_name(&format!("rooms.{operation}")).unwrap(),
+            params,
+            &store,
+            None,
+            None,
+        )
+        .unwrap_err();
         assert_eq!(error.code, "invalid_request");
         assert!(error.message.contains("invitees do not take external"));
     }
@@ -1221,8 +1218,8 @@ fn invite_fanout_replays_two_items_and_resumes_three_item_partial_failure() {
     join["tool"] = json!("room");
     join["logicalCallId"] = json!("join-once");
     join["input"] = json!({"action": "join", "room_id": "rm_joinable"});
-    dispatch("tool", join.clone(), &store, None, None).unwrap();
-    dispatch("tool", join, &store, None, None).unwrap();
+    dispatch(Op::RoomsTool, join.clone(), &store, None, None).unwrap();
+    dispatch(Op::RoomsTool, join, &store, None, None).unwrap();
     let read = store
         .read_for_user(
             "rm_joinable",
@@ -1260,7 +1257,7 @@ fn an_acknowledged_window_is_not_served_again() {
     let directory = active_meeting(&store, "rm_ack_read");
     for n in 0..6 {
         dispatch(
-            "post",
+            Op::RoomsPost,
             json!({
                 "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
                 "roomId": "rm_ack_read", "text": format!("backlog post {n}")
@@ -1287,7 +1284,7 @@ fn an_acknowledged_window_is_not_served_again() {
     // A new post after the ack is served, with the acknowledged posts
     // before it marked as already-read context (at most three).
     dispatch(
-        "post",
+        Op::RoomsPost,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_ack_read", "text": "fresh post"
@@ -1343,7 +1340,7 @@ fn room_wait_ack_retires_unclaimed_fold_and_a_later_post_delivers() {
         let target = InboxTarget::Head(agent.into());
         let post = |text: &str| {
             dispatch(
-                "post",
+                Op::RoomsPost,
                 json!({"harness":"opencode", "sessionId":"chair",
                     "callerDirectory":directory, "roomId":room, "text":format!("@all {text}"), "urgent":true}),
                 &store,
@@ -1542,7 +1539,7 @@ fn addressed_posts_follow_the_wake_path_addressing_rules() {
     );
     for session in [reader_session, "poster"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({"harness": "opencode", "sessionId": session, "callerDirectory": directory, "roomId": room}),
             &store,
             None,
@@ -1645,7 +1642,7 @@ fn room_wait_bounds_a_200_post_backlog_and_pages_hidden_posts_in_full() {
         .to_string();
     let room = "rm_broadcast_backlog";
     let created = dispatch(
-        "create",
+        Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": room, "mode": "channel", "title": "broadcast backlog",
@@ -1660,7 +1657,7 @@ fn room_wait_bounds_a_200_post_backlog_and_pages_hidden_posts_in_full() {
     crate::room_hub_test_support::make_local_fixture(&store, &db_path, room);
     for session in ["chair", "poster"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({"harness": "opencode", "sessionId": session, "callerDirectory": directory, "roomId": room}),
             &store,
             None,
@@ -1931,7 +1928,7 @@ fn since_seq_pages_an_older_range() {
     let before = store.get_room("rm_page").unwrap().unwrap().head_seq;
     for n in 0..30 {
         dispatch(
-            "post",
+            Op::RoomsPost,
             json!({
                 "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
                 "roomId": "rm_page", "text": format!("paged post {n}")
@@ -2047,7 +2044,7 @@ fn room_wait_since_seq_empty_page_reports_head_not_persisted_member_cursors() {
         .read_room_wait_page(room, &RoomIdentity::new("opencode", "chair"), served, 1)
         .unwrap();
     dispatch(
-        "ack",
+        Op::RoomsAck,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": room, "ackSeq": ack, "watermarkSeq": ack,
@@ -2125,7 +2122,7 @@ fn room_wait_reads_a_left_channel_without_re_entering() {
         .to_string();
     let room = "rm_left_channel";
     let created = dispatch(
-        "create",
+        Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": room, "mode": "channel", "title": "left channel",
@@ -2140,7 +2137,7 @@ fn room_wait_reads_a_left_channel_without_re_entering() {
     crate::room_hub_test_support::make_local_fixture(&store, &db_path, room);
     for session in ["chair", "member"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({"harness": "opencode", "sessionId": session, "callerDirectory": directory, "roomId": room}),
             &store,
             None,
@@ -2149,7 +2146,7 @@ fn room_wait_reads_a_left_channel_without_re_entering() {
         .unwrap();
     }
     dispatch(
-        "leave",
+        Op::RoomsLeave,
         json!({"harness": "opencode", "sessionId": "member", "callerDirectory": directory, "roomId": room}),
         &store,
         None,
@@ -2205,7 +2202,7 @@ fn room_wait_reads_a_left_channel_without_re_entering() {
     );
 
     dispatch(
-        "join",
+        Op::RoomsJoin,
         json!({"harness": "opencode", "sessionId": "member", "callerDirectory": directory, "roomId": room}),
         &store,
         None,
@@ -2231,7 +2228,7 @@ fn room_wait_still_auto_enters_an_invited_member_who_never_entered() {
         .to_string();
     let room = "rm_invited_enter";
     let created = dispatch(
-        "create",
+        Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": room, "mode": "channel", "title": "invited enter",
@@ -2268,7 +2265,7 @@ fn room_wait_reads_a_left_meeting_without_re_entering_and_join_brings_the_member
         .to_string();
     // Three members over a quorum of two, so one of them may leave.
     let created = dispatch(
-        "create",
+        Op::RoomsCreate,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": room, "title": "left meeting", "minQuorum": 2,
@@ -2286,7 +2283,7 @@ fn room_wait_reads_a_left_meeting_without_re_entering_and_join_brings_the_member
     crate::room_hub_test_support::make_local_fixture(&store, &db_path, room);
     for session in ["member", "member-2"] {
         dispatch(
-            "rsvp",
+            Op::RoomsRsvp,
             json!({"harness": "opencode", "sessionId": session, "callerDirectory": directory, "roomId": room, "rsvp": "accepted"}),
             &store,
             None,
@@ -2296,7 +2293,7 @@ fn room_wait_reads_a_left_meeting_without_re_entering_and_join_brings_the_member
     }
     for session in ["chair", "member", "member-2"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({"harness": "opencode", "sessionId": session, "callerDirectory": directory, "roomId": room}),
             &store,
             None,
@@ -2305,7 +2302,7 @@ fn room_wait_reads_a_left_meeting_without_re_entering_and_join_brings_the_member
         .unwrap();
     }
     dispatch(
-        "leave",
+        Op::RoomsLeave,
         json!({"harness": "opencode", "sessionId": "member", "callerDirectory": directory, "roomId": room}),
         &store,
         None,
@@ -2317,7 +2314,7 @@ fn room_wait_reads_a_left_meeting_without_re_entering_and_join_brings_the_member
     assert_eq!(presence_history(&store, room, "member"), vec![true, false]);
 
     dispatch(
-        "join",
+        Op::RoomsJoin,
         json!({"harness": "opencode", "sessionId": "member", "callerDirectory": directory, "roomId": room}),
         &store,
         None,
@@ -2352,7 +2349,7 @@ fn wait_step_marks_mid_wait_starting_auto_enter_for_suppression() {
     );
     for member in ["member", "member-2"] {
         dispatch(
-            "rsvp",
+            Op::RoomsRsvp,
             json!({"harness": "opencode", "sessionId": member, "callerDirectory": directory, "roomId": "rm_wait_starting", "rsvp": "accepted"}),
             &store,
             None,
@@ -2360,7 +2357,7 @@ fn wait_step_marks_mid_wait_starting_auto_enter_for_suppression() {
         ).unwrap();
     }
     let history = dispatch(
-        "read",
+        Op::RoomsRead,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_wait_starting", "sinceSeq": 0, "limit": 500
@@ -2378,7 +2375,7 @@ fn wait_step_marks_mid_wait_starting_auto_enter_for_suppression() {
         .and_then(|event| event["seq"].as_i64())
         .unwrap();
     let first = dispatch(
-        "wait_step",
+        Op::RoomsWaitStep,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_wait_starting", "nowMs": 10_000, "budgetMs": 5,
@@ -2398,9 +2395,9 @@ fn wait_step_marks_mid_wait_starting_auto_enter_for_suppression() {
     enter["harness"] = json!("opencode");
     enter["sessionId"] = json!("chair");
     enter["callerDirectory"] = json!(directory);
-    dispatch("enter", enter, &store, None, None).unwrap();
+    dispatch(Op::RoomsEnter, enter, &store, None, None).unwrap();
     let second = dispatch(
-        "wait_step",
+        Op::RoomsWaitStep,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_wait_starting", "nowMs": 10_005, "budgetMs": 5,
@@ -2481,11 +2478,11 @@ fn rotated_member_post_commits_and_returns_the_resolved_caller_member() {
     // post. Creation alone does not seat presence in a channel.
     let mut enter = caller(rotated_session);
     enter["roomId"] = json!("rm_rotated_post_caller");
-    dispatch("enter", enter, &store, None, Some("route-b".into())).unwrap();
+    dispatch(Op::RoomsEnter, enter, &store, None, Some("route-b".into())).unwrap();
     let mut post = caller(rotated_session);
     post["roomId"] = json!("rm_rotated_post_caller");
     post["text"] = json!("committed after rotation");
-    let out = dispatch("post", post, &store, None, Some("route-b".into())).unwrap();
+    let out = dispatch(Op::RoomsPost, post, &store, None, Some("route-b".into())).unwrap();
 
     assert_eq!(out.value["snapshot"]["callerMember"]["agentId"], agent_id);
     assert_eq!(
@@ -2518,7 +2515,7 @@ fn post_ignores_a_caller_supplied_timestamp() {
     post["roomId"] = json!("rm_post_server_clock");
     post["text"] = json!("clock-owned");
     post["now"] = json!(1);
-    dispatch("post", post, &store, None, None).unwrap();
+    dispatch(Op::RoomsPost, post, &store, None, None).unwrap();
 
     let event = store
         .list_room_events("rm_post_server_clock")
@@ -2541,12 +2538,14 @@ fn ack_retire_hint_uses_the_committed_served_clamp() {
 
     let mut enter = caller_params();
     enter["roomId"] = json!("rm_ack_clamp");
-    dispatch("enter", enter, &store, None, None).unwrap();
+    dispatch(Op::RoomsEnter, enter, &store, None, None).unwrap();
 
     let mut read = caller_params();
     read["roomId"] = json!("rm_ack_clamp");
     read["sinceSeq"] = json!(0);
-    let served = dispatch("read", read, &store, None, None).unwrap().value["servedSeq"]
+    let served = dispatch(Op::RoomsRead, read, &store, None, None)
+        .unwrap()
+        .value["servedSeq"]
         .as_i64()
         .unwrap();
 
@@ -2554,7 +2553,7 @@ fn ack_retire_hint_uses_the_committed_served_clamp() {
     ack["roomId"] = json!("rm_ack_clamp");
     ack["ackSeq"] = json!(i64::MAX);
     ack["watermarkSeq"] = json!(i64::MAX);
-    let outcome = dispatch("ack", ack, &store, None, None).unwrap();
+    let outcome = dispatch(Op::RoomsAck, ack, &store, None, None).unwrap();
     assert_eq!(outcome.retire_hint.unwrap().watermark_seq, served);
     assert_eq!(outcome.value["snapshot"]["members"][0]["ackCursor"], served);
 }
@@ -2578,7 +2577,7 @@ fn grant_stage_accepts_external_and_refuses_session_targets() {
         None,
     );
     dispatch(
-        "rsvp",
+        Op::RoomsRsvp,
         json!({
             "harness": "opencode", "sessionId": "ext-stage", "callerDirectory": directory,
             "roomId": "rm_addressed_grant", "rsvp": "accepted"
@@ -2590,7 +2589,7 @@ fn grant_stage_accepts_external_and_refuses_session_targets() {
     .unwrap();
     for session_id in ["chair", "ext-stage"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({
                 "harness": "opencode", "sessionId": session_id, "callerDirectory": directory,
                 "roomId": "rm_addressed_grant"
@@ -2602,7 +2601,7 @@ fn grant_stage_accepts_external_and_refuses_session_targets() {
         .unwrap();
     }
     let external = dispatch(
-        "grant_stage",
+        Op::RoomsGrantStage,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_addressed_grant",
@@ -2616,7 +2615,7 @@ fn grant_stage_accepts_external_and_refuses_session_targets() {
     .unwrap();
     assert_eq!(external.value["addressing"]["outcome"], "granted");
     dispatch(
-        "release_stage",
+        Op::RoomsReleaseStage,
         json!({
             "harness": "opencode", "sessionId": "ext-stage", "callerDirectory": directory,
             "roomId": "rm_addressed_grant", "reason": "rotate", "expectedGeneration": 1
@@ -2626,8 +2625,8 @@ fn grant_stage_accepts_external_and_refuses_session_targets() {
         None,
     )
     .unwrap();
-    let retired = dispatch_with_config(
-        "grant_stage",
+    let retired = dispatch(
+        Op::RoomsGrantStage,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_addressed_grant", "target_session_id": "ext-stage",
@@ -2662,7 +2661,7 @@ fn grant_stage_follows_a_rotated_registered_member_by_agent_id() {
         None,
     );
     dispatch(
-        "rsvp",
+        Op::RoomsRsvp,
         json!({
             "harness": "opencode", "sessionId": "ses_before_flip", "callerDirectory": directory,
             "roomId": "rm_rotated_grant", "rsvp": "accepted"
@@ -2674,7 +2673,7 @@ fn grant_stage_follows_a_rotated_registered_member_by_agent_id() {
     .unwrap();
     for session_id in ["chair", "ses_before_flip"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({
                 "harness": "opencode", "sessionId": session_id, "callerDirectory": directory,
                 "roomId": "rm_rotated_grant"
@@ -2713,7 +2712,7 @@ fn grant_stage_follows_a_rotated_registered_member_by_agent_id() {
         )
         .unwrap();
     let grant = dispatch(
-        "grant_stage",
+        Op::RoomsGrantStage,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_rotated_grant", "target_agent_id": agent.agent_id,
@@ -2751,7 +2750,7 @@ fn grant_replay_returns_the_original_wire_outcome() {
         None,
     );
     dispatch(
-        "rsvp",
+        Op::RoomsRsvp,
         json!({
             "harness": "opencode",
             "sessionId": "member",
@@ -2766,7 +2765,7 @@ fn grant_replay_returns_the_original_wire_outcome() {
     .unwrap();
     for session_id in ["chair", "member"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({
                 "harness": "opencode",
                 "sessionId": session_id,
@@ -2788,14 +2787,21 @@ fn grant_replay_returns_the_original_wire_outcome() {
         "sendId": "grant-send",
         "expectedLeaseGeneration": 0
     });
-    let first = dispatch("grant_stage", grant_params.clone(), &store, None, None).unwrap();
+    let first = dispatch(
+        Op::RoomsGrantStage,
+        grant_params.clone(),
+        &store,
+        None,
+        None,
+    )
+    .unwrap();
     let original_seq = first.value["grantSeq"].as_i64().unwrap();
     assert_eq!(first.value["generation"], 1);
     assert_eq!(first.value["deduped"], false);
     assert_eq!(first.value["target"]["sessionId"], "member");
 
     dispatch(
-        "release_stage",
+        Op::RoomsReleaseStage,
         json!({
             "harness": "opencode",
             "sessionId": "member",
@@ -2811,7 +2817,7 @@ fn grant_replay_returns_the_original_wire_outcome() {
     .unwrap();
     let mut replay_params = grant_params;
     replay_params["expectedLeaseGeneration"] = json!(1);
-    let replay = dispatch("grant_stage", replay_params, &store, None, None).unwrap();
+    let replay = dispatch(Op::RoomsGrantStage, replay_params, &store, None, None).unwrap();
     assert_eq!(replay.value["grantSeq"], original_seq);
     assert_eq!(replay.value["generation"], 1);
     assert_eq!(replay.value["deduped"], true);
@@ -2849,7 +2855,7 @@ fn active_meeting(store: &SharedStore, room_id: &str) -> String {
         },
     );
     dispatch(
-        "rsvp",
+        Op::RoomsRsvp,
         json!({
             "harness": "opencode", "sessionId": "member",
             "callerDirectory": directory, "roomId": room_id, "rsvp": "accepted"
@@ -2861,7 +2867,7 @@ fn active_meeting(store: &SharedStore, room_id: &str) -> String {
     .unwrap();
     for session_id in ["chair", "member"] {
         dispatch(
-            "enter",
+            Op::RoomsEnter,
             json!({
                 "harness": "opencode", "sessionId": session_id,
                 "callerDirectory": directory, "roomId": room_id
@@ -2911,7 +2917,7 @@ fn signal_mutations_ignore_caller_clocks() {
     let store = fresh_store("signal_server_clock");
     let directory = active_meeting(&store, "rm_signal_clock");
     let signal = dispatch(
-        "signal",
+        Op::RoomsSignal,
         json!({
             "harness": "opencode", "sessionId": "member",
             "callerDirectory": directory, "roomId": "rm_signal_clock",
@@ -2930,7 +2936,7 @@ fn poll_mutations_ignore_caller_clocks() {
     let store = fresh_store("poll_server_clocks");
     let directory = active_meeting(&store, "rm_poll_clocks");
     let open = dispatch(
-        "poll_open",
+        Op::RoomsPollOpen,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_poll_clocks", "pollId": "clock-poll", "question": "Ready?",
@@ -2943,7 +2949,7 @@ fn poll_mutations_ignore_caller_clocks() {
     .unwrap();
     assert_server_timestamp(&open, "poll_open");
     let vote = dispatch(
-        "poll_vote",
+        Op::RoomsPollVote,
         json!({
             "harness": "opencode", "sessionId": "member", "callerDirectory": directory,
             "roomId": "rm_poll_clocks", "pollId": "clock-poll", "option": "yes", "now": 1
@@ -2955,7 +2961,7 @@ fn poll_mutations_ignore_caller_clocks() {
     .unwrap();
     assert_server_timestamp(&vote, "poll_vote");
     let close = dispatch(
-        "poll_close",
+        Op::RoomsPollClose,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_poll_clocks", "pollId": "clock-poll", "now": 1
@@ -2973,7 +2979,7 @@ fn stage_mutations_ignore_caller_clocks() {
     let store = fresh_store("stage_server_clocks");
     let directory = active_meeting(&store, "rm_stage_clocks");
     let grant = dispatch(
-        "grant_stage",
+        Op::RoomsGrantStage,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_stage_clocks", "target": {"harness": "opencode", "sessionId": "member"},
@@ -2986,7 +2992,7 @@ fn stage_mutations_ignore_caller_clocks() {
     .unwrap();
     assert_server_timestamp(&grant, "stage_grant");
     let release = dispatch(
-        "release_stage",
+        Op::RoomsReleaseStage,
         json!({
             "harness": "opencode", "sessionId": "member", "callerDirectory": directory,
             "roomId": "rm_stage_clocks", "reason": "done", "expectedGeneration": 1, "now": 1
@@ -3004,7 +3010,7 @@ fn agenda_adjourn_and_ack_mutations_ignore_caller_clocks() {
     let store = fresh_store("lifecycle_server_clocks");
     let directory = active_meeting(&store, "rm_lifecycle_clocks");
     let agenda = dispatch(
-        "agenda_advance",
+        Op::RoomsAgendaAdvance,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_lifecycle_clocks", "item": "next", "now": 1
@@ -3016,7 +3022,7 @@ fn agenda_adjourn_and_ack_mutations_ignore_caller_clocks() {
     .unwrap();
     assert_server_timestamp(&agenda, "agenda_advance");
     let ack = dispatch(
-        "ack",
+        Op::RoomsAck,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_lifecycle_clocks", "ackSeq": 0, "now": 1
@@ -3034,7 +3040,7 @@ fn agenda_adjourn_and_ack_mutations_ignore_caller_clocks() {
         .unwrap();
     assert_ne!(chair["updatedAt"], 1);
     let adjourn = dispatch(
-        "adjourn",
+        Op::RoomsAdjourn,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_lifecycle_clocks", "now": 1
@@ -3053,7 +3059,7 @@ fn rooms_decode_reports_unknown_keys_without_rejecting_them() {
         "harness": "opencode", "sessionId": "chair", "callerDirectory": "/tmp",
         "roomId": "rm_unknown", "text": "hello", "futureOption": true
     });
-    assert_eq!(unknown_keys("post", &params), vec!["futureOption"]);
+    assert_eq!(unknown_keys(Op::RoomsPost, &params), vec!["futureOption"]);
 }
 
 /// The list names the rooms in use, counts the rest, and `all` names every one.
@@ -3079,10 +3085,10 @@ fn room_list_leaves_out_quiet_rooms_unless_all_is_asked() {
         post["roomId"] = json!(room);
         if room == "rm_unread" {
             post["sessionId"] = json!("helper");
-            dispatch("enter", post.clone(), &store, None, None).unwrap();
+            dispatch(Op::RoomsEnter, post.clone(), &store, None, None).unwrap();
         }
         post["text"] = json!("a post");
-        dispatch("post", post, &store, None, None).unwrap();
+        dispatch(Op::RoomsPost, post, &store, None, None).unwrap();
     }
     let db = rusqlite::Connection::open(&path).unwrap();
     // Every room and post is 20 days old, except one post 13 days old.
@@ -3098,7 +3104,9 @@ fn room_list_leaves_out_quiet_rooms_unless_all_is_asked() {
         params["tool"] = json!("room");
         params["nowMs"] = json!(now);
         params["input"] = input;
-        dispatch("tool", params, &store, None, None).unwrap().value["rendered_text"]
+        dispatch(Op::RoomsTool, params, &store, None, None)
+            .unwrap()
+            .value["rendered_text"]
             .as_str()
             .unwrap()
             .to_owned()

@@ -20,7 +20,7 @@ const OPTION_CASES: &[&str] = &[
 #[test]
 fn ask_examples_render_byte_for_byte() {
     for example in render_examples::examples("ask", CASES, OPTION_CASES) {
-        let reply = ask_render::dispatch(ask_render::OP_RENDER, &example.input)
+        let reply = ask_render::render(&example.input)
             .unwrap_or_else(|error| panic!("{} failed to render: {error:?}", example.id));
         example.check_text(reply["rendered_text"].as_str().unwrap());
     }
@@ -39,18 +39,11 @@ fn answered_form_create_includes_answer_block_exactly_once() {
             "silencePolicy": {"mode": "fyi", "effectiveAutonomy": 1}
         }
     });
-    let reply = ask_render::dispatch(ask_render::OP_RENDER, &input).unwrap();
+    let reply = ask_render::render(&input).unwrap();
     let rendered = reply["rendered_text"].as_str().unwrap();
 
     assert_eq!(rendered.matches(answer).count(), 1);
     assert!(rendered.ends_with(&format!("\n{answer}")));
-}
-
-#[test]
-fn ask_renderer_handles_only_its_own_operation() {
-    assert!(ask_render::handles(ask_render::OP_RENDER));
-    assert!(!ask_render::handles("ask.record"));
-    assert!(!ask_render::handles("manager.ask_render"));
 }
 
 /// No recorded example dismisses an ask, so this is the check on that reply.
@@ -64,15 +57,12 @@ fn ask_renderer_handles_only_its_own_operation() {
 #[test]
 fn a_dismissal_refused_by_a_recorded_answer_never_reads_as_a_successful_dismissal() {
     let reply = |status: &str| -> String {
-        ask_render::dispatch(
-            ask_render::OP_RENDER,
-            &serde_json::json!({
-                "operation": "dismiss",
-                "now_ms": 1_800_000_000_000i64,
-                "request_id": "ask_release",
-                "status": status,
-            }),
-        )
+        ask_render::render(&serde_json::json!({
+            "operation": "dismiss",
+            "now_ms": 1_800_000_000_000i64,
+            "request_id": "ask_release",
+            "status": status,
+        }))
         .expect("a valid dismiss input renders")["rendered_text"]
             .as_str()
             .expect("the reply carries rendered text")
@@ -115,16 +105,13 @@ fn a_dismissal_refused_by_a_recorded_answer_never_reads_as_a_successful_dismissa
 #[test]
 fn an_update_reply_names_the_same_id_and_says_it_was_updated() {
     let reply = |status: &str, request: serde_json::Value| -> String {
-        ask_render::dispatch(
-            ask_render::OP_RENDER,
-            &serde_json::json!({
-                "operation": "update",
-                "now_ms": 1_800_000_000_000i64,
-                "request_id": "ask_faef51e3",
-                "status": status,
-                "request": request,
-            }),
-        )
+        ask_render::render(&serde_json::json!({
+            "operation": "update",
+            "now_ms": 1_800_000_000_000i64,
+            "request_id": "ask_faef51e3",
+            "status": status,
+            "request": request,
+        }))
         .expect("a valid update input renders")["rendered_text"]
             .as_str()
             .expect("the reply carries rendered text")
@@ -167,19 +154,16 @@ fn an_update_reply_names_the_same_id_and_says_it_was_updated() {
 /// arm for it, so such an input is refused rather than rendered as a success.
 #[test]
 fn a_retired_replacement_update_is_refused() {
-    let refused = ask_render::dispatch(
-        ask_render::OP_RENDER,
-        &serde_json::json!({
-            "operation": "update",
-            "now_ms": 1_800_000_000_000i64,
-            "old_request_id": "ask_old",
-            "old_status": "resolved",
-            "replacement": {
-                "requestID": "ask_new",
-                "question": "Ship?",
-                "silencePolicy": { "mode": "block" },
-            },
-        }),
-    );
+    let refused = ask_render::render(&serde_json::json!({
+        "operation": "update",
+        "now_ms": 1_800_000_000_000i64,
+        "old_request_id": "ask_old",
+        "old_status": "resolved",
+        "replacement": {
+            "requestID": "ask_new",
+            "question": "Ship?",
+            "silencePolicy": { "mode": "block" },
+        },
+    }));
     assert!(refused.is_err(), "{refused:?}");
 }

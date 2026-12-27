@@ -84,10 +84,6 @@ pub struct ArtifactCaller {
     pub project_id: Option<String>,
 }
 
-pub fn handles(method: &str) -> bool {
-    OPERATIONS.contains(&method)
-}
-
 pub fn is_module_write(method: &str) -> bool {
     matches!(method, OP_CREATE | OP_APPEND | OP_SEAL)
 }
@@ -193,62 +189,147 @@ fn agent_from_session(
         })
 }
 
-pub fn dispatch(
-    method: &str,
-    params: Value,
-    store: &AlfonsoCoreStore,
-    caller: &ArtifactCaller,
-) -> Result<Value, ArtifactOpError> {
-    dispatch_with_route_authority(method, params, store, Some(caller), false, false)
+#[derive(Default)]
+pub struct ArtifactAccess<'a> {
+    pub caller: Option<&'a ArtifactCaller>,
+    pub paired_phone_operator: bool,
+    pub unresolved_project_binding: bool,
+    pub maker_module: Option<&'a str>,
 }
 
-pub fn dispatch_with_route_authority(
-    method: &str,
-    mut params: Value,
-    store: &AlfonsoCoreStore,
-    caller: Option<&ArtifactCaller>,
-    paired_phone_operator: bool,
-    unresolved_project_binding: bool,
-) -> Result<Value, ArtifactOpError> {
-    // The caller identity field is consumed by the transport layer that built
-    // `caller`; the request decoders close their field sets and must not see it.
+impl<'a> From<&'a ArtifactCaller> for ArtifactAccess<'a> {
+    fn from(caller: &'a ArtifactCaller) -> Self {
+        Self {
+            caller: Some(caller),
+            ..Self::default()
+        }
+    }
+}
+
+impl<'a> ArtifactAccess<'a> {
+    fn write_params(&self, params: Value) -> Value {
+        if self.maker_module.is_some() {
+            params
+        } else {
+            route_params(params, false)
+        }
+    }
+
+    fn write_caller(&self) -> Result<&'a ArtifactCaller, ArtifactOpError> {
+        self.caller.ok_or_else(|| {
+            ArtifactOpError::new(
+                "artifact_identity_required",
+                "artifact operations require an authenticated agent route",
+            )
+        })
+    }
+
+    fn read_caller(&self) -> Result<Option<&'a ArtifactCaller>, ArtifactOpError> {
+        if self.paired_phone_operator {
+            Ok(self.caller)
+        } else {
+            self.write_caller().map(Some)
+        }
+    }
+}
+
+fn route_params(mut params: Value, reader: bool) -> Value {
+    // These fields describe the caller, which comes from the authenticated route.
     if let Some(object) = params.as_object_mut() {
         object.remove("callerSession");
-        if matches!(method, OP_GET | OP_READ) {
-            // The phone adds install identity and its app directory to every call;
-            // those ambient fields are not the daemon-attested artifact identity.
+        if reader {
             for key in ["harness", "session", "sessionId", "callerDirectory"] {
                 object.remove(key);
             }
         }
     }
+    params
+}
+
+pub fn create_artifact<'a>(
+    params: Value,
+    store: &AlfonsoCoreStore,
+    access: impl Into<ArtifactAccess<'a>>,
+) -> Result<Value, ArtifactOpError> {
+    let access = access.into();
+    let caller = access.write_caller()?;
     let root = artifact_store_location();
-    if paired_phone_operator && caller.is_none() && matches!(method, OP_GET | OP_READ) {
-        // A phone is the operator reading for the user, so its route session
-        // does not need to resolve to an agent record.
-        let _ = load_max_bytes(store)?;
-        return match method {
-            OP_READ => read_artifact(params, store, None, &root, true, false),
-            OP_GET => get(params, store, None, true, false),
-            _ => unreachable!("the operator-reader guard covers get and read only"),
-        };
-    }
-    let caller = caller.ok_or_else(|| {
-        ArtifactOpError::new(
-            "artifact_identity_required",
-            "artifact operations require an authenticated agent route",
-        )
-    })?;
-    dispatch_at_with_route_authority(
-        method,
+    let params = access.write_params(params);
+    let _blob_guard = if params["kind"].as_str() != Some("link") {
+        Some(blob_lifecycle_lock(&root)?)
+    } else {
+        None
+    };
+    let max_bytes = load_max_bytes(store)?;
+    create_with_provenance(
         params,
         store,
         caller,
         &root,
+        max_bytes,
         None,
-        paired_phone_operator,
-        unresolved_project_binding,
-        None,
+        access.maker_module,
+    )
+}
+
+pub fn append_artifact<'a>(
+    params: Value,
+    store: &AlfonsoCoreStore,
+    access: impl Into<ArtifactAccess<'a>>,
+) -> Result<Value, ArtifactOpError> {
+    let access = access.into();
+    let caller = access.write_caller()?;
+    let root = artifact_store_location();
+    let max_bytes = load_max_bytes(store)?;
+    append(access.write_params(params), store, caller, &root, max_bytes)
+}
+
+pub fn seal_artifact<'a>(
+    params: Value,
+    store: &AlfonsoCoreStore,
+    access: impl Into<ArtifactAccess<'a>>,
+) -> Result<Value, ArtifactOpError> {
+    let access = access.into();
+    let caller = access.write_caller()?;
+    let root = artifact_store_location();
+    let _blob_guard = blob_lifecycle_lock(&root)?;
+    load_max_bytes(store)?;
+    seal(access.write_params(params), store, caller, &root)
+}
+
+pub fn read_artifact_content<'a>(
+    params: Value,
+    store: &AlfonsoCoreStore,
+    access: impl Into<ArtifactAccess<'a>>,
+) -> Result<Value, ArtifactOpError> {
+    let access = access.into();
+    let caller = access.read_caller()?;
+    let root = artifact_store_location();
+    load_max_bytes(store)?;
+    read_artifact(
+        route_params(params, true),
+        store,
+        caller,
+        &root,
+        access.paired_phone_operator,
+        access.unresolved_project_binding,
+    )
+}
+
+pub fn get_artifact<'a>(
+    params: Value,
+    store: &AlfonsoCoreStore,
+    access: impl Into<ArtifactAccess<'a>>,
+) -> Result<Value, ArtifactOpError> {
+    let access = access.into();
+    let caller = access.read_caller()?;
+    load_max_bytes(store)?;
+    get(
+        route_params(params, true),
+        store,
+        caller,
+        access.paired_phone_operator,
+        access.unresolved_project_binding,
     )
 }
 
@@ -259,32 +340,6 @@ pub const MODULE_MAKER_CAPABILITY: &str = "artifact-module-maker/v1";
 /// A module carrying an Alfonso's head scope may stat and range-read that
 /// Alfonso's artifacts and its project's.
 pub const MODULE_READER_CAPABILITY: &str = "artifact-module-reader/v1";
-
-pub fn dispatch_module_write(
-    method: &str,
-    params: Value,
-    store: &AlfonsoCoreStore,
-    caller: &ArtifactCaller,
-    module_id: &str,
-) -> Result<Value, ArtifactOpError> {
-    if !is_module_write(method) {
-        return Err(ArtifactOpError::new(
-            "unknown_method",
-            "A module can call only artifact.create, artifact.append and artifact.seal here.",
-        ));
-    }
-    dispatch_at_with_route_authority(
-        method,
-        params,
-        store,
-        caller,
-        &artifact_store_location(),
-        None,
-        false,
-        false,
-        Some(module_id),
-    )
-}
 
 pub fn adopt_committed_attachment(
     store: &AlfonsoCoreStore,
@@ -599,6 +654,7 @@ fn dispatch_at(
     )
 }
 
+#[cfg(test)]
 fn dispatch_at_with_route_authority(
     method: &str,
     params: Value,

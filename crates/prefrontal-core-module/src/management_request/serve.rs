@@ -144,7 +144,7 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
             heap_future(|| people::content_lists(request)).await
         }
         ReviewCreate | ReviewRound | ReviewRespond | ReviewSetState | ReviewGet | ReviewList
-        | ReviewWatch | ReviewDiff => heap_future(|| people::reviews(request)).await,
+        | ReviewWatch | ReviewDiff => heap_future(|| people::reviews(request, op)).await,
 
         // Operations served by the running manager.
         LlmOneshot => heap_future(|| runtime::oneshot(request)).await,
@@ -239,6 +239,28 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | AskPromptCampaign
         | GatherCancel
         | GatherWaitStatus
+        | PeerListPeers
+        | PeerListInbox
+        | PeerCountInbox
+        | PeerGetInboxMessage
+        | PeerMarkRead
+        | PeerDiscardMessage
+        | PeerRender
+        | AskAppendContext
+        | AskUpdateUserAsk
+        | AskSupervisorAnswer
+        | AskSupervisorEscalate
+        | AskRender
+        | RoomsRsvp
+        | RoomsEnter
+        | RoomsPollOpen
+        | RoomsPollVote
+        | RoomsPollClose
+        | RoomsGrantStage
+        | RoomsReleaseStage
+        | RoomsAgendaAdvance
+        | RoomsTool
+        | RoomsWaitStep
         | WorkCampaignView
         | WorkCancelCampaignItem
         | WorkGet
@@ -252,15 +274,17 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         RoomsCreate | RoomsInvite | RoomsJoin | RoomsLeave | RoomsRemove | RoomsPost
         | RoomsSignal | RoomsAdjourn | RoomsAck | RoomsMarkRead | RoomsRepair
         | RoomsDismissRejected | RoomsRead | RoomsReadForUser | RoomsList | RoomsListForUser => {
-            heap_future(|| store::rooms(request)).await
+            heap_future(|| store::rooms(request, op)).await
         }
-        BoardState | BoardVersions => heap_future(|| store::board_read(request)).await,
-        ArtifactStat | ArtifactReadRange => heap_future(|| store::artifact_range(request)).await,
+        BoardState | BoardVersions => heap_future(|| store::board_read(request, op)).await,
+        ArtifactStat | ArtifactReadRange => {
+            heap_future(|| store::artifact_range(request, op)).await
+        }
         AttachmentBegin | AttachmentAppend | AttachmentStatus | AttachmentCommit => {
-            heap_future(|| store::serve(request, StoreOp::Upload)).await
+            heap_future(|| store::serve(request, op, StoreOp::Upload)).await
         }
-        PeerEnqueueMessage => heap_future(|| store::serve(request, StoreOp::Peer)).await,
-        BoardUpdate => heap_future(|| store::serve(request, StoreOp::BoardUpdate)).await,
+        PeerEnqueueMessage => heap_future(|| store::serve(request, op, StoreOp::Peer)).await,
+        BoardUpdate => heap_future(|| store::serve(request, op, StoreOp::BoardUpdate)).await,
         WorkCreate
         | WorkExecutions
         | ArtifactCreate
@@ -285,10 +309,12 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | BoardRetire
         | BoardRegisterPrimary
         | BoardRender
-        | RoleDescribe => heap_future(|| store::serve(request, StoreOp::Compatibility)).await,
+        | RoleDescribe => heap_future(|| store::serve(request, op, StoreOp::Compatibility)).await,
         AwaitedWorkOpen | AwaitedWorkFinish | AwaitedWorkProgress | AwaitedWorkCancel
         | AwaitedWorkSync | AwaitedWorkList | WorkerEscapeRequest | WorkerEscapeWait
-        | WorkerEscapeCancel => heap_future(|| store::serve(request, StoreOp::Compatibility)).await,
+        | WorkerEscapeCancel => {
+            heap_future(|| store::serve(request, op, StoreOp::Compatibility)).await
+        }
         PushConfirmationWaiting
         | PushConfirmationEnded
         | SessionDescribe
@@ -299,6 +325,8 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | ImportRetry
         | FleetBoardItem
         | FleetWaitsOn
-        | FleetWorkspaceRead => heap_future(|| store::serve(request, StoreOp::Compatibility)).await,
+        | FleetWorkspaceRead => {
+            heap_future(|| store::serve(request, op, StoreOp::Compatibility)).await
+        }
     }
 }

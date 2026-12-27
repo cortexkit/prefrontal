@@ -168,10 +168,7 @@ mod stall_watchdog;
 
 use boot_breaker::{BootAttempt, BootDecision, BreakerEvidence};
 use cortexkit_store_types::{StorageBackend, StorageDescriptor};
-use dispatch::{
-    dispatch_room, dispatch_with_identity_and_config_with_workspace_roster, encode_room_last_route,
-    RouteBindingSnapshot,
-};
+use dispatch::{dispatch_room, encode_room_last_route, RouteBindingSnapshot};
 #[cfg(test)]
 use prefrontal_core::rooms::types::RoomIdentity;
 use prefrontal_core::{
@@ -269,10 +266,11 @@ mod user_command_route_tests;
 /// Alfonso app) is admitted; the route, never a param, decides that.
 async fn dispatch_review_op(
     state: &Arc<CoreState>,
-    method: &str,
+    op: operations::Op,
     params: Value,
     route: Option<&RouteContext>,
 ) -> HandlerOutcome {
+    let method = op.row().name;
     if !operator_app_authority::operator_route(route) {
         return error_outcome(
             "operator_route_required",
@@ -280,25 +278,23 @@ async fn dispatch_review_op(
         );
     }
     let store = Arc::clone(&state.store);
-    let method = method.to_owned();
     let route = route.cloned();
     // A diff round reads git and a file subject the file system: both block.
     let result = tokio::task::spawn_blocking(move || {
-        if method == prefrontal_core_module::reviews::OP_CREATE
-            && params["subject"]["kind"] == "artifact"
-        {
+        if op == operations::Op::ReviewCreate && params["subject"]["kind"] == "artifact" {
             return create_attachment_review(
                 &params,
                 &store,
                 route.as_ref().expect("operator route"),
-            );
+            )
+            .map_err(management_request::store::review_error);
         }
-        prefrontal_core_module::reviews::dispatch(&method, &params, &store, now_ms() as i64)
+        management_request::store::call(op, params, &store, Default::default())
     })
     .await;
     match result {
         Ok(Ok(value)) => result_outcome(value),
-        Ok(Err(error)) => review_error_outcome(error),
+        Ok(Err(error)) => op_outcome::op_error_outcome(error),
         Err(error) => error_outcome("executor_error", format!("review worker failed: {error}")),
     }
 }
@@ -392,17 +388,6 @@ fn create_attachment_review(
             source: json!({"ask": ask.request_id, "revision": revision, "question": question, "title": title}),
         },
     )
-}
-
-fn review_error_outcome(error: prefrontal_core_module::reviews::ReviewError) -> HandlerOutcome {
-    match error.detail {
-        Some(detail) => HandlerOutcome::ErrorWithDetail {
-            code: error.code.to_string(),
-            message: error.message,
-            detail,
-        },
-        None => error_outcome(error.code, error.message),
-    }
 }
 
 /// Replace caller aliases with the route's bound identity, or remove them if
@@ -4192,8 +4177,7 @@ fn plan_tool_artifacts(
     }
     let mut artifact_ids = parsed.artifact_ids;
     for attachment in parsed.inline {
-        let artifact = prefrontal_core_module::artifacts_v2::dispatch(
-            prefrontal_core_module::artifacts_v2::OP_CREATE,
+        let artifact = prefrontal_core_module::artifacts_v2::create_artifact(
             json!({"kind": "file", "title": attachment.title, "mime": attachment.mime,
                 "size": attachment.byte_count, "bytes_b64": attachment.content_b64}),
             state.store.as_ref(),
@@ -4703,15 +4687,15 @@ mod boot_breaker_serving_tests {
             provisional: false,
             provisional_since: None,
         };
-        dispatch_with_identity_and_config_with_workspace_roster(
-            method,
+        crate::management_request::store::call(
+            crate::operations::Op::from_name(method).unwrap(),
             params,
             store,
-            Some(directory),
-            None,
-            Some(binding),
-            None,
-            false,
+            crate::management_request::store::StoreContext {
+                route_project_root: Some(directory),
+                route_binding: (Some(binding)).as_ref(),
+                ..Default::default()
+            },
         )
     }
 

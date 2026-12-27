@@ -1,0 +1,237 @@
+ask.get	empty	head	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.get	empty	worker	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.get	empty	app	["invalid_request","missing string param 'requestID'"]
+ask.get	valid	head	{"result":{"code":"not_found","error":"No ask with this id is yours to read. A Fonso reads only the asks it filed or that were routed to it; if another Fonso filed this one, ask that Fonso to send you the answer with `attest`. Asks to the person are kept; your other answered asks are deleted 30 days after they close.","ok":false}}
+ask.get	valid	worker	{"result":{"code":"not_found","error":"No ask with this id is yours to read. A Fonso reads only the asks it filed or that were routed to it; if another Fonso filed this one, ask that Fonso to send you the answer with `attest`. Asks to the person are kept; your other answered asks are deleted 30 days after they close.","ok":false}}
+ask.get	valid	app	served
+ask.get_active_for_task	empty	head	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.get_active_for_task	empty	worker	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.get_active_for_task	empty	app	["unknown_method","unknown method 'ask.get_active_for_task'"]
+ask.get_active_for_task	valid	head	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.get_active_for_task	valid	worker	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.get_active_for_task	valid	app	["unknown_method","unknown method 'ask.get_active_for_task'"]
+ask.persist_answer	empty	head	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.persist_answer	empty	worker	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.persist_answer	empty	app	["invalid_request","missing string param 'requestID'"]
+ask.persist_answer	valid	head	{"result":{"code":"not_found","ok":false}}
+ask.persist_answer	valid	worker	{"result":{"code":"not_found","ok":false}}
+ask.persist_answer	valid	app	["not_found",""]
+ask.prompt_campaign	empty	head	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.prompt_campaign	empty	worker	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.prompt_campaign	empty	app	["unknown_method","unknown method 'ask.prompt_campaign'"]
+ask.prompt_campaign	valid	head	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.prompt_campaign	valid	worker	{"code":"invalid_request","message":"missing string param 'taskID'"}
+ask.prompt_campaign	valid	app	["unknown_method","unknown method 'ask.prompt_campaign'"]
+ask.render	empty	head	{"code":"invalid_request","message":"ask.render requires string operation"}
+ask.render	empty	worker	{"code":"invalid_request","message":"ask.render requires string operation"}
+ask.render	empty	app	["unknown_method","unknown method 'ask.render'"]
+ask.render	valid	head	{"code":"invalid_request","message":"ask.render requires integer now_ms"}
+ask.render	valid	worker	{"code":"invalid_request","message":"ask.render requires integer now_ms"}
+ask.render	valid	app	["unknown_method","unknown method 'ask.render'"]
+ask.append_context	empty	head	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.append_context	empty	worker	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.append_context	empty	app	["unknown_method","unknown method 'ask.append_context'"]
+ask.append_context	valid	head	{"code":"invalid_request","message":"missing string param 'text'"}
+ask.append_context	valid	worker	{"code":"invalid_request","message":"missing string param 'text'"}
+ask.append_context	valid	app	["unknown_method","unknown method 'ask.append_context'"]
+ask.update_user_ask	empty	head	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.update_user_ask	empty	worker	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.update_user_ask	empty	app	["unknown_method","unknown method 'ask.update_user_ask'"]
+ask.update_user_ask	valid	head	{"code":"invalid_request","message":"missing string param 'askerSessionID'"}
+ask.update_user_ask	valid	worker	{"code":"invalid_request","message":"missing string param 'askerSessionID'"}
+ask.update_user_ask	valid	app	["unknown_method","unknown method 'ask.update_user_ask'"]
+ask.resolve_user_ask	empty	head	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.resolve_user_ask	empty	worker	{"code":"invalid_request","message":"missing string param 'requestID'"}
+ask.resolve_user_ask	empty	app	["invalid_request","missing string param 'requestID'"]
+ask.resolve_user_ask	valid	head	{"code":"invalid_request","message":"missing string param 'askerSessionID'"}
+ask.resolve_user_ask	valid	worker	{"code":"invalid_request","message":"missing string param 'askerSessionID'"}
+ask.resolve_user_ask	valid	app	["not_found",""]
+board.render	empty	head	{"code":"invalid_request","message":"board.render requires object args"}
+board.render	empty	worker	{"code":"invalid_request","message":"board.render requires object args"}
+board.render	empty	app	["invalid_request","board.render requires object args"]
+board.render	valid	head	{"result":{"rendered_text":"LANES (0 live)\nSTATUS: -\nASKS: 0 open   WORK: 0 running, 0 awaiting settle"}}
+board.render	valid	worker	{"code":"forbidden","message":"Only this agent's current head session can change or show its board, and this session isn't it. Nothing changed."}
+board.render	valid	app	["forbidden","Only this agent's current head session can change or show its board, and this session isn't it. Nothing changed."]
+peer.list_peers	empty	head	{"code":"invalid_request","message":"missing string param 'addedBySessionID'"}
+peer.list_peers	empty	worker	{"code":"invalid_request","message":"missing string param 'addedBySessionID'"}
+peer.list_peers	empty	app	["unknown_method","unknown method 'peer.list_peers'"]
+peer.list_peers	valid	head	{"code":"invalid_request","message":"missing string param 'addedBySessionID'"}
+peer.list_peers	valid	worker	{"code":"invalid_request","message":"missing string param 'addedBySessionID'"}
+peer.list_peers	valid	app	["unknown_method","unknown method 'peer.list_peers'"]
+peer.render	empty	head	{"code":"invalid_request","message":"peer.render requires string operation"}
+peer.render	empty	worker	{"code":"invalid_request","message":"peer.render requires string operation"}
+peer.render	empty	app	["unknown_method","unknown method 'peer.render'"]
+peer.render	valid	head	{"result":{"rendered_text":"No registry agents in your workspace. Widen the search with peer_list(scope: \"all\")."}}
+peer.render	valid	worker	{"result":{"rendered_text":"No registry agents in your workspace. Widen the search with peer_list(scope: \"all\")."}}
+peer.render	valid	app	["unknown_method","unknown method 'peer.render'"]
+peer.enqueue_message	empty	head	{"code":"invalid_request","message":"peer.enqueue_message requires fromHarness: the harness of the calling session (opencode, pi, ...)"}
+peer.enqueue_message	empty	worker	{"code":"invalid_request","message":"peer.enqueue_message requires fromHarness: the harness of the calling session (opencode, pi, ...)"}
+peer.enqueue_message	empty	app	["invalid_request","peer.enqueue_message requires fromHarness: the harness of the calling session (opencode, pi, ...)"]
+peer.enqueue_message	valid	head	{"code":"invalid_request","message":"peer.enqueue_message requires an addressed target"}
+peer.enqueue_message	valid	worker	{"code":"invalid_request","message":"peer.enqueue_message requires an addressed target"}
+peer.enqueue_message	valid	app	["invalid_request","peer.enqueue_message requires fromHarness: the harness of the calling session (opencode, pi, ...)"]
+peer.list_inbox	empty	head	{"code":"invalid_request","message":"peer.list_inbox params: missing field `toSessionID`"}
+peer.list_inbox	empty	worker	{"code":"invalid_request","message":"peer.list_inbox params: missing field `toSessionID`"}
+peer.list_inbox	empty	app	["unknown_method","unknown method 'peer.list_inbox'"]
+peer.list_inbox	valid	head	{"result":[]}
+peer.list_inbox	valid	worker	{"result":[]}
+peer.list_inbox	valid	app	["unknown_method","unknown method 'peer.list_inbox'"]
+peer.count_inbox	empty	head	{"code":"invalid_request","message":"missing string param 'toSessionID'"}
+peer.count_inbox	empty	worker	{"code":"invalid_request","message":"missing string param 'toSessionID'"}
+peer.count_inbox	empty	app	["unknown_method","unknown method 'peer.count_inbox'"]
+peer.count_inbox	valid	head	{"result":0}
+peer.count_inbox	valid	worker	{"result":0}
+peer.count_inbox	valid	app	["unknown_method","unknown method 'peer.count_inbox'"]
+peer.get_inbox_message	empty	head	{"code":"invalid_request","message":"missing string param 'id'"}
+peer.get_inbox_message	empty	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+peer.get_inbox_message	empty	app	["unknown_method","unknown method 'peer.get_inbox_message'"]
+peer.get_inbox_message	valid	head	{"result":null}
+peer.get_inbox_message	valid	worker	{"result":null}
+peer.get_inbox_message	valid	app	["unknown_method","unknown method 'peer.get_inbox_message'"]
+peer.mark_read	empty	head	{"code":"invalid_request","message":"missing string param 'id'"}
+peer.mark_read	empty	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+peer.mark_read	empty	app	["unknown_method","unknown method 'peer.mark_read'"]
+peer.mark_read	valid	head	{"result":{"changed":false,"ok":true}}
+peer.mark_read	valid	worker	{"result":{"changed":false,"ok":true}}
+peer.mark_read	valid	app	["unknown_method","unknown method 'peer.mark_read'"]
+peer.discard_message	empty	head	{"code":"invalid_request","message":"missing string param 'id'"}
+peer.discard_message	empty	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+peer.discard_message	empty	app	["unknown_method","unknown method 'peer.discard_message'"]
+peer.discard_message	valid	head	{"result":false}
+peer.discard_message	valid	worker	{"result":false}
+peer.discard_message	valid	app	["unknown_method","unknown method 'peer.discard_message'"]
+work.campaign_view	empty	head	{"code":"invalid_request","message":"work.campaign_view requires id"}
+work.campaign_view	empty	worker	{"code":"invalid_request","message":"work.campaign_view requires id"}
+work.campaign_view	empty	app	["unknown_method","unknown method 'work.campaign_view'"]
+work.campaign_view	valid	head	{"code":"invalid_request","message":"work.campaign_view requires id"}
+work.campaign_view	valid	worker	{"code":"invalid_request","message":"work.campaign_view requires id"}
+work.campaign_view	valid	app	["unknown_method","unknown method 'work.campaign_view'"]
+work.cancel_campaign_item	empty	head	{"code":"invalid_request","message":"missing string param 'itemID'"}
+work.cancel_campaign_item	empty	worker	{"code":"invalid_request","message":"missing string param 'itemID'"}
+work.cancel_campaign_item	empty	app	["unknown_method","unknown method 'work.cancel_campaign_item'"]
+work.cancel_campaign_item	valid	head	{"code":"invalid_request","message":"missing string param 'itemID'"}
+work.cancel_campaign_item	valid	worker	{"code":"invalid_request","message":"missing string param 'itemID'"}
+work.cancel_campaign_item	valid	app	["unknown_method","unknown method 'work.cancel_campaign_item'"]
+work.create	empty	head	{"code":"invalid_request","message":"work.create params: missing field `type`"}
+work.create	empty	worker	{"code":"invalid_request","message":"work.create params: missing field `type`"}
+work.create	empty	app	["invalid_request","work.create params: missing field `type`"]
+work.create	valid	head	{"result":{"createdAt":"<time>","id":"<item>","status":"open","title":"Check the fixture","type":"task","updatedAt":"<time>"}}
+work.create	valid	worker	{"result":{"createdAt":"<time>","id":"<item>","status":"open","title":"Check the fixture","type":"task","updatedAt":"<time>"}}
+work.create	valid	app	served
+work.executions	empty	head	{"code":"invalid_request","message":"missing string param 'workItemID'"}
+work.executions	empty	worker	{"code":"invalid_request","message":"missing string param 'workItemID'"}
+work.executions	empty	app	["invalid_request","missing string param 'workItemID'"]
+work.executions	valid	head	{"code":"invalid_request","message":"missing string param 'workItemID'"}
+work.executions	valid	worker	{"code":"invalid_request","message":"missing string param 'workItemID'"}
+work.executions	valid	app	["invalid_request","missing string param 'workItemID'"]
+work.get	empty	head	{"code":"invalid_request","message":"missing string param 'id'"}
+work.get	empty	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+work.get	empty	app	["unknown_method","unknown method 'work.get'"]
+work.get	valid	head	{"result":null}
+work.get	valid	worker	{"result":null}
+work.get	valid	app	["unknown_method","unknown method 'work.get'"]
+work.rearm_slice	empty	head	{"code":"invalid_request","message":"work.rearm_slice requires an item id or alias"}
+work.rearm_slice	empty	worker	{"code":"invalid_request","message":"work.rearm_slice requires an item id or alias"}
+work.rearm_slice	empty	app	["unknown_method","unknown method 'work.rearm_slice'"]
+work.rearm_slice	valid	head	{"code":"not_found","message":"alias 'missing' did not resolve"}
+work.rearm_slice	valid	worker	{"code":"not_found","message":"alias 'missing' did not resolve"}
+work.rearm_slice	valid	app	["unknown_method","unknown method 'work.rearm_slice'"]
+work.render_prompt	empty	head	{"code":"invalid_request","message":"work.render_prompt view '' is unknown"}
+work.render_prompt	empty	worker	{"code":"invalid_request","message":"work.render_prompt view '' is unknown"}
+work.render_prompt	empty	app	["unknown_method","unknown method 'work.render_prompt'"]
+work.render_prompt	valid	head	{"code":"invalid_request","message":"work.render_prompt view '' is unknown"}
+work.render_prompt	valid	worker	{"code":"invalid_request","message":"work.render_prompt view '' is unknown"}
+work.render_prompt	valid	app	["unknown_method","unknown method 'work.render_prompt'"]
+work.render_wait	empty	head	{"code":"invalid_request","message":"work.render_wait requires task_ids array"}
+work.render_wait	empty	worker	{"code":"invalid_request","message":"work.render_wait requires task_ids array"}
+work.render_wait	empty	app	["unknown_method","unknown method 'work.render_wait'"]
+work.render_wait	valid	head	{"result":{"rendered_text":"Error: task_ids array is required and must not be empty."}}
+work.render_wait	valid	worker	{"result":{"rendered_text":"Error: task_ids array is required and must not be empty."}}
+work.render_wait	valid	app	["unknown_method","unknown method 'work.render_wait'"]
+work.set_status	empty	head	{"code":"invalid_request","message":"missing string param 'id'"}
+work.set_status	empty	worker	{"code":"invalid_request","message":"missing string param 'id'"}
+work.set_status	empty	app	["unknown_method","unknown method 'work.set_status'"]
+work.set_status	valid	head	{"code":"invalid_request","message":"unexecutedOnly requires cancelled status"}
+work.set_status	valid	worker	{"code":"invalid_request","message":"unexecutedOnly requires cancelled status"}
+work.set_status	valid	app	["unknown_method","unknown method 'work.set_status'"]
+work.stamp_merged	empty	head	{"code":"invalid_request","message":"work.stamp_merged params: missing field `itemId`"}
+work.stamp_merged	empty	worker	{"code":"invalid_request","message":"work.stamp_merged params: missing field `itemId`"}
+work.stamp_merged	empty	app	["unknown_method","unknown method 'work.stamp_merged'"]
+work.stamp_merged	valid	head	{"code":"invalid_request","message":"work.stamp_merged params: missing field `ref`"}
+work.stamp_merged	valid	worker	{"code":"invalid_request","message":"work.stamp_merged params: missing field `ref`"}
+work.stamp_merged	valid	app	["unknown_method","unknown method 'work.stamp_merged'"]
+rooms.tool	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.tool	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.tool	empty	app	["unknown_method","unknown method 'rooms.tool'"]
+rooms.tool	valid	head	{"result":{"rendered_text":"No rooms yet."}}
+rooms.tool	valid	worker	{"result":{"rendered_text":"No rooms yet."}}
+rooms.tool	valid	app	["unknown_method","unknown method 'rooms.tool'"]
+rooms.wait_step	empty	head	{"code":"invalid_request","message":"missing string param 'roomId'"}
+rooms.wait_step	empty	worker	{"code":"invalid_request","message":"missing string param 'roomId'"}
+rooms.wait_step	empty	app	["unknown_method","unknown method 'rooms.wait_step'"]
+rooms.wait_step	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.wait_step	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.wait_step	valid	app	["unknown_method","unknown method 'rooms.wait_step'"]
+rooms.ack	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.ack	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.ack	empty	app	["invalid_request","missing string param 'roomId'"]
+rooms.ack	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.ack	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.ack	valid	app	["not_found","room rm_missing not found"]
+rooms.enter	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.enter	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.enter	empty	app	["unknown_method","unknown method 'rooms.enter'"]
+rooms.enter	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.enter	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.enter	valid	app	["unknown_method","unknown method 'rooms.enter'"]
+rooms.rsvp	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.rsvp	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.rsvp	empty	app	["unknown_method","unknown method 'rooms.rsvp'"]
+rooms.rsvp	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.rsvp	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.rsvp	valid	app	["unknown_method","unknown method 'rooms.rsvp'"]
+rooms.poll_open	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.poll_open	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.poll_open	empty	app	["unknown_method","unknown method 'rooms.poll_open'"]
+rooms.poll_open	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.poll_open	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.poll_open	valid	app	["unknown_method","unknown method 'rooms.poll_open'"]
+rooms.poll_vote	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.poll_vote	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.poll_vote	empty	app	["unknown_method","unknown method 'rooms.poll_vote'"]
+rooms.poll_vote	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.poll_vote	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.poll_vote	valid	app	["unknown_method","unknown method 'rooms.poll_vote'"]
+rooms.poll_close	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.poll_close	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.poll_close	empty	app	["unknown_method","unknown method 'rooms.poll_close'"]
+rooms.poll_close	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.poll_close	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.poll_close	valid	app	["unknown_method","unknown method 'rooms.poll_close'"]
+rooms.grant_stage	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.grant_stage	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.grant_stage	empty	app	["unknown_method","unknown method 'rooms.grant_stage'"]
+rooms.grant_stage	valid	head	{"code":"invalid_request","message":"rooms.grant_stage params: missing field `target`"}
+rooms.grant_stage	valid	worker	{"code":"invalid_request","message":"rooms.grant_stage params: missing field `target`"}
+rooms.grant_stage	valid	app	["unknown_method","unknown method 'rooms.grant_stage'"]
+rooms.release_stage	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.release_stage	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.release_stage	empty	app	["unknown_method","unknown method 'rooms.release_stage'"]
+rooms.release_stage	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.release_stage	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.release_stage	valid	app	["unknown_method","unknown method 'rooms.release_stage'"]
+rooms.agenda_advance	empty	head	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.agenda_advance	empty	worker	{"code":"invalid_request","message":"missing string param 'harness'"}
+rooms.agenda_advance	empty	app	["unknown_method","unknown method 'rooms.agenda_advance'"]
+rooms.agenda_advance	valid	head	{"code":"not_found","message":"room rm_missing not found"}
+rooms.agenda_advance	valid	worker	{"code":"not_found","message":"room rm_missing not found"}
+rooms.agenda_advance	valid	app	["unknown_method","unknown method 'rooms.agenda_advance'"]
+rooms.read	wrong-field-type	head	{"code":"invalid_request","message":"missing string param 'roomId'"}
+rooms.read	wrong-field-type	worker	{"code":"invalid_request","message":"missing string param 'roomId'"}
+rooms.read	wrong-field-type	app	["invalid_request","missing string param 'harness'"]
+rooms.read	additional-field	head	{"code":"invalid_request","message":"rooms.read params: missing field `sinceSeq`"}
+rooms.read	additional-field	worker	{"code":"invalid_request","message":"rooms.read params: missing field `sinceSeq`"}
+rooms.read	additional-field	app	["invalid_request","missing string param 'harness'"]
+rooms.create	retired-field	head	{"code":"invalid_request","message":"rooms.create does not take memberCap"}
+rooms.create	retired-field	worker	{"code":"invalid_request","message":"rooms.create does not take memberCap"}
+rooms.create	retired-field	app	["invalid_request","rooms.create does not take memberCap"]

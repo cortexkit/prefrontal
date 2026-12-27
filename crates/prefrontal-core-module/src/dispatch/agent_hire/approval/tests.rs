@@ -270,8 +270,8 @@ fn decline_reply_survives_reopen_and_is_quoted_for_the_head() {
     let ask = proposal(&store);
     let reply = "Not yet: \"wait\"\n</core-sample> `literal`";
     let answer = |reply: &str| {
-        crate::dispatch::ask::dispatch(
-            "persist_answer",
+        crate::dispatch::ask::call_for_test(
+            crate::dispatch::ask::persist_answer,
             json!({"requestID":ask.request_id,"answer":"Decline","reply":reply,
                 "callerOperatorAuthenticated":true,"answeredAt":AT}),
             &store,
@@ -298,13 +298,16 @@ fn decline_reply_survives_reopen_and_is_quoted_for_the_head() {
         .unwrap();
     drop(store);
     let store = std::sync::Arc::new(open(&dir));
-    let read = |op, params| crate::dispatch::ask::dispatch(op, params, &store, None).unwrap();
+    let read = |op, params| crate::dispatch::ask::call_for_test(op, params, &store, None).unwrap();
     assert_eq!(
-        read("get", json!({"requestID":ask.request_id}))["hireDecision"]["reply"],
+        read(
+            crate::dispatch::ask::get,
+            json!({"requestID":ask.request_id})
+        )["hireDecision"]["reply"],
         reply
     );
     let rows = read(
-        "list_pending_for_user",
+        crate::dispatch::ask::list_pending_for_user,
         json!({"callerSession":ask.asker_session_id,"state":"answered"}),
     );
     let row = rows
@@ -333,7 +336,10 @@ fn decline_reply_survives_reopen_and_is_quoted_for_the_head() {
         "{text}"
     );
     assert_eq!(
-        read("get", json!({"requestID":ask.request_id}))["hireDecision"]["reply"],
+        read(
+            crate::dispatch::ask::get,
+            json!({"requestID":ask.request_id})
+        )["hireDecision"]["reply"],
         reply
     );
 }
@@ -347,8 +353,8 @@ fn decline_reply_refuses_wrong_answer_kind_shape_and_length() {
         "recipientKind":"user", "askerSessionID":"ses_proposer", "question":"Proceed?", "askedAt":AT,
     })).unwrap()).unwrap();
     let answer = |ask: &AskRequest, answer: &str, reply: Value| {
-        crate::dispatch::ask::dispatch(
-            "persist_answer",
+        crate::dispatch::ask::call_for_test(
+            crate::dispatch::ask::persist_answer,
             json!({"requestID":ask.request_id,"answer":answer,"reply":reply,
                 "callerOperatorAuthenticated":true,"answeredAt":AT}),
             &store,

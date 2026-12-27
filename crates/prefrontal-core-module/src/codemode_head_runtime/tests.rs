@@ -1,4 +1,5 @@
 use super::*;
+use crate::operations::Op;
 use prefrontal_core::manager::{store::ManagerTaskStore, task_record::RecordTaskInput};
 use prefrontal_core::{peer_messages::PeerMessageStore, work_graph::WorkGraphStore};
 use prefrontal_core_module::core_config::applied::fixtures::publish_project;
@@ -1189,9 +1190,14 @@ async fn program_ask_refuses_direct_only_actions_before_writing() {
     };
     let snapshot = async || {
         let count = f.state.store.count_ask_list(scope, "all").unwrap();
-        let request = op(&f.state, &f.head, "ask.get", json!({"requestID":"ask-own"}))
-            .await
-            .unwrap();
+        let request = op(
+            &f.state,
+            &f.head,
+            Op::AskGet,
+            json!({"requestID":"ask-own"}),
+        )
+        .await
+        .unwrap();
         (count, request)
     };
     let before = snapshot().await;
@@ -1246,7 +1252,7 @@ async fn direct_ask_dismiss_refusal_does_not_expose_a_foreign_parent_ask() {
     let reply = op(
         &f.state,
         &f.head,
-        "ask.resolve_user_ask",
+        Op::AskResolveUserAsk,
         json!({
             "requestID": "ask-parent", "askerSessionID": f.head.session,
         }),
@@ -2744,7 +2750,7 @@ async fn program_peer_send_reply_also_names_unknown_work_ids() {
     let inbox = op(
         &f.state,
         &f.head,
-        "peer.list_inbox",
+        Op::PeerListInbox,
         json!({"toSessionID": "ses_caller", "callerHarness": "pi", "callerDirectory": f.head.route_origin_path, "state": "all", "limit": 100, "offset": 0}),
     )
     .await
@@ -2760,14 +2766,14 @@ async fn program_calls_use_recorded_head_not_request_identity() {
     let now = now_ms() as i64;
     let tool_call_id = "program-peer";
     let send_id = format!("call:{:x}", Sha256::digest(tool_call_id.as_bytes()));
-    let sent = op(&f.state, &f.head, "peer.enqueue_message", json!({"agent":"Caller", "sendID":send_id,
+    let sent = op(&f.state, &f.head, Op::PeerEnqueueMessage, json!({"agent":"Caller", "sendID":send_id,
         "fromName":"not-authority", "fromSessionID":"ses_caller","fromHarness":"pi", "body":"hello from program", "urgency":"medium", "toDirectory":f.head.route_origin_path,"createdAt":now})).await.unwrap();
     assert_ne!(sent["outcome"], "refused", "{sent}");
     let expected = text(
         op(
             &f.state,
             &f.head,
-            "peer.render",
+            Op::PeerRender,
             json!({"operation":"peer_send","args":{"send_id":send_id},"outcome":sent}),
         )
         .await
@@ -2804,11 +2810,11 @@ async fn program_calls_use_recorded_head_not_request_identity() {
     );
 
     let args = json!({"verb":"update","ops":[{"op":"post","lane":"status","blockId":"status.main","kind":"status","props":{"text":"program board status","state":"active"},"sendId":"program-board"}]});
-    let expected = text(op(&f.state, &f.head, "board.render", json!({"harness":"pi","session":"ses_caller","callerDirectory":f.head.route_origin_path,"args":args,"nowMs":now})).await.unwrap()).unwrap();
+    let expected = text(op(&f.state, &f.head, Op::BoardRender, json!({"harness":"pi","session":"ses_caller","callerDirectory":f.head.route_origin_path,"args":args,"nowMs":now})).await.unwrap()).unwrap();
     let updated = call(&mut module, route, "board", args).await;
     assert_eq!(result_text(&updated), expected);
     let shown = call(&mut module, route, "board", json!({"verb":"show"})).await;
-    let direct = text(op(&f.state, &f.head, "board.render", json!({"harness":"pi","session":"ses_caller","callerDirectory":f.head.route_origin_path,"args":{"verb":"show"},"nowMs":now_ms()})).await.unwrap()).unwrap();
+    let direct = text(op(&f.state, &f.head, Op::BoardRender, json!({"harness":"pi","session":"ses_caller","callerDirectory":f.head.route_origin_path,"args":{"verb":"show"},"nowMs":now_ms()})).await.unwrap()).unwrap();
     assert_eq!(result_text(&shown), direct);
     assert!(direct.contains("program board status"), "{direct}");
     module.shutdown().await;
@@ -2818,11 +2824,11 @@ async fn program_calls_use_recorded_head_not_request_identity() {
 async fn program_peer_reads_match_the_plugin_op_path() {
     let f = Fixture::new().await;
     let now = now_ms() as i64;
-    let sent = op(&f.state, &f.head, "peer.enqueue_message", json!({"agent":"Caller", "sendID":"read-parity", "fromName":"Caller","fromSessionID":"ses_caller","fromHarness":"pi","body":"read parity","urgency":"medium","toDirectory":f.head.route_origin_path,"createdAt":now})).await.unwrap();
+    let sent = op(&f.state, &f.head, Op::PeerEnqueueMessage, json!({"agent":"Caller", "sendID":"read-parity", "fromName":"Caller","fromSessionID":"ses_caller","fromHarness":"pi","body":"read parity","urgency":"medium","toDirectory":f.head.route_origin_path,"createdAt":now})).await.unwrap();
     let pmid = sent["pmid"].as_str().unwrap();
-    let mut peers = op(&f.state, &f.head, "peer.list_peers", json!({"addedBySessionID":"ses_caller","callerHarness":"pi","callerDirectory":f.head.route_origin_path})).await.unwrap();
+    let mut peers = op(&f.state, &f.head, Op::PeerListPeers, json!({"addedBySessionID":"ses_caller","callerHarness":"pi","callerDirectory":f.head.route_origin_path})).await.unwrap();
     peers["operation"] = json!("peer_list");
-    let expected = text(op(&f.state, &f.head, "peer.render", peers).await.unwrap()).unwrap();
+    let expected = text(op(&f.state, &f.head, Op::PeerRender, peers).await.unwrap()).unwrap();
     assert_eq!(
         execute(&f.state, &f.head, "peer_list", &json!({}), "list", now)
             .await
@@ -2836,17 +2842,17 @@ async fn program_peer_reads_match_the_plugin_op_path() {
     list["limit"] = json!(20);
     list["offset"] = json!(0);
     list["withScopeDiagnostics"] = json!(true);
-    let inbox = op(&f.state, &f.head, "peer.list_inbox", list.clone())
+    let inbox = op(&f.state, &f.head, Op::PeerListInbox, list.clone())
         .await
         .unwrap();
-    let total = op(&f.state, &f.head, "peer.count_inbox", list.clone())
+    let total = op(&f.state, &f.head, Op::PeerCountInbox, list.clone())
         .await
         .unwrap();
     list["state"] = json!("read");
-    let omitted = op(&f.state, &f.head, "peer.count_inbox", list)
+    let omitted = op(&f.state, &f.head, Op::PeerCountInbox, list)
         .await
         .unwrap();
-    let expected = text(op(&f.state, &f.head, "peer.render", json!({"operation":"inbox_list","messages":inbox["messages"],"total":total,"state":"unread","omittedReadCount":omitted,"offset":0,"otherScopeCount":inbox["otherScopeCount"],"otherScopes":inbox["otherScopes"],"now_ms":now})).await.unwrap()).unwrap();
+    let expected = text(op(&f.state, &f.head, Op::PeerRender, json!({"operation":"inbox_list","messages":inbox["messages"],"total":total,"state":"unread","omittedReadCount":omitted,"offset":0,"otherScopeCount":inbox["otherScopeCount"],"otherScopes":inbox["otherScopes"],"now_ms":now})).await.unwrap()).unwrap();
     assert_eq!(
         execute(
             &f.state,
@@ -2861,12 +2867,12 @@ async fn program_peer_reads_match_the_plugin_op_path() {
         .text,
         expected
     );
-    let message = op(&f.state, &f.head, "peer.get_inbox_message", json!({"id":pmid,"toSessionID":"ses_caller","callerHarness":"pi","callerDirectory":f.head.route_origin_path})).await.unwrap();
+    let message = op(&f.state, &f.head, Op::PeerGetInboxMessage, json!({"id":pmid,"toSessionID":"ses_caller","callerHarness":"pi","callerDirectory":f.head.route_origin_path})).await.unwrap();
     let expected = text(
         op(
             &f.state,
             &f.head,
-            "peer.render",
+            Op::PeerRender,
             json!({"operation":"inbox_read","message":message,"marked_read":true,"now_ms":now}),
         )
         .await
@@ -2899,7 +2905,7 @@ async fn program_peer_reads_match_the_plugin_op_path() {
         op(
             &f.state,
             &f.head,
-            "peer.render",
+            Op::PeerRender,
             json!({"operation":"tool_error","kind":"inbox_missing","pmid":"missing"}),
         )
         .await
@@ -2947,8 +2953,7 @@ async fn peer_list_reports_matching_agents_outside_workspace() {
         ]
     );
     assert_eq!(reply["outsideMatchCount"], 2);
-    let rendered = prefrontal_core_module::peer_render::dispatch(
-        prefrontal_core_module::peer_render::OP_RENDER,
+    let rendered = prefrontal_core_module::peer_render::render(
         &json!({"operation":"peer_list", "query":"cingu", "peers":reply["peers"], "outsideMatchCount":reply["outsideMatchCount"]}),
     ).unwrap();
     assert!(rendered["rendered_text"].as_str().unwrap().ends_with(
@@ -3027,8 +3032,7 @@ async fn peer_list_omits_outside_hint_when_no_agent_matches() {
         })
         .await
         .unwrap();
-    let rendered = prefrontal_core_module::peer_render::dispatch(
-        prefrontal_core_module::peer_render::OP_RENDER,
+    let rendered = prefrontal_core_module::peer_render::render(
         &json!({"operation":"peer_list", "scope":"workspace", "query":"missing", "peers":reply["peers"], "outsideMatchCount":reply["outsideMatchCount"]}),
     ).unwrap();
     assert!(!rendered["rendered_text"]
@@ -3126,7 +3130,7 @@ async fn program_peer_send_resend_answers_with_the_original_message() {
         let send = op_with_attestation(
             &f.state,
             &f.head,
-            "peer.enqueue_message",
+            crate::operations::Op::PeerEnqueueMessage,
             send,
             &verified,
             None,
@@ -3172,7 +3176,7 @@ async fn peer_inbox_read_returns_the_wake_attestation_and_list_only_flags_it() {
         let sent = op_with_attestation(
             &f.state,
             &f.head,
-            "peer.enqueue_message",
+            crate::operations::Op::PeerEnqueueMessage,
             json!({
                 "agent":"Caller", "sendID":format!("attest-peer-{i}"), "fromName":"Caller",
                 "fromSessionID":"ses_caller", "fromHarness":"pi", "urgency":"low",
@@ -3327,7 +3331,7 @@ async fn peer_inbox_list_retires_full_text_but_not_excerpts_or_unlisted_rows() {
         let sent = op(
             &f.state,
             &f.head,
-            "peer.enqueue_message",
+            Op::PeerEnqueueMessage,
             json!({
                 "agent":"Caller", "sendID":format!("list-peer-{i}"), "fromName":"Caller",
                 "fromSessionID":"ses_caller", "fromHarness":"pi", "body":body,
@@ -3414,7 +3418,7 @@ async fn program_room_and_work_reads_match_the_plugin_op_path() {
     let now = now_ms() as i64;
     for f in [&f, &program_fixture] {
         crate::room_hub_test_support::attach(&f.state.store);
-        let sent = dispatch_room("rooms.tool", json!({"harness":"pi","sessionId":"ses_caller","callerDirectory":f.head.route_origin_path,"tool":"room","input":{"action":"create","title":"Program room","invitees":[]},"nowMs":now,"logicalCallId":"program-create"}), &f.state.store, Some(&f.head.route_origin_path), None).unwrap();
+        let sent = dispatch_room(crate::operations::Op::RoomsTool, json!({"harness":"pi","sessionId":"ses_caller","callerDirectory":f.head.route_origin_path,"tool":"room","input":{"action":"create","title":"Program room","invitees":[]},"nowMs":now,"logicalCallId":"program-create"}), &f.state.store, Some(&f.head.route_origin_path), None).unwrap();
         assert!(sent.value["rendered_text"]
             .as_str()
             .unwrap()
@@ -3449,7 +3453,7 @@ async fn program_room_and_work_reads_match_the_plugin_op_path() {
         json!({"action":"list"}),
         json!({"action":"post","room_id":"rm_program-create","text":"hello"}),
     ] {
-        let expected = dispatch_room("rooms.tool", json!({"harness":"pi","sessionId":"ses_caller","callerDirectory":f.head.route_origin_path,"tool":"room","input":input,"nowMs":now,"logicalCallId":"room-parity"}), &f.state.store, Some(&f.head.route_origin_path), None).unwrap().value;
+        let expected = dispatch_room(crate::operations::Op::RoomsTool, json!({"harness":"pi","sessionId":"ses_caller","callerDirectory":f.head.route_origin_path,"tool":"room","input":input,"nowMs":now,"logicalCallId":"room-parity"}), &f.state.store, Some(&f.head.route_origin_path), None).unwrap().value;
         assert_eq!(
             execute(
                 &program_fixture.state,
@@ -4021,7 +4025,7 @@ async fn program_room_mutations_and_peer_discard_reach_the_direct_handlers() {
         "{}",
         expected.text
     );
-    let sent = op(&f.state, &f.head, "peer.enqueue_message", json!({"agent":"Caller","sendID":"discard-parity","fromName":"Caller","fromSessionID":"ses_caller","fromHarness":"pi","body":"discard parity","urgency":"medium","toDirectory":f.head.route_origin_path,"createdAt":now_ms() as i64})).await.unwrap();
+    let sent = op(&f.state, &f.head, Op::PeerEnqueueMessage, json!({"agent":"Caller","sendID":"discard-parity","fromName":"Caller","fromSessionID":"ses_caller","fromHarness":"pi","body":"discard parity","urgency":"medium","toDirectory":f.head.route_origin_path,"createdAt":now_ms() as i64})).await.unwrap();
     let pmid = sent["pmid"].as_str().unwrap();
     let reply = call(
         &mut module,
@@ -4031,7 +4035,7 @@ async fn program_room_mutations_and_peer_discard_reach_the_direct_handlers() {
     )
     .await;
     assert_eq!(result_text(&reply), format!("discarded {pmid}"));
-    assert!(op(&f.state, &f.head, "peer.get_inbox_message", json!({"id":pmid,"toSessionID":"ses_caller","callerHarness":"pi","callerDirectory":f.head.route_origin_path})).await.unwrap().is_null());
+    assert!(op(&f.state, &f.head, Op::PeerGetInboxMessage, json!({"id":pmid,"toSessionID":"ses_caller","callerHarness":"pi","callerDirectory":f.head.route_origin_path})).await.unwrap().is_null());
     module.shutdown().await;
 }
 

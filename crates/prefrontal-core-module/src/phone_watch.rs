@@ -748,7 +748,7 @@ fn baseline_of(rows: &[(String, Value)]) -> Baseline {
 fn store_read(
     state: &CoreState,
     route: Option<&RouteContext>,
-    method: &str,
+    op: crate::operations::Op,
     params: Value,
 ) -> Result<Value, crate::op_error::OpError> {
     let route_root = route.and_then(|route| {
@@ -759,15 +759,17 @@ fn store_read(
     });
     let binding = route.and_then(RouteContext::binding_snapshot);
     let principal = crate::bound_session(route);
-    crate::dispatch_with_identity_and_config_with_workspace_roster(
-        method,
+    crate::management_request::store::call(
+        op,
         params,
         &state.store,
-        route_root.as_deref(),
-        principal,
-        binding,
-        None,
-        crate::operator_app_authority::operator_app(route),
+        crate::management_request::store::StoreContext {
+            route_project_root: route_root.as_deref(),
+            principal,
+            route_binding: binding.as_ref(),
+            operator_app: crate::operator_app_authority::operator_app(route),
+            ..Default::default()
+        },
     )
 }
 
@@ -807,8 +809,12 @@ impl Watch {
             SnapshotKind::Asks | SnapshotKind::Notices => {
                 let state = Arc::clone(&self.state);
                 let route = self.route.clone();
-                let method = self.op.read_method();
-                let page = blocking(move || store_read(&state, route.as_ref(), method, params))
+                let op = if kind == SnapshotKind::Asks {
+                    crate::operations::Op::AskListPendingForUser
+                } else {
+                    crate::operations::Op::NoticeList
+                };
+                let page = blocking(move || store_read(&state, route.as_ref(), op, params))
                     .await
                     .ok_or_else(ReadFailure::worker_failed)?
                     .map_err(op_failure)?;

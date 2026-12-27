@@ -40,8 +40,8 @@ fn form_questions() -> Value {
 }
 
 fn record_form(store: &SharedStore, id: &str, questions: Value) -> Value {
-    let reply = dispatch(
-        "record",
+    let reply = call_for_test(
+        super::record,
         json!({
             "requestID": id,
             "recipientKind": "user",
@@ -59,8 +59,8 @@ fn record_form(store: &SharedStore, id: &str, questions: Value) -> Value {
 }
 
 fn record_single(store: &SharedStore, id: &str) -> Value {
-    dispatch(
-        "record",
+    call_for_test(
+        super::record,
         json!({
             "requestID": id,
             "recipientKind": "user",
@@ -77,7 +77,7 @@ fn record_single(store: &SharedStore, id: &str) -> Value {
 }
 
 fn get_ask(store: &SharedStore, id: &str) -> Value {
-    dispatch("get", json!({ "requestID": id }), store, None).unwrap()
+    call_for_test(super::get, json!({ "requestID": id }), store, None).unwrap()
 }
 
 fn answer_form(store: &SharedStore, id: &str, extra: Value) -> Value {
@@ -89,7 +89,7 @@ fn answer_form(store: &SharedStore, id: &str, extra: Value) -> Value {
     for (key, value) in extra.as_object().unwrap() {
         params[key] = value.clone();
     }
-    dispatch("persist_answer", params, store, None).unwrap()
+    call_for_test(super::persist_answer, params, store, None).unwrap()
 }
 
 fn update_form(store: &SharedStore, id: &str, extra: Value) -> Value {
@@ -101,12 +101,12 @@ fn update_form(store: &SharedStore, id: &str, extra: Value) -> Value {
     for (key, value) in extra.as_object().unwrap() {
         params[key] = value.clone();
     }
-    dispatch("update_user_ask", params, store, None).unwrap()
+    call_for_test(super::update_user_ask, params, store, None).unwrap()
 }
 
 fn pending_for_asker(store: &SharedStore) -> Value {
-    dispatch(
-        "list_pending_for_user",
+    call_for_test(
+        super::list_pending_for_user,
         json!({ "askerSessionID": FORM_ASKER }),
         store,
         None,
@@ -123,7 +123,7 @@ fn refused_record(store: &SharedStore, extra: Value) -> Value {
     for (key, value) in extra.as_object().unwrap() {
         params[key] = value.clone();
     }
-    let reply = dispatch("record", params, store, None).unwrap();
+    let reply = call_for_test(super::record, params, store, None).unwrap();
     assert_eq!(reply["ok"], false, "{reply}");
     assert_eq!(reply["code"], "invalid_form", "{reply}");
     assert_eq!(
@@ -214,8 +214,8 @@ fn form_record_refuses_form_level_shape_errors() {
         reply["errors"],
         json!([{"question_id": null, "field": "title", "reason": "too_long"}])
     );
-    let accepted = dispatch(
-        "record",
+    let accepted = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_form_long_title",
             "recipientKind": "user",
@@ -663,8 +663,8 @@ async fn head_form_ask_activity_records_after_commit_without_form_values() {
     let id = "ask_form_activity";
     let secret = "private form text must stay out of activity";
     let (ledger, sender) = observe_ask_activity(&env.store);
-    let recorded = dispatch(
-        "record",
+    let recorded = call_for_test(
+        super::record,
         json!({
             "requestID": id,
             "recipientKind": "user",
@@ -756,7 +756,7 @@ fn form_follow_up_reanchors_veto_window_and_fyi_resolves_immediately() {
     let env = form_env("form-follow-up-policy");
     let checkpoint = prefrontal_core_module::core_config::applied::fixtures::scoped_user(json!({"autonomy":{"level":0.4}}));
     let questions = json!([{"id":"first","kind":"text","title":"First","recommended":"keep"}]);
-    let create = dispatch("record", json!({"requestID":"window","recipientKind":"user","askerSessionID":FORM_ASKER,"title":"Plan","questions":questions,"askedAt":1_000,"reversibility":1.0}), &env.store, None).unwrap();
+    let create = call_for_test(super::record, json!({"requestID":"window","recipientKind":"user","askerSessionID":FORM_ASKER,"title":"Plan","questions":questions,"askedAt":1_000,"reversibility":1.0}), &env.store, None).unwrap();
     assert_eq!(create["request"]["silencePolicy"]["mode"], "veto_window", "{create}");
     let wait = create["request"]["silencePolicy"]["waitUntil"].as_i64().unwrap() - 1_000;
     assert!(wait > 0);

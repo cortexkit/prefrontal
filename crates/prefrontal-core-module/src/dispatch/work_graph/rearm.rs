@@ -62,7 +62,7 @@ fn include_leftovers(mut error: OpError, store: &SharedStore, item_id: &str) -> 
     error
 }
 
-pub(in crate::dispatch) fn rearm_slice(
+pub(crate) fn rearm_slice(
     params: Value,
     store: &SharedStore,
     route_project_root: Option<&Path>,

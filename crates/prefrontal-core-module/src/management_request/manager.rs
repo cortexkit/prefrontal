@@ -345,7 +345,29 @@ pub(crate) async fn serve(
         | WorkRenderPrompt
         | WorkRenderWait
         | WorkSetStatus
-        | WorkStampMerged => return None,
+        | WorkStampMerged
+        | PeerListPeers
+        | PeerListInbox
+        | PeerCountInbox
+        | PeerGetInboxMessage
+        | PeerMarkRead
+        | PeerDiscardMessage
+        | PeerRender
+        | AskAppendContext
+        | AskUpdateUserAsk
+        | AskSupervisorAnswer
+        | AskSupervisorEscalate
+        | AskRender
+        | RoomsRsvp
+        | RoomsEnter
+        | RoomsPollOpen
+        | RoomsPollVote
+        | RoomsPollClose
+        | RoomsGrantStage
+        | RoomsReleaseStage
+        | RoomsAgendaAdvance
+        | RoomsTool
+        | RoomsWaitStep => return None,
     };
     runtime
         .recheck_queued_notices_after_mutation(op.row().name, None)

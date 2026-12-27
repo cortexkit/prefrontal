@@ -648,8 +648,7 @@ async fn held_worker_ask_inline_files_belong_to_its_head_without_granting_artifa
             ).await)).unwrap()
         }
     };
-    let existing = artifacts_v2::dispatch(artifacts_v2::OP_CREATE,
-        json!({"kind": "file", "title": "existing.txt", "mime": "text/plain", "bytes_b64": "b2s=", "size": 2}),
+    let existing = artifacts_v2::create_artifact(json!({"kind": "file", "title": "existing.txt", "mime": "text/plain", "bytes_b64": "b2s=", "size": 2}),
         &state.store, &artifacts_v2::ArtifactCaller { agent_id: head.agent_id.clone(), project_id: None },
     ).unwrap();
     let refused = call("existing", json!({"question": "Read?", "artifact_ids": [existing["artifact_id"]]})).await;

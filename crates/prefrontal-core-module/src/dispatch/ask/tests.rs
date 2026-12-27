@@ -259,8 +259,7 @@ fn recorded_inline_attachment_preserves_bytes_in_a_file_artifact() {
     evidence_asker(&store);
     let bytes = (0..5_000_u32).map(|n| (n % 251) as u8).collect::<Vec<_>>();
     let body = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    evidence_dispatch(
-        "record",
+    record_evidence(
         &store,
         None,
         json!({
@@ -316,13 +315,13 @@ fn question_and_decision_creation_have_distinct_required_fields() {
     let question = json!({
         "recipientKind":"user", "askerSessionID":"ses_head", "question":"Which layout?"
     });
-    let plain = dispatch("record", question.clone(), &store, None).unwrap();
+    let plain = call_for_test(super::record, question.clone(), &store, None).unwrap();
     assert_eq!(plain["mode"], "park");
     assert_eq!(plain["request"]["silencePolicy"]["mode"], "block");
     let mut choice = question.clone();
     choice["options"] = json!(["Compact", "Wide"]);
     choice["recommended"] = json!("Compact");
-    let accepted = dispatch("record", choice.clone(), &store, None).unwrap();
+    let accepted = call_for_test(super::record, choice.clone(), &store, None).unwrap();
     assert_eq!(accepted["mode"], "park");
     assert_eq!(accepted["request"]["options"][0]["recommended"], true);
     for trigger in [
@@ -343,7 +342,7 @@ fn question_and_decision_creation_have_distinct_required_fields() {
             incomplete["scope"] = json!("The settings screen");
             incomplete["reversibility"] = json!(0.5);
             incomplete.as_object_mut().unwrap().remove(missing);
-            let error = dispatch("record", incomplete, &store, None).unwrap_err();
+            let error = call_for_test(super::record, incomplete, &store, None).unwrap_err();
             assert_eq!(error.code, "decision_fields_required");
             assert!(error.message.contains(field));
             assert!(!error.message.contains(present));
@@ -352,15 +351,15 @@ fn question_and_decision_creation_have_distinct_required_fields() {
         decision["whyItMatters"] = json!("The layout affects readability");
         decision["scope"] = json!("The settings screen");
         decision["reversibility"] = json!(0.5);
-        dispatch("record", decision.clone(), &store, None).unwrap();
+        call_for_test(super::record, decision.clone(), &store, None).unwrap();
         decision["defaultDecision"] = json!("Not an option");
-        assert!(dispatch("record", decision, &store, None).is_err());
+        assert!(call_for_test(super::record, decision, &store, None).is_err());
     }
     let mut reversible_question = question;
     reversible_question["reversibility"] = json!(1.0);
     assert_eq!(
-        dispatch("record", reversible_question, &store, None).unwrap()["request"]["silencePolicy"]
-            ["mode"],
+        call_for_test(super::record, reversible_question, &store, None).unwrap()["request"]
+            ["silencePolicy"]["mode"],
         "block"
     );
 }
@@ -374,7 +373,7 @@ fn missing_reversibility_turns_a_safe_default_into_a_recommendation() {
         "options": ["Short", "Long"], "defaultDecision": "Short",
         "whyItMatters": "The label must fit", "scope": "The header",
     });
-    let result = dispatch("record", params.clone(), &store, None).unwrap();
+    let result = call_for_test(super::record, params.clone(), &store, None).unwrap();
     assert_eq!(result["mode"], "park");
     assert_eq!(result["request"]["silencePolicy"]["mode"], "block");
     assert!(result["request"]["defaultDecision"].is_null());
@@ -387,11 +386,11 @@ fn missing_reversibility_turns_a_safe_default_into_a_recommendation() {
         .contains("default as the recommended option"));
 
     params["recommended"] = json!("Long");
-    let result = dispatch("record", params.clone(), &store, None).unwrap();
+    let result = call_for_test(super::record, params.clone(), &store, None).unwrap();
     assert!(result["request"]["options"][0]["recommended"].is_null());
     assert_eq!(result["request"]["options"][1]["recommended"], true);
     params["defaultDecision"] = json!("Unknown");
-    assert!(dispatch("record", params, &store, None).is_err());
+    assert!(call_for_test(super::record, params, &store, None).is_err());
 }
 
 #[test]
@@ -647,8 +646,8 @@ fn explicit_answer_dispatch_answers_the_question_left_open_by_chat_and_stays_fin
         .answered_at
         .is_none());
     let answer = |text: &str| {
-        dispatch(
-            "persist_answer",
+        call_for_test(
+            super::persist_answer,
             json!({
                 "requestID":"chat-override", "answer":text, "answeredAt":3_000,
                 "expectedRevision":1, "callerOperatorAuthenticated":true,
@@ -764,7 +763,7 @@ fn parent_ask_admission_requires_task_or_consult_lineage() {
         if let Some(parent) = parent {
             params["parentSessionID"] = json!(parent);
         }
-        dispatch("record", params, &store, None)
+        call_for_test(super::record, params, &store, None)
     };
 
     // No task and no consult: nobody could ever answer such an ask.
@@ -804,8 +803,8 @@ fn ask_question_at_240_unicode_scalar_values_is_accepted() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-question-240.db");
     let question = "🧭".repeat(240);
-    let result = dispatch(
-        "record",
+    let result = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_question_240", "recipientKind": "user",
             "askerSessionID": "ses_head", "question": question,
@@ -829,8 +828,8 @@ fn ask_question_at_241_unicode_scalar_values_is_refused_with_remedy() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-question-241.db");
     let question = "🧭".repeat(241);
-    let error = dispatch(
-        "record",
+    let error = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_question_241", "recipientKind": "user",
             "askerSessionID": "ses_head", "question": question,
@@ -851,8 +850,8 @@ fn ask_question_at_241_unicode_scalar_values_is_refused_with_remedy() {
 fn ask_update_refuses_question_over_240_unicode_scalar_values() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-update-question-241.db");
-    dispatch(
-        "record",
+    call_for_test(
+        super::record,
         json!({
             "requestID": "ask_update_question_241", "recipientKind": "user",
             "askerSessionID": "ses_head", "question": "Choose?",
@@ -863,8 +862,8 @@ fn ask_update_refuses_question_over_240_unicode_scalar_values() {
     .unwrap();
 
     let question = "🧭".repeat(241);
-    let error = dispatch(
-        "update_user_ask",
+    let error = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_update_question_241", "askerSessionID": "ses_head",
             "question": question,
@@ -893,8 +892,8 @@ fn worker_parent_asks_are_not_subject_to_user_question_limit() {
     let store = fresh_store("worker-ask-question-241.db");
     seed_worker_task(&store, "bg_question_limit", "ses_worker", "ses_parent");
     let question = "🧭".repeat(241);
-    let result = dispatch(
-        "record",
+    let result = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_worker_question_241", "recipientKind": "parent_session",
             "askerSessionID": "ses_worker", "taskID": "bg_question_limit",
@@ -919,8 +918,8 @@ fn provider_consent_records_are_not_subject_to_general_question_limit() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("consent-ask-question-241.db");
     let question = "🧭".repeat(241);
-    let result = dispatch(
-        "record",
+    let result = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_consent_question_241", "purpose": "provider_consent",
             "recipientKind": "user", "askerSessionID": "ses_head", "question": question,
@@ -943,8 +942,8 @@ fn provider_consent_records_are_not_subject_to_general_question_limit() {
 fn ask_recommended_option_rejects_a_nonmatching_label() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-recommended-invalid");
-    let error = dispatch(
-        "record",
+    let error = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_bad_recommendation", "recipientKind": "user",
             "askerSessionID": "ses_head", "question": "Deploy?",
@@ -970,8 +969,8 @@ fn ask_update_keeps_an_omitted_recommendation_replaces_a_sent_one_and_refuses_op
 {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-recommended-patch");
-    let created = dispatch(
-        "record",
+    let created = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_recommended", "recipientKind": "user",
             "askerSessionID": "ses_head", "question": "Deploy?",
@@ -992,8 +991,8 @@ fn ask_update_keeps_an_omitted_recommendation_replaces_a_sent_one_and_refuses_op
     assert_eq!(created["request"]["defaultDecision"], "Hold");
 
     // Only the question: options, default and recommendation are kept.
-    let updated = dispatch(
-        "update_user_ask",
+    let updated = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_recommended", "askerSessionID": "ses_head",
             "question": "Deploy after review?",
@@ -1014,8 +1013,8 @@ fn ask_update_keeps_an_omitted_recommendation_replaces_a_sent_one_and_refuses_op
     assert_eq!(updated["request"]["defaultDecision"], "Hold");
 
     // A sent recommendation replaces the stored one.
-    let moved = dispatch(
-        "update_user_ask",
+    let moved = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_recommended", "askerSessionID": "ses_head",
             "recommended": "Hold",
@@ -1043,8 +1042,8 @@ fn ask_update_keeps_an_omitted_recommendation_replaces_a_sent_one_and_refuses_op
     // New options that drop the stored recommendation are refused, and the
     // ask is left as it was.
     let before = store.get("ask_recommended").unwrap().unwrap();
-    let error = dispatch(
-        "update_user_ask",
+    let error = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_recommended", "askerSessionID": "ses_head",
             "options": ["Restart", "Cancel"],
@@ -1064,8 +1063,8 @@ fn ask_update_keeps_an_omitted_recommendation_replaces_a_sent_one_and_refuses_op
     assert_eq!(store.get("ask_recommended").unwrap().unwrap(), before);
 
     // New options that still contain it keep it.
-    let kept = dispatch(
-        "update_user_ask",
+    let kept = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_recommended", "askerSessionID": "ses_head",
             "options": ["Restart", "Hold"],
@@ -1083,8 +1082,8 @@ fn ask_update_keeps_an_omitted_recommendation_replaces_a_sent_one_and_refuses_op
 
     // An update naming nothing but the ask changes nothing and bumps no
     // revision: the kept recommendation matches the stored one.
-    let noop = dispatch(
-        "update_user_ask",
+    let noop = call_for_test(
+        super::update_user_ask,
         json!({ "requestID": "ask_recommended", "askerSessionID": "ses_head" }),
         &store,
         None,
@@ -1112,20 +1111,20 @@ fn ask_update_with_only_recommended_matches_restating_every_field() {
     for id in ["ask_patch", "ask_full"] {
         let mut record = framing.clone();
         record["requestID"] = json!(id);
-        dispatch("record", record, &store, None).unwrap();
+        call_for_test(super::record, record, &store, None).unwrap();
     }
     let patch = json!({
         "requestID": "ask_patch", "askerSessionID": "ses_head",
         "recommended": "Refuse and give the reason", "at": 5_000,
     });
-    let patched = dispatch("update_user_ask", patch.clone(), &store, None).unwrap();
+    let patched = call_for_test(super::update_user_ask, patch.clone(), &store, None).unwrap();
     let mut full = framing.clone();
     full["requestID"] = json!("ask_full");
     full["recommended"] = json!("Refuse and give the reason");
     // Both updates land at the same instant so the recomputed silence
     // policies are comparable.
     full["at"] = json!(5_000);
-    let restated = dispatch("update_user_ask", full, &store, None).unwrap();
+    let restated = call_for_test(super::update_user_ask, full, &store, None).unwrap();
 
     assert_eq!(patched["status"], "updated", "{patched}");
     assert_eq!(restated["status"], "updated", "{restated}");
@@ -1161,7 +1160,7 @@ fn ask_update_with_only_recommended_matches_restating_every_field() {
             "{key} differs between a patch and a full restatement"
         );
     }
-    let replay = dispatch("update_user_ask", patch, &store, None).unwrap();
+    let replay = call_for_test(super::update_user_ask, patch, &store, None).unwrap();
     assert_eq!(replay["status"], "unchanged", "{replay}");
     assert_eq!(replay["request"]["revision"], 2);
 }
@@ -1171,8 +1170,7 @@ fn ask_update_inherits_omitted_decision_fields_and_phone_options() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-update.db");
     evidence_asker(&store);
-    evidence_dispatch(
-        "record",
+    record_evidence(
         &store,
         None,
         json!({
@@ -1188,7 +1186,7 @@ fn ask_update_inherits_omitted_decision_fields_and_phone_options() {
         "requestID": "ask_old", "askerSessionID": FORM_ASKER,
         "question": "Deploy after the restart?", "context": "After",
     });
-    let result = dispatch("update_user_ask", patch.clone(), &store, None).unwrap();
+    let result = call_for_test(super::update_user_ask, patch.clone(), &store, None).unwrap();
     assert_eq!(result["status"], "updated");
     assert_eq!(result["mode"], "park");
     let updated = &result["request"];
@@ -1218,8 +1216,8 @@ fn ask_update_inherits_omitted_decision_fields_and_phone_options() {
             .unwrap(),
         b"ok"
     );
-    let pending = dispatch(
-        "list_pending_for_user",
+    let pending = call_for_test(
+        super::list_pending_for_user,
         json!({"askerSessionID": FORM_ASKER}),
         &store,
         None,
@@ -1230,13 +1228,13 @@ fn ask_update_inherits_omitted_decision_fields_and_phone_options() {
     assert_eq!(pending[0]["options"], updated["options"]);
     assert_eq!(pending[0]["answerKind"], "single");
     // A replayed update (a retried call) is recognised and writes nothing.
-    let replay = dispatch("update_user_ask", patch, &store, None).unwrap();
+    let replay = call_for_test(super::update_user_ask, patch, &store, None).unwrap();
     assert_eq!(replay["status"], "unchanged");
     assert_eq!(replay["request"]["requestID"], "ask_old");
     assert_eq!(replay["request"]["revision"], 2);
     // Only the asker may update.
-    let stranger = dispatch(
-        "update_user_ask",
+    let stranger = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_old", "askerSessionID": "ses_other", "question": "Mine?",
         }),
@@ -1256,8 +1254,7 @@ fn ask_update_replaces_explicit_options_and_clears_empty_values() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-update-options.db");
     evidence_asker(&store);
-    evidence_dispatch(
-        "record",
+    record_evidence(
         &store,
         None,
         json!({
@@ -1267,8 +1264,8 @@ fn ask_update_replaces_explicit_options_and_clears_empty_values() {
             "attachments": [{"title": "evidence", "mime": "text/plain", "contentB64": "b2s="}],
         }),
     );
-    let updated = dispatch(
-        "update_user_ask",
+    let updated = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_old", "askerSessionID": FORM_ASKER,
             "question": "Which?", "options": ["Restart", "Cancel"],
@@ -1282,8 +1279,8 @@ fn ask_update_replaces_explicit_options_and_clears_empty_values() {
         updated["request"]["options"],
         json!([{"label": "Restart"}, {"label": "Cancel"}])
     );
-    let cleared = dispatch(
-        "update_user_ask",
+    let cleared = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_old", "askerSessionID": FORM_ASKER,
             "question": "Explain?", "options": [],
@@ -1312,8 +1309,8 @@ fn ask_update_replaces_explicit_options_and_clears_empty_values() {
 fn work_answer_revision_rejects_a_changed_question_without_claiming_an_earlier_answer() {
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-work-revision.db");
-    dispatch(
-        "record",
+    call_for_test(
+        super::record,
         json!({
             "requestID": "ask_version", "recipientKind": "user", "askerSessionID": "ses_head",
             "question": "Deploy?", "options": ["Deploy", "Hold"],
@@ -1322,8 +1319,8 @@ fn work_answer_revision_rejects_a_changed_question_without_claiming_an_earlier_a
         None,
     )
     .unwrap();
-    dispatch(
-        "update_user_ask",
+    call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_version", "askerSessionID": "ses_head",
             "question": "Deploy despite the new risk?", "options": ["Deploy", "Hold"],
@@ -1332,8 +1329,8 @@ fn work_answer_revision_rejects_a_changed_question_without_claiming_an_earlier_a
         None,
     )
     .unwrap();
-    let stale = dispatch(
-        "persist_answer",
+    let stale = call_for_test(
+        super::persist_answer,
         json!({
             "requestID": "ask_version", "answer": "Deploy", "expectedRevision": 1,
             "callerOperatorAuthenticated": true,
@@ -1350,8 +1347,8 @@ fn work_answer_revision_rejects_a_changed_question_without_claiming_an_earlier_a
     assert!(stale["request"]["answeredAt"].is_null());
     assert!(stale.get("delivery").is_none());
     assert!(store.get("ask_version").unwrap().unwrap().answer.is_none());
-    let current = dispatch(
-        "persist_answer",
+    let current = call_for_test(
+        super::persist_answer,
         json!({
             "requestID": "ask_version", "answer": "Deploy", "expectedRevision": 2,
             "callerOperatorAuthenticated": true,
@@ -1367,8 +1364,8 @@ fn work_answer_revision_rejects_a_changed_question_without_claiming_an_earlier_a
 #[test]
 fn ask_revision_checked_dismiss_refuses_stale_and_accepts_current() {
     let store = fresh_store("ask-dismiss-revision.db");
-    dispatch(
-        "record",
+    call_for_test(
+        super::record,
         json!({
             "requestID": "ask_dismiss_revision", "recipientKind": "user",
             "askerSessionID": "ses_head", "question": "Deploy?", "askedAt": 10,
@@ -1377,8 +1374,8 @@ fn ask_revision_checked_dismiss_refuses_stale_and_accepts_current() {
         None,
     )
     .unwrap();
-    let updated = dispatch(
-        "update_user_ask",
+    let updated = call_for_test(
+        super::update_user_ask,
         json!({
             "requestID": "ask_dismiss_revision", "askerSessionID": "ses_head",
             "question": "Deploy despite the new risk?", "at": 20,
@@ -1388,8 +1385,8 @@ fn ask_revision_checked_dismiss_refuses_stale_and_accepts_current() {
     )
     .unwrap();
     let dismiss = |revision| {
-        dispatch(
-            "resolve_user_ask_checked",
+        call_for_test(
+            super::resolve_user_ask_checked,
             json!({
                 "requestID": "ask_dismiss_revision", "expectedRevision": revision,
                 "callerOperatorAuthenticated": true, "resolution": "Handled elsewhere", "at": 30,
@@ -1405,8 +1402,8 @@ fn ask_revision_checked_dismiss_refuses_stale_and_accepts_current() {
     assert_eq!(stale["request"], updated["request"]);
     assert!(stale["error"].is_string());
     assert_eq!(stale.as_object().unwrap().len(), 4);
-    let pending = dispatch(
-        "list_pending_for_user",
+    let pending = call_for_test(
+        super::list_pending_for_user,
         json!({"askerSessionID": "ses_head"}),
         &store,
         None,
@@ -1429,8 +1426,8 @@ fn ask_revision_checked_dismiss_refuses_stale_and_accepts_current() {
 #[test]
 fn ask_revision_checked_dismiss_requires_a_positive_integer() {
     let store = fresh_store("ask-dismiss-invalid-revision.db");
-    dispatch(
-        "record",
+    call_for_test(
+        super::record,
         json!({
             "requestID": "ask_dismiss_revision", "recipientKind": "user",
             "askerSessionID": "ses_head", "question": "Deploy?", "askedAt": 10,
@@ -1447,16 +1444,21 @@ fn ask_revision_checked_dismiss_requires_a_positive_integer() {
         cases.push(params);
     }
     for params in cases {
-        let err = dispatch("resolve_user_ask_checked", params.clone(), &store, None)
-            .expect_err("a missing or malformed expectedRevision must be refused");
+        let err = call_for_test(
+            super::resolve_user_ask_checked,
+            params.clone(),
+            &store,
+            None,
+        )
+        .expect_err("a missing or malformed expectedRevision must be refused");
         assert_eq!(err.code, "invalid_request", "{params}");
         assert!(err.message.contains("expectedRevision"), "{params}");
     }
     let ask = store.get("ask_dismiss_revision").unwrap().unwrap();
     assert!(ask.canceled_at.is_none() && ask.answer.is_none());
 
-    let unchecked = dispatch(
-        "resolve_user_ask",
+    let unchecked = call_for_test(
+        super::resolve_user_ask,
         json!({"requestID": "ask_dismiss_revision", "callerOperatorAuthenticated": true,
             "expectedRevision": 0}),
         &store,
@@ -1474,8 +1476,8 @@ fn answer_after_update_without_a_revision_is_refused_with_the_present_question()
     let _guard = AUTONOMY_ENV_LOCK.lock().unwrap();
     let store = fresh_store("ask-update-answer.db");
     for id in ["ask_kept", "ask_gone"] {
-        dispatch(
-            "record",
+        call_for_test(
+            super::record,
             json!({
                 "requestID": id, "recipientKind": "user", "askerSessionID": "ses_head",
                 "question": "Deploy?", "options": ["Deploy", "Hold"],
@@ -1484,8 +1486,8 @@ fn answer_after_update_without_a_revision_is_refused_with_the_present_question()
             None,
         )
         .unwrap();
-        dispatch(
-            "update_user_ask",
+        call_for_test(
+            super::update_user_ask,
             json!({
                 "requestID": id, "askerSessionID": "ses_head",
                 "question": "Deploy after the restart?", "options": ["Deploy", "Wait a day"],
@@ -1502,7 +1504,7 @@ fn answer_after_update_without_a_revision_is_refused_with_the_present_question()
         if let Some(revision) = revision {
             params["expectedRevision"] = json!(revision);
         }
-        dispatch("persist_answer", params, &store, None).unwrap()
+        call_for_test(super::persist_answer, params, &store, None).unwrap()
     };
     let unnamed = answer(None);
     assert_eq!(unnamed["code"], "ask_revised", "{unnamed}");
@@ -1512,8 +1514,8 @@ fn answer_after_update_without_a_revision_is_refused_with_the_present_question()
     assert_eq!(kept["ok"], true, "{kept}");
     assert_eq!(kept["request"]["answeredRevision"], 2);
 
-    let gone = dispatch(
-        "persist_answer",
+    let gone = call_for_test(
+        super::persist_answer,
         json!({
             "requestID": "ask_gone", "answer": "Hold", "callerOperatorAuthenticated": true,
         }),
@@ -1545,8 +1547,8 @@ fn record_reply_carries_module_owned_block_or_park_mode() {
     let store = fresh_store("record-mode.db");
     seed_worker_task(&store, "bg_mode", "ses_child", "ses_parent");
 
-    let parent = dispatch(
-        "record",
+    let parent = call_for_test(
+        super::record,
         json!({
             "requestID": "pq_mode",
             "recipientKind": "parent_session",
@@ -1562,8 +1564,8 @@ fn record_reply_carries_module_owned_block_or_park_mode() {
     assert_eq!(parent["mode"], "block");
     assert_eq!(parent["request"]["blocking"], true);
 
-    let user = dispatch(
-        "record",
+    let user = call_for_test(
+        super::record,
         json!({
             "requestID": "ask_mode",
             "recipientKind": "user",
@@ -1587,8 +1589,8 @@ fn answer_ask(
     caller_session: &str,
     operator_authenticated: bool,
 ) -> Result<Value, OpError> {
-    dispatch_with_artifact_route(
-        "persist_answer",
+    call_with_artifact_for_test(
+        super::persist_answer,
         json!({
             "requestID": request_id,
             "answer": "approved",
@@ -1614,8 +1616,8 @@ fn get_enforces_session_read_authority_without_leaking_existence() {
     std::fs::create_dir_all(&project).unwrap();
     record_answer_fixture(&store, &project, "ask-private", "user", "ses-asker", None);
     let read = |id: &str, session: &str, is_head: bool| {
-        dispatch(
-            "get",
+        call_for_test(
+            super::get,
             json!({"requestID":id,"callerSession":session,"callerIsHead":is_head}),
             &store,
             Some(&project),
@@ -1665,8 +1667,8 @@ fn head_list_is_bounded_but_shared_dispatch_and_single_reads_stay_full() {
     let long = "🦀".repeat(10_000);
     for i in 0..30 {
         let id = format!("ask-{i:03}");
-        dispatch(
-            "record",
+        call_for_test(
+            super::record,
             json!({
                 "requestID": id,
                 "recipientKind": "user",
@@ -1720,8 +1722,8 @@ fn head_list_is_bounded_but_shared_dispatch_and_single_reads_stay_full() {
             }
             assert!(list(if answered { "open" } else { "answered" }, scope).is_empty());
         }
-        let shared = dispatch(
-            "list_pending_for_user",
+        let shared = call_for_test(
+            super::list_pending_for_user,
             json!({"callerSession":"ses-asker", "callerIsHead":true, "state":"all"}),
             &store,
             None,
@@ -1735,7 +1737,8 @@ fn head_list_is_bounded_but_shared_dispatch_and_single_reads_stay_full() {
         if answered {
             assert_eq!(shared[0]["answer"], long);
         }
-        let operator = dispatch("list_pending_for_user", json!({}), &store, None).unwrap();
+        let operator =
+            call_for_test(super::list_pending_for_user, json!({}), &store, None).unwrap();
         if answered {
             assert!(operator.as_array().unwrap().is_empty());
         } else {
@@ -1744,8 +1747,8 @@ fn head_list_is_bounded_but_shared_dispatch_and_single_reads_stay_full() {
             assert_eq!(operator[0]["context"], long);
         }
     }
-    let full = dispatch(
-        "get",
+    let full = call_for_test(
+        super::get,
         json!({"requestID":"ask-029", "callerSession":"ses-asker"}),
         &store,
         None,
@@ -1762,8 +1765,8 @@ fn app_pending_ask_page_uses_stable_cursor_and_preserves_scope() {
     let project = temp_path("app-pending-ask-page-project");
     std::fs::create_dir_all(&project).unwrap();
     for i in (0..=201).rev() {
-        dispatch(
-            "record",
+        call_for_test(
+            super::record,
             json!({
                 "requestID": format!("ask-{i:03}"), "recipientKind": "user",
                 "askerSessionID": if i == 201 { "ses-other" } else { "ses-page" },
@@ -1775,7 +1778,7 @@ fn app_pending_ask_page_uses_stable_cursor_and_preserves_scope() {
         )
         .unwrap();
     }
-    let read = |params| dispatch("list_pending_for_user", params, &store, None).unwrap();
+    let read = |params| call_for_test(super::list_pending_for_user, params, &store, None).unwrap();
     for scope in [
         json!({}),
         json!({"askerSessionID":"ses-page"}),
@@ -1835,7 +1838,7 @@ fn answered_state_lists_session_asks_after_answer_delivery() {
         if let Some(state) = state {
             params["state"] = json!(state);
         }
-        dispatch("list_pending_for_user", params, &store, None).unwrap()
+        call_for_test(super::list_pending_for_user, params, &store, None).unwrap()
     };
     assert_eq!(list(None).as_array().unwrap().len(), 1);
     assert_eq!(list(Some("answered"))[0]["requestID"], "ask-answered");
@@ -1857,8 +1860,8 @@ fn read_returns_answer_and_parent_provenance() {
         Some("ses-parent"),
     );
     answer_ask(&store, &project, "ask-recover", "ses-parent", false).unwrap();
-    let request = dispatch(
-        "get",
+    let request = call_for_test(
+        super::get,
         json!({"requestID":"ask-recover","callerSession":"ses-child"}),
         &store,
         None,
@@ -1867,11 +1870,8 @@ fn read_returns_answer_and_parent_provenance() {
     assert_eq!(request["answer"], "approved");
     assert_eq!(request["answeredBy"], "ses-parent");
     assert!(request["answeredAtMs"].is_i64());
-    let reply = ask_render::dispatch(
-        "ask.render",
-        &json!({"operation":"read","now_ms":20_000,"request":request}),
-    )
-    .unwrap();
+    let reply =
+        ask_render::render(&json!({"operation":"read","now_ms":20_000,"request":request})).unwrap();
     let text = reply["rendered_text"].as_str().unwrap();
     assert!(text.contains("Question: Approve?"), "{text}");
     assert!(text.contains("Answer: approved"), "{text}");
@@ -1901,7 +1901,7 @@ fn record_answer_fixture(
         params["parentSessionID"] = json!(parent_session);
         params["taskID"] = json!(task_id);
     }
-    dispatch("record", params, store, Some(project)).unwrap();
+    call_for_test(super::record, params, store, Some(project)).unwrap();
 }
 
 fn answer_owner_loop_ask(
@@ -1911,8 +1911,8 @@ fn answer_owner_loop_ask(
     answer: &str,
 ) -> Value {
     record_answer_fixture(store, project, request_id, "user", "ses-owner", None);
-    dispatch_with_artifact_route(
-        "persist_answer",
+    call_with_artifact_for_test(
+        super::persist_answer,
         json!({
             "requestID": request_id,
             "answer": answer,
@@ -1948,7 +1948,7 @@ async fn head_user_ask_activity_follows_commits_and_never_records_answer_text() 
         for (key, value) in extra.as_object().unwrap() {
             params[key] = value.clone();
         }
-        dispatch("record", params, &store, Some(&project)).unwrap()
+        call_for_test(super::record, params, &store, Some(&project)).unwrap()
     };
 
     let choice_id = "ask_ledger_choice";
@@ -1961,8 +1961,8 @@ async fn head_user_ask_activity_follows_commits_and_never_records_answer_text() 
     assert!(AskStore::get(store.as_ref(), choice_id).unwrap().is_some());
     sender.wait_for(1).await;
 
-    let answer = dispatch_with_artifact_route(
-        "persist_answer",
+    let answer = call_with_artifact_for_test(
+        super::persist_answer,
         json!({
             "requestID": choice_id,
             "answer": "approved",
@@ -1995,8 +1995,8 @@ async fn head_user_ask_activity_follows_commits_and_never_records_answer_text() 
         json!({"answerKind":"free_form"}),
     );
     sender.wait_for(3).await;
-    let free_answer = dispatch_with_artifact_route(
-        "persist_answer",
+    let free_answer = call_with_artifact_for_test(
+        super::persist_answer,
         json!({
             "requestID": free_id,
             "answer": secret,
@@ -2025,8 +2025,8 @@ async fn head_user_ask_activity_follows_commits_and_never_records_answer_text() 
     file_ask(dismiss_id, "Continue without this decision?", json!({}));
     sender.wait_for(5).await;
     let resolution = "free text dismissal reason must stay private";
-    let dismissed = dispatch(
-        "resolve_user_ask",
+    let dismissed = call_for_test(
+        super::resolve_user_ask,
         json!({
             "requestID": dismiss_id,
             "askerSessionID": "ses_head",
@@ -2088,8 +2088,8 @@ async fn ask_activity_lookup_failure_never_changes_committed_replies() {
     let ask_id = "ask_lookup_failure";
     store.fail_next_head_user_ask_activity_lookup();
 
-    let recorded = dispatch(
-        "record",
+    let recorded = call_for_test(
+        super::record,
         json!({
             "requestID": ask_id,
             "recipientKind": "user",
@@ -2108,8 +2108,8 @@ async fn ask_activity_lookup_failure_never_changes_committed_replies() {
     assert!(AskStore::get(store.as_ref(), ask_id).unwrap().is_some());
 
     store.fail_next_head_user_ask_activity_lookup();
-    let answered = dispatch_with_artifact_route(
-        "persist_answer",
+    let answered = call_with_artifact_for_test(
+        super::persist_answer,
         json!({
             "requestID": ask_id,
             "answer": "approved",
@@ -2384,8 +2384,8 @@ fn ask_pointer_refuses_foreign_project_by_id_and_failing_check() {
 fn parent_delivery_wire_preserves_decisions_and_claim_identity() {
     let store = fresh_store("parent-delivery-wire.db");
     seed_worker_task(&store, "bg_wire", "ses_child", "ses_parent");
-    dispatch(
-        "record",
+    call_for_test(
+        super::record,
         json!({
             "requestID": "ask_wire", "recipientKind": "parent_session",
             "askerSessionID": "ses_child", "taskID": "bg_wire", "question": "Which?",
@@ -2397,7 +2397,7 @@ fn parent_delivery_wire_preserves_decisions_and_claim_identity() {
     )
     .unwrap();
     store.persist_answer("ask_wire", "B", 100).unwrap();
-    let ask = dispatch("get", json!({"requestID":"ask_wire"}), &store, None).unwrap();
+    let ask = call_for_test(super::get, json!({"requestID":"ask_wire"}), &store, None).unwrap();
     assert_eq!(ask["context"], "Preserve work");
     assert_eq!(ask["whyItMatters"], "Avoid loss");
     assert_eq!(ask["defaultDecision"], "B");
@@ -2416,7 +2416,7 @@ fn parent_delivery_wire_preserves_decisions_and_claim_identity() {
 fn conflicting_answer_names_the_earlier_answer_and_delivery_state() {
     let store = fresh_store("answer-conflict-receipt.db");
     seed_worker_task(&store, "bg_conflict", "ses_child", "ses_parent");
-    dispatch("record", json!({"requestID":"ask_conflict", "recipientKind":"parent_session", "askerSessionID":"ses_child", "taskID":"bg_conflict", "question":"Which?"}), &store, None).unwrap();
+    call_for_test(super::record, json!({"requestID":"ask_conflict", "recipientKind":"parent_session", "askerSessionID":"ses_child", "taskID":"bg_conflict", "question":"Which?"}), &store, None).unwrap();
     store
         .persist_answer("ask_conflict", "Preserve the stack", 100)
         .unwrap();
@@ -2445,8 +2445,8 @@ fn claimed_provider_consent_delivery_is_single_winner_and_suppresses_head_redeli
     let home = temp_path("claimed-provider-consent-home");
     std::fs::create_dir_all(&home).unwrap();
     let _home = ScopedEnvVar::set("HOME", &home);
-    dispatch(
-        "record",
+    call_for_test(
+        super::record,
         json!({
             "requestID": "ask-provider-consent-claim",
             "purpose": "provider_consent",
@@ -2510,7 +2510,7 @@ fn frozen_provider_consent_record_refuses_without_a_row_and_general_record_succe
         .unwrap();
     let mut params = json!({"requestID":"refused","purpose":"provider_consent","recipientKind":"user","askerSessionID":"ses_provider","question":"Allow?","options":["allow","deny"],"defaultDecision":"deny","materialDamage":true});
     assert_eq!(
-        dispatch("record", params.clone(), &store, None)
+        call_for_test(super::record, params.clone(), &store, None)
             .unwrap_err()
             .code,
         "elicitation_frozen"
@@ -2521,7 +2521,7 @@ fn frozen_provider_consent_record_refuses_without_a_row_and_general_record_succe
     params["whyItMatters"] = json!("Account access");
     params["scope"] = json!("This account");
     params["reversibility"] = json!(0.5);
-    dispatch("record", params, &store, None).unwrap();
+    call_for_test(super::record, params, &store, None).unwrap();
     assert!(AskStore::get(store.as_ref(), "ordinary").unwrap().is_some());
 }
 
@@ -2548,7 +2548,7 @@ fn record_user_ask(
     if let Some(dir) = caller_directory {
         params["callerDirectory"] = Value::String(dir.to_string_lossy().to_string());
     }
-    dispatch("record", params, store, Some(route_project_root)).unwrap()
+    call_for_test(super::record, params, store, Some(route_project_root)).unwrap()
 }
 
 #[test]
@@ -2607,8 +2607,14 @@ fn a_question_filed_just_before_the_quiet_hours_keeps_its_countdown_for_after_th
             settings: Some(&settings),
             ..Default::default()
         };
-        let filed =
-            dispatch_with_evidence_root("record", params, &store, None, None, Some(context));
+        let filed = super::record(
+            params,
+            &store,
+            AskRoute {
+                ask: context,
+                ..AskRoute::default()
+            },
+        );
         filed.unwrap()["request"]["silencePolicy"]["waitUntil"]
             .as_i64()
             .unwrap()
@@ -2634,8 +2640,7 @@ fn operator_device_reads_the_evidence_of_an_ask_addressed_to_the_operator() {
         agent_id: "ag_asker".to_string(),
         project_id: None,
     };
-    let created = prefrontal_core_module::artifacts_v2::dispatch(
-        prefrontal_core_module::artifacts_v2::OP_CREATE,
+    let created = prefrontal_core_module::artifacts_v2::create_artifact(
         json!({
             "kind": "file",
             "title": "audit-0.8.0.md",
@@ -2658,8 +2663,8 @@ fn operator_device_reads_the_evidence_of_an_ask_addressed_to_the_operator() {
         )
         .unwrap();
     let read = |operator: bool| {
-        dispatch_with_artifact_route(
-            "attachment_content",
+        call_with_artifact_for_test(
+            super::attachment_content,
             json!({
                 "requestID": request.request_id,
                 "artifactID": artifact_id,
@@ -2693,8 +2698,7 @@ fn operator_attestation_does_not_open_a_parent_session_ask() {
         agent_id: "ag_worker".to_string(),
         project_id: None,
     };
-    let created = prefrontal_core_module::artifacts_v2::dispatch(
-        prefrontal_core_module::artifacts_v2::OP_CREATE,
+    let created = prefrontal_core_module::artifacts_v2::create_artifact(
         json!({
             "kind": "file",
             "title": "notes.md",
@@ -2718,8 +2722,8 @@ fn operator_attestation_does_not_open_a_parent_session_ask() {
             ASK_ATTACHMENTS_MAX_BYTES,
         )
         .unwrap();
-    let refused = dispatch_with_artifact_route(
-        "attachment_content",
+    let refused = call_with_artifact_for_test(
+        super::attachment_content,
         json!({
             "requestID": request.request_id,
             "artifactID": artifact_id,

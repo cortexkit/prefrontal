@@ -48,7 +48,7 @@ fn wait_step_effects_advance_rows_once_and_replays_emit_nothing() {
     let store = fresh_store("wait_step_idempotent");
     let directory = active_meeting(&store, "rm_wait_step");
     dispatch(
-        "read",
+        Op::RoomsRead,
         json!({
             "harness": "opencode", "sessionId": "chair", "callerDirectory": directory,
             "roomId": "rm_wait_step", "sinceSeq": 0, "limit": 500
@@ -59,7 +59,7 @@ fn wait_step_effects_advance_rows_once_and_replays_emit_nothing() {
     )
     .unwrap();
     let first = dispatch(
-        "wait_step",
+        Op::RoomsWaitStep,
         json!({
             "harness": "opencode", "sessionId": "chair",
             "callerDirectory": directory, "roomId": "rm_wait_step",
@@ -76,11 +76,7 @@ fn wait_step_effects_advance_rows_once_and_replays_emit_nothing() {
     assert_eq!(effects[0]["operation"], "rooms.ack");
     assert_eq!(effects[1]["operation"], "rooms.enter");
     for effect in effects {
-        let operation = effect["operation"]
-            .as_str()
-            .unwrap()
-            .strip_prefix("rooms.")
-            .unwrap();
+        let operation = Op::from_name(effect["operation"].as_str().unwrap()).unwrap();
         let mut params = effect["params"].clone();
         params["harness"] = json!("opencode");
         params["sessionId"] = json!("chair");
@@ -102,10 +98,10 @@ fn wait_step_effects_advance_rows_once_and_replays_emit_nothing() {
         "immediate": true, "ackThrough": 3,
         "continuation": first.value["continuation"]
     });
-    let replay = dispatch("wait_step", replay_params.clone(), &store, None, None).unwrap();
+    let replay = dispatch(Op::RoomsWaitStep, replay_params.clone(), &store, None, None).unwrap();
     assert_eq!(replay.value["emitted_effects"], json!([]));
     assert!(replay.value["rendered_text"].as_str().is_some());
-    let repeated = dispatch("wait_step", replay_params, &store, None, None).unwrap();
+    let repeated = dispatch(Op::RoomsWaitStep, replay_params, &store, None, None).unwrap();
     assert_eq!(repeated.value["emitted_effects"], json!([]));
     assert_eq!(
         repeated.value["rendered_text"],

@@ -1,4 +1,6 @@
 use super::*;
+use crate::management_request::store::{call, StoreContext};
+use crate::operations::Op;
 use prefrontal_core_store::fleet_waits::Admissions;
 fn board_err(error: prefrontal_core::rooms::RoomStoreError) -> OpError {
     OpError {
@@ -67,16 +69,14 @@ fn reject_retired_chat_lane(params: &Value) -> Result<(), OpError> {
 
 fn render_module_reply(args: Value, reply: Value, now_ms: i64) -> Result<Value, OpError> {
     prefrontal_core_module::forwarding_provider::tool_display::note_board(&args, &reply);
-    board_render::dispatch(
-        board_render::OP_RENDER,
-        &json!({ "args": args, "reply": reply, "now_ms": now_ms }),
+    board_render::render(&json!({ "args": args, "reply": reply, "now_ms": now_ms })).map_err(
+        |error| OpError {
+            detail: None,
+            code: error.code,
+            message: error.message,
+            retry_after_ms: None,
+        },
     )
-    .map_err(|error| OpError {
-        detail: None,
-        code: error.code,
-        message: error.message,
-        retry_after_ms: None,
-    })
 }
 
 fn render_operation_params(params: &Value) -> Result<Value, OpError> {
@@ -89,7 +89,8 @@ fn render_operation_params(params: &Value) -> Result<Value, OpError> {
     Ok(operation_params)
 }
 
-pub fn render_dispatch(
+#[cfg(test)]
+fn render_dispatch(
     params: Value,
     store: &SharedStore,
     _route_project_root: Option<&Path>,
@@ -249,7 +250,16 @@ pub(crate) fn render_with_fleet_waits(
                 .as_object_mut()
                 .expect("render params were checked as an object")
                 .insert("ops".to_string(), Value::Array(operations.clone()));
-            match update_with_fleet_waits(operation_params, store, true, admissions) {
+            match call(
+                Op::BoardUpdate,
+                operation_params,
+                store,
+                StoreContext {
+                    board_agent_tool: true,
+                    board_admissions: admissions,
+                    ..StoreContext::default()
+                },
+            ) {
                 Ok(update) => {
                     render_module_reply(Value::Object(args), json!({ "update": update }), now_ms)
                 }
@@ -268,55 +278,38 @@ pub(crate) fn render_with_fleet_waits(
     }
 }
 
-pub fn dispatch(op_name: &str, params: Value, store: &SharedStore) -> Result<Value, OpError> {
-    match op_name {
-        "update" => update(params, store, false),
-        "state" => {
-            let agent = string_param(&params, "agentId")?;
-            let mut input: BoardStateInput = decode(params, "board.state")?;
-            input.now = None;
-            to_value(store.board_agent_state(&agent, &input).map_err(board_err)?)
-        }
-        "versions" => agent_versions(&params, store),
-        "post" => {
-            let owner = owner_for(store, &params)?;
-            reject_retired_chat_lane(&params)?;
-            let mut input: BoardPostInput = decode(params, "board.post")?;
-            input.now = None;
-            store.board_owner_post(&owner, &input).map_err(board_err)
-        }
-        "retire" => {
-            let owner = owner_for(store, &params)?;
-            let mut input: BoardRetireInput = decode(params, "board.retire")?;
-            input.now = None;
-            to_value(
-                store
-                    .board_owner_retire(&owner, &input)
-                    .map_err(board_err)?,
-            )
-        }
-        "register_primary" => {
-            let owner = owner_for(store, &params)?;
-            let applied = store
-                .register_board_owner(&owner, now_ms())
-                .map_err(board_err)?;
-            Ok(json!({ "ok": true, "applied": applied }))
-        }
-        other => Err(OpError {
-            detail: None,
-            code: "unknown_method",
-            message: format!("unknown method 'board.{other}'"),
-            retry_after_ms: None,
-        }),
-    }
+pub(crate) fn state(params: Value, store: &SharedStore) -> Result<Value, OpError> {
+    let agent = string_param(&params, "agentId")?;
+    let mut input: BoardStateInput = decode(params, "board.state")?;
+    input.now = None;
+    to_value(store.board_agent_state(&agent, &input).map_err(board_err)?)
 }
 
-/// Apply a board update batch. `agent_tool` is true only for the agent's own
-/// `board` tool (reached through board.render); that path merges lane items by
-/// id, guards omitted open items and trims old done items at the cap. The
-/// board.update management op keeps the plain whole-list replace.
-fn update(params: Value, store: &SharedStore, agent_tool: bool) -> Result<Value, OpError> {
-    update_with_fleet_waits(params, store, agent_tool, None)
+pub(crate) fn post(params: Value, store: &SharedStore) -> Result<Value, OpError> {
+    let owner = owner_for(store, &params)?;
+    reject_retired_chat_lane(&params)?;
+    let mut input: BoardPostInput = decode(params, "board.post")?;
+    input.now = None;
+    store.board_owner_post(&owner, &input).map_err(board_err)
+}
+
+pub(crate) fn retire(params: Value, store: &SharedStore) -> Result<Value, OpError> {
+    let owner = owner_for(store, &params)?;
+    let mut input: BoardRetireInput = decode(params, "board.retire")?;
+    input.now = None;
+    to_value(
+        store
+            .board_owner_retire(&owner, &input)
+            .map_err(board_err)?,
+    )
+}
+
+pub(crate) fn register_primary(params: Value, store: &SharedStore) -> Result<Value, OpError> {
+    let owner = owner_for(store, &params)?;
+    let applied = store
+        .register_board_owner(&owner, now_ms())
+        .map_err(board_err)?;
+    Ok(json!({ "ok": true, "applied": applied }))
 }
 
 pub(crate) fn update_with_fleet_waits(
@@ -420,6 +413,10 @@ pub(crate) fn agent_versions(params: &Value, store: &SharedStore) -> Result<Valu
 
 #[cfg(test)]
 mod tests {
+    fn update_for_test(params: Value, store: &SharedStore) -> Result<Value, OpError> {
+        super::update_with_fleet_waits(params, store, false, None)
+    }
+
     use super::*;
     use prefrontal_core_store::agent_registry::{
         AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
@@ -445,7 +442,7 @@ mod tests {
         store
             .seed_board_boot_agent_for_tests("ag_assistant", "assistant", AgentRole::Assistant)
             .unwrap();
-        let state = dispatch("state", json!({"agentId":"ag_head"}), &store).unwrap();
+        let state = super::state(json!({"agentId":"ag_head"}), &store).unwrap();
         assert_eq!(state["agentId"], "ag_head");
         assert_eq!(state["servedSeq"], 0);
         assert!(state["blocks"].as_array().unwrap().is_empty());
@@ -455,21 +452,15 @@ mod tests {
         assert!(state["health"]["props"].get("cleanup").is_none());
         let version = &state["version"];
         assert_eq!(
-            dispatch(
-                "state",
-                json!({"agentId":"ag_head","ifVersion":version}),
-                &store
-            )
-            .unwrap(),
+            super::state(json!({"agentId":"ag_head","ifVersion":version}), &store).unwrap(),
             json!({"agentId":"ag_head","unchanged":true,"version":version})
         );
-        let hired = dispatch("state", json!({"agentId":"ag_hired"}), &store).unwrap();
+        let hired = super::state(json!({"agentId":"ag_hired"}), &store).unwrap();
         assert_eq!(hired["agentId"], "ag_hired");
         assert_eq!(hired["servedSeq"], 0);
         let refused = json!({"code":"session_scope_mismatch","message":"not this agent"});
-        let batch = dispatch(
-            "versions",
-            json!({
+        let batch = super::agent_versions(
+            &json!({
                 "agentIds":["ag_head","ag_assistant","ag_head","ag_missing","ag_hired"],
                 "boardVersionRefusals":[null,null,refused,null,null],
             }),
@@ -498,18 +489,18 @@ mod tests {
             json!({"agentIds":vec!["ag_head";65]}),
         ] {
             assert_eq!(
-                dispatch("versions", bad, &store).unwrap_err().code,
+                super::agent_versions(&bad, &store).unwrap_err().code,
                 "invalid_request"
             );
         }
         assert_eq!(
-            dispatch("state", json!({"session":"head"}), &store)
+            super::state(json!({"session":"head"}), &store)
                 .unwrap_err()
                 .code,
             "invalid_request"
         );
         assert_eq!(
-            dispatch("state", json!({"agentId":"ag_assistant"}), &store)
+            super::state(json!({"agentId":"ag_assistant"}), &store)
                 .unwrap_err()
                 .code,
             "not_found"
@@ -577,23 +568,18 @@ mod tests {
     #[test]
     fn board_versions_matches_state_refuses_per_entry_and_caps_batches() {
         let store = fresh_store();
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         let builds = store.board_state_read_call_count();
-        let unchanged = dispatch(
-            "state",
-            params(json!({"ifVersion":state["version"]})),
-            &store,
-        )
-        .unwrap();
+        let unchanged =
+            super::state(params(json!({"ifVersion":state["version"]})), &store).unwrap();
         assert_eq!(
             unchanged,
             json!({"agentId":"ses_dispatch","unchanged":true,"version":state["version"]})
         );
         assert_eq!(store.board_state_read_call_count(), builds);
-        let missing = dispatch("state", json!({"agentId":"unreadable"}), &store).unwrap_err();
-        let batch = dispatch(
-            "versions",
-            json!({"agentIds":["ses_dispatch","unreadable","ses_dispatch"]}),
+        let missing = super::state(json!({"agentId":"unreadable"}), &store).unwrap_err();
+        let batch = super::agent_versions(
+            &json!({"agentIds":["ses_dispatch","unreadable","ses_dispatch"]}),
             &store,
         )
         .unwrap();
@@ -607,23 +593,16 @@ mod tests {
         );
         assert_eq!(store.board_state_read_call_count(), builds);
         assert_eq!(
-            dispatch("versions", json!({"agentIds":[]}), &store).unwrap(),
+            super::agent_versions(&json!({"agentIds":[]}), &store).unwrap(),
             json!({"boards":[]})
         );
-        let full = dispatch(
-            "versions",
-            json!({"agentIds":vec!["ses_dispatch";64]}),
-            &store,
-        )
-        .unwrap();
+        let full =
+            super::agent_versions(&json!({"agentIds":vec!["ses_dispatch";64]}), &store).unwrap();
         assert_eq!(full["boards"].as_array().unwrap().len(), 64);
-        assert!(dispatch(
-            "versions",
-            json!({"agentIds":vec!["ses_dispatch";65]}),
-            &store
-        )
-        .is_err());
-        assert!(dispatch("versions", json!({"agentIds":[7]}), &store).is_err());
+        assert!(
+            super::agent_versions(&json!({"agentIds":vec!["ses_dispatch";65]}), &store).is_err()
+        );
+        assert!(super::agent_versions(&json!({"agentIds":[7]}), &store).is_err());
         assert!(crate::served_operations()
             .iter()
             .any(|op| op.name == "board.versions"));
@@ -653,7 +632,7 @@ mod tests {
                 )
                 .unwrap();
         }
-        dispatch("versions", json!({ "agentIds": sessions }), store).unwrap();
+        super::agent_versions(&json!({ "agentIds": sessions }), store).unwrap();
         sessions
     }
 
@@ -663,7 +642,7 @@ mod tests {
         let store = fresh_store();
         let sessions = seed_boards(&store, 64);
         let versions = json!({ "agentIds": sessions });
-        let first = dispatch("versions", versions.clone(), &store).unwrap();
+        let first = super::agent_versions(&versions.clone(), &store).unwrap();
         let version = first["boards"][0]["version"].clone();
         let builds = store.board_state_read_call_count();
         let reads_before = store.connection_access_call_count();
@@ -681,15 +660,14 @@ mod tests {
         };
         let versions_ms = median(&|| {
             assert_eq!(
-                dispatch("versions", versions.clone(), &store).unwrap(),
+                super::agent_versions(&versions.clone(), &store).unwrap(),
                 first
             );
         });
         let versions_reads = store.connection_access_call_count() - reads_before;
         let reads_before = store.connection_access_call_count();
         let state_ms = median(&|| {
-            let reply = dispatch(
-                "state",
+            let reply = super::state(
                 json!({"agentId": sessions[0], "ifVersion": version}),
                 &store,
             )
@@ -724,7 +702,7 @@ mod tests {
         let store = fresh_store();
         let sessions = seed_boards(&store, 8);
         let versions = json!({ "agentIds": sessions });
-        let before = dispatch("versions", versions.clone(), &store).unwrap();
+        let before = super::agent_versions(&versions.clone(), &store).unwrap();
         let version = before["boards"][0]["version"].clone();
         // The writer holds the store's writer lock and an open SQLite write
         // transaction for 1.5 s. Its write puts new work on the first
@@ -747,11 +725,10 @@ mod tests {
         });
         held_rx.recv().unwrap();
         let start = Instant::now();
-        let during = dispatch("versions", versions.clone(), &store).unwrap();
+        let during = super::agent_versions(&versions.clone(), &store).unwrap();
         let versions_ms = start.elapsed().as_millis();
         let start = Instant::now();
-        let state = dispatch(
-            "state",
+        let state = super::state(
             json!({"agentId": sessions[0], "ifVersion": version}),
             &store,
         )
@@ -773,15 +750,14 @@ mod tests {
         // Once the write commits, its counter bump retires the cached
         // version: only the written board changes, and board.state no
         // longer answers "unchanged" to the old version.
-        let after = dispatch("versions", versions, &store).unwrap();
+        let after = super::agent_versions(&versions, &store).unwrap();
         let (after_boards, before_boards) = (
             after["boards"].as_array().unwrap(),
             before["boards"].as_array().unwrap(),
         );
         assert_ne!(after_boards[0], before_boards[0]);
         assert_eq!(after_boards[1..], before_boards[1..]);
-        let state = dispatch(
-            "state",
+        let state = super::state(
             json!({"agentId": sessions[0], "ifVersion": version}),
             &store,
         )
@@ -816,10 +792,10 @@ mod tests {
                 std::thread::spawn(move || {
                     barrier.wait();
                     if n % 2 == 0 {
-                        dispatch("state", json!({ "agentId": session }), &store).unwrap()["version"]
+                        super::state(json!({ "agentId": session }), &store).unwrap()["version"]
                             .clone()
                     } else {
-                        dispatch("versions", json!({ "agentIds": [session] }), &store).unwrap()
+                        super::agent_versions(&json!({ "agentIds": [session] }), &store).unwrap()
                             ["boards"][0]["version"]
                             .clone()
                     }
@@ -867,7 +843,7 @@ mod tests {
     fn identity_write_to_one_agent_invalidates_only_its_own_board() {
         let (store, _path, sessions, conn) = board_fixture(6, 12, 12);
         let versions = json!({ "agentIds": sessions });
-        let before = dispatch("versions", versions.clone(), &store).unwrap();
+        let before = super::agent_versions(&versions.clone(), &store).unwrap();
         for session in &sessions[..2] {
             let generations = board_generations(&conn);
             store
@@ -886,7 +862,7 @@ mod tests {
         }
         // Only the two touched boards re-render; neither reply changed.
         let builds = store.board_state_read_call_count();
-        assert_eq!(dispatch("versions", versions, &store).unwrap(), before);
+        assert_eq!(super::agent_versions(&versions, &store).unwrap(), before);
         assert_eq!(store.board_state_read_call_count() - builds, 2);
     }
 
@@ -894,7 +870,7 @@ mod tests {
     fn board_write_commit_flushes_native_generations_without_a_rebuild() {
         let (store, _path, sessions, conn) = board_fixture(6, 12, 12);
         let versions = json!({ "agentIds": sessions });
-        let before = dispatch("versions", versions.clone(), &store).unwrap();
+        let before = super::agent_versions(&versions.clone(), &store).unwrap();
         let dirty = || {
             conn.query_row(
                 "SELECT count(*) FROM board_generation_dirty_owner",
@@ -918,7 +894,7 @@ mod tests {
             boards_whose_counter_moved(&previous, &board_generations(&conn)),
             vec![sessions[0].clone()]
         );
-        let after = dispatch("versions", versions.clone(), &store).unwrap();
+        let after = super::agent_versions(&versions.clone(), &store).unwrap();
         let (after, before) = (
             after["boards"].as_array().unwrap(),
             before["boards"].as_array().unwrap(),
@@ -1057,18 +1033,18 @@ mod tests {
             store
                 .register_inbox_test_head(&agent, harness, &session)
                 .unwrap();
-            let state = dispatch("state", json!({"agentId":agent}), &store).unwrap();
+            let state = super::state(json!({"agentId":agent}), &store).unwrap();
             assert_eq!(state["servedSeq"], 0);
             assert_eq!(state["blocks"], json!([]));
             let version = state["version"].as_str().unwrap();
             let versions =
-                dispatch("versions", json!({"agentIds":[agent,"unknown"]}), &store).unwrap();
+                super::agent_versions(&json!({"agentIds":[agent,"unknown"]}), &store).unwrap();
             assert_eq!(versions["boards"][0]["version"], version);
             assert_eq!(versions["boards"][1]["error"]["code"], "not_found");
             assert_eq!(board_count(&store, &agent), 0);
         }
         assert_eq!(
-            dispatch("state", json!({"agentId":"unknown"}), &store)
+            super::state(json!({"agentId":"unknown"}), &store)
                 .unwrap_err()
                 .code,
             "not_found"
@@ -1078,21 +1054,15 @@ mod tests {
     #[test]
     fn board_versions_and_terminal_waits_have_native_wire_shape() {
         let store = fresh_store();
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         store
             .register_inbox_test_head("agent_vector_runner", "claude-code", "ses_runner")
             .unwrap();
-        let runner_state =
-            dispatch("state", json!({"agentId":"agent_vector_runner"}), &store).unwrap();
-        let unchanged = dispatch(
-            "state",
-            params(json!({"ifVersion":state["version"]})),
-            &store,
-        )
-        .unwrap();
-        let versions = dispatch(
-            "versions",
-            json!({"agentIds":["ses_dispatch","agent_vector_runner","unreadable"]}),
+        let runner_state = super::state(json!({"agentId":"agent_vector_runner"}), &store).unwrap();
+        let unchanged =
+            super::state(params(json!({"ifVersion":state["version"]})), &store).unwrap();
+        let versions = super::agent_versions(
+            &json!({"agentIds":["ses_dispatch","agent_vector_runner","unreadable"]}),
             &store,
         )
         .unwrap();
@@ -1144,7 +1114,7 @@ mod tests {
             )?;
             Ok(())
         }).unwrap();
-        let rotten_wait_state = dispatch("state", params(json!({})), &rotten_wait_store).unwrap();
+        let rotten_wait_state = super::state(params(json!({})), &rotten_wait_store).unwrap();
         let wait_items = rotten_wait_state["laneBlocks"][0]["items"]
             .as_array()
             .unwrap();
@@ -1195,14 +1165,14 @@ mod tests {
     #[test]
     fn board_render_is_served_by_the_board_dispatcher() {
         let store = fresh_store();
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = call(
+            Op::BoardRender,
             params(json!({
                 "args": { "verb": "show" },
                 "nowMs": 4_102_444_800_000_i64
             })),
             &store,
-            None,
+            StoreContext::default(),
         )
         .unwrap();
         let rendered = reply["rendered_text"].as_str().unwrap();
@@ -1231,12 +1201,8 @@ mod tests {
             if let Some(id) = id {
                 lane["id"] = id.clone();
             }
-            let reply = dispatch(
-                "update",
-                params(json!({"ops":[{"op":"lane","lane":lane}]})),
-                &store,
-            )
-            .unwrap();
+            let reply = update_for_test(params(json!({"ops":[{"op":"lane","lane":lane}]})), &store)
+                .unwrap();
             assert_eq!(reply["refused_count"], 0, "{reply}");
             reply["results"][0]["result"].clone()
         };
@@ -1249,7 +1215,7 @@ mod tests {
         middle["id"] = second["items"][1]["id"].clone();
         let source = json!({"text":"Ship auth","state":"blocked","wait":{"ref":format!("item:ses_dispatch/{}",middle["id"].as_str().unwrap())}});
         let third = update(Some(lane), json!([root, middle, source]));
-        let reply = dispatch("state", params(json!({})), &store).unwrap();
+        let reply = super::state(params(json!({})), &store).unwrap();
         assert_eq!(reply["laneBlocks"][0]["id"], *lane);
         let source = &reply["laneBlocks"][0]["items"][2];
         assert_eq!(source["id"], third["items"][2]["id"]);
@@ -1312,10 +1278,10 @@ mod tests {
                 ]),
             ),
         ] {
-            let result = dispatch("update", params(json!({"ops":[{"op":"lane","lane":{"title":title,"status":"Waiting","items":items}}]})), &store).unwrap();
+            let result = update_for_test(params(json!({"ops":[{"op":"lane","lane":{"title":title,"status":"Waiting","items":items}}]})), &store).unwrap();
             assert_eq!(result["refused_count"], 0, "{result}");
         }
-        let reply = dispatch("state", params(json!({})), &store).unwrap();
+        let reply = super::state(params(json!({})), &store).unwrap();
         let lanes = reply["laneBlocks"].as_array().unwrap();
         let items =
             |title: &str| &lanes.iter().find(|lane| lane["title"] == title).unwrap()["items"];
@@ -1355,8 +1321,7 @@ mod tests {
             )
             .unwrap());
         let input = || params(json!({"args":{"verb":"show"},"nowMs":4_102_444_800_000_i64}));
-        let render =
-            || super::super::dispatch(board_render::OP_RENDER, input(), &store, None).unwrap();
+        let render = || render_dispatch(input(), &store, None).unwrap();
         let first = render();
         let before = store.connection_access_call_count();
         let second = render();
@@ -1379,8 +1344,7 @@ mod tests {
     #[test]
     fn board_render_update_returns_module_refusal_text() {
         let store = fresh_store();
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = render_dispatch(
             params(json!({
                 "args": {
                     "verb": "update",
@@ -1421,8 +1385,7 @@ mod tests {
     #[test]
     fn board_render_agent_tool_guards_open_items_but_board_update_op_does_not() {
         let store = fresh_store();
-        let created = dispatch(
-            "update",
+        let created = update_for_test(
             params(json!({"ops":[{"op":"lane","lane":{
                 "title":"Release","status":"","items":[
                     {"text":"build","state":"active"},{"text":"tag","state":"pending"}
@@ -1439,8 +1402,7 @@ mod tests {
             .as_str()
             .unwrap();
         let render = |ops: Value| {
-            super::super::dispatch(
-                board_render::OP_RENDER,
+            render_dispatch(
                 params(json!({"nowMs":now_ms(),"args":{"verb":"update","ops":ops}})),
                 &store,
                 None,
@@ -1475,7 +1437,13 @@ mod tests {
         assert!(!rendered.contains(tag_id), "{rendered}");
 
         // The board.update management op keeps the plain replace.
-        let replaced = dispatch("update", params(json!({"ops":[only_build]})), &store).unwrap();
+        let replaced = call(
+            Op::BoardUpdate,
+            params(json!({"ops":[only_build]})),
+            &store,
+            StoreContext::default(),
+        )
+        .unwrap();
         assert_eq!(
             replaced["results"][0]["result"]["items"]
                 .as_array()
@@ -1491,8 +1459,7 @@ mod tests {
         let items: Vec<_> = (0..25)
             .map(|i| json!({"text":format!("Done {i}"),"state":"done"}))
             .collect();
-        let created = dispatch(
-            "update",
+        let created = update_for_test(
             params(
                 json!({"ops":[{"op":"lane","lane":{"title":"Release","status":"","items":items}}]}),
             ),
@@ -1502,8 +1469,7 @@ mod tests {
         let evicted = created["results"][0]["result"]["items"][0]["id"]
             .as_str()
             .unwrap();
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = render_dispatch(
             params(json!({"nowMs":now_ms(),"args":{"verb":"update","ops":[
                 {"op":"add_item","lane":"Release","item":{"text":"Fresh","state":"pending"}}
             ]}})),
@@ -1519,8 +1485,7 @@ mod tests {
     #[test]
     fn board_render_status_only_preserves_items_and_names_emptying_refusal() {
         let store = fresh_store();
-        let created = dispatch(
-            "update",
+        let created = update_for_test(
             params(json!({"ops":[{"op":"lane","lane":{
                 "title":"Release","status":"shipping","items":[{"text":"build","state":"active"}]
             }}]})),
@@ -1528,7 +1493,7 @@ mod tests {
         )
         .unwrap();
         let lane_id = created["results"][0]["result"]["blockId"].as_str().unwrap();
-        let status_reply = super::super::dispatch(board_render::OP_RENDER, params(json!({"nowMs":now_ms(),"args":{
+        let status_reply = render_dispatch(params(json!({"nowMs":now_ms(),"args":{
             "verb":"update","ops":[{"op":"lane","lane":{"id":lane_id,"title":"Release","status":"ready"}}]
         }})), &store, None).unwrap();
         let rendered = status_reply["rendered_text"].as_str().unwrap();
@@ -1536,11 +1501,9 @@ mod tests {
         assert!(!rendered.contains("items:"), "{rendered}");
 
         let empty_op = json!({"op":"lane","lane":{"id":lane_id,"title":"Release","status":"should not change","items":[]}});
-        let error =
-            dispatch("update", params(json!({"ops":[empty_op.clone()]})), &store).unwrap_err();
+        let error = update_for_test(params(json!({"ops":[empty_op.clone()]})), &store).unwrap_err();
         assert_eq!(error.code, "lane_emptying_refused");
-        let refused = super::super::dispatch(
-            board_render::OP_RENDER,
+        let refused = render_dispatch(
             params(json!({"nowMs":now_ms(),"args":{
                 "verb":"update","ops":[empty_op.clone()]
             }})),
@@ -1553,8 +1516,7 @@ mod tests {
         assert!(rendered.contains("omit items"), "{rendered}");
         assert!(rendered.contains("retire_lane"), "{rendered}");
 
-        let partial = dispatch(
-            "update",
+        let partial = update_for_test(
             params(json!({"ops":[
                 empty_op,
                 {"op":"lane","lane":{"id":lane_id,"title":"Release","status":"still ready"}}
@@ -1581,8 +1543,7 @@ mod tests {
         let items: Vec<_> = (0..25)
             .map(|i| json!({"text":format!("Original {i}"),"state":if i < 2 {"done"} else {"pending"}}))
             .collect();
-        let created = dispatch(
-            "update",
+        let created = update_for_test(
             params(json!({"ops":[{"op":"lane","lane":{
                 "title":"Release","status":"before","items":items
             }}]})),
@@ -1593,8 +1554,7 @@ mod tests {
         let old_items = created["results"][0]["result"]["items"].as_array().unwrap();
         let evicted = old_items[0]["id"].as_str().unwrap();
         let target = old_items[2]["id"].as_str().unwrap();
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = render_dispatch(
             params(json!({"nowMs":now_ms(),"args":{
                 "verb":"update","ops":[
                     {"op":"lane","lane":{"id":lane,"title":"Release","status":"after"}},
@@ -1619,7 +1579,7 @@ mod tests {
             rendered.contains("ok: add_item \"Fresh two\""),
             "{rendered}"
         );
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         let final_items = state["laneBlocks"][0]["items"].as_array().unwrap();
         assert_eq!(final_items.len(), 25);
         assert!(!final_items.iter().any(|item| item["id"] == evicted));
@@ -1634,7 +1594,7 @@ mod tests {
             .iter()
             .map(|item| json!({"id": item["id"]}))
             .collect();
-        let reply = super::super::dispatch(board_render::OP_RENDER, params(json!({"nowMs":now_ms(),"args":{
+        let reply = render_dispatch(params(json!({"nowMs":now_ms(),"args":{
             "verb":"update","ops":[
                 {"op":"lane","lane":{"id":lane,"title":"Release","status":"again","items":replacement}},
                 {"op":"item","lane":lane,"item":"Fresh one","state":"done"},
@@ -1643,7 +1603,7 @@ mod tests {
         }})), &store, None).unwrap();
         let rendered = reply["rendered_text"].as_str().unwrap();
         assert!(!rendered.contains("refused"), "{rendered}");
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         let final_items = state["laneBlocks"][0]["items"].as_array().unwrap();
         assert!(final_items.iter().any(|item| item["text"] == "Fresh three"));
         assert!(!final_items.iter().any(|item| item["text"] == "Fresh one"));
@@ -1668,7 +1628,7 @@ mod tests {
             .iter()
             .map(|item| json!({"id": item["id"]}))
             .collect();
-        let retired = super::super::dispatch(board_render::OP_RENDER, params(json!({"nowMs":now_ms(),"args":{
+        let retired = render_dispatch(params(json!({"nowMs":now_ms(),"args":{
             "verb":"update","ops":[
                 {"op":"lane","lane":{"id":lane,"title":"Release","status":"closing","items":replacement}},
                 {"op":"retire_lane","id":lane}
@@ -1682,8 +1642,7 @@ mod tests {
     #[test]
     fn board_post_rejects_forged_work_projection_blocks() {
         let store = fresh_store();
-        let error = dispatch(
-            "post",
+        let error = super::post(
             params(json!({
                 "blockId": "wi-forged",
                 "lane": "work",
@@ -1708,8 +1667,7 @@ mod tests {
     #[test]
     fn board_update_is_atomic_and_detail_is_additive() {
         let store = fresh_store();
-        dispatch(
-            "update",
+        update_for_test(
             params(json!({
                 "ops": [{
                     "op": "post",
@@ -1727,8 +1685,7 @@ mod tests {
             "CREATE TEMP TRIGGER fail_board_batch BEFORE INSERT ON board_block
              WHEN NEW.block_id='forged' BEGIN SELECT RAISE(ABORT, 'injected board write failure'); END;"
         )).unwrap();
-        let error = dispatch(
-            "update",
+        let error = update_for_test(
             params(json!({
                 "ops": [
                     {
@@ -1754,15 +1711,14 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.code, RoomStoreErrorCode::Storage.as_str());
 
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         assert_eq!(state["blocks"][0]["props"]["text"], "Working");
     }
 
     #[test]
     fn board_update_serializes_partial_validation_refusals() {
         let store = fresh_store();
-        let outcome = dispatch(
-            "update",
+        let outcome = update_for_test(
             params(json!({
                 "ops": [
                     {
@@ -1801,8 +1757,7 @@ mod tests {
     #[test]
     fn board_update_applies_valid_item_and_refuses_malformed_post_shape() {
         let store = fresh_store();
-        let seeded = dispatch(
-            "update",
+        let seeded = update_for_test(
             params(json!({
                 "ops": [{
                     "op": "lane",
@@ -1835,8 +1790,7 @@ mod tests {
             }
         ]);
 
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = render_dispatch(
             params(json!({
                 "args": {"verb": "update", "ops": ops},
                 "nowMs": 4_102_444_800_000_i64
@@ -1857,7 +1811,7 @@ mod tests {
             "{rendered}"
         );
 
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         let updated_lane = state["laneBlocks"]
             .as_array()
             .unwrap()
@@ -1870,8 +1824,7 @@ mod tests {
     #[test]
     fn board_update_retired_lane_refusals_do_not_block_status_post() {
         let store = fresh_store();
-        dispatch(
-            "update",
+        update_for_test(
             params(json!({
                 "ops": [{
                     "op": "post",
@@ -1885,8 +1838,7 @@ mod tests {
             &store,
         )
         .unwrap();
-        let seeded = dispatch(
-            "update",
+        let seeded = update_for_test(
             params(json!({
                 "ops": [{
                     "op": "lane",
@@ -1901,8 +1853,7 @@ mod tests {
         )
         .unwrap();
         let lane_id = seeded["results"][0]["result"]["blockId"].as_str().unwrap();
-        dispatch(
-            "update",
+        update_for_test(
             params(json!({
                 "ops": [{ "op": "retire_lane", "id": lane_id }]
             })),
@@ -1910,8 +1861,7 @@ mod tests {
         )
         .unwrap();
 
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = render_dispatch(
             params(json!({
                 "args": {
                     "verb": "update",
@@ -1951,7 +1901,7 @@ mod tests {
         assert!(lines[1].contains(lane_id), "{rendered}");
         assert_eq!(lines[2], "ok: post status.main", "{rendered}");
 
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         let status = state["blocks"]
             .as_array()
             .unwrap()
@@ -1965,8 +1915,7 @@ mod tests {
     #[test]
     fn board_update_all_malformed_ops_reports_no_ops_applied() {
         let store = fresh_store();
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = render_dispatch(
             params(json!({
                 "args": {
                     "verb": "update",
@@ -1996,7 +1945,7 @@ mod tests {
         assert!(rendered.contains("\nop 1 refused:"), "{rendered}");
         assert!(!rendered.contains("ok: "), "{rendered}");
 
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         assert!(state["blocks"].as_array().unwrap().is_empty());
     }
 
@@ -2006,8 +1955,7 @@ mod tests {
     #[test]
     fn board_update_all_refused_batch_is_a_typed_error_naming_the_refusals() {
         let store = fresh_store();
-        let error = dispatch(
-            "update",
+        let error = update_for_test(
             params(json!({
                 "ops": [{
                     "op": "lane",
@@ -2095,8 +2043,7 @@ mod tests {
             )
             .unwrap();
 
-        let outcome = dispatch(
-            "update",
+        let outcome = update_for_test(
             params(json!({
                 "ops": [{
                     "op": "lane",
@@ -2116,8 +2063,7 @@ mod tests {
             "board update reply must not carry staleness: {outcome}"
         );
 
-        let reply = super::super::dispatch(
-            board_render::OP_RENDER,
+        let reply = render_dispatch(
             params(json!({
                 "args": { "verb": "show", "digest": true },
                 "nowMs": now_ms()
@@ -2149,8 +2095,7 @@ mod tests {
     #[test]
     fn state_uses_the_board_wire_shape() {
         let store = fresh_store();
-        dispatch(
-            "post",
+        super::post(
             params(json!({
                 "blockId": "blk-status",
                 "lane": "status",
@@ -2162,7 +2107,7 @@ mod tests {
             &store,
         )
         .unwrap();
-        let state = dispatch("state", params(json!({})), &store).unwrap();
+        let state = super::state(params(json!({})), &store).unwrap();
         assert_eq!(state["vocabulary"], "board-wire-v1");
         assert_eq!(state["blocks"][0]["kind"], "status");
         assert!(state.get("headSeq").is_none());
@@ -2213,8 +2158,7 @@ mod tests {
             })
             .unwrap()
             .agent_id;
-        dispatch(
-            "post",
+        super::post(
             json!({
                 "harness": "opencode2",
                 "session": "ses_moved",
@@ -2230,10 +2174,10 @@ mod tests {
         )
         .unwrap();
 
-        let state = dispatch("state", json!({ "agentId": agent }), &store)
+        let state = super::state(json!({ "agentId": agent }), &store)
             .expect("a read naming only the agent finds the moved head's board");
         assert_eq!(state["blocks"][0]["kind"], "status", "{state}");
-        let versions = dispatch("versions", json!({ "agentIds": [agent] }), &store).unwrap();
+        let versions = super::agent_versions(&json!({ "agentIds": [agent] }), &store).unwrap();
         assert_eq!(
             versions["boards"][0]["version"], state["version"],
             "{versions}"
@@ -2245,8 +2189,7 @@ mod tests {
         let store = fresh_store();
         register_live_agent(&store, "ses-residence");
 
-        let skipped = dispatch(
-            "register_primary",
+        let skipped = super::register_primary(
             json!({
                 "harness": "opencode",
                 "session": "ses-ephemeral",
@@ -2256,8 +2199,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(skipped, json!({ "ok": true, "applied": false }));
-        let registered = dispatch(
-            "register_primary",
+        let registered = super::register_primary(
             // Today's OpenCode bundle still sends its configured name; the
             // request must keep applying and the name must not be used.
             json!({
@@ -2281,8 +2223,7 @@ mod tests {
     #[test]
     fn board_post_refuses_the_retired_chat_lane_with_a_typed_code() {
         let store = fresh_store();
-        let error = dispatch(
-            "post",
+        let error = super::post(
             params(json!({
                 "lane": "chat",
                 "text": "retired write",

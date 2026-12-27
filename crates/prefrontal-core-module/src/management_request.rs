@@ -10,7 +10,7 @@ pub(super) mod refusal_facts;
 mod runner_heads;
 mod runtime;
 mod serve;
-mod store;
+pub(crate) mod store;
 
 #[path = "sidekick_module_stop/route.rs"]
 mod sidekick_module_stop_route;
@@ -115,31 +115,16 @@ impl Request<'_> {
     async fn unknown(self) -> HandlerOutcome {
         // The end-to-end harness has no other way to the tools' calls.
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(route) = self
+        if let Some((route, op)) = self
             .route_context
             .as_ref()
             .filter(|_| prefrontal_campaign::campaign::scaffolding::diagnostics_enabled())
+            .zip(Op::from_name(&self.envelope.method))
         {
-            let method = &self.envelope.method;
-            let result = if let Some(op) = Op::from_name(method) {
-                prefrontal_base::heap_future::heap_future(|| {
-                    core_op(&self.state, route, op, self.envelope.params)
-                })
-                .await
-            } else {
-                // Older end-to-end fixtures still call store operations that
-                // have no management row. The shipped surface does not admit them.
-                let result = prefrontal_base::heap_future::heap_future(|| {
-                    codemode_head_runtime::op(&self.state, route, method, self.envelope.params)
-                })
-                .await;
-                if method.starts_with("work.") {
-                    if let Ok(value) = &result {
-                        prefrontal_core_module::forwarding_provider::tool_display::note_work(value);
-                    }
-                }
-                result
-            };
+            let result = prefrontal_base::heap_future::heap_future(|| {
+                core_op(&self.state, route, op, self.envelope.params)
+            })
+            .await;
             return match result {
                 Ok(result) => result_outcome(result),
                 Err(error) => error_body_outcome(error),

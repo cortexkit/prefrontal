@@ -29,6 +29,7 @@ pub(crate) struct Row {
     pub plain: Option<&'static str>,
     pub published: bool,
     pub through: Through,
+    pub room_params: Option<&'static [&'static str]>,
 }
 
 /// How far a request goes through the common management checks. A handler can
@@ -162,6 +163,7 @@ const fn query(name: &'static str) -> Row {
         plain: None,
         published: true,
         through: Through::All,
+        room_params: None,
     }
 }
 
@@ -511,6 +513,28 @@ operations! {
     WorkRenderWait => tool::WORK_RENDER_WAIT,
     WorkSetStatus => tool::WORK_SET_STATUS,
     WorkStampMerged => tool::WORK_STAMP_MERGED,
+    PeerListPeers => tool::PEER_LIST_PEERS,
+    PeerListInbox => tool::PEER_LIST_INBOX,
+    PeerCountInbox => tool::PEER_COUNT_INBOX,
+    PeerGetInboxMessage => tool::PEER_GET_INBOX_MESSAGE,
+    PeerMarkRead => tool::PEER_MARK_READ,
+    PeerDiscardMessage => tool::PEER_DISCARD_MESSAGE,
+    PeerRender => tool::PEER_RENDER,
+    AskAppendContext => tool::ASK_APPEND_CONTEXT,
+    AskUpdateUserAsk => tool::ASK_UPDATE_USER_ASK,
+    AskSupervisorAnswer => tool::ASK_SUPERVISOR_ANSWER,
+    AskSupervisorEscalate => tool::ASK_SUPERVISOR_ESCALATE,
+    AskRender => tool::ASK_RENDER,
+    RoomsRsvp => rooms::ROOMS_RSVP,
+    RoomsEnter => rooms::ROOMS_ENTER,
+    RoomsPollOpen => rooms::ROOMS_POLL_OPEN,
+    RoomsPollVote => rooms::ROOMS_POLL_VOTE,
+    RoomsPollClose => rooms::ROOMS_POLL_CLOSE,
+    RoomsGrantStage => rooms::ROOMS_GRANT_STAGE,
+    RoomsReleaseStage => rooms::ROOMS_RELEASE_STAGE,
+    RoomsAgendaAdvance => rooms::ROOMS_AGENDA_ADVANCE,
+    RoomsTool => rooms::ROOMS_TOOL,
+    RoomsWaitStep => rooms::ROOMS_WAIT_STEP,
 }
 
 mod tool;

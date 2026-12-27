@@ -585,12 +585,9 @@ async fn template_board_dates_only_due_fires_and_poll_reschedules_stay_out_of_la
                 .1
         };
         let render = |state| {
-            crate::board_render::dispatch(
-                "board.render",
-                &json!({
-                    "args":{"verb":"show"},"reply":{"state":state},"now_ms":now
-                }),
-            )
+            crate::board_render::render(&json!({
+                "args":{"verb":"show"},"reply":{"state":state},"now_ms":now
+            }))
             .unwrap()["rendered_text"]
                 .as_str()
                 .unwrap()
