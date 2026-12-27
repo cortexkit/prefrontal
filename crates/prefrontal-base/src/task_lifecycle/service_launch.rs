@@ -74,6 +74,7 @@ pub(super) fn launch_readiness_note(reason: &str) -> Option<&'static str> {
         crate::routing_wait::CATALOG_WITHDRAWN => Some("The model list isn't trusted right now, so no model can be chosen. The work is held and starts on its own when a trusted list is there (retryAt is the next check); you don't need to launch it again."),
         crate::routing_wait::PAID_CHOICE => Some("A pay-per-use key could do this job, but the person hasn't decided about it yet. They can allow it in the AI Model Routing settings. The work is held and starts on its own once they do; you don't need to launch it again."),
         crate::routing_wait::ROUTING_NOT_READY => Some("Routing is just starting. The work is held and starts on its own in a moment; you don't need to launch it again."),
+        crate::routing_wait::PROJECT_SETTINGS => Some("The project's settings can't be read right now, so no model can be chosen. The work is held and starts on its own when they can be read again; you don't need to launch it again."),
         _ => None,
     }
 }

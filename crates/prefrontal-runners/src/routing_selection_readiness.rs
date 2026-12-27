@@ -4,6 +4,10 @@ use serde_json::Value;
 
 pub const CATALOG_WITHDRAWN: &str = "catalog_withdrawn";
 pub const ROUTING_NOT_READY: &str = "routing_not_ready";
+/// The `detail.reason` of a `routing_not_ready` that comes because Routing can't read
+/// the project's settings, which may forbid a provider. A wait keeps it as its own
+/// reason: Routing itself is running, so "just starting" would be wrong.
+pub const PROJECT_SETTINGS: &str = "project_settings";
 
 pub(super) fn wait(refusal: &Refusal, now: i64, deadline: i64, probes: i64) -> Option<RoutingWait> {
     // Retry these two codes explicitly: Transient also includes
@@ -15,8 +19,14 @@ pub(super) fn wait(refusal: &Refusal, now: i64, deadline: i64, probes: i64) -> O
     };
     let retry_at = named_retry_at(refusal, now)
         .unwrap_or_else(|| now.saturating_add((first_ms << probes.clamp(0, 4)).min(cap_ms)));
+    let unreadable_settings = refusal.code == RefusalCode::RoutingNotReady
+        && refusal.detail.get("reason").and_then(Value::as_str) == Some(PROJECT_SETTINGS);
     Some(RoutingWait {
-        reason: refusal.code.to_string(),
+        reason: if unreadable_settings {
+            PROJECT_SETTINGS.to_owned()
+        } else {
+            refusal.code.to_string()
+        },
         refused_probes: probes.saturating_add(1),
         retry_at: retry_at.min(deadline),
         deadline,
@@ -46,7 +56,10 @@ fn named_retry_at(refusal: &Refusal, now: i64) -> Option<i64> {
 }
 
 pub(crate) fn is_reason(reason: &str) -> bool {
-    matches!(reason, CATALOG_WITHDRAWN | ROUTING_NOT_READY)
+    matches!(
+        reason,
+        CATALOG_WITHDRAWN | ROUTING_NOT_READY | PROJECT_SETTINGS
+    )
 }
 
 impl RoutingWait {
@@ -54,7 +67,7 @@ impl RoutingWait {
         is_reason(&self.reason)
     }
 
-    /// The wait message for the two readiness codes. It names no model or
+    /// The wait message for the readiness reasons. It names no model or
     /// account, because Routing hasn't chosen one yet.
     pub(super) fn readiness_message(&self) -> Option<String> {
         let why = match self.reason.as_str() {
@@ -62,6 +75,9 @@ impl RoutingWait {
                 "The model list isn't trusted right now, so no model can be chosen."
             }
             ROUTING_NOT_READY => "Routing is just starting and can't choose a model yet.",
+            PROJECT_SETTINGS => {
+                "The project's settings can't be read right now, so no model can be chosen."
+            }
             _ => return None,
         };
         let next = chrono::DateTime::from_timestamp_millis(self.retry_at)
@@ -145,6 +161,27 @@ mod tests {
                     .refused_probes;
             }
         }
+    }
+
+    #[test]
+    fn unreadable_project_settings_wait_like_a_starting_router_and_say_why() {
+        let now = 1_000_000;
+        let mut refusal = sample(ROUTING_NOT_READY);
+        refusal
+            .detail
+            .insert("reason".into(), json!(PROJECT_SETTINGS));
+        let wait = mason_selection_wait(&v1_select_refusal_error(&refusal), now, 0).unwrap();
+        assert_eq!((wait.retry_at, wait.deadline), (now + 5_000, i64::MAX));
+        assert!(wait.is_selection_readiness_wait());
+        assert!(wait
+            .message()
+            .starts_with("The project's settings can't be read right now"));
+
+        refusal
+            .detail
+            .insert("reason".into(), json!("something_new"));
+        let wait = mason_selection_wait(&v1_select_refusal_error(&refusal), now, 0).unwrap();
+        assert_eq!(wait.reason, ROUTING_NOT_READY);
     }
 
     #[test]

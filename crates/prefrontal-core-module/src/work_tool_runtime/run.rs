@@ -1182,6 +1182,10 @@ async fn render_launch(
         && reply["reason"] == prefrontal_base::routing_wait::ROUTING_NOT_READY
     {
         "Work created and held: Routing is just starting. It starts by itself in a moment. Don't launch it again.".to_owned()
+    } else if reply["state"] == "waiting"
+        && reply["reason"] == prefrontal_base::routing_wait::PROJECT_SETTINGS
+    {
+        "Work created and held: the project's settings can't be read right now, so no model can be chosen. It starts by itself when they can be read again. Don't launch it again.".to_owned()
     } else if reply["adopted"] == true {
         format!("adopted existing task {task_id}\nAdoption lasts while the execution is live or unreviewed; after settlement/finalization, the same work may launch a fresh task.")
     } else if reply["state"] == "waiting" && reply["reason"] == "concurrency_full" {

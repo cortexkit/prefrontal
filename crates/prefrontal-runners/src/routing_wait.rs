@@ -3,7 +3,7 @@
 #[path = "routing_selection_readiness.rs"]
 mod selection_readiness;
 pub(crate) use selection_readiness::is_reason as selection_readiness_reason;
-pub use selection_readiness::{CATALOG_WITHDRAWN, ROUTING_NOT_READY};
+pub use selection_readiness::{CATALOG_WITHDRAWN, PROJECT_SETTINGS, ROUTING_NOT_READY};
 
 use crate::llm_runner_consumer::run_awaits::LlmRunnerRunAwaits;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;

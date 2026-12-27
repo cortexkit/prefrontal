@@ -222,6 +222,16 @@ async fn a_lookup_waits_until_routing_can_choose() {
     ));
     assert_eq!(started.elapsed(), Duration::from_secs(5 + 10 + 20));
     assert_eq!(backend.selects.load(Ordering::SeqCst), 4);
+
+    let mut refusal = crate::routing_wait::refusal_fixture(ROUTING_NOT_READY);
+    refusal["detail"]["reason"] = PROJECT_SETTINGS.into();
+    let refusal = serde_json::from_value(refusal).unwrap();
+    let backend =
+        RefuseThenRoute::new([crate::routing_cooldown::v1_select_refusal_error(&refusal)]);
+    assert!(matches!(
+        self::plan().next(&backend).await,
+        Next::Run { attempt: 1, .. }
+    ));
 }
 
 #[tokio::test(start_paused = true)]

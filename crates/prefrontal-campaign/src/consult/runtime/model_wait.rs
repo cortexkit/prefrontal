@@ -1,6 +1,7 @@
 use super::*;
 use prefrontal_base::routing_wait::{
-    RoutingWait, ACCOUNT_WAIT_RECHECK_MS, CATALOG_WITHDRAWN, ROUTING_NOT_READY, ROUTING_OUTAGE,
+    RoutingWait, ACCOUNT_WAIT_RECHECK_MS, CATALOG_WITHDRAWN, PROJECT_SETTINGS, ROUTING_NOT_READY,
+    ROUTING_OUTAGE,
 };
 use prefrontal_core::consult::ConsultRecord;
 use prefrontal_core_store::inbox::{
@@ -28,6 +29,9 @@ pub(super) fn review_model_wait_text(
     let reason = match wait.reason.as_str() {
         CATALOG_WITHDRAWN => "the model list isn't trusted right now, so no model can be chosen",
         ROUTING_NOT_READY => "Routing is just starting and can't choose a model yet",
+        PROJECT_SETTINGS => {
+            "the project's settings can't be read right now, so no model can be chosen"
+        }
         _ => "no suitable model has quota left right now",
     };
     let expected = hold

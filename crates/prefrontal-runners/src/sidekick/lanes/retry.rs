@@ -38,7 +38,7 @@ use super::{
     InvalidReviewReply, LaneBackend, RouteChoice, RouteExhaustion, RouteSettlement, Slot,
     StageError, Transient, REPORT_ENTRY_LIMIT, SLOT_ATTEMPTS,
 };
-use crate::routing_wait::{RoutingWait, ROUTING_NOT_READY};
+use crate::routing_wait::{RoutingWait, PROJECT_SETTINGS, ROUTING_NOT_READY};
 
 #[cfg(test)]
 mod tests;
@@ -756,7 +756,7 @@ impl RoutePlan {
     fn not_ready_delay(&mut self, cause: &str) -> Option<Duration> {
         let now = crate::routing_wait::now_ms();
         let wait = RoutingWait::select_after(cause, now, i64::MAX, self.not_ready_waits)
-            .filter(|wait| wait.reason == ROUTING_NOT_READY)?;
+            .filter(|wait| matches!(wait.reason.as_str(), ROUTING_NOT_READY | PROJECT_SETTINGS))?;
         let delay = Duration::from_millis(u64::try_from(wait.retry_at.saturating_sub(now)).ok()?);
         self.not_ready_budget = self.not_ready_budget.checked_sub(delay)?;
         self.not_ready_waits = wait.refused_probes;
