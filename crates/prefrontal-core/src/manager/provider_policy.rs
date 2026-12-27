@@ -131,9 +131,9 @@ impl ProviderPolicyRefusal {
             }
             return format!("{pinned} To retry on {provider}, reword the brief: work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief. To run the same brief on another provider instead, retry with a different pin: work(action=\"run\", id=\"{item}\", model=\"<provider/model>\").");
         }
-        // A campaign's dispatcher doesn't wait for its owner after a refusal.
+        // The slice is closed until its owner starts it again, as after its last attempt.
         if item.starts_with("wi:ct_") {
-            return format!("{provider} refused this slice's input ({code}) and is left out for the slice from now on. The campaign starts the slice again by itself, usually within a minute and while it has attempts left: with another provider, from the work saved so far. A command that the stopped worker had running isn't handed over. If no other provider should get this input, stop the slice now: work(action=\"cancel\", id=\"{item}\").");
+            return format!("{provider} refused this slice's input ({code}) and is left out for the slice from now on. The campaign doesn't start the slice again by itself; it waits for you, and so do the slices that need it. If another provider may get this input, start it again: work(action=\"run\", id=\"{item}\"). A prompt in that call goes along with the brief. A command that the stopped worker had running isn't handed over. If no provider should get it, leave the slice as it is.");
         }
         if refused == SendInput::OwnerPrompt {
             return format!("By default the retry will use a different provider: {} is excluded for this work item after its {} refusal. The refused input was an owner prompt sent after launch, not the original brief. A plain retry sends the original brief and that prompt again: work(action=\"run\", id=\"{item}\"). To explicitly re-allow refused providers for one attempt, the owner may use work(action=\"run\", id=\"{item}\", prompt=\"<new reworded brief>\", retry_refused_provider=true). The new prompt replaces the original brief; a new refusal is recorded as usual.", self.provider, self.provider_code);
@@ -222,16 +222,15 @@ mod tests {
     }
 
     #[test]
-    fn a_campaigns_owner_reads_that_the_slice_goes_on_and_how_to_stop_it() {
+    fn a_campaigns_owner_reads_that_the_slice_waits_and_how_to_start_it() {
         let slice = "wi:ct_00000000-0000-4000-8000-000000000001:0:s6";
         for refused in [SendInput::Brief, SendInput::OwnerPrompt] {
             let advice = refusal().retry_advice(slice, refused, None);
-            assert!(advice.contains("by itself"), "{advice}");
+            assert!(advice.contains("waits for you"), "{advice}");
             assert!(
-                advice.contains(&format!("work(action=\"cancel\", id=\"{slice}\")")),
+                advice.contains(&format!("work(action=\"run\", id=\"{slice}\")")),
                 "{advice}"
             );
-            assert!(!advice.contains("action=\"run\""), "{advice}");
         }
     }
 

@@ -11961,20 +11961,31 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
     }
 
     #[tokio::test]
-    async fn deterministic_dispatch_hydration_refusal_is_final_on_the_first_attempt() {
+    async fn a_refused_input_is_not_sent_again_until_the_owner_starts_the_slice() {
+        for (campaign, terminal_reason, reason) in [
+            (
+                "ct_dispatch_hydration_refusal",
+                "internal_doc_input_refused",
+                "internal_doc_input_refused: named document is not a regular file",
+            ),
+            (
+                "ct_dispatch_policy_refusal",
+                "provider_policy_refusal",
+                "provider_policy_refusal: provider openai: cyber_policy in run run_example",
+            ),
+        ] {
+            assert_waits_for_its_owner(campaign, terminal_reason, reason).await;
+        }
+    }
+
+    async fn assert_waits_for_its_owner(campaign: &str, terminal_reason: &str, reason: &str) {
         let runtime = runtime();
-        let reason = "internal_doc_input_refused: named document is not a regular file";
-        let (snapshot, intent) = seed_launched_terminal_dispatch(
-            &runtime,
-            "ct_dispatch_hydration_refusal",
-            reason,
-            false,
-        );
+        let (snapshot, intent) = seed_launched_terminal_dispatch(&runtime, campaign, reason, false);
         rusqlite::Connection::open(&runtime.core_ctx.sqlite_path)
             .unwrap()
             .execute(
-                "UPDATE manager_task SET terminal_reason='internal_doc_input_refused' WHERE background_task_id=?1",
-                [&intent.bg_task_id],
+                "UPDATE manager_task SET terminal_reason=?2 WHERE background_task_id=?1",
+                [&intent.bg_task_id, terminal_reason],
             )
             .unwrap();
 

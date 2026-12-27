@@ -1104,10 +1104,15 @@ impl CampaignService {
         failure: &WorkEpicFailure,
     ) {
         let rendered_failure_reason = render_failure_detail(&failure.failure_reason);
-        let text = format!(
-            "Spec slice {} failed after {} dispatch attempts: {}. Inspect with work show.",
-            failure.item_id, MAX_DISPATCH_ATTEMPTS, rendered_failure_reason
-        );
+        let text = if failure.attempt_ordinal < MAX_DISPATCH_ATTEMPTS {
+            let (id, attempt) = (&failure.item_id, failure.attempt_ordinal);
+            format!("Spec slice {id} failed after dispatch attempt {attempt} and waits for you: {rendered_failure_reason}. The campaign doesn't start it again by itself, because the same input would fail or be refused again. Inspect with work show; work(action=\"run\", id=\"{id}\") starts it again.")
+        } else {
+            format!(
+                "Spec slice {} failed after {} dispatch attempts: {}. Inspect with work show.",
+                failure.item_id, MAX_DISPATCH_ATTEMPTS, rendered_failure_reason
+            )
+        };
         let mut payload = match campaign_notify_payload(
             ports.store(),
             &snapshot.consult,

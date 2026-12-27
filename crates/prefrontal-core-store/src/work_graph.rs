@@ -39,7 +39,7 @@ use campaign_restamp::{
 mod campaign_retry;
 pub(crate) mod campaign_view;
 pub(crate) mod dispatch_discard;
-use dispatch_discard::{dispatch_budget_offsets_tx, DISCARDED};
+use dispatch_discard::{dispatch_budget_offsets_tx, input_was_refused, DISCARDED};
 mod dispatch_reads;
 #[cfg(feature = "test-support")]
 pub use dispatch_reads::{
@@ -6484,9 +6484,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
                 return Ok(DispatchFailureOutcome::Lost);
             }
             let worker_attempt = ordinal.saturating_sub(dispatch_budget_offsets_tx(&tx, &item_id, campaign_revision, ordinal)?);
-            // An automatic retry would use the same refused inputs. The owner
-            // can fix them and explicitly rearm the work item.
-            if terminal_reason.as_deref() != Some("internal_doc_input_refused")
+            if !input_was_refused(terminal_reason.as_deref())
                 && worker_attempt < MAX_DISPATCH_ATTEMPTS
             {
                 if status != WorkItemStatus::Done.as_str()
