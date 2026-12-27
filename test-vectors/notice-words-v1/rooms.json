@@ -43,7 +43,7 @@
   {
     "case": "still-damaged",
     "notice": {
-      "body": "The shared history has a gap, or another computer claims the same room. Its messages here are unchanged.",
+      "body": "The shared history has a gap, or two computers have different versions of the same room. Its messages here are unchanged.",
       "severity": "attention",
       "title": "This computer’s copy of room “Design review” is still damaged.",
       "words": {
@@ -73,7 +73,7 @@
   {
     "case": "partly-rebuilt",
     "notice": {
-      "body": "The posts that only this computer had are with your other computers now. A message in the shared history couldn’t be opened or saved. 1,234 of its 2,345 posts are back here. The others can’t be read on this computer any more.",
+      "body": "The posts that only this computer had are with your other computers now. A message in the shared history couldn’t be opened or saved. Posts back here: 1,234 of 2,345. The others can’t be read on this computer any more.",
       "severity": "attention",
       "title": "This computer’s copy of room “Design review” was only partly rebuilt.",
       "words": {
@@ -110,7 +110,7 @@
   {
     "case": "partly-rebuilt-before-unknown",
     "notice": {
-      "body": "The shared history arrived incomplete or unreadable. 1 of its posts are back here. The others can’t be read on this computer any more.",
+      "body": "The shared history arrived incomplete or unreadable. Posts back here: 1. The others can’t be read on this computer any more.",
       "severity": "attention",
       "title": "This computer’s copy of room “Design review” was only partly rebuilt.",
       "words": {

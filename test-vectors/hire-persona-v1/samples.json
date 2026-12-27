@@ -183,7 +183,15 @@
             "revision": 1
           },
           "urgency": "normal",
-          "whyItMatters": "New issues wait days for a first reply."
+          "whyItMatters": "New issues wait days for a first reply.",
+          "words": {
+            "question": {
+              "code": "hire_fonso",
+              "values": {
+                "name": "catalog-hire"
+              }
+            }
+          }
         }
       }
     },
@@ -302,7 +310,15 @@
             "revision": 1
           },
           "urgency": "normal",
-          "whyItMatters": "New issues wait days for a first reply."
+          "whyItMatters": "New issues wait days for a first reply.",
+          "words": {
+            "question": {
+              "code": "hire_fonso",
+              "values": {
+                "name": "catalog-hire"
+              }
+            }
+          }
         }
       ]
     },
@@ -749,7 +765,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -841,7 +865,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -991,7 +1023,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -1079,7 +1119,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -1244,7 +1292,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -1330,7 +1386,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -1412,7 +1476,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -1494,7 +1566,15 @@
           "revision": 1
         },
         "urgency": "normal",
-        "whyItMatters": "New issues wait days for a first reply."
+        "whyItMatters": "New issues wait days for a first reply.",
+        "words": {
+          "question": {
+            "code": "hire_fonso",
+            "values": {
+              "name": "titled-config"
+            }
+          }
+        }
       }
     },
     "request": {
@@ -1590,7 +1670,15 @@
             "revision": 1
           },
           "urgency": "normal",
-          "whyItMatters": "New issues wait days for a first reply."
+          "whyItMatters": "New issues wait days for a first reply.",
+          "words": {
+            "question": {
+              "code": "hire_fonso",
+              "values": {
+                "name": "persona-hire"
+              }
+            }
+          }
         }
       ]
     },
@@ -1685,7 +1773,15 @@
             "revision": 1
           },
           "urgency": "normal",
-          "whyItMatters": "New issues wait days for a first reply."
+          "whyItMatters": "New issues wait days for a first reply.",
+          "words": {
+            "question": {
+              "code": "hire_fonso",
+              "values": {
+                "name": "persona-hire"
+              }
+            }
+          }
         }
       ]
     },

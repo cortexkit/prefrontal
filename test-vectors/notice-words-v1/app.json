@@ -157,7 +157,7 @@
     "case": "fonso-chat-refuses-messages",
     "row": {
       "attachments": null,
-      "body": "All 2 waiting messages are kept. The next try comes when the program that runs the chat restarts, or when you change Mara’s setup.\n\nThe runner is shutting down.",
+      "body": "All 2 waiting messages are kept. They’re tried again when the program that runs the chat restarts, or when you change Mara’s setup.\n\nThe runner is shutting down.",
       "createdAt": 1798365600003,
       "id": 4,
       "key": "fixture:fonso-chat-refuses-messages",
@@ -839,7 +839,7 @@
     "case": "import-finished-projects-alone",
     "row": {
       "attachments": null,
-      "body": "Every Fonso of these projects can use them.",
+      "body": "Every Fonso of these projects can use these memories and notes.",
       "createdAt": 1798365600019,
       "id": 20,
       "key": "fixture:import-finished-projects-alone",

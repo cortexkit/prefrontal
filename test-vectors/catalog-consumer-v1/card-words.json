@@ -1,6 +1,6 @@
 {
   "reply": {
-    "card_section": "Persona @t/base 1.2.3, which another one builds on: Test package\nPersona @t/head 1.2.3: Test package\nSkill @t/skill 1.2.3: Test package\nRuns scripts: scripts/a.sh and scripts/b.sh\nRole for workers @t/role 1.2.3: Test package",
+    "card_section": "Persona @t/base 1.2.3, which another one builds on: Test package\nPersona @t/head 1.2.3: Test package\nSkill @t/skill 1.2.3: Test package\nCan run these scripts: scripts/a.sh and scripts/b.sh\nRole for workers @t/role 1.2.3: Test package",
     "card_section_words": {
       "join": "lines",
       "of": [
