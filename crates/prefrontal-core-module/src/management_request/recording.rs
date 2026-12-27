@@ -247,6 +247,19 @@ async fn every_operations_wire_reply() {
         harness.shutdown().await;
     }
     assert!(timeouts.is_empty(), "{}", timeouts.join("\n"));
+    // Every caller here names its route's session, as Chat Views does in its real calls.
+    for (method, answers) in &replies {
+        for (answer, callers_by_mode) in answers {
+            assert!(
+                !answer.contains("Only Chat Views")
+                    || !callers_by_mode
+                        .iter()
+                        .flatten()
+                        .any(|caller| *caller == "occipital"),
+                "{method} turns Chat Views itself away: {answer}"
+            );
+        }
+    }
 
     // TSV: operation, groups of mode:caller sets (* means all), reply.
     let mut recording = String::new();
