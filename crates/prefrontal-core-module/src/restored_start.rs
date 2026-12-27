@@ -110,10 +110,10 @@ pub(super) fn spawn_moves(
     receiver: Arc<impl prefrontal_core_module::agent_move::MoveReceiver + 'static>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut retry = tokio::time::interval(Duration::from_secs(5));
-        retry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        // Each try composes a plan and asks the runner, and a chat that the runner
+        // no longer has may never come back.
+        let mut pause = Duration::from_secs(5);
         loop {
-            retry.tick().await;
             match prefrontal_core_module::agent_move::resume_restored_moves(
                 &store,
                 receiver.as_ref(),
@@ -125,6 +125,8 @@ pub(super) fn spawn_moves(
                 Ok(true) => (),
                 Err(error) => tracing::warn!(%error, "restore could not resume installed moves"),
             }
+            tokio::time::sleep(pause).await;
+            pause = (pause * 2).min(Duration::from_secs(300));
         }
     })
 }

@@ -11,7 +11,7 @@ define_cause!(
     FONSO_NOT_MADE_HERE,
     fonso_not_made_here,
     "other",
-    "PLACEHOLDER fonso_not_made_here"
+    "Fonsos that moved to this computer would lose their newer data to the backup."
 );
 
 pub const WAKE_FONSOS: StaticCauseDefinition = StaticCauseDefinition::new(

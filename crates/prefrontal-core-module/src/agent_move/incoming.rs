@@ -67,9 +67,7 @@ pub enum MoveAdoption {
     /// holds the plan as the session's pending change, at this generation. The
     /// generation continues the ones the session accepted on the source
     /// computer, so later refreshes from this computer must go above it.
-    Pending {
-        generation: u64,
-    },
+    Pending { generation: u64 },
     /// A runner that already holds the head refused the plan because the
     /// session is frozen under this computer's module's scope from the source
     /// computer, with another ref. Only a runner without `harness.host_start`
@@ -80,6 +78,7 @@ pub enum MoveAdoption {
     /// or texts since the plan was composed. It would refuse the same plan every
     /// time. Holds the runner's message.
     PlanStale(String),
+    /// The runner doesn't have this chat. Holds the runner's message.
     SessionMissing(String),
 }
 

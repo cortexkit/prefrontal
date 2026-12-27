@@ -1013,6 +1013,12 @@ async fn restored_scopes_wait_for_their_own_fresh_residence_answer() {
     assert!(records
         .iter()
         .any(|r| r.scope_ref == worker.scope_ref && r.scope_epoch == worker.scope_epoch));
+    fixture.sql(
+        "UPDATE entorhinal_residence SET moving=1 WHERE agent_id='agent_head'",
+        &[],
+    );
+    let held = fixture.store().restored_scope_holds().unwrap().agents;
+    assert_eq!(held.into_iter().collect::<Vec<_>>(), ["agent_away"]);
     record(&fixture, "agent_away", "held_elsewhere", 1_004);
     assert_eq!(owner.sync_once(1_004).await, SyncOutcome::Unchanged);
     assert_eq!(fixture.store().list_live_session_scopes().unwrap(), before);

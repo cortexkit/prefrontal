@@ -95,7 +95,7 @@ pub fn sentence_for(refusal: &Refusal) -> &'static str {
         Refusal::PlanChanged => "Something on this computer has changed since you confirmed what would be deleted, so nothing was changed. Look at the plan again.",
         Refusal::CutOff => "The restore was cut off while it put the new data in place. Undo it, then start it again.",
         Refusal::RunUnknown => "This restore isn't under way, so nothing was changed.",
-        Refusal::FonsoNotMadeHere(_) => "PLACEHOLDER fonso_not_made_here",
+        Refusal::FonsoNotMadeHere(_) => "Fonsos that moved to this computer live here, and this backup would replace or delete their newer data, so nothing was changed. Restore on another computer, or move these Fonsos to another computer first.",
     }
 }
 

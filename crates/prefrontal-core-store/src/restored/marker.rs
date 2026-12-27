@@ -119,7 +119,8 @@ impl AlfonsoCoreStore {
     pub fn restored_scope_holds(&self) -> Result<RestoreScopeHolds, CoreStoreError> {
         self.with_read(|conn| {
             let Some(marker) = read(conn)? else { return Ok(RestoreScopeHolds::default()) };
-            let agents: BTreeSet<_> = home_waits(conn, &marker, None)?.into_keys().collect();
+            let agents: BTreeSet<_> =
+                home_waits(conn, &marker, None, Moving::Allowed)?.into_keys().collect();
             if agents.is_empty() {
                 return Ok(RestoreScopeHolds::default());
             }
@@ -218,13 +219,21 @@ pub(crate) fn home_wait(
     marker: &RestoreMarker,
     agent: &str,
 ) -> rusqlite::Result<Option<FonsoWait>> {
-    Ok(home_waits(conn, marker, Some(agent))?.remove(agent))
+    Ok(home_waits(conn, marker, Some(agent), Moving::Waits)?.remove(agent))
+}
+
+/// Whether a Fonso that lives here but is being moved counts as at home.
+enum Moving {
+    Waits,
+    /// Its scope stays published during a later move, as every other Fonso's does.
+    Allowed,
 }
 
 fn home_waits(
     conn: &Connection,
     marker: &RestoreMarker,
     agent: Option<&str>,
+    moving: Moving,
 ) -> rusqlite::Result<BTreeMap<String, FonsoWait>> {
     if marker.fonsos.is_empty() && marker.arrivals.is_empty() {
         return Ok(BTreeMap::new());
@@ -239,6 +248,7 @@ fn home_waits(
            SELECT h.agent_id, CASE
              WHEN h.agent_id IN (SELECT value FROM json_each(?3))
                OR e.status IN ('held_elsewhere','archived') THEN 1
+             WHEN e.status='held_here' AND e.epoch>0 AND ?6 THEN 0
              WHEN e.status='held_here' AND e.epoch>0 AND NOT coalesce(e.moving,0)
                AND NOT EXISTS(SELECT 1 FROM agent_move_freeze f WHERE f.agent_id=h.agent_id)
                AND NOT EXISTS(SELECT 1 FROM agent_move_tombstone t WHERE t.agent_id=h.agent_id)
@@ -248,7 +258,7 @@ fn home_waits(
            FROM heads h LEFT JOIN entorhinal_residence e ON e.agent_id=h.agent_id AND e.observed_at_ms>?4
            WHERE ?5 IS NULL OR h.agent_id=?5
          ) SELECT agent_id,wait FROM waits WHERE wait<>0")?
-        .query_map(params![encode(&marker.fonsos)?, encode(&marker.arrivals)?, encode(&marker.deleted_fonsos)?, marker.restored_at_ms, agent], |r| {
+        .query_map(params![encode(&marker.fonsos)?, encode(&marker.arrivals)?, encode(&marker.deleted_fonsos)?, marker.restored_at_ms, agent, matches!(moving, Moving::Allowed)], |r| {
             Ok((r.get(0)?, if r.get::<_, i64>(1)? == 1 { FonsoWait::NotHere } else { FonsoWait::Residence }))
         })?.collect()
 }

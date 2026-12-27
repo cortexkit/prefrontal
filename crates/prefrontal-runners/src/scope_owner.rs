@@ -927,10 +927,12 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         }
         if let RunScopeChange::Open(record) = &mut change {
             self.decorate_scope(record, None).await?;
-            let pending = || ScopeCallError::Refused {
+            let pending = || {
+                ScopeCallError::Refused {
                 code: "residence_pending".into(),
-                message: "PLACEHOLDER residence_pending".into(),
+                message: "This Fonso was just restored, and it isn't confirmed yet that it lives on this computer. Try again in a minute.".into(),
                 detail: None,
+            }
             };
             let holds = self.store.restored_scope_holds().map_err(|_| pending())?;
             if hidden_by_restore(record, &holds, &reserved(&self.core_module_id)) {
