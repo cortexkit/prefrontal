@@ -4812,24 +4812,11 @@ fn display_event_from_envelope(
     envelope: &LlmRunnerSubscriptionEnvelope,
 ) -> Option<LlmRunnerDisplayEvent> {
     use cortexkit_role_llm_runner::live::LiveEvent;
-    if envelope.event.as_ref().is_some_and(|event| {
-        matches!(
-            event["type"].as_str(),
-            Some(
-                "message_started"
-                    | "message_finished"
-                    | "tool_started"
-                    | "tool_finished"
-                    | "tool_changed"
-                    | "run_started"
-                    | "run_finished"
-                    | "run_paused"
-                    | "reply_method_changed"
-                    | "turn_end_word_changed"
-                    | "tool_input_delta"
-            )
-        )
-    }) {
+    if envelope
+        .event
+        .as_ref()
+        .is_some_and(skipped_display::known_without_text)
+    {
         return None;
     }
     // decode_strict rejects unknown event types and malformed required members, not

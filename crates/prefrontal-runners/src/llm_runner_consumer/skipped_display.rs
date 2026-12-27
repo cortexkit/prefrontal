@@ -4,6 +4,26 @@ use std::sync::{Mutex, OnceLock};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use serde_json::Value;
 
+/// Events that say what a run does and bring no text for the live display.
+pub(super) fn known_without_text(event: &Value) -> bool {
+    matches!(
+        event["type"].as_str(),
+        Some(
+            "message_started"
+                | "message_finished"
+                | "tool_started"
+                | "tool_finished"
+                | "tool_changed"
+                | "run_started"
+                | "run_finished"
+                | "run_paused"
+                | "reply_method_changed"
+                | "turn_end_word_changed"
+                | "tool_input_delta"
+        )
+    )
+}
+
 /// Log a live display event that wasn't understood, once per session and kind.
 pub(super) fn note(session_id: &str, event: &Value) {
     let kind = event
