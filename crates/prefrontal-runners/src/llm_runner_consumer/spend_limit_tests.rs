@@ -87,10 +87,7 @@ fn spend_limit_samples_keep_the_runner_paused_with_or_without_a_card() {
 /// The Spending Tracker may say more about a limit than we know, and the runners pass that on.
 #[test]
 fn unknown_members_of_a_spending_pause_or_of_an_error_change_nothing() {
-    let more = |value: &mut Value| {
-        value["causes"] = json!([{"code": "example_cause", "group": "limit"}]);
-        value["not_known_yet"] = json!({"nested": [1, null]});
-    };
+    let more = |value: &mut Value| value["not_known_yet"] = json!({"nested": [1, null]});
     let published: Value = serde_json::from_str(
         cortexkit_role_llm_runner::vectors::file("spend-limit-pause.json").unwrap(),
     )

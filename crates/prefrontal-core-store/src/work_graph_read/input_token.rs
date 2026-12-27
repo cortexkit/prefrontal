@@ -107,14 +107,23 @@ pub struct GraphInput {
     pub rows: Option<(GraphRoot, GraphRows)>,
 }
 
-/// The row of each key in `keys`, by the key in its first column and without it.
+/// The row of each key in `keys` (`?1`), by the key in its first column and without it.
+/// A statement with a `?2` gets the names of the progress entries for spending waits.
 fn rows_by_key(
     conn: &Connection,
     sql: &str,
-    params: impl rusqlite::Params,
+    keys: &[&str],
 ) -> rusqlite::Result<HashMap<String, Vec<SqlValue>>> {
+    let spending_waits: Vec<_> = prefrontal_core::spending_wait::SpendingWait::all()
+        .map(|wait| wait.progress_key())
+        .collect();
+    let params = [
+        serde_json::to_string(keys).expect("ids serialize"),
+        serde_json::to_string(&spending_waits).expect("progress keys serialize"),
+    ];
     let mut statement = conn.prepare_cached(sql)?;
     let columns = statement.column_count();
+    let params = rusqlite::params_from_iter(&params[..statement.parameter_count()]);
     let rows = statement.query_map(params, |row| {
         let values = (1..columns)
             .map(|index| row.get(index))
@@ -141,17 +150,7 @@ fn read_input(conn: &Connection, id: &str) -> rusqlite::Result<GraphInput> {
         .collect();
     tasks.sort_unstable();
     tasks.dedup();
-    let spending_wait_keys = prefrontal_core::spending_wait::SpendingWait::all()
-        .map(|wait| wait.progress_key())
-        .collect::<Vec<_>>();
-    let mut values = rows_by_key(
-        conn,
-        TASK_SQL,
-        [
-            serde_json::to_string(&tasks).expect("ids serialize"),
-            serde_json::to_string(&spending_wait_keys).expect("progress keys serialize"),
-        ],
-    )?;
+    let mut values = rows_by_key(conn, TASK_SQL, &tasks)?;
     let mut clock_dependent = false;
     for task in tasks {
         let mut values = values.remove(task).unwrap_or_default();
@@ -168,11 +167,7 @@ fn read_input(conn: &Connection, id: &str) -> rusqlite::Result<GraphInput> {
             .collect();
         sessions.sort_unstable();
         sessions.dedup();
-        let mut values = rows_by_key(
-            conn,
-            SESSION_SQL,
-            [serde_json::to_string(&sessions).expect("ids serialize")],
-        )?;
+        let mut values = rows_by_key(conn, SESSION_SQL, &sessions)?;
         for session in sessions {
             let values = values.remove(session).unwrap_or_default();
             hasher.update(format!("{session:?}{values:?}").as_bytes());

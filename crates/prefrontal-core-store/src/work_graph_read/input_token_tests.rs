@@ -266,10 +266,14 @@ fn unsettled_effect_index_bounds_both_task_tokens_without_changing_inputs() {
         )
         .unwrap();
         [(GATE_HOLD_TOKEN_SQL, SESSION), (super::TASK_SQL, TASKS)].map(|(query, key)| {
-            let steps = conn
+            let mut plan = conn
                 .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
-                .unwrap()
-                .query_map([key], |row| row.get::<_, String>(3))
+                .unwrap();
+            let params = &[key, "[]"][..plan.parameter_count()];
+            let steps = plan
+                .query_map(rusqlite::params_from_iter(params), |row| {
+                    row.get::<_, String>(3)
+                })
                 .unwrap()
                 .collect::<rusqlite::Result<Vec<_>>>()
                 .unwrap();
@@ -280,7 +284,8 @@ fn unsettled_effect_index_bounds_both_task_tokens_without_changing_inputs() {
                 "{steps:?}"
             );
             cold_pages(&conn, |conn| {
-                conn.query_row(query, [key], |_| Ok(())).unwrap()
+                conn.query_row(query, rusqlite::params_from_iter(params), |_| Ok(()))
+                    .unwrap()
             })
         })
     };
