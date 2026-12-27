@@ -382,8 +382,8 @@ impl RawCallTransport for EventBroca {
                         } else if let Some(since) =
                             *self.report_generation_progress_since.lock().unwrap()
                         {
-                            // Simulate an in-place reasoning update every five minutes.
-                            let chunk = since.elapsed().as_secs() / (5 * 60);
+                            // An update of the reasoning in place, well within the silence that is allowed.
+                            let chunk = since.elapsed().as_secs() / (2 * 60);
                             messages.push(json!({"role":"assistant", "content":[{"type":"reasoning", "text":format!("reasoning chunk {chunk}")}]}));
                         }
                     }

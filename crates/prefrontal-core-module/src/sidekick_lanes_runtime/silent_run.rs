@@ -253,10 +253,10 @@ mod tests {
         }];
         let mut silence = RunSilence::default();
         assert_eq!(silence.observe(&status, &messages), None);
-        tokio::time::advance(Duration::from_secs(599)).await;
+        tokio::time::advance(QUIET_LIMIT - Duration::from_secs(1)).await;
         messages[0].parts[0] = CanonicalPart::Reasoning { text: "ab".into() };
         assert_eq!(silence.observe(&status, &messages), None);
-        tokio::time::advance(Duration::from_secs(599)).await;
+        tokio::time::advance(QUIET_LIMIT - Duration::from_secs(1)).await;
         assert_eq!(silence.observe(&status, &messages), None);
         tokio::time::advance(Duration::from_secs(1)).await;
         assert_eq!(silence.observe(&status, &messages), Some(QUIET_LIMIT));
