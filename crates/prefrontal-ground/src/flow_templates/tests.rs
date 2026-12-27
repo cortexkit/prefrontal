@@ -277,7 +277,7 @@ fn template_event_and_snapshot_shapes_match_basal_captures() {
     assert!(body_record(&v["events"][2]).params.is_some());
 }
 
-/// Automations' recording of a dated copy and of one that goes on until somebody ends it.
+/// Recorded by the Automations module: a dated copy, and one that goes on until somebody ends it.
 #[tokio::test]
 async fn a_copy_without_an_end_lives_until_it_is_ended() {
     let recording: Value = serde_json::from_str(include_str!(
