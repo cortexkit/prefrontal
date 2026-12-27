@@ -618,6 +618,18 @@
     "reason": "Thalamus's move test generates an OpenCode session id while importing a synthetic Claude Code journal; the move list is pinned byte for byte."
   },
   {
+    "path": "test-vectors/thalamus-import-samples-v2.4/first-install.reply.json",
+    "category": "execution-id",
+    "sha256": "facd1d524fddd9a2c25c4317e742f478c4ffa7d963a3db922ae2bd9bcd446062",
+    "reason": "Thalamus recording of a made-up Pi chat with a stand-in host; the chat ids belong to that recording."
+  },
+  {
+    "path": "test-vectors/thalamus-import-samples-v2.4/second-install.reply.json",
+    "category": "execution-id",
+    "sha256": "1cb35960bb47f58e785007979f745552acfa35b1ee6ff3681cec0f85fb5bb693",
+    "reason": "Thalamus recording of a made-up Pi chat with a stand-in host; the chat ids belong to that recording."
+  },
+  {
     "path": "test-vectors/ento-catalog-review-incomplete-v1/hire-person-workspace.json",
     "category": "execution-id",
     "sha256": "a3be11778353bfa056496624ab85281c6302f74590aff63d6e9c6056a54e6e87",
