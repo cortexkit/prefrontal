@@ -274,7 +274,7 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
             {
                 if let Some(kept_at) = mark.get("at_ms").and_then(Value::as_i64) {
                     kept.push_str(&format!(
-                        " · the user keeps it for later since {}",
+                        " · the user kept it for later {}",
                         format_age(kept_at, now_ms)
                     ));
                     if let Some(note) = mark.get("note").and_then(Value::as_str) {
@@ -335,7 +335,7 @@ fn render_read(ask: &Map<String, Value>, input: &Value, now_ms: i64) -> Result<V
         });
     let state_line = match kept {
         Some((_, at_ms)) => format!(
-            "{id} · open, kept for later by the user since {}",
+            "{id} · open, kept for later by the user {}",
             format_age(at_ms, now_ms)
         ),
         None => format!("{id} · {}", ask_state(ask)),
@@ -771,8 +771,8 @@ mod tests {
             list["rendered_text"].as_str().unwrap(),
             concat!(
                 "3 open question(s):\n",
-                "  ask_noted · Ship? · asked 1h ago · the user keeps it for later since 5m ago (\"After release\") · on silence: block\n",
-                "  ask_bare · Ship? · asked 10m ago · the user keeps it for later since 15m ago · on silence: veto_window\n",
+                "  ask_noted · Ship? · asked 1h ago · the user kept it for later 5m ago (\"After release\") · on silence: block\n",
+                "  ask_bare · Ship? · asked 10m ago · the user kept it for later 15m ago · on silence: veto_window\n",
                 "  ask_plain · Deploy? · asked 2h ago · on silence: block"
             )
         );
@@ -803,7 +803,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             read_noted["rendered_text"].as_str().unwrap(),
-            "ask_noted · open, kept for later by the user since 5m ago\nTheir note: After release\nQuestion: Ship?"
+            "ask_noted · open, kept for later by the user 5m ago\nTheir note: After release\nQuestion: Ship?"
         );
 
         let read_bare = dispatch(
@@ -817,7 +817,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             read_bare["rendered_text"].as_str().unwrap(),
-            "ask_bare · open, kept for later by the user since 15m ago\nQuestion: Ship?"
+            "ask_bare · open, kept for later by the user 15m ago\nQuestion: Ship?"
         );
 
         let read_plain = dispatch(

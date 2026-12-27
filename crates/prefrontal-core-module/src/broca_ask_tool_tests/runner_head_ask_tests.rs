@@ -511,12 +511,12 @@ async fn runner_head_ask_list_read_and_create_show_kept_for_later() {
     };
     assert!(row(&q1).contains(" · asked "), "{}", row(&q1));
     assert!(
-        row(&q1).contains(" · the user keeps it for later since 5m ago (\"After the release\")"),
+        row(&q1).contains(" · the user kept it for later 5m ago (\"After the release\")"),
         "{}",
         row(&q1)
     );
     assert!(
-        row(&q2).contains(" · the user keeps it for later since 15m ago · on silence:"),
+        row(&q2).contains(" · the user kept it for later 15m ago · on silence:"),
         "{}",
         row(&q2)
     );
@@ -534,7 +534,7 @@ async fn runner_head_ask_list_read_and_create_show_kept_for_later() {
     .unwrap();
     assert!(
         read1.text.starts_with(&format!(
-            "{q1} · open, kept for later by the user since 5m ago\nTheir note: After the release\nQuestion: Which colour for the banner?"
+            "{q1} · open, kept for later by the user 5m ago\nTheir note: After the release\nQuestion: Which colour for the banner?"
         )),
         "{}",
         read1.text
@@ -550,7 +550,7 @@ async fn runner_head_ask_list_read_and_create_show_kept_for_later() {
     .unwrap();
     assert!(
         read2.text.starts_with(&format!(
-            "{q2} · open, kept for later by the user since 15m ago\nQuestion: Which font for the banner?"
+            "{q2} · open, kept for later by the user 15m ago\nQuestion: Which font for the banner?"
         )),
         "{}",
         read2.text
