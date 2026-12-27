@@ -902,7 +902,7 @@ async fn catalog_check_words_are_opt_in_and_cover_all_our_install_lines() {
     let (reader, _) = check_reader(root.path(), &packages);
     let params = json!({"plan_id":"plan:words", "packages":pins});
     let legacy = check_params(&reader, params.clone()).await;
-    let legacy_section = "Persona dependency @t/base 1.2.3: Test package\nPersona @t/head 1.2.3: Test package\nSkill @t/skill 1.2.3: Test package\n  Runs scripts: scripts/a.sh, scripts/b.sh\nRole @t/role 1.2.3: Test package";
+    let legacy_section = "Persona dependency @t/base 1.2.3: Test package\nPersona @t/head 1.2.3: Test package\nSkill @t/skill 1.2.3: Test package\n  Can run these scripts: scripts/a.sh, scripts/b.sh\nRole @t/role 1.2.3: Test package";
     assert_eq!(legacy, json!({"ok":true, "card_section":legacy_section}));
     let mut params = params;
     params["accepts"] = json!(["card.words"]);

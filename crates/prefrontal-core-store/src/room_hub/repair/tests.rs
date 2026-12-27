@@ -223,7 +223,8 @@ fn finish_notice(store: &AlfonsoCoreStore, at: i64) -> crate::UserNotice {
         .expect("repair completion must notify the operator")
 }
 
-const GAP_WHY: &str = "The shared history has a gap, or another computer claims the same room.";
+const GAP_WHY: &str =
+    "The shared history has a gap, or two computers have different versions of the same room.";
 const UNCHANGED: &str = "Its messages here are unchanged";
 
 /// The hub's copy of a subject has lost its oldest deliveries (for example to

@@ -1646,9 +1646,14 @@
       "about": "The task had begun, but its next instructions didn't arrive."
     },
     {
+      "code": "task_program_too_old",
+      "group": "update",
+      "about": "The program that runs the task can't do what the task needs."
+    },
+    {
       "code": "task_program_unreachable",
       "group": "connection",
-      "about": "The program that runs the task couldn't be reached or can't do what the task needs."
+      "about": "The program that runs the task couldn't be reached."
     },
     {
       "code": "task_refused_by_program",

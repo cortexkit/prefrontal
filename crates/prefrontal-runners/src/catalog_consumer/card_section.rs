@@ -80,14 +80,14 @@ impl ReviewLine {
         if paths.is_empty() {
             return self;
         }
-        self.legacy.push_str("\n  Runs scripts: ");
+        self.legacy.push_str("\n  Can run these scripts: ");
         self.legacy.push_str(&paths.join(", "));
         let names = Names::new(paths, paths.len());
         if names.names != paths {
             self.localized = None;
         } else if let Some(lines) = &mut self.localized {
             lines.push((
-                format!("Runs scripts: {}", p::forms::names(&names)),
+                format!("Can run these scripts: {}", p::forms::names(&names)),
                 owned(p::runs_scripts(&names)),
             ));
         }

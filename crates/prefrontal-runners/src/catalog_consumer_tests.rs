@@ -437,6 +437,6 @@ fn skill_card_line_lists_scripts_in_manifest_order() {
     };
     assert_eq!(
         card_section::section(vec![skill_card_line(&pin, &skill)], false).0,
-        "Skill @example/hello 1.0.0: Greeting skill for a new agent\n  Runs scripts: scripts/z.js, scripts/a.js"
+        "Skill @example/hello 1.0.0: Greeting skill for a new agent\n  Can run these scripts: scripts/z.js, scripts/a.js"
     );
 }

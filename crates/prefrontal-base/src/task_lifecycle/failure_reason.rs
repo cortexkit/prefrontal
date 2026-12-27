@@ -46,8 +46,14 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
         "It didn't go on, because its next instructions didn't arrive.",
     ),
     ("zombie_start", "It started but never answered."),
-    ("runner_unavailable", RUNNER_UNREACHABLE),
-    ("runner_capability_missing", RUNNER_UNREACHABLE),
+    (
+        "runner_unavailable",
+        "The program that runs it couldn't be reached.",
+    ),
+    (
+        "runner_capability_missing",
+        "The program that runs it can't do what it needs. Update CortexKit, then start it again.",
+    ),
     ("run_paused", "Its run was paused and didn't go on."),
     (
         "prompt_delivery_refused",
@@ -68,7 +74,6 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
 const OTHER_FAILURE: &str = "It ended with an error.";
 const NO_MODEL: &str = "No model was available for it.";
 const NEVER_STARTED: &str = "It never started, because its first instructions didn't arrive.";
-const RUNNER_UNREACHABLE: &str = "The program that runs it couldn't be reached.";
 const CHECKOUT_FAILED: &str = "Its copy of the project couldn't be prepared.";
 
 pub(super) fn spending_placement_notice(id: &str) -> String {
@@ -179,7 +184,8 @@ fn failure_cause(code: &str, last_error: Option<&str>, progress_json: Option<&st
         | "plan_baseline_unconfirmed" => task::task_never_started(),
         "follow_up_prompt_undelivered" => task::task_next_message_lost(),
         "zombie_start" => task::task_never_answered(),
-        "runner_unavailable" | "runner_capability_missing" => task::task_program_unreachable(),
+        "runner_unavailable" => task::task_program_unreachable(),
+        "runner_capability_missing" => task::task_program_too_old(),
         "run_paused" => task::task_stayed_paused(),
         "prompt_delivery_refused" => task::task_refused_by_program(),
         "worktree_prepare_failed" | "worktree_create_failed" => task::task_folder_failed(),
@@ -304,7 +310,7 @@ mod tests {
             ),
             (
                 "runner_capability_missing",
-                "The program that runs it couldn't be reached.",
+                "The program that runs it can't do what it needs. Update CortexKit, then start it again.",
             ),
             ("run_paused", "Its run was paused and didn't go on."),
             (
@@ -370,7 +376,7 @@ mod tests {
             ("follow_up_prompt_undelivered", "task_next_message_lost"),
             ("zombie_start", "task_never_answered"),
             ("runner_unavailable", "task_program_unreachable"),
-            ("runner_capability_missing", "task_program_unreachable"),
+            ("runner_capability_missing", "task_program_too_old"),
             ("run_paused", "task_stayed_paused"),
             ("prompt_delivery_refused", "task_refused_by_program"),
             ("worktree_prepare_failed", "task_folder_failed"),

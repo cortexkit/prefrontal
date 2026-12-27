@@ -257,6 +257,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         task::TASK_NEVER_ANSWERED,
         task::TASK_NEVER_STARTED,
         task::TASK_NEXT_MESSAGE_LOST,
+        task::TASK_PROGRAM_TOO_OLD,
         task::TASK_PROGRAM_UNREACHABLE,
         task::TASK_REFUSED_BY_PROGRAM,
         task::TASK_REFUSED_BY_PROVIDER,

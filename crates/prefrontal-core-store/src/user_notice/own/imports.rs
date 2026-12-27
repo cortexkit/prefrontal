@@ -50,7 +50,7 @@ impl OwnNotice for ImportFinished {
         };
         let more = if chats == 0 {
             Line::new(
-                "Every Fonso of these projects can use them.",
+                "Every Fonso of these projects can use these memories and notes.",
                 p::import_finished_more(),
             )
         } else {

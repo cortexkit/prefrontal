@@ -74,7 +74,13 @@ define_cause!(
     TASK_PROGRAM_UNREACHABLE,
     task_program_unreachable,
     "connection",
-    "The program that runs the task couldn't be reached or can't do what the task needs."
+    "The program that runs the task couldn't be reached."
+);
+define_cause!(
+    TASK_PROGRAM_TOO_OLD,
+    task_program_too_old,
+    "update",
+    "The program that runs the task can't do what the task needs."
 );
 define_cause!(
     TASK_REFUSED_BY_PROGRAM,

@@ -19,7 +19,7 @@ impl RoomRepairWhy {
             ),
             Self::Gap => (
                 "gap",
-                "The shared history has a gap, or another computer claims the same room.",
+                "The shared history has a gap, or two computers have different versions of the same room.",
             ),
             Self::Unreadable => (
                 "unreadable",

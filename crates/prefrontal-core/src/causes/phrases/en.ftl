@@ -120,9 +120,9 @@ fonso_chat_refuses_messages = { $fonso }’s chat refuses its messages.
 
 # The text below the title of `fonso_chat_refuses_messages`.
 fonso_chat_refuses_messages_more = { $waiting ->
-        [1] The waiting message is kept.
-       *[other] All { $waiting } waiting messages are kept.
-    } The next try comes when the program that runs the chat restarts, or when you change { $fonso }’s setup.
+        [1] The waiting message is kept. It’s
+       *[other] All { $waiting } waiting messages are kept. They’re
+    } tried again when the program that runs the chat restarts, or when you change { $fonso }’s setup.
 
 # A Fonso was retired. The files that it made for itself are still on the computer where it worked.
 fonso_files_kept = { $computer ->
@@ -363,7 +363,7 @@ import_finished_in_part_more = { $again ->
     }
 
 # The text below the title of `import_finished`.
-import_finished_more = Every Fonso of these projects can use them.
+import_finished_more = Every Fonso of these projects can use these memories and notes.
 
 # Last sentence when at least one chat came over.
 import_long_chats = A long chat can take a few minutes to show all its messages.
@@ -591,7 +591,7 @@ room_still_damaged_more = { $computer ->
     }
 
 # Why the repair of a room's copy failed.
-room_why = { $why -> [incomplete] The other computers no longer have all the messages that are needed for it. [gap] The shared history has a gap, or another computer claims the same room. [unreadable] A message in the shared history couldn’t be opened or saved. *[not_received] The shared history arrived incomplete or unreadable. }
+room_why = { $why -> [incomplete] The other computers no longer have all the messages that are needed for it. [gap] The shared history has a gap, or two computers have different versions of the same room. [unreadable] A message in the shared history couldn’t be opened or saved. *[not_received] The shared history arrived incomplete or unreadable. }
 
 # This computer has no permission for the rooms that the computers share.
 rooms_not_allowed = { $computer ->
@@ -628,7 +628,7 @@ rooms_stuck = { $computer ->
 rooms_stuck_more = The next one to send was written by another computer.
 
 # The scripts that a skill brings along and that a Fonso may run.
-runs_scripts = Runs scripts: { $scripts }
+runs_scripts = Can run these scripts: { $scripts }
 
 # The next paid step can cost more than what a spend limit has left. It goes on by itself when there is room.
 spend_limit_too_little_left = Your spending limit of { $limit } { $period ->

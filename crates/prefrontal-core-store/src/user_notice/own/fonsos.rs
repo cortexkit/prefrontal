@@ -181,8 +181,13 @@ impl OwnNotice for FonsoChatRefusesMessages<'_> {
     fn content(&self) -> UserNoticeContent {
         let name = self.fonso.name();
         let waiting = counted_waiting(self.waiting);
+        let again = if self.waiting == 1 {
+            "It’s"
+        } else {
+            "They’re"
+        };
         content("attention", Line::new(format!("{name}’s chat refuses its messages."), p::fonso_chat_refuses_messages(&self.fonso)),
-            Some(Line::new(format!("{waiting}. The next try comes when the program that runs the chat restarts, or when you change {name}’s setup."), p::fonso_chat_refuses_messages_more(&self.fonso, self.waiting)).with_outside(self.outside)))
+            Some(Line::new(format!("{waiting}. {again} tried again when the program that runs the chat restarts, or when you change {name}’s setup."), p::fonso_chat_refuses_messages_more(&self.fonso, self.waiting)).with_outside(self.outside)))
     }
 }
 
