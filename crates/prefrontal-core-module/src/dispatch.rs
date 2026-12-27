@@ -283,10 +283,6 @@ fn decode_addressed_target_with(
     .map(AddressedTarget::Agent)
 }
 
-/// Route a data-plane request with a caller-workspace roster resolved by the
-/// async serving layer. Keeping the roster fetch outside this synchronous
-/// dispatcher lets peer-list report a failed registry join without blocking or
-/// silently converting it into an empty roster.
 pub(crate) use ask::record_core_framed as record_review_request_ask;
 
 #[cfg(test)]
