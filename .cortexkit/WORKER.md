@@ -51,10 +51,9 @@ A command you run on a remote Linux build server can't write, delete or rename a
 
 Build servers give a job 2 GiB of memory per vCPU unless it asks for more. Size each job by what it builds:
 
-- A job that builds the tests of `prefrontal-core-module` or `prefrontal-runtime-tests` needs up to 20 GiB, because its compilers run side by side. Use `runon: "linux,6c,22gb"` and filter to the tests you need. With 12 GiB such a build runs out of memory, stands still, and is stopped by its time limit before the first test.
-- Tests of only `prefrontal-core-store`, `prefrontal-ground`, `prefrontal-runners`, `prefrontal-base` or `prefrontal-campaign`: `runon: "linux,6c,16gb"`, all of them in one job if you changed several. Add them to a `prefrontal-core-module` job only if you need that one anyway.
-- Give every job that compiles Rust `timeout: 7200000`. A job with 12 GiB or less and a limit of an hour or less may be sent to a small overflow machine, where our builds hit the memory limit and crawl for hours.
-- Everything else (scripts, TypeScript, the small crates) fits in `runon: "linux,4c,12gb"`.
+- A job that compiles Rust: `runon: "linux,6c,12gb"` with `timeout: 7200000`, and `CARGO_BUILD_JOBS=4` before the cargo command. That is enough for the tests of every crate, `prefrontal-core-module` and `prefrontal-runtime-tests` included; more than four compilers side by side run out of memory. Don't ask for more memory: such a job waits 20 to 40 minutes for a free place. Filter to the tests you need, and put all of them into one job.
+- `prefrontal-core-module` needs `--features prefrontal-core-module/fault-seams,prefrontal-core-module/test-support` for its tests; without them the build stops with a `compile_error`.
+- Scripts and TypeScript: `runon: "linux,4c,8gb"`.
 - `cargo check` and `cargo clippy` don't generate code. Checking the whole `ck-prefrontal` binary peaks at about 3.6 GiB, and clippy on `prefrontal-core-module` with `--all-targets` at about 6.2 GiB, so use `runon: "linux,4c"` with no memory size.
 - If a job is stopped for memory, rerun it with the size the error names.
 - For a `prefrontal-core-module` job, pass a tool timeout of at least two hours. A cold build of the module's test programs takes about 30 minutes on 6 vCPUs, and the default deadline stops it before a test runs.
